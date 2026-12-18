@@ -1,5 +1,5 @@
-// Where a test video far shorter than the reference, a sample cut from it, sits in
-// it: looked for among the reference's keyframes.
+// Locates where a short test clip (sample) sits inside a much longer reference
+// video by matching against the reference's keyframes.
 #pragma once
 
 #include <functional>
@@ -14,27 +14,28 @@
 namespace vml {
 
 struct SamplePlaces {
-    // The few likeliest places, the best first, as offsets (test minus reference, so -N for the reference's frame N),
-    // for align_with's `center` to prove frame by frame: right to about a second.
+    // Best candidate frame offsets (test minus reference, so -N means reference frame N),
+    // ordered best-first, accurate to roughly a second for frame-by-frame refinement by align_with().
     std::vector<long long> offsets;
-    // Every other place in the reference is ruled out. Not so where its keyframes tell nothing: too far apart for a
-    // test this short, black, or not read at all.
+    // True if every other position in the reference was ruled out; false when keyframes were
+    // too sparse for the short test, all black, or unreadable.
     bool all_judged = false;
-    // Its file has no index to find its keyframes by: none was read.
+    // True if the reference file has no keyframe index, so no keyframes were read.
     bool no_index = false;
 };
 
-// Where `part` of a test video much shorter than the reference (a sample cut from it) may sit in it: that part's
-// pictures, by `read`, against the reference's keyframes, one in every 5 to 20 seconds and then more where those
-// leave a place open. Of places that one look frame by frame covers (`options`), the likest alone. `progress` 0 to 1.
-// Throws Cancelled, and std::runtime_error where a video cannot be decoded.
+// Searches for where `part` of a much shorter test clip matches in `reference`.
+// Samples reference keyframes every 5-20 s (then refines promising regions) and
+// returns the best candidate offset per frame-by-frame search window (`options`).
+// `progress` reports 0..1. Throws Cancelled on cancellation, or std::runtime_error
+// on decode failure.
 SamplePlaces find_in_reference(const std::string& ffmpeg, const VideoInfo& reference,
                                const std::optional<CropBox>& reference_crop, const FingerprintSpansReader& read,
                                const FrameSpan& part, double fps, const AlignmentOptions& options,
                                const CancelToken& cancel, const std::function<void(double)>& progress = {});
 
-// Whether a test is looked for in the whole reference (find_in_reference): one far shorter than the reference, which
-// could sit anywhere past the offsets looked at near its start.
+// True if the test video is short enough relative to the reference that it could
+// be a sample located past the initial near-start alignment window.
 bool may_be_a_sample(double fps, long long reference_frames, long long test_frames, const AlignmentOptions& options);
 
 }  // namespace vml

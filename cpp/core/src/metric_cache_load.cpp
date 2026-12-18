@@ -1,8 +1,6 @@
-// Loading a request's saved scores (metric_cache.h's load_result): its own
-// comparison's, a range's cut from a run over the whole videos, Source
-// only's from Auto's where Auto compared the same pictures, another scaling
-// algorithm's or direction's where nothing was scaled, the better of two
-// where both have one; and other displays' CVVDP scores.
+// Loads cached scores for a request (metric_cache.h's load_result), including slicing whole-video
+// scores to a sub-range, reusing Auto-crop scores for Source-only, reusing unscaled scores across
+// scalers/directions, and loading CVVDP scores for other display presets.
 #include "vml/metric_cache.h"
 
 #include "folder_edit.h"
@@ -37,10 +35,7 @@ namespace {
 
 using namespace cache_parts;
 
-// A duration limit's frame score, saved before ranges, as the range's [0,
-// end): its frames past the range left out, and used only if it reaches the
-// range's end or the videos' (`video_frames`), with, for a metric that looks
-// at the next frame (VMAF's motion), the frame after its last.
+// Truncates a legacy duration-limited frame metric to [0, end), verifying it reached `end` (plus lookahead if needed).
 bool fit_frames(FrameMetricResult& metric, long long end, long long video_frames, bool looks_ahead) {
     const auto past = std::lower_bound(metric.frame.begin(), metric.frame.end(), end);
     const auto kept = static_cast<std::size_t>(past - metric.frame.begin());
@@ -56,10 +51,7 @@ bool fit_frames(FrameMetricResult& metric, long long end, long long video_frames
     return true;
 }
 
-// A duration limit's CVVDP, saved before ranges, as the range's [0, end):
-// its seconds before `end` pooled again, their JODs as saved (as a ranged
-// run pools them), if its run reached `end`: it decoded the frames within
-// the limit at the test video's rate (vship_run.cpp before ranges).
+// Re-pools a legacy duration-limited CVVDP timeline to [0, end) if the run decoded through `end`.
 bool fit_seconds(SequenceMetricResult& metric, long long end, long long video_frames, const VideoInfo& distorted,
                  double limit) {
     const std::optional<long long> decoded = frames_within(format_fixed(limit, 6), frame_rate(distorted));
@@ -82,10 +74,7 @@ bool fit_seconds(SequenceMetricResult& metric, long long end, long long video_fr
     return true;
 }
 
-// Whether a score is of the whole videos from `recipe`'s leads on: with no
-// range_frames, or, with a lead on the reference, marked from where a whole
-// run of it starts (with_leads; at the metric's own step) to the end: such a
-// run's frame scores are marked, its CVVDP is not.
+// True if `metric` covers the whole video (from `recipe.leads.source` to EOF).
 bool of_whole_videos(const LoadedMetric& metric, const ComparisonRecipe& recipe) {
     if (!provenance_of(metric).parameters.contains("range_frames")) {
         return true;
@@ -99,24 +88,20 @@ bool of_whole_videos(const LoadedMetric& metric, const ComparisonRecipe& recipe)
     return parameter(frames->provenance, "range_frames") == nlohmann::json::array({start, nullptr});
 }
 
-// A saved score as the score of `recipe`'s range (frame_range.h). A ranged
-// run's (range_frames) is the range's already, and never the whole videos'. A
-// duration limit's, saved before ranges, under the same name (the range from
-// 0 to the limit), had the frames up to the limit and for VMAF one more:
-// fit_frames, fit_seconds.
+// Validates and (for legacy duration-limited caches) trims `metric` to match `recipe`'s range.
 bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nlohmann::json& context) {
     if (recipe.range_start <= 0 && recipe.range_end <= 0) {
         return of_whole_videos(metric, recipe);
     }
     const bool marked = provenance_of(metric).parameters.contains("range_frames");
     if (recipe.range_unit != RangeUnit::seconds) {
-        return marked;  // no score saved before ranges is of a range of frames or milliseconds
+        return marked;  // Legacy duration-limited scores only existed for second-based ranges.
     }
     if (recipe.range_end <= 0 || marked) {
-        return true;  // the range's own
+        return true;  // Already matches this range.
     }
     if (recipe.range_start > 0) {
-        return false;  // no score saved before ranges is of it
+        return false;  // Legacy duration limits always started at 0.
     }
     try {
         const VideoInfo source = video_info_from_dict(context.at("source_info"));
@@ -132,7 +117,7 @@ bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
                                static_cast<double>(recipe.range_end));
         }
         if (fits) {
-            // As the range's own now: saved again with a run's other scores, it loads as one.
+            // Mark as ranged so subsequent re-saves load directly as a range score.
             std::visit([end](auto& fitted) { mark_range(fitted.provenance, FrameRange{0, end, 0, end}); }, metric);
         }
         return fits;
@@ -143,7 +128,7 @@ bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
     }
 }
 
-// load_metric, the score fitted to the recipe's range (fit_to_range).
+// Loads a metric from `folder` and verifies/fits it to `recipe`'s range.
 std::optional<LoadedMetric> load_in_range(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend,
                                           const ComparisonRecipe& recipe) {
     std::optional<LoadedMetric> metric = load_metric(folder, spec, backend);
@@ -153,11 +138,7 @@ std::optional<LoadedMetric> load_in_range(const SavedFolder& folder, const Metri
     return metric;
 }
 
-// A whole run's frame score as a ranged run of [start, end) scores it (end
-// none: to the end): the same frames' scores, as a ranged run decodes the
-// frames its metrics look at around them (frame_range.h). Not a subsampled
-// score: kept for the range to calculate (subsampled runs were seen pairing
-// frames wrongly under load, 2026-11-02, so their cut is not yet trusted).
+// Slices a non-subsampled whole-video frame metric to [start, end). Subsampled scores are not sliced.
 bool cut_frames(FrameMetricResult& metric, long long start, std::optional<long long> end) {
     if (metric.frame.empty() || metric.frame.front() > start ||
         (metric.frame.size() > 1 && metric.frame[1] - metric.frame[0] != 1)) {
@@ -174,7 +155,7 @@ bool cut_frames(FrameMetricResult& metric, long long start, std::optional<long l
         values = std::vector(values.begin() + static_cast<std::ptrdiff_t>(from),
                              values.begin() + static_cast<std::ptrdiff_t>(to));
     };
-    const bool exact = metric.exact.size() == metric.values.size();  // the scores as calculated, where saved
+    const bool exact = metric.exact.size() == metric.values.size();  // Preserve exact unrounded array if present.
     keep(metric.frame);
     keep(metric.time);
     keep(metric.values);
@@ -186,13 +167,8 @@ bool cut_frames(FrameMetricResult& metric, long long start, std::optional<long l
     return true;
 }
 
-// A whole run's CVVDP as a ranged run of [start, end) scores it: the seconds
-// that start in the range, pooled again from their JODs as saved (float), as
-// a ranged run pools them (vship_run.cpp's cvvdp_result), each second up to
-// the next one's first frame or the range's end. The whole run's last second
-// ends where its run reached (cvvdp_frames_reached, saved since 2026-11-02);
-// without it, a range with that second is not cut. The first frame past the
-// seconds kept, or nothing when they cannot be cut.
+// Slices and re-pools a whole-video CVVDP timeline to [start, end), returning the frame index past the last kept window.
+// Requires `cvvdp_frames_reached` in provenance when the range includes the final window.
 std::optional<long long> cut_seconds(SequenceMetricResult& metric, long long start, std::optional<long long> end) {
     if (!metric.has_timeline() || metric.values.size() != metric.frame.size() ||
         metric.time.size() != metric.frame.size()) {
@@ -215,7 +191,7 @@ std::optional<long long> cut_seconds(SequenceMetricResult& metric, long long sta
         const std::optional<long long> next =
             at + 1 < metric.frame.size() ? std::optional<long long>(metric.frame[at + 1]) : reached;
         if (!next) {
-            return std::nullopt;  // the whole run's last second, of a length not saved
+            return std::nullopt;  // Final window length unknown (missing cvvdp_frames_reached).
         }
         first = std::min(first, at);
         const long long stop = end ? std::min(*next, *end) : *next;
@@ -232,15 +208,11 @@ std::optional<long long> cut_seconds(SequenceMetricResult& metric, long long sta
     keep(metric.frame);
     keep(metric.time);
     keep(metric.values);
-    metric.provenance.parameters.erase("cvvdp_frames_reached");  // a whole run's, which the cut is not
+    metric.provenance.parameters.erase("cvvdp_frames_reached");  // Whole-video metadata no longer applies after slicing.
     return windows.back().first + windows.back().frames;
 }
 
-// A whole run's score (`metric`, of the whole videos' folder with
-// `whole_context`) cut to `recipe`'s range, marked as the range's own
-// (range_frames): saved again with a run's other scores, it loads as one.
-// False where it cannot stand for the range: not a whole run's, no frame
-// rate to count the range's frames by, or nothing to cut (see above).
+// Slices a whole-video score to `recipe`'s range and stamps range_frames in provenance.
 bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nlohmann::json& whole_context) {
     if (!of_whole_videos(metric, recipe)) {
         return false;
@@ -252,13 +224,13 @@ bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
             return false;
         }
         const VideoInfo test = video_info_from_dict(whole_context.at("distorted_info"));
-        // CVVDP's whole seconds of a range of frames, as a run scores them.
+        // Align CVVDP frame ranges to whole-second boundaries, matching a real ranged run.
         const ComparedRange compared =
             std::holds_alternative<SequenceMetricResult>(metric)
                 ? cvvdp_seconds(recipe.compared_range(), fps, source.estimated_frame_count(),
                                 test.estimated_frame_count(), recipe.leads)
                 : recipe.compared_range();
-        // From the reference's lead on, as a run of the range is.
+        // Shift range by reference lead.
         const FrameRange range = with_leads(frame_range(compared, fps, 1, false), recipe.leads, 1);
         if (auto* frames = std::get_if<FrameMetricResult>(&metric)) {
             if (!cut_frames(*frames, range.start, range.end)) {
@@ -272,8 +244,7 @@ bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
         if (!reached) {
             return false;
         }
-        // Marked even where the range's nearest seconds are the whole
-        // videos' ("frame 5 to the end" at 24 fps), as a ranged run marks it.
+        // Always stamp range_frames even if rounded seconds span the full video, matching ranged runs.
         mark_range(seconds.provenance, FrameRange{range.start, *reached, 0, std::nullopt}, reached);
         return true;
     } catch (const nlohmann::json::exception&) {
@@ -283,10 +254,7 @@ bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
     }
 }
 
-// A folder's context.json, when it is one this app reads: of the current
-// format, whatever black-bar rule it was cut by (metric_cache.h's
-// black_bars_rule_version). Its videos' missing profiles are `recipe`'s
-// (with_profiles_read_now).
+// Reads a current-format context.json from `directory` and fills in missing codec profiles from `recipe`.
 std::optional<nlohmann::json> current_context(const std::filesystem::path& directory, const ComparisonRecipe& recipe) {
     std::optional<nlohmann::json> context = read_json(directory / "context.json");
     if (context && (!context->is_object() || !current_format(*context))) {
@@ -298,7 +266,7 @@ std::optional<nlohmann::json> current_context(const std::filesystem::path& direc
     return context;
 }
 
-// The folder `directory` with its context.json as current_context gives it.
+// Wraps `directory` and its parsed `context` into a SavedFolder with derived PairFacts.
 SavedFolder with_context(std::filesystem::path directory, nlohmann::json context) {
     PairFacts pair = pair_facts(context);
     return {std::move(directory), std::move(context), std::move(pair)};
@@ -324,7 +292,7 @@ std::optional<cache_parts::SavedFolder> cache_parts::folder_under_another_scaler
             base / format_folder / hash_of(source_identity, distorted_identity, other.identity());
         std::error_code ignored;
         if (!std::filesystem::is_directory(directory, ignored)) {
-            continue;  // as nearly always: told in less time than a file not there is looked for
+            continue;  // Fast path: avoid opening context.json when the directory does not exist.
         }
         std::optional<nlohmann::json> context = current_context(directory, other);
         if (context && made_with_another_scaler(*context, other) &&
@@ -337,9 +305,7 @@ std::optional<cache_parts::SavedFolder> cache_parts::folder_under_another_scaler
 
 namespace {
 
-// The folder that holds `recipe`'s scores, with its context.json: `directory`,
-// the one of its name or found by its files, or one under another scaling
-// algorithm's name. Nothing where `directory` holds another algorithm's.
+// Returns `directory`'s SavedFolder (or one misnamed under another scaler), or nullopt if it belongs to another scaler.
 std::optional<SavedFolder> folder_of_recipe(const std::filesystem::path& base, const std::filesystem::path& source,
                                             const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                             const std::filesystem::path& directory) {
@@ -353,15 +319,8 @@ std::optional<SavedFolder> folder_of_recipe(const std::filesystem::path& base, c
     return with_context(directory, std::move(*context));
 }
 
-// Black bars "Source only": Auto's saved scores of the same comparison,
-// where they are Source only's. They are when Auto
-// compared the test video at its whole frame: every route treats a box of
-// the whole frame as no box (CropBox::is_noop), and common_picture then
-// leaves the source's box as detected, the box Source only cuts. A
-// resolution test runs the same code in both modes (both its crops are the
-// source's). Where this recipe saved a comparison of its own, Auto's must
-// have cut the same source box. The folder by its hash, not recipe_directory:
-// a lookup must not move Auto's legacy folder while a save may write to it.
+// For Source-only black-bar mode, returns the Auto-mode folder if Auto left the test video uncropped
+// (and matched `own`'s source crop, if present). Uses the direct hash path to avoid renaming legacy folders.
 std::optional<SavedFolder> auto_folder_for_source_only(const std::filesystem::path& base,
                                                        const std::filesystem::path& source,
                                                        const std::filesystem::path& distorted,
@@ -397,8 +356,7 @@ std::optional<SavedFolder> auto_folder_for_source_only(const std::filesystem::pa
     return found;
 }
 
-// Whether two contexts are of one comparison: the same black bars cut and
-// the same resolution test, so that one's scores stand for the other's.
+// True if two context.json objects share the same crops and resolution-test target.
 bool same_crops(const nlohmann::json& context, const nlohmann::json& other) {
     for (const char* field : {"source_crop", "distorted_crop", "resample_target"}) {
         if (context.value(field, nlohmann::json()) != other.value(field, nlohmann::json())) {
@@ -408,8 +366,7 @@ bool same_crops(const nlohmann::json& context, const nlohmann::json& other) {
     return true;
 }
 
-// The whole videos' recipe of a range: no range, in no unit (a range unit
-// left set would put "range_unit" in its identity, a folder never saved).
+// Clears range fields (and resets range_unit so it is omitted from recipe.identity()).
 ComparisonRecipe whole_video_recipe(ComparisonRecipe recipe) {
     recipe.range_start = 0;
     recipe.range_end = 0;
@@ -417,11 +374,7 @@ ComparisonRecipe whole_video_recipe(ComparisonRecipe recipe) {
     return recipe;
 }
 
-// A range's comparison over the whole videos: its folder (by its hash, as
-// auto_folder_for_source_only finds Auto's) and context, whose scores are cut
-// to the range (cut_to_range). Nothing for a recipe of the whole videos, or
-// where the range saved a comparison of its own with other black bars (an
-// older crop detection's whole-video scores).
+// Returns the whole-video folder for a ranged `recipe` (matching `own`'s crops if present) so scores can be sliced.
 std::optional<SavedFolder> whole_video_folder(const std::filesystem::path& base, const std::filesystem::path& source,
                                               const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                               const SavedFolder* own) {
@@ -437,10 +390,7 @@ std::optional<SavedFolder> whole_video_folder(const std::filesystem::path& base,
     return found;
 }
 
-// Whether a comparison's context scaled neither video: no resolution test,
-// no video scaled to its first frames' size (VideoInfo::scaled_to), and the
-// two the same size after their crops. The scaling algorithm and direction
-// then change nothing in the pictures compared.
+// True if neither video was scaled (no resample test, no mid-stream size change, identical cropped dimensions).
 bool scaled_nothing(const nlohmann::json& context) {
     try {
         if (python_truthy(context.value("resample_target", nlohmann::json()))) {
@@ -470,12 +420,7 @@ bool cache_parts::made_with_another_scaler(const nlohmann::json& context, const 
 
 namespace {
 
-// The same comparison's folders under the other scaling algorithms and
-// directions, where it scaled nothing (scaled_nothing): their scores are
-// this recipe's, whose identity holds both, so that choosing another
-// algorithm does not calculate them again. Nothing for a resolution test,
-// which scales; nor where this recipe's own comparison scaled, which theirs
-// with the same crops did too.
+// Finds cached folders for the same unscaled comparison saved under other scaling algorithms or directions.
 std::vector<SavedFolder> unscaled_folders(const std::filesystem::path& base, const std::filesystem::path& source,
                                           const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                           const SavedFolder* own) {
@@ -494,7 +439,7 @@ std::vector<SavedFolder> unscaled_folders(const std::filesystem::path& base, con
             ComparisonRecipe other = recipe;
             other.scale_algorithm = algorithm;
             other.scale_direction = direction;
-            // Under its name today, and the default algorithm's under its older one too.
+            // Check both current and legacy (pre-2026-10-03) identity hashes.
             std::vector<nlohmann::json> names{other.identity()};
             if (nlohmann::json older = older_identity(other); older != names.front()) {
                 names.push_back(std::move(older));
@@ -512,15 +457,10 @@ std::vector<SavedFolder> unscaled_folders(const std::filesystem::path& base, con
     return found;
 }
 
-// Whether a SSIMULACRA2 or Butteraugli score is Vship's, as
-// auto_perceptual_candidates ranks them.
+// True if `metric` was produced by Vship (preferred over CPU for auto-device GPU requests).
 bool made_by_vship(const LoadedMetric& metric) { return is_vship_id(provenance_of(metric).implementation_compatibility_id); }
 
-// The score found so far for `spec` (`own`), or another folder's
-// (`load_other`, loaded only when needed) where there is none so far, or
-// where it is the CPU's and the other's is Vship's for SSIMULACRA2 or
-// Butteraugli set to the GPU: one folder's candidates rank Vship's first
-// (auto_perceptual_candidates), and so do several.
+// Picks between `own` and `load_other()` (evaluated lazily), preferring Vship over CPU for GPU auto-perceptual requests.
 std::optional<LoadedMetric> better_of(std::optional<LoadedMetric> own,
                                       const std::function<std::optional<LoadedMetric>()>& load_other,
                                       const MetricRequestSpec& spec, Device backend) {
@@ -535,16 +475,12 @@ std::optional<LoadedMetric> better_of(std::optional<LoadedMetric> own,
     return own;
 }
 
-// The comparison a recipe's folder holds, from its context.json, with the
-// scores loaded from it (`results`, for the requests `loaded_for`), and its
-// label; nothing when the context cannot be read.
+// Reconstructs a ComparisonResult and label from `context`, populated with `results`. Returns nullopt if malformed.
 std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
     const nlohmann::json& context, const ComparisonRecipe& recipe, MetricResultSet results,
     const std::vector<MetricRequestSpec>& loaded_for) {
     try {
-        // A context saved before some of these fields were recorded lacks
-        // them: the recipe's values stand in, the comparison found under the
-        // recipe being the same one.
+        // Fall back to `recipe` defaults for fields missing from older context.json files.
         ComparisonResult result;
         result.source = platform::path_from_text(context.at("source").get<std::string>());
         result.distorted = platform::path_from_text(context.at("distorted").get<std::string>());
@@ -561,9 +497,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
                                      ? algorithm.get<std::string>()
                                      : recipe.scale_algorithm;
         result.resample_target = recipe.resample_test;
-        // Each video's lead: the recipe's, else as the context recorded it
-        // (a saved comparison read without one). A damaged one throws: the
-        // comparison is not read, rather than read with no lead.
+        // Use recipe leads, overridden by any leads stored in context (throws on corrupt lead data).
         result.leads = recipe.leads;
         read_lead_frames(field_of(context, "recipe"), result);
         if (const nlohmann::json target = context.value("resample_target", nlohmann::json()); python_truthy(target)) {
@@ -571,15 +505,13 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         }
         if (recipe.resample_test && algorithm.is_string() && !algorithm.get<std::string>().empty() &&
             algorithm.get<std::string>() != recipe.resample_test->scaler) {
-            // A test saved before tests had a scaling algorithm of their own
-            // was made with the Options one, under the default's identity:
-            // another algorithm made another test video.
+            // Legacy resolution test saved with a different scaler under the default identity; reject.
             return std::nullopt;
         }
         result.compared_frame_count = context.value("compared_frame_count", 0LL);
         result.frames_short =
             frames_short_from_json(context.value("frames_short", nlohmann::json()), result.source, result.distorted);
-        // 0 too: the part's packets were read and gave it no rate (not read again at each load).
+        // Accept 0 as well (means packets were read and yielded no bitrate; avoids re-reading).
         if (const nlohmann::json rate = context.value("scored_bit_rate", nlohmann::json());
             rate.is_number_integer() && rate.get<long long>() >= 0) {
             result.scored_bit_rate = rate.get<long long>();
@@ -598,9 +530,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         result.model_choice_hdr = optional_string("model_choice_hdr");
         result.metric_results = std::move(results);
         if (!context.contains("frames_short")) {
-            // Saved before a run kept its frame pairing's verdict (or with none to keep): made as the run
-            // makes it, from the saved lengths and scores, for a run of the videos to their ends. Its
-            // subsampling is its requests' step.
+            // Recompute frames_short for legacy caches saved before it was stored.
             int step = 1;
             for (const MetricRequestSpec& spec : loaded_for) {
                 step = std::max(step, spec.coverage ? spec.coverage->step : 1);
@@ -625,13 +555,10 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
     }
 }
 
-// The frames a range compares, as a run of it counts them: those of
-// [start, end) that both videos have (a comparison over the whole videos
-// counts them all).
+// Computes the expected compared frame count for `recipe`'s range within both videos.
 long long range_frame_count(const ComparisonResult& result, const ComparisonRecipe& recipe) {
     const double fps = result.source_info.fps;
-    // The reference's frames (frame_range.h): the pairs start at its lead and end where either video does,
-    // the test video's end moved by the leads.
+    // Reference-indexed pair count accounting for both streams' lead frames.
     const long long video_frames =
         recipe.leads.pairs_end(result.source_info.estimated_frame_count(),
                                result.distorted_info.estimated_frame_count());
@@ -644,7 +571,7 @@ long long range_frame_count(const ComparisonResult& result, const ComparisonReci
 
 void cache_parts::forget_scores_of_another_picture(const std::filesystem::path& directory,
                                                    const nlohmann::json& context) {
-    // (its crops only: no profiles to fill)
+    // Only comparing crop boxes here; no need to populate codec profiles.
     const std::optional<nlohmann::json> saved = current_context(directory, ComparisonRecipe{});
     if (!saved || same_crops(*saved, context)) {
         return;
@@ -653,7 +580,7 @@ void cache_parts::forget_scores_of_another_picture(const std::filesystem::path& 
     for (std::filesystem::directory_iterator entry(directory, error), end; !error && entry != end;
          entry.increment(error)) {
         if (entry->path().extension() == ".npz") {
-            std::error_code not_removed;  // left: the context's own check (made_by, range) still applies
+            std::error_code not_removed;  // Ignore busy-file errors; metadata checks still guard against reuse.
             std::filesystem::remove(entry->path(), not_removed);
         }
     }
@@ -661,16 +588,14 @@ void cache_parts::forget_scores_of_another_picture(const std::filesystem::path& 
 
 namespace {
 
-// The folders whose scores answer a recipe's requests.
+// Candidate cache folders that can supply scores for a recipe.
 struct RecipeFolders {
     std::optional<SavedFolder> own;
-    // Auto's, for black bars set to Source only (auto_folder_for_source_only).
+    // Auto-crop folder reusable when recipe uses Source-only crop mode.
     std::optional<SavedFolder> automatic;
-    // For a range: the whole videos', whose scores are cut to it, and, for
-    // Source only, Auto's over the whole videos.
+    // Whole-video folders (direct and Auto-crop) sliceable for ranged recipes.
     std::optional<SavedFolder> whole, automatic_whole;
-    // The same comparison's with another scaling algorithm or direction, where
-    // it scaled nothing.
+    // Alternate scaler/direction folders reusable when no scaling occurred.
     std::vector<SavedFolder> unscaled;
 
     bool none() const { return !own && !automatic && !whole && !automatic_whole && unscaled.empty(); }
@@ -686,8 +611,7 @@ RecipeFolders recipe_folders(const std::filesystem::path& base, const std::files
     const SavedFolder* own = address(found.own);
     found.automatic = auto_folder_for_source_only(base, source, distorted, recipe, own);
     found.whole = whole_video_folder(base, source, distorted, recipe, own);
-    // With no comparison of the range's own, Auto's over the range must have cut
-    // the same source box as the whole videos' Source only: one result takes both.
+    // Require matching source crops when combining `whole` and `automatic` without an `own` folder.
     if (found.whole && found.automatic &&
         found.whole->context.value("source_crop", nlohmann::json()) !=
             found.automatic->context.value("source_crop", nlohmann::json())) {
@@ -703,8 +627,7 @@ RecipeFolders recipe_folders(const std::filesystem::path& base, const std::files
     return found;
 }
 
-// The score of `spec` in `folders`, the first of them that has one
-// (better_of). `others`: in another recipe's than the request's too.
+// Loads `spec` from `folders`, consulting fallback folders if `others` is true.
 std::optional<LoadedMetric> load_from(const RecipeFolders& folders, const MetricRequestSpec& spec, Device backend,
                                       const ComparisonRecipe& recipe, bool others) {
     std::optional<LoadedMetric> metric;
@@ -739,9 +662,7 @@ std::optional<LoadedMetric> load_from(const RecipeFolders& folders, const Metric
     return metric;
 }
 
-// The comparison `folders` hold of `recipe` with the scores loaded from them
-// (`results`, for the requests `loaded_for`), and its label: as the recipe's
-// own folder says it, else as another recipe's.
+// Builds the ComparisonResult and label from the highest-priority available folder in `folders`.
 std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     const RecipeFolders& folders, const ComparisonRecipe& recipe, MetricResultSet results,
     const std::vector<MetricRequestSpec>& loaded_for) {
@@ -750,8 +671,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
         return comparison_from(own->context, recipe, std::move(results), loaded_for);
     }
     if (!automatic && !whole && !automatic_whole) {
-        // Only another scaling algorithm's or direction's: the same
-        // comparison, its crops and frames as they are, made with this one.
+        // Reused from an unscaled alternate scaler/direction; stamp the requested scaler/direction.
         auto found = comparison_from(unscaled.front().context, recipe, std::move(results), loaded_for);
         if (found) {
             found->first.scale_algorithm = recipe.scale_algorithm;
@@ -759,10 +679,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
         }
         return found;
     }
-    // This recipe's folder has no context this app reads: another recipe's
-    // comparison. Auto's as a Source-only run gives it (the test video at its
-    // full frame, which Auto's box is; a resolution test's crops are both the
-    // source's in either mode); the whole videos' with the range's frames.
+    // Adapt fallback context (Auto or whole-video) to match the requested Source-only or ranged recipe.
     const bool from_auto = automatic || !whole;
     const SavedFolder& other = automatic ? *automatic : whole ? *whole : *automatic_whole;
     auto found = comparison_from(other.context, recipe, std::move(results), loaded_for);
@@ -771,13 +688,13 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     }
     if (found && !automatic) {
         found->first.compared_frame_count = range_frame_count(found->first, recipe);
-        found->first.frames_short.reset();  // the whole videos' (frame_pairing.h), not a range's
-        found->first.scored_bit_rate.reset();  // read for the range's frames as it ends
+        found->first.frames_short.reset();     // Whole-video pairing verdict does not apply to a sub-range.
+        found->first.scored_bit_rate.reset();  // Sub-range bitrate is computed when the run finishes.
     }
     return found;
 }
 
-// load_result, before the files' current paths are given to the result.
+// Core implementation of load_result() before updating paths to the current file locations.
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
@@ -791,7 +708,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     const auto load = [&](const MetricRequestSpec& spec) {
         const auto chosen = backends.find(spec.key);
         const Device backend = chosen == backends.end() ? Device::gpu : chosen->second;
-        // After a Recalculate, not answered by the scores it means to replace.
+        // Do not borrow from fallback folders for metrics explicitly being recalculated.
         const bool others = !not_from_other_recipes.contains(spec.key);
         if (std::optional<LoadedMetric> metric = load_from(folders, spec, backend, recipe, others)) {
             std::visit([&results](auto&& loaded) { results.add(std::move(loaded)); }, std::move(*metric));
@@ -810,7 +727,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     if (results.empty()) {
         return std::nullopt;
     }
-    std::vector<MetricRequestSpec> loaded_for = specs;  // the requests a loaded score answers
+    std::vector<MetricRequestSpec> loaded_for = specs;  // All specs whose scores may be in `results`.
     append(loaded_for, supplemental);
     return comparison_in(folders, recipe, std::move(results), loaded_for);
 }
@@ -825,18 +742,13 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
     auto found = load_saved_result(base, source, distorted, recipe, specs, backends, supplemental,
                                    not_from_other_recipes, reads);
     if (found) {
-        // The files as they are now: the folder may be one saved for them
-        // under other paths (recipe_directory), its context.json naming those.
-        // Their details' paths too, which a run file exported from the row
-        // keeps, and Video Compare decodes once it is loaded: `distorted` is
-        // the file decoded (a companion row's or a resolution test's identity
-        // file), and a resolution test decodes the reference.
+        // Update stored paths to the current file locations (folder may have been matched after a move/rename/remux).
+        // Resolution tests always decode `source` for both sides.
         found->first.source = source;
         found->first.distorted = distorted;
         found->first.source_info.path = source;
         found->first.distorted_info.path = found->first.resample_target ? source : distorted;
-        // A folder saved before files were recorded is recorded by the
-        // caller, once the scores are shown (record_saved_files).
+        // Missing identity.json files are backfilled later via record_saved_files().
     }
     return found;
 }
@@ -844,16 +756,14 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
                         const std::filesystem::path& distorted, const ComparisonRecipe& recipe, StreamReads* reads) {
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe, reads);
-    // Only a comparison saved and not yet recorded: the index is told of a
-    // change (two commits, its folder read) only where there will be one.
+    // Only open a FolderEdit when identity.json is actually missing to avoid needless index updates.
     std::error_code error;
     if (std::filesystem::exists(directory / "context.json", error) &&
         !std::filesystem::exists(directory / "identity.json", error)) {
         FolderEdit edit(directory);
         record_identity(edit, directory, source, distorted, recipe, true);
     }
-    // A file found by its stream at another path or time: recorded, for the
-    // next process to find it by its path.
+    // Persist any stream-confirmed relocated paths so future lookups match by path directly.
     record_confirmed(directory);
 }
 
@@ -881,9 +791,7 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
     const bool ranged = recipe.range_end > 0;
     std::vector<std::pair<nlohmann::json, double>> saved =
         other_parameters(own ? own->directory : directory, *spec, ranged, recipe);
-    // Auto's other displays too, and another scaling algorithm's or
-    // direction's where nothing was scaled, where this recipe has none of its
-    // own: load_result would take them (not after a Recalculate of CVVDP).
+    // Also include other-display CVVDP scores from Auto and unscaled fallback folders unless recalculating CVVDP.
     std::vector<std::filesystem::path> others;
     if (!not_from_other_recipes.contains("cvvdp")) {
         const SavedFolder* known = own ? &*own : nullptr;
@@ -908,7 +816,7 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
         try {
             found.scores.emplace_back(CvvdpSettings::from_parameters(parameters), score);
         } catch (const std::invalid_argument&) {
-            continue;  // a display CVVDP cannot model, as a hand-edited file can say
+            continue;  // Skip unrecognized or hand-edited display presets.
         } catch (const nlohmann::json::exception&) {
             continue;
         }
@@ -925,7 +833,7 @@ std::optional<std::pair<ComparisonResult, std::string>> cache_parts::comparison_
     if (!context.is_object()) {
         return std::nullopt;
     }
-    // No recipe to stand in for what an old context lacks: the defaults do.
+    // No caller recipe available; use defaults for fields absent from older contexts.
     return comparison_from(context, ComparisonRecipe{}, MetricResultSet{}, {});
 }
 

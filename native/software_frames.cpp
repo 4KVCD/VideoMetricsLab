@@ -1,75 +1,18 @@
-// software_frames: decodes a video on the CPU in the scoring process and
-// hands back its pictures cropped and laid out as the GPU metrics read them.
-// It is for the videos FFmpeg would decode in software, the counterpart of
-// nvdec_frames.cpp, vpl_frames.cpp and amf_frames.cpp, with the same C API
-// (decoder_abi.h).
+// software_frames: in-process CPU, macOS VideoToolbox, and Windows Vulkan ProRes decoder library
+// implementing the shared C ABI (`decoder_abi.h`), avoiding the ~60-80 fps 4K Windows pipe bottleneck.
 //
-// Don't pipe these videos to the scoring process from FFmpeg: every picture
-// goes through raw, 25 MB a frame at 4K, and a Windows pipe carries 60-80
-// such frames a second however fast the decoding is. Here they are decoded
-// in this process by FFmpeg's own decoders: FFmpeg 9.0.2's libavcodec and
-// libavutil, built for the app with only the decoders below (LGPL;
-// resources/tools/ffmpeg, from scripts/build_ffmpeg_decoders.ps1). AV1 is
-// decoded by dav1d (BSD; beside them, from scripts/build_dav1d.ps1), because
-// this FFmpeg has no dav1d wrapper and FFmpeg's own AV1 decoder only drives a
-// GPU's; AV2, which FFmpeg does not decode, by splot (an AV2 decoder in
-// Rust; scripts/build_splot.ps1). The app loads them
-// (cpp/core/src/decoder_library.cpp) and hands them over with nvf_set_libraries;
-// this library links none. It is compiled against FFmpeg's headers
-// (native/ffmpeg) and refuses libraries of another major version; of dav1d
-// and splot it mirrors the few structures it uses (dav1d/dav1d_api.h,
-// av2/splot_api.h), checked against their versions. The app feeds the packets FFmpeg copies out of the container
-// with their timestamps (a raw stream's made up), as for the GPU decoders;
-// AV2's units, which FFmpeg cannot read, come from the app's own reader.
+// Uses dynamically loaded bundled libraries passed via `nvf_set_libraries` (libavcodec/libavutil, dav1d
+// for AV1, and optional splot for AV2) without link-time dependencies, checking major API versions at bind time.
+// Supports 4:2:0/4:2:2/4:4:4 chroma, stream film grain (`Params::film_grain`), zero-copy plane lending
+// (`nvf_slot_planes`), band-parallel CPU scaling (`scale_filter.h`, including two-step resolution tests),
+// and in-process libavformat previews/packet listing (`nvf_set_demuxer`).
 //
-// Their pictures are the same as FFmpeg's decode, sample for sample.
-// 4:2:2 and 4:4:4 ones (nvf_open_stream) are handed back so (for Vship), as
-// their luma alone, or 4:2:0, their chroma halved as FFmpeg's format filter
-// halves it (make_420_chroma). H.265's and 4:2:2 ProRes a Mac's hardware
-// decodes too (nvf_open_videotoolbox_stream), and ProRes on Windows a
-// graphics card, with FFmpeg's Vulkan decoder (nvf_open_vulkan_stream), whose
-// pictures can stay on the GPU (software/vulkan_pictures.h).
+// Damaged streams are handed off to the user's FFmpeg (error concealment varies across FFmpeg versions):
+// libavcodec `AV_LOG_ERROR` events and dav1d/splot errors stop decoding so the app can fall back.
 //
-// The film grain a stream asks for is as the video is scored (Params::film_grain):
-// left out, its parameters exported; or added, VVC's H.274 by VVdeC (FFmpeg's
-// libvvdec, of either model at any depth), AFGS1 as FFmpeg 9 adds it and
-// AV1's by dav1d, AV2's by splot; or, the grain not known, as the decoders add it by
-// themselves (FFmpeg's H.274 at 8 bits only). Pictures are held as the
-// decoder made them, by reference, until the caller has downloaded them or
-// read them where they are (nvf_slot_planes, for a picture a download would
-// only copy). nvf_download makes the one CPU pass a picture costs, straight
-// into the caller's buffer: it copies the crop's planes, aligns 10-bit
-// samples as asked and widens 8-bit ones as FFmpeg widens them, or scales
-// the crop with the GPU decoders' filters (scale_filter.h), in bands of rows
-// on a few threads (scale_bands.h), as FFmpeg's scale filter scales in
-// slices; a resolution test's in two steps (two_steps), as its two scale
-// filters do.
-//
-// A damaged stream is left to FFmpeg. Its decoders conceal damage, and one
-// FFmpeg's concealment is not another's: on a stream with a few garbled
-// packets, FFmpeg 9 lost 200 frames where 7.1 gave every one. The FFmpeg the
-// app runs is the user's, of whatever version. libavcodec reports
-// what it finds at its error level, which this library counts (the log goes
-// nowhere else: ffmpeg.exe's is read by the app, but this one would print to
-// the scoring process's console), and dav1d or splot fails decoding: either stops
-// decoding here, and the run is made again through FFmpeg.
-//
-// One thread feeds the packets (nvf_push, nvf_finish) and waits for a free
-// slot when the pool is full; nvf_pop, nvf_download, nvf_slot_planes and
-// nvf_release come from another.
-//
-// Black-bar detection's keyframe previews are decoded here too, demuxer
-// and all (nvf_keyframe_luma, with libavformat: nvf_set_demuxer): one
-// picture each, for which starting and ending an ffmpeg.exe cost 23 ms (of
-// 80 ms for a 1080p H.264 preview), and a filter, Y4M and a pipe more.
-//
-// The parts, in software/: libraries.h (FFmpeg, dav1d and splot as bound, and
-// whose an FFmpeg error is), decoder.h (a decoder, its slots and pictures) with
-// planar_pictures.h (copying and scaling them), libavcodec_decoding.h,
-// dav1d_decoding.h and splot_decoding.h (one library each), file_reading.h with
-// keyframe_previews.h, frame_previews.h (with one_keyframe.h) and
-// packet_listing.h (what is read from a file here). This file has the calls the
-// app makes, and which library decodes a video.
+// Sub-headers in `native/software/`: `libraries.h`, `decoder.h`, `planar_pictures.h`, `libavcodec_decoding.h`,
+// `dav1d_decoding.h`, `splot_decoding.h`, `file_reading.h`, `keyframe_previews.h`, `frame_previews.h`,
+// `one_keyframe.h`, `sampled_keyframes.h`, `packet_listing.h`, and `vulkan_pictures.h`.
 
 #include <cstddef>
 #include <cstdint>
@@ -98,19 +41,15 @@
 
 // --------------------------------------------------------------------- API
 
-// What is wrong with the libraries nvf_set_libraries was given (empty: nothing).
+// Copies any library-binding error message from `nvf_set_libraries` into `out` and returns its length.
 NVF_API int nvf_libraries_error(char *out, int size) {
     std::lock_guard<std::mutex> lock(g_libraries_lock);
     copy_text(out, size, g_libraries_error);
     return static_cast<int>(g_libraries_error.size());
 }
 
-// The libraries to decode with, loaded by the app (their module handles):
-// its FFmpeg's libavutil and libavcodec, dav1d and splot (any may be null).
-// 0 when all work; else what is wrong, in nvf_open's and nvf_supports'
-// refusals. Bound by the first call only: the app's software and
-// VideoToolbox decoders each hand over the same libraries, and a second
-// binding would rewrite the functions while the other decodes.
+// Binds dynamically loaded libavutil, libavcodec, dav1d, and optional splot handles once for the process.
+// Returns 0 if all required libraries bound cleanly, or `NVF_ERROR` (details in `nvf_libraries_error`).
 NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot) {
     std::lock_guard<std::mutex> lock(g_libraries_lock);
     if (g_libraries_set) return g_libraries_result;
@@ -170,11 +109,8 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
     return g_libraries_result;
 }
 
-// What black-bar keyframe previews need beyond nvf_set_libraries' (their
-// module handles, after it): FFmpeg's libavformat, and more of its
-// libavutil's and libavcodec's functions. 0 when they work; else what is
-// wrong (`error`), and nvf_keyframe_luma refuses every preview. Bound by
-// the first call only.
+// Binds libavformat and extra libavutil/libavcodec symbols once for in-process previews and packet listing.
+// Returns 0 on success or `NVF_ERROR` (reason written to `error`).
 NVF_API int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *error, int error_size) {
     std::lock_guard<std::mutex> lock(g_libraries_lock);
     if (!g_demux_set) {
@@ -214,17 +150,8 @@ NVF_API int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *e
     return g_demux_ready ? 0 : NVF_ERROR;
 }
 
-// The luma of the picture ffmpeg.exe's `-thread_type slice -skip_frame nokey
-// -noaccurate_seek -ss <start> -noautorotate -i <path> -map 0:V:0 -frames:v 1
-// -vf extractplanes=y` gives (crop_keyframes.h's keyframe_preview_command),
-// at 8 bits, decoded here instead of by a program of its own: the keyframe
-// the seek lands on. `path` in UTF-8, `start_us` -ss's time in
-// microseconds. `stop` is asked between steps and as libavformat waits
-// (nonzero: stop, which it may also hold off while the run is paused);
-// `target` gives where the luma goes. NVF_FRAME: written; NVF_END: the file
-// ended with no keyframe; NVF_ABORTED: stopped; NVF_ERROR: left to ffmpeg.exe,
-// why in `error` (a codec, format or container not decoded here, an error
-// FFmpeg reported, libavformat not bundled).
+// In-process replacement for `keyframe_preview_command`: seeks `path` (UTF-8) to `start_us` and writes the
+// first decoded keyframe's 8-bit luma to `target`. Returns `NVF_FRAME`, `NVF_END`, `NVF_ABORTED`, or `NVF_ERROR`.
 NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall stop, LumaTarget target, void *context,
                               char *error, int error_size) {
     {
@@ -239,18 +166,15 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
     for (const bool alone : {true, false}) {
         KeyframeDecode k;
         result = decode_keyframe(k, path, start_us, alone, stop, target, context, why);
-        // Its packet alone gave no picture: with those after it
+        // If flushing VVdeC after the keyframe alone produced no picture, retry with following packets.
         if (result == NVF_FRAME || result == NVF_ABORTED || !k.ended_early) break;
     }
     copy_text(error, error_size, why);
     return result;
 }
 
-// The keyframes of `path` a seek to each of `count` times lands on (`times_us`, in microseconds from the file's
-// start, in order), each given to `sink` once: its time from the video's start and its luma as it was decoded. The
-// file and the decoder stay open from one to the next, and a keyframe that fails to decode is left out. `stop` as
-// nvf_keyframe_luma's. NVF_END: all done; NVF_ABORTED: stopped; NVF_TIMEOUT: given up, as the file has no index and
-// a seek reads on and on through it; NVF_ERROR: left to ffmpeg.exe, why in `error` (as nvf_keyframe_luma's).
+// Samples unique keyframes at `times_us[0..count)` keeping file and decoder open, delivering each luma to `sink`.
+// Returns `NVF_END`, `NVF_ABORTED`, `NVF_TIMEOUT` (unindexed file), or `NVF_ERROR` (fall back to FFmpeg).
 NVF_API int nvf_sampled_keyframes(const char *path, const long long *times_us, int count, StopCall stop,
                                   KeyframeSink sink, void *context, char *error, int error_size) {
     {
@@ -270,21 +194,9 @@ NVF_API int nvf_sampled_keyframes(const char *path, const long long *times_us, i
     return result;
 }
 
-// For each of `previews` times, in order: the lumas of the `count` pictures
-// ffmpeg.exe's `-ss <start> -noautorotate -i <path> -map 0:V:0 -frames:v
-// <count> -vf extractplanes=y -fps_mode passthrough` gives
-// (crop_previews.cpp's preview_command in software: a black-bar preview's own
-// frames, from the keyframe the seek lands on, those before the time
-// trimmed), each at 8 bits where `target` says, decoded here on `threads`
-// threads instead (FFmpeg's own decoders: H.264, HEVC, VP9, MPEG-2): one
-// preview's after another's, each once. Only for the first times, whose seeks
-// land on one keyframe, one at least: those are decoded once for them all.
-// Before the lumas are written, all known to be ffmpeg.exe's, `pictures`
-// gets how many each time has: -1 for those not decoded.
-// NVF_FRAME: `count` each (stopped, those that had them by then); NVF_END: the
-// file ended first; NVF_ABORTED: stopped before any had (`stop` as
-// nvf_keyframe_luma's); NVF_ERROR: left to ffmpeg.exe, why
-// in `error`.
+// In-process replacement for `preview_command`: decodes `count` 8-bit luma frames at each leading timestamp
+// in `starts_us[0..previews)` sharing the first seek's keyframe, writing per-target counts to `pictures` (-1 if not covered).
+// Returns `NVF_FRAME`, `NVF_END`, `NVF_ABORTED`, or `NVF_ERROR` (fall back to FFmpeg).
 NVF_API int nvf_previews_luma(const char *path, const long long *starts_us, int previews, int count, int threads,
                               StopCall stop, LumaTarget target, void *context, int *pictures, char *error,
                               int error_size) {
@@ -311,12 +223,11 @@ NVF_API int nvf_previews_luma(const char *path, const long long *starts_us, int 
                 const auto kept = std::count_if(begin, begin + count, [](const AVFrame *picture) { return picture; });
                 pictures[i] = i < answered ? static_cast<int>(kept) : -1;
             }
-            // The decoder's own pictures, a third of the memory held, freed before the lumas take theirs (an error it
-            // reports from here on is a later picture's)
+            // Free the decoder context (~1/3 of peak RAM) before allocating output luma buffers; ignore teardown logs.
             k.past_keyframe = !k.failure();
             g_av.avcodec_free_context(&k.decoder);
             for (size_t at = 0; at < answered * each; at++) {
-                if (!k.kept[at]) continue;  // the file ended first
+                if (!k.kept[at]) continue;  // File reached EOF before collecting all `count` frames.
                 const int written = write_luma(k, k.kept[at], target, context, why);
                 if (written != NVF_FRAME) {
                     result = written;
@@ -354,13 +265,12 @@ NVF_API int nvf_list_packets(const char *path, const char *format_name, const Pa
 
 namespace {
 
-// Which library decodes a video of `params`: libavcodec, dav1d or splot in
-// software, or libavcodec with VideoToolbox when asked.
+// Maps a software codec ID to its decode engine (dav1d for AV1, splot for AV2, libavcodec otherwise).
 Engine software_engine(int codec) {
     return codec == CODEC_AV1 ? Engine::dav1d : codec == CODEC_AV2 ? Engine::splot : Engine::libavcodec;
 }
 
-// Whether `codec` is decoded here, or why not.
+// Returns true if `codec` can be decoded in software with the bound libraries, or sets `why`.
 bool decodes(int codec, std::string &why) {
     std::lock_guard<std::mutex> lock(g_libraries_lock);
     if (codec == CODEC_AV1 || codec == CODEC_AV2) {
@@ -380,8 +290,7 @@ bool decodes(int codec, std::string &why) {
     return true;
 }
 
-// Starts dav1d (AV1) or splot (AV2), the film grain added unless the video
-// is scored without it. False (why) where it cannot start.
+// Opens dav1d (AV1) or splot (AV2) with `apply_grain`, or sets `why` on failure.
 bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
     const bool dav1d = d->engine == Engine::dav1d;
     if (dav1d ? open_dav(d, g_dav1d, apply_grain) : open_splot(d, apply_grain)) return true;
@@ -391,8 +300,7 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 
 }  // namespace
 
-// nvf_open's and the GPU decoders': the decoder of a video by `engine`,
-// software_engine's, VideoToolbox's or Vulkan's.
+// Shared opener for software, VideoToolbox, and Vulkan decoders.
 static void *open_decoder(const Params *params, const StreamFormat &format, Engine engine, char *error,
                           int error_size) {
     if (const char *problem = params_problem(*params, true)) {
@@ -423,9 +331,8 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     return open_decoder(params, StreamFormat{}, software_engine(params->codec), error, error_size);
 }
 
-// Whether `engine` is given a `codec` video of ChromaFormat `chroma` at
-// `bit_depth`: 4:2:0, and in software 4:2:2 and 4:4:4 of any codec; on the GPU
-// 10-bit ProRes 422, and H.265's with VideoToolbox.
+// Returns true if `engine` supports `codec`/`bit_depth`/`chroma` (all 4:2:0; CPU supports 4:2:2/4:4:4;
+// GPU supports 10-bit ProRes 422 and VideoToolbox HEVC 4:2:2/4:4:4).
 static bool takes_layout(Engine engine, int codec, int bit_depth, int chroma) {
     if (chroma == CHROMA_420) return true;
     if (chroma != CHROMA_422 && chroma != CHROMA_444) return false;
@@ -434,8 +341,7 @@ static bool takes_layout(Engine engine, int codec, int bit_depth, int chroma) {
     return engine == Engine::videotoolbox && codec == CODEC_HEVC;
 }
 
-// open_decoder for a video whose chroma format `format` says (takes_layout);
-// cropped on even rows and columns as every other.
+// Validates `format` against `takes_layout` and delegates to `open_decoder`.
 static void *open_stream_decoder(const Params *params, const StreamFormat *format, Engine engine, char *error,
                                  int error_size) {
     const bool known = takes_layout(engine, params->codec, params->bit_depth, format->chroma);
@@ -452,16 +358,14 @@ NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, 
 }
 
 #ifdef _WIN32
-// The decoder of a 4:2:2 ProRes video by FFmpeg's Vulkan decoder, on Vulkan's GPU number Params::device: the app's
-// "vulkan" decoder (gpu_decoders.cpp), which shares this library with the software one.
+// Opens FFmpeg's Vulkan 4:2:2 ProRes decoder on Vulkan GPU ordinal `params->device`.
 NVF_API void *nvf_open_vulkan_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
     return open_stream_decoder(params, format, Engine::vulkan, error, error_size);
 }
 #endif
 
 #ifdef __APPLE__
-// The decoder of a video VideoToolbox decodes: the app's "apple" decoder
-// (gpu_decoders.cpp), which shares this library with the software one.
+// Opens macOS VideoToolbox hardware decoder (shares this library with the software decoder).
 NVF_API void *nvf_open_videotoolbox(const Params *params, char *error, int error_size) {
     return open_decoder(params, StreamFormat{}, Engine::videotoolbox, error, error_size);
 }
@@ -476,7 +380,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     Decoder *d = static_cast<Decoder *>(handle);
     if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
     if (size <= 0) {
-        // libavcodec takes an empty packet for the end of the stream.
+        // Reject empty packets because libavcodec treats them as EOF flush signals.
         d->fail("the video has an empty packet");
         return NVF_ERROR;
     }
@@ -527,12 +431,12 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
     return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
 }
 
-// Whether nvf_download only copies the planes: neither scaled nor widened, 10-bit samples kept in the low bits.
+// Returns true when `nvf_download` needs no scaling, widening, or 10-bit bit-shifting.
 static bool copied_as_is(const Params &p) {
     return !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
 }
 
-// Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
+// Downloads the cropped (and optionally scaled) frame in `slot` into tightly packed planar `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
     Slot *held = held_slot(d, slot);
@@ -550,7 +454,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     const bool chroma_kept = !d->params.luma_only && !d->makes_chroma();
     if (d->engine == Engine::vulkan && copied_as_is(d->params) &&
         d->vulkan->copy_to_pinned(held->frame, {true, chroma_kept}, out)) {
-        // (4:2:0 chroma was made as the picture was decoded: make_chroma)
+        // Append 4:2:0 chroma already downsampled on the decode thread (`make_chroma`).
         if (d->makes_chroma()) memcpy(out + frame_bytes(d->params) - held->chroma.size(), held->chroma.data(), held->chroma.size());
         return 0;
     }
@@ -561,14 +465,14 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     return read ? 0 : NVF_ERROR;
 }
 
-// The stream's own U and V of a slot's 4:2:2 or 4:4:4 picture, cropped, packed, as nvf_download would give them.
+// Downloads the native 4:2:2 or 4:4:4 U and V planes of an unscaled `slot` into packed buffers `u` and `v`.
 NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
     Decoder *d = static_cast<Decoder *>(handle);
     Slot *held = held_slot(d, slot);
     if (!held || is_scaled(d->params) || d->format.chroma == CHROMA_420) return NVF_ERROR;
 #ifdef _WIN32
     if (d->engine == Engine::vulkan && copied_as_is(d->params)) {
-        // By the GPU, straight into memory it knows (nvf_pin), where V follows U
+        // Direct GPU transfer into pinned host memory when V immediately follows U.
         const size_t samples = static_cast<size_t>(chroma_columns(d->params.crop_w, d->format.chroma)) *
                                chroma_rows(d->params.crop_h, d->format.chroma);
         uint8_t *first = static_cast<uint8_t *>(u);
@@ -584,11 +488,8 @@ NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
     return read ? 0 : NVF_ERROR;
 }
 
-// The crop of the slot's picture where the decoder holds it, for a caller
-// that reads it there rather than download it: each plane's first sample and
-// the bytes from one row to the next, valid until nvf_release. Only for a
-// picture nvf_download would only copy (copied_as_is); NVF_ERROR
-// otherwise. The app's decoder_choice.cpp can_lend_planes has the same rule.
+// Exposes read-only pointers and strides to a held software slot's cropped planes (valid until `nvf_release`)
+// when no conversion is needed (`copied_as_is`, matching `can_lend_planes` in `decoder_choice.cpp`).
 NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
     const std::optional<CroppedPicture> picture = copied_as_is(d->params) ? held_picture(d, slot) : std::nullopt;
@@ -601,14 +502,13 @@ NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long lo
 }
 
 #ifdef _WIN32
-// The decoder where its pictures are on the GPU, for what only those do; null for the others.
+// Returns `handle` as `Decoder*` if it is a Vulkan GPU decoder, or nullptr otherwise.
 static Decoder *vulkan_decoder(void *handle) {
     Decoder *d = static_cast<Decoder *>(handle);
     return d->engine == Engine::vulkan ? d : nullptr;
 }
 
-// The held picture's luma into memory nvf_import_vulkan imported. `value`: not waited for (nvf_copy_luma_async), what
-// the timeline semaphore reaches once the copy is done.
+// Copies `slot`'s luma plane into imported Vulkan memory (`value` non-null requests async timeline signalling).
 static int copy_luma(void *handle, int slot, unsigned long long address, long long pitch, uint64_t *value) {
     Decoder *d = vulkan_decoder(handle);
     Slot *held = d && copied_as_is(d->params) ? held_slot(d, slot) : nullptr;
@@ -646,7 +546,7 @@ NVF_API void nvf_unimport(void *handle, void *memory) {
     if (vulkan_decoder(handle) && memory) handover::unimport(memory);
 }
 
-// System memory nvf_download then has the GPU write straight into (VulkanPictures::copy_to_pinned).
+// Pins host memory so `nvf_download` can transfer directly from Vulkan (`VulkanPictures::copy_to_pinned`).
 NVF_API int nvf_pin(void *handle, void *host, unsigned long long bytes) {
     return vulkan_decoder(handle) ? handover::pin(host, bytes) : -1;
 }
@@ -654,7 +554,7 @@ NVF_API int nvf_pin(void *handle, void *host, unsigned long long bytes) {
 NVF_API int nvf_unpin(void *handle, void *host) { return vulkan_decoder(handle) ? handover::unpin(host) : -1; }
 #else
 NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) {
-    return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
+    return NVF_ERROR;  // CPU-only build: no GPU frame to copy.
 }
 #endif
 
@@ -666,7 +566,7 @@ NVF_API void nvf_release(void *handle, int slot) {
         std::lock_guard<std::mutex> guard(d->mutex);
         if (!held.held) return;
     }
-    unhold(d, held);  // the decoder's buffer goes back to its pool (thread-safe in both libraries)
+    unhold(d, held);  // Return underlying frame reference to its decoder pool (thread-safe).
     std::lock_guard<std::mutex> guard(d->mutex);
     d->free_slots.push_back(slot);
     d->changed.notify_all();
@@ -685,10 +585,7 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 #ifdef __APPLE__
-// Whether VideoToolbox decodes `codec` at `bit_depth` here: a codec this
-// Mac's hardware decodes, 4:2:0 at 8 or 10 bits (ProRes: 4:2:2 at 10), at any
-// size it takes (a size it does not is found when it decodes, and FFmpeg
-// decodes the video).
+// Returns 1 if VideoToolbox supports `codec` at `bit_depth` (8 or 10), or 0 with a reason in `error`.
 NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, int height, char *error,
                                       int error_size) {
     Params p{};
@@ -707,8 +604,7 @@ NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, 
 #endif
 
 #ifdef __APPLE__
-// nvf_supports_videotoolbox for a video of ChromaFormat `chroma`, 4:2:2 or 4:4:4 (takes_layout). The hardware is not
-// asked for the layout: an M1 Pro's decodes H.265 in all of them.
+// Like `nvf_supports_videotoolbox`, additionally checking `chroma` via `takes_layout`.
 NVF_API int nvf_supports_videotoolbox_stream(int device, int codec, int bit_depth, int chroma, int width, int height,
                                              char *error, int error_size) {
     if (takes_layout(Engine::videotoolbox, codec, bit_depth, chroma))
@@ -719,8 +615,7 @@ NVF_API int nvf_supports_videotoolbox_stream(int device, int codec, int bit_dept
 #endif
 
 #ifdef _WIN32
-// Whether FFmpeg's Vulkan decoder decodes `codec` at `bit_depth` on Vulkan's GPU number `device` (decodes_with_vulkan);
-// a size it does not take is found when it decodes, and the app's CPU decoder then decodes the video.
+// Returns 1 if FFmpeg's Vulkan decoder supports `codec`/`bit_depth` on Vulkan GPU `device`, or 0 with `error`.
 NVF_API int nvf_supports_vulkan(int device, int codec, int bit_depth, int, int, char *error, int error_size) {
     Params p{};
     p.device = device;
@@ -733,8 +628,7 @@ NVF_API int nvf_supports_vulkan(int device, int codec, int bit_depth, int, int, 
 }
 #endif
 
-// Whether `codec` at `bit_depth` is decoded here: a codec the libraries decode at 8 or 10 bits, 4:2:0, 4:2:2 or
-// 4:4:4 (nvf_open_stream), at any size.
+// Returns 1 if `codec` at `bit_depth` (8 or 10) is supported in software, or 0 with `error`.
 NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     std::string why;
     if (!decodes(codec, why)) {

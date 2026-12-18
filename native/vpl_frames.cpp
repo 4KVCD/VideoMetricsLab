@@ -1,40 +1,27 @@
-// vpl_frames: decodes a video on an Intel GPU with Intel's Video Processing
-// Library (oneVPL) and hands back its pictures cropped and laid out as the
-// GPU metrics read them. It is the Intel counterpart of nvdec_frames.cpp,
-// with the same C API (decoder_abi.h).
+// vpl_frames: Intel GPU hardware video decoder built on oneVPL (Intel's Video Processing Library),
+// returning cropped and formatted pictures for GPU/CPU metrics. Intel counterpart to
+// nvdec_frames.cpp exposing the same C API (decoder_abi.h).
 //
-// oneVPL parses the stream itself, as NVIDIA's decoder does: the app feeds
-// it the packets FFmpeg copies out of the container (cpp/core/src/
-// gpu_frames.cpp) with their timestamps, and gets the pictures back in
-// display order, in system memory. On Intel's integrated GPUs that is the
-// GPU's own memory, filled by the GPU. nvf_download then makes the one CPU pass a
-// picture costs: the crop's luma copied, U and V split out of their
-// interleaved plane, 10-bit samples aligned as asked (convert_frame), straight
-// into the caller's buffer (Vship's). The samples are moved, never computed:
-// Intel's decoder through oneVPL gives FFmpeg's CPU decode, sample for sample
-// (checked against it frame by frame).
+// Packets demuxed by FFmpeg (cpp/core/src/gpu_frames.cpp) are fed to oneVPL, which parses the
+// bitstream and outputs frames in display order into system memory (shared memory on Intel iGPUs).
+// nvf_download performs a single CPU pass to crop luma, de-interleave UV, and align 10-bit samples
+// directly into the caller's buffer (convert_frame). Sample values are bit-exact with FFmpeg's CPU
+// decoder.
 //
-// A 4:2:2 or 4:4:4 picture (H.265; nvf_open_stream) comes packed, its Y, U
-// and V in one plane (packed_pictures.h), and the CPU crops, copies and scales
-// it as the software decoder does its own (software/planar_pictures.h), 4:2:0
-// chroma made of it where that is asked.
+// 4:2:2 and 4:4:4 HEVC streams (nvf_open_stream) decode to packed surfaces (packed_pictures.h);
+// the CPU crops, converts, and optionally downsamples chroma to 4:2:0 or scales them
+// (software/planar_pictures.h).
 //
-// 4:2:0 pictures that are scaled stay on the GPU instead (video memory): each
-// is scaled there by d3d11_scale.h's shader as soon as it is decoded, and only
-// the scaled picture comes to system memory, into the slot's own buffer.
-// The first pictures are scaled on the CPU as well and compared; if the GPU
-// cannot scale them, or its picture is ever not the CPU's, the CPU scales
-// the rest (gpu_scale::CheckedScaler).
+// Scaled 4:2:0 frames stay in GPU video memory and are scaled via d3d11_scale.h before copying to
+// system memory. The first few frames are cross-checked against the CPU scaler; on any mismatch or
+// GPU scaling failure, gpu_scale::CheckedScaler falls back to CPU scaling for the remainder.
 //
-// libvpl.dll, the oneVPL dispatcher, comes with Intel's graphics driver
-// (System32), and finds the driver's runtime; it is loaded at run time, and
-// this library links nothing. The headers in native/onevpl are oneVPL's
-// (MIT).
+// Dynamically loads libvpl.dll from System32 (installed by the Intel graphics driver); no link-time
+// dependency. Headers under native/onevpl are MIT-licensed oneVPL headers.
 //
-// oneVPL's session is used from one thread only, the one calling nvf_push and
-// nvf_finish: it decodes, waits for each picture, maps it, and gives back the
-// pictures the caller has released. nvf_pop / nvf_download / nvf_release come
-// from another thread and touch only mapped memory and the queues.
+// Threading: the oneVPL session is accessed only from the feeding thread (nvf_push / nvf_finish),
+// which decodes, synchronizes, maps, and recycles released surfaces. nvf_pop, nvf_download, and
+// nvf_release run on the consumer thread and touch only mapped memory and synchronized queues.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -95,7 +82,7 @@ bool load_vpl() {
     if (g_vpl_loaded) return true;
     if (!g_vpl_error.empty()) return false;
     Vpl &v = g_vpl;
-    // System32's: the copy Intel's driver installs.
+    // Load from System32 to pick up the Intel graphics driver's dispatcher.
     v.dll = LoadLibraryExW(L"libvpl.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!v.dll) {
         g_vpl_error = "libvpl.dll (Intel's video library, installed with Intel's graphics driver) is not installed";
@@ -143,24 +130,20 @@ bool set_filter(mfxLoader loader, const char *name, mfxVariantType type, mfxU32 
     return g_vpl.SetConfigFilterProperty(config, reinterpret_cast<const mfxU8 *>(name), variant) == MFX_ERR_NONE;
 }
 
-// Intel's GPU decoders, found once for the process. Loading the library and
-// asking what it has takes about 0.6 s. Don't do it for each question: a
-// comparison then does it four times before its first picture (for each
-// video, once to ask whether it is decoded and once to open its decoder).
-// The loader is kept, as sessions for any number of decoders are made from
-// one, and so is what each implementation decodes, and on which GPU.
+// Process-wide cache of Intel GPU decoder implementations. Probing oneVPL takes ~0.6 s, so we
+// enumerate once and reuse the loader and capability list across all queries and sessions.
 struct Decodes {
     mfxU32 codec, format, max_width, max_height;
 };
 
 struct Implementation {
     std::vector<Decodes> decodes;
-    std::optional<LUID> adapter;  // its GPU, as Windows names it, where oneVPL says
+    std::optional<LUID> adapter;  // Windows DXGI adapter LUID, if reported by oneVPL
 };
 
 struct Implementations {
     mfxLoader loader{};
-    std::vector<Implementation> decoders;  // by implementation index
+    std::vector<Implementation> decoders;  // Indexed by oneVPL implementation index
     std::string error;
 };
 
@@ -190,7 +173,7 @@ const Implementations &implementations() {
         }
         bool filtered = set_filter(found.loader, "mfxImplDescription.Impl", MFX_VARIANT_TYPE_U32, MFX_IMPL_TYPE_HARDWARE)
                         && set_filter(found.loader, "mfxImplDescription.VendorID", MFX_VARIANT_TYPE_U32, 0x8086);
-        // The decoded pictures are copied to system memory by the GPU, where it can.
+        // Request GPU-accelerated copy to system memory where supported.
         set_filter(found.loader, "DeviceCopy", MFX_VARIANT_TYPE_U16, MFX_GPUCOPY_ON);
         for (mfxU32 index = 0; filtered; index++) {
             mfxImplDescription *description = nullptr;
@@ -218,10 +201,9 @@ const Implementations &implementations() {
     return found;
 }
 
-// Has the session decode on a Direct3D device of ours, made without the
-// driver's low-priority threads (video_device.h). Null where that cannot be:
-// oneVPL then makes its own, and scaled pictures are scaled on the CPU
-// (start_decoder).
+// Attaches our own D3D11 device (created without low-priority driver threads; see video_device.h)
+// to the session. Returns nullptr if unavailable, letting oneVPL create its own device and forcing
+// CPU scaling in start_decoder.
 ID3D11Device *give_device(mfxSession session, const std::optional<LUID> &adapter) {
     ID3D11Device *device = adapter ? video_device_on(*adapter) : nullptr;
     if (device && g_vpl.SetHandle(session, MFX_HANDLE_D3D11_DEVICE, device) != MFX_ERR_NONE) {
@@ -231,21 +213,21 @@ ID3D11Device *give_device(mfxSession session, const std::optional<LUID> &adapter
     return device;
 }
 
-// The decoder's pictures of a video of ChromaFormat `chroma`.
+// Maps bit depth and ChromaFormat to the corresponding oneVPL surface FourCC.
 mfxU32 surface_format(int bit_depth, int chroma) {
     if (chroma == CHROMA_444) return bit_depth > 8 ? MFX_FOURCC_Y410 : MFX_FOURCC_AYUV;
     if (chroma == CHROMA_422) return bit_depth > 8 ? MFX_FOURCC_Y210 : MFX_FOURCC_YUY2;
     return bit_depth > 8 ? MFX_FOURCC_P010 : MFX_FOURCC_NV12;
 }
 
-// oneVPL's number of a ChromaFormat.
+// Maps ChromaFormat to oneVPL's chroma enum.
 mfxU16 chroma_format(int chroma) {
     return chroma == CHROMA_444   ? MFX_CHROMAFORMAT_YUV444
            : chroma == CHROMA_422 ? MFX_CHROMAFORMAT_YUV422
                                   : MFX_CHROMAFORMAT_YUV420;
 }
 
-// Whether a GPU's decoder takes `codec` with pictures in `format` at this size, from its published capabilities.
+// Checks whether an implementation advertises support for `codec`, `format`, and dimensions.
 bool decodes(const Implementation &implementation, mfxU32 codec, mfxU32 format, int width, int height) {
     for (const Decodes &entry : implementation.decodes) {
         if (entry.codec == codec && entry.format == format && static_cast<mfxU32>(width) <= entry.max_width
@@ -255,9 +237,8 @@ bool decodes(const Implementation &implementation, mfxU32 codec, mfxU32 format, 
     return false;
 }
 
-// A session on Intel's GPU decoder for the video of `p`, its pictures in
-// `format` (the first implementation that decodes it), with the device given
-// to it, or the reason there is none.
+// Opens a oneVPL hardware session on the first Intel implementation supporting `p` and `format`,
+// attaching our D3D11 device if possible. Sets `error` on failure.
 bool open_session(const Params &p, mfxU32 format, mfxSession *session, ID3D11Device **device, std::string &error) {
     *session = nullptr;
     const Implementations &found = implementations();
@@ -268,8 +249,7 @@ bool open_session(const Params &p, mfxU32 format, mfxSession *session, ID3D11Dev
     mfxStatus status = MFX_ERR_UNSUPPORTED;
     for (size_t index = 0; index < found.decoders.size(); index++) {
         if (!decodes(found.decoders[index], vpl_codec(p.codec), format, p.width, p.height)) continue;
-        // Sessions are made one at a time: the two videos' decoders are
-        // opened from different threads.
+        // Serialize session creation across concurrent reference/distorted decoder opens.
         static std::mutex making;
         std::lock_guard<std::mutex> lock(making);
         status = g_vpl.CreateSession(found.loader, static_cast<mfxU32>(index), session);
@@ -285,42 +265,42 @@ bool open_session(const Params &p, mfxU32 format, mfxSession *session, ID3D11Dev
 
 // ----------------------------------------------------------------- decoder
 
-// Timestamps travel through oneVPL unsigned, MFX_TIMESTAMP_UNKNOWN being all
-// ones: moved well above zero, negative ones are safe too.
+// Bias PTS above zero so negative timestamps stay valid in oneVPL's unsigned TimeStamp field
+// (where MFX_TIMESTAMP_UNKNOWN is all-ones).
 constexpr long long kPtsOffset = 1LL << 48;
 
-// What a slot holds of a picture that is not 4:2:0, beside the decoder's own: made as soon as it is decoded, on the
-// feeding thread, while the caller scores the pictures before it.
+// Per-slot CPU-processed buffers for non-4:2:0 pictures, prepared on the feeding thread while the
+// consumer scores earlier frames.
 struct MadePicture {
-    std::vector<uint8_t> chroma;  // 4:2:0, U then V (make_420_chroma)
-    std::vector<uint8_t> scaled;  // the whole picture, the decoder's given back
+    std::vector<uint8_t> chroma;  // Downsampled 4:2:0 chroma (U then V)
+    std::vector<uint8_t> scaled;  // Full scaled frame (surface released immediately after)
 };
 
 struct Decoder : FrameQueue {
     Params params{};
-    StreamFormat format{};  // the video's chroma and that of the pictures handed back: 4:2:0 but for nvf_open_stream
+    StreamFormat format{};  // Input/output chroma (4:2:0 unless opened via nvf_open_stream)
     std::vector<unsigned char> extradata;
-    PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
-    PlaneScaler halver;  // when 4:2:0 chroma is made
-    std::vector<MadePicture> made;  // by slot, of a video that is not 4:2:0
-    std::vector<uint16_t> unpacked;  // a Y410 picture's planes, for the feeding thread to read
-    gpu_scale::CheckedScaler scaled;  // the pictures decoded to video memory and scaled (started: there are some)
+    PlaneScaler scaler;             // CPU scaler when scaling is needed
+    PlaneScaler halver;             // Chroma downsampler when converting 4:2:2/4:4:4 to 4:2:0
+    std::vector<MadePicture> made;  // Per-slot processed buffers for non-4:2:0 streams
+    std::vector<uint16_t> unpacked; // Scratch buffer for unpacking Y410 planes on the feeding thread
+    gpu_scale::CheckedScaler scaled;  // GPU-memory scaler for scaled 4:2:0 streams
     mfxSession session = nullptr;
-    ID3D11Device *device = nullptr;  // ours, the session decodes on it until it closes; null: oneVPL's own
+    ID3D11Device *device = nullptr;  // Our D3D11 device (nullptr if using oneVPL's internal device)
     mfxVideoParam video{};
     bool header = false, initialized = false;
-    std::vector<mfxU8> stream;  // the bitstream buffer oneVPL reads from
+    std::vector<mfxU8> stream;  // Staging bitstream buffer read by oneVPL
     mfxBitstream bitstream{};
-    // Pictures decoded and not yet waited for, oldest first (feeding thread only).
+    // Decoded surfaces awaiting Synchronize(), oldest first (feeding thread only).
     std::deque<mfxFrameSurface1 *> in_flight;
 
-    std::vector<mfxFrameSurface1 *> slots;  // slot -> mapped picture, or null
+    std::vector<mfxFrameSurface1 *> slots;  // Mapped surface per slot (nullptr if free or scaled)
     std::deque<int> free_slots;
-    std::deque<int> returned;  // released by the caller; given back to oneVPL by the feeding thread
+    std::deque<int> returned;  // Slots released by consumer, awaiting unmap/release on feeding thread
 
     bool packed() const { return format.chroma != CHROMA_420; }
     bool y410() const { return format.chroma == CHROMA_444 && params.bit_depth > 8; }
-    // Whether 4:2:0 chroma is made of the video's 4:2:2 or 4:4:4.
+    // True when 4:2:2 or 4:4:4 chroma must be downsampled to 4:2:0.
     bool makes_chroma() const { return !params.luma_only && format.out_chroma != format.chroma; }
 };
 
@@ -329,7 +309,7 @@ void give_back(mfxFrameSurface1 *surface) {
     surface->FrameInterface->Release(surface);
 }
 
-// Gives the pictures the caller has released back to oneVPL (feeding thread).
+// Unmaps and releases surfaces returned by the consumer (called on the feeding thread).
 void recycle(Decoder *d) {
     std::vector<mfxFrameSurface1 *> back;
     {
@@ -337,7 +317,7 @@ void recycle(Decoder *d) {
         while (!d->returned.empty()) {
             int slot = d->returned.front();
             d->returned.pop_front();
-            if (d->slots[slot]) back.push_back(d->slots[slot]);  // a scaled picture is its buffer's
+            if (d->slots[slot]) back.push_back(d->slots[slot]);  // Scaled slots hold no surface
             d->slots[slot] = nullptr;
             d->free_slots.push_back(slot);
             d->changed.notify_all();
@@ -346,7 +326,7 @@ void recycle(Decoder *d) {
     for (mfxFrameSurface1 *surface : back) give_back(surface);
 }
 
-// A free slot, once there is one; -1 when decoding has stopped.
+// Blocks until a slot is free, recycling returned surfaces; returns -1 if stopped.
 int take_slot(Decoder *d) {
     while (true) {
         recycle(d);
@@ -361,7 +341,7 @@ int take_slot(Decoder *d) {
     }
 }
 
-// A picture in video memory, scaled on the GPU into `out`, or why not.
+// Scales a video-memory surface on the GPU into `out`; sets `why` on failure.
 bool scale_on_gpu(Decoder *d, mfxFrameSurface1 *surface, uint8_t *out, std::string &why) {
     mfxHDL resource = nullptr;
     mfxResourceType type{};
@@ -374,13 +354,13 @@ bool scale_on_gpu(Decoder *d, mfxFrameSurface1 *surface, uint8_t *out, std::stri
     D3D11_TEXTURE2D_DESC desc;
     texture->GetDesc(&desc);
     if (desc.ArraySize != 1) {
-        why = "Intel's decoder keeps its pictures in one texture";  // which slice is not said
+        why = "Intel's decoder keeps its pictures in one texture";  // Subresource slice index is not exposed
         return false;
     }
     return d->scaled.scale_texture(texture, 0, 0, 0, out, why);
 }
 
-// A picture in video memory, scaled on the CPU into `out`. False when it cannot be read.
+// Maps a video-memory surface and scales it on the CPU into `out`. Returns false on map failure.
 bool scale_on_cpu(Decoder *d, mfxFrameSurface1 *surface, uint8_t *out) {
     const mfxStatus status = surface->FrameInterface->Map(surface, MFX_MAP_READ);
     if (status != MFX_ERR_NONE) {
@@ -395,8 +375,7 @@ bool scale_on_cpu(Decoder *d, mfxFrameSurface1 *surface, uint8_t *out) {
     return true;
 }
 
-// A picture in video memory, scaled into its slot's buffer and queued for
-// nvf_pop. False when decoding has stopped.
+// Scales a video-memory surface into its slot buffer and queues it for nvf_pop. Returns false if stopped.
 bool deliver_scaled(Decoder *d, mfxFrameSurface1 *surface) {
     const long long pts = static_cast<long long>(surface->Data.TimeStamp) - kPtsOffset;
     int slot = take_slot(d);
@@ -417,18 +396,17 @@ bool deliver_scaled(Decoder *d, mfxFrameSurface1 *surface) {
 
 size_t pitch_of(const mfxFrameData &data) { return (static_cast<size_t>(data.PitchHigh) << 16) | data.PitchLow; }
 
-// The crop of a mapped packed picture where it is (not Y410's).
+// Builds a CroppedPicture view over a mapped packed surface (YUY2, Y210, or AYUV; not Y410).
 CroppedPicture packed_crop(const Decoder *d, const mfxFrameSurface1 *surface) {
     const mfxFrameData &data = surface->Data;
     const uint8_t *const planes[3] = {data.Y, data.U, data.V};
     return crop_packed(d->params, planes, pitch_of(data), d->format.chroma, surface->Info.Shift ? 6 : 0);
 }
 
-// Makes what `slot` hands back of the mapped picture of a video that is not 4:2:0, as far as the CPU computes it: its
-// 4:2:0 chroma, and a scaled picture whole.
+// Precomputes CPU-derived buffers for a non-4:2:0 slot (4:2:0 downsampled chroma and/or full scaled frame).
 void make_picture(Decoder *d, int slot, const mfxFrameSurface1 *surface) {
     const Params &p = d->params;
-    if (!d->makes_chroma() && !is_scaled(p)) return;  // nvf_download copies it
+    if (!d->makes_chroma() && !is_scaled(p)) return;  // Unscaled native chroma is copied in nvf_download
     MadePicture &made = d->made[slot];
     CroppedPicture crop;
     if (d->y410()) {
@@ -447,7 +425,7 @@ void make_picture(Decoder *d, int slot, const mfxFrameSurface1 *surface) {
     scale_planar(p, d->scaler, crop, made.scaled.data());
 }
 
-// nvf_download of a video that is not 4:2:0; `surface`: the slot's, null for a scaled picture.
+// Downloads a non-4:2:0 slot into `host` (`surface` is nullptr if already scaled into made.scaled).
 void download_packed(const Decoder *d, int slot, const mfxFrameSurface1 *surface, uint8_t *host) {
     const Params &p = d->params;
     const MadePicture &made = d->made[slot];
@@ -466,15 +444,15 @@ void download_packed(const Decoder *d, int slot, const mfxFrameSurface1 *surface
     uint16_t *out = reinterpret_cast<uint16_t *>(host);
     const bool chroma_kept = !p.luma_only && !d->makes_chroma();
     unpack_y410(p, reinterpret_cast<const uint8_t *>(surface->Data.Y410), pitch_of(surface->Data), chroma_kept, up, out);
-    if (d->makes_chroma()) {  // U and V in the low bits, packed as they are handed back
+    if (d->makes_chroma()) {  // Shift precomputed low-bit 4:2:0 U/V into output alignment
         const uint16_t *chroma = reinterpret_cast<const uint16_t *>(made.chroma.data());
         if (shift_row(chroma, out + static_cast<size_t>(p.crop_w) * p.crop_h, made.chroma.size() / 2, 0, up))
             stream_fence();
     }
 }
 
-// Waits for the oldest picture in flight, maps it and queues it for nvf_pop,
-// once a slot is free. False when decoding has stopped.
+// Synchronizes the oldest in-flight surface, maps (or scales) it, and queues it for nvf_pop.
+// Returns false if decoding has stopped.
 bool deliver_oldest(Decoder *d) {
     mfxFrameSurface1 *surface = d->in_flight.front();
     d->in_flight.pop_front();
@@ -490,7 +468,7 @@ bool deliver_oldest(Decoder *d) {
     const mfxFrameInfo &info = surface->Info;
     if (surface->Data.Corrupted) {
         surface->FrameInterface->Release(surface);
-        // FFmpeg would conceal the damage its own way.
+        // Fail on corrupt frames so decoding falls back to FFmpeg's error concealment.
         d->fail("Intel's GPU decoder found an error in the video");
         return false;
     }
@@ -520,7 +498,7 @@ bool deliver_oldest(Decoder *d) {
     const long long pts = static_cast<long long>(surface->Data.TimeStamp) - kPtsOffset;
     if (d->packed()) {
         make_picture(d, slot, surface);
-        if (is_scaled(d->params)) {  // not read again
+        if (is_scaled(d->params)) {  // Scaled output is in made.scaled; release the surface now.
             give_back(surface);
             surface = nullptr;
         }
@@ -532,13 +510,13 @@ bool deliver_oldest(Decoder *d) {
     return true;
 }
 
-// The stream's format, once oneVPL has found its header; then the decoder.
+// Parses the stream header and initializes the oneVPL decoder once enough data has arrived.
 bool start_decoder(Decoder *d) {
     mfxVideoParam &v = d->video;
     v = mfxVideoParam{};
     v.mfx.CodecId = vpl_codec(d->params.codec);
     mfxStatus status = g_vpl.DecodeHeader(d->session, &d->bitstream, &v);
-    if (status == MFX_ERR_MORE_DATA) return true;  // no header yet: more packets
+    if (status == MFX_ERR_MORE_DATA) return true;  // Need more packets before header is complete
     if (status != MFX_ERR_NONE) {
         d->fail("Intel's GPU decoder could not read the video's header (" + status_text(status) + ")");
         return false;
@@ -569,12 +547,11 @@ bool start_decoder(Decoder *d) {
         d->fail({FAILURE_SIZE_CHANGES, text});
         return false;
     }
-    // DecodeHeader asks for AV1's film grain to be added when the stream has
-    // it; zero leaves it out (the pictures are then the reconstructed ones).
+    // DecodeHeader enables AV1 film grain when present; clear it to output raw reconstructed frames.
     if (d->params.film_grain == 0) v.mfx.FilmGrain = 0;
-    // Scaled pictures stay on the GPU, to be scaled there: 4:2:0 ones, which
-    // the scaler takes, and on our device only, as its shaders make the driver
-    // start its low-priority threads on oneVPL's own (video_device.h).
+    // Keep scaled 4:2:0 frames in video memory for D3D11 GPU scaling, but only when using our own
+    // D3D11 device (running shaders on oneVPL's internal device triggers low-priority driver threads;
+    // see video_device.h).
     bool on_gpu = is_scaled(d->params) && d->params.cpu_scaling != 1 && !d->packed();
     if (on_gpu && !d->device) {
         on_gpu = false;
@@ -583,7 +560,7 @@ bool start_decoder(Decoder *d) {
     v.IOPattern = on_gpu ? MFX_IOPATTERN_OUT_VIDEO_MEMORY : MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
     v.AsyncDepth = 4;
     status = g_vpl.Init(d->session, &v);
-    if (status < MFX_ERR_NONE && on_gpu) {  // no video memory: as unscaled pictures are decoded
+    if (status < MFX_ERR_NONE && on_gpu) {  // Video-memory output unsupported; fall back to system memory
         g_vpl.DecodeClose(d->session);
         on_gpu = false;
         d->scaled.set_note("Intel's decoder would not keep its pictures on the GPU (" + status_text(status) + ")");
@@ -599,21 +576,19 @@ bool start_decoder(Decoder *d) {
     return true;
 }
 
-// What changes in the video, once oneVPL says that its decoder does not fit it any more: the new header, next in the
-// bitstream, tells its size.
+// Classifies a mid-stream parameter change by parsing the upcoming header for size changes.
 Failure video_changes(Decoder *d) {
     const std::string format_changes = "the video's format changes partway through";
     mfxVideoParam now{};
     now.mfx.CodecId = vpl_codec(d->params.codec);
     if (g_vpl.DecodeHeader(d->session, &d->bitstream, &now) != MFX_ERR_NONE)
-        return {FAILURE_SIZE_CHANGES, format_changes};  // not known which: decoded in software as well
+        return {FAILURE_SIZE_CHANGES, format_changes};  // Cannot tell; fall back to software decode
     const mfxFrameInfo &f = now.mfx.FrameInfo;
     if (f.CropW != d->params.width || f.CropH != d->params.height) return wrong_size(f.CropW, f.CropH, d->params);
     return {FAILURE_FORMAT_CHANGES, format_changes};
 }
 
-// Decodes what the bitstream buffer holds (null: drains the decoder).
-// False once decoding has stopped.
+// Feeds `bitstream` into oneVPL (or drains when nullptr). Returns false if decoding has stopped.
 bool decode(Decoder *d, mfxBitstream *bitstream) {
     while (true) {
         if (d->stopped()) return false;
@@ -622,7 +597,7 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
         mfxSyncPoint sync = nullptr;
         mfxStatus status = g_vpl.DecodeFrameAsync(d->session, bitstream, nullptr, &out, &sync);
         if (status == MFX_WRN_DEVICE_BUSY) {
-            // The GPU is busy: give it the pictures waited for so far, then retry.
+            // GPU busy: drain an in-flight frame if available, else yield briefly and retry.
             if (!d->in_flight.empty()) {
                 if (!deliver_oldest(d)) return false;
             } else {
@@ -630,10 +605,10 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
             }
             continue;
         }
-        if (status == MFX_WRN_VIDEO_PARAM_CHANGED) continue;  // a repeated sequence header
+        if (status == MFX_WRN_VIDEO_PARAM_CHANGED) continue;  // Repeated sequence header
         if (status == MFX_ERR_MORE_DATA) return true;
         if (status == MFX_ERR_MORE_SURFACE) {
-            // Every picture is held: hand one over and try again.
+            // Surface pool full: deliver an in-flight frame to free a surface and retry.
             if (d->in_flight.empty()) {
                 d->fail("Intel's GPU decoder ran out of pictures");
                 return false;
@@ -651,7 +626,7 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
         }
         if (out && sync) {
             d->in_flight.push_back(out);
-            // A few pictures ahead, as FFmpeg's QSV decoder keeps them.
+            // Keep up to 3 frames in flight, matching FFmpeg's QSV decoder depth.
             while (static_cast<int>(d->in_flight.size()) > 3) {
                 if (!deliver_oldest(d)) return false;
             }
@@ -670,15 +645,14 @@ void destroy(Decoder *d) {
     }
     ID3D11Device *device = d->device;
     delete d;
-    if (device) device->Release();  // the last: the scaler works on it too
+    if (device) device->Release();  // Release last: CheckedScaler uses this device until `delete d`
 }
 
 }  // namespace
 
 // --------------------------------------------------------------------- API
 
-// nvf_open for a video whose chroma `format` says, handed back as it is or
-// 4:2:0.
+// Opens a decoder for the input/output chroma specified by `format` (native or downsampled to 4:2:0).
 NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
     if (!load_vpl()) {
         copy_text(error, error_size, g_vpl_error);
@@ -717,7 +691,7 @@ NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, 
     return d;
 }
 
-// A decoder for one 4:2:0 video, or null with the reason in `error`.
+// Opens a 4:2:0 decoder, or returns nullptr with the reason in `error`.
 NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     const StreamFormat format{};
     return nvf_open_stream(params, &format, error, error_size);
@@ -726,8 +700,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
-    // What oneVPL left of the last packet, then this one (with AV1's sequence
-    // header before the first, as NVIDIA's parser is given it).
+    // Compact any unconsumed bytes, prepend extradata (e.g. AV1 sequence header) once, then append packet.
     mfxBitstream &bs = d->bitstream;
     size_t left = bs.DataLength;
     if (left && bs.DataOffset) memmove(d->stream.data(), d->stream.data() + bs.DataOffset, left);
@@ -768,10 +741,10 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
     return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
 }
 
-// Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
+// Copies the slot's cropped (and scaled, if enabled) packed planar picture into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->scaled.started()) {  // scaled when it was decoded
+    if (d->scaled.started()) {  // Already scaled during decode
         d->scaled.copy(slot, host);
         return 0;
     }
@@ -797,7 +770,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     return 0;
 }
 
-// The stream's own U and V of a slot's 4:2:2 or 4:4:4 picture, cropped, packed, as nvf_download would give them.
+// Extracts native-chroma U and V planes for an unscaled 4:2:2 or 4:4:4 slot into `u` and `v`.
 NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->packed() || is_scaled(d->params)) return NVF_ERROR;
@@ -817,7 +790,7 @@ NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
 }
 
 NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) {
-    return NVF_ERROR;  // pictures in system memory: there is no GPU copy to make
+    return NVF_ERROR;  // Surfaces are in system memory; no GPU-to-GPU copy path
 }
 
 NVF_API void nvf_release(void *handle, int slot) {
@@ -839,17 +812,13 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
-// Why the pictures are scaled on the CPU, when the GPU was to scale them.
+// Returns the reason CPU scaling is being used if GPU scaling was requested but fell back.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->scaled.note_text(out, size);
 }
 
-// Whether Intel's GPU decoder decodes `codec` with ChromaFormat `chroma` at
-// `bit_depth` and this size, from the decoder's published capabilities: a
-// profile of the codec with the output format for them (surface_format) at
-// this size. A depth no profile offers (10-bit H.264) is refused here, before
-// a pass starts. 1, or 0 with the reason in `error`; -1 with it where no
-// decoder could be asked.
+// Checks Intel oneVPL published capabilities for `codec`, `chroma`, `bit_depth`, and resolution.
+// Returns 1 if supported, 0 if unsupported (with reason in `error`), or -1 if oneVPL is unavailable.
 NVF_API int nvf_supports_stream(int, int codec, int bit_depth, int chroma, int width, int height, char *error,
                                 int error_size) {
     if (!load_vpl()) {
@@ -880,7 +849,7 @@ NVF_API int nvf_supports_stream(int, int codec, int bit_depth, int chroma, int w
     return supported ? 1 : 0;
 }
 
-// The same for 4:2:0 video: 1, or 0 with the reason in `error`.
+// Convenience wrapper for 4:2:0 streams: returns 1 if supported, 0 otherwise (with reason in `error`).
 NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     return nvf_supports_stream(device, codec, bit_depth, CHROMA_420, width, height, error, error_size) == 1;
 }

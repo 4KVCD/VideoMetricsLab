@@ -1,5 +1,5 @@
-// One preview's pictures (crop_previews.h): decoded by FFmpeg from the file, or by
-// the app's decoder, which feeds them to FFmpeg.
+// Single-preview frame extraction (crop_previews.h) via FFmpeg or the app's
+// built-in decoders (VVdeC/splot) piped into FFmpeg.
 
 #include "crop_previews.h"
 
@@ -38,9 +38,7 @@ using namespace crop_parts;
 
 namespace {
 
-// A digest of a picture's luma, from every eighth row of it: one picture
-// decoded twice has one digest (two keyframe previews that landed on one
-// keyframe, take_keyframe).
+// Fast luma hash (every 8th row) used to detect duplicate keyframes across previews.
 std::size_t luma_digest(const LumaPicture& picture) {
     const auto width = static_cast<std::size_t>(std::max(1, picture.width));
     const std::string_view luma(reinterpret_cast<const char*>(picture.luma.data()), picture.luma.size());
@@ -51,10 +49,7 @@ std::size_t luma_digest(const LumaPicture& picture) {
     return digest;
 }
 
-// What a detection command gave: its exit code, the end of its error output
-// (for a failure's message), whether FFmpeg rebuilt its filters and for
-// which size, where it said, its pictures, and why its output could not be
-// read, if it could not.
+// Output of a single FFmpeg preview command, including mid-stream filter rebuild info.
 struct DetectionOutput {
     int code = 0;
     std::string tail;
@@ -64,9 +59,8 @@ struct DetectionOutput {
     std::string read_error;
 };
 
-// Reads `process`'s pictures (Y4M luma, luma_output) into `pictures` until
-// its output ends; a stream it cannot read is drained, so that FFmpeg never
-// waits for room in the pipe, and why goes to `error`.
+// Reads Y4M luma frames from `process` stdout into `pictures`. On read error,
+// drains remaining output so FFmpeg never deadlocks on a full pipe.
 void read_pictures(platform::ChildProcess& process, Pictures& pictures, std::string& error, Keep keep) {
     const auto read = [&process](void* into, std::size_t bytes) { return process.read(into, bytes); };
     try {
@@ -82,9 +76,8 @@ void read_pictures(platform::ChildProcess& process, Pictures& pictures, std::str
     }
 }
 
-// Runs one detection command to its end, a decoder slot already held, for
-// at most `limit` of running (paused time not counted), its pictures read
-// on a thread of their own while it runs.
+// Runs an FFmpeg preview command with an active-time timeout (`limit`, excluding
+// paused time), reading Y4M frames concurrently on a worker thread.
 DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const CancelToken& cancel,
                            std::chrono::seconds limit, Keep keep = Keep::edges) {
     logger.info("FFmpeg: " + python_list2cmdline(command));
@@ -93,8 +86,7 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
         WatchedFfmpeg watched(command, {}, &cancel);
         platform::ChildProcess& ffmpeg_process = watched.process();
         {
-            // Joined before `ffmpeg_process` goes: the program has ended or been
-            // ended by then, so its output has too
+            // Join reader before ffmpeg_process is destroyed (process has exited, so stdout is closed).
             const JoiningThread reader(
                 [&] { read_pictures(ffmpeg_process, output.pictures, output.read_error, keep); });
             auto running = std::chrono::steady_clock::duration::zero();  // paused time not counted
@@ -114,8 +106,7 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
             output.code = ffmpeg_process.wait();
         }
         cancel.throw_if_cancelled();
-        // Waits for the error output's end, and so its lines. As a failure
-        // gives it: without what differs from run to run.
+        // Collect stderr after exit, stripping run-specific timestamps/paths.
         output.tail = repeatable_ffmpeg_text(ffmpeg_process.standard_error());
         output.rebuilt = static_cast<bool>(watched.rebuild());
         output.rebuilt_for = watched.rebuild().size();
@@ -125,8 +116,7 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
     }
 }
 
-// The last line of FFmpeg's error output (the output as a whole stripped of spaces at both ends first); empty if it
-// wrote none.
+// Returns the last non-blank line of FFmpeg stderr, or empty if none.
 std::string last_error_line(const std::string& errors) {
     const std::size_t first = errors.find_first_not_of(" \t\r\n\f\v");
     if (first == std::string::npos) {
@@ -137,8 +127,7 @@ std::string last_error_line(const std::string& errors) {
     return line_break == std::string::npos ? stripped : stripped.substr(line_break + 1);
 }
 
-// Why a detection command failed, for its error: FFmpeg's last line, or its
-// exit code, or why its pictures could not be read.
+// Formats a failure reason from DetectionOutput (read error, last stderr line, or exit code).
 std::string failure_of(const DetectionOutput& output) {
     if (output.code == 0) {
         return "its pictures could not be read (" + output.read_error + ")";
@@ -147,8 +136,7 @@ std::string failure_of(const DetectionOutput& output) {
     return line.empty() ? "FFmpeg exited with code " + platform::exit_code_text(output.code) : line;
 }
 
-// `pictures` cut into previews of `counts` pictures each, in order. Throws
-// CropDetectError where the counts are not all of them.
+// Splits concatenated `pictures` into per-window Pictures using `counts`.
 std::vector<Pictures> split_previews(Pictures pictures, const std::vector<long long>& counts) {
     long long total = 0;
     for (const long long count : counts) {
@@ -178,16 +166,11 @@ std::vector<Pictures> split_previews(Pictures pictures, const std::vector<long l
     return previews;
 }
 
-// Previews decoded by the app's decoder (samples_through_the_app): the
-// pictures of `windows`, fed to one FFmpeg one window after another, which
-// takes their luma as preview_command does; a preview each. Throws
-// FilmGrainRefusal when the app could not feed them, CropDetectError when
-// FFmpeg failed, and Cancelled.
+// Decodes `windows` via the app's own decoder (VVdeC/splot) and pipes them into
+// a single FFmpeg process to extract luma. Throws FilmGrainRefusal, CropDetectError, or Cancelled.
 std::vector<Pictures> run_fed_previews(const std::string& ffmpeg, const VideoInfo& info,
                                        const std::vector<FeedWindow>& windows, const CancelToken& cancel, Keep keep) {
-    // The coded pictures, without their grain, as FFmpeg's vvc gives a video
-    // deeper than 8 bits (it adds H.274's grain at 8 bits only). VVC's
-    // decoder asks ffprobe nothing (packet_reader.cpp's configuration).
+    // Decode coded frames without film grain synthesis (not needed for bar detection).
     VideoInfo coded = info;
     coded.with_film_grain = false;
     PictureFeed feed(coded, ffmpeg, "", cancel, windows);
@@ -195,7 +178,7 @@ std::vector<Pictures> run_fed_previews(const std::string& ffmpeg, const VideoInf
     append(command, feed.input_arguments());
     command.insert(command.end(), {"-map", "0:" + std::string(video_stream), "-vf", BeforeSampling{}.luma({})});
     append(command, luma_output);
-    // A minute for one preview, five seconds more for each further one
+    // 60s for the first preview plus 5s per additional window.
     const std::chrono::seconds limit = 55s + 5s * static_cast<long long>(windows.size());
     DetectionOutput output = run_ffmpeg(command, cancel, limit, keep);
     feed.finish();  // a window fed in part gives no pictures
@@ -215,19 +198,13 @@ std::vector<Pictures> run_fed_previews(const std::string& ffmpeg, const VideoInf
     }
 }
 
-// The window run_fed_previews feeds for a preview of `frames` pictures from
-// `start`: from the millisecond preview_command's -ss gives FFmpeg (its text,
-// so that a start on a half millisecond is rounded as that text rounds it),
-// its length to the frame before the last wanted, so that it ends with that
-// one (WindowCut).
+// Builds a FeedWindow for `frames` pictures starting at `start` (rounded to ms to match -ss).
 FeedWindow preview_window(const VideoInfo& info, double start, int frames) {
     const double frame = info.fps > 0 ? 1.0 / info.fps : 1.0 / 24;
     return FeedWindow{python_round(start, 3), frame * (frames - 1)};
 }
 
-// A preview from the app's decoder (run_fed_previews), or from FFmpeg as any
-// other video's where the app cannot feed it and FFmpeg decodes the codec
-// (app_decoders.h); else it fails.
+// Runs one preview via the app's decoder, falling back to FFmpeg if allowed.
 Pictures run_preview_through_the_app(const std::string& ffmpeg, const VideoInfo& info, double start, int frames,
                                      const CancelToken& cancel, std::optional<std::string>& hwaccel,
                                      const BeforeSampling& before, Keep keep = Keep::edges) {
@@ -247,18 +224,15 @@ Pictures run_preview_through_the_app(const std::string& ffmpeg, const VideoInfo&
 
 namespace crop_parts {
 
-// Whether extractplanes=y gives the luma of frames in `pix_fmt` as Y4M's
-// muxer writes it and Y4mLumaReader reads it, with no conversion: planar YUV
-// or gray of 8, 9, 10, 12 or 16 bits, little-endian. Not semi-planar formats
-// (nv12; P010 keeps its luma in the top bits of its words) or packed ones
-// (yuyv422), nor 14 bits (Y4M has no 14-bit mono).
+// Returns true if `pix_fmt` is planar YUV or gray at 8/9/10/12/16-bit LE so
+// extractplanes=y can be piped directly to Y4M without bit-depth conversion
+// (excludes semi-planar nv12/p010, packed formats, and 14-bit).
 bool luma_in_its_own_depth(const std::string& pix_fmt) {
     static const std::regex planar("(gray|yuvj?4[0-9]{2}p|yuva4[0-9]{2}p)((9|10|12|16)le)?");
     return std::regex_match(pix_fmt, planar);
 }
 
-// The command that decodes the first `frames` pictures of `input` (the input
-// options and -i).
+// Builds an FFmpeg command to decode the first `frames` pictures of `input`.
 std::vector<std::string> first_pictures_command(const std::string& ffmpeg, const std::vector<std::string>& input,
                                                 int frames, const std::optional<std::string>& hwaccel,
                                                 const BeforeSampling& before) {
@@ -272,10 +246,7 @@ std::vector<std::string> first_pictures_command(const std::string& ffmpeg, const
     return command;
 }
 
-// The command that decodes `frames` pictures from `start` seconds (-ss, an
-// accurate seek: the pictures from that time on, as the app's decoder feeds
-// them), `input` the video's input options (a raw YUV file's size and
-// format, VideoInfo::input_options).
+// Builds an FFmpeg command to decode `frames` pictures starting at `start` seconds (-ss).
 std::vector<std::string> preview_command(const std::string& ffmpeg, const std::string& path,
                                          std::vector<std::string> input, double start, int frames,
                                          const std::optional<std::string>& hwaccel, const BeforeSampling& before) {
@@ -283,7 +254,7 @@ std::vector<std::string> preview_command(const std::string& ffmpeg, const std::s
     return first_pictures_command(ffmpeg, input, frames, hwaccel, before);
 }
 
-// A decoded picture's luma judged into `pictures`, and kept if asked.
+// Evaluates black-bar edges and digest for `picture`, retaining luma if `keep == Keep::luma`.
 void add_picture(Pictures& pictures, LumaPicture&& picture, Keep keep) {
     pictures.width = picture.width;
     pictures.height = picture.height;
@@ -296,11 +267,8 @@ void add_picture(Pictures& pictures, LumaPicture&& picture, Keep keep) {
     }
 }
 
-// Runs the detection command `command` makes for a decoder, the GPU's
-// (`hwaccel`) and else software, for at most `limit` each, and returns its
-// pictures. A GPU decoder that fails is dropped from `hwaccel`, so that the
-// video's next previews go to software at once. Throws CropDetectError when
-// it fails, and VideoSizeChanged when FFmpeg rebuilt its filters partway.
+// Runs a preview command with `hwaccel` and falls back to software on failure
+// (clearing `hwaccel` for subsequent previews). Throws CropDetectError or VideoSizeChanged.
 Pictures run_detection(const std::function<std::vector<std::string>(const std::optional<std::string>&)>& command,
                        const std::string& path, const CancelToken& cancel, std::optional<std::string>& hwaccel,
                        std::chrono::seconds limit, Keep keep) {
@@ -324,9 +292,7 @@ Pictures run_detection(const std::function<std::vector<std::string>(const std::o
             }
             failure = error.what();  // a GPU decoder that hung (timed out) or could not start
         }
-        // A hardware attempt that fails is tried again in software; the
-        // pixels, and so the bars, are the same. Info, not a warning: a GPU
-        // that cannot decode the video is expected, and software answers.
+        // Retry hardware failures in software; info-level since unsupported GPU formats are expected.
         logger.info("Black bars in " + platform::path_text(platform::path_from_text(path).filename()) + ": " +
                     failure + " decoding with " + *hwaccel + "; sampling in software from here");
         hwaccel.reset();
@@ -340,8 +306,7 @@ Pictures run_detection(const std::function<std::vector<std::string>(const std::o
     return std::move(output.pictures);
 }
 
-// One preview decoded by FFmpeg from the file: `frames` pictures from
-// `start`.
+// Runs one FFmpeg preview of `frames` pictures from `start`.
 Pictures run_preview(const std::string& ffmpeg, const VideoInfo& info, double start, int frames,
                      const CancelToken& cancel, std::optional<std::string>& hwaccel, const BeforeSampling& before,
                      Keep keep) {
@@ -353,10 +318,8 @@ Pictures run_preview(const std::string& ffmpeg, const VideoInfo& info, double st
         path, cancel, hwaccel, 60s, keep);
 }
 
-// The previews at `times`, `frames` pictures each, from one feeding of the
-// app's decoder (run_fed_previews): nothing where that failed, for the
-// caller to take them one by one (run_preview_through_the_app), each
-// failure its own. Throws Cancelled.
+// Decodes all `times` in one app-decoder pass; returns nullopt on failure so
+// the caller can retry previews individually. Throws Cancelled.
 std::optional<std::vector<Pictures>> fed_previews_at(const std::string& ffmpeg, const VideoInfo& info,
                                                      const std::vector<double>& times, int frames,
                                                      const CancelToken& cancel, Keep keep) {
@@ -377,9 +340,7 @@ std::optional<std::vector<Pictures>> fed_previews_at(const std::string& ffmpeg, 
     return std::nullopt;
 }
 
-// The pictures from `start` themselves: from the app's decoder of the
-// video's codec where it has one (samples_through_the_app), else FFmpeg's
-// (run_preview, the GPU's decoder first).
+// Decodes `frames` exact-time pictures from `start` via the app's decoder or FFmpeg.
 Pictures exact_preview(const std::string& ffmpeg, const VideoInfo& info, double start, int frames,
                        const CancelToken& cancel, std::optional<std::string>& hwaccel, const BeforeSampling& before,
                        Keep keep) {

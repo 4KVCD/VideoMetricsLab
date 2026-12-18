@@ -1,7 +1,7 @@
-// The only writer of a video's state (vml/video_state.h). Its run tells it what its tasks say (JobRun's reports), in the
-// tasks' terms: a task is taken, its scorer begins a pass, counts frames, starts over, hands metrics to the CPU, ends.
-// What that means for the passes is worked out here. It holds no scores, knows no clock and locks nothing: called with
-// the run's lock held. Private to vml_core.
+// Sole mutator of a video's VideoState (vml/video_state.h). JobRun translates task-level
+// events (claimed, pass started, frame counts, restarts, CPU fallback, completion) into
+// pass-level state here. Holds no scores, clocks, or locks; callers hold the run mutex.
+// Private to vml_core.
 #pragma once
 
 #include <cstddef>
@@ -18,69 +18,68 @@
 
 namespace vml::job_parts {
 
-// A pass as planned, with nothing of it done.
+// A planned pass before execution starts.
 struct PlannedPass {
     Device queue = Device::cpu;
-    std::vector<std::pair<std::string, Device>> metrics;  // each with its place
+    std::vector<std::pair<std::string, Device>> metrics;  // (metric key, target device)
 };
 
-// What keeps a task in its queue (Scheduler::wait_of): the video's own tasks under way that hold its place, and
-// whether another video's or run's do. With neither it starts in a moment.
+// What blocks a queued task (from Scheduler::wait_of): active tasks of the same video
+// and/or work from other videos/runs. If both are empty, the task is about to start.
 struct TaskWait {
     std::vector<std::size_t> tasks;
     bool by_others = false;
     bool operator==(const TaskWait&) const = default;
 };
 
-// A task's progress report, as its scorer counts: over all its passes.
+// Cumulative progress report across all passes of a task.
 struct TaskCount {
     long long done = 0;
-    long long total = 0;  // 0: not known
+    long long total = 0;  // 0 if unknown
     double fps = 0.0;
 };
 
-// How a metric of a task that has ended came out.
+// Final outcome of one metric when its task finishes.
 struct MetricEnd {
-    MetricPhase phase = MetricPhase::done;  // done, failed or canceled
+    MetricPhase phase = MetricPhase::done;  // done, failed, or canceled
     std::string failure;
 };
 
 class StateWriter {
 public:
-    // `tasks`: each task's passes, in the order they run.
+    // `tasks`: planned passes per task, in execution order.
     explicit StateWriter(const std::vector<std::vector<PlannedPass>>& tasks);
 
     const VideoState& state() const { return state_; }
-    // Those of the task's metrics `keys` that the GPU calculates.
+    // Subset of `keys` in `task` currently assigned to the GPU.
     std::vector<std::string> on_gpu(std::size_t task, const std::vector<std::string>& keys) const;
 
-    // What each task waits for; nothing for one that does not. Whether that is another than before.
+    // Updates wait reasons per task (nullopt if not waiting). Returns true if anything changed.
     bool waits(const std::vector<std::optional<TaskWait>>& tasks);
-    // A lane has taken the task: its first pass starts.
+    // Marks `task` claimed by a worker lane and starts its first pass.
     void takes(std::size_t task);
-    // The scorer begins a pass of `keys`, the first of `passes_left` as long as it: one it had planned, one again, or
-    // one those metrics leave theirs for.
-    // `counts_anew`: it is the first of a run of passes, whose frames are counted from 0, not on from the last's.
+    // Starts a pass for `keys`, the first of `passes_left` equal-length passes.
+    // Set `counts_anew` when frame counts reset to 0 instead of continuing from the prior pass.
     void begins_pass(std::size_t task, const std::vector<std::string>& keys, int passes_left, bool counts_anew = false);
-    // From here on the CPU calculates `keys`, a pass each, counted from 0. The first starts.
+    // Moves `keys` to sequential CPU passes starting from frame 0, beginning with the first.
     void goes_on_on_cpu(std::size_t task, const std::vector<std::string>& keys);
-    // Whether the scorer began again without a word of why.
+    // Updates task frame progress; returns true if the count regressed without a restart notice.
     bool counts(std::size_t task, const TaskCount& counted);
-    // The same of `keys` alone, which the scorer makes beside others: of the passes that hold nothing else. Whether
-    // there is one.
+    // Updates progress for passes containing only a subset of `keys` (parallel sub-runs).
+    // Returns true if any pass matched.
     bool counts_part(std::size_t task, const std::vector<std::string>& keys, const TaskCount& counted);
-    // What the scorer says it does, and why metrics start over.
+    // Applies a scorer status update (activity, wait state, restart reason, fallback note).
     void says(std::size_t task, const RunStatus& status);
-    // Of `keys`, the scorer calculates `on_gpu` on the GPU and the others on the CPU.
+    // Records which of `keys` run on GPU (`on_gpu`) vs CPU.
     void places(std::size_t task, const std::vector<std::string>& keys, const std::vector<std::string>& on_gpu);
     void decodes(std::size_t task, const std::optional<HardwareDecoding>& decoding);
-    // `keys` have their scores, while the task goes on.
+    // Marks `keys` done while the task continues running other metrics.
     void made(std::size_t task, const std::vector<std::string>& keys);
-    // The task has ended, each of its metrics as `came_out` says.
+    // Finalizes `task`, setting each metric's outcome via `came_out`.
     void ends(std::size_t task, const std::function<MetricEnd(const std::string& key)>& came_out);
-    // `keys` leave the task for good: a pass of their own in task `other`, which had none, calculates them, for `why`.
+    // Transfers `keys` permanently to a new pass in task `other` (which had none) due to `why`.
     void leaves_to(std::size_t task, std::size_t other, const std::vector<std::string>& keys, Restart why);
-    // All of the task is calculated again, from its start, for `why`: at once, or in a queue again.
+    // Resets `task` from its original plan due to `why`, either running immediately or re-queued.
     void starts_afresh(std::size_t task, Restart why, bool in_queue);
 
     void does(VideoStep step);
@@ -89,12 +88,12 @@ public:
 private:
     struct Task {
         std::vector<PlannedPass> plan;
-        std::vector<int> passes{};  // their ids, in the order they run
-        std::vector<int> now{};     // those under way: several where a part of one started over beside the rest
-        bool named = false;         // whether the scorer has begun that pass by name (begins_pass)
-        bool alone = false;         // it waits for the GPU's other passes to end (Activity::waiting)
-        long long before = 0;       // its count as the pass under way began, from which the pass's own is counted
-        long long reached = 0;      // its count now
+        std::vector<int> passes{};  // Pass IDs in execution order.
+        std::vector<int> now{};     // Active pass IDs (multiple if part of a pass restarted separately).
+        bool named = false;         // True once the scorer explicitly named a pass via begins_pass.
+        bool alone = false;         // True while waiting for other GPU passes to finish (Activity::waiting).
+        long long before = 0;       // Cumulative task frame count when the current pass began.
+        long long reached = 0;      // Latest cumulative task frame count.
         int passes_left = 1;
         std::optional<TaskWait> wait{};
     };
@@ -102,28 +101,28 @@ private:
     PassState& pass(int id);
     std::vector<int> add_passes(const std::vector<PlannedPass>& plan);
     void remove_pass(Task& task, int id);
-    // The task's pass that has exactly `keys`, or exactly them left; else a new one they are handed over to.
+    // Finds a pass in `task` whose metrics (or remaining metrics) match `keys`, or splits them into a new one.
     int pass_for(Task& task, const std::vector<std::string>& keys);
-    // `keys` leave their passes of the task for a new one of task `to` (the same, or another), after its others.
+    // Moves `keys` out of `task`'s passes into a new pass appended to `to` (which may equal `task`).
     int hand_over(Task& task, Task& to, const std::vector<std::string>& keys);
-    // The pass's turn comes before the task's others that have not ended.
+    // Moves pass `id` ahead of all other unfinished passes in `task`.
     void comes_next(Task& task, int id);
-    // The passes under way, but for `but`, are so no more.
+    // Ends or re-queues all active passes in `task` except those in `but`.
     void leave(Task& task, const std::vector<int>& but);
-    // What was held until the GPU is free runs again: its scorer has said something else, or counts.
+    // Resumes queued active passes once the scorer emits progress or non-waiting status.
     void goes_on(Task& task);
-    // `about` start over: in the passes they are in, or beside the rest of a pass that goes on without them.
-    // `waits`: they do not run yet, so that they leave even a pass that has not counted.
+    // Restarts `about` in place, or splits them out when sibling metrics continue.
+    // When `waits` is true, splits even if the pass has not yet counted frames.
     void starts_over(Task& task, Restart why, const std::vector<std::string>& about,
                      const std::vector<std::string>& to_cpu, bool waits);
     PassWait wait_of(std::size_t task);
-    // Each change ends here: what each queued pass waits for, and the version.
+    // Recomputes pass wait dependencies and bumps state_.version after every mutation.
     void changed();
 
     VideoState state_;
     std::vector<Task> tasks_;
     int last_id_ = 0;
-    int begun_ = 0;  // passes
+    int begun_ = 0;  // Monotonic pass start order counter.
 };
 
 }  // namespace vml::job_parts

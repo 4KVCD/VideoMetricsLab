@@ -22,8 +22,8 @@ namespace vml::app {
 
 namespace {
 
-// A box of even numbers, which says a value only when it is entered: a height
-// half typed must not change the width.
+// Even-numbered spin box that emits valueChanged only on commit so partial typing
+// does not jump the paired dimension.
 QSpinBox* size_box(int low, int high, const char* name) {
     auto* box = new QSpinBox;
     box->setRange(low, high);
@@ -62,8 +62,7 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     form->addRow(app::tr("Downscale to (then scale back up):"), sizes_);
     form->addRow(app::tr("Width:"), width_);
     form->addRow(app::tr("Height:"), height_);
-    // Its room kept while it is hidden: nothing below moves as a size or an
-    // algorithm is chosen (the algorithm's list is below it).
+    // Retain layout space while hidden so toggling the warning does not shift controls below it.
     added_line_ = new QLabel(app::tr("This size is already added with this scaling algorithm."));
     added_line_->setObjectName("resample_added");
     added_line_->setWordWrap(true);
@@ -71,8 +70,7 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     QSizePolicy keep_room = added_line_->sizePolicy();
     keep_room.setRetainSizeWhenHidden(true);
     added_line_->setSizePolicy(keep_room);
-    // In a box of its own: a form layout drops a hidden row whatever its
-    // size policy says.
+    // Wrap in a container widget because QFormLayout collapses hidden rows regardless of sizePolicy.
     auto* line_room = new QWidget;
     auto* line_layout = new QVBoxLayout(line_room);
     line_layout->setContentsMargins(0, 0, 0, 0);
@@ -84,9 +82,8 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     form->addRow(app::tr("Scaling algorithm:"), scalers_);
     ok_ = add_dialog_buttons(*this, outer);
 
-    // The second listed size, as the list has always opened, or the first
-    // after it (else before it) the reference has no test of; half the width
-    // where the reference is too small for any.
+    // Default to the second preset (or the first unadded preset wrapping around from it);
+    // fall back to half the reference width if no presets fit.
     std::size_t first = std::min<std::size_t>(1, listed_.empty() ? 0 : listed_.size() - 1);
     const auto is_added = [this](ResampleTarget target) {
         target.scaler = scalers_->currentText().toStdString();
@@ -108,7 +105,7 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
 }
 
 ResampleTarget ResampleTargetDialog::target() const {
-    width_->interpretText();  // a click on OK does not leave the box on a Mac
+    width_->interpretText();  // Clicking OK on macOS does not move focus out of the spin box
     height_->interpretText();
     ResampleTarget target = resample_target_of_width(width_->value());
     target.scaler = scalers_->currentText().toStdString();
@@ -124,13 +121,13 @@ void ResampleTargetDialog::show_size(Size size) {
     height_->setValue(size.second);
     const auto listed = std::find_if(listed_.begin(), listed_.end(),
                                      [&size](const ResampleTarget& target) { return target.width == size.first; });
-    sizes_->setCurrentIndex(static_cast<int>(listed - listed_.begin()));  // "Custom" follows the listed sizes
+    sizes_->setCurrentIndex(static_cast<int>(listed - listed_.begin()));  // Index past listed_ selects "Custom"
     show_added();
 }
 
 void ResampleTargetDialog::show_added() {
     if (ok_ == nullptr) {
-        return;  // while it is built
+        return;  // Still under construction
     }
     const std::string scaler = scalers_->currentText().toStdString();
     for (std::size_t i = 0; i < listed_.size(); ++i) {
@@ -151,8 +148,8 @@ void ResampleTargetDialog::list_chosen(int index) {
 
 void ResampleTargetDialog::height_entered(int height) {
     Size size = resample_size_for_height(height, reference_);
-    // On a tall picture one step of the width moves the height by more than the
-    // box's own step: an arrow that found the same size would never get past it.
+    // On tall aspect ratios, one width step (2 px) changes height by more than 2 px;
+    // nudge width explicitly so clicking the height spin-box arrows does not get stuck.
     if (size.second == shown_.second) {
         size = resample_size_for_width(size.first + (height > shown_.second ? 2 : -2), reference_);
     }

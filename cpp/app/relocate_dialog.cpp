@@ -30,7 +30,6 @@ namespace {
 
 enum Column { column_tick, column_result, column_files, column_found, column_count };
 
-// Which of a saved result's files move.
 QString files_text(const PlannedRelocation& planned) {
     return planned.reference.moves && planned.test.moves ? app::tr("Reference and test video")
            : planned.reference.moves                     ? app::tr("Reference")
@@ -55,8 +54,7 @@ QString check_text(RelocationCheck check) {
     return {};
 }
 
-// What was found at the new paths: "The same files", or what stops it. A
-// resolution test's test video, with nothing to check, says it follows.
+// Summarize verification status at the destination paths.
 QString found_text(const PlannedRelocation& planned) {
     const bool follows = planned.test.moves && planned.test.check == RelocationCheck::follows_reference;
     if (planned.verified()) {
@@ -78,9 +76,7 @@ QString found_text(const PlannedRelocation& planned) {
     return why.join(QStringLiteral("; "));
 }
 
-// What Rewrite paths did with the ticked results: how many it rewrote, and
-// why it did not the others. `locked`: how many a run had taken since the
-// preview.
+// Summarize rewrite outcomes (rewritten, failed, modified since preview, or locked by a run).
 QString rewritten_text(const std::vector<RelocationResult>& results, int locked) {
     const auto count = [&results](RelocationResult result) {
         return static_cast<int>(std::count(results.begin(), results.end(), result));
@@ -154,7 +150,7 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
             preview();
         }
     });
-    // As wide as Stop, the text it shows while checking: nothing beside it moves.
+    // Fix minimum width to fit both "Preview" and "Stop" without shifting adjacent text.
     {
         const QFontMetrics metrics(preview_button_->font());
         const int widest = std::max(metrics.horizontalAdvance(app::tr("Preview")),
@@ -214,7 +210,7 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
     ticker->setInterval(100);
     connect(ticker, &QTimer::timeout, this, [this] {
         const int count = total_->load();
-        const int now = std::min(done_->load() + 1, count);  // the one being done
+        const int now = std::min(done_->load() + 1, count);  // 1-based index of item in progress.
         if (planning_->isRunning() && count > 0) {
             status_->setText(app::tr("Checking file {done} of {count}...", {{"done", now}, {"count", count}}));
         } else if (writing_->isRunning() && count > 0) {
@@ -235,7 +231,7 @@ RelocateDialog::~RelocateDialog() {
 
 void RelocateDialog::reject() {
     if (writing_->isRunning()) {
-        return;  // closed when the rewrite has finished and said what it did
+        return;  // Keep dialog open until rewrite finishes and displays its summary.
     }
     AppDialog::reject();
 }
@@ -332,11 +328,11 @@ void RelocateDialog::rewrite() {
     const std::vector<bool> ticks = ticked();
     for (std::size_t i = 0; i < plan_.size(); ++i) {
         PlannedRelocation planned = plan_[i];
-        // Asked again: a run waiting for its videos can start by itself while the dialog is open.
+        // Re-check lock state in case a queued run started while the dialog was open.
         const bool locked = ticks[i] && locked_ && locked_(planned.folder);
         locked_out_ += locked ? 1 : 0;
         if (!ticks[i] || locked) {
-            planned.reference.moves = false;  // not verified(): left as it is
+            planned.reference.moves = false;  // Clearing moves makes relocate_saved() skip this entry.
             planned.test.moves = false;
         }
         chosen.push_back(std::move(planned));
@@ -361,8 +357,7 @@ void RelocateDialog::update_buttons() {
                                                           !to_->text().trimmed().isEmpty())));
     const std::vector<bool> ticks = ticked();
     rewrite_button_->setEnabled(!planning && !writing && std::find(ticks.begin(), ticks.end(), true) != ticks.end());
-    // While rewriting: no closing (reject), and no ticks changed under the
-    // count of those that failed.
+    // Disable closing and checkbox edits while rewrite is running.
     close_button_->setEnabled(!writing);
     table_->setEnabled(!writing);
 }

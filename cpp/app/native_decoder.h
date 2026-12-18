@@ -1,12 +1,8 @@
-// One video of a comparison decoded for Video Compare's native playback. It
-// is read with libavformat and decoded by the GPU's video decoding
-// (Direct3D 11's on the presenter's device; VideoToolbox's on macOS) where
-// the GPU decodes the video, else by FFmpeg's software decoder (dav1d for
-// AV1, native_dav1d.h) and uploaded. Its frames
-// are timed from the video's first frame (a raw stream's, which have no
-// times, are counted from its start). It decodes freely, at most a frame
-// ahead of what is taken; seeks are made on its thread, only the latest one
-// asked for.
+// Background video decoder thread for Video Compare's native playback.
+// Demuxes with libavformat and decodes via hardware (D3D11VA on Windows,
+// VideoToolbox on macOS) or software (FFmpeg, dav1d for AV1, splot for AV2),
+// timing frames relative to the video's first frame. Decodes up to one frame
+// ahead and coalesces seek requests on its worker thread.
 #pragma once
 
 #include <QThread>
@@ -26,33 +22,29 @@ namespace vml::app {
 
 class NativeDevice;
 
-// A software-decoded picture of an odd width or height is written into
-// NV12's or P010's even sizes, one column or row larger: this repeats the
-// picture's last luma column and row (`sample` bytes a sample, `pitch` bytes
-// a row) into that one, so that nothing unwritten lies at its edge to be
-// filtered in when it is drawn or scaled. The chroma planes already cover it.
+// Duplicate the last luma column/row into the even padding of an NV12/P010
+// upload texture when a software-decoded picture has odd dimensions, avoiding
+// uninitialized edge pixels during bilinear filtering.
 void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample);
 
-// The decoder as the playback pool uses it.
+// Abstract decoder thread interface consumed by NativePool.
 class NativeVideo : public QThread {
     Q_OBJECT
 
 public:
     using QThread::QThread;
-    // Asks for the frames from `position_ms` (counted from the video's first
-    // frame) on: the latest seek asked for replaces any not yet made.
+    // Queue a seek to `position_ms` (relative to first frame), replacing any pending seek.
     virtual void seek(int position_ms) = 0;
-    // Whether the last seek asked for is still to be made: until it is,
-    // frames from before it can still come.
+    // True while a queued seek has not yet been executed on the decoder thread.
     virtual bool seeking() const = 0;
-    // The next frame decoded, or nothing yet.
+    // Pull the next decoded frame, or nullptr if none is ready.
     virtual NativeFramePtr try_pull() = 0;
     virtual NativeUpdate poll() = 0;
-    // Where the video's first frame is on the file's timeline, once known.
+    // File-timeline timestamp of the video's first frame, once known.
     virtual std::optional<int> first_frame_ms() const = 0;
-    // How the presenter's shader shows this video's frames.
+    // Shader constants for tone mapping / colour conversion, if any.
     virtual const std::optional<std::array<float, 16>>& shading() const = 0;
-    // Stops it soon; it finishes on its own thread.
+    // Request cancellation; thread exits asynchronously.
     virtual void cancel() = 0;
 };
 
@@ -60,7 +52,7 @@ class FfmpegNativeVideo : public NativeVideo {
     Q_OBJECT
 
 public:
-    // `comparison`'s `side`, from `position_ms` on, decoded on `device`.
+    // Decode `side` of `comparison` starting at `position_ms` on `device`.
     FfmpegNativeVideo(std::shared_ptr<NativeDevice> device, FrameComparison comparison, FrameSide side,
                       const PreviewColorSettings& colors, int position_ms, QObject* parent = nullptr);
     ~FfmpegNativeVideo() override;
@@ -73,14 +65,12 @@ public:
     const std::optional<std::array<float, 16>>& shading() const override { return shading_; }
     void cancel() override { mailbox_.cancel(); }
 
-    // One opening of the video (native_decoder.cpp).
     struct Decoding;
 
 protected:
     void run() override;
 
 private:
-    // One playing of the video on its thread (native_decoder.cpp).
     class Session;
 
     std::shared_ptr<NativeDevice> device_;
@@ -88,10 +78,9 @@ private:
     FrameSide side_;
     std::optional<std::array<float, 16>> shading_;
     NativeShading shaded_ = NativeShading::none;
-    // The size the source is scaled down to, when it is.
+    // Target size when downscaling the reference to match the test video.
     std::optional<Size> scale_to_;
-    // How far the video's frames are from the reference's (side_lead), as a
-    // time: its frames' times are counted on the reference's.
+    // Lead offset (ns) aligning this video's timeline to the reference's.
     std::int64_t lead_ns_ = 0;
 
     DecoderMailbox mailbox_;

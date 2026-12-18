@@ -1,9 +1,6 @@
-// http_send on Linux and macOS: the system's curl, its request (with the URL
-// and the body, which can hold a key) read from a pipe it inherits, never
-// from its command line, which any user of the system can see. On macOS
-// through the proxy the system's settings give for the URL, as the window's
-// Qt goes (curl reads only the environment's); on Linux as the environment
-// says, as Qt does there.
+// POSIX http_send() via system `curl`, passing the config (URL, headers, body)
+// over an inherited pipe so secrets never appear in argv. Queries macOS system
+// proxy settings via CFNetwork (curl only reads env vars); Linux uses env vars.
 #include <unistd.h>
 
 #include <cerrno>
@@ -36,7 +33,7 @@ struct CfRelease {
         }
     }
 };
-// A Core Foundation object this code owns (a Copy or Create call's).
+// RAII wrapper for owned Core Foundation objects (from Copy/Create APIs).
 using CfOwned = std::unique_ptr<const void, CfRelease>;
 
 std::string cf_text(CFTypeRef value) {
@@ -53,10 +50,9 @@ std::string cf_text(CFTypeRef value) {
     return bytes;
 }
 
-// One of the system's answers for a URL as curl takes it: none (direct), an
-// HTTP or HTTPS proxy (curl's http://, which tunnels https through it) or a
-// SOCKS one (socks5h://: the proxy finds the host); nothing for one curl
-// cannot use (FTP's) or that names no host.
+// Converts a macOS CFNetwork proxy dictionary to CurlProxy: direct (empty url),
+// HTTP/HTTPS (http://, which curl tunnels HTTPS through), or SOCKS (socks5h://
+// for remote DNS). Returns std::nullopt for unsupported types (e.g. FTP) or missing host/port.
 std::optional<CurlProxy> curl_proxy(CFDictionaryRef proxy) {
     const CFTypeRef type = CFDictionaryGetValue(proxy, kCFProxyTypeKey);
     if (type == nullptr) {
@@ -82,7 +78,7 @@ std::optional<CurlProxy> curl_proxy(CFDictionaryRef proxy) {
                      cf_text(CFDictionaryGetValue(proxy, kCFProxyPasswordKey))};
 }
 
-// What a proxy auto-configuration (PAC) script answers for `target`.
+// Result populated by the PAC evaluation callback.
 struct PacAnswer {
     CfOwned proxies;
     bool done = false;
@@ -97,10 +93,9 @@ void pac_answered(void* client, CFArrayRef proxies, CFErrorRef error) {
     CFRunLoopStop(CFRunLoopGetCurrent());
 }
 
-// The proxies `entry`'s PAC script (by its URL, or the script itself) gives
-// for `target`. CFNetwork runs it on this thread's run loop: run here in a
-// mode of its own, so nothing else of this thread's runs meanwhile, until
-// it answers, `deadline` passes or `stop` says so.
+// Evaluates a PAC URL or inline JavaScript entry for `target` on a private
+// CFRunLoop mode so unrelated run-loop sources on this thread do not fire.
+// Stops when the script answers, `deadline` expires, or `stop` returns true.
 CfOwned pac_proxies(CFDictionaryRef entry, CFURLRef target, std::chrono::steady_clock::time_point deadline,
                     const std::function<bool()>& stop) {
     PacAnswer answer;
@@ -122,15 +117,15 @@ CfOwned pac_proxies(CFDictionaryRef entry, CFURLRef target, std::chrono::steady_
     while (!answer.done && std::chrono::steady_clock::now() < deadline && !(stop && stop())) {
         CFRunLoopRunInMode(mode, 0.1, true);
     }
-    // Not run again: an answer after this (past the deadline) never comes.
+    // Invalidate source so a late callback cannot fire after `answer` leaves scope.
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), loop_source, mode);
     CFRunLoopSourceInvalidate(loop_source);
     return std::move(answer.proxies);
 }
 
-// The proxy macOS's settings give for `url` (System Settings > Network >
-// Proxies: none, a proxy, or a PAC script's answer), the first curl can use;
-// nothing where they give none it can, and curl goes as its environment says.
+// Queries macOS System Settings proxy configuration for `url` (direct, manual
+// proxy, or PAC script) and returns the first entry curl can use, or
+// std::nullopt to let curl fall back to environment variables.
 std::optional<CurlProxy> system_proxy(const std::string& url, std::chrono::steady_clock::time_point deadline,
                                       const std::function<bool()>& stop) {
     const CfOwned settings(CFNetworkCopySystemProxySettings());
@@ -193,14 +188,11 @@ HttpResponse http_send(const HttpRequest& request, std::chrono::seconds timeout,
         response.error = std::string("a pipe could not be made: ") + std::strerror(errno);
         return response;
     }
-    // The request is written while curl reads it, from a thread: a webhook's
-    // statistics of many videos, or a long {videos} message, fill a pipe
-    // (16 to 64 KB) that nobody reads before curl starts, and a write
-    // before then would wait for ever, past every timeout. The writing end
-    // is this process's only (curl gets none of it: close on exec), so that
-    // curl finds the request's end once it is closed; once curl has ended
-    // (or never started), a write fails (EPIPE) rather than waiting, as this
-    // process's copy of the reading end is closed once curl has started.
+    // Stream the config on a background thread while curl reads it: large
+    // webhook payloads can exceed the OS pipe buffer (16-64 KB) and would
+    // deadlock if written before spawning curl. The write end is FD_CLOEXEC
+    // so curl sees EOF when we close it, and fail_writes_without_reader() makes
+    // writes return EPIPE if curl exits early or fails to start.
     fail_writes_without_reader(ends[1]);
     std::thread writer([&config, end = ends[1]] {
         std::size_t written = 0;
@@ -216,20 +208,18 @@ HttpResponse http_send(const HttpRequest& request, std::chrono::seconds timeout,
         }
         close(end);
     });
-    // Joined however curl's run ends: curl's end closed, it has written all
-    // or found curl gone.
+    // Always join the writer thread regardless of how curl exits or throws.
     const struct Joined {
         std::thread& thread;
         ~Joined() { thread.join(); }
     } joined{writer};
     ProcessOptions options;
-    options.inherited_descriptors = {ends[0]};  // curl's now; closed here once it has started
+    options.inherited_descriptors = {ends[0]};  // Passed to curl; closed here after spawn.
     try {
         const ProcessOutput output =
             run_program(curl_command(ends[0]), timeout + std::chrono::seconds(5), options, stop);
-        // The status is the output's last line (curl_config's write-out).
-        // run_program ends every line it read with a newline, this one too:
-        // found after it, the status would be empty.
+        // Parse the HTTP status appended as the final line by curl's write-out.
+        // Strip the trailing '\n' added by run_program()'s line reader first.
         std::string text = output.standard_output;
         if (!text.empty() && text.back() == '\n') {
             text.pop_back();

@@ -1,7 +1,6 @@
-// The stills command: a reference's and a test video's frame pairs at given
-// times saved as PNGs, without calculating any metric, as Video Compare's
-// Frame pairs at times... saves them (still_pairs.h): the pair lined up by
-// content where the lengths differ (as align), or by the leads given.
+// The `stills` subcommand: saves reference/test PNG frame pairs at specified
+// timestamps without running metrics (matching Video Compare's still_pairs.h),
+// aligning by content when durations differ unless explicit leads are provided.
 #pragma once
 
 #include "arguments.h"
@@ -9,9 +8,9 @@
 
 namespace vml::cli {
 
-// Exit codes: 0 every pair saved; 1 a pair not saved, or the videos not lined
-// up; 2 a time that is not one, past the frames compared, or a file of times
-// not read; 4 a video not read.
+// Runs `stills`; returns 0 if all pairs saved, 1 if saving or alignment failed,
+// 2 for invalid/out-of-range times or unreadable `--at-file`, or 4 if a video
+// cannot be read.
 int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen);
 
 }  // namespace vml::cli

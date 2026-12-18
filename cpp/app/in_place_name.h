@@ -1,10 +1,7 @@
-// A name typed where the list of names is (issue #239): a new or renamed
-// weak segment profile's name in the profile field itself, in place of a
-// window asking for it. The field's list gives way to a line to type in,
-// the name selected; Enter keeps it, Esc or a click elsewhere leaves the
-// list as it was. A name that can't be used is said on the field's own line
-// (problem_line, placed by the owner under the field), and the typing goes
-// on.
+// Inline name editor that swaps a QComboBox for a QLineEdit in place
+// (issue #239, used for creating/renaming weak-segment profiles without a modal
+// dialog). Enter commits after validation; Esc or focus loss cancels; validation
+// errors appear on `problem_line()`.
 #pragma once
 
 #include <QStackedWidget>
@@ -23,24 +20,23 @@ class InPlaceName : public QStackedWidget {
     Q_OBJECT
 
 public:
-    // Holds `list`, shown until a name is asked for.
+    // Wraps `list` (shown by default until ask() is called).
     explicit InPlaceName(QComboBox* list, QWidget* parent = nullptr);
 
-    // Asks for a name in the field, starting at `start`, selected: `check`
-    // says why a name typed can't be used (nothing: it can, the spaces
-    // around it already taken off), and `done` takes it.
+    // Switches to the line edit prefilled with `start` (selected). On commit,
+    // `check` validates the trimmed name (returning an error string or nullopt);
+    // if valid, `done` receives the accepted name.
     using Check = std::function<std::optional<QString>(const QString& name)>;
     void ask(const QString& start, Check check, std::function<void(const QString& name)> done);
-    // What Enter does: keeps the name typed, or says why it can't be kept.
+    // Validates and accepts the typed name (triggered by Enter), or shows the error.
     void commit();
-    // What Esc and a click elsewhere do: the list back, nothing kept.
+    // Restores the combo box without saving (triggered by Esc or focus loss).
     void cancel();
     bool asking() const;
 
     QLineEdit* line_edit() const { return edit_; }
-    // Why the last name typed was refused, in the failure colour; empty
-    // otherwise. The owner places it under the field: its line is kept
-    // from the start, so nothing moves as it comes.
+    // Validation error label (owned by this widget, placed below the field by
+    // the caller). Reserves one line of height so errors do not shift layout.
     QLabel* problem_line() const { return problem_; }
 
 protected:

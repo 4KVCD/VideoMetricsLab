@@ -1,11 +1,11 @@
-// What every system's pipe names are made of (pipe.cpp).
+// Shared random suffix helper for unique pipe names (defined in pipe.cpp).
 #pragma once
 
 #include <string>
 
 namespace vml::platform {
 
-// 12 random hexadecimal digits, which make a pipe's name unique.
+// Returns 12 random lowercase hex digits to make a pipe name unique.
 std::string random_part();
 
 }  // namespace vml::platform

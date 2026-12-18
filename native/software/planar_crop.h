@@ -1,5 +1,4 @@
-// The software decoder's part of planar_pictures.h: the crop of a picture
-// whose three planes lie apart, and a resolution test's scaling in two steps.
+// Software-decoder helpers for `planar_pictures.h`: cropping 3-plane images and two-step resolution-test scaling.
 
 #pragma once
 
@@ -11,7 +10,7 @@
 
 namespace {
 
-// The crop `p` asks for of the picture at `plane`, of ChromaFormat `chroma`.
+// Returns a `CroppedPicture` view over 3 separate planar buffers according to `p`'s crop and `chroma`.
 CroppedPicture crop_picture(const Params &p, uint8_t *const plane[3], const ptrdiff_t pitch[3], int chroma) {
     const int sample = p.bit_depth > 8 ? 2 : 1;
     CroppedPicture crop{{}, {pitch[0], pitch[1], pitch[2]}, chroma, {sample, sample, sample}, {}};
@@ -23,10 +22,8 @@ CroppedPicture crop_picture(const Params &p, uint8_t *const plane[3], const ptrd
     return crop;
 }
 
-// A resolution test's first scaling (two_steps): the crop to via_w x via_h,
-// 8-bit samples widened on the way where asked, 10-bit ones left in the low
-// bits (shift 6), as FFmpeg's yuv420p or yuv420p10le picture between its two
-// scale filters and nvdec_frames' d->via.
+// Builds `Params` for the first stage of a two-step resolution test (`crop` -> `via_w x via_h`,
+// widening 8-bit if requested and keeping 10-bit in the low 10 bits, matching FFmpeg and `nvdec_frames`).
 Params first_step(const Params &p) {
     Params step = p;
     step.out_w = p.via_w;
@@ -36,8 +33,7 @@ Params first_step(const Params &p) {
     return step;
 }
 
-// The second step's Params: the picture between the steps, whole, to the
-// output (only its filters are made from these: prepare_scaler).
+// Builds `Params` for the second stage of a two-step resolution test (`via_w x via_h` -> `out_w x out_h`).
 Params second_step(const Params &p) {
     Params step = p;
     step.crop_x = step.crop_y = 0;
@@ -47,11 +43,7 @@ Params second_step(const Params &p) {
     return step;
 }
 
-// The second step: the picture between the steps (`via`, planes packed,
-// samples in the low bits, 16-bit where wide_out) scaled to the output, as
-// nvdec_frames' scale_picture's second step. Not widened again; the output's
-// 10-bit samples aligned as p.shift asks. `chroma`: the ChromaFormat before
-// and after.
+// Executes the second stage of a two-step resolution test, scaling packed `via` to `dst` with final bit alignment.
 void scale_via(const Params &p, PlaneScaler &s, const uint8_t *via, int chroma, uint8_t *dst) {
     const bool wide = wide_out(p);
     const size_t bps = wide ? 2 : 1;

@@ -21,8 +21,7 @@ namespace vml {
 
 namespace {
 
-// Vulkan's structures for starting an instance, as vulkan_core.h lays them
-// out, to ask the loader before Vship's Vulkan build is loaded.
+// Minimal Vulkan C structs (matching vulkan_core.h) to probe the Vulkan loader before loading Vship.
 struct VkApplicationInfo {
     int sType = 0;  // VK_STRUCTURE_TYPE_APPLICATION_INFO
     const void* pNext = nullptr;
@@ -44,16 +43,13 @@ struct VkInstanceCreateInfo {
     const char* const* ppEnabledExtensionNames = nullptr;
 };
 
-// Vulkan's versions as VK_MAKE_API_VERSION packs them.
+// Packed VK_MAKE_API_VERSION values.
 constexpr std::uint32_t vulkan_1_0 = 1u << 22;
 constexpr std::uint32_t vulkan_1_2 = (1u << 22) | (2u << 12);
 
-// The offsets of what the GPU description reads, as vulkan_core.h lays the
-// structures out. VkPhysicalDeviceProperties: apiVersion, driverVersion,
-// vendorID, deviceID, deviceType (4 bytes each), then deviceName[256].
-// VkPhysicalDeviceProperties2: sType, the pNext pointer (8-aligned), then
-// VkPhysicalDeviceProperties. VkPhysicalDeviceDriverProperties: sType, pNext,
-// driverID, then driverName[256] and driverInfo[256].
+// Field byte offsets in VkPhysicalDeviceProperties (apiVersion, driverVersion, vendorID,
+// deviceID, deviceType, deviceName[256]) and VkPhysicalDeviceDriverProperties
+// (sType, pNext, driverID, driverName[256], driverInfo[256]).
 constexpr std::size_t driver_version_at = 4;
 constexpr std::size_t vendor_id_at = 8;
 constexpr std::size_t device_name_at = 20;
@@ -68,13 +64,13 @@ std::uint32_t read_u32(const unsigned char* bytes) {
     return value;
 }
 
-// A NUL-terminated text of at most 256 bytes, as Vulkan's names are.
+// Reads a NUL-terminated Vulkan name field (max 256 bytes), sanitizing invalid UTF-8.
 std::string read_name(const unsigned char* bytes) {
     const char* text = reinterpret_cast<const char*>(bytes);
     return replace_invalid_utf8(std::string(text, strnlen(text, 256)));
 }
 
-// The maker of a GPU with this PCI vendor ID, or the ID in hex.
+// Maps a PCI vendor ID to a display name (or "0xXXXX" hex fallback).
 std::string gpu_maker_name(std::uint32_t vendor) {
     switch (vendor) {
     case 0x10DE:
@@ -94,16 +90,13 @@ std::string gpu_maker_name(std::uint32_t vendor) {
     }
 }
 
-// The Vulkan loader, with an instance started, or why not. `api_version` is
-// the Vulkan the instance asks for: 1.0 for whether a GPU is usable, which
-// every driver answers.
+// Loads the Vulkan loader and creates a temporary VkInstance at `api_version`
+// (default 1.0 so every Vulkan driver responds).
 class VulkanLoader {
 public:
     explicit VulkanLoader(std::uint32_t api_version = vulkan_1_0) {
 #ifdef __APPLE__
-        // macOS has no Vulkan of its own: the app bundles Khronos' loader with
-        // MoltenVK, Vulkan on Metal, as its driver, which Vship is linked to,
-        // and loads the loader by its path.
+        // macOS has no system Vulkan: load the bundled Khronos loader paired with MoltenVK.
         const std::filesystem::path vulkan = vulkan_library_path();
         try {
             library_.emplace(vulkan);
@@ -131,7 +124,7 @@ public:
         properties_ = library_->function<void (*)(void*, void*)>("vkGetPhysicalDeviceProperties");
         destroy_ = library_->function<void (*)(void*, const void*)>("vkDestroyInstance");
         if (api_version >= vulkan_1_2) {
-            // Core since Vulkan 1.1; a loader without it gives no driver names.
+            // Core since Vulkan 1.1; absent on 1.0-only loaders (driver names omitted).
             properties2_ = reinterpret_cast<void (*)(void*, void*)>(library_->find("vkGetPhysicalDeviceProperties2"));
         }
         VkApplicationInfo application;
@@ -139,8 +132,7 @@ public:
         VkInstanceCreateInfo info;
         info.pApplicationInfo = &application;
 #ifdef __APPLE__
-        // MoltenVK is a portability driver: the loader shows its GPUs only to
-        // an instance that asks for them, as Vship's does.
+        // Enable portability enumeration so the loader exposes MoltenVK GPUs.
         static const char* const portability = "VK_KHR_portability_enumeration";
         info.flags = 0x00000001;  // VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
         info.enabledExtensionCount = 1;
@@ -162,7 +154,7 @@ public:
     VulkanLoader(const VulkanLoader&) = delete;
     VulkanLoader& operator=(const VulkanLoader&) = delete;
 
-    // Why no GPU is usable through Vulkan here, or nothing if one is.
+    // Returns why no Vulkan GPU is available, or nullopt if at least one exists.
     std::optional<std::string> unavailable() {
         if (problem_) {
             return problem_;
@@ -173,9 +165,7 @@ public:
         return std::nullopt;
     }
 
-    // Who made the GPU called `name` (Vship names a GPU by its
-    // VkPhysicalDeviceProperties.deviceName): GpuVendor::none for another
-    // maker, nothing if no GPU has the name.
+    // Returns the PCI vendor of the physical device matching `name`, or nullopt if not found.
     std::optional<GpuVendor> vendor_of(const std::string& name) {
         if (problem_) {
             return std::nullopt;
@@ -190,7 +180,7 @@ public:
         return std::nullopt;
     }
 
-    // Each GPU the loader lists, with its driver.
+    // Enumerates all Vulkan physical devices with their vendor and driver metadata.
     std::vector<VulkanGpu> gpus() {
         std::vector<VulkanGpu> found;
         if (problem_) {
@@ -210,7 +200,7 @@ public:
             constexpr bool windows = false;
 #endif
             gpu.driver_version = driver_version_text(vendor, gpu.driver_version_number, windows);
-            if (read_u32(properties.data()) >= vulkan_1_2) {  // the GPU's own Vulkan (apiVersion)
+            if (read_u32(properties.data()) >= vulkan_1_2) {  // Check device apiVersion >= 1.2.
                 add_driver_names(device, gpu);
             }
         }
@@ -218,9 +208,7 @@ public:
     }
 
 private:
-    // The driver's own name and version text (VkPhysicalDeviceDriverProperties,
-    // core in Vulkan 1.2), where the instance has the call. Asked through
-    // VkPhysicalDeviceProperties2 with the driver's structure chained to it.
+    // Queries VkPhysicalDeviceDriverProperties (Vulkan 1.2+) via VkPhysicalDeviceProperties2 pNext chain.
     void add_driver_names(void* device, VulkanGpu& gpu) {
         if (properties2_ == nullptr) {
             return;
@@ -252,26 +240,22 @@ private:
     int (*create_)(const VkInstanceCreateInfo*, const void*, void**) = nullptr;
     int (*enumerate_)(void*, std::uint32_t*, void**) = nullptr;
     void (*properties_)(void*, void*) = nullptr;
-    void (*properties2_)(void*, void*) = nullptr;  // only on an instance of Vulkan 1.2
+    void (*properties2_)(void*, void*) = nullptr;  // Populated only for Vulkan 1.2+ instances
     void (*destroy_)(void*, const void*) = nullptr;
     void* instance_ = nullptr;
 };
 
-// The bundled Vulkan's folder (macOS).
+// Directory containing bundled Vulkan/MoltenVK binaries (macOS).
 std::filesystem::path vulkan_folder() { return resource_folder() / "tools" / "vulkan"; }
 
 }  // namespace
 
 void point_vulkan_at_bundled_moltenvk() {
 #ifdef __APPLE__
-    // The loader's driver is MoltenVK, from its manifest beside it, which says
-    // only its errors on standard error. Its fast math stays on its default,
-    // on demand: Vship-fast turns it off in the kernels that need Metal's safe
-    // math and keeps it in CVVDP's and its YUV-to-RGB step (an M1 Pro: CVVDP
-    // 1.24x faster than with it off everywhere, scores within 2e-6;
-    // libvmaf-fast's Vulkan VMAF the same to the byte either way). A value the
-    // user set stays (setenv's 0), the loader's older name for its drivers
-    // (VK_ICD_FILENAMES) too, which VK_DRIVER_FILES would otherwise override.
+    // Point the Khronos loader at the bundled MoltenVK ICD (errors-only logging), preserving
+    // any user-set VK_DRIVER_FILES/VK_ICD_FILENAMES/MVK_CONFIG_LOG_LEVEL. Leave MoltenVK fast
+    // math on its default (on-demand): Vship-fast disables it per kernel where needed while
+    // keeping it for CVVDP/YUV->RGB (~1.24x faster on M1 Pro, scores within 2e-6; Vulkan VMAF identical).
     if (std::getenv("VK_ICD_FILENAMES") == nullptr) {
         setenv("VK_DRIVER_FILES", platform::path_text(vulkan_folder() / "MoltenVK_icd.json").c_str(), 0);
     }
@@ -301,7 +285,7 @@ std::optional<GpuVendor> vulkan_vendor_of(const std::string& name) { return Vulk
 std::vector<VulkanGpu> vulkan_gpus() {
     std::vector<VulkanGpu> found = VulkanLoader(vulkan_1_2).gpus();
     if (found.empty()) {
-        found = VulkanLoader().gpus();  // a driver that refuses an instance of Vulkan 1.2
+        found = VulkanLoader().gpus();  // Retry with Vulkan 1.0 if driver rejects 1.2 instance.
     }
     return found;
 }

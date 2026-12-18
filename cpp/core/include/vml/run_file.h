@@ -1,7 +1,5 @@
-// Saved runs: a comparison's result in a file of its own, to look at again later or on another PC, and read back. The
-// same scores give the same file after a run and from saved scores: the keys in a score's provenance parameters are
-// sorted (MetricProvenance), and the metrics are in the registry's order (metrics.h). The files of v2.0 and before have
-// both in the order they were made; neither order means anything to a reader.
+// Standalone `.metrics.json` run file reader and writer (metrics written in
+// registry order with sorted provenance parameters for deterministic output).
 #pragma once
 
 #include <filesystem>
@@ -16,34 +14,26 @@
 
 namespace vml {
 
-// The extension of a saved run. A double extension rather than a bare .json
-// keeps the app's file dialogs away from unrelated JSON files.
+// Double extension distinguishing run files from unrelated JSON files in dialogs.
 inline constexpr std::string_view result_suffix = ".metrics.json";
 
-// A saved run that cannot be read, saying why.
+// Thrown when a `.metrics.json` run file cannot be read or parsed.
 class RunFileError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// What save_run writes: the result under `label` (its test video's name when empty). Throws std::invalid_argument for a
-// NaN or an infinity where a score's cannot be written (the frame rate, say).
+// Serializes `result` under `label` (defaults to distorted filename); throws
+// std::invalid_argument on non-finite metadata such as NaN fps.
 std::string run_file_text(const ComparisonResult& result, const std::string& label);
 
-// Writes the result to `path`. Throws std::runtime_error when the file
-// cannot be written.
+// Writes `result` to `path`; throws std::runtime_error on I/O error.
 void save_run(const ComparisonResult& result, const std::filesystem::path& path, const std::string& label);
 
-// A saved run's result and label, from the file's text. A run saved while
-// VMAF v1 was a model of the one VMAF column comes back with those scores
-// as VMAF v1's. Throws RunFileError.
+// Parses a run file from raw text, pre-parsed JSON, or disk path (migrating
+// legacy VMAF v1 scores into `"vmaf_v1"`). Throws RunFileError on failure.
 std::pair<ComparisonResult, std::string> run_from_text(std::string text);
-// run_from_text of the file's JSON, parsed already (made readable first:
-// python_json_readable). Throws RunFileError.
 std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& data);
-
-// run_from_text of the file at `path`. Throws RunFileError, also when the
-// file cannot be read.
 std::pair<ComparisonResult, std::string> load_run(const std::filesystem::path& path);
 
 }  // namespace vml

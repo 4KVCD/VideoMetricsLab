@@ -29,15 +29,15 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// `frame` as the files' names have it: six digits, as Video Compare's.
+// Zero-padded 6-digit frame number matching Video Compare's still naming.
 std::string frame_digits(int frame) {
     char text[16];
     std::snprintf(text, sizeof(text), "%06d", frame);
     return text;
 }
 
-// The two pictures side by side, the reference on the left, made by FFmpeg
-// from the two files (the same size: both are as the metrics compared them).
+// Composes `reference` (left) and `test` (right) side-by-side via FFmpeg
+// hstack (both frames already match in dimensions).
 void write_side_by_side(const std::string& ffmpeg, const std::filesystem::path& reference,
                         const std::filesystem::path& test, const std::filesystem::path& out) {
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error", "-y"});
@@ -60,12 +60,12 @@ std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::
     if (from == "segments") {
         const SegmentRules used = scored_rules(result.metric_results, rules);
         const std::vector<WeakSegment> segments = weak_segments(result, used);
-        // Each condition's samples, taken once
+        // Extract score samples once per condition.
         std::vector<std::optional<ScoreSamples>> samples_of;
         for (const WeakCondition& condition : used.conditions) {
             samples_of.push_back(score_samples(result.metric_results, condition.key));
         }
-        // Each segment's worst frame, by the first condition with scores
+        // Pick each segment's worst frame using the first scored condition.
         std::vector<StillFrame> found;
         for (std::size_t index = 0; index < segments.size(); ++index) {
             for (std::size_t c = 0; c < used.conditions.size(); ++c) {
@@ -81,7 +81,7 @@ std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::
                 break;
             }
         }
-        // The weakest: by how far past its condition's threshold
+        // Rank by how far each frame falls past its condition threshold (most negative first).
         const auto margin = [&used](const StillFrame& still) {
             const auto condition = std::find_if(used.conditions.begin(), used.conditions.end(),
                                                 [&still](const WeakCondition& c) { return c.key == still.metrics[0]; });
@@ -122,8 +122,7 @@ void write_video_stills(const ComparisonResult& result, const std::string& file_
                         const std::vector<StillFrame>& frames, const std::filesystem::path& folder,
                         std::set<std::filesystem::path>& reserved, std::vector<VideoStill>& stills) {
     const FrameComparison comparison = FrameComparison::from_result(result);
-    // As Video Compare's Export frame as PNG: HDR mapped to SDR white
-    // (100 nits), SDR as it is; a file outlives the display.
+    // Tone-map HDR to 100-nit SDR white (matching Video Compare's PNG export).
     const PreviewColorSettings colors{PreviewColorMode::display_aware, std::nullopt, std::nullopt};
     for (const StillFrame& frame : frames) {
         const std::string label = file_stem + ".frame" + frame_digits(frame.frame);
@@ -169,8 +168,8 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
     } catch (const std::exception& error) {
         throw PairNotRead(std::string("A video could not be read: ") + error.what());
     }
-    // As compare refuses such a pair: frames cannot be paired by number. A length alone is left to the
-    // alignment.
+    // Reject non-comparable pairs immediately, leaving duration-only mismatches
+    // to content alignment below.
     if (const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
         problem && !problem->lengths_alone) {
         throw std::runtime_error("Not a pair: " + problem->text);
@@ -207,7 +206,7 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
         } catch (const Cancelled&) {
             throw;
         } catch (const WholeReadNeeded&) {
-            throw;  // the caller says how to allow whole reads
+            throw;  // Caller reports how to enable whole-video alignment.
         } catch (const std::exception& error) {
             throw std::runtime_error(std::string("The alignment check failed: ") + error.what());
         }
@@ -218,8 +217,7 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
     }
     comparison.leads = options.leads;
     comparison.frame_count = whole_video_frames(comparison, options);
-    // Leads past a video's end leave nothing to pair: said now, not as a
-    // frame that can't be made, or a pair made of the test's first frame.
+    // Reject leads that leave zero overlapping frames up front.
     if (comparison.frame_count <= comparison.leads.source) {
         throw std::invalid_argument("The leads leave no frames to pair: the reference has " +
                                     std::to_string(estimate_total_frames(reference, VmafOptions{}, nullptr)) +

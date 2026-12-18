@@ -1,7 +1,5 @@
-// The window's side of what its panels ask of it (panel_exports.h and each
-// panel's Host): small adapters onto MainWindow, made before the panels, so a
-// panel's question always has an answer. Included only by the window's own
-// files.
+// Host adapter implementations bridging MainWindow to its child panels
+// (PanelExports and each panel's Host interface). Created before the panels.
 #pragma once
 
 #include "bitrate_panel.h"
@@ -15,7 +13,7 @@
 
 namespace vml::app {
 
-// Metric Graphs', Worst Frames', Bitrate Viewer's and BD-rate's exports.
+// Shared PanelExports adapter for Metric Graphs, Worst Frames, Bitrate Viewer, and BD-rate.
 class MainWindow::ChartExports final : public PanelExports {
 public:
     explicit ChartExports(MainWindow& window) : window_(window) {}
@@ -71,16 +69,12 @@ public:
     void report_export(const ExportOutcome& outcome) override;
     bool videos_would_use(const SavedComparison& saved, const std::string& key,
                           const SavedScoreChoice& choice) override;
-    // The comparisons' videos are read again at the next question: the list
-    // was read again (its comparisons deleted, or saved anew).
+    // Invalidates cached video-reuse checks after saved comparisons are reloaded/deleted.
     void forget_videos() { would_use_.forget(); }
 
 private:
     MainWindow& window_;
-    // The Videos tab's own check of a saved score, with the settings as a
-    // new row has them (metric_cache.h's run_takes): the file its request
-    // reads, VMAF's model included, answering it, made where its metric is
-    // calculated now. Each comparison's videos read once (forget_videos).
+    // Caches whether the Videos tab (with default new-row settings) would reuse a saved score.
     VideosWouldUse would_use_;
 };
 
@@ -99,7 +93,7 @@ private:
     MainWindow& window_;
 };
 
-// All of them, one per panel; the chart tabs share chart_exports.
+// Container holding all panel host adapters (chart tabs share chart_exports).
 struct MainWindow::PanelHosts {
     explicit PanelHosts(MainWindow& window)
         : chart_exports(window),

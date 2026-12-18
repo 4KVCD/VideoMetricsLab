@@ -1,11 +1,6 @@
-// The GPU AMD's decoders (amf_frames.cpp: AMF; mf_frames.cpp: Windows' own)
-// decode on. The app names it as DirectX numbers it (Params::device, and
-// nvf_supports' device): the GPU chosen to score on where that is an AMD one,
-// else the first AMD GPU, the adapter FFmpeg's D3D11VA decodes on too
-// (hardware_decoding.h's d3d11va_adapter). Its pictures are then handed over to
-// Vulkan on the same GPU the metrics score on, and a GPU the choice keeps free
-// decodes nothing. A negative number (the app's tests, which name none) takes
-// the first AMD GPU DirectX lists.
+// Selects the DXGI adapter for AMD decoders (`amf_frames.cpp` and `mf_frames.cpp`) using DXGI adapter
+// index (`Params::device`, matching `d3d11va_adapter` in `hardware_decoding.h`). A negative index picks
+// the first AMD GPU (used by unit tests).
 
 #pragma once
 
@@ -13,8 +8,7 @@
 
 #include "video_device.h"
 
-// A Direct3D 11 device with video support on that GPU, or nullptr with
-// `error` set.
+// Creates a D3D11 video-capable device on the requested AMD DXGI adapter, or returns nullptr with `error`.
 inline ID3D11Device *amd_video_device(int adapter_index, std::string &error) {
     IDXGIFactory1 *factory = nullptr;
     if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) {

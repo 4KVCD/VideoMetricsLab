@@ -23,7 +23,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A size as the record writes it: "1920x804".
+// Formats dimensions as "1920x804".
 std::string size_text(int width, int height) { return std::to_string(width) + "x" + std::to_string(height); }
 
 std::string size_text(const std::pair<int, int>& size) { return size_text(size.first, size.second); }
@@ -37,8 +37,7 @@ Json gpu_json(const VulkanGpu& gpu) {
                 {"driver_info", gpu.driver_info}};
 }
 
-// How each metric's score and statistics come from its frames (or, for
-// CVVDP, its seconds): what results_summary's statistics mean.
+// Documents how each metric's summary score and statistics are aggregated in results JSON.
 Json summary_rules() {
     Json per_metric = Json::object();
     for (const MetricDefinition& metric : metrics()) {
@@ -73,8 +72,7 @@ Json summary_rules() {
 
 std::string decoder_text(const std::optional<std::string>& decoder) { return decoder.value_or("software"); }
 
-// Each video's decoder, and for one decoded in software why ("source_why",
-// "test_why"; absent for one on the GPU).
+// Serializes decoders for both sides plus software-fallback reasons when present.
 Json decode_json(const std::optional<HardwareDecoding>& decode, const SoftwareDecodingWhy& why) {
     if (!decode) {
         return nullptr;
@@ -99,11 +97,8 @@ Json crop_edges_json(const CropEdges& edges) {
     return Json{{"top", edges.top}, {"bottom", edges.bottom}, {"left", edges.left}, {"right", edges.right}};
 }
 
-// One video's black bars: the box compared, and where detection ran, what
-// it found and what from; each detail null where it is not known (no box
-// kept: a video whose size changes keeps none, detection failed, or saved
-// scores answered it and the store holds no box of this version's; a box
-// kept by a build before these records has no findings or time).
+// Serializes black-bar crop and detection diagnostics for one side; fields are null
+// when detection did not run or no cached CropAnswer exists for this build.
 Json side_json(const std::optional<CropAnswer>& kept, const std::optional<CropBox>& compared,
                const std::string& started_utc, bool detects) {
     Json side{{"compared", box_json(compared)}};
@@ -116,7 +111,7 @@ Json side_json(const std::optional<CropAnswer>& kept, const std::optional<CropBo
     side["detected"] = kept ? box_json(kept->box) : Json(nullptr);
     side["adjusted"] = kept ? Json(compared != std::optional<CropBox>(kept->box)) : Json(nullptr);
     side["found_utc"] = timed ? Json(kept->found_utc) : Json(nullptr);
-    // ISO 8601 texts of one form compare as the moments they name
+    // Uniform ISO-8601 UTC strings compare chronologically by lexicographical order.
     side["found_before_run"] =
         timed && !started_utc.empty() ? Json(kept->found_utc < started_utc) : Json(nullptr);
     side["detection_seconds"] = timed ? Json(kept->seconds) : Json(nullptr);
@@ -138,7 +133,7 @@ Json black_bars_json(const VideoSettings& settings, const ComparisonResult* resu
     }
     const std::optional<CropBox> source_compared = result ? result->source_crop : std::nullopt;
     const std::optional<CropBox> test_compared = result ? result->distorted_crop : std::nullopt;
-    // Source only detects the source's alone
+    // CropMode::source_only detects black bars on the source alone.
     const bool detects_source = detects_black_bars(options.crop_mode);
     const bool detects_test = options.crop_mode == CropMode::automatic;
     bars["source"] = side_json(detects_source ? kept_crop_answer(settings.source) : std::nullopt, source_compared,
@@ -148,15 +143,13 @@ Json black_bars_json(const VideoSettings& settings, const ComparisonResult* resu
     return bars;
 }
 
-// What each side of the comparison was scaled from and to: null for a side
-// left at its size.
+// Serializes per-side scaling transitions (null for sides kept at native size).
 Json scaling_json(const VideoSettings& settings, const ComparisonResult* result) {
     const VmafOptions& options = settings.options;
     Json scaling{{"direction", scale_direction_value(options.scale_direction)},
                  {"algorithm", options.scale_algorithm}};
     if (options.resample_test) {
-        // Both videos come from the source, which is scaled to the test's
-        // width and back
+        // Resolution test scales the source down to the target width and back up.
         scaling["resolution_test"] = Json{{"label", options.resample_test->label},
                                           {"width", options.resample_test->width},
                                           {"scaler", options.resample_test->scaler}};
@@ -178,10 +171,7 @@ Json scaling_json(const VideoSettings& settings, const ComparisonResult* result)
     return scaling;
 }
 
-// A model: as chosen, as run (a model= value: a file's install path, or a
-// version libvmaf has built in), and its "id", the same on every install: a
-// bundled model's or libvmaf's own version ("vmaf_v0.6.1",
-// "hdr_vmaf_v1.1.8_3d0h"), or null for a model file of the user's.
+// Serializes a model choice, resolved path/version, and portable ID (null for custom files).
 Json model_json(const std::string& choice, const std::string& resolved) {
     const std::string shown = model_shown(resolved);
     const std::string_view version = "version=";
@@ -190,13 +180,8 @@ Json model_json(const std::string& choice, const std::string& resolved) {
                 {"id", shown.starts_with(version) ? Json(shown.substr(version.size())) : Json(nullptr)}};
 }
 
-// The first frame a run compared, the reference's: the earliest any frame
-// metric's scores start at (count_scored_frames counts the longest span), as
-// the run numbered them, after the range and each video's lead; a subsampled
-// run's metrics can start at different frames. Else CVVDP's timeline (its
-// whole seconds start before a range of frames: only where no frame metric
-// says). With no frame numbers at all: the range with the result's leads
-// (none for a resolution test), as the run applies them.
+// Returns the earliest reference frame index compared: prefers frame metrics, falls back
+// to sequence timelines (CVVDP), and finally to the requested range with leads applied.
 long long first_compared_frame(const ComparisonResult& result, const ComparedRange& range, double fps, int step) {
     std::optional<long long> first;
     const auto earliest = [&first](const std::vector<int>& frames) {
@@ -221,9 +206,7 @@ long long first_compared_frame(const ComparisonResult& result, const ComparedRan
         .start;
 }
 
-// The last frame a run compared, the reference's: the latest any frame
-// metric scored (a subsampled run's last n-th frame, not the span's end past
-// it). With no frame scores (CVVDP alone), the span from `first`.
+// Returns the highest frame index scored by any frame metric, or `first + compared_frame_count - 1`.
 long long last_scored_frame(const ComparisonResult& result, long long first) {
     std::optional<long long> last;
     for (const std::string& key : result.metric_results.keys()) {
@@ -237,12 +220,11 @@ long long last_scored_frame(const ComparisonResult& result, long long first) {
 Json settings_json(const VideoSettings& settings, const ComparisonResult* result, const std::string& cvvdp_display) {
     const VmafOptions& options = settings.options;
     Json json{{"metrics", settings.metrics}};
-    // Auto's model is resolved once the size compared at is known: the
-    // result's, where there is one
+    // Auto models resolve once the compared resolution is known (use result's model if available).
     const auto asks = [&settings](const char* key) {
         return std::find(settings.metrics.begin(), settings.metrics.end(), key) != settings.metrics.end();
     };
-    const bool vmaf_v0 = asks("vmaf") || asks("vmaf_neg");  // NEG runs VMAF v0.6.1's model too
+    const bool vmaf_v0 = asks("vmaf") || asks("vmaf_neg");  // VMAF NEG also uses the v0.6.1 model
     json["vmaf_model"] =
         vmaf_v0 ? model_json(options.model_choice, result && !result->model.empty() ? result->model : options.model)
                 : Json(nullptr);
@@ -250,7 +232,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
         asks("vmaf_v1") ? model_json(options.model_choice_v1,
                                      result && !result->model_v1.empty() ? result->model_v1 : options.model_v1)
                         : Json(nullptr);
-    if (asks("vmaf_hdr")) {  // only with HDR VMAF, so other runs' records stay as they were
+    if (asks("vmaf_hdr")) {  // omit unless HDR VMAF was requested
         json["vmaf_hdr_model"] = model_json(options.model_choice_hdr, result && !result->model_hdr.empty()
                                                                           ? result->model_hdr
                                                                           : options.model_hdr);
@@ -259,8 +241,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     const bool asks_cvvdp = asks("cvvdp");
     json["cvvdp"] = asks_cvvdp ? Json{{"display", cvvdp_display}, {"parameters", settings.cvvdp.parameters()}}
                                : Json(nullptr);
-    // Each metric's frames: every frame, or every n-th (libvmaf's metrics
-    // share its subsampling; XPSNR and CVVDP score every frame)
+    // Effective per-metric subsampling step (XPSNR and CVVDP always score every frame).
     Json every = Json::object();
     try {
         const AnalysisRequest request = analysis_request(options, settings.metrics, settings.perceptual_backends,
@@ -269,15 +250,14 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
             every[spec.key] = spec.coverage ? spec.coverage->step : 1;
         }
     } catch (const std::invalid_argument&) {
-        every = nullptr;  // a metric with no way to calculate it: the run said why
+        every = nullptr;  // invalid/unsupported metric configuration
     }
     json["frame_subsample"] = Json{{"asked", options.n_subsample}, {"every_nth_frame", std::move(every)}};
     const ComparedRange range = options.compared_range();
     json["range"] = Json{
         {"whole", range.whole()}, {"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (asks_cvvdp && !range.in_seconds() && !range.whole()) {
-        // CVVDP scores whole seconds: those nearest the frames, as the run
-        // scored them (an end of 0: to the videos' end)
+        // CVVDP operates on whole seconds rounded from the frame range (end == 0 means EOF).
         const ComparedRange seconds =
             cvvdp_seconds(range, settings.source.fps, settings.source.estimated_frame_count(),
                           settings.test.estimated_frame_count(), options.pair_leads());
@@ -291,11 +271,10 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     } else {
         json["compared_frames"] = nullptr;
     }
-    // Frame N of one video with frame N of the other, each counted from its
-    // own first frame: nothing dropped or repeated to line them up
+    // Frames are always paired 1:1 by frame index (no drops or duplicates).
     json["frame_pairing"] = "frame number";
     json["scaling"] = scaling_json(settings, result);
-    // The maker: "none" where no GPU decodes (vendor_label is empty for it).
+    // Vendor label is empty for GpuVendor::none, so map it explicitly to "none".
     const std::string gpu_maker = options.gpu_vendor == GpuVendor::automatic ? std::string("automatic")
                                   : options.gpu_vendor == GpuVendor::none
                                       ? std::string("none")
@@ -401,24 +380,16 @@ void add_run_record(Json& document, const RunRecord& record) {
 void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult* result,
                       const std::string& cvvdp_display) {
     if (result != nullptr) {
-        // From the scores themselves, so known without the run's settings
-        // too: whether they are of the whole videos (rate_of_scores pairs
-        // only those with the file's bitrate), and a resolution test, whose
-        // test video is the reference's own. A range of all of the test
-        // video's frames (scores_cover_whole_test: a pair lined up by
-        // content, its shorter test video scored in full) is its whole file.
-        // A resolution test's scores too (frames_scored_of_test): BD-rate leaves it out, but its scores
-        // may be of a range (#365's review).
+        // Derive whole_file, scored_bit_rate, lead_frames, and resolution_test directly
+        // from `result` so they are available even when `facts` is null.
+        // A range covering all frames of the test video counts as whole_file.
         entry["whole_file"] = !frames_scored_of_test(*result).has_value();
         if (const std::optional<std::pair<long long, long long>> part = scored_test_frames(*result)) {
-            // A part of it (a range, or its lead: KI-31): the bits per second of that part's video
-            // packets, which BD-rate rates it by; null where they were not read.
+            // Partial-video bitrate measured from scored video packets (KI-31); null if unavailable.
             entry["scored_bit_rate"] = result->scored_bit_rate ? Json(*result->scored_bit_rate) : Json(nullptr);
         }
         if (result->leads.any()) {
-            // Only with a lead (content alignment's offset, --source-lead,
-            // --test-lead): the scores' frame N is the reference's, compared
-            // with the test video's N - source + test.
+            // Omit lead_frames when zero. Frame N in scores compares reference N with test (N - source + test).
             entry["lead_frames"] = Json{{"source", result->leads.source}, {"test", result->leads.test}};
         }
         entry["resolution_test"] = result->resample_target ? Json{{"label", result->resample_target->label},
@@ -448,8 +419,7 @@ void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult
             Json{{"metrics", pass.metric_keys}, {"decoders", decode_json(pass.decode, pass.decode_why)}});
         passes.push_back(pass_json(pass));
     }
-    // A video that never started (cancelled first, or answered by its saved
-    // scores) decoded nothing and took no time
+    // Videos that never started (cancelled early or served from cache) have no decode plan or timings.
     const bool started = !facts->started_utc.empty();
     entry["decode_plan"] = started ? std::move(plans) : Json(nullptr);
     entry["timings"] = started ? Json{{"started_utc", facts->started_utc},

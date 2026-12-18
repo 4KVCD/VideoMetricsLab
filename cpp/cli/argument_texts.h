@@ -1,5 +1,4 @@
-// The command line's usage and help texts (arguments.h), as Python's
-// argparse prints them. Private to vml_cli.
+// CLI usage and help text constants (defined in argument_texts.cpp; internal to vml_cli).
 #pragma once
 
 #include <string>

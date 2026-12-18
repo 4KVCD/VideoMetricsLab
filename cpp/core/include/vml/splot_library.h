@@ -1,7 +1,6 @@
-// splot, the AV2 decoder (native/av2/splot_api.h), loaded once for the life
-// of the process from splot_library_path(): for probing AV2 videos
-// (av2_probe.cpp) and Video Compare's playback. The GPU metrics' software
-// decoder is handed the library's handle instead (decoder_library.cpp).
+// Process-wide loader for the splot AV2 decoder library (native/av2/splot_api.h),
+// used for AV2 probing (av2_probe.cpp) and Video Compare playback. GPU-metric
+// software decoders receive the loaded handle via decoder_library.cpp.
 #pragma once
 
 #include <optional>
@@ -13,16 +12,15 @@
 namespace vml {
 
 struct SplotLibrary {
-    std::optional<platform::DynamicLibrary> library;  // nothing where it cannot be used
+    std::optional<platform::DynamicLibrary> library;  // nullopt if unavailable
     SplotCalls calls;
-    std::string problem;  // why it cannot be used: "splot is not bundled", ...
+    std::string problem;  // reason unavailable (e.g. "splot is not bundled")
 };
 
 const SplotLibrary& splot_library();
 
-// The settings the app decodes with: as many threads as the CPU has, the
-// frames in flight splot's choice, the film grain added where `apply_grain`
-// (grain_decoding.h).
+// Builds default splot decoder settings: CPU thread count, default in-flight
+// frames, and film-grain synthesis toggled by `apply_grain`.
 SplotSettings splot_settings(const SplotCalls& calls, bool apply_grain);
 
 }  // namespace vml

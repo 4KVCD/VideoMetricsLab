@@ -1,4 +1,4 @@
-// What a run asked for waits for before it starts (run_waits.h).
+// Pre-run wait state coordinator (run_waits.h).
 #include "run_waits.h"
 
 #include <QFutureWatcher>
@@ -16,11 +16,8 @@ namespace vml::app {
 RunWaits::RunWaits(Window window) : window_(std::move(window)) {}
 
 void RunWaits::wait_for_reads(int awaited, bool reading) {
-    // The click is kept: Calculate metrics waits, Cancel drops the run asked
-    // for, and the run starts by itself once the reference and the checked
-    // videos are read (reads_progressed), as it does once the GPU checks
-    // are done. A video that cannot be read is then left out, as plan_jobs
-    // leaves one out (issue #239).
+    // Hold the run request until probes/alignments finish; MainWindow restarts automatically
+    // via reads_progressed() and plan_jobs() skips any video that failed to probe.
     if (!waits_for_reads_) {
         waits_for_reads_ = true;
         show_waiting(true);
@@ -29,7 +26,7 @@ void RunWaits::wait_for_reads(int awaited, bool reading) {
 }
 
 void RunWaits::show_awaited(int awaited, bool reading) {
-    // Reads first: a video read may need its alignment checked next.
+    // Report probes before alignment because a newly probed video may still need alignment.
     window_.note.show_text(reading ? ntr("Starts by itself once {count} video is read",
                                          "Starts by itself once {count} videos are read", awaited)
                                    : ntr("Starts by itself once {count} video is lined up with the reference",
@@ -44,8 +41,8 @@ void RunWaits::stop_waiting_for_reads() {
 }
 
 bool RunWaits::wait_for_saved_scores(bool looking_up) {
-    // Rows with saved scores on their way are not calculated again: the run
-    // starts by itself once they are in (on_cache_lookup_finished).
+    // Wait for in-flight saved-score lookups so already-scored rows are not recalculated;
+    // on_cache_lookup_finished() restarts the run once they complete.
     if (!looking_up) {
         return false;
     }
@@ -63,7 +60,7 @@ void RunWaits::wait_for_gpu_checks(std::function<void()> run_checks) {
     if (gpu_check_watcher_ != nullptr) {
         return;
     }
-    // Meanwhile Run waits, and Cancel drops the run asked for.
+    // Disable Run and enable Cancel while background GPU checks run.
     show_waiting_to_run(app::tr("Checking the GPU before the run\xE2\x80\xA6"));
     gpu_check_watcher_ = new QFutureWatcher<void>(&window_.window);
     connect(gpu_check_watcher_, &QFutureWatcher<void>::finished, this, [this] {
@@ -74,9 +71,7 @@ void RunWaits::wait_for_gpu_checks(std::function<void()> run_checks) {
 }
 
 void RunWaits::stop_waiting_for_gpu_checks() {
-    // The run asked for waits no more: started now, cancelled or the window
-    // closing. Run is usable again, and the status line says what it said
-    // before, unless something has said more since (a run says its own).
+    // Detach the watcher and restore Run/Cancel and the prior status text (if unchanged).
     gpu_check_watcher_->disconnect(this);
     gpu_check_watcher_->deleteLater();
     gpu_check_watcher_ = nullptr;
@@ -106,25 +101,24 @@ void RunWaits::ffmpeg_checked() {
 
 bool RunWaits::cancel() {
     if (gpu_check_watcher_ != nullptr) {
-        stop_waiting_for_gpu_checks();  // nothing started yet: the run is not
+        stop_waiting_for_gpu_checks();  // Run has not started yet; simply drop the wait
         return true;
     }
     if (waits_for_ffmpeg_check_) {
-        stop_waiting_for_ffmpeg_check();  // likewise
+        stop_waiting_for_ffmpeg_check();
         return true;
     }
     if (waits_for_saved_scores_) {
-        stop_waiting_for_saved_scores();  // likewise
+        stop_waiting_for_saved_scores();
         return true;
     }
     return false;
 }
 
 void RunWaits::drop() {
-    // The run asked for was asked of the videos then listed: one waiting to
-    // start does not start by itself on others, nor say why it cannot. As
-    // Cancel, with the indicator saying why: the status line is the new
-    // reference's "Reading..." at once.
+    // Abort any queued wait when the video list or reference changes so the run does not
+    // auto-start on a different set of videos. Notify on the indicator (not the status bar,
+    // which immediately shows the new reference's "Reading...").
     if (gpu_check_watcher_ == nullptr && !waits_for_saved_scores_ && !waits_for_reads_ && !waits_for_ffmpeg_check_) {
         return;
     }
@@ -145,7 +139,7 @@ void RunWaits::drop() {
 
 void RunWaits::stop_all() {
     if (gpu_check_watcher_ != nullptr) {
-        stop_waiting_for_gpu_checks();  // a run asked for is not started now
+        stop_waiting_for_gpu_checks();  // Cancel pending auto-start
     }
     if (waits_for_ffmpeg_check_) {
         stop_waiting_for_ffmpeg_check();

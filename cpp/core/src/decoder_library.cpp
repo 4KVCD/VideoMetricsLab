@@ -1,6 +1,6 @@
-// The decoder libraries (gpu_frames_parts.h): each loaded once and kept for the
-// life of the process, with the software decoder's own libraries handed to
-// it, and a decoder closed on a thread of its own, waited for only so long.
+// Decoder DLL loader and lifecycle management (gpu_frames_parts.h): loads each
+// backend once per process, hands bundled FFmpeg/dav1d/splot DLLs to the
+// software/Apple backend, and closes decoder handles with a timeout.
 
 #include "vml/decoder_choice.h"
 
@@ -30,14 +30,14 @@ namespace vml {
 
 namespace {
 
-// The decoders close_decoder left open, counted (stuck_decoders).
+// Count of decoder handles whose close() timed out and was abandoned.
 std::atomic<int> stuck_closes{0};
 
 }  // namespace
 
 namespace frames_parts {
 
-// Text a library wrote into a buffer of ours, up to its terminating zero.
+// Extracts a NUL-terminated string from a fixed-size C buffer, sanitizing invalid UTF-8.
 std::string buffer_text(const char* buffer, std::size_t size) {
     const char* const end = std::find(buffer, buffer + size, '\0');
     return replace_invalid_utf8(std::string_view(buffer, static_cast<std::size_t>(end - buffer)));
@@ -55,21 +55,18 @@ std::filesystem::path library_path(std::string_view backend) {
     return resource_folder() / "native" / platform::shared_library_name(std::string(name));
 }
 
-// The folder of the software decoder's libraries (gpu_frames_parts.h).
+// Folder containing the bundled FFmpeg/dav1d/splot DLLs for software decoding.
 std::filesystem::path software_folder() { return resource_folder() / "tools" / "ffmpeg"; }
 
 namespace {
 
-// The decoder libraries loaded (load_decoder), and what the software decoder
-// is given. A static: they are unloaded as the program's statics end, but
-// for the decoders a thread was left running in (keep_decoder_loaded).
+// Process-wide registry of loaded decoder libraries. Libraries with detached
+// stuck-close threads are intentionally leaked at exit so their function
+// pointers remain valid until the OS tears down the process.
 struct LoadedDecoders {
     LoadedDecoders() = default;
     LoadedDecoders(const LoadedDecoders&) = delete;
     LoadedDecoders& operator=(const LoadedDecoders&) = delete;
-    // A kept decoder's entry is let go of, not ended: the thread still in it
-    // calls its library through the entry's function pointers, which outlive
-    // this destructor with it.
     ~LoadedDecoders() {
         for (auto& entry : decoders) {
             if (kept.contains(entry.second.get())) {
@@ -80,13 +77,11 @@ struct LoadedDecoders {
 
     std::mutex mutex;
     std::map<std::string, std::unique_ptr<DecoderLibrary>, std::less<>> decoders;
-    // The libraries the software decoder is given, kept loaded with it. Each
-    // is loaded by its path, which finds the libraries it needs beside it.
-    // Loaded once: the Apple decoder, which shares its library, is given the
-    // same.
+    // Bundled FFmpeg/dav1d/splot DLLs handed to the software and Apple decoders
+    // (loaded once and kept alive alongside them).
     std::vector<platform::DynamicLibrary> software_libraries;
     std::optional<std::array<void*, 4>> software_handles;
-    std::set<const DecoderLibrary*> kept;  // keep_decoder_loaded's
+    std::set<const DecoderLibrary*> kept;  // pinned by keep_decoder_loaded()
 };
 
 LoadedDecoders& loaded_decoders() {
@@ -96,8 +91,8 @@ LoadedDecoders& loaded_decoders() {
 
 }  // namespace
 
-// Loads a decoder library once, and keeps it for the life of the process.
-// Throws GpuDecodeUnavailableError when it is not bundled or will not load.
+// Opens a decoder instance via `library`, selecting the non-4:2:0 or
+// chroma-preserving entry point when `format` is present. Sets `said` on failure.
 void* open_decoder(const DecoderLibrary& library, const Params& params, const std::optional<StreamFormat>& format,
                    bool keeps_own_chroma, std::string& said) {
     const auto open_stream =
@@ -114,6 +109,8 @@ void* open_decoder(const DecoderLibrary& library, const Params& params, const st
     return opened;
 }
 
+// Loads a decoder library once and keeps it for the life of the process.
+// Throws GpuDecodeUnavailableError if missing, incompatible, or unloadable.
 const DecoderLibrary& load_decoder(std::string_view backend) {
     LoadedDecoders& loaded = loaded_decoders();
     std::vector<platform::DynamicLibrary>& software_libraries = loaded.software_libraries;
@@ -142,9 +139,7 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
                                          ") is out of date" + why +
                                          ": build it again (scripts/build_gpu_frames.ps1)");
     };
-    // One built for another Params layout would read the fields it is given
-    // as other ones: one older than the film grain fields would never read
-    // them, and add the grain whatever the video is scored with.
+    // Verify ABI version so an outdated DLL can't misread the Params struct layout.
     if (const auto version = optional_function<decltype(&::nvf_params_version)>(*opened, "nvf_params_version");
         version == nullptr || version() != NVF_PARAMS_VERSION) {
         throw out_of_date("");
@@ -152,12 +147,12 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
     std::unique_ptr<DecoderLibrary> library;
     try {
         library = std::make_unique<DecoderLibrary>(std::move(*opened), backend);
-    } catch (const platform::LibraryError& error) {  // it lacks a function the app calls
+    } catch (const platform::LibraryError& error) {  // missing required symbol
         throw out_of_date(std::string(" (") + error.what() + ")");
     }
     if (library->set_libraries != nullptr) {
         if (!software_handles) {
-            software_libraries.reserve(4);  // never moved: the decoder keeps their handles
+            software_libraries.reserve(4);  // keep addresses stable; decoder retains handles
             std::array<void*, 4> handles{};
             const std::array<std::filesystem::path, 4> paths{software_folder() / ffmpeg_libraries[0],
                                                              software_folder() / ffmpeg_libraries[1],
@@ -168,7 +163,7 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
                         software_libraries.emplace_back(paths[i]);
                         handles[i] = software_libraries.back().native_handle();
                     } catch (const platform::LibraryError& error) {
-                        // The decoder then refuses what it would need it for (nvf_supports).
+                        // Missing/unusable helper DLLs are handled per-codec in nvf_supports().
                         logger.info("The software decoder cannot use " + platform::path_text(paths[i].filename()) +
                                     ": " + error.what());
                     }
@@ -177,8 +172,7 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
             software_handles = handles;
         }
         const std::array<void*, 4>& handles = *software_handles;
-        // What it cannot use, it refuses. (The library binds them once, for
-        // all its decoders.)
+        // Bind helper handles once for all instances in this library.
         if (library->set_libraries(handles[0], handles[1], handles[2], handles[3]) != 0) {
             std::array<char, 512> said{};
             library->libraries_error(said.data(), static_cast<int>(said.size()));
@@ -192,8 +186,7 @@ void keep_decoder_loaded(const DecoderLibrary& library) {
     LoadedDecoders& loaded = loaded_decoders();
     const std::lock_guard lock(loaded.mutex);
     bool kept = library.library.keep_loaded();
-    // The software and Apple decoders' library calls the libraries it was
-    // handed (it does not link to them): kept loaded too.
+    // Pin dynamically-handed helper DLLs too since the decoder doesn't link them directly.
     if (library.set_libraries != nullptr) {
         for (const platform::DynamicLibrary& handed : loaded.software_libraries) {
             kept = handed.keep_loaded() && kept;
@@ -206,11 +199,9 @@ void keep_decoder_loaded(const DecoderLibrary& library) {
     }
 }
 
-// Closes a decoder on a thread of its own, waited for only so long: a close
-// that never returned would hang the whole run at its end, scores and all
-// (AMD's decoder did, after failing on 10-bit H.264, which it is no longer
-// given). A decoder that does not close is left open, and counted. Whether
-// it closed.
+// Closes a decoder handle on a helper thread with a timeout so a wedged driver
+// close() cannot hang the run (detaches and pins the DLL on timeout). Returns
+// true if closed cleanly.
 bool close_decoder(const DecoderLibrary& library, void* handle) {
     struct Closing {
         std::mutex mutex;
@@ -228,7 +219,7 @@ bool close_decoder(const DecoderLibrary& library, void* handle) {
             closing->closed_signal.notify_all();
         });
     } catch (const std::exception&) {
-        library.close(handle);  // no thread to be had: here, however long it takes (destructors close decoders)
+        library.close(handle);  // thread spawn failed; close synchronously so destructors don't leak
         return true;
     }
     std::unique_lock lock(closing->mutex);
@@ -237,7 +228,7 @@ bool close_decoder(const DecoderLibrary& library, void* handle) {
     if (closed) {
         closer.join();
     } else {
-        keep_decoder_loaded(library);  // the thread may go on, even as the program ends
+        keep_decoder_loaded(library);  // keep DLL mapped for the detached thread until process exit
         closer.detach();
         ++stuck_closes;
     }

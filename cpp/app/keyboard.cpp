@@ -21,11 +21,9 @@ namespace vml::app::keyboard {
 
 namespace {
 
-// Keys that move the focus, or move within the focused control as the
-// focus would: after one, the ring shows.
+// Returns true for unmodified navigation keys that should reveal the focus ring.
 bool moves_focus(const QKeyEvent& key) {
-    // With Ctrl, Tab and Page Up and Down switch tabs (Ctrl+Tab, Ctrl+PgDn):
-    // where Qt then puts the focus is not where the keys moved it.
+    // Ctrl+Tab / Ctrl+PgDn switch tabs rather than moving widget focus directly.
     if (key.modifiers() & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier)) {
         return false;
     }
@@ -46,42 +44,36 @@ bool moves_focus(const QKeyEvent& key) {
     }
 }
 
-// Whether the ring goes around `widget` when it has the focus: not in a menu
-// or a combo box's open list, which mark their own current item.
+// Excludes menus and combo popups, which already highlight their active item.
 bool ringed(const QWidget& widget) {
     const QWidget* window = widget.window();
     return qobject_cast<const QMenu*>(window) == nullptr && !window->inherits("QComboBoxPrivateContainer");
 }
 
-// Whether Tab could stop at `widget`, as QWidget::focusNextPrevChild has it.
+// Mirrors QWidget::focusNextPrevChild's eligibility check for Tab focus.
 bool takes_tab(const QWidget& widget) {
     return (widget.focusPolicy() & Qt::TabFocus) == Qt::TabFocus && widget.focusProxy() == nullptr &&
            widget.isEnabled() && widget.isVisible() && qobject_cast<const FocusRing*>(&widget) == nullptr;
 }
 
-// A focus Qt moved on by itself, from a control disabled, hidden or deleted
-// while focused (a Clear button with nothing left to clear): to the next
-// control in the window's Tab order, wherever that is (BD-rate's Anchor
-// Clear sent it to the Test card's Name, the Test's to Group by), or to none.
+// Snapshot of a forced focus departure (widget disabled, hidden, or deleted)
+// captured so settle_forced() can redirect focus to a nearby control in the same card.
 struct Forced {
     QPointer<QWidget> from;
-    std::vector<QPointer<QWidget>> ancestors;  // the control's parent up to its window
-    std::vector<QPointer<QWidget>> chain;      // the window's Tab order then
-    std::ptrdiff_t at = -1;                    // the control's place in it, if there
-    // The controls before it in the Tab order, the nearest first, as they
-    // were when it took the focus: one deleted has left the order already.
+    std::vector<QPointer<QWidget>> ancestors;  // Parent chain up to the window.
+    std::vector<QPointer<QWidget>> chain;      // Window focus chain at FocusOut time.
+    std::ptrdiff_t at = -1;                    // Index of `from` in `chain`, if still present.
+    // Preceding focus-chain widgets captured at FocusIn (used when `from` was deleted).
     std::vector<QPointer<QWidget>> before;
-    QPointer<QWidget> to;                      // where Qt moved it
+    QPointer<QWidget> to;                      // Widget Qt moved focus to.
     bool to_none = false;
-    bool ringed = false;  // the control had the ring
+    bool ringed = false;  // Whether `from` had the focus ring visible.
 };
 
-// Where the focus goes instead: the nearest control in the same card or
-// section (the innermost of the control's containers with one Tab stops
-// at), the one before it in the Tab order, or after it if it was the first;
-// a container that takes the focus itself (a table whose cell's button was
-// deleted) when the control is gone. Never out of its tab's page, and none
-// when the page itself went (a tab switch, which places the focus itself).
+// Finds the nearest Tab-focusable sibling within the innermost visible ancestor
+// container (preferring the control before `from`, else after, or the container
+// itself if `from` was deleted). Stops at QStackedWidget page boundaries so
+// tab switches are left to the tab widget's own focus logic.
 QWidget* nearest(const Forced& forced) {
     bool first = true;
     for (const QPointer<QWidget>& container : forced.ancestors) {
@@ -89,7 +81,7 @@ QWidget* nearest(const Forced& forced) {
             continue;
         }
         if (first && qobject_cast<QStackedWidget*>(container.data()) != nullptr) {
-            return nullptr;  // the page holding it was switched away
+            return nullptr;  // Containing stacked page was switched away.
         }
         first = false;
         QWidget* before = nullptr;
@@ -120,7 +112,7 @@ QWidget* nearest(const Forced& forced) {
             return before != nullptr ? before : after;
         }
         if (container->isWindow() || qobject_cast<QStackedWidget*>(container->parentWidget()) != nullptr) {
-            return nullptr;  // nothing left on the page: Qt's choice stands
+            return nullptr;  // Nothing focusable left on this page; keep Qt's choice.
         }
     }
     return nullptr;
@@ -142,8 +134,7 @@ public:
         }
     }
 
-    // The ring where the focus is, while it is visible; every other window's
-    // hidden.
+    // Shows the ring on the active window's focused widget and hides all others.
     void update_rings() {
         QWidget* focus = QApplication::focusWidget();
         const bool wanted = shown() && focus->isVisible() && ringed(*focus);
@@ -168,14 +159,13 @@ public:
         }
     }
 
-    // Whether the ring is wanted where the focus is: on, and the focus on the
-    // control the keys chose.
+    // True when keyboard focus mode is active and focus is still on the keyboard-chosen widget.
     bool shown() const {
         QWidget* focus = QApplication::focusWidget();
         return visible && focus != nullptr && focus == chosen_;
     }
 
-    // The ring on (or off) for the focus as it is now.
+    // Explicitly enables/disables the ring for the currently focused widget.
     void show_for_focus(bool on) {
         visible = on;
         chosen_ = on ? QApplication::focusWidget() : nullptr;
@@ -197,18 +187,15 @@ protected:
         case QEvent::KeyPress: {
             const auto* key = static_cast<QKeyEvent*>(event);
             if (watched != QApplication::focusWidget()) {
-                break;  // the same key on its way up to the focus's parents
+                break;  // Ignore key events bubbling up to ancestors.
             }
             if (moves_focus(*key)) {
                 if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
-                    visible = true;  // the control it moves to is chosen as it gets the focus (FocusIn)
+                    visible = true;  // Target widget will be recorded in FocusIn.
                     queue();
                 } else {
-                    // An arrow or paging key shows the ring only if it moved
-                    // the focus, seen once the key has been handled: one a
-                    // panel takes for itself (Video Compare's arrows switch
-                    // the test video) leaves a clicked control unringed, and
-                    // Space there still plays.
+                    // Only show the ring for arrow/page keys if they actually moved focus
+                    // (e.g. Video Compare arrows switch videos without changing focus).
                     QTimer::singleShot(0, this, [this, before = QPointer<QWidget>(QApplication::focusWidget())] {
                         if (QApplication::focusWidget() != before) {
                             visible = true;
@@ -241,10 +228,8 @@ protected:
             break;
         case QEvent::FocusIn: {
             const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
-            // Moved to by Tab, Shift+Tab or a mnemonic: the control the keys
-            // chose. Any other move (Qt handing the focus to a page a tab
-            // switch shows, or on from a control disabled or hidden, which
-            // Qt does as a Tab) is not.
+            // Record keyboard-driven focus arrivals (Tab/Backtab/mnemonic), excluding
+            // forced jumps from disabled/hidden controls.
             const bool forced = forced_.has_value() && forced_->to == watched;
             if (!forced &&
                 (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::ShortcutFocusReason)) {
@@ -264,7 +249,7 @@ protected:
         case QEvent::Resize:
         case QEvent::Hide:
         case QEvent::LayoutRequest:
-            // The focused control, or what holds it (a page scrolled), moved.
+            // Reposition ring if the focused widget or any of its ancestors moved/resized.
             if (visible && watched->isWidgetType()) {
                 QWidget* focus = QApplication::focusWidget();
                 auto* widget = static_cast<QWidget*>(watched);
@@ -281,11 +266,8 @@ protected:
     }
 
 private:
-    // The focus leaving `watched`: if Qt moved it on because the control can
-    // no longer have it, noted, and settled once the event that did it is
-    // handled (settle_forced). Qt sends it as Tab (disabled, hidden) or as
-    // none (deleted, or a container of it disabled): the focus then on the
-    // next control in the window's Tab order, or on none.
+    // Captures a forced FocusOut when a focused widget is disabled, hidden, or
+    // deleted, and schedules settle_forced() on the next event-loop tick.
     void note_forced(QObject* watched, Qt::FocusReason reason) {
         if (!watched->isWidgetType() ||
             (reason != Qt::TabFocusReason && reason != Qt::BacktabFocusReason && reason != Qt::OtherFocusReason)) {
@@ -295,13 +277,12 @@ private:
         QWidget* now = QApplication::focusWidget();
         QWidget* window = from->window();
         const bool lost = !from->isEnabled() || !from->isVisible() || (reason == Qt::OtherFocusReason && now == nullptr);
-        // Not a window closing (a dialog, a popup): the focus goes back to
-        // the window under it, as it should.
+        // Ignore window/dialog/popup closes where focus naturally returns to the parent window.
         if (!lost || !window->isVisible() || (now != nullptr && now->window() != window)) {
             return;
         }
         if (forced_.has_value() && !forced_->to_none && forced_->to == from) {
-            // On again from where Qt had just put it (that one disabled too).
+            // Chained disable/hide: update the landing widget without losing the original `from`.
             forced_->to = now;
             forced_->to_none = now == nullptr;
             return;
@@ -335,8 +316,8 @@ private:
         }
     }
 
-    // The controls before `focus` in the Tab order, for when it is deleted:
-    // a row's, past the row's other controls deleted with it.
+    // Records up to 16 widgets preceding `focus` in the focus chain so deletion
+    // of a whole row can still fall back to an earlier surviving control.
     void note_before(QWidget* focus) {
         constexpr int kept = 16;
         focus_ = focus;
@@ -351,10 +332,8 @@ private:
         }
     }
 
-    // The focus Qt moved on by itself given to the nearest control in the
-    // same card instead (nearest), ringed if the control it left was. Not if
-    // it has moved since (a tab switch, a panel rebuilt giving it back to
-    // the same row, the user), or the control it left can have it again.
+    // Redirects a forced focus move to nearest(forced) unless focus already moved
+    // elsewhere or the original widget became focusable again.
     void settle_forced() {
         if (!forced_.has_value()) {
             return;
@@ -370,7 +349,7 @@ private:
         }
         QWidget* place = nearest(forced);
         if (place == nullptr) {
-            place = now;  // Qt's choice stands
+            place = now;  // Keep Qt's fallback choice.
         } else if (place != now) {
             place->setFocus(Qt::OtherFocusReason);
         }
@@ -381,25 +360,14 @@ private:
         update_rings();
     }
 
-    // Shift+F10 and the menu key open the focused control's context menu
-    // (the graphs', the tables', the Save buttons'). Windows sends both keys
-    // as a context menu event of its own; Qt on other systems makes one from
-    // the menu key only, which a Mac keyboard does not have. And on macOS the
-    // menu key gives a menu only to a control that leaves the key alone: a
-    // table takes it, as a key with text, for its type-to-find (Linux sends
-    // the menu key's event beside the key, so it is left to Qt there). So the
-    // event is sent here, placed where Qt places a keyboard menu: at the
-    // control's text cursor, or its middle. On its way up the parents as any
-    // context menu event is, to the first that has a menu. A held key's
-    // repeats are taken, for no more menus.
+    // Synthesizes a QContextMenuEvent for Shift+F10 (and macOS kVK_ContextualMenu)
+    // on non-Windows platforms where Qt does not emit one automatically.
     static bool open_menu_with_keys(const QKeyEvent& key) {
         QWidget* focus = QApplication::focusWidget();
         const bool shift_f10 =
             key.key() == Qt::Key_F10 && (key.modifiers() & ~Qt::KeypadModifier) == Qt::ShiftModifier;
 #ifdef Q_OS_MACOS
-        // The menu key by its key code too (kVK_ContextualMenu): sent without
-        // a character, as macOS 15's context menu key, Qt names it no key it
-        // knows (16, with the text U+0010) rather than Qt::Key_Menu.
+        // macOS 15's context menu key (kVK_ContextualMenu = 110) arrives with unknown Qt::Key.
         constexpr quint32 mac_menu_key_code = 110;
         const bool menu_key = key.key() == Qt::Key_Menu || key.nativeVirtualKey() == mac_menu_key_code;
 #else
@@ -417,10 +385,8 @@ private:
         return true;
     }
 
-    // Enter on a focused button presses it, as Space does, in a dialog too
-    // (as on Windows, where Enter presses the button with the focus): only
-    // while the ring shows, so after a click, or with the focus on a box,
-    // Enter stays the dialog's default button's (Qt's own).
+    // Activates a keyboard-focused QPushButton/QToolButton on Enter (only while
+    // the ring is visible, so dialogs keep their default-button Enter behavior otherwise).
     static bool press_with_enter(const QKeyEvent& key) {
         if ((key.key() != Qt::Key_Return && key.key() != Qt::Key_Enter) ||
             (key.modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier || key.isAutoRepeat()) {
@@ -431,20 +397,17 @@ private:
             (qobject_cast<QPushButton*>(button) == nullptr && qobject_cast<QToolButton*>(button) == nullptr)) {
             return false;
         }
-        button->click();  // pressed, then clicked: a button opening a panel on its press opens it
+        button->click();  // Emits pressed() then clicked(), opening press-triggered popups too.
         return true;
     }
 
     bool queued_ = false;
     std::vector<QPointer<FocusRing>> rings_;
-    // The control the keys last moved the focus to (Tab, an arrow, a
-    // mnemonic). The ring, and Enter and Video Compare's Space pressing a
-    // button, are for it alone: not for one Qt then moved the focus to
-    // itself, as to the first control of a page a tab switch shows (Video
-    // Compare's previous-video button, after Ctrl+4).
+    // The widget explicitly reached via keyboard navigation; prevents programmatic
+    // or tab-switch focus moves from inheriting the ring.
     QPointer<QWidget> chosen_;
-    std::optional<Forced> forced_;  // a move Qt made by itself, until settled
-    QPointer<QWidget> focus_;       // the focus, and the controls before it (note_before)
+    std::optional<Forced> forced_;
+    QPointer<QWidget> focus_;
     std::vector<QPointer<QWidget>> before_focus_;
 };
 
@@ -484,15 +447,14 @@ void FocusRing::follow(QWidget* target) {
             disconnect(bar, nullptr, this, nullptr);
         }
         target_ = target;
-        // A tab bar's ring is around its current tab, which the arrows change.
+        // Track the active tab rect for QTabBar targets.
         if (auto* bar = qobject_cast<QTabBar*>(target)) {
             connect(bar, &QTabBar::currentChanged, this, [this] { follow(target_); });
         }
     }
     QRect area;
     if (target != nullptr) {
-        // Only the part shown: a control half scrolled out of its page has
-        // its ring around the half on screen.
+        // Clip to the visible portion of scrolled controls.
         area = target->visibleRegion().boundingRect();
         if (auto* bar = qobject_cast<QTabBar*>(target); bar != nullptr && bar->currentIndex() >= 0) {
             area = area.intersected(bar->tabRect(bar->currentIndex()));
@@ -504,8 +466,7 @@ void FocusRing::follow(QWidget* target) {
     }
     const QRect drawn(target->mapTo(parentWidget(), area.topLeft()), area.size());
     if (isVisible() && drawn == drawn_) {
-        // Where it is already: not raised and painted again each time a
-        // parent moves or lays out (each frame of Video Compare playing).
+        // Skip redundant raise/repaint when the target geometry did not change.
         return;
     }
     drawn_ = drawn;
@@ -522,8 +483,7 @@ void FocusRing::paintEvent(QPaintEvent* /*event*/) {
     QPen pen(QApplication::palette().color(QPalette::Accent), width);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
-    // The pen centred on a line half its width inside the edge; the corners
-    // round as the controls' do (6 px), widened by the gap.
+    // Inset stroke by half the pen width; match 6 px control corner radius + gap.
     const qreal inset = width / 2.0;
     const QRectF line = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
     const qreal radius = 6 + gap + inset;

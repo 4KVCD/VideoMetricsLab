@@ -19,16 +19,13 @@ namespace vml::app {
 
 namespace {
 
-// How many lines the table shows before it scrolls: any more would crowd out
-// the graph it describes.
+// Maximum visible rows before vertical scrolling so the table does not crowd the graph.
 constexpr int visible_rows = 4;
 
-// The first metric's column; its line's name is before it.
+// Physical column index of the first metric column (column 0 is the series name).
 constexpr int first_metric_column = 1;
 
-// Right-aligned in a monospaced face: near-equal numbers (SSIM's 0.9938
-// against 0.9699) differ in digits that line up. Bold for the metric
-// selected: they are its statistics, set apart from the other metrics'.
+// Right-aligned monospace numeric cell so decimal digits align; bold for the selected metric.
 QTableWidgetItem* number_item(const QString& text, bool bold) {
     auto* item = new QTableWidgetItem(text);
     item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -54,7 +51,7 @@ QTableWidgetItem* figure_item(const MetricDefinition& metric, const StatisticsTa
         tooltip = infinite_frames_text(metric, figure.identical, figure.frames);
     }
     if (!selected) {
-        // After what the cell's own tooltip says, if anything.
+        // Append click-to-select prompt after any metric-specific tooltip note.
         tooltip = tooltip.isEmpty() ? click_text(metric) : tooltip + "\n" + click_text(metric);
     }
     item->setToolTip(tooltip);
@@ -64,9 +61,7 @@ QTableWidgetItem* figure_item(const MetricDefinition& metric, const StatisticsTa
 
 }  // namespace
 
-// The table being filled: its edits are not the user's, and its columns, as
-// wide as their contents, are measured once, at the end, not at each cell
-// set.
+// RAII guard that suppresses itemChanged and defers ResizeToContents until table fill finishes.
 class StatisticsTable::Filling {
 public:
     explicit Filling(StatisticsTable& table) : table_(table) {
@@ -85,7 +80,7 @@ private:
 };
 
 StatisticsTable::StatisticsTable(QWidget* parent) : QTableWidget(parent) {
-    // Tab leaves the table for the next control; the arrows move between its cells.
+    // Let Tab move focus out of the table while arrow keys navigate cells.
     setTabKeyNavigation(false);
     auto* swatches = new ColorSwatchDelegate(this);
     connect(swatches, &ColorSwatchDelegate::clicked, this, [this](int row) {
@@ -94,13 +89,13 @@ StatisticsTable::StatisticsTable(QWidget* parent) : QTableWidget(parent) {
         }
     });
     setItemDelegateForColumn(0, swatches);
-    remove_marks_ = new RemoveMarkDelegate(this);  // its items say their line, for the tooltip
-    // A Videos row's line has no mark: its item has no text (show_rows).
+    remove_marks_ = new RemoveMarkDelegate(this);
+    // Rows backed by the Videos tab have empty remove cells and render no ✕ mark.
     remove_marks_->absent = [](const QModelIndex& index) { return index.data().toString().isEmpty(); };
     RemoveMarkDelegate::track_hover(this);
     setEditTriggers(QAbstractItemView::NoEditTriggers);
     connect(this, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
-        // A line's tick box shows or hides it.
+        // Toggle series visibility when the column-0 checkbox changes.
         if (filling_ || item->column() != 0) {
             return;
         }
@@ -110,7 +105,7 @@ StatisticsTable::StatisticsTable(QWidget* parent) : QTableWidget(parent) {
     });
     connect(this, &QTableWidget::cellClicked, this, &StatisticsTable::on_cell_clicked);
     horizontalHeader()->setSectionsClickable(true);
-    // A clicked cell would turn its heading bold; only the chosen metric's is.
+    // Disable automatic bolding of clicked column headers so only the selected metric is bold.
     horizontalHeader()->setHighlightSections(false);
     connect(horizontalHeader(), &QHeaderView::sectionClicked, this, &StatisticsTable::on_column_clicked);
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -124,10 +119,7 @@ void StatisticsTable::show_columns(const Columns& columns) {
 
 void StatisticsTable::fill_columns(const Columns& columns) {
     const MetricDefinition& selected = *columns.selected;
-    // A frame range named on the table itself, as its numbers are the
-    // range's: said only in the hint, frames 0 to 0 set by two clicks of the
-    // range boxes' arrows went unseen, and that frame's statistics were taken
-    // for the whole video's.
+    // Show the active frame range directly in the Series header so filtered stats aren't mistaken for full-video stats.
     QStringList headers{columns.frames ? app::tr("Series, frames {first} to {last}",
                                                  {{"first", columns.frames->first}, {"last", columns.frames->second}})
                                        : app::tr("Series")};
@@ -145,44 +137,40 @@ void StatisticsTable::fill_columns(const Columns& columns) {
     for (const Threshold& threshold : selected.thresholds) {
         headers.append(threshold_label(threshold));
     }
-    headers.append(QString());  // the remove button
+    headers.append(QString());  // Trailing remove-button column
     for (int column = 1; column < columnCount(); ++column) {
-        setItemDelegateForColumn(column, nullptr);  // the remove column's, where it was
+        setItemDelegateForColumn(column, nullptr);  // Clear delegate from previous remove column index
     }
     setColumnCount(static_cast<int>(headers.size()));
     setHorizontalHeaderLabels(headers);
-    // The remove button first, at the start of a line's row, where it is
-    // seen; at the end of a wide table it was off to the side, or scrolled
-    // out of view. Moved in the header only: every column keeps its number.
+    // Visually move the remove column to index 0 so it stays visible without horizontal scrolling,
+    // while keeping all physical column indices stable.
     const int remove_column = columnCount() - 1;
     setItemDelegateForColumn(remove_column, remove_marks_);
     QHeaderView* header = horizontalHeader();
     header->moveSection(header->visualIndex(remove_column), 0);
     for (int column = 0; column < remove_column; ++column) {
-        header->moveSection(header->visualIndex(column), column + 1);  // the rest in their own order after it
+        header->moveSection(header->visualIndex(column), column + 1);  // Keep remaining columns in logical order
     }
     verticalHeader()->setVisible(false);
-    // A plane's column (MetricDefinition::plane_of) too only where a line
-    // has its scores, as every metric's: Columns::metrics holds no other.
     int column = first_metric_column;
     for (const MetricDefinition* metric : columns.metrics) {
         QTableWidgetItem* head = horizontalHeaderItem(column++);
         const bool is_selected = metric == columns.selected;
-        // The axis label carries the unit ("PSNR (dB)"), which the heading
-        // leaves off to keep the column narrow.
+        // Include full axis label with unit (e.g. "PSNR (dB)") in the tooltip while keeping headers compact.
         const QString axis = qt_text(metric->axis_label);
         head->setToolTip((metric->kind == MetricKind::sequence
                               ? app::tr("{axis_label} of the whole video (not the mean of its seconds).\n",
                                         {{"axis_label", axis}})
                               : app::tr("Mean {axis_label} over all scored frames.\n", {{"axis_label", axis}})) +
                          (is_selected ? app::tr("Showing its detailed statistics.") : click_text(*metric)));
-        // Link-coloured: the columns that can be clicked look it.
+        // Style metric headers as clickable links.
         head->setForeground(theme::color(is_selected ? "link_selected" : "link"));
         QFont font;
         font.setBold(is_selected);
         head->setFont(font);
     }
-    // With nothing scored the table names no metric (GraphPanel::show_metric_names).
+    // Hide column headers when nothing is scored yet.
     header->setVisible(columns.named);
 }
 
@@ -198,18 +186,15 @@ void StatisticsTable::show_rows(const Columns& columns, const std::vector<Row>& 
             setItem(at, first_metric_column + static_cast<int>(i),
                     figure_item(metric, row.figures[i], &metric == columns.selected));
         }
-        // At the metric's own precision (SSIM's whole range is 0-1); the
-        // mean has its own column.
+        // Fill detailed statistics (skipping index 0, the mean, which has its own metric column).
         const std::vector<QString> cells =
             row.scored ? statistics_cells(row.statistics.stats, *columns.selected) : std::vector<QString>();
         for (int column = details_column_; column < columnCount() - 1; ++column) {
             const auto cell = static_cast<std::size_t>(column - details_column_ + 1);
             setItem(at, column, number_item(cell < cells.size() ? cells[cell] : QString(), true));
         }
-        // A plain item, handled by cellClicked: a button in the cell would be
-        // drawn over the first column before the widths settled.
-        // Its cross is drawn by remove_marks_. A line of a Videos row has none: it is hidden with its tick box, and
-        // goes with its row. Its cell is there all the same, empty, so the column keeps its width.
+        // Use a plain item painted by remove_marks_ (a cell widget would overlap column 0 before layout settles).
+        // Non-removable Videos-tab rows keep an empty cell so the column width stays consistent.
         auto* remove = new QTableWidgetItem;
         remove->setFlags(Qt::ItemIsEnabled);
         if (row.removable) {
@@ -223,8 +208,7 @@ void StatisticsTable::show_rows(const Columns& columns, const std::vector<Row>& 
 }
 
 void StatisticsTable::show_name(int row, const Row& line) {
-    // The first cell: colour square, tick box and name in one, which makes
-    // the table the list of lines too.
+    // Column 0 combines color/dash swatch, visibility checkbox, and series label.
     auto* item = new QTableWidgetItem(line.shown);
     item->setData(Qt::UserRole, line.line);
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
@@ -233,7 +217,7 @@ void StatisticsTable::show_name(int row, const Row& line) {
     font.setBold(true);
     item->setFont(font);
     const QString hint = app::tr("Click the square to change this video's color or line, on every graph.");
-    // The whole name where the cell shows it shortened.
+    // Include full name in tooltip when the displayed label is shortened.
     const QString& label = line.statistics.label;
     item->setToolTip(line.shown == label ? hint : label + "\n\n" + hint);
     set_look_of(*item, line.statistics.look);
@@ -251,7 +235,7 @@ void StatisticsTable::set_look(int line, const VideoLook& look) {
 }
 
 void StatisticsTable::set_look_of(QTableWidgetItem& name, const VideoLook& look) const {
-    // The square is the legend: the line's colour, and its dashes if it has any.
+    // Render the series' color and dash pattern as the row's legend swatch.
     name.setData(Qt::DecorationRole, look_swatch(look, 12, devicePixelRatioF()));
     name.setForeground(theme::readable(look.color));
 }
@@ -283,8 +267,7 @@ void StatisticsTable::on_column_clicked(int column) {
 }
 
 void StatisticsTable::on_cell_clicked(int row, int column) {
-    // The last column's mark (shown first) removes a line of no Videos row;
-    // a metric's figure shows its statistics.
+    // Last physical column (visually first) removes imported/saved lines; metric columns select that metric.
     if (column != columnCount() - 1) {
         on_column_clicked(column);
     } else if (const std::optional<int> line = line_at(row)) {
@@ -293,13 +276,8 @@ void StatisticsTable::on_cell_clicked(int row, int column) {
 }
 
 void StatisticsTable::cap_height() {
-    // Held to four rows, measured from its own font and frame, so that it
-    // fits at any text size or display scale. The room for the sideways
-    // scroll bar is always kept, shown or not: each metric has its own
-    // columns, so some metrics' tables scroll and others don't, and a height
-    // that followed the bar moved the table and the graph below it at a
-    // metric switch. (It also read the bar before the new columns were laid
-    // out: a switch's height was the metric before's.)
+    // Cap height to `visible_rows`, always reserving horizontal scrollbar height so switching
+    // metrics (with different column counts) never shifts the graph below.
     const int row_height = verticalHeader()->defaultSectionSize();
     const int header_height = horizontalHeader()->sizeHint().height();
     const int chrome = 2 * frameWidth() + horizontalScrollBar()->sizeHint().height();

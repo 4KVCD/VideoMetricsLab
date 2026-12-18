@@ -25,7 +25,7 @@ bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, c
                   const Reporter& reporter) {
     bool all = true;
     std::set<std::filesystem::path> reserved;
-    std::error_code no_folder;  // a folder that cannot be made fails at the first write
+    std::error_code no_folder;  // If folder creation fails, the first still write reports the error.
     std::filesystem::create_directories(folder, no_folder);
     for (TestVideo& video : videos) {
         if (!video.result) {

@@ -1,10 +1,6 @@
-// The window's graph exports (window_exports.cpp): they wait for their
-// bitrate, and are drawn while the window is used. The bitrate graphs need
-// the files' bitrate, which the Bitrate tab reads after each run, so an
-// export made before it is read is queued here until it is. Then its graphs
-// are drawn one at a time, on the window's thread, with a turn of the event
-// loop between two of them: hundreds of them (several videos, every metric)
-// take many seconds, for which the window would stand still.
+// Coordinates asynchronous graph bundle exports: waits for BitratePanel to finish scanning needed
+// videos, then renders export PNGs one per event-loop turn on the GUI thread so the UI stays
+// responsive during large multi-video exports, before handing file writing to FileWrites.
 #pragma once
 
 #include <QObject>
@@ -27,22 +23,13 @@ namespace vml::app {
 
 class BitratePanel;
 
-// An export's files besides its graphs, and its per-frame scores' (made as
-// they are written: made_files).
+// Non-graph bundle files and deferred per-frame score writers (generated on the write thread).
 using MadeFiles = std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>;
-// What makes them, on the write queue's thread: their results and score
-// summary take seconds for many videos. Prepared on the window's thread once
-// the files' bitrate is read (PrepareFiles), as the reports carry it.
 using MakeFiles = std::function<MadeFiles()>;
 using PrepareFiles = std::function<MakeFiles()>;
-// What makes an export's files: `prepare`'s, prepared now, or (none) `files`
-// and `frames` as they are.
 MakeFiles files_maker(const PrepareFiles& prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames);
 
-// Graphs to save as one .zip file (graph_bundle.h) once the bitrate they
-// need is read: of `videos`, compared with `reference`, with `extra` files
-// (a video's results); `together`: the videos' graphs together as well;
-// `automatic`: Settings' export after a run, which says less.
+// Queued graph/archive export waiting for bitrate data and incremental PNG rendering.
 struct PendingBundle {
     std::vector<BundleVideo> videos;
     std::filesystem::path reference;
@@ -50,27 +37,14 @@ struct PendingBundle {
     std::vector<BundleFile> extra;
     bool together = true;
     bool automatic = false;
-    // Each file written into `destination`, a folder, rather than a .zip,
-    // replacing none there (write_loose_export).
-    bool loose = false;
-    // The .zip replaces no file at `destination`: it takes a free name beside
-    // it (Settings' after-run export, named after the video).
-    bool numbered = false;
-    // Saved comparisons' files drawn as their bitrate was saved
-    // (saved_bitrates).
+    bool loose = false;     // Write loose files into `destination` folder instead of a .zip
+    bool numbered = false;  // Pick a unique filename if `destination` already exists
     SavedBitrates saved_bitrate{};
-    // Per-frame scores, made with the files (made_files).
     std::vector<FrameFiles> frames{};
-    // With several videos, the folders their own files go in, and the stems
-    // of the files of all of them (in_video_folders); none: as they are.
     std::vector<QString> folders{};
     std::vector<std::string> shared{};
-    // What the export was made by, said with its files (Exports::Plan's).
     QString note{};
-    // What makes `extra` and `frames` as the bundle is written, prepared
-    // once the bitrate is read: its results and score summary carry the
-    // files' bitrate statistics (Exports::Plan's). None: they are as given.
-    PrepareFiles prepare{};
+    PrepareFiles prepare{};  // Captures bitrate-dependent reports once bitrate scanning finishes
 };
 
 class ExportQueue : public QObject {

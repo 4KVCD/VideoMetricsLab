@@ -9,7 +9,7 @@ namespace vml {
 
 namespace {
 
-// A video's colours in a plan's JSON, as libvmaf's numbers: range, primaries, transfer, matrix.
+// Serializes VmafColor as [range, primaries, transfer, matrix] using libvmaf enum values.
 nlohmann::json colour_json(const VmafColor& colour) {
     return {colour.range, colour.primaries, colour.trc, colour.matrix};
 }
@@ -21,7 +21,7 @@ VmafColor colour_from(const nlohmann::json& text) {
             static_cast<VmafColorMatrixCoefficients>(text.at(3).get<int>())};
 }
 
-// A GPU's number, or null for none.
+// Serializes an optional GPU device index (or JSON null).
 nlohmann::json gpu_json(const std::optional<int>& gpu) {
     return gpu ? nlohmann::json(*gpu) : nlohmann::json(nullptr);
 }
@@ -66,7 +66,7 @@ nlohmann::json plan_json(const GpuPlan& plan) {
         {"hdr_threads", plan.hdr.threads},
         {"hdr_gpu", gpu_json(plan.hdr.gpu)},
     };
-    // Written only where they say something: on a Mac whose GPU failed the check of SpEED.
+    // Only emit CPU-SpEED flags when set (e.g. on a Mac whose GPU failed the SpEED check).
     if (plan.speed_on_cpu) {
         text["speed_on_cpu"] = true;
     }
@@ -132,7 +132,7 @@ PassKind pass_kind(const GpuPlan& plan) {
     }
     if (std::any_of(plan.models.begin(), plan.models.end(),
                     [](const auto& model) { return model.first == "vmaf_v1"; })) {
-        return PassKind::v1;  // with the Vulkan engine's VMAF or libvmaf's CUDA code (MultiScorer)
+        return PassKind::v1;  // Pairs VMAF v1 with Vulkan or CUDA VMAF via MultiScorer.
     }
     return plan.backend == PlanRoute::cuda ? PassKind::cuda : PassKind::vulkan;
 }

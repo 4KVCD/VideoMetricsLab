@@ -24,8 +24,8 @@ std::string decoding_failed_status(const GpuDecodeFailedError& error, std::strin
 
 namespace {
 
-// distrust_gpu_decoding's state: the first reason, once tripped; and whether vvdec-vulkan was turned off
-// (turn_off_vvdec_vulkan), and FFmpeg's Vulkan decoder (note_vulkan_prores_failed)
+// Run-wide GPU decoding distrust flags guarded by distrust_mutex (general GPU
+// distrust reason, vvdec-vulkan disable, Vulkan ProRes disable, and range-seek disable).
 std::mutex distrust_mutex;
 std::optional<std::string> distrust_reason;
 bool vvdec_off = false;

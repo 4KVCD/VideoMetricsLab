@@ -24,7 +24,7 @@ namespace vml {
 
 namespace {
 
-// The metric's place in the app's order (unknown metrics last).
+// Returns a metric's canonical display order (unknown metrics sort last).
 std::size_t order_of(const std::string& key) {
     static const std::map<std::string, std::size_t> places = [] {
         std::map<std::string, std::size_t> found;
@@ -38,10 +38,8 @@ std::size_t order_of(const std::string& key) {
     return found == places.end() ? metrics().size() : found->second;
 }
 
-// A YUV metric's Y plane is saved in its plain metric's file (metric_path):
-// listed under the Y's key too, from that file, where the folder has the
-// YUV metric's planes and no file of the Y's own (one saved before). The
-// file's bytes are counted once, under the plain metric.
+// Adds virtual Y-plane entries for YUV metrics (e.g. psnr_y backed by psnr's file)
+// when chroma planes exist without a separate Y file. Sets bytes = 0 to avoid double-counting.
 void list_luma_planes(std::vector<SavedScoreFile>& scores) {
     const auto has = [&scores](const std::string& key) {
         return std::any_of(scores.begin(), scores.end(), [&key](const SavedScoreFile& score) { return score.key == key; });
@@ -83,8 +81,7 @@ std::vector<std::string> SavedComparison::filter_texts() const {
 
 namespace {
 
-// A text as the Filter compares it: composed as typed (a macOS file name's
-// accents may be apart), then case-folded.
+// Normalizes Unicode composition (for macOS NFD filenames) and case-folds for filter matching.
 std::string as_filtered(std::string_view text) { return case_folded(platform::composed_as_typed(text)); }
 
 }  // namespace
@@ -102,7 +99,7 @@ bool SavedFilter::matches(const SavedComparison& comparison) const {
 
 namespace {
 
-// The metric's scores in the app's order, each metric's newest first.
+// Sorts score files by canonical metric order, newest first within each metric.
 void sort_scores(std::vector<SavedScoreFile>& scores) {
     std::stable_sort(scores.begin(), scores.end(), [](const SavedScoreFile& a, const SavedScoreFile& b) {
         const std::size_t x = order_of(a.key);
@@ -111,8 +108,7 @@ void sort_scores(std::vector<SavedScoreFile>& scores) {
     });
 }
 
-// The comparisons as the index has them, their references not yet looked
-// for (references_found).
+// Converts saved_index rows into SavedComparison entries (reference presence checked later).
 std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::vector<IndexedComparison> indexed,
                                         UnreadableSaves unreadable) {
     std::vector<SavedComparison> list;
@@ -120,7 +116,7 @@ std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::
     const std::filesystem::path root = base / cache_parts::format_folder;
     for (IndexedComparison& comparison : indexed) {
         if (!comparison.readable && unreadable == UnreadableSaves::left_out) {
-            continue;  // as the folders' listing leaves it out
+            continue;  // match directory-scan behavior for unreadable saves
         }
         SavedComparison saved;
         saved.folder = root / platform::path_from_text(comparison.name);
@@ -131,7 +127,7 @@ std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::
         saved.bytes = comparison.bytes;
         saved.reference_checked = false;
         if (!comparison.readable) {
-            saved.reference_checked = true;  // nothing to score it again from
+            saved.reference_checked = true;  // unreadable context cannot be re-scored
             saved.reference_found = false;
         }
         saved.source_identity = std::move(comparison.source_identity);
@@ -153,7 +149,7 @@ std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::
 }  // namespace
 
 std::vector<bool> references_found(const std::vector<SavedComparison>& list, const std::function<bool()>& stopped) {
-    // Each distinct reference once, by what its check reads.
+    // Deduplicate references by (path, identity, sampled_hash) before checking disk.
     using Reference = std::tuple<std::filesystem::path, std::string, std::string>;
     std::map<Reference, std::size_t> places;
     std::vector<Reference> distinct;
@@ -168,9 +164,8 @@ std::vector<bool> references_found(const std::vector<SavedComparison>& list, con
             of[i] = found->second;
         }
     }
-    // Several at a time: on a share each look is a few round trips to the
-    // server, waited for (8 at once took 30 on one from 0.6-1.0 s to 0.2 s,
-    // its file details no longer cached).
+    // Check up to 8 distinct references concurrently to hide network-share stat latency
+    // (cut 30 cold share checks from 0.6-1.0 s down to ~0.2 s).
     std::vector<char> there(distinct.size(), 0);
     std::atomic<std::size_t> next = 0;
     std::atomic<bool> ended = false;
@@ -218,9 +213,9 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
         return list;
     }
     if (stopped && stopped()) {
-        return {};  // a first reading of the index stopped: nobody waits for the list
+        return {};  // index scan was cancelled; skip falling back to a full folder scan
     }
-    // Without an index: every folder read.
+    // Fallback when saved_index is unavailable: scan every comparison folder directly.
     std::vector<SavedComparison> list;
     std::error_code error;
     std::filesystem::directory_iterator folder(base / cache_parts::format_folder, error);
@@ -242,7 +237,7 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
             saved.reference_found = reference_where_saved(folder->path());
         } else if (unreadable == UnreadableSaves::listed &&
                    std::filesystem::is_regular_file(folder->path() / "context.json", ignored)) {
-            saved.reference_found = false;  // nothing to score it again from
+            saved.reference_found = false;  // unreadable context cannot be re-scored
         } else {
             continue;
         }
@@ -279,7 +274,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_comparison(
     for (const std::string& key : comparison.keys()) {
         for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
             if (auto score = read(file->file); score && !score->outdated) {
-                // Under the key listed: a YUV metric's Y is read from its plain metric's file (list_luma_planes).
+                // Override key so a Y-plane loaded from its plain metric's file keeps its Y key.
                 std::visit(
                     [&loaded, &key](auto&& metric) {
                         metric.key = key;
@@ -328,7 +323,7 @@ std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesyste
 
 namespace {
 
-// "2.6 (0123456789ab)" as numbers, {2, 6}: compared part by part; none known: empty, oldest.
+// Parses leading numeric version components from `made_by` (e.g. "2.6 (abc)" -> {2, 6}).
 std::vector<int> app_version_of(const std::string& made_by) {
     std::vector<int> parts;
     int number = -1;
@@ -341,7 +336,7 @@ std::vector<int> app_version_of(const std::string& made_by) {
                 number = -1;
             }
             if (c != '.') {
-                break;  // the version ends at the first that is neither a digit nor a dot
+                break;  // stop at first non-digit, non-dot character
             }
         }
     }
@@ -375,7 +370,7 @@ std::optional<std::filesystem::path> pick_saved_score(const std::vector<SavedSco
     if (usable.empty()) {
         return std::nullopt;
     }
-    // Newest first, whatever order they came in.
+    // Sort newest first so tie-breakers prefer the most recent save.
     std::stable_sort(usable.begin(), usable.end(),
                      [](const SavedScoreChoice* a, const SavedScoreChoice* b) { return a->saved > b->saved; });
     if (rule.pick == "videos" && videos_would_use) {
@@ -384,10 +379,10 @@ std::optional<std::filesystem::path> pick_saved_score(const std::vector<SavedSco
                 return choice->file;
             }
         }
-        // None the Videos tab would take: the newest.
+        // Fall back to newest if no score matches the Videos tab's settings.
     }
     const auto device_rank = [&rule](const MetricProvenance& made) {
-        // A score made on neither device ("unknown") is first only for any.
+        // Unknown compute backends only rank first when DeviceRule::any is selected.
         const bool first =
             rule.device == DeviceRule::any || (rule.device == DeviceRule::gpu ? made_on_gpu(made) : made_on_cpu(made));
         return first ? 0 : 1;
@@ -416,7 +411,7 @@ std::optional<std::filesystem::path> pick_saved_score(const std::vector<SavedSco
                 return x > y;
             }
         }
-        return false;  // as they are: newest first
+        return false;  // preserve newest-first tie order
     };
     std::stable_sort(usable.begin(), usable.end(), better);
     return usable.front()->file;
@@ -432,7 +427,7 @@ std::optional<std::filesystem::path> saved_score_by_rule(
             choices.push_back({file.file, file.saved, std::nullopt});
         }
     }
-    if (choices.size() < 2) {  // nothing to choose; usable or not, it's the one there is
+    if (choices.size() < 2) {  // 0 or 1 file: nothing to choose between
         return choices.empty() ? std::nullopt : std::optional(choices.front().file);
     }
     for (SavedScoreChoice& choice : choices) {
@@ -463,7 +458,7 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
     }
     const VideoInfo& source = found->second->source;
     const VideoInfo& distorted = found->second->distorted;
-    VmafOptions options;  // a new video's, as the Videos tab starts one
+    VmafOptions options;  // default options as used by the Videos tab
     settings_.take_default_routes(options);
     settings_.take_default_metrics(options);
     const std::optional<CvvdpPreset> display =
@@ -485,7 +480,7 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
                 found->second->resolution_test);
         }
     } catch (const std::invalid_argument&) {
-        // No way to calculate it with these settings: the Videos tab takes none.
+        // Metric cannot be computed under current settings, so Videos tab would not use it.
     }
     return false;
 }
@@ -512,19 +507,12 @@ std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedCom
 
 namespace {
 
-// The folder a delete moves comparisons into, under `v2` (its canonical path),
-// emptied of what deletes before left; none where it cannot be used.
-//
-// Each comparison moves there under a name of its own (delete_one): a
-// leftover of the same one (one of its files still open then) does not block
-// it, and a delete from vml-cli and one from the app at once do not take each
-// other's .deleted folder away (#221's review). Only what is in it is
-// cleared, never the folder itself, which another delete may be moving into.
+// Prepares `<v2>/.deleted` as a staging folder for atomic comparison deletion and cleans
+// out any leftover entries from previous deletes (leaving `.deleted` itself intact so
+// concurrent CLI/GUI deletes don't race; #221). Returns nullopt if unsafe or unavailable.
 std::optional<std::filesystem::path> emptied_aside(const std::filesystem::path& v2) {
     const std::filesystem::path aside = v2 / ".deleted";
-    // Only a folder of v2's own, or none yet: were it a link (a junction or
-    // symlink someone made), clearing it would empty the folder it points to,
-    // and the comparisons would be moved there.
+    // Refuse if .deleted is a symlink or junction so we never clear or move into a foreign target.
     std::error_code ignored;
     const std::filesystem::file_type type = std::filesystem::symlink_status(aside, ignored).type();
     if (type != std::filesystem::file_type::directory && type != std::filesystem::file_type::not_found) {
@@ -537,22 +525,16 @@ std::optional<std::filesystem::path> emptied_aside(const std::filesystem::path& 
         std::filesystem::remove_all(left->path(), still_open);
     }
     std::error_code error;
-    std::filesystem::create_directory(aside, error);  // never v2 too: one that went away is not made empty
+    std::filesystem::create_directory(aside, error);  // non-recursive: don't recreate a missing v2 root
     return error ? std::nullopt : std::optional(aside);
 }
 
-// delete_saved_comparisons' work on one of them, within its `edit`, with
-// `v2`'s canonical path and its `aside` (emptied_aside): whether it deleted it.
-//
-// Moved aside first, whole or not at all, then deleted: deleted where it is,
-// file by file, a file open without leave to delete it (a details reader, a
-// lookup, an antivirus) stopped it half-way, its context.json already gone,
-// and what was left was listed by nothing and deletable by nothing. Moved, it
-// is no comparison of v2's any more (none is listed two folders down);
-// whatever of it cannot be deleted now is at the next delete.
+// Atomically moves one comparison folder into `.deleted/<name>.<rand>` before removing it.
+// Moving first ensures a locked file never leaves a half-deleted folder in `v2/` (any
+// files still locked in `.deleted` are cleaned up on the next delete).
 bool delete_one(cache_parts::FolderEdit& edit, const std::filesystem::path& v2, const std::filesystem::path& aside,
                 const SavedComparison& comparison) {
-    // Only a comparison's own folder, directly under v2: never more.
+    // Safety guard: only delete direct children of v2 that contain context.json.
     std::error_code error;
     const std::filesystem::path folder = std::filesystem::weakly_canonical(comparison.folder, error);
     if (error || folder.parent_path() != v2 || !std::filesystem::exists(folder / "context.json", error)) {
@@ -563,16 +545,14 @@ bool delete_one(cache_parts::FolderEdit& edit, const std::filesystem::path& v2, 
         aside / platform::path_from_text(platform::path_text(folder.filename()) + "." + std::to_string(random()));
     std::filesystem::rename(folder, moved, error);
     if (error) {
-        return false;  // refused (one of its files in use): nothing of it deleted
+        return false;  // rename refused (file in use): folder left intact
     }
-    edit.changed(folder);  // gone from v2
+    edit.changed(folder);  // notify index that folder is gone from v2
     std::filesystem::remove_all(moved, error);
     return true;
 }
 
-// Whether the comparison in `folder` is no longer there, deleted by another
-// VideoMetricsLab, say: only where `base`'s v2 folder still answers. On a
-// share or drive that went away everything reads as not found.
+// Returns true if `folder` was already removed (e.g. by another instance) while `v2/` is still reachable.
 bool gone_already(const std::filesystem::path& base, const std::filesystem::path& folder) {
     std::error_code error;
     const bool there = std::filesystem::exists(folder / "context.json", error);
@@ -583,9 +563,7 @@ bool gone_already(const std::filesystem::path& base, const std::filesystem::path
 
 std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
                                            const std::vector<SavedComparison>& comparisons) {
-    // The index told once before and once after all of them (one
-    // transaction each): should the process end in between, the next
-    // listing reads what is left of them again.
+    // Batch index notification across all target folders in a single FolderEdit transaction.
     std::vector<std::filesystem::path> folders;
     for (const SavedComparison& comparison : comparisons) {
         std::error_code error;
@@ -596,9 +574,7 @@ std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
     }
     cache_parts::FolderEdit edit(std::move(folders));
     std::vector<bool> gone(comparisons.size(), false);
-    // Those refused tried once more after the rest: Windows moves no folder
-    // while any file in it is open, even for the moment an antivirus or the
-    // search index reads it.
+    // Retry once for folders transiently locked on Windows (e.g. antivirus or search indexer).
     for (int attempt = 0; attempt < 2 && std::find(gone.begin(), gone.end(), false) != gone.end(); ++attempt) {
         std::error_code error;
         const std::filesystem::path v2 = std::filesystem::weakly_canonical(base / cache_parts::format_folder, error);

@@ -1,6 +1,5 @@
-// The alignment of two videos whose frames a reader gives (content_alignment.h):
-// apart from FFmpeg, so that the tests can give it frames of their own. Private to
-// vml_core.
+// Content alignment engine driven by an abstract fingerprint reader
+// (decoupled from FFmpeg for unit testing). Private to vml_core.
 #pragma once
 
 #include <functional>
@@ -11,16 +10,13 @@
 
 namespace vml {
 
-// A spans reader reading each run with `read`, one after another (`cancel` is read's own).
+// Adapts a single-span FingerprintReader into a multi-span FingerprintSpansReader.
 FingerprintSpansReader read_each(FingerprintReader read);
 
-// The alignment of two videos of `fps` and about `reference_frames` and
-// `test_frames` frames, read by `read`. `say` is told what it does (a line at
-// a time), `progress` how far it is (0 to 1, never back). Throws Cancelled.
-//
-// `center`: the offsets looked at are center - max_offset to center + max_offset (test minus reference): 0 for a
-// test that starts with the reference, -N for one that starts at the reference's frame N (a sample cut from
-// it, where it was cut is known roughly, or found by find_in_reference).
+// Aligns two videos of `fps` and estimated `reference_frames` / `test_frames`
+// using `read`. Searches offsets [center - max_offset, center + max_offset]
+// (test minus reference; 0 for normal pairs, -N for a sample starting near
+// reference frame N). `say` receives log lines; `progress` reports 0..1. Throws Cancelled.
 Alignment align_with(const FingerprintSpansReader& read, double fps, long long reference_frames, long long test_frames,
                      int confirm_width, int confirm_height, const AlignmentOptions& options, const CancelToken& cancel,
                      const std::function<void(const std::string&)>& say = {},

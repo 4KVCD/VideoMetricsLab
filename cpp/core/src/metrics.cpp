@@ -29,10 +29,7 @@ constexpr std::array<Threshold, 6> ssimulacra2_thresholds{{
 constexpr FfmpegMetricBinding bool_option(std::string_view name) { return {name, {}}; }
 constexpr FfmpegMetricBinding libvmaf_feature(std::string_view name) { return {{}, name}; }
 
-// The smallest width and height VMAF is calculated at: the GPU's VMAF
-// engine (vmaf_vulkan) refuses anything smaller, and libvmaf's CPU code
-// reads past its pictures under 17 pixels (ADM) or 8 rows (VIF). One limit
-// for both, so a video is scored, or refused, alike on either.
+// Minimum dimension for VMAF (matches vmaf_vulkan's limit and avoids libvmaf CPU over-reads below 17 px / 8 rows).
 constexpr int vmaf_smallest_side = 32;
 
 using enum MetricKind;
@@ -40,12 +37,8 @@ using enum MetricDirection;
 using enum MetricAggregation;
 using enum MetricScorer;
 
-// In the order the app shows them until the user drags a column of the
-// Videos table to another place (ordered_metrics, Settings::metric_order):
-// Add/remove metrics' General purpose metrics, then its Specialized ones,
-// each section in this order. Key "vmaf" is the v0.6.1 family (its
-// standard and 4K models), as it always was: saved scores, settings and
-// exports keep the key; only the label names the version.
+// Default metric registry order: General purpose metrics followed by Specialized metrics.
+// Key "vmaf" is retained for v0.6.1 compatibility in saved caches, settings, and exports.
 constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "vmaf", .label = "VMAF v0.6.1", .short_label = "VMAF v0.6.1", .table_header = "VMAF v0.6.1",
      .axis_label = "VMAF v0.6.1", .decimals = 2, .kind = frame, .direction = higher_is_better,
@@ -59,17 +52,14 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .scorer = vmaf_model, .looks_around = true, .reads_chroma = false,
      .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_neg"),
      .section = MetricSection::general_purpose},
-    // Netflix's VMAF v1 models, calculated in the same libvmaf pass. No
-    // fixed axis: the 4K/3H model scores up to 110.
+    // Netflix VMAF v1 models (no fixed y-max: the 4K/3H model scores up to 110).
     {.key = "vmaf_v1", .label = "VMAF v1", .short_label = "VMAF v1", .table_header = "VMAF v1", .axis_label = "VMAF v1",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = vmaf_thresholds,
      .scorer = vmaf_model, .looks_around = true, .reads_chroma = true,
      .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_v1"),
      .section = MetricSection::general_purpose},
-    // Netflix's HDR VMAF models: both videos converted to ICtCp (PQ) at the
-    // model's display size first, then scored as VMAF v1 is (on the GPU, or
-    // by libvmaf). PQ videos only.
+    // Netflix HDR VMAF (PQ videos only): converts to ICtCp at the model's display size, then scores like VMAF v1.
     {.key = "vmaf_hdr", .label = "HDR VMAF", .short_label = "HDR VMAF", .table_header = "HDR VMAF",
      .axis_label = "HDR VMAF", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = vmaf_thresholds,
@@ -87,8 +77,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .scorer = libvmaf_or_ffmpeg, .looks_around = false, .reads_chroma = false,
      .smallest_side = 11, .ffmpeg_binding = libvmaf_feature("name=float_ssim"),
      .section = MetricSection::general_purpose},
-    // Infinity for a frame whose luma, all it reads, is the reference's, so
-    // averaged its own way (stats.h), as PSNR-HVS-M is below.
+    // Identical luma frames produce +inf; aggregated via square_mean_root_db (stats.h).
     {.key = "xpsnr", .label = "XPSNR", .short_label = "XPSNR", .table_header = "XPSNR", .axis_label = "XPSNR (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better,
      .aggregation = square_mean_root_db, .thresholds = xpsnr_thresholds,
@@ -107,28 +96,21 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
      .smallest_side = 8,
      .section = MetricSection::general_purpose},
-    // ColorVideoVDP: one score per video in JOD (just-objectionable
-    // differences; 10 = no visible difference). GPU only.
+    // ColorVideoVDP: single sequence score in JOD (10 = no visible difference); GPU only.
     {.key = "cvvdp", .label = "CVVDP", .short_label = "CVVDP", .table_header = "CVVDP", .axis_label = "CVVDP (JOD)",
      .decimals = 3, .kind = sequence, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 10.0,
      .weak_limit = 9.0,
      .scorer = vship_only, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0,
      .section = MetricSection::general_purpose},
-    // PSNR and SSIM of the three planes weighted 6:1:1 ((6 Y + Cb + Cr) / 8),
-    // as JVET's common test conditions weigh PSNR and MSU's codec comparisons
-    // weigh YUV-SSIM. Scored by the app's own
-    // libvmaf-fast only: FFmpeg's filter has no SSIM of the chroma. Chroma
-    // needs 11 samples for SSIM's window, so twice that for 4:2:0.
+    // 6:1:1 weighted YUV PSNR/SSIM ((6*Y + Cb + Cr) / 8), scored in-app via libvmaf-fast.
+    // SSIM requires an 11x11 window per plane (22x22 in 4:2:0).
     {.key = "psnr_yuv", .label = "PSNR YUV avg. dB (6:1:1)", .short_label = "PSNR YUV avg. dB",
      .table_header = "PSNR YUV avg. dB (6:1:1)", .axis_label = "PSNR YUV avg. dB", .decimals = 2, .value_suffix = " dB",
      .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .thresholds = psnr_thresholds,
      .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv")},
-    // The planes of PSNR YUV, SSIM YUV, MS-SSIM YUV and PSNR-HVS-M (VMAF
-    // YUV's are further down, after it), each after its metric (shown with Add/remove metrics' "Y, U and V of the
-    // YUV metrics"), scored in that metric's pass. No thresholds: a chroma
-    // plane's PSNR runs far higher than the luma's.
+    // Individual Y/U/V plane metrics (no quality thresholds because chroma PSNR runs much higher than luma).
     {.key = "psnr_yuv_y", .label = "PSNR Y", .short_label = "PSNR Y", .table_header = "Y", .axis_label = "PSNR Y (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
@@ -142,11 +124,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_yuv_v"), .plane_of = "psnr_yuv"},
-    // MSU's YUV-PSNR "avg. MSE" 6:1:1: the three planes' mean squared errors
-    // weighted (6 Y + Cb + Cr) / 8 in each frame's value, and averaged over
-    // the frames as errors too (MSU's VQMT averages a video's PSNR as its
-    // frames' MSE), where PSNR YUV avg. dB averages the dB of planes and
-    // frames. From the planes PSNR YUV avg. dB reads, in its pass.
+    // MSU-style 6:1:1 YUV PSNR: averages MSE across planes and frames before converting to dB.
     {.key = "psnr_yuv_mse", .label = "PSNR YUV (6:1:1)", .short_label = "PSNR YUV", .table_header = "PSNR YUV (6:1:1)",
      .axis_label = "PSNR YUV (dB)", .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better,
      .aggregation = mean_error_db, .thresholds = psnr_thresholds,
@@ -170,11 +148,8 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 22, .ffmpeg_binding = bool_option("compute_ssim_yuv_v"), .plane_of = "ssim_yuv"},
-    // Calculated by the app's own libvmaf-fast only (libvmaf_cpu.h), off by
-    // default. Their size and bit-depth limits fail the metric alone
-    // (cpu_metrics_unfit), not the run, so their smallest side is 0 here.
-    // MS-SSIM: SSIM at five scales (Wang et al. 2003); MS-SSIM YUV its planes
-    // weighted 6:1:1 as SSIM YUV.
+    // Specialized metrics scored in-app via libvmaf-fast (per-metric dimension/bit-depth limits enforced in cpu_metrics_unfit).
+    // MS-SSIM: 5-scale SSIM (Wang et al. 2003) and its 6:1:1 YUV variant.
     {.key = "ms_ssim", .label = "MS-SSIM", .short_label = "MS-SSIM", .table_header = "MS-SSIM", .axis_label = "MS-SSIM",
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .bands_of = "ssim",
@@ -199,11 +174,8 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .axis_label = "MS-SSIM V", .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ms_ssim, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv_v"), .plane_of = "ms_ssim_yuv"},
-    // PSNR-HVS-M (Ponomarenko et al. 2007, Xiph's code): PSNR of the
-    // contrast-masked, contrast-sensitivity-weighted DCT error of 8x8 blocks,
-    // 0.8 Y + 0.1 Cb + 0.1 Cr in the error (8:1:1, where the YUV metrics
-    // above weigh 6:1:1). +infinity for an identical (or fully masked) frame,
-    // so averaged as its error.
+    // PSNR-HVS-M (Ponomarenko et al. 2007, Xiph Daala): 8:1:1 weighted contrast-masked 8x8 DCT PSNR.
+    // Identical frames produce +inf; aggregated via mean_error_db.
     {.key = "psnr_hvs", .label = "PSNR-HVS-M (8:1:1)", .short_label = "PSNR-HVS-M",
      .table_header = "PSNR-HVS-M (8:1:1)", .axis_label = "PSNR-HVS-M (dB)", .decimals = 2, .value_suffix = " dB",
      .kind = frame, .direction = higher_is_better, .aggregation = mean_error_db,
@@ -225,27 +197,20 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .direction = higher_is_better, .aggregation = mean_error_db,
      .scorer = libvmaf_only, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_hvs_v"), .plane_of = "psnr_hvs"},
-    // CAMBI: Netflix's banding of the test video alone (0 none, about 5
-    // annoying, 24 the most Netflix has seen; libvmaf clips at 1000).
+    // Netflix CAMBI: no-reference banding detector (0 = none, ~5 = annoying, 24 = max observed; capped at 1000).
     {.key = "cambi", .label = "CAMBI", .short_label = "CAMBI", .table_header = "CAMBI", .axis_label = "CAMBI",
      .decimals = 3, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
      .weak_limit = 5.0,
      .scorer = libvmaf_or_engine, .route_choice = RouteChoice::cambi, .looks_around = false, .reads_chroma = false,
      .reads_reference = false, .smallest_side = 0, .ffmpeg_binding = bool_option("compute_cambi")},
-    // CIEDE2000: the mean color difference ΔE00 of the frame's pixels
-    // (0 identical, about 1 just noticeable).
+    // CIEDE2000: mean perceptual pixel color difference (0 = identical, ~1 = just noticeable).
     {.key = "ciede2000", .label = "CIEDE2000 (ΔE)", .short_label = "CIEDE2000", .table_header = "CIEDE2000 (ΔE)",
      .axis_label = "CIEDE2000 (ΔE)", .decimals = 3, .kind = frame, .direction = lower_is_better,
      .aggregation = arithmetic,
      .weak_limit = 2.0,
      .scorer = libvmaf_or_engine, .route_choice = RouteChoice::ciede2000, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ciede2000")},
-    // MSU's YUV-VMAF: (6 Y + U + V) / 8 of the run's VMAF model applied to
-    // each plane as to a luma plane. Y is the run's VMAF (asking for VMAF YUV
-    // turns VMAF on: with_metric_inputs); U and V are scored as the app's CPU
-    // metrics are (chroma_vmaf.h), and the job combines the three
-    // (JobRun::merged). Chroma planes under VMAF's smallest side fail the
-    // metric alone (cpu_metrics_unfit).
+    // MSU 6:1:1 YUV-VMAF ((6*Y + U + V) / 8): Y comes from standard VMAF; U/V from chroma_vmaf.h; combined in JobRun::merged().
     {.key = "vmaf_yuv", .label = "VMAF YUV (6:1:1)", .short_label = "VMAF YUV", .table_header = "VMAF YUV (6:1:1)",
      .axis_label = "VMAF YUV", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
@@ -273,7 +238,7 @@ std::string MetricDefinition::format_value(std::optional<double> value) const {
         return "—";
     }
     if (std::isinf(*value)) {
-        return *value > 0 ? "∞" : "−∞";  // U+2212, the minus sign, as the app shows it
+        return *value > 0 ? "∞" : "−∞";  // U+2212 minus sign.
     }
     return format_fixed(*value, decimals);
 }
@@ -290,7 +255,7 @@ std::string MetricDefinition::format_delta(std::optional<double> value) const {
 
 std::vector<ScoreMark> MetricDefinition::best_and_worst(const std::vector<std::optional<double>>& scores) const {
     std::vector<ScoreMark> marks(scores.size(), ScoreMark::none);
-    std::vector<std::size_t> order;  // the videos with a score, lowest first (equal ones in their order)
+    std::vector<std::size_t> order;  // Indices with non-NaN scores, sorted ascending.
     for (std::size_t index = 0; index < scores.size(); ++index) {
         if (scores[index] && !std::isnan(*scores[index])) {
             order.push_back(index);
@@ -317,7 +282,7 @@ std::vector<ScoreMark> MetricDefinition::best_and_worst(const std::vector<std::o
 std::span<const MetricDefinition> metrics() { return registry; }
 
 std::vector<const MetricDefinition*> ordered_metrics(const std::vector<std::string>& order) {
-    std::vector<const MetricDefinition*> leading;  // the metrics that are not planes, in the user's order
+    std::vector<const MetricDefinition*> leading;  // Non-plane metrics in user-configured order.
     for (const std::string& key : order) {
         const MetricDefinition* metric = find_metric(key);
         if (metric != nullptr && !metric->is_plane() &&
@@ -419,14 +384,13 @@ std::string_view saved_as(std::string_view key) {
 std::vector<std::string> with_metric_inputs(std::vector<std::string> keys) {
     const auto has = [&keys](std::string_view key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
     if ((has("vmaf_yuv") || has("vmaf_yuv_y")) && !has("vmaf")) {
-        keys.insert(keys.begin(), "vmaf");  // first in the registry
+        keys.insert(keys.begin(), "vmaf");  // Keep registry order ("vmaf" is first).
     }
     return keys;
 }
 
 std::optional<std::string> too_small_problem(const std::vector<std::string>& keys, int width, int height) {
-    // The metrics the pictures are too small for, by the size each needs,
-    // largest first: "VMAF v0.6.1 and VMAF NEG (at least 32x32); SSIM (...)".
+    // Group rejected metrics by minimum required dimension, largest first.
     std::map<int, std::vector<std::string_view>, std::greater<>> refused;
     for (const std::string& key : keys) {
         const MetricDefinition& metric = metric_definition(key);
@@ -448,13 +412,12 @@ std::optional<std::string> too_small_problem(const std::vector<std::string>& key
 
 namespace {
 
-// The app's bands (the thresholds above) in words: the edges Metric Graphs'
-// statistics count frames past.
+// Human-readable quality band descriptions matching the threshold tables above.
 constexpr const char* vmaf_ranges = N_("VideoMetricsLab's bands: above 95 hard to tell apart, 90 to 95 very good, 85 to 90 good, 80 to 85 some loss, 70 to 80 visible loss, below 70 poor.");
 constexpr const char* psnr_ranges = N_("VideoMetricsLab's bands: above 41 dB excellent, 38 to 41 very good, 35 to 38 good, 34 to 35 some loss, 32 to 34 visible loss, below 32 poor.");
 constexpr const char* ssim_ranges = N_("VideoMetricsLab's bands: above 0.99 excellent, 0.98 to 0.99 very good, 0.97 to 0.98 good, 0.96 to 0.97 some loss, 0.95 to 0.96 visible loss, below 0.95 poor.");
 
-// Each listed metric's guide (metric_guide), by key.
+// User-facing tooltip/guide text keyed by metric key.
 struct KeyedGuide {
     std::string_view key;
     MetricGuide guide;

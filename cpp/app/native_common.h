@@ -1,5 +1,4 @@
-// What Windows' and a Mac's native playback share (native_presentation*,
-// native_device*).
+// Shared helpers for Windows and macOS native playback (native_presentation*, native_device*).
 #pragma once
 
 #include <array>
@@ -11,10 +10,10 @@
 
 namespace vml::app {
 
-// YUV-to-RGB rows for frames of one kind, worked out once each.
+// Cached 3x4 YUV-to-RGB conversion matrix rows for `frame`'s matrix, range, and bit depth.
 const std::array<float, 12>& rows_for(const NativeFrame& frame);
 
-// The one device playback shares, made when first asked for.
+// Lazily created shared GPU playback device.
 struct SharedDevice {
     std::mutex mutex;
     std::shared_ptr<NativeDevice> device;

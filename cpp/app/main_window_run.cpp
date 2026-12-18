@@ -1,5 +1,5 @@
-// The window's runs: the ticked videos' metrics calculated on a ComparisonRun, the status line saying how much is done
-// and for how long, a line for each video in progress, and each video's scores in its row as they arrive.
+// MainWindow run lifecycle: launching ComparisonRun for checked rows, tracking
+// progress and per-video status lines, and applying arriving results to the UI.
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLineEdit>
@@ -46,14 +46,14 @@
 #include "vml/perceptual.h"
 #include "vml/time_format.h"
 
-// The window's text is app::tr's, as in main_window.cpp.
+// Window text uses app::tr(), as in main_window.cpp.
 namespace vml::app {
 
 namespace {
 
 const app_log::Logger logger("vml.main_window");
 
-// "about 3 days", "about 5 hours", "about 40 minutes" (rough_time).
+// Formats rough duration estimates ("about 3 days", "about 5 hours", "about 40 minutes").
 QString rough_duration(double seconds) {
     const auto [count, unit] = rough_time(seconds);
     if (unit == "day") {
@@ -74,17 +74,16 @@ bool contains(const std::vector<std::string>& keys, const std::string& key) {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
-// Whether a run counts the frames of `row_data`'s result (frame_pairing.h):
-// answered by saved scores alone, whose counts were not taken (their run
-// was cancelled while counting, or an older version saved them), its video
-// read.
+// Returns true if `row_data` was answered by saved scores that still need
+// frame counts or scored-range bitrate computed (e.g. saved by an older version
+// or cancelled during counting).
 bool frames_to_count(const RowData& row_data) {
     const CompletedRun* run = row_data.completed_run.get();
     if (run == nullptr || !run->from_saved_scores || run->saved_keys.empty() ||
         !(row_data.video_info || row_data.options.resample_test)) {
         return false;
     }
-    // Or the bitrate of the part its scores are of, saved before it was read (KI-31).
+    // Also count if the scored range's bitrate is missing (e.g. saved before it was tracked).
     return (run->result.frames_short && run->result.frames_short->to_count()) ||
            (!run->result.scored_bit_rate && scored_test_frames(run->result).has_value());
 }
@@ -94,43 +93,35 @@ bool frames_to_count(const RowData& row_data) {
 void set_keep_awake(std::function<bool(bool awake)> keep) { keep_awake() = std::move(keep); }
 
 void MainWindow::on_run_clicked(bool asked) {
-    // Nor once the window is closing: the close cancels only the run there
-    // is as it begins, and waits for any later one to end by itself (a
-    // Calculate click or F5 that reached the window while its close was held
-    // started a whole run, and the window stayed until it ended). Checked
-    // first, before the path typed is taken, which can start a read.
+    // Ignore once a run is active or the window is closing (closing only cancels
+    // the run active when close began; checked before committing typed paths).
     if (run_ != nullptr || closing_) {
         return;
     }
-    // What is still being typed (F5 leaves the focus where it is) is taken
-    // before anything is read for the run: the rows' leads, Settings' two
-    // folders the run uses, and a reference path, read as Enter reads it (the
-    // run then waits for its reading: wait_for_reads). Not the path at a
-    // start by itself (a run that waited): it may be half typed since, and
-    // would drop the run asked for and the typing with it.
+    // Commit any pending typed inputs (F5 keeps focus in place) before starting:
+    // panel leads, Settings folders, and an edited reference path (only on
+    // explicit user triggers, not auto-resumes after waiting).
     options_panel_->commit_typed_values();
     if (settings_panel_ != nullptr) {
         settings_panel_->commit_typed_folders();
     }
     if (asked && source_edit_->isModified() && !on_source_path_entered(true)) {
-        return;  // no such file: said, and the run asked with it not started
+        return;  // Invalid reference path already reported; abort run start.
     }
-    if (!refused_note_.isEmpty()) {  // asked again: said again if still so (confirm_skipping)
+    if (!refused_note_.isEmpty()) {  // Clear stale refusal note; confirm_skipping will re-set if needed.
         refused_note_.clear();
         refused_note_tip_.clear();
         show_footer_note();
     }
-    // Held over the questions asked before the run, in whose event loops an unchecked video still read can come in
-    // and put the rows in another order (add_listed_variants).
+    // Hold row references across pre-run dialogs in case background probes
+    // reorder rows (add_listed_variants).
     const RowsModel::Held ticked = rows_.hold(videos_->checked_rows());
     if (!ready_to_run(ticked)) {
         return;
     }
     const std::vector<int> checked = rows_.still_listed(ticked);
-    // A ticked row that already has a score (say it was ticked before more
-    // files were added) is not calculated again: rows with every requested
-    // metric are skipped, and only their frames counted where their saved
-    // scores could not count them.
+    // Skip rows that already have every requested metric; only count frames
+    // when saved scores are missing frame counts or scored-range bitrate.
     std::vector<int> to_run;
     std::vector<std::shared_ptr<RowData>> to_count;
     long long already_scored = 0;
@@ -157,9 +148,8 @@ void MainWindow::on_run_clicked(bool asked) {
             return;
         }
     }
-    // Asked again: the checks above can wait in a dialog of their own (a
-    // video's frame rate, a long CPU run), during which the window may have
-    // begun to close, or a run that waited started.
+    // Re-check after modal pre-run dialogs, during which the window could start
+    // closing or another waited run could begin.
     if (run_ != nullptr || closing_) {
         return;
     }
@@ -176,14 +166,12 @@ void MainWindow::on_run_clicked(bool asked) {
     start_run(std::move(*jobs));
 }
 
-// Whether a run of the `ticked` rows can start: the reference and the
-// checked videos read, a row checked, a metric chosen for each, and the GPU
-// checks the run needs done (the reads and the checks are waited for, and
-// the run starts by itself once they are done). Says why not, where it
-// cannot: over Calculate metrics, with the fix (issue #239).
+// Checks preconditions before starting a run (FFmpeg, probes, reference,
+// checked rows, chosen metrics, alignment, frame rates, film grain, saved-score
+// lookups, and GPU probes). Waits for in-flight async work and auto-restarts
+// when ready, or opens a callout explaining what is missing.
 bool MainWindow::ready_to_run(const RowsModel::Held& ticked) {
-    // FFmpeg checked again a moment ago (Settings' folder, Locate): the run
-    // uses the tools that check finds, not those before it.
+    // Wait if an FFmpeg recheck is in flight so the run uses the newly found tools.
     if (ffmpeg_->checking()) {
         waits_->wait_for_ffmpeg_check();
         return false;
@@ -210,15 +198,14 @@ bool MainWindow::ready_to_run(const RowsModel::Held& ticked) {
     if (call_for_alignment(checked)) {
         return false;
     }
-    // Asked at the click, not seconds later once the GPU checks are done.
+    // Prompt for frame rates and film grain immediately rather than after GPU probes finish.
     return settle_frame_rates(checked) && settle_film_grain(rows_.still_listed(ticked)) &&
            !waits_->wait_for_saved_scores(lookups_.looking_up()) && !wait_for_gpu_checks(rows_.still_listed(ticked));
 }
 
 bool MainWindow::being_read(const RowData& row_data) const {
-    // By the reads themselves: a row's state says "reading" only until
-    // something else is said of it (a new reference resets every unscored
-    // row's), while its read goes on.
+    // Check active read batches directly: a row's display status can be cleared
+    // (e.g. by a reference change) while its probe is still running.
     const QString path = text_of(row_data.path);
     return !row_data.video_info && std::any_of(read_batches_.begin(), read_batches_.end(), [&path](const auto& item) {
                return item.second.unread.contains(path);
@@ -229,17 +216,15 @@ int MainWindow::videos_awaited(const std::vector<int>& checked) const {
     int count = awaiting_reference() ? 1 : 0;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        // A video read, whose length differs: its alignment check (main_window_alignment.cpp).
+        // Also wait for any active content-alignment check on mismatched-length videos.
         count += being_read(row_data) || being_aligned(row_data) ? 1 : 0;
     }
     return count;
 }
 
 bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
-    // The run asked for waits (RunWaits::wait_for_reads) while videos it
-    // needs are read or lined up, and starts by itself once none is left
-    // (reads_progressed).
-    restart_stopped_alignments(checked);  // stopped by Cancel while an earlier click waited
+    // Wait for in-flight probes or alignment checks and auto-restart via reads_progressed.
+    restart_stopped_alignments(checked);  // Resume alignments cancelled during an earlier wait.
     const int awaited = videos_awaited(checked);
     if (awaited == 0) {
         return false;
@@ -249,7 +234,7 @@ bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
 }
 
 bool MainWindow::checked_being_read() const {
-    // Reads first: a video read may need its alignment checked next.
+    // Prioritize probe status: a newly probed video may still need alignment next.
     const std::vector<int> checked = videos_->checked_rows();
     return awaiting_reference() || std::ranges::any_of(checked, [this](int row) {
                return being_read(*rows_[static_cast<std::size_t>(row)]);
@@ -257,9 +242,7 @@ bool MainWindow::checked_being_read() const {
 }
 
 void MainWindow::reads_progressed() {
-    // A video read (or not), or a read's videos all done: the run waiting for
-    // them counts down, and starts once none is left, checked again from the
-    // start (on_run_clicked): the videos read may have more to settle.
+    // Update the wait counter after a probe finishes, and restart run checks once none remain.
     if (!waits_->waiting_for_reads()) {
         return;
     }
@@ -273,11 +256,8 @@ void MainWindow::reads_progressed() {
 
 bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
     std::vector<std::filesystem::path> changed = apply_film_grain_default();
-    // Asked about (Settings: Ask): the checked videos to be calculated with a
-    // choice to make and none made, and the reference while any video is to
-    // be calculated; a resolution test's video is the reference. A video with
-    // every requested metric already is not calculated (on_run_clicked), so
-    // it is not asked about.
+    // When Settings is set to Ask, prompt for unchosen film grain on rows to be
+    // calculated (and on the reference if needed). Already-scored rows are skipped.
     std::vector<int> to_calculate;
     for (const int row : checked) {
         if (!metrics_.has_requested_results(*rows_[static_cast<std::size_t>(row)])) {
@@ -308,7 +288,7 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
             choose_film_grain(rows_.still_listed(asked), reference, answer->with);
         append(changed, chosen);
         if (answer->dont_ask_again) {
-            // The other videos without a choice take it too, unchecked ones included.
+            // Apply the saved default to all other unchosen videos, including unchecked ones.
             settings_.film_grain_default = answer->with ? "with" : "without";
             settings_changed();
             const std::vector<std::filesystem::path> others = apply_film_grain_default();
@@ -316,20 +296,18 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
         }
         show_panel_film_grain();
     }
-    // Rows whose scores are now filed otherwise: wait_for_saved_scores has their
-    // saved ones found before the run, rather than calculated again.
+    // Re-check saved scores for rows whose film-grain choice changed before starting.
     if (!changed.empty()) {
         start_cache_lookup(changed);
     }
     return true;
 }
 
-// ------------------------------------------- what stops a click, where it is
+// --------------------------------------------------------- Pre-run callouts
 
 Callout* MainWindow::call_out(QWidget* anchor, const QString& title, const QString& text,
                               std::optional<Callout::Action> action, std::vector<Callout::Outlined> outlined) {
-    // A shortcut (Calculate metrics' key) works from every tab: the answer is
-    // said on the Videos tab, where its controls are.
+    // Switch to the Videos tab if triggered by a shortcut from another tab.
     if (!anchor->isVisible()) {
         tabs_->setCurrentIndex(tab_videos);
     }
@@ -343,14 +321,13 @@ void MainWindow::call_for_reference(QWidget* anchor) {
 
 void MainWindow::call_for_checks() {
     if (rows_.empty()) {
-        // Nothing to check: the videos are added first.
+        // No rows in the table yet: guide the user to add test videos first.
         call_out(run_button_, app::tr("Add a test video first"),
                  app::tr("Add the videos to score against the reference."),
                  Callout::Action{app::tr("Add files"), [this] { on_add_distorted(); }}, {{add_files_button_}});
         return;
     }
-    // The tick boxes, the first column's cells from the first row to the
-    // last that is seen.
+    // Bounding rect of all visible checkbox cells in the first column.
     const auto boxes = [this] {
         QRect area;
         for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
@@ -366,7 +343,7 @@ void MainWindow::call_for_checks() {
 
 void MainWindow::check_all_rows() {
     if (run_active_) {
-        return;  // the ticks are the run's
+        return;  // Row checkboxes are frozen during an active run.
     }
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         videos_->set_checked(row, true);
@@ -374,9 +351,7 @@ void MainWindow::check_all_rows() {
 }
 
 void MainWindow::call_for_metrics(int row) {
-    // The video named as the table names it, without its extension (the
-    // title says "has no metrics chosen" of it); its row edged, wherever it
-    // is by the time the edge is drawn.
+    // Show a callout naming the row without metrics and outlining its current rect.
     const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
     const QString name = QFileInfo(*videos_->text(row, col_path)).completeBaseName();
     const auto row_area = [this, video = std::weak_ptr<RowData>(row_data)] {
@@ -394,7 +369,7 @@ void MainWindow::call_for_metrics(int row) {
              {{videos_->table().viewport(), row_area}});
 }
 
-// Nothing to run: each of the `checked` rows has every metric asked for. Their scores are what was asked for: on the graph.
+// Notify the user when all checked rows are already scored and add them to the graph.
 void MainWindow::show_already_scored(const std::vector<int>& checked) {
     notify_info(app::tr("All scores were already calculated."), note_from::run);
     std::vector<std::shared_ptr<CompletedRun>> done;
@@ -408,19 +383,16 @@ void MainWindow::show_already_scored(const std::vector<int>& checked) {
     }
 }
 
-// The jobs for `rows`, and each job's row in `job_rows`. Nothing when the
-// run is not to start: a video is still being read, or the user does not
-// want to go on without the rows that cannot be compared.
+// Build VmafJobs for `rows` (recording corresponding RowData in `job_rows`).
+// Returns nullopt if a video is still being read or the user declines to skip invalid rows.
 std::optional<std::vector<VmafJob>> MainWindow::plan_jobs(const std::vector<int>& rows,
                                                           std::vector<std::shared_ptr<RowData>>& job_rows) {
     std::vector<VmafJob> jobs;
-    std::vector<std::pair<std::shared_ptr<RowData>, QString>> skipped;  // cannot be compared, and why
+    std::vector<std::pair<std::shared_ptr<RowData>, QString>> skipped;  // Uncomparable rows and reasons.
     for (const int row : rows) {
         const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
         if (!row_data->video_info) {
-            // A run waits for the videos still being read (wait_for_reads):
-            // one now is one the developers' faked run (main_window_dev.cpp)
-            // asked for before it was read.
+            // Normal runs wait in wait_for_reads; this handles dev fake runs started mid-probe.
             if (being_read(*row_data)) {
                 return std::nullopt;
             }
@@ -441,10 +413,9 @@ std::optional<std::vector<VmafJob>> MainWindow::plan_jobs(const std::vector<int>
     return jobs;
 }
 
-// The job that calculates what `row_data` asks for and has not got (its
-// video read); or why the two videos cannot be compared as asked.
+// Build a VmafJob for `row_data`'s missing metrics, or return an error message.
 std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) const {
-    // Lined up by content and found not to line up from the start: what was found, not "Durations do not match".
+    // Prefer the specific content-alignment refusal over a generic duration mismatch.
     if (const QString refused = alignment_refusal(row_data); !refused.isEmpty()) {
         return refused;
     }
@@ -452,11 +423,11 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     const std::vector<std::string> metric_keys = metrics_.requested_metrics(row_data);
     const PerceptualBackends& backends = automatic_perceptual_backends;
     VmafOptions options = row_data.options;
-    options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
+    options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Snapshot VVC GPU setting at run start.
     try {
         PairSetup setup = pair_setup(*rows_.reference(), info, options_for_metrics(std::move(options), metric_keys),
                                      metric_keys, ffmpeg_->tools().ffmpeg.path);
-        // Answered before the run (wait_for_gpu_checks): no probe waited for here.
+        // GPU probes already completed in wait_for_gpu_checks.
         return pair_job(*rows_.reference(), info, std::move(setup), metric_keys, backends, row_data.cvvdp,
                         row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,
                         metrics_.kept_saved_scores(row_data), row_data.path);
@@ -473,8 +444,7 @@ std::vector<std::shared_ptr<RowData>> MainWindow::rows_at(const std::vector<int>
     return at;
 }
 
-// The run's state, made anew for the `checked` rows, of which `job_rows`
-// are run and `already_scored` are skipped; the window set for a run.
+// Initialize run-book state and lock the UI for a new run.
 void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                            long long already_scored) {
     run_book_.start(std::move(job_rows), rows_at(checked), static_cast<int>(already_scored), clock_(),
@@ -485,16 +455,14 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     }
     status_->begin();
     set_run_ui_active(true);
-    status_->update();  // the counts, the skipped included, before any video starts
+    status_->update();  // Show initial counts (including skipped) before any job starts.
     reset_pause_button();
 }
 
-// Runs `jobs`, run_book_'s in order, on a ComparisonRun (comparison_run.h),
-// the rules the command line runs by. Its events come from its threads, and
-// are posted to the window's, each thread's in the order it told them; its
-// end comes last, once its saves are written.
+// Launch `jobs` on a background ComparisonRun; events are marshalled back to
+// the UI thread via QueuedConnection, ending with on_run_ended after saves flush.
 void MainWindow::start_run(std::vector<VmafJob> jobs) {
-    // A faked run (the developers' tools: main_window_dev.cpp) only this once.
+    // Consume any one-shot developer fake-run override (main_window_dev.cpp).
     const FakeRun fake = std::exchange(fake_run_, FakeRun::none);
     dev_fake_run_active_ = fake != FakeRun::none;
     RunRequest request;
@@ -503,16 +471,14 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
         request.jobs.push_back({std::move(jobs[job]), run_book_.jobs()[job].save});
     }
     for (const WindowRun::SavedRow& saved : run_book_.saved_rows()) {
-        // A copy: the window updates a row's result in place (a bit rate
-        // sampled, a file read again) while the run's thread reads it.
+        // Copy the result because the UI thread may update row metadata in place.
         request.saved.push_back({std::make_shared<const ComparisonResult>(saved.counted->result),
                                  resave_target_of(*saved.row, *saved.counted)});
     }
     request.more_gpu_metrics_at_once = settings_.more_gpu_metrics_at_once;
-    // The counts files state, always; whole files read only when asked.
+    // Always read container frame counts; full-file packet scans are opt-in.
     request.read_whole_files = settings_.check_frame_counts;
-    // A part scored is rated by its own bitrate (KI-31): the test video's packets, from and to the saved
-    // bitrate the Bitrate Viewer keeps.
+    // Share cached packet bitrates with the Bitrate Viewer for ranged-score bitrates.
     request.saved_bitrate_folder = settings_.use_cache ? cache_folder() : std::filesystem::path();
     request.read_saved_bitrate = settings_.use_cache;
     request.fake = fake;
@@ -526,15 +492,12 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
 }
 
 std::optional<SaveTarget> MainWindow::save_target_of(const RowData& row_data) const {
-    // Saved under the videos and settings the video starts with, never the
-    // reference chosen by the time it ends; and under the row's real file,
-    // whose size and time notice a file replaced. The planes calculated with
-    // their metrics, shown or not (plan_tasks), saved with them: showing them
-    // later needs no run.
+    // Snapshot the reference, real media path, and settings at run start so
+    // saves aren't affected if the UI changes later. Include computed plane
+    // metrics so enabling their columns later doesn't require re-running.
     const VideoInfo& distorted = row_data.options.resample_test ? *rows_.reference() : *row_data.video_info;
     if (rows_.reference()->is_raw_stream() || distorted.format_name == "rawvideo") {
-        // The saved scores know a reference by its file, not by the frame
-        // rate it was read at, and a raw YUV file not by its size and format.
+        // Raw streams lack container identity (FPS/dimensions/format), so skip caching.
         return std::nullopt;
     }
     AnalysisRequest request = analysis_request_of(row_data, true);
@@ -543,9 +506,8 @@ std::optional<SaveTarget> MainWindow::save_target_of(const RowData& row_data) co
 }
 
 std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, const CompletedRun& run) const {
-    // Never the row's own scores kept beside the saved ones (on_cache_result):
-    // they were made under another request, and saving them here would have
-    // them answer this one.
+    // Only re-save metrics that came from this cache entry (exclude any kept
+    // in-memory scores computed under a different request).
     std::optional<SaveTarget> target = save_target_of(row_data);
     if (target) {
         std::erase_if(target->metrics,
@@ -554,10 +516,8 @@ std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, 
     return target;
 }
 
-// A run of the saved rows' frames alone, the `checked` rows all scored: the
-// window set for a run, its rows locked on Saved Results, with no queue,
-// record, badge or notification. Pause stays greyed: Cancel ends it, and
-// what it counted is kept.
+// Launch a lightweight count-only run when all checked rows are already scored
+// (locks Saved Results and allows Cancel, but leaves Pause disabled and skips notifications).
 void MainWindow::start_count_run(const std::vector<int>& checked) {
     run_book_.start_count(rows_at(checked));
     status_->begin_count(status_label_->full_text());
@@ -582,7 +542,7 @@ void MainWindow::on_run_event(const RunEvent& event) {
                 on_job_failed(static_cast<int>(told.job), QString::fromStdString(told.message),
                               QString::fromStdString(told.stderr_tail));
             } else if constexpr (std::is_same_v<Event, JobFacts>) {
-                run_book_.set_facts(told.job, told.facts);  // just before its result
+                run_book_.set_facts(told.job, told.facts);  // Delivered right before JobScores.
             } else if constexpr (std::is_same_v<Event, ScoresSaved>) {
                 on_scores_saved(told.job, told.folder);
             } else if constexpr (std::is_same_v<Event, SaveFailed>) {
@@ -598,7 +558,7 @@ void MainWindow::on_run_event(const RunEvent& event) {
             } else if constexpr (std::is_same_v<Event, SavedCounted>) {
                 on_saved_counted(told);
             } else {
-                static_assert(std::is_same_v<Event, JobTimedOut>);  // the window sets no --video-timeout
+                static_assert(std::is_same_v<Event, JobTimedOut>);  // GUI runs never set --video-timeout.
             }
         },
         event);
@@ -620,7 +580,7 @@ void MainWindow::on_job_scores(const run_events::JobScores& scores) {
     }
 }
 
-// Scores shown so far that count no more leave the row, unless it shows another result by now or is gone.
+// Drop partial scores that were invalidated during a run (if the row still shows them).
 void MainWindow::on_scores_withdrawn(const run_events::ScoresWithdrawn& withdrawn) {
     const RowData& row_data = *run_book_.jobs()[withdrawn.job].row;
     const std::optional<int> row = row_index_of(&row_data);
@@ -630,15 +590,14 @@ void MainWindow::on_scores_withdrawn(const run_events::ScoresWithdrawn& withdraw
     }
 }
 
-// A saved row's frames counted: its result takes the counts, on its row and
-// the graph, unless the row has another result by now or is gone.
+// Apply background frame-count and scored-bitrate results to a saved row if unchanged.
 void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
     const WindowRun::SavedRow& saved = run_book_.saved_rows()[counted.saved];
     const std::optional<int> row = row_index_of(saved.row.get());
     if (!row || saved.row->completed_run != saved.counted) {
         return;
     }
-    // A copy, not the result edited: the graph and the run hold this one.
+    // Copy before mutating because the graph and run book share the previous CompletedRun.
     auto run = std::make_shared<CompletedRun>(*saved.counted);
     if (counted.counts) {
         run->result.frames_short = counted.counts;
@@ -653,13 +612,9 @@ void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
 }
 
 void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& folder) {
-    // Its folder locked on Saved Results for the rest of the run, as its
-    // settings at the end may have found another than those at the start
-    // (set_run_ui_active). The run is on until its saves are written.
+    // Lock the saved folder in Saved Results for the remainder of the run.
     saved_results_panel_->add_run_folders({folder}, false);
-    // Its test stream, for a remux of it to keep these scores (with
-    // Settings' "Recognize scored test videos even after they're remuxed"): read apart from the
-    // writes, which it would hold up, and after the run.
+    // Record the test stream signature asynchronously so remuxes can reuse scores.
     if (settings_.recognise_test_remuxes) {
         const SaveTarget& save = *run_book_.jobs()[job].save;
         stream_records_->add(save.folder, save.test);
@@ -668,11 +623,8 @@ void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& f
 
 bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped,
                                   bool others) {
-    // Names, all at once, every ticked video that cannot be compared with the
-    // reference and why, and asks whether to calculate the rest. Each such
-    // video is marked failed with its reason. Don't stop the whole run at the
-    // first such video: the videos that can be compared are then not
-    // calculated, and the next problem shows only on the next try.
+    // Mark all uncomparable checked rows as failed and report them together;
+    // if other rows can run, ask whether to proceed with the rest.
     QStringList listed;
     for (const auto& [row_data, why] : skipped) {
         if (const std::optional<int> row = row_index_of(row_data.get())) {
@@ -682,10 +634,8 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
     }
     const QString text = app::tr("Cannot be compared with the reference:") + "\n\n" + listed.join("\n");
     if (!others) {
-        // Nothing to calculate: a warning on Calculate metrics' own line
-        // (run_notice_), each video's reason in its row and, all at once,
-        // the tooltip.
-        // One video by its name: "1 ticked video" left it to be found.
+        // Nothing can run: show a single refusal notice beside Calculate metrics
+        // with the full breakdown in its tooltip.
         refused_note_ = skipped.size() == 1
                             ? app::tr("Nothing calculated: {name} cannot be compared with the reference.",
                                       {{"name", name_of(skipped.front().first->path)}})
@@ -701,13 +651,8 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
 }
 
 bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
-    // The GPU checks the rows' plans read (gpu_checks_for), waited for off
-    // the window's thread. The app's default build's and VMAF's start with
-    // the app, but take seconds, and waited for on it, a run asked for before
-    // they were done would hold the window still until they were. A failure
-    // of VMAF's or VMAF v1's check a minute old is checked again
-    // (stale_failure): it may have passed, and kept, the plan would send them
-    // to the CPU for as long as the window stays open.
+    // Run any needed GPU probes off the UI thread before starting (including
+    // retrying stale VMAF GPU failures so we don't stay stuck on CPU).
     const PerceptualBackends& backends = automatic_perceptual_backends;
     GpuChecks checks;
     for (const int row : checked) {
@@ -716,7 +661,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     }
     if (gpu_checks_ready(checks)) {
         if (checks.gpu_kind) {
-            // Beside the run's planning: what its first GPU task would wait for (prepare_gpu_memory_reads).
+            // Warm up GPU memory queries asynchronously alongside job planning.
             (void)QtConcurrent::run([] { prepare_gpu_memory_reads(); });
         }
         return false;
@@ -726,10 +671,8 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
 }
 
 bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows) {
-    // Asks before SSIMULACRA2 or Butteraugli on the CPU for a video over ten
-    // minutes: where the video's Vship build can use no GPU. A 4K pair takes
-    // about a third of a second on a 24-core CPU, many hours for a film. Only
-    // metrics this run will calculate count.
+    // Warn before running CPU SSIMULACRA2 or Butteraugli on videos longer than
+    // 10 minutes (only for metrics that will actually be calculated).
     QStringList lines;
     for (const std::shared_ptr<RowData>& row_data : job_rows) {
         if (!row_data->video_info) {
@@ -742,7 +685,7 @@ bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<R
         const std::optional<LongCpuRun> run =
             long_cpu_run(calculated, *rows_.reference(), *row_data->video_info, row_data->options);
         if (!run || vship_available(row_data->options.vship_build)) {
-            continue;  // short, or on the GPU
+            continue;  // Short video or GPU-accelerated.
         }
         QStringList cpu_metrics;
         for (const std::string& key : run->keys) {
@@ -769,26 +712,24 @@ bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<R
                     "estimates above assume a CPU like the one used to measure them). Set a range to score only a "
                     "part of the videos.\n\nCalculate anyway?");
     message.buttons = {{app::tr("Yes"), MessageButton::Role::plain}, {app::tr("No"), MessageButton::Role::primary}};
-    message.default_button = 1;  // Enter doesn't start hours of work
+    message.default_button = 1;  // Default to No so Enter doesn't accidentally start hours of work.
     message.escape_button = 1;
     return dialogs_.message(message).button == 0;
 }
 
 void MainWindow::set_run_ui_active(bool active) {
-    // Freezes every input that can change the meaning of a live job.
+    // Lock or unlock UI inputs that could alter the meaning of a live run.
     run_active_ = active;
     if (active) {
         if (click_twice_ != nullptr) {
-            click_twice_->disarm();  // Start over is frozen for the run
+            click_twice_->disarm();  // Start over is disabled during a run.
         }
-        start_alignment_checks();  // the other rows' checks wait for the run's end
+        start_alignment_checks();  // Pause other rows' alignment checks until the run ends.
     } else {
-        status_->show_badge();  // how the run ended (RunStatus::end)
-        refresh_length_note();  // the videos scored are compared already
+        status_->show_badge();  // Show run completion badge.
+        refresh_length_note();  // Clear length warnings for newly scored rows.
     }
-    // Saved Results' Delete, locked for the run's pairs' comparisons: the
-    // run reads and saves their scores. The reference with each test video
-    // run or counted, and with the file it decodes where that is another.
+    // Lock deletion in Saved Results for all video pairs read or written by this run.
     std::vector<const RowData*> saving;
     for (const WindowRun::Job& job : run_book_.jobs()) {
         saving.push_back(job.row.get());
@@ -806,15 +747,11 @@ void MainWindow::set_run_ui_active(bool active) {
         }
     }
     saved_results_panel_->set_run_active(active, run_pairs);
-    graph_panel_->set_run_active(active);  // its hint, while nothing is scored
+    graph_panel_->set_run_active(active);  // Update empty-graph hint while running.
     if (active && rows_.reference()) {
-        // And the folders the run reads and saves them in, found as its saves
-        // will find them (recipe_directory): a file moved, renamed or copied
-        // since it was scored is found by its content, in a folder whose
-        // context.json names its old paths. Off the window's thread, as they
-        // may read the videos, and on the writes' own, before the run's saves.
-        // Every comparison is locked until they are known; if they cannot be
-        // found, until the run ends.
+        // Resolve the run's cache folders asynchronously on the writes queue
+        // (content hashing may match renamed/moved files) and lock them in
+        // Saved Results until the run ends.
         std::vector<std::tuple<std::filesystem::path, std::filesystem::path, ComparisonRecipe>> wanted;
         for (const RowData* row : saving) {
             wanted.emplace_back(rows_.reference()->path, row->identity_path(), analysis_request_of(*row).recipe);
@@ -832,9 +769,7 @@ void MainWindow::set_run_ui_active(bool active) {
                                  add_run_folders(run, std::move(folders), true);
                              });
     }
-    // A run has the disks to itself: a test stream being recorded is read
-    // again after it, and a remux check under way gives way (its rows are
-    // calculated).
+    // Give the active run exclusive disk access by pausing background stream recording/checks.
     if (active) {
         stream_records_->pause();
         cancel_stream_check();
@@ -842,26 +777,21 @@ void MainWindow::set_run_ui_active(bool active) {
     } else {
         stream_records_->resume();
     }
-    // A run can take hours: the PC must not go to sleep under it. Released as
-    // soon as the run ends.
+    // Prevent system sleep while a run is active; release when it ends.
     if (keep_awake()(active)) {
         logger.info(std::string("Keep-awake request ") + (active ? "held for the run" : "released"));
     }
-    // The table itself stays live, so that the queue can be scrolled and
-    // read while it runs. Nothing reachable through it can change a running
-    // job: the metric tick boxes refuse edits (on_metric_ticked), and
-    // each row's tick is read once, as the run starts.
+    // Keep the table interactive for scrolling/reading; metric edits are
+    // rejected in on_metric_ticked and row checks are snapshotted at run start.
     for (QWidget* widget : file_action_widgets_) {
         widget->setEnabled(!active);
     }
-    videos_->repaint_marks();  // the remove marks, drawn locked with Remove selected
-    // The same for what the table and the reference box take by hand:
-    // dropped files, dragged rows, a typed path, a click to sort.
+    videos_->repaint_marks();  // Redraw row remove buttons in locked state.
+    // Disable drag/drop, reordering, sorting, and reference path edits during the run.
     videos_->set_locked(active);
     source_edit_->setReadOnly(active);
     options_panel_->setEnabled(!active && !panel_target_rows_.empty());
-    // Settings stays open: only what the run uses is locked there, and the
-    // panel says so.
+    // Keep Settings open, locking only controls that affect the active run.
     if (settings_panel_ != nullptr) {
         settings_panel_->set_run_active(active);
     }
@@ -869,25 +799,25 @@ void MainWindow::set_run_ui_active(bool active) {
     pause_button_->setEnabled(active);
     cancel_button_->setEnabled(active);
     if (!active) {
-        add_listed_variants();  // a comparison being opened, held for the run
+        add_listed_variants();  // Resume any comparison-list import deferred during the run.
     }
 }
 
 void MainWindow::on_cancel_clicked() {
     if (waits_->waiting_for_reads()) {
-        stop_alignments(videos_->checked_rows());   // their checks too, started again at the next click
-        waits_->stop_waiting_for_reads();  // nothing started yet: the run is not
+        stop_alignments(videos_->checked_rows());  // Pause alignments until the next run click.
+        waits_->stop_waiting_for_reads();          // No run has started yet.
         return;
     }
     if (waits_->cancel()) {
-        return;  // the GPU checks or the saved scores waited for: nothing started yet
+        return;  // Cancelled while waiting on GPU checks or cache lookups.
     }
     if (run_ == nullptr) {
         return;
     }
-    run_book_.request_cancel();  // first: the progress stays where the run is now
+    run_book_.request_cancel();  // Freeze progress display before cancelling.
     run_->cancel();
-    pause_button_->setEnabled(false);  // nothing is left to hold, and the lines would say "Paused"
+    pause_button_->setEnabled(false);  // Disable Pause while cancelling.
     if (!closing_) {
         status_->hold(app::tr("Canceling..."));
     }
@@ -912,14 +842,14 @@ void MainWindow::on_pause_toggled(bool paused) {
 }
 
 void MainWindow::reset_pause_button() {
-    // A run that ended while paused (Cancel while paused) is not resumed.
+    // Reset Pause toggle without emitting a resume signal (e.g. if cancelled while paused).
     const QSignalBlocker quiet(pause_button_);
     pause_button_->setChecked(false);
     pause_button_->setText(app::tr("Pause"));
 }
 
 void MainWindow::on_job_started(int index) {
-    // Marks the row, and gives the video a line of its own.
+    // Mark the row as calculating and allocate its live progress line.
     if (const std::optional<int> row = row_index_of(run_book_.job_row(index).get())) {
         set_row_status(*row, RowState::calculating);
     }
@@ -928,18 +858,18 @@ void MainWindow::on_job_started(int index) {
 }
 
 void MainWindow::mark_job_over(int index, bool cut) {
-    // Takes a video out of the live figures and frees its line.
+    // Remove the finished job from live progress tracking and release its line.
     run_book_.mark_over(index, cut);
     status_->job_over(index);
 }
 
 RunTicks MainWindow::run_ticks() const {
-    // Each ticked row by its identity: its data, and its file, so that a
-    // row made where a removed one was is not taken for it.
+    // Snapshot checked rows by pointer + path so a new row reusing the same
+    // address isn't confused with a removed one.
     RunTicks ticks;
     for (const int row : videos_->checked_rows()) {
         if (row >= static_cast<int>(rows_.size())) {
-            continue;  // a row still being built
+            continue;  // Skip rows still under construction.
         }
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         ticks.emplace_back(
@@ -951,15 +881,14 @@ RunTicks MainWindow::run_ticks() const {
 
 void MainWindow::on_video_changed(int index, VideoState state) {
     if (run_book_.over(index)) {
-        return;  // its lines are gone
+        return;  // Job already finished; ignore late state updates.
     }
     run_book_.set_state(index, std::move(state), clock_());
     status_->video_changed(index);
 }
 
 std::optional<int> MainWindow::row_index_of(const RowData* row_data) const {
-    // The table row a row's data is at now, or nothing if it was removed
-    // during the run. Found by identity: two rows can hold equal data.
+    // Locate a row by pointer identity (or nullopt if removed during the run).
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         if (rows_[static_cast<std::size_t>(row)].get() == row_data) {
             return row;
@@ -969,40 +898,35 @@ std::optional<int> MainWindow::row_index_of(const RowData* row_data) const {
 }
 
 void MainWindow::on_result_updated(int index, const ComparisonResult& result) {
-    // A video's result so far, saved and shown now: one of its tasks
-    // finished while the rest runs on. Were it kept only once the whole video
-    // was done, a Butteraugli score would wait hours for the video's VMAF,
-    // and closing the app or a crash in between would lose it.
+    // Show partial results as soon as individual metric tasks finish so users
+    // don't wait for slow metrics and progress survives crashes/closes.
     if (run_book_.over(index)) {
-        return;  // the video's own result has arrived: it is the one to show
+        return;  // Final result already arrived; ignore late partial update.
     }
     on_job_finished(index, result, false);
 }
 
 std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult& result, bool final,
                                                const MetricFailures& failures) {
-    // Shows a finished video's result, or with `final` false its result so
-    // far (on_result_updated); the run saves it. Returns the row it was shown
-    // on, or nothing when it was not: the row was removed, or the reference
-    // or the row's settings changed since the video started.
+    // Apply a final or partial (`final == false`) job result to its table row
+    // and graph. Returns the row index, or nullopt if the row was removed or its
+    // reference/settings changed since the job started.
     const auto job = static_cast<std::size_t>(index);
     const WindowRun::Job& started = run_book_.jobs()[job];
     RowData& row_data = *started.row;
     if (final) {
-        // A cancelled run's result of a video it cut short (what had finished) counts as canceled, not done; one
-        // with failed metrics (on_job_partially_failed) is counted as that, as the command line has it.
+        // Partial results from a cancelled job count as cancelled; partial
+        // failures count as partly failed, matching CLI reporting.
         mark_job_over(index, failures.empty() && run_book_.cut_by_cancel(index));
         row_data.metric_failures.clear();
     }
     const std::optional<int> row = row_index_of(&row_data);
     if (!row) {
-        return std::nullopt;  // the row was removed during the run: nothing to show the result in
+        return std::nullopt;  // Row was removed during the run.
     }
     const QString label = text_of(row_data.path.stem());
-    // The packets' bitrate goes well with the scores, and costs much less
-    // than they did: both files go to the Bitrate tab, which reads a file
-    // once however many runs finish with it. A resolution test has no
-    // second file.
+    // Forward finished files to the Bitrate Viewer (cached per file; resolution
+    // tests have no separate distorted file).
     if (final) {
         std::vector<VideoInfo> bitrate_infos{result.source_info};
         if (!result.resample_target) {
@@ -1024,55 +948,48 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         (row_data.video_info &&
          film_grain_route_identity(result.distorted_info) != film_grain_route_identity(*row_data.video_info));
     if (started.options != row_data.options || !started.cvvdp.same_as(row_data.cvvdp) || grain_changed) {
-        // The row's settings changed after the video started, so the result
-        // does not match what the row says now: shown, it would be labelled
-        // with settings it was not calculated with (its film grain too).
+        // Settings changed after the job started; don't attach mismatched scores.
         if (final) {
             set_row_status(*row, RowState::for_previous_settings);
         }
         return std::nullopt;
     }
     const std::shared_ptr<CompletedRun> run = make_completed_run(row_data, result, label, final);
-    rows_.take_current_rates(run->result);  // a rate sampled since the video started
+    rows_.take_current_rates(run->result);  // Pick up bitrates sampled after job start.
     if (final) {
-        run->facts = started.facts;  // sent just before the result
+        run->facts = started.facts;  // Received just before JobScores.
         run->record = run_book_.record();
     }
     row_data.completed_run = run;
     if (final) {
-        row_data.analysis_status.reset();  // a result so far leaves the video in progress
-        // Known before Settings' after-run export below, which exports a
-        // video whose metrics failed in part (scored_video).
+        row_data.analysis_status.reset();  // Partial updates keep the row in progress.
+        // Record metric failures before after-run export checks them.
         for (const auto& [key, why] : failures) {
             row_data.metric_failures[key] = QString::fromStdString(why);
         }
     }
     if (row_data.options.resample_test) {
-        set_resample_row_info(*row, *row_data.options.resample_test);  // the sizes, with the crop the run used
+        set_resample_row_info(*row, *row_data.options.resample_test);  // Update sizes with applied crop.
     } else {
-        set_row_info(*row, run->result.distorted_info);  // its Scaling cell, with the crops the run used
+        set_row_info(*row, run->result.distorted_info);  // Update Scaling cell with applied crops.
     }
     if (final) {
         row_data.status_detail = status_->with_backups(index, scores_detail(run->result));
     }
     set_row_metrics(*row);
-    // Straight onto the graph: a finished video is a line, and waiting for a
-    // button to see it serves nobody.
+    // Plot the completed or partial result immediately on Metric Graphs.
     graph_panel_->add_run(graph_run_of(run));
     result_tabs_->sync_frame_compare();
     if (tabs_->currentIndex() == tab_worst_frames) {
-        result_tabs_->sync_worst_frames();  // shown: its videos as they are scored (else as it opens)
+        result_tabs_->sync_worst_frames();  // Refresh immediately only if visible.
     }
     if (final) {
-        export_when_whole(row_data);  // Settings' export, when on: once its bitrate is read
+        export_when_whole(row_data);  // Trigger auto-export once bitrate/companions are ready.
     }
     return row;
 }
 
-// Locks `folders` on Saved Results while run `run` is on (`all`: every
-// folder the run uses, found at its start): told from the writes' thread, so
-// queued to the window's, and dropped once another run has started or none
-// is on.
+// Queue cache folder locks onto the UI thread for `run` (dropped if the run ended).
 void MainWindow::add_run_folders(int run, std::vector<std::filesystem::path> folders, bool all) {
     QMetaObject::invokeMethod(
         this,
@@ -1084,13 +1001,12 @@ void MainWindow::add_run_folders(int run, std::vector<std::filesystem::path> fol
         Qt::QueuedConnection);
 }
 
-// The row's new run: `result` (`final`, or so far), labelled `label`, in
-// place of the row's run before, whose line leaves the graph unless this
-// continues it.
+// Construct a CompletedRun for `result`, preserving unticked metrics from any
+// previous run and keeping the same graph identity when updating a partial run.
 std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_data, const ComparisonResult& result,
                                                              const QString& label, bool final) {
     const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
-    // The video's own result so far, before this piece: its line is updated.
+    // Update the existing graph line in place when continuing a partial result.
     const bool continuing = previous && previous->partial;
     if (previous && !continuing) {
         graph_panel_->remove_by_identities({previous->graph_identity}, {row_data.path});
@@ -1100,14 +1016,11 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
     run->label = label;
     run->partial = !final;
     if (continuing) {
-        // The same line as the pieces before: its colour, and whether it was
-        // hidden, stay as they were.
+        // Reuse graph_identity so line colour and visibility stay intact.
         run->graph_identity = previous->graph_identity;
     }
     if (previous) {
-        // Scores the row was showing for metrics this run did not calculate
-        // (unticked ones) stay shown, as the run's result holds only what it
-        // calculated.
+        // Preserve previously displayed scores for unticked metrics not in this run.
         const MetricResultSet& before = previous->result.metric_results;
         const std::vector<std::string> requested = metrics_.requested_metrics(row_data);
         for (const std::string& key : before.keys()) {
@@ -1117,8 +1030,7 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
             run->result.metric_results.copy_from(before, key);
         }
     }
-    // The planes calculated with their metrics are saved (save_job_result);
-    // shown only where their columns are.
+    // Plane metrics are saved to disk, but only shown if their columns are visible.
     metrics_.drop_hidden_planes(run->result.metric_results);
     return run;
 }
@@ -1136,9 +1048,7 @@ QString MainWindow::scores_detail(const ComparisonResult& result) const {
 
 void MainWindow::on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
                                          const QString& stderr_tail, const MetricFailures& failures) {
-    // Some of a video's metrics failed and the others finished: the finished
-    // scores are shown like any result, and the metrics that failed say so,
-    // and why, in their own cells.
+    // Display completed metrics as usual and mark failed metrics in their cells.
     run_book_.job_partly_failed();
     const std::optional<int> row = on_job_finished(index, result, true, failures);
     if (!row) {
@@ -1156,17 +1066,17 @@ void MainWindow::settle_result(const RowData& row_data) {
 }
 
 void MainWindow::on_job_failed(int index, const QString& message, const QString& stderr_tail) {
-    run_book_.job_failed();  // first: mark_job_over shows the counts
+    run_book_.job_failed();  // Update failure count before mark_job_over refreshes status.
     settle_result(*run_book_.job_row(index));
     mark_job_over(index);
     if (run_book_.job_row(index)->cvvdp_display_of) {
-        export_when_whole(*run_book_.job_row(index));  // a display that failed: its video's goes
+        export_when_whole(*run_book_.job_row(index));  // Unblock parent auto-export if a display companion failed.
     }
     const std::optional<int> row = row_index_of(run_book_.job_row(index).get());
     if (!row) {
-        return;  // the row was removed during the run
+        return;  // Row was removed during the run.
     }
-    rows_[static_cast<std::size_t>(*row)]->metric_failures.clear();  // the video's reason is every metric's
+    rows_[static_cast<std::size_t>(*row)]->metric_failures.clear();  // Row-level failure supersedes per-metric failures.
     set_row_status(*row, RowState::failed,
                    status_->with_backups(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
     set_row_metrics(*row);
@@ -1176,8 +1086,7 @@ void MainWindow::export_when_whole(const RowData& row_data) {
     if (!settings_.after_run_export) {
         return;
     }
-    // The row whose entry holds `row_data`'s scores: its own, or the video's
-    // it scores another display for.
+    // Resolve the owner row (either itself, or the parent of a CVVDP display row).
     std::shared_ptr<RowData> owner;
     for (const std::shared_ptr<RowData>& candidate : rows_) {
         if (row_data.cvvdp_display_of ? !candidate->cvvdp_display_of && candidate->path == *row_data.cvvdp_display_of
@@ -1186,15 +1095,13 @@ void MainWindow::export_when_whole(const RowData& row_data) {
             break;
         }
     }
-    // Its own video run and finished in this run (not a result left from
-    // an earlier one): else its own end exports it, or nothing does.
+    // Only export once the owner itself finished in this run.
     const std::optional<std::size_t> owner_job = run_book_.job_of(owner.get());
     if (!owner || !owner_job || !run_book_.over(static_cast<int>(*owner_job)) || !owner->completed_run ||
         owner->completed_run->partial || owner->completed_run->record != run_book_.record()) {
         return;
     }
-    // Each display row of its in this run, still in the table, over:
-    // finished or failed (mark_job_over).
+    // Wait until all CVVDP display companion jobs for this owner have finished or failed.
     bool whole = true;
     for (std::size_t job = 0; job < run_book_.jobs().size(); ++job) {
         const RowData& job_row = *run_book_.jobs()[job].row;
@@ -1212,7 +1119,7 @@ void MainWindow::export_when_whole(const RowData& row_data) {
 }
 
 std::set<const RowData*> MainWindow::settle_rows() {
-    std::set<const RowData*> not_started;  // by a cancelled run: its message says so (notify_run_end)
+    std::set<const RowData*> not_started;  // Queued jobs never reached before cancellation.
     for (const WindowRun::Job& job : run_book_.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
         settle_result(*row_data);
@@ -1221,7 +1128,7 @@ std::set<const RowData*> MainWindow::settle_rows() {
                      row_data->analysis_status != RowState::queued)) {
             continue;
         }
-        // A video the run never reached is as it was, not cancelled.
+        // Mark only actively calculating rows as cancelled; unstarted rows revert to idle.
         if (run_book_.cancelled() && row_data->analysis_status == RowState::calculating) {
             row_data->analysis_status = RowState::cancelled;
         } else {
@@ -1236,17 +1143,14 @@ std::set<const RowData*> MainWindow::settle_rows() {
 }
 
 void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
-    // Says how it ended, in the log too, and shows its results on Metric Graphs.
-    // Under Calculate metrics, and on the run badge (its panel, seen from
-    // any tab); not beside Export, whose notes are the other tabs' saves.
+    // Report run completion to the status line, log, Metric Graphs, deferred
+    // auto-exports, and notifications.
     show_status(status_->end_message());
     {
-        const InEnglish english;  // the log is always in English
+        const InEnglish english;  // Always log status lines in English.
         logger.info("Run status: " + status_->end_message().toStdString());
     }
-    // Every row ticked, those skipped as already scored too, so that the
-    // graph shows all that was asked for; rows removed during the run left
-    // out.
+    // Plot all remaining checked rows (including already-scored ones).
     std::vector<std::shared_ptr<CompletedRun>> finished;
     for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
         if (row_data->completed_run && row_index_of(row_data.get())) {
@@ -1254,12 +1158,10 @@ void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
         }
     }
     if (!finished.empty()) {
-        // On the graph, the tab open left as it is: switching to Metric
-        // Graphs as a run ended took the window from under whoever was
-        // working in another tab (KI-42).
+        // Add to Metric Graphs without switching tabs away from the user's current view.
         result_tabs_->add_to_graph(finished);
     }
-    // Videos whose display rows never finished (failed, cancelled): as they are.
+    // Flush any auto-exports whose display companions failed or were cancelled.
     for (const std::shared_ptr<RowData>& waiting : std::exchange(auto_export_waiting_, {})) {
         if (row_index_of(waiting.get())) {
             window_exports_->export_automatically(*waiting);
@@ -1270,14 +1172,12 @@ void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
 
 void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
     if (dev_fake_run_active_) {
-        return;  // a faked run (the developers' tools) tells no one
+        return;  // Suppress notifications for developer fake runs.
     }
-    // The run as its message tells it: how it ended, how long it took, and
-    // each test video asked for (rows removed during the run left out), by
-    // the row's state, with its scores where it has them.
+    // Build and send the run-end notification summary.
     const RunOutcome outcome = run_outcome(run_book_.cancelled(), run_book_.failed() + run_book_.partly_failed() > 0);
     const double seconds = run_book_.elapsed(clock_()).value_or(0.0);
-    // A service on without its keys is said below (plan_notification).
+    // Missing service credentials are reported by plan_notification below.
     if (notification_skipped(settings_, outcome, seconds)) {
         return;
     }
@@ -1291,8 +1191,7 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
 }
 
 void MainWindow::complete_run_record() {
-    // The run's end, its length and pauses on the window's clock (a pause
-    // still open as it ended too), and the machine with the FFmpeg it used.
+    // Finalize run duration, pause intervals, and machine/FFmpeg metadata.
     const RunEnvironment* used = run_ != nullptr ? &run_->environment() : nullptr;
     run_book_.complete_record(clock_(), utc_text(std::chrono::system_clock::now()),
                               used != nullptr && !used->ffmpeg.empty()
@@ -1306,14 +1205,13 @@ MachineFacts MainWindow::current_machine() const {
                         ffmpeg_->tools().ffmpeg.build);
 }
 
-// A run that only counted: the window as before it, and, unless it was cancelled, the rows' scores on the graph as when
-// nothing is to run.
+// Restore status after a count-only run and add remaining checked rows to the graph.
 void MainWindow::tell_count_ended() {
     show_status(status_->status_before_count());
     if (run_book_.cancelled()) {
         return;
     }
-    std::vector<int> rows;  // those removed during the run left out
+    std::vector<int> rows;  // Skip rows removed during the run.
     for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
         if (const std::optional<int> row = row_index_of(row_data.get())) {
             rows.push_back(*row);
@@ -1331,16 +1229,16 @@ void MainWindow::on_run_ended() {
         run_book_.end_count();
         status_->end_count();
     } else {
-        complete_run_record();  // with the run's FFmpeg
+        complete_run_record();  // Record the FFmpeg version used by this run.
         status_->end();
     }
     run_book_.clear_saved_rows();
-    run_.reset();  // its thread has told its end: joined at once
+    run_.reset();  // Worker thread already signalled end, so join returns immediately.
     set_run_ui_active(false);
     reset_pause_button();
     only_counted ? tell_count_ended() : tell_run_ended(not_started);
     if (defaults_changed_in_run_ && !closing_) {
-        on_default_settings_changed();  // what Settings' defaults changed to during the run
+        on_default_settings_changed();  // Apply Settings default changes deferred during the run.
     }
 }
 

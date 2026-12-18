@@ -19,7 +19,7 @@ namespace vml {
 
 namespace {
 
-// `text` with each `secret` in it replaced by `name`.
+// Replaces all occurrences of `secret` in `text` with `name`.
 std::string replaced(std::string text, const std::string& secret, const std::string& name) {
     if (secret.empty()) {
         return text;
@@ -37,11 +37,10 @@ std::string without_secret_url(std::string text, const std::string& url, const s
     const std::size_t scheme = url.find("://");
     const std::size_t path = url.find('/', scheme == std::string::npos ? 0 : scheme + 3);
     if (path == std::string::npos || path + 1 >= url.size()) {
-        return text;  // no path: nothing more to hide
+        return text;  // No URL path to redact beyond the full URL.
     }
     text = replaced(std::move(text), url.substr(path), name);
-    // The path without its query, where it is more than "/": every "/" in
-    // an error ("Cannot POST /") would be the service's name.
+    // Also redact the path without query string when longer than "/" (avoid replacing bare "/" in error text).
     const std::string bare = url.substr(path, url.find('?', path) - path);
     return bare.size() > 1 ? replaced(std::move(text), bare, name) : text;
 }
@@ -49,8 +48,7 @@ std::string without_secret_url(std::string text, const std::string& url, const s
 std::string without_secrets(std::string text, const NotificationRequest& request) {
     text = without_secret_url(std::move(text), request.url, request.service);
     for (const std::string& secret : request.secrets) {
-        // A short one is left: as text it would be found in other words
-        // ("401" holds a header value of "1"), and it is no key worth keeping.
+        // Skip very short values (< 6 chars) to avoid mangling unrelated text like HTTP status codes.
         if (secret.size() >= 6) {
             text = replaced(std::move(text), secret, request.service);
         }
@@ -87,7 +85,7 @@ std::string service_answer(std::string_view body) {
             }
         }
     }
-    std::string start(body.substr(0, 200));  // Slack's "invalid_payload", a proxy's page
+    std::string start(body.substr(0, 200));  // Plain-text responses (e.g. Slack "invalid_payload" or proxy HTML).
     std::replace(start.begin(), start.end(), '\n', ' ');
     std::replace(start.begin(), start.end(), '\r', ' ');
     return start;
@@ -107,8 +105,7 @@ std::optional<double> retry_after(int status, std::string_view body) {
 
 namespace {
 
-// Waits `wait`, or less where `stop` says so first (asked every 100 ms):
-// whether it waited it all.
+// Sleeps for `wait` in 100 ms increments, returning false early if `stop()` triggers.
 bool waited_for(std::chrono::milliseconds wait, const std::function<bool()>& stop) {
     const auto end = std::chrono::steady_clock::now() + wait;
     for (;;) {
@@ -134,7 +131,7 @@ NotificationAnswer send_notification(const NotificationRequest& request, const s
         return post ? post(asked, stop) : platform::http_send(asked, std::chrono::seconds(20), stop);
     };
     platform::HttpResponse answer = send();
-    // Discord asks to wait a moment when sent to too often: once, a short wait.
+    // Honor short HTTP 429 rate-limit backoff (e.g. Discord) with a single retry.
     if (const std::optional<double> wait = retry_after(answer.status, answer.body); wait && *wait <= 5.0) {
         if (waited_for(std::chrono::milliseconds(std::llround(*wait * 1000)), stop)) {
             answer = send();
@@ -151,8 +148,7 @@ NotificationAnswer send_notification(const NotificationRequest& request, const s
                                     ? answer.error
                                     : "HTTP " + std::to_string(answer.status) +
                                           (answer.body.empty() ? std::string() : ": " + service_answer(answer.body));
-        // An error can hold the URL, which for a webhook is its key, or its
-        // path alone (the token in it); an answer could repeat a key.
+        // Redact webhook URLs, path tokens, and auth secrets before surfacing the error.
         result.error = without_secrets(why, request);
     }
     return result;

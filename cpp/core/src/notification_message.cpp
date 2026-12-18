@@ -35,7 +35,7 @@ bool is_statistic(std::string_view name) {
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
-// A metric's score as the app shows it, with its unit.
+// Formats a metric score with its unit suffix.
 std::string shown(const MetricDefinition& metric, std::optional<double> value) {
     std::string text = metric.format_value(value);
     if (value && std::isfinite(*value)) {
@@ -44,7 +44,7 @@ std::string shown(const MetricDefinition& metric, std::optional<double> value) {
     return text;
 }
 
-// Each metric's `name` statistic: "VMAF v0.6.1 95.21 · PSNR 44.10 dB".
+// Formats all metrics for `video` using statistic `name` (e.g. "VMAF v0.6.1 95.21 · PSNR 44.10 dB").
 std::string scores_line(const NotifiedVideo& video, std::string_view name) {
     std::string line;
     for (const auto& [key, stats] : video.metrics) {
@@ -123,7 +123,7 @@ std::optional<std::string> notification_field(std::string_view field, const Noti
         if (field == "name") {
             return video->name;
         }
-        if (field == "status" || field == "result") {  // {result}: its old name, in templates saved with it
+        if (field == "status" || field == "result") {  // Keep legacy {result} alias for saved templates.
             return video->result;
         }
         if (field == "frames") {

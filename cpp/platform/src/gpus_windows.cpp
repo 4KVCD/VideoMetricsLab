@@ -1,11 +1,11 @@
-// The GPUs on Windows.
+// Windows GPU enumeration, VRAM queries, D3D11VA codec discovery, and driver fingerprinting.
 #include "vml/platform/gpus.h"
 
-#include "text_windows.h"  // before the system's headers: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <d3d11.h>
 #include <dxgi.h>
-#include <winternl.h>  // before d3dkmthk.h, which takes its NTSTATUS
+#include <winternl.h>  // Must precede d3dkmthk.h (provides NTSTATUS).
 
 #include <d3dkmthk.h>
 
@@ -23,8 +23,7 @@ namespace vml::platform {
 
 namespace {
 
-// The PCI vendor IDs of the maker VML_GPU_VENDOR names, or nothing when it
-// is not set (every maker's GPUs are listed).
+// Returns PCI vendor IDs matching VML_GPU_VENDOR, or std::nullopt if unset (all vendors).
 std::optional<std::vector<unsigned>> named_vendor_ids() {
     std::optional<std::string> maker = environment_variable("VML_GPU_VENDOR");
     if (!maker || maker->empty()) {
@@ -41,11 +40,11 @@ std::optional<std::vector<unsigned>> named_vendor_ids() {
     if (*maker == "amd") {
         return std::vector<unsigned>(std::begin(amd_pci_vendors), std::end(amd_pci_vendors));
     }
-    return std::vector<unsigned>{};  // a maker not known here: none of the GPUs
+    return std::vector<unsigned>{};  // Unknown vendor name: match no GPUs.
 }
 
-// The hardware GPUs DirectX lists, as their adapter number and PCI vendor
-// ID, in its order; only the maker's that VML_GPU_VENDOR names, if set.
+// Enumerates hardware DXGI adapters as (adapter_index, vendor_id) in DXGI order,
+// filtered by VML_GPU_VENDOR if set.
 std::vector<std::pair<UINT, unsigned>> listed_gpus() {
     std::vector<std::pair<UINT, unsigned>> gpus;
     IDXGIFactory1* factory = nullptr;
@@ -80,8 +79,7 @@ bool lists_gpus() { return true; }
 
 namespace {
 
-// A driver version as Windows shows it ("32.0.15.9692"), from the four
-// 16-bit parts DirectX gives.
+// Formats a 64-bit DXGI driver version as four 16-bit dotted numbers (e.g. "32.0.15.9692").
 std::string driver_version_text(const LARGE_INTEGER& version) {
     const auto high = static_cast<unsigned long>(version.HighPart);
     const auto low = static_cast<unsigned long>(version.LowPart);
@@ -89,8 +87,8 @@ std::string driver_version_text(const LARGE_INTEGER& version) {
            std::to_string(low & 0xFFFF);
 }
 
-// Every hardware GPU DirectX lists, whatever VML_GPU_VENDOR names (it is
-// part of a check's key of its own), as one line of facts, in its order.
+// Summarizes every hardware DXGI adapter (ignoring VML_GPU_VENDOR, which is
+// hashed separately into the probe cache key) in DXGI order.
 std::vector<std::string> gpu_lines() {
     std::vector<std::string> lines;
     IDXGIFactory1* factory = nullptr;
@@ -104,8 +102,7 @@ std::vector<std::string> gpu_lines() {
             char ids[64];
             std::snprintf(ids, sizeof ids, "%04X:%04X:%08X:%02X", description.VendorId, description.DeviceId,
                           description.SubSysId, description.Revision);
-            // The user-mode driver's version, which the Vulkan and CUDA
-            // drivers of the same package share.
+            // User-mode driver version shared by the D3D, Vulkan, and CUDA packages.
             LARGE_INTEGER version{};
             const std::string driver = SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version))
                                            ? driver_version_text(version)
@@ -118,8 +115,8 @@ std::vector<std::string> gpu_lines() {
     return lines;
 }
 
-// The names of the values under HKEY `root`'s `path`: the Khronos keys list
-// each manifest as a value named by its path.
+// Reads registry value names under `root\path` (Khronos stores each Vulkan
+// manifest path as a registry value name).
 std::vector<std::filesystem::path> manifests_named_in(HKEY root, const wchar_t* path) {
     std::vector<std::filesystem::path> manifests;
     HKEY key = nullptr;
@@ -141,8 +138,7 @@ std::vector<std::filesystem::path> manifests_named_in(HKEY root, const wchar_t* 
     return manifests;
 }
 
-// The manifests a value of a device's key names: one path (REG_SZ) or
-// several (REG_MULTI_SZ).
+// Appends one (REG_SZ) or multiple (REG_MULTI_SZ) manifest paths from `device\value`.
 void add_manifests_of(HKEY device, const wchar_t* value, std::vector<std::filesystem::path>& manifests) {
     DWORD bytes = 0;
     if (RegGetValueW(device, nullptr, value, RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) !=
@@ -165,9 +161,8 @@ void add_manifests_of(HKEY device, const wchar_t* value, std::vector<std::filesy
     }
 }
 
-// The Vulkan manifests the drivers of a device class name ("0000", "0001",
-// ... under its class key), as the Vulkan loader finds a GPU's driver and
-// the layers it brings.
+// Enumerates device-class subkeys ("0000", "0001", ...) and collects
+// VulkanDriverName and VulkanImplicitLayers manifest paths.
 void add_class_manifests(const wchar_t* class_key, std::vector<std::filesystem::path>& manifests) {
     HKEY devices = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, class_key, 0, KEY_ENUMERATE_SUB_KEYS, &devices) != ERROR_SUCCESS) {
@@ -182,7 +177,7 @@ void add_class_manifests(const wchar_t* class_key, std::vector<std::filesystem::
         }
         HKEY device = nullptr;
         if (status != ERROR_SUCCESS || RegOpenKeyExW(devices, name, 0, KEY_QUERY_VALUE, &device) != ERROR_SUCCESS) {
-            continue;  // "Properties", which only administrators may read
+            continue;  // Skips admin-only subkeys such as "Properties".
         }
         add_manifests_of(device, L"VulkanDriverName", manifests);
         add_manifests_of(device, L"VulkanImplicitLayers", manifests);
@@ -191,7 +186,7 @@ void add_class_manifests(const wchar_t* class_key, std::vector<std::filesystem::
     RegCloseKey(devices);
 }
 
-// A file in Windows' system folder (System32).
+// Returns the full path to `name` inside Windows' System32 directory.
 std::filesystem::path system_file(const wchar_t* name) {
     wchar_t folder[MAX_PATH];
     const UINT length = GetSystemDirectoryW(folder, MAX_PATH);
@@ -204,11 +199,11 @@ std::optional<GpuDriverFacts> gpu_driver_facts() {
     GpuDriverFacts facts;
     facts.gpus = gpu_lines();
     if (facts.gpus.empty()) {
-        return std::nullopt;  // only Microsoft's software GPU: nothing that a check's pass could be about
+        return std::nullopt;  // Only software adapters present; nothing to fingerprint.
     }
-    // Where the Vulkan loader finds drivers and the layers it loads unasked
-    // (Khronos' loader documentation, "Windows" sections): the Khronos keys,
-    // and the keys of the display adapters and of their software components.
+    // Collect Vulkan ICD and implicit-layer manifests from the locations the
+    // Khronos Windows loader searches: Khronos registry keys plus display
+    // adapter and software-component device class keys.
     for (const HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
         for (const wchar_t* path : {L"SOFTWARE\\Khronos\\Vulkan\\Drivers", L"SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers"}) {
             for (std::filesystem::path& manifest : manifests_named_in(root, path)) {
@@ -232,8 +227,8 @@ std::optional<unsigned> first_gpu_adapter() {
     return gpus.empty() ? std::nullopt : std::optional<unsigned>(gpus.front().first);
 }
 
-// Microsoft's PCI vendor ID: its Basic Render Driver, which DirectX lists as
-// hardware on some PCs.
+// Microsoft's PCI vendor ID (Basic Render Driver, occasionally reported without
+// DXGI_ADAPTER_FLAG_SOFTWARE on some systems).
 constexpr unsigned microsoft_pci_vendor = 0x1414;
 
 std::vector<GpuAdapter> gpu_adapters() {
@@ -244,7 +239,7 @@ std::vector<GpuAdapter> gpu_adapters() {
     }
     for (const auto& [index, vendor] : listed_gpus()) {
         if (vendor == microsoft_pci_vendor) {
-            continue;  // Windows' Basic Render Driver, which no GPU work runs on
+            continue;  // Skip Microsoft Basic Render Driver.
         }
         IDXGIAdapter1* adapter = nullptr;
         DXGI_ADAPTER_DESC1 description{};
@@ -269,7 +264,7 @@ std::optional<std::uint64_t> gpu_free_memory(std::uint64_t luid) {
     if (D3DKMTQueryStatistics(&asked) < 0) {
         return std::nullopt;
     }
-    // The GPU's memory is listed in segments: its own, and the PC's that it reaches (apertures).
+    // Sum non-aperture (dedicated VRAM) memory segments; aperture segments are shared system RAM.
     const ULONG segments = asked.QueryResult.AdapterInformation.NbSegments;
     std::uint64_t size = 0;
     std::uint64_t used = 0;
@@ -289,8 +284,8 @@ std::optional<std::uint64_t> gpu_free_memory(std::uint64_t luid) {
 }
 
 std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned> adapter_index) {
-    // The decoder profiles FFmpeg's D3D11VA decoders take for each codec
-    // (dxva_modes in libavcodec/dxva2.c), Intel's own H.264 one among them.
+    // D3D11VA decoder profiles recognized by FFmpeg (dxva_modes in libavcodec/dxva2.c),
+    // including Intel's custom H.264 profile GUID.
     static constexpr GUID intel_h264 = {0x604f8e68, 0x4951, 0x4c54, {0x88, 0xfe, 0xab, 0xd2, 0x5c, 0x15, 0xb3, 0xd6}};
     const std::array<std::pair<const GUID*, const char*>, 12> known{{
         {&D3D11_DECODER_PROFILE_MPEG2_VLD, "mpeg2video"},
@@ -306,9 +301,8 @@ std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned> adap
         {&D3D11_DECODER_PROFILE_VP9_VLD_10BIT_PROFILE2, "vp9"},
         {&D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, "av1"},
     }};
-    // A device with video support on the adapter FFmpeg decodes on, as FFmpeg
-    // makes its own, but without the driver's own threads, which its release
-    // would wait for (native/video_device.h).
+    // Create a video-capable D3D11 device on the target adapter without internal
+    // driver worker threads so device release does not stall (native/video_device.h).
     IDXGIAdapter1* adapter = nullptr;
     if (adapter_index) {
         IDXGIFactory1* factory = nullptr;

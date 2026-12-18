@@ -1,12 +1,12 @@
-// VML Modern's style: Fusion, with its tick boxes, radio buttons and
-// drop-down lists drawn the app's way.
+// VML Modern QProxyStyle over Fusion with custom checkboxes, radio buttons,
+// and combo-box popups.
 #pragma once
 
 class QStyle;
 
 namespace vml::app::theme {
 
-// A new one; the application owns it once it is set (QApplication::setStyle).
+// Caller transfers ownership to QApplication::setStyle().
 QStyle* make_modern_style();
 
 }  // namespace vml::app::theme

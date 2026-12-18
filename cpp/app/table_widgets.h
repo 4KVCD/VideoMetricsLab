@@ -1,7 +1,6 @@
-// The app's table widgets: a header with tick boxes, delegates
-// that draw a cell's mark, a table whose column fills its width and whose
-// leading columns stay while it scrolls sideways, and a table's height to
-// its rows.
+// Custom table widgets: a checkable horizontal header, delegates for highlighted
+// cells and row-removal icons, a fill-column table with optional frozen leading
+// columns, and height-fitting helpers.
 #pragma once
 
 #include <QHeaderView>
@@ -21,10 +20,10 @@ class QMimeData;
 
 namespace vml::app {
 
-// A horizontal header where chosen sections have a checkbox, as FFMetrics'
-// PSNR, SSIM and XPSNR columns do, so that which metrics are calculated is
-// set right above the column the results go in. `checkable` maps a section's
-// index to its first checked state; other sections are ordinary headers.
+// Horizontal header that draws a checkbox on selected sections (e.g. PSNR,
+// SSIM, and XPSNR columns) so users can toggle metrics directly above their
+// result columns. `checkable` maps section indices to initial checked states;
+// unlisted sections behave as normal headers.
 class CheckableHeaderView : public QHeaderView {
     Q_OBJECT
 
@@ -33,14 +32,14 @@ public:
 
     // Whether a section's checkbox is checked.
     bool is_checked(int section) const;
-    // Sets a checkbox without sending sectionToggled, for bringing the header
-    // in line with a change made elsewhere, which must not loop back.
+    // Sets a section's checked state without emitting sectionToggled, avoiding
+    // feedback loops when syncing from external state.
     void set_checked(int section, bool value);
-    // Where this section's checkbox is drawn, in viewport coordinates: the
-    // geometry paintSection uses, so what can be clicked is what is seen.
+    // Returns the checkbox rect in viewport coordinates (matching paintSection
+    // so hit testing aligns with what is drawn).
     QRect section_indicator_rect(int section) const;
-    // The size a section's heading and its checkbox need, hidden sections
-    // included (Qt's sectionSizeHint is 0 for those).
+    // Returns the size needed for a section's label and checkbox, including
+    // hidden sections (for which Qt's sectionSizeHint returns 0).
     QSize content_size(int section) const { return sectionSizeFromContents(section); }
 
 signals:
@@ -60,13 +59,11 @@ private:
     QMap<int, bool> checked_;
 };
 
-// Draws a selected cell that has a background of its own (the Videos tab's
-// best and worst scores, green and red) in that background, with the
-// selection as bands along its edges; any other cell as Qt does. VML
-// Modern's style sheet gives tables a selection-background-color, which a
-// style sheet paints over the cell's own background: with Highlight
-// best/worst results ticked, the selected video's best and worst could not
-// be seen.
+// Paints selected cells that have an explicit background (such as best/worst
+// green/red score highlights) by preserving their background and drawing the
+// selection color as top/bottom bands. VML Modern's stylesheet otherwise paints
+// selection-background-color over the cell's own background, hiding highlights
+// on the selected row.
 class MarkedCellDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -74,27 +71,16 @@ public:
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 };
 
-// A QTableWidget where one column (`fill_column`) always grows to fill the
-// space the others leave, while the user can still resize it by dragging.
-// Qt's own Stretch mode fills the space too, but stops the column being
-// dragged at all. It also takes files dropped from outside (filesDropped) and
-// its own rows dragged within it (rowsMoved), moving nothing itself: what a
-// row is lives with its owner. Its leading columns can stay in place while
-// the others scroll sideways (freeze_leading_columns).
-// A row's remove mark, a click on which removes that row (Metric Graphs'
-// lines, the Videos table's videos): a circled cross drawn rather than a
-// character (U+2BBE and the like are in few fonts) in the text's colour, its
-// pen heavier and its shape tinted under the pointer. Not the danger colour:
-// a row removed deletes nothing (docs/ARCHITECTURE.md, "Removing and
-// deleting"). The cell's text is not drawn. `tooltip`, where set, says what
-// a click on the cell does (else the cell's own tooltip); where `off` says
-// so, the mark is drawn disabled, and the caller ignores its clicks; where
-// `absent` says so, the cell is drawn empty (a row with nothing to remove).
+// Delegate that draws a circled-X remove icon in the text color (heavier pen
+// and subtle fill on hover) instead of a Unicode glyph, which many fonts lack.
+// Uses text color rather than danger red because removing a row does not delete
+// files. Cell text is ignored. Optional callbacks supply the tooltip, disabled
+// state (`off`), and empty-cell state (`absent`).
 class RemoveMarkDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    static constexpr int mark = 14;  // the shape's size, in pixels at 100 % text size (theme::scaled)
+    static constexpr int mark = 14;  // icon diameter in pixels at 100% text scale (theme::scaled)
     std::function<QString(const QModelIndex&)> tooltip;
     std::function<bool(const QModelIndex&)> off;
     std::function<bool(const QModelIndex&)> absent;
@@ -104,16 +90,19 @@ public:
     bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
                    const QModelIndex& index) override;
 
-    // Hovering drawn on `view`: its viewport told of the pointer's moves
-    // (Qt::WA_Hover), which an item view's viewport is not by default.
+    // Enables hover repaints on `view`'s viewport (disabled by default on item views).
     static void track_hover(QAbstractItemView* view);
 
-    // An item for a cell this draws, for a table with none there: what a
-    // screen reader says for the cell is what a click on it does (`tooltip`,
-    // asked as it is read, so it follows the row as it moves and changes).
+    // Creates a table item whose accessible text dynamically queries `tooltip`
+    // so screen readers announce the row's current remove action.
     QTableWidgetItem* new_item() const;
 };
 
+// QTableWidget whose `fill_column` automatically expands to fill remaining
+// viewport width while remaining user-resizable (unlike Qt's Stretch mode).
+// Supports external file drops (filesDropped), internal row reordering
+// (rowsMoved, leaving actual data moves to the owner), and optionally freezing
+// leading columns during horizontal scrolling (freeze_leading_columns).
 class FillColumnTable : public QTableWidget {
     Q_OBJECT
 
@@ -122,47 +111,42 @@ public:
 
     void setHorizontalHeader(QHeaderView* header);
 
-    // The first `count` columns as shown stay in place while the others
-    // scroll sideways under them: a view of those columns alone (frozen_)
-    // lies over the table's leading edge, sharing its rows, selection and
-    // delegate. Called once the table is set up (header, delegate, drags).
+    // Keeps the first `count` visible columns pinned on the leading edge while
+    // remaining columns scroll horizontally underneath, using an overlay view
+    // (`frozen_`) that shares the model, selection, and delegates. Call after
+    // configuring the header, delegates, and drag settings.
     void freeze_leading_columns(int count);
 
-    // The cell at a point, and where a cell is, as the user sees them: a
-    // frozen column's cells where frozen_ draws them.
+    // Returns hit-test index and visual rect accounting for the frozen overlay.
     QModelIndex indexAt(const QPoint& position) const override;
     QRect visualRect(const QModelIndex& index) const override;
-    // A frozen cell scrolls only the rows; another one is brought out past
-    // the frozen columns, not left under them.
+    // Scrolls vertically only for frozen cells; scrolls non-frozen cells clear
+    // of the frozen overlay strip.
     void scrollTo(const QModelIndex& index, ScrollHint hint = EnsureVisible) override;
 
-    // The local files (not folders) a drag carries.
+    // Extracts existing local file paths (excluding directories) from drop MIME data.
     static QStringList dropped_files(const QMimeData* mime);
 
-    // Whether drops are taken (not during a run).
+    // Disables drops while a scoring run is in progress.
     bool drops_allowed = true;
 
-    // Selects `row` when no row is selected, as new rows are added: so that
-    // what is shown for the selection (the Options panel) is there without a
-    // click first. A selection the user made is left as it is.
+    // Selects `row` only if nothing is currently selected, so selection-driven
+    // panels (e.g. Options) populate immediately without overriding user selection.
     void select_row_if_none_is(int row);
 
-    // While the table has rows, one of them stays selected (what is shown for
-    // the selection, the Options panel, is then always there): a click where
-    // there is no row does nothing, and whatever else would leave none
-    // selected (Ctrl+click on the only one, a drag over no row, removing the
-    // rows selected) selects the last row selected again, or the nearest.
+    // Ensures at least one row stays selected whenever the table is non-empty:
+    // clicks on empty space do nothing, and actions that would clear selection
+    // (Ctrl+click, dragging off rows, removing selected rows) restore the last
+    // or nearest row.
     void keep_a_row_selected();
-    // Columns whose cells a press doesn't select (a row mark's): the
-    // selection stays as it was, and only the click acts.
+    // Columns whose clicks should not change the row selection (e.g. remove icons).
     std::vector<int> unselecting_columns;
 
 signals:
-    // Files dropped on the table from outside it: their paths, once the
-    // drop has returned (issue #202).
+    // Emitted queued after external file drops complete (issue #202).
     void filesDropped(const QStringList& paths);
-    // Rows dragged within the table: the rows moved, in order, and the row
-    // they go before (rowCount() for the end).
+    // Emitted when rows are dragged internally: sorted source row indices and
+    // the destination row index before which to insert (`rowCount()` for end).
     void rowsMoved(const QList<int>& rows, int target);
 
 protected:
@@ -188,51 +172,51 @@ private:
     DropKind drop_kind(QDropEvent* event) const;
     int insertion_row(QDropEvent* event) const;
     void set_drop_line(std::optional<int> row);
-    // Draws the drop line across `port` (the table's viewport or frozen_'s).
+    // Draws the row-reorder insertion line across `port` (main or frozen viewport).
     void paint_drop_line(QWidget* port) const;
     void on_section_resized(int logical_index, int old_size, int new_size);
     void recalculate_fill_column();
     bool is_frozen(int logical_column) const;
-    // Where frozen_'s columns are seen, in the viewport's coordinates.
+    // Returns the frozen overlay strip rectangle in viewport coordinates.
     QRect frozen_strip() const;
-    // Puts frozen_ on the strip and its heading over the header.
+    // Positions `frozen_` over the leading columns and `frozen_header_` over the header.
     void place_frozen_view();
-    // Where frozen_'s viewport starts in the table's.
+    // Offset of `frozen_`'s viewport relative to the table's viewport.
     QPoint frozen_offset() const;
 
-    std::optional<int> drop_line_;  // the row a dragged row would go before, while dragging
-    QTableView* frozen_ = nullptr;   // freeze_leading_columns' view, over the table's leading edge
-    QHeaderView* frozen_header_ = nullptr;  // frozen_'s heading, over the table's header
+    std::optional<int> drop_line_;          // insertion row index during an internal row drag
+    QTableView* frozen_ = nullptr;          // overlay view for frozen leading columns
+    QHeaderView* frozen_header_ = nullptr;  // overlay header for frozen leading columns
     int frozen_count_ = 0;
-    // The header's sort arrow as frozen_ last drew it: (shown, column, order).
+    // Last sort indicator state painted by `frozen_header_`: (shown, column, order).
     std::tuple<bool, int, Qt::SortOrder> frozen_sort_{false, -1, Qt::AscendingOrder};
-    // Redraws frozen_header_ if the header's sort arrow is not what it drew.
+    // Repaints `frozen_header_` if the main header's sort indicator changed.
     void follow_sort_arrow();
-    // follow_sort_arrow as `header`'s arrow changes.
+    // Connects sort-indicator tracking to `header`.
     void watch_sort_arrow(QHeaderView* header);
-    bool keeps_a_row_ = false;      // keep_a_row_selected
-    int last_selected_row_ = 0;     // the row selected last, for keep_a_row_selected
-    bool reselect_pending_ = false; // keep_a_row_selected will select one
-    // What the drag over the table carries, found once when it enters: a
-    // drag move comes with every mouse move, and finding it again then would
-    // look at every dragged file on disk each time.
+    bool keeps_a_row_ = false;       // enabled by keep_a_row_selected()
+    int last_selected_row_ = 0;      // fallback row for keep_a_row_selected()
+    bool reselect_pending_ = false;  // coalesces queued re-selection
+    // Cached drop kind computed on dragEnterEvent so dragMoveEvent does not
+    // re-stat every dragged file path on disk on every mouse move.
     DropKind drag_kind_ = DropKind::none;
     int fill_column_;
     std::vector<int> other_columns_;
     bool recalculating_ = false;
-    // A manual drag of the fill column past the width that just fills the
-    // space: without it, any later resize would set the column straight back.
+    // User-dragged width of `fill_column_` when widened beyond the natural fill
+    // width, so subsequent resizes do not snap it back.
     std::optional<int> fill_column_user_width_;
 };
 
-// A quick second click on a heading is a click: Windows sends it as a
-// double-click with no second press, for which QHeaderView neither turns its
-// sort arrow nor says sectionClicked. One on a column's edge still fits it.
+// Treats rapid double-clicks on header sections as regular sort clicks:
+// Windows turns a quick second click into a double-click without a second press,
+// which QHeaderView otherwise ignores for sorting. Double-clicking a column
+// divider still auto-fits the column.
 void quick_clicks_count(QHeaderView* header);
 
-// A table sized to its rows, up to `rows` of them: the tab scrolls, not the
-// table, for a usual number of rows. Made again once the style is set: the
-// header's and rows' heights follow it.
+// Fixes a table's height to fit its header, up to `rows` rows, and any active
+// horizontal scrollbar so the enclosing tab scrolls instead of the table.
+// Re-call after style changes that alter header or row heights.
 void fit_table_height(QTableWidget* table, int rows);
 
 }  // namespace vml::app

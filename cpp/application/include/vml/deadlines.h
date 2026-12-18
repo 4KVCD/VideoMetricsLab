@@ -1,8 +1,6 @@
-// When a run, and each video's run, is due to be stopped: the command line's
-// --timeout and --video-timeout (run_comparisons watches the videos'). The
-// times are seconds on any clock that only goes forward (the watchers give
-// the run's clock; the tests their own), so that this keeps no time of its
-// own.
+// Tracks run-wide (--timeout) and per-video (--video-timeout) expiration
+// deadlines using caller-supplied monotonic timestamps (seconds) so unit tests
+// can drive it with a fake clock.
 #pragma once
 
 #include <cstddef>
@@ -14,27 +12,26 @@ namespace vml {
 
 class Deadlines {
 public:
-    // `run`: the whole run's limit, counted from `start`; `video`: each
-    // video's, counted from when it starts (started()). None: no limit.
+    // `run`: overall timeout in seconds from `start`.
+    // `video`: per-video timeout in seconds from each job's started() call.
     Deadlines(double start, std::optional<double> run, std::optional<double> video);
 
-    // Job `job` (a video, or one of its further CVVDP displays) started at
-    // `now`, or ended: an ended one is due no more.
+    // Records job start/completion (ended jobs are no longer tracked).
     void started(std::size_t job, double now);
     void ended(std::size_t job);
 
-    // What is due at `now` that was not said before: each once.
+    // Returns deadlines that expired at or before `now` and have not yet been reported.
     struct Due {
         bool run = false;
-        std::vector<std::size_t> jobs;  // in order
+        std::vector<std::size_t> jobs;  // Sorted by job index.
     };
     Due due(double now);
 
 private:
-    double run_ends_;  // when the run is due; infinity without a limit
+    double run_ends_;  // Expiration timestamp (infinity if unlimited).
     std::optional<double> video_;
     bool run_said_ = false;
-    std::map<std::size_t, double> running_;  // each running job's end
+    std::map<std::size_t, double> running_;  // Active job index -> expiration timestamp.
 };
 
 }  // namespace vml

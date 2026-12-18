@@ -1,11 +1,6 @@
-// The libraries software_frames decodes with, as the app loaded them: FFmpeg's,
-// dav1d's and splot's functions, bound once for the process; why one of them
-// cannot be used; and whose an error FFmpeg reports is (StreamErrors): one
-// decoder's, the preview's this thread is decoding, or no one's known.
+// Dynamically bound FFmpeg, dav1d, and splot function tables and per-stream FFmpeg log error routing.
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (anonymous-namespace globals must have a single instance).
 
 #pragma once
 
@@ -35,7 +30,7 @@ namespace {
 
 // ------------------------------------------------------------- FFmpeg's
 
-// libavutil's and libavcodec's functions, as the app's FFmpeg exports them.
+// Bound libavutil and libavcodec entry points from the app's bundled FFmpeg DLLs.
 struct Ffmpeg {
     decltype(&::avutil_version) avutil_version;
     decltype(&::av_frame_alloc) av_frame_alloc;
@@ -59,8 +54,7 @@ struct Ffmpeg {
     decltype(&::av_packet_free) av_packet_free;
     decltype(&::av_new_packet) av_new_packet;
     decltype(&::av_packet_unref) av_packet_unref;
-    // The GPU's decoding through libavcodec (Engine::videotoolbox, Engine::vulkan),
-    // bound apart: without them this library decodes in software only.
+    // Optional hwaccel entry points (VideoToolbox / Vulkan); absent in CPU-only builds.
     decltype(&::av_hwdevice_ctx_create) av_hwdevice_ctx_create;
     decltype(&::av_buffer_ref) av_buffer_ref;
     decltype(&::av_buffer_unref) av_buffer_unref;
@@ -68,14 +62,13 @@ struct Ffmpeg {
 
 // -------------------------------------------- dav1d's and splot's, as mirrored
 
-// dav1d's functions, as this library calls them, over its structures
-// (dav1d/dav1d_api.h); splot's are SplotCalls (av2/splot_api.h).
+// Dynamically bound dav1d entry points (`dav1d/dav1d_api.h`); splot uses `SplotCalls` (`av2/splot_api.h`).
 template <typename SettingsT, typename DataT, typename PictureT>
 struct DavApi {
     using Settings = SettingsT;
     using Data = DataT;
     using Picture = PictureT;
-    const char *name;  // "dav1d": its functions' prefix, and for messages
+    const char *name;  // Symbol prefix ("dav1d") and name used in error messages.
     unsigned api_major;
     unsigned (*version_api)() = nullptr;
     void (*default_settings)(Settings *) = nullptr;
@@ -93,48 +86,36 @@ static_assert(kDav1dI420 == kSplotI420, "dav1d's and splot's layouts");
 Ffmpeg g_av{};
 Dav1d g_dav1d{"dav1d", kDav1dApiMajor};
 SplotCalls g_splot;
-// Errors libavcodec has reported in this process (its log's error level)
-// that no one decoder is known to have reported, and the last one's words,
-// for the failure they end every decoder with.
+// Unattributed process-wide FFmpeg `AV_LOG_ERROR` counter and last message (fails all active decoders).
 std::atomic<unsigned> g_ffmpeg_errors{0};
 std::mutex g_last_error_lock;
 std::string g_last_error;
-// The same of FFmpeg's Vulkan device, which the process's Vulkan decoders share: theirs alone.
+// FFmpeg Vulkan device/context error counter and last message (fails active Vulkan decoders only).
 std::atomic<unsigned> g_vulkan_errors{0};
 std::string g_last_vulkan_error;
 
-// One decoder's own errors: those its codec context (or a copy of it, which
-// FFmpeg's frame threads decode with) reported, told apart by the context's
-// opaque, which points here. The errors that only mark reference pictures
-// ("mmco: ...") are counted apart, as a start at a recovery point gives them
-// (error_reported). Read and written under g_last_error_lock.
+// Per-decoder error counters routed via `AVCodecContext::opaque` (guarded by `g_last_error_lock`).
+// Tracks "mmco: ..." reference-marking messages and pre-header frame drops separately.
 struct StreamErrors {
     unsigned all = 0;
-    unsigned not_marking = 0;  // other than "mmco: ..."
-    // Of those, the ones that say a picture came before the stream's headers
-    // and was dropped whole (lacks_headers), and the last of the others.
+    unsigned not_marking = 0;  // Errors other than "mmco: ...".
+    // Subset of `not_marking` caused by missing stream headers (`lacks_headers`), plus last other message.
     unsigned before_headers = 0;
     std::string last;
     std::string last_other;
 };
-// The StreamErrors of the decoders alive, so that a context's opaque is read
-// as one only while it is.
+// Live `StreamErrors*` pointers so `count_errors` only dereferences `opaque` for active decoders.
 std::set<const void *> g_streams;
-// The errors of the keyframe preview this thread is decoding (nvf_keyframe_luma):
-// where those its demuxer and its probe's decoders report go, which name no
-// decoder of ours. Never the process's (g_ffmpeg_errors): they would fail
-// every decoder alive in it.
+// Thread-local error sink for in-process preview/packet-listing calls so their errors don't fail scoring decoders.
 thread_local StreamErrors *t_preview_errors = nullptr;
 
 bool marks_references(const char *text) { return strncmp(text, "mmco: ", 6) == 0; }
-// A picture the decoder dropped whole as it has not had the stream's headers:
-// H.264's picture parameter set, MPEG-2's sequence header (its size is 0x0).
+// Returns true for FFmpeg errors indicating a frame was dropped before SPS/PPS or sequence headers arrived.
 bool lacks_headers(const char *text) {
     return strncmp(text, "non-existing PPS ", 17) == 0 || strcmp(text, "Invalid frame dimensions 0x0.") == 0;
 }
 
-// Whether `ptr`, an object of FFmpeg's of class `kind`, is its Vulkan device, that device's pool of pictures, or what
-// its Vulkan decoders run their shaders with (FFVulkanContext, "vk"), whose errors name no decoder.
+// Returns true if `ptr`/`kind` belongs to FFmpeg's Vulkan device, frames context, or `FFVulkanContext` ("vk").
 bool of_vulkan_device(const void *ptr, const AVClass *kind) {
     if (kind == nullptr || kind->class_name == nullptr) return false;
     if (strcmp(kind->class_name, "vk") == 0) return true;
@@ -190,19 +171,15 @@ void count_errors(void *ptr, int level, const char *format, va_list arguments) {
 
 bool g_av_ready = false, g_dav1d_ready = false, g_splot_ready = false;
 std::string g_libraries_error = "the decoding libraries were not loaded";
-// nvf_set_libraries has been called: the libraries are bound once for the
-// process, as the app's software and VideoToolbox decoders, which share this
-// library, each hand them over.
+// Guards one-time library binding in `nvf_set_libraries` (shared by CPU and VideoToolbox/Vulkan callers).
 bool g_libraries_set = false;
 int g_libraries_result = NVF_ERROR;
-bool g_hardware_ready = false;  // FFmpeg's hardware decoding functions are bound
-// Why AV2 is not decoded where splot is not bundled: said to an AV2 video
-// alone, as a library the app may ship without (the others always come).
+bool g_hardware_ready = false;  // True if FFmpeg hwaccel functions were bound.
+// Reason splot (optional AV2 decoder) is unavailable, reported only when opening an AV2 stream.
 std::string g_splot_missing;
 std::mutex g_libraries_lock;
 
-// `module` as the app loaded it (platform::DynamicLibrary's handle): an
-// HMODULE on Windows, dlopen's elsewhere.
+// Resolves symbol `name` from a loaded module handle (`HMODULE` on Windows, `dlopen` handle elsewhere).
 template <typename T>
 bool bind(void *module, T &target, const char *name, std::string &missing) {
 #ifdef _WIN32
@@ -220,8 +197,7 @@ std::string av_error(int code) {
     return text;
 }
 
-// Binds splot's functions in `module`. True when all are there and it is the
-// version mirrored; else says why in `problems`.
+// Binds splot symbols from `module` and verifies version compatibility; appends any error to `problems`.
 bool bind_splot(void *module, std::string &problems) {
     const char *missing = g_splot.bind([module](const char *name) {
 #ifdef _WIN32
@@ -240,8 +216,7 @@ bool bind_splot(void *module, std::string &problems) {
     return text.empty();
 }
 
-// Binds dav1d's functions in `module`, by its prefix. True when
-// all are there and its API is the one mirrored; else says why in `problems`.
+// Binds prefixed dav1d symbols from `module` and checks major API version; appends any error to `problems`.
 template <typename Api>
 bool bind_dav(void *module, Api &api, std::string &problems) {
     const std::string prefix = std::string(api.name) + "_";
@@ -265,10 +240,8 @@ bool bind_dav(void *module, Api &api, std::string &problems) {
     return text.empty();
 }
 
-// What a black-bar keyframe preview needs beyond the decoders' functions
-// (nvf_keyframe_luma): libavformat's, and a few more of libavutil's and
-// libavcodec's. Bound apart (nvf_set_demuxer): without them, the app runs
-// ffmpeg.exe for each preview, as it did before.
+// Additional libavformat/libavcodec/libavutil entry points bound by `nvf_set_demuxer` for in-process
+// previews and packet listing (if unbound, the app falls back to spawning `ffmpeg`/`ffprobe`).
 struct Demuxer {
     decltype(&::avformat_version) avformat_version;
     decltype(&::avformat_alloc_context) avformat_alloc_context;

@@ -1,7 +1,7 @@
-// The console on Windows.
+// Windows console I/O, UTF-8 argv conversion, and Ctrl+C/stdin interrupt handling.
 #include "vml/platform/console.h"
 
-#include "text_windows.h"  // first: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers (defines WIN32_LEAN_AND_MEAN, NOMINMAX).
 
 #include <shellapi.h>
 
@@ -23,13 +23,12 @@ BOOL WINAPI console_event(DWORD event) {
             interrupt_handler()();
         }
         if (event == CTRL_CLOSE_EVENT) {
-            // Windows ends a closed console's process as soon as this returns,
-            // or some 5 s on (SPI_GETHUNGAPPTIMEOUT): this thread waits, so that
-            // the cancelled run writes its results as after Ctrl+C, and the
-            // process's own exit ends this thread.
+            // Returning from CTRL_CLOSE_EVENT terminates the process immediately.
+            // Block here so the main thread has Windows' ~5 s grace window
+            // (SPI_GETHUNGAPPTIMEOUT) to flush cancelled results before exiting.
             Sleep(INFINITE);
         }
-        return TRUE;  // handled: the run ends itself, after its cleanup
+        return TRUE;  // Handled; let the run clean up and exit on its own.
     }
     return FALSE;
 }
@@ -46,13 +45,12 @@ bool write_text(Stream stream, std::string_view text) {
     const HANDLE handle = handle_of(stream);
     DWORD mode = 0;
     if (GetConsoleMode(handle, &mode)) {
-        // A console: as UTF-16, which shows every character whatever the
-        // console's code page.
+        // Attached to a console: write UTF-16 so Unicode renders regardless of code page.
         const std::wstring wide = widen(text);
         DWORD written = 0;
         return WriteConsoleW(handle, wide.data(), static_cast<DWORD>(wide.size()), &written, nullptr) != 0;
     }
-    // A file or a pipe: UTF-8 bytes, lines ended with CR LF.
+    // Redirected to a file or pipe: write UTF-8 with CRLF line endings.
     std::string bytes;
     bytes.reserve(text.size());
     for (const char c : text) {
@@ -96,11 +94,11 @@ void on_interrupt(std::function<void()> handler) {
 void on_standard_input(std::function<void()> handler) {
     const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
-    // Detached: it may still wait as the process exits, which ends it.
+    // Detached so process exit does not block waiting on stdin.
     std::thread([input, handler = std::move(handler)] {
         char byte = 0;
         DWORD count = 0;
-        ReadFile(input, &byte, 1, &count, nullptr);  // a byte, the end, or no input at all
+        ReadFile(input, &byte, 1, &count, nullptr);  // Returns on first byte, EOF, or closed stdin.
         handler();
     }).detach();
 }

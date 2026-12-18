@@ -31,14 +31,13 @@ constexpr std::array<std::pair<FilmGrainKind, std::string_view>, 5> kind_names{{
     {film_grain_av2, "av2"},
 }};
 
-// SEI payload types (H.264 Annex D, H.265 and H.266 Annex D: the same numbers).
+// SEI payload types (identical across H.264, H.265, and H.266 Annex D).
 constexpr std::size_t sei_user_data_registered_itu_t_t35 = 4;
 constexpr std::size_t sei_film_grain_characteristics = 19;
-// A T.35 message's first bytes for AFGS1: the United States, then AOM's
-// provider code and its AFGS1 application identifier (FFmpeg's itut35.h).
+// ITU-T T.35 prefix for AFGS1: US country code (0xB5), AOM provider (0x5890), app ID (0x01).
 constexpr std::array<std::uint8_t, 4> afgs1_t35_prefix{0xB5, 0x58, 0x90, 0x01};
 
-// Whether `unit` is a prefix SEI NAL unit of layer 0.
+// Returns true if `unit` is a base-layer prefix SEI NAL unit.
 bool is_prefix_sei(const NalUnit& unit, NalCodec codec) {
     const int type = codec == NalCodec::h264   ? h264_unit::sei
                      : codec == NalCodec::hevc ? hevc_unit::prefix_sei
@@ -46,8 +45,7 @@ bool is_prefix_sei(const NalUnit& unit, NalCodec codec) {
     return unit.type == type && unit.layer == 0;
 }
 
-// The film grain the SEI messages of an SEI NAL unit's payload (`rbsp`, its
-// header left out) describe.
+// Extracts film grain flags from an SEI NAL unit's RBSP payload.
 unsigned film_grain_in_sei(Bytes rbsp) {
     unsigned kinds = 0;
     for_each_sei_message(rbsp, [&kinds](std::size_t type, Bytes message) {
@@ -68,8 +66,8 @@ unsigned film_grain_in_sei(Bytes rbsp) {
     return kinds;
 }
 
-// An AV1 sequence header OBU's film_grain_params_present (AV1 spec 5.5),
-// read past everything before it; nothing when the header ends first.
+// Parses `film_grain_params_present` from an AV1 sequence header OBU (spec 5.5).
+// Returns nullopt if truncated or trailing_bits() validation fails.
 std::optional<bool> av1_film_grain_params_present(Bytes header) {
     BitReader bits(header);
     const unsigned profile = bits.read(3);
@@ -168,9 +166,7 @@ std::optional<bool> av1_film_grain_params_present(Bytes header) {
     return film_grain_params_present;
 }
 
-// An H.264 sequence parameter set's chroma_format_idc (H.264 7.3.2.1.1),
-// from its payload without the NAL header byte or emulation prevention
-// bytes; nothing when it ends first.
+// Parses `chroma_format_idc` from an H.264 SPS RBSP (spec 7.3.2.1.1); returns nullopt on overrun.
 std::optional<unsigned> h264_chroma_format_idc(Bytes sps) {
     // The profiles whose SPS codes chroma_format_idc; all others are 4:2:0.
     constexpr std::array<unsigned, 13> profiles_with_chroma_format{100, 110, 122, 244, 44,  83, 86,
@@ -247,10 +243,8 @@ namespace {
 
 constexpr unsigned obu_sequence_header = 1;
 
-// Each OBU of `obus` (the low-overhead format, as MKV and MP4 hold it: an OBU
-// without a size field runs to the end) in order: its type and payload, given
-// to `visit` until it returns false. Stops at an OBU whose header or size runs
-// past the end, without giving it.
+// Iterates low-overhead AV1 OBUs in `obus`, invoking `visit(type, payload)`
+// until it returns false or an OBU header/size overruns the buffer.
 template <typename Visit>
 void for_each_av1_obu(Bytes obus, Visit visit) {
     std::size_t at = 0;
@@ -343,9 +337,8 @@ std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, cons
     }
     command.insert(command.end(), {"-f", "data", "pipe:1"});
     if (names_header) {
-        // A second output of the same run: the first packet's sequence parameter sets alone (NAL type 15), their
-        // fields named at FFmpeg's info level. Nothing else of the stream is parsed, as FFmpeg's parser refuses
-        // some of VVenC's film grain messages.
+        // Second output: trace VVC SPS (NAL type 15) only, avoiding FFmpeg's parser
+        // choking on VVenC film-grain SEI messages.
         const std::string annex_b = info.is_raw_stream() ? "" : "vvc_mp4toannexb,";
         command.insert(command.end(), {"-map", "0:V:0", "-c:v", "copy", "-frames:v", "1", "-bsf:v",
                                        annex_b + "filter_units=pass_types=15,trace_headers", "-f", "null", "-"});

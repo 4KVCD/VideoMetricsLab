@@ -1,7 +1,7 @@
-// The PC on Windows.
+// Windows machine/OS/CPU/memory queries and sleep prevention.
 #include "vml/platform/machine.h"
 
-#include "text_windows.h"  // before the system's headers: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <algorithm>
 #include <thread>
@@ -27,8 +27,7 @@ std::optional<unsigned long long> memory_headroom() {
     if (!GlobalMemoryStatusEx(&status)) {
         return std::nullopt;
     }
-    // ullAvailPageFile: what may still be committed before the system's commit limit (a job object's memory
-    // limit does not show here).
+    // ullAvailPageFile is remaining system-wide commit headroom (excludes per-job memory limits).
     return std::min(status.ullAvailPhys, status.ullAvailPageFile);
 }
 
@@ -48,11 +47,11 @@ std::tm local_time(std::time_t time) {
 }
 
 std::string system_description() {
-    // ntdll's RtlGetVersion gives the real version whatever this program's
-    // manifest says (GetVersionEx gives the version the manifest names).
+    // Use ntdll's RtlGetVersion to get the true OS version regardless of app manifest
+    // (GetVersionEx lies based on compatibility manifests).
     using GetVersion = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
     const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    // Through void (*)(), which any function type may be cast from and to.
+    // Cast through void (*)() to silence compiler warnings on FARPROC casts.
     const auto get_version = ntdll == nullptr ? nullptr
                                               : reinterpret_cast<GetVersion>(reinterpret_cast<void (*)()>(
                                                     GetProcAddress(ntdll, "RtlGetVersion")));
@@ -61,7 +60,7 @@ std::string system_description() {
     if (get_version == nullptr || get_version(reinterpret_cast<PRTL_OSVERSIONINFOW>(&version)) != 0) {
         return "Windows";
     }
-    // Windows 11 still says 10.0, with builds from 22000.
+    // Windows 11 reports major version 10 with build numbers >= 22000.
     const std::string release = version.dwMajorVersion == 10 && version.dwBuildNumber >= 22000
                                     ? "11"
                                     : std::to_string(version.dwMajorVersion);
@@ -80,7 +79,7 @@ std::string cpu_model_name() {
         return processor_description();
     }
     std::string text = narrow(name);
-    // Some makers pad the name with spaces
+    // Trim leading/trailing spaces that some CPU vendors include in ProcessorNameString.
     text.erase(0, text.find_first_not_of(' '));
     text.erase(text.find_last_not_of(' ') + 1);
     return text.empty() ? processor_description() : text;

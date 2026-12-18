@@ -1,7 +1,5 @@
-// A panel of text a button opens (a PopupPanel): its title, the text,
-// selectable with the mouse and the keyboard, and Copy, which puts all of it
-// on the clipboard. Video Compare's Advanced info, which was a tooltip: it
-// could not be selected or copied, and went away as the pointer moved.
+// Popup panel displaying selectable plain text with a title and a Copy button
+// (used for Video Compare's Advanced info so users can select and copy it).
 #pragma once
 
 #include <QString>
@@ -20,8 +18,7 @@ class TextPanel : public PopupPanel {
 public:
     explicit TextPanel(const QString& title, QWidget* parent = nullptr);
 
-    // The text, plain, a line each; changed while the panel is open, it is
-    // shown at once (a selection in it is lost).
+    // Replaces the plain text immediately (clearing any active text selection).
     void set_text(const QString& text);
     QString text() const;
 
@@ -30,7 +27,7 @@ public:
 private:
     QLabel* text_ = nullptr;
     QPushButton* copy_ = nullptr;
-    QTimer* copied_ = nullptr;  // "Copied" said on the button a moment
+    QTimer* copied_ = nullptr;  // reverts the Copy button label after a brief confirmation
 };
 
 }  // namespace vml::app

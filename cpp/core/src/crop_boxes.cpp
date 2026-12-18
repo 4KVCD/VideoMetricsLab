@@ -1,5 +1,5 @@
-// The black bars' boxes (crop_detect.h): the picture two videos share on
-// one grid, a crop box from its edges and back, and the edges as text.
+// Crop-box arithmetic (crop_detect.h): intersecting boxes on a shared grid,
+// converting between boxes and edge counts, and parsing/formatting edge text.
 #include "vml/crop_detect.h"
 
 #include <algorithm>
@@ -18,20 +18,14 @@ namespace vml {
 
 namespace {
 
-// The largest q of the sizes' ratio p/q for which common_picture lines the
-// boxes up on one grid: the test video's edges then every 2 x 16 samples at
-// most. A coarser grid could cut too much picture from each edge.
+// Max denominator q of source/test ratio p/q for exact grid alignment (snaps
+// test edges to multiples of 2*q <= 32 pixels; coarser grids would over-crop).
 constexpr int largest_grid_denominator = 16;
 
-// The shared picture (edges as fractions of the frame) as one box in each
-// video, the source's exactly the test video's scaled by the sizes' ratio,
-// when that ratio is one fraction p/q across and down (source/test, in lowest
-// terms, q at most largest_grid_denominator): the edges rounded inward to the test
-// video's multiples of 2q, so that both boxes' edges fall on even samples
-// (4:2:0) and the test box scaled to the source's size covers its picture
-// row for row. Each box rounded on its own may be a row apart once scaled
-// (3840x2160 against 2560x1440: rows 68 and 46, which is 69). Nothing for other
-// ratios.
+// Maps fractional edges onto a shared grid when source/test has the same
+// rational ratio p/q (q <= largest_grid_denominator) on both axes. Snaps test
+// edges inward to multiples of 2*q so both boxes stay even (4:2:0) and scale
+// row-for-row without 1-row rounding drift (e.g. 3840x2160 vs 2560x1440).
 std::optional<std::pair<CropBox, CropBox>> shared_on_one_grid(int source_width, int source_height, int test_width,
                                                               int test_height, double left, double top, double right,
                                                               double bottom) {
@@ -54,19 +48,15 @@ std::optional<std::pair<CropBox, CropBox>> shared_on_one_grid(int source_width, 
     const int x = inward_up(left, test_width);
     const int y = inward_up(top, test_height);
     const CropBox test{inward_down(right, test_width) - x, inward_down(bottom, test_height) - y, x, y};
-    const auto scaled = [p, q](int samples) { return samples / q * p; };  // exact: samples are multiples of 2q
+    const auto scaled = [p, q](int samples) { return samples / q * p; };  // exact: multiples of 2q
     return std::pair(CropBox{scaled(test.w), scaled(test.h), scaled(test.x), scaled(test.y)}, test);
 }
 
-// Whether the test video is the source cut when it was encoded (HandBrake's
-// crop, FFmpeg's crop filter), not scaled: a smaller frame whose box is the
-// source's box at the same size, at the place the lines cut put it. Only
-// lines outside the source's picture were cut, so each box is the same
-// picture as detected. Its frame can be a fraction of a percent from the
-// source's in shape (1920x1080 cut to 1920x1078), which common_picture would
-// otherwise read as the source scaled, cutting rows off the test (issue #18).
-// Frames of one size are not: there the boxes' small differences are
-// detection's, and the picture both show is cut from both.
+// Returns true when the test video is an unscaled crop of the source (smaller
+// frame, identical detected picture size, offset within the trimmed margin).
+// Prevents common_picture from treating e.g. 1920x1078 as a scaled 1920x1080
+// frame (issue #18). Same-size pairs return false so minor detection diffs
+// still intersect normally.
 bool cropped_when_encoded(int source_width, int source_height, int test_width, int test_height,
                           const CropBox& source_box, const CropBox& test_box) {
     const bool smaller = test_width <= source_width && test_height <= source_height &&
@@ -74,28 +64,23 @@ bool cropped_when_encoded(int source_width, int source_height, int test_width, i
     if (!smaller || source_box.w != test_box.w || source_box.h != test_box.h) {
         return false;
     }
-    // The lines cut from the source's left and top: at most what was cut in all
+    // Lines trimmed from source's left/top must not exceed total trimmed per axis.
     const int cut_left = source_box.x - test_box.x;
     const int cut_top = source_box.y - test_box.y;
     return cut_left >= 0 && cut_left <= source_width - test_width && cut_top >= 0 &&
            cut_top <= source_height - test_height;
 }
 
-// The source's box grown by the thin edges an encode cut to the bars kept,
-// where the test's frame is that box at the same size (issue #20: a 1-column
-// dark edge at the source's right, found on most previews and so cut 2
-// columns wide, which the encoder did not cut: a 1920x816 encode beside a
-// 1918x816 box). On each axis the test's frame is the box's size, or larger
-// by at most 2 samples on each side the box grows by, placed one way only:
-// the test as wide as the source's frame, or the box at one edge of it so
-// that it grows to the other. Nothing where no axis grows, or one could grow
-// either way (a box between bars on both sides).
+// Expands `source_box` by up to `thin_edge` pixels per side when the test frame
+// matches that slightly wider unscaled box (e.g. a 1920x816 encode alongside a
+// 1918x816 detected box where the encoder kept a 1-2px dark edge, issue #20).
+// Returns nullopt if no axis grows or if expansion direction is ambiguous.
 std::optional<CropBox> box_grown_to_the_test(int source_width, int source_height, int test_width, int test_height,
                                              const CropBox& source_box) {
     struct Span {
         int start, size;
     };
-    // One axis: the box's span grown to `test_size`, or nothing.
+    // Grows one axis span to `test_size` if unambiguous and within `thin_edge`.
     const auto grown = [](int frame_size, int test_size, int start, int size) -> std::optional<Span> {
         if (test_size == size) {
             return Span{start, size};
@@ -124,16 +109,10 @@ std::optional<CropBox> box_grown_to_the_test(int source_width, int source_height
     return CropBox{across->size, down->size, across->start, down->start};
 }
 
-// The source's box, when the test video's frame shows it whole: an encode
-// cut to the source's bars when it was made, then scaled or not (3840x2160
-// with 2-row bars to 1920x1078; 1920x800 out of a letterboxed 1920x1080).
-// Its frame is then within even rounding of the box's shape (with a sample
-// to spare) and nearer it than the source frame's. Nothing where the
-// source's frame explains the test's to within a sample, as every
-// whole-frame scale rounded to even does: bars so thin that cutting them
-// moves the frame by less than a sample cannot be told from no cut (720x404
-// is 1920x1080 or 1920x1076 at 720 wide), and are read as the whole frame
-// scaled, as before.
+// Returns the source box if the test frame's aspect ratio clearly matches the
+// cropped source box (e.g. bars trimmed before scaling) rather than the full
+// source frame within even-pixel rounding. Returns nullopt when full-frame
+// scaling already explains the test dimensions within 1 pixel.
 std::optional<CropBox> source_box_the_test_shows(int source_width, int source_height, int test_width,
                                                  int test_height, const CropBox& source_box) {
     if (source_box.is_noop(source_width, source_height) || source_box.w <= 0 || source_box.h <= 0) {
@@ -143,8 +122,8 @@ std::optional<CropBox> source_box_the_test_shows(int source_width, int source_he
             box_grown_to_the_test(source_width, source_height, test_width, test_height, source_box)) {
         return grown;
     }
-    constexpr double whole_frame_rounding = 1.0;  // a whole frame scaled, its size rounded to even samples
-    constexpr double box_rounding = 2.0;          // the box scaled and rounded so, with a sample to spare
+    constexpr double whole_frame_rounding = 1.0;  // full-frame scale even-rounding tolerance
+    constexpr double box_rounding = 2.0;          // cropped-box scale tolerance (+1 px margin)
     const double frame_error = shape_error(source_width, source_height, test_width, test_height);
     const double box_error = shape_error(source_box.w, source_box.h, test_width, test_height);
     if (frame_error <= whole_frame_rounding || box_error > box_rounding || box_error >= frame_error) {
@@ -153,22 +132,16 @@ std::optional<CropBox> source_box_the_test_shows(int source_width, int source_he
     return source_box;
 }
 
-// The shared picture (edges as fractions of each frame) as one box in each
-// video, when the sizes are not one fraction apart (shared_on_one_grid): on
-// each axis, the video with fewer samples has it rounded inward to even
-// samples, and the other's edges are those scaled to its size, to the
-// nearest even sample, kept inside the picture. Both boxes then show the
-// same rows, to within a sample of the larger video. Each box rounded inward
-// on its own could leave the smaller video's picture several of the larger's
-// rows short (1920x1080 against 854x480: the test's rows 64-416 are the
-// source's 144-936, against its box's 140-940, a shape 1 % off).
+// Fallback for non-rational size ratios: rounds the smaller video's edges
+// inward to even pixels, then scales those edges to the larger video's nearest
+// even pixels (clamped inward) so both boxes stay aligned within 1 pixel.
 std::pair<CropBox, CropBox> shared_by_rounding(int source_width, int source_height, int test_width,
                                                int test_height, double left, double top, double right,
                                                double bottom) {
     struct Span {
         int start, end;
     };
-    // The picture's samples from `from` to `to` (fractions) of `size`, rounded inward to even samples (4:2:0).
+    // Maps fractional [from, to] to even pixel bounds inside `size` (4:2:0).
     const auto inward = [](double from, double to, int size) {
         int start = static_cast<int>(std::ceil(from * size - 1e-6));
         int end = static_cast<int>(std::floor(to * size + 1e-6));
@@ -176,7 +149,7 @@ std::pair<CropBox, CropBox> shared_by_rounding(int source_width, int source_heig
         end -= end & 1;
         return Span{start, end};
     };
-    // One axis: the source's span and the test video's.
+    // Computes matched even spans for one axis (source, test).
     const auto axis = [&inward](int source_size, int test_size, double from, double to) {
         const bool test_smaller = test_size <= source_size;
         const int smaller = test_smaller ? test_size : source_size;
@@ -199,15 +172,11 @@ std::pair<CropBox, CropBox> shared_by_rounding(int source_width, int source_heig
 
 namespace crop_parts {
 
-// The picture both videos show, as one box in each, where the test video's
-// frame shows the part `shown` of the source's frame (its whole frame, or
-// the part it was cut to when it was made, then scaled or not): the
-// source's box (`source_crop`) and the test's (`test_crop`) met in that
-// part. Nothing where they do not meet.
+// Intersects `source_crop` and `test_crop` assuming the test frame corresponds
+// to sub-rectangle `shown` of the source frame. Returns nullopt if disjoint.
 std::optional<std::pair<CropBox, CropBox>> shared_within(const CropBox& source_crop, const CropBox& test_crop,
                                                          int test_width, int test_height, const CropBox& shown) {
-    // Each box's edges as fractions of what its video shows: the source's
-    // within the part the test's frame shows, the test's within its frame.
+    // Normalize both boxes to [0, 1] fractions of the region each video displays.
     struct Edges {
         double left, top, right, bottom;
     };
@@ -225,9 +194,8 @@ std::optional<std::pair<CropBox, CropBox>> shared_within(const CropBox& source_c
     if (right <= left || bottom <= top) {
         return std::nullopt;
     }
-    // The shared picture in each video's samples, never a row of the other's
-    // bars, its edges on even samples (4:2:0); the source's within the part
-    // shown, then moved to its place in the source's frame.
+    // Convert shared fractional bounds back to even pixels (4:2:0), then offset
+    // the source box back into full source-frame coordinates.
     const auto positive = [](const CropBox& box) { return box.w > 0 && box.h > 0; };
     const std::optional<std::pair<CropBox, CropBox>> on_grid =
         shared_on_one_grid(shown.w, shown.h, test_width, test_height, left, top, right, bottom);
@@ -264,10 +232,9 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> common_picture(const V
                              *distorted_crop)) {
         return kept;
     }
-    // The part of the source the test video's frame shows: the source's box
-    // where the test was cut to it when it was made, else its whole frame,
-    // when the sizes are one factor apart, across and down, to within half a
-    // percent (the same picture at one size or two).
+    // Determine which source region the test frame covers: the detected source
+    // box if the encode cropped to it, otherwise the full source frame (provided
+    // horizontal and vertical scale factors agree within 0.5%).
     const std::optional<CropBox> box_shown = source_box_the_test_shows(source_width, source_height, distorted_width,
                                                                        distorted_height, *source_crop);
     if (!box_shown) {
@@ -298,8 +265,8 @@ std::optional<CropBox> box_from_edges(const CropEdges& edges, const VideoInfo& v
     const auto [width, height] = video.frame_size();
     constexpr int smallest_side = 16;
     if (edges.none()) {
-        // Nothing entered is cut but an odd-sized frame's odd line, which every other crop entered, and every
-        // detected box, leaves out too (a frame too small to cut, or of an unknown size, is left whole)
+        // With zero edges, still trim a trailing odd pixel row/column to keep
+        // even dimensions (consistent with manual/detected crops) if >= 16x16.
         const CropBox even{width & ~1, height & ~1, 0, 0};
         const bool cuttable = even.w >= smallest_side && even.h >= smallest_side;
         return cuttable && !even.is_noop(width, height) ? std::optional(even) : std::nullopt;

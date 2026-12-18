@@ -1,12 +1,6 @@
-// The app's log file: what ran, how it went, and every failure in full, so that a failure during an overnight run can
-// still be understood after the app is restarted (the window's tooltips are gone by then). It is written to
-// <user data>/logs/VideoMetricsLab.log, rotated at 5 MB with four older files kept.
-//
-// The app turns it on (start_logging); the command line writes its lines to
-// standard error (log_to_console), and to a file of its own only when asked
-// (--log-file: start_logging_to). Tests log nowhere. The
-// scoring process the app starts (isolated.h) hands its lines to the app,
-// which writes them.
+// Rotating file and console logging for the GUI, CLI, and isolated scoring
+// child processes. Writes to `<user data>/logs/VideoMetricsLab.log` (5 MB
+// rotation, 4 backups kept); child processes forward lines to the parent.
 #pragma once
 
 #include <cstddef>
@@ -21,64 +15,52 @@
 namespace vml::app_log {
 
 inline constexpr std::string_view log_file_name = "VideoMetricsLab.log";
-// Where a crash is reported: the process is gone before anything could
-// reach the main log.
+// Separate crash log written by native crash handlers before process exit.
 inline constexpr std::string_view crash_file_name = "native-crashes.log";
-// What ends the line opening each session, and starts the line opening
-// each run.
+// Marker substrings identifying session-start and run-start log lines.
 inline constexpr std::string_view session_start = " starting ====";
 inline constexpr std::string_view run_start = "Run started:";
-// The most text "Copy log" puts on the clipboard: about what a forum post or
-// chat message takes. A session's log is usually a few kilobytes (a run of
-// four films is about 30 KB), so only an unusually long one is cut.
+// Character cap for "Copy log" clipboard output (Export log saves full files).
 inline constexpr std::size_t share_limit = 60'000;
 
-// A line's level, numbered as Python's logging numbers them. Lines below INFO are not written.
+// Log severity levels (matching Python logging numeric values; < INFO ignored).
 enum class Level { debug = 10, info = 20, warning = 30, error = 40, critical = 50 };
 
-// The folder the log files are in: logs in app_data_folder() (settings.h).
+// Default log directory: `<app_data_folder()>/logs`.
 std::filesystem::path log_dir();
 
-// Starts writing the log (in `directory`, by default log_dir()), and names
-// the calling thread "MainThread". Returns the log file's path, or nothing
-// when it could not be opened: the app runs the same without a log.
+// Opens the rotating log in `directory` (default `log_dir()`) and names the
+// calling thread "MainThread". Returns nullopt if the file cannot be opened.
 std::optional<std::filesystem::path> start_logging(const std::optional<std::filesystem::path>& directory = {});
-// start_logging into `file`, a name of the caller's choosing (the command
-// line's --log-file), its folder made first; added to when it is there
-// already, and rotated as the app's log is (file.1 to file.4).
+// Opens a rotating log at explicit path `file` (used by CLI `--log-file`).
 std::optional<std::filesystem::path> start_logging_to(const std::filesystem::path& file);
-// Undoes start_logging (for tests).
+// Disables file logging (used by unit tests).
 void stop_logging();
 
-// Hands each line to `forward` rather than writing it: how the scoring
-// process gives its lines to the app. An empty function stops it.
+// Redirects log entries to `forward` instead of local files (used by isolated
+// child processes to relay logs to the parent). Pass empty to stop forwarding.
 using Forward = std::function<void(int level, std::string_view name, std::string_view text)>;
 void forward_lines(Forward forward);
 
-// Writes each line at `level` or above to standard error as well, in the command line's form ("<date> <time>,<ms>
-// <LEVEL> <name>: <text>"): its failures always, everything with --verbose.
+// Mirrors entries at or above `level` to stderr (CLI default: errors; --verbose: all).
 void log_to_console(Level level);
 
-// Hands each line log_to_console writes to standard error to `console`
-// instead, as its level's name ("ERROR"), its part's name and its text: how
-// the command line's --progress jsonl writes them as events. An empty
-// function writes them again.
+// Redirects console log lines to `console` (used by CLI `--progress jsonl`).
+// Pass empty to restore stderr output.
 using ConsoleLine = std::function<void(std::string_view level, std::string_view name, std::string_view text)>;
 void console_lines_to(ConsoleLine console);
 
-// Whether a line at `level` goes anywhere, for a caller to skip putting
-// together a line no one keeps.
+// True if entries at `level` have any active sink (file, console, or forwarder).
 bool enabled(Level level);
 
-// A line from the part of the app called `name` ("vml.job_runner"). `text` may run over several lines.
+// Writes a log entry under category `name` (supports multi-line `text`).
 void write(Level level, std::string_view name, std::string_view text);
-// The same with the level's number (a line from the scoring process).
 void write(int level, std::string_view name, std::string_view text);
 
-// Names the calling thread in the lines it writes ("vmaf-cpu-0"). A thread not named is "Thread-" and a number.
+// Sets the thread label printed in log lines (defaults to "Thread-<N>").
 void set_thread_name(std::string name);
 
-// One part of the app's log.
+// Named logger helper for a subsystem.
 class Logger {
 public:
     explicit constexpr Logger(std::string_view name) : name_(name) {}
@@ -92,35 +74,22 @@ private:
     std::string_view name_;
 };
 
-// The log files that have anything in them (the current log, its older
-// rotations and the crash report), sorted by name, for Export log to put in
-// a zip; none when there is no log yet.
+// Returns non-empty log files (current, rotations, and crash log) sorted by name.
 std::vector<std::filesystem::path> log_files(const std::optional<std::filesystem::path>& directory = {});
 
-// Zips those files (log_files) into `destination`, to attach to a report,
-// and returns their names; when there is no log yet, nothing is written and
-// the list is empty. Throws std::runtime_error when a file cannot be read
-// or the zip cannot be written.
+// Zips all non-empty log files into `destination` and returns archived filenames.
+// Writes nothing if no logs exist; throws std::runtime_error on I/O failure.
 std::vector<std::string> export_logs(const std::filesystem::path& destination,
                                      const std::optional<std::filesystem::path>& directory = {});
 
-// The part of the log to paste into a post or chat, and whether it was
-// shortened; nothing when there is no log yet. Throws std::runtime_error
-// when a log file there cannot be read.
-//
-// The text runs from the start of the latest session that calculated
-// metrics to the end of the log, so a run that failed before the app was
-// restarted is still included. If that is longer than `limit` characters,
-// the session's first lines (what the app ran on) are kept with as much of
-// the end as fits, and a line says how many lines were left out. Export log
-// saves all of it.
+// Extracts log text for sharing (starting from the latest session that ran
+// metrics) and returns `{text, was_truncated}`, or nullopt if no log exists.
+// When exceeding `limit`, keeps the session header and tail with an omission note.
 std::optional<std::pair<std::string, bool>> log_text_to_share(const std::optional<std::filesystem::path>& directory = {},
                                                               std::size_t limit = share_limit);
-// The same, of the log's lines.
 std::pair<std::string, bool> text_to_share(const std::vector<std::string>& lines, std::size_t limit = share_limit);
 
-// What this session runs on, for the top of each session's log: the app and
-// `version`, the system and the compiler, the CPU and the memory.
+// Formats startup environment summary lines (version, OS, compiler, CPU, RAM).
 std::vector<std::string> environment_lines(std::string_view version);
 
 }  // namespace vml::app_log

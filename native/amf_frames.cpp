@@ -1,52 +1,13 @@
-// amf_frames: decodes a video on an AMD GPU with AMD's Advanced Media
-// Framework (AMF) and hands back its pictures cropped and laid out as the GPU
-// metrics read them. It is the AMD counterpart of nvdec_frames.cpp and
-// vpl_frames.cpp, with the same C API (gpu_frames.h).
+// amf_frames: AMD GPU hardware decoder using AMD's Advanced Media Framework (AMF) behind `gpu_frames.h`'s
+// C ABI. Dynamically loads `amfrt64.dll` from System32 on a D3D11 device (headers in `native/amf` and
+// `native/vulkan` are MIT).
 //
-// AMF's decoder parses the stream itself: the app feeds it the packets FFmpeg
-// copies out of the container (cpp/core/src/gpu_frames.cpp) with their
-// timestamps, and gets the pictures back in display order. Each is brought to
-// system memory by AMF (Convert to host memory), and nvf_download makes one
-// CPU pass from there into the caller's buffer (Vship's): the crop's luma,
-// U and V split out of their interleaved plane, 10-bit samples aligned as
-// asked (convert_frame). The samples are moved, never computed.
-//
-// Pictures that are scaled are scaled on the GPU instead, from the decoder's
-// Direct3D 11 texture, as soon as they are decoded (d3d11_scale.h's shader);
-// only the scaled picture comes to system memory, into the slot's own
-// buffer. The first pictures are scaled on the CPU as well and compared; if
-// the GPU cannot scale them, or its picture is ever not the CPU's, the CPU
-// scales the rest (gpu_scale::CheckedScaler).
-//
-// amfrt64.dll comes with AMD's graphics driver (System32) and is loaded at run
-// time; this library links nothing of AMD's. The decoder runs on a Direct3D
-// 11 device made on the AMD GPU. The headers in native/amf are the AMF SDK's
-// public ones, those in native/vulkan Khronos' (both MIT).
-//
-// With Params.handover the pictures never come to system memory: AMF's own
-// texture of each (which Direct3D 11 shares) is imported by Vulkan and read
-// where it is. nvf_copy_luma and nvf_copy_planes copy it into Vulkan VMAF's
-// memory. For the other copies it goes into a slot buffer, from which
-// nvf_download_planes copies it into libvmaf's pictures. The slot holds
-// AMF's surface until it is given back (deliver_on_gpu, amd/slots.h).
-// Where Vulkan cannot import AMF's texture, each picture is copied on the
-// GPU into a texture Vulkan shares, and from there by Vulkan into a slot
-// buffer (deliver_through_copies).
-//
-// AMF's decoder is used from one thread only, the one calling nvf_push and
-// nvf_finish: it submits packets, collects pictures, brings them to system
-// memory (or into a slot buffer), and gives back the pictures the caller has
-// released. nvf_pop / nvf_download / nvf_release come from another thread
-// and touch only host memory and the queues, and when handing over, the
-// slot buffers, by GPU copies of their own (amd/slots.h's Slots::copying).
-//
-// Handing over, the pictures are collected by a thread of the decoder's own
-// (collect_thread) instead. A picture's copy waits for its decoding to end.
-// Don't make the thread that submits the packets wait with it: the decoder
-// is idle in between, and the two 4K streams of a VMAF run decoded at 72
-// pictures a second each on a Radeon 780M, where the GPU decodes about 123.
-// nvf_push then only submits (SubmitInput and QueryOutput from two threads,
-// as AMF allows).
+// Three output modes:
+// 1. System memory (default): AMF converts surfaces to host memory; `nvf_download` crops and unpacks via `convert_frame`.
+// 2. Scaled: `d3d11_scale.h` compute shader scales D3D11 textures on the GPU, verified against CPU (`CheckedScaler`).
+// 3. GPU hand-over (`Params.handover`, `amd/slots.h`): holds AMF's shared D3D11 textures directly for Vulkan
+//    (`deliver_held`), or copies via shared textures (`deliver_through_copies`) when direct import is unavailable.
+//    Uses a dedicated `collect_thread` (`QueryOutput`) so `nvf_push` (`SubmitInput`) never stalls behind GPU waits.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -56,7 +17,7 @@
 #include <thread>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
-#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002  // Windows 10 1803; older MinGW headers lack it
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002  // Windows 10 1803+; missing from older MinGW headers.
 #endif
 #include <cstdio>
 #include <deque>
@@ -72,7 +33,7 @@
 #include "d3d11_scale.h"
 #include "frame_queue.h"
 #include "gpu_frames.h"
-// AMF's interfaces overload virtual methods in ways g++ warns about.
+// Suppress `-Woverloaded-virtual` from AMF SDK interface headers.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Woverloaded-virtual"
 #include "amf/components/ComponentCaps.h"
@@ -94,7 +55,7 @@ bool load_amf() {
     std::lock_guard<std::mutex> lock(g_amf_lock);
     if (g_amf_loaded) return true;
     if (!g_amf_error.empty()) return false;
-    // System32's: the copy AMD's driver installs.
+    // Load the driver-installed copy from System32.
     g_amf = LoadLibraryExW(AMF_DLL_NAME, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!g_amf) {
         g_amf_error = "amfrt64.dll (AMD's media library, installed with AMD's graphics driver) is not installed";
@@ -127,11 +88,8 @@ std::string result_text(AMF_RESULT result) {
     return "AMF result " + std::to_string(static_cast<int>(result));
 }
 
-// Each step of a decoder's shutdown, appended to the file VML_AMF_TRACE
-// names, with the thread (scripts/diagnose_amf_close.py): a shutdown that
-// never returns then shows which call it is in. One did on a Radeon 780M,
-// in Terminate, after the decoder had failed on a video it does not decode
-// (see decodes).
+// Appends teardown trace lines to the file named by `VML_AMF_TRACE` (used by `scripts/diagnose_amf_close.py`
+// to diagnose driver hangs inside `Terminate`).
 void trace(const char *step) {
     char path[MAX_PATH];
     DWORD length = GetEnvironmentVariableA("VML_AMF_TRACE", path, sizeof path);
@@ -171,14 +129,9 @@ struct Session {
     }
 };
 
-// Whether the decoder says it gives pictures of this depth and size (its
-// capabilities' output formats and size range), or why not. Its Init does
-// not say: it takes 10-bit H.264, which no AMD GPU decodes, and the pictures
-// were then not the video's (a Radeon 780M, driver 32.0.31041.1004: every
-// picture wrong, VMAF 69.86 for 86.43), or decoding failed part-way with
-// AMF_DIRECTX_FAILED and the decoder's Terminate never returned (driver
-// 32.0.21028.21). A decoder that states no capabilities is believed, but for
-// H.264 above 8 bits.
+// Checks AMF output capabilities for `bit_depth` and `width x height` before `Init()`.
+// Necessary because AMF's `Init()` accepts unsupported 10-bit H.264 and then either outputs garbage
+// or fails mid-stream with `AMF_DIRECTX_FAILED` and hangs in `Terminate()`.
 bool decodes(amf::AMFComponent *decoder, int codec, int bit_depth, int width, int height, std::string &error) {
     const amf::AMF_SURFACE_FORMAT wanted = bit_depth > 8 ? amf::AMF_SURFACE_P010 : amf::AMF_SURFACE_NV12;
     bool format = !(codec == CODEC_H264 && bit_depth > 8), size = true;
@@ -208,8 +161,7 @@ bool decodes(amf::AMFComponent *decoder, int codec, int bit_depth, int width, in
     return format && size;
 }
 
-// AMF's decoder for `codec` at this format and size on the AMD GPU DirectX numbers `adapter` (amd_device.h), or
-// the reason there is none.
+// Creates and initializes an AMF D3D11 decoder session on AMD DXGI adapter `adapter`.
 bool open_session(int adapter, int codec, int bit_depth, int width, int height,
                   const std::vector<unsigned char> &extradata, bool read_on_cpu, Session &s, std::string &error) {
     s.device = amd_video_device(adapter, error);
@@ -231,7 +183,7 @@ bool open_session(int adapter, int codec, int bit_depth, int width, int height,
         s.close();
         return false;
     }
-    // Pictures in display order, with the timestamps given; read on the CPU.
+    // Output in display order with presentation timestamps.
     s.decoder->SetProperty(AMF_VIDEO_DECODER_REORDER_MODE, static_cast<amf_int64>(AMF_VIDEO_DECODER_MODE_REGULAR));
     s.decoder->SetProperty(AMF_TIMESTAMP_MODE, static_cast<amf_int64>(AMF_TS_PRESENTATION));
     s.decoder->SetProperty(AMF_VIDEO_DECODER_SURFACE_CPU, read_on_cpu);
@@ -257,16 +209,14 @@ bool open_session(int adapter, int codec, int bit_depth, int width, int height,
 struct Decoder : FrameQueue {
     Params params{};
     std::vector<unsigned char> extradata;
-    PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
-    gpu_scale::CheckedScaler scaled;  // the scaled pictures (started: there are some)
-    // The hand-over (Params.handover; start_handover); none: the pictures go through system memory.
+    PlaneScaler scaler;  // CPU reference/fallback scaler.
+    gpu_scale::CheckedScaler scaled;  // GPU-scaled frame pool (active when `started()`).
+    // GPU hand-over state (`Params.handover`, `start_handover`); empty when using host memory.
     std::optional<handover::D3d11HandOver> hand_over;
-    ID3D11DeviceContext *immediate = nullptr;  // AMF's device's, used under its LockDX11
-    // Whether AMF's own textures are read where they are (handover::Slots::hold): decided at the first picture.
+    ID3D11DeviceContext *immediate = nullptr;  // AMF D3D11 immediate context (used under `LockDX11`).
+    // Whether AMF textures are held directly (`Slots::hold`); decided on the first decoded frame.
     bool holding = false, holding_decided = false;
-    // Else each picture's crop is copied into shared[0] or shared[1] in turn (the collecting thread only), which Vulkan
-    // imported, and from there into a slot buffer. While one picture is copied into one, the one before goes on from
-    // the other (`pending`, its decoder surface held until its copy is done).
+    // Double-buffered shared textures for fallback copy mode (`deliver_through_copies`, collector thread only).
     ID3D11Texture2D *shared[2] = {nullptr, nullptr};
     int next_shared = 0;
     struct Pending {
@@ -276,24 +226,22 @@ struct Decoder : FrameQueue {
         UINT64 fence = 0;
         amf::AMFSurface *surface = nullptr;
     } pending;
-    handover::DeferredPictures<amf::AMFSurface> deferred;  // (the collecting thread's)
+    handover::DeferredPictures<amf::AMFSurface> deferred;  // Collector thread only.
     Session session;
-    hevc_start::StreamStart hevc_stream;  // (the feeding thread's)
+    hevc_start::StreamStart hevc_stream;  // Feed thread only.
 
-    std::vector<amf::AMFSurface *> slots;  // slot -> picture in host memory, or null
+    std::vector<amf::AMFSurface *> slots;  // Per-slot surface (host or held D3D11), or nullptr.
     std::deque<int> free_slots;
-    std::deque<int> returned;  // released by the caller; given back by the feeding thread
-    // Handing over: the thread collecting the pictures, and its end of the
-    // stream (AMF_EOF after nvf_finish's Drain).
+    std::deque<int> returned;  // Slots released by consumer, recycled by feed/collector thread.
+    // Hand-over collector thread and EOF flag (set on `AMF_EOF` after `Drain()`).
     std::thread collector;
     bool drained = false;
 };
 
-// What changes in the video, once AMF answers AMF_RESOLUTION_CHANGED: it says so of a new bit depth too, and its
-// CurrentSize (the displayed size) tells the two apart. The video is decoded in software after either, and after a
-// change of size each frame scaled (size_changes.h). A size AMF does not tell counts as changed.
+// Classifies `AMF_RESOLUTION_CHANGED` as `FAILURE_FORMAT_CHANGES` (same size, e.g. bit depth changed)
+// or `FAILURE_SIZE_CHANGES` (dimensions changed).
 Failure video_changes(const Decoder &d) {
-    amf::AMFVariantStruct now{};  // (a size holds nothing to free; the AMFVariant class would need ole32)
+    amf::AMFVariantStruct now{};  // Size variant owns no heap resources (avoids ole32 dependency of `AMFVariant`).
     const bool same_size = d.session.decoder->GetProperty(AMF_VIDEO_DECODER_CURRENT_SIZE, &now) == AMF_OK
                            && now.type == amf::AMF_VARIANT_SIZE && now.sizeValue.width == d.params.width
                            && now.sizeValue.height == d.params.height;
@@ -309,7 +257,7 @@ void recycle(Decoder *d) {
             int slot = d->returned.front();
             d->returned.pop_front();
             const uint64_t copied = d->hand_over ? d->hand_over->slots.copy_pending(slot) : 0;
-            if (d->slots[slot]) {  // a scaled picture is its buffer's
+            if (d->slots[slot]) {  // Scaled frames live in `d->scaled` instead of `d->slots`.
                 if (copied && !handover::timeline_reached(copied))
                     d->deferred.add(d->slots[slot], copied);
                 else
@@ -326,7 +274,7 @@ void recycle(Decoder *d) {
     for (amf::AMFSurface *surface : back) surface->Release();
 }
 
-// A free slot, once there is one; -1 when decoding has stopped.
+// Blocks until a free slot is available (recycling returned slots first), or returns -1 if stopped.
 int take_slot(Decoder *d) {
     while (true) {
         recycle(d);
@@ -341,18 +289,18 @@ int take_slot(Decoder *d) {
     }
 }
 
-// A picture in host memory, cropped (and scaled) and planes packed, into `out`.
+// Crops (and optionally scales) a host-memory `AMFSurface` into tightly packed planar `out`.
 bool host_picture(Decoder *d, amf::AMFSurface *surface, uint8_t *out) {
     amf::AMFPlane *luma = surface->GetPlaneAt(0), *chroma = surface->GetPlaneAt(1);
     if (!luma || !chroma || luma->GetHPitch() != chroma->GetHPitch()) return false;
     size_t pitch = static_cast<size_t>(luma->GetHPitch());
     size_t sample = d->params.bit_depth > 8 ? 2 : 1;
-    // A plane's picture can start inside its allocation.
+    // Account for AMF plane offsets inside the underlying allocation.
     const uint8_t *y = static_cast<const uint8_t *>(luma->GetNative()) + luma->GetOffsetY() * pitch
                        + luma->GetOffsetX() * sample;
     const uint8_t *uv = static_cast<const uint8_t *>(chroma->GetNative()) + chroma->GetOffsetY() * pitch
                         + chroma->GetOffsetX() * 2 * sample;
-    if (is_scaled(d->params)) {  // P010: the top bits
+    if (is_scaled(d->params)) {  // P010 stores 10-bit samples in the upper bits (`msb = true`).
         scale_frame(d->params, d->scaler, y, uv, pitch, true, out);
     } else {
         convert_frame(d->params, y, uv, pitch, true, out);
@@ -360,11 +308,10 @@ bool host_picture(Decoder *d, amf::AMFSurface *surface, uint8_t *out) {
     return true;
 }
 
-// AMF's name for which picture of a texture array a surface is, kept on the
-// texture (AMFTextureArrayIndexGUID in AMF's samples and FFmpeg).
+// AMF private-data GUID identifying the texture-array slice index (`AMFTextureArrayIndexGUID`).
 const GUID kTextureArrayIndex = {0x28115527, 0xe7c3, 0x4b66, {0x99, 0xd3, 0x4f, 0x2a, 0xe6, 0xb4, 0x7f, 0xaf}};
 
-// The decoder's picture: its Direct3D 11 texture and which slice of it, or why not.
+// Extracts the underlying D3D11 texture and array slice from an AMF DX11 surface, or sets `why`.
 bool decoder_texture(amf::AMFSurface *surface, ID3D11Texture2D *&texture, UINT &slice, std::string &why) {
     amf::AMFPlane *luma = surface->GetPlaneAt(0);
     if (surface->GetMemoryType() != amf::AMF_MEMORY_DX11 || !luma || !luma->GetNative()) {
@@ -379,13 +326,13 @@ bool decoder_texture(amf::AMFSurface *surface, ID3D11Texture2D *&texture, UINT &
     bool named = SUCCEEDED(texture->GetPrivateData(kTextureArrayIndex, &size, &slice)) && size == sizeof(slice);
     if (!named) slice = 0;
     if (desc.ArraySize != 1 && !named) {
-        why = "AMD's decoder keeps its pictures in one texture";  // which slice is not said
+        why = "AMD's decoder keeps its pictures in one texture";  // Array slice index not provided.
         return false;
     }
     return true;
 }
 
-// The decoder's picture scaled on the GPU into `out`, or why not.
+// Scales a DX11 AMF surface on the GPU into `out` under AMF's D3D11 lock.
 bool scale_on_gpu(Decoder *d, amf::AMFSurface *surface, uint8_t *out, std::string &why) {
     amf::AMFPlane *luma = surface->GetPlaneAt(0);
     ID3D11Texture2D *texture = nullptr;
@@ -397,8 +344,7 @@ bool scale_on_gpu(Decoder *d, amf::AMFSurface *surface, uint8_t *out, std::strin
     return scaled;
 }
 
-// A decoded picture scaled into its slot's buffer and queued for nvf_pop.
-// False when decoding has stopped.
+// Scales a decoded surface into a free slot buffer (GPU with CPU fallback) and queues it for `nvf_pop`.
 bool deliver_scaled(Decoder *d, amf::AMFSurface *surface, long long pts) {
     int slot = take_slot(d);
     if (slot < 0) {
@@ -421,9 +367,7 @@ bool deliver_scaled(Decoder *d, amf::AMFSurface *surface, long long pts) {
     return true;
 }
 
-// The pending picture finished: its copy waited for, its surface given back
-// to the decoder, the copy taken on by Vulkan into its slot, and the slot
-// queued for nvf_pop. False when decoding has stopped.
+// Waits for the previous fallback shared-texture D3D11 copy, converts it into its Vulkan slot buffer, and queues it.
 bool finish_pending(Decoder *d) {
     Decoder::Pending p = d->pending;
     d->pending = Decoder::Pending();
@@ -444,10 +388,8 @@ bool finish_pending(Decoder *d) {
     return true;
 }
 
-// A decoded picture handed over (Params.handover), held: AMF's texture
-// imported by Vulkan (the first time it comes), the slot holding the surface
-// and queued for nvf_pop. False when it cannot be (`surface` is then still
-// the caller's), or decoding has stopped (`stopped`).
+// Attempts direct Vulkan texture-hold hand-over for `surface`; returns false if the texture cannot be
+// imported directly (caller falls back to `deliver_through_copies`), or sets `stopped` if decoding stopped.
 bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Texture2D *texture, UINT slice,
                   bool &stopped) {
     stopped = false;
@@ -461,7 +403,7 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
         trace(("hand-over: through Direct3D 11's copies from now on: " + why).c_str());
         return false;
     }
-    bool full;  // every slot unconfirmed or the caller's: those decoded first, so that the caller can go on
+    bool full;  // If no slot is free, flush all unconfirmed frames so the consumer can drain and release one.
     {
         std::lock_guard<std::mutex> guard(d->mutex);
         full = d->free_slots.empty() && d->returned.empty();
@@ -480,15 +422,14 @@ bool deliver_held(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Tex
     d->hand_over->slots.hold(slot, source, left, top);
     {
         std::lock_guard<std::mutex> guard(d->mutex);
-        d->slots[slot] = surface;  // given back to AMF when the slot is (recycle)
+        d->slots[slot] = surface;  // Released back to AMF in `recycle()` once the slot and copies finish.
     }
     d->hand_over->expect(slot, pts, decoded);
     stopped = !d->hand_over->confirm(false);
     return true;
 }
 
-// A decoded picture handed over (Params.handover): held where Vulkan can
-// read AMF's texture (deliver_held); otherwise copied (deliver_through_copies).
+// Delivers a GPU hand-over frame via direct texture hold (`deliver_held`) or fallback shared-texture copy.
 bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Texture2D *texture,
                             UINT slice);
 
@@ -508,7 +449,7 @@ bool deliver_on_gpu(Decoder *d, amf::AMFSurface *surface, long long pts) {
     if (d->holding) {
         bool stopped = false;
         if (deliver_held(d, surface, pts, texture, slice, stopped)) return !stopped;
-        d->holding = false;  // through Direct3D 11's copies from now on, after the held ones
+        d->holding = false;  // Direct hold unsupported; drain held frames and switch permanently to fallback copies.
         if (!d->hand_over->confirm(true)) {
             surface->Release();
             return false;
@@ -517,10 +458,8 @@ bool deliver_on_gpu(Decoder *d, amf::AMFSurface *surface, long long pts) {
     return deliver_through_copies(d, surface, pts, texture, slice);
 }
 
-// A decoded picture handed over by copies: its crop copied by Direct3D 11
-// into the next shared texture, then (once the next picture's copy is under
-// way) by Vulkan into a slot buffer, and queued for nvf_pop. False when
-// decoding has stopped.
+// Fallback hand-over path: copies the crop into the alternating shared D3D11 texture, completes the prior
+// frame's Vulkan conversion, and records this frame as `d->pending`.
 bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts, ID3D11Texture2D *texture,
                             UINT slice) {
     int slot = take_slot(d);
@@ -539,7 +478,7 @@ bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts,
     d->immediate->CopySubresourceRegion(d->shared[index], 0, 0, 0, 0, texture, slice, &box);
     const UINT64 copied = d->hand_over->signal();
     d->session.context->UnlockDX11();
-    if (!finish_pending(d)) {  // the picture before, from the other texture
+    if (!finish_pending(d)) {  // Finish the previous picture from the other shared texture.
         surface->Release();
         return false;
     }
@@ -547,8 +486,7 @@ bool deliver_through_copies(Decoder *d, amf::AMFSurface *surface, long long pts,
     return true;
 }
 
-// The hand-over's start: the Vulkan device on the decoder's GPU, the two
-// shared textures of the crop, and Vulkan's imports of them; or why not.
+// Initializes Vulkan hand-over and the two shared D3D11 fallback textures.
 bool start_handover(Decoder *d, std::string &why) {
     handover::D3d11HandOver &h = d->hand_over.emplace(*d);
     if (!h.start(d->session.device, d->params, why)) return false;
@@ -580,12 +518,11 @@ bool start_handover(Decoder *d, std::string &why) {
     }
     d->session.device->GetImmediateContext(&d->immediate);
     const bool made = h.slots.make(d->params, textures, why);
-    for (HANDLE texture : textures) CloseHandle(texture);  // Vulkan holds the textures' memory now
+    for (HANDLE texture : textures) CloseHandle(texture);  // Vulkan now holds its own references.
     return made;
 }
 
-// One picture from the decoder: checked, brought to host memory and queued
-// for nvf_pop once a slot is free. False when decoding has stopped.
+// Validates one decoded `AMFData` surface and dispatches it to scaled, hand-over, or host-memory delivery.
 bool deliver(Decoder *d, amf::AMFData *data) {
     amf::AMFSurface *surface = nullptr;
     data->QueryInterface(amf::AMFSurface::IID(), reinterpret_cast<void **>(&surface));
@@ -597,7 +534,7 @@ bool deliver(Decoder *d, amf::AMFData *data) {
     }
     amf::AMFPlane *luma = surface->GetPlaneAt(0);
     amf::AMF_SURFACE_FORMAT expected = d->params.bit_depth > 8 ? amf::AMF_SURFACE_P010 : amf::AMF_SURFACE_NV12;
-    if (surface->GetFormat() != expected || !luma) {  // the decoder's failure, not a video of another size
+    if (surface->GetFormat() != expected || !luma) {  // Format mismatch is a decoder error, not a size change.
         surface->Release();
         d->fail("a picture is not 4:2:0 at the video's depth");
         return false;
@@ -633,7 +570,7 @@ bool deliver(Decoder *d, amf::AMFData *data) {
     return true;
 }
 
-// Collects every picture the decoder has ready. `draining`: until its end.
+// Polls AMF for all ready output frames (when `draining`, loops until `AMF_EOF` or stall timeout).
 bool collect(Decoder *d, bool draining) {
     StuckWatch watch(*d);
     while (!d->stopped()) {
@@ -647,7 +584,7 @@ bool collect(Decoder *d, bool draining) {
         if (result == AMF_REPEAT || result == AMF_OK) {
             if (!draining) return true;
             if (watch.gave_up()) return false;
-            Sleep(1);  // draining: the last pictures are still being decoded
+            Sleep(1);  // Wait briefly for remaining frames while draining.
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED || result == AMF_RESOLUTION_UPDATED) {
@@ -660,9 +597,7 @@ bool collect(Decoder *d, bool draining) {
     return false;
 }
 
-// Asks the decoder for its last pictures, and returns its answer. Full: it did
-// nothing, and is asked again once pictures have left (as FFmpeg's AMF code
-// does), until it is given up on.
+// Sends `Drain()` to AMF, retrying while `AMF_INPUT_FULL` until accepted or stalled.
 AMF_RESULT drain(Decoder *d) {
     StuckWatch watch(*d);
     AMF_RESULT result = d->session.decoder->Drain();
@@ -674,27 +609,25 @@ AMF_RESULT drain(Decoder *d) {
     return result;
 }
 
-// Handing over: the pictures collected as they are decoded, until the end
-// of the stream or decoding stops. Between pictures it waits half a
-// millisecond at a time (a high-resolution timer: Sleep's can be 15.6 ms).
+// Dedicated output-polling thread for hand-over mode, using a 0.5 ms high-resolution waitable timer
+// (since `Sleep(1)` can sleep up to 15.6 ms) until `AMF_EOF` or stop.
 void collect_thread(Decoder *d) {
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     auto nap = [timer] {
         LARGE_INTEGER due;
-        due.QuadPart = -5000;  // 0.5 ms, in 100 ns units, relative
+        due.QuadPart = -5000;  // 0.5 ms relative timeout in 100 ns units.
         if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
             WaitForSingleObject(timer, 100);
         else
             Sleep(1);
     };
     while (!d->stopped()) {
-        // The surfaces of the pictures the caller has given back, back to the
-        // decoder: holding AMF's pictures, it decodes no more without them.
+        // Return released surfaces to AMF so its decoder pool does not starve.
         recycle(d);
         amf::AMFData *data = nullptr;
         AMF_RESULT result = d->session.decoder->QueryOutput(&data);
         if (result == AMF_EOF) {
-            if (!d->hand_over->confirm(true) || !finish_pending(d)) break;  // the last pictures
+            if (!d->hand_over->confirm(true) || !finish_pending(d)) break;  // Flush final frames.
             std::lock_guard<std::mutex> guard(d->mutex);
             d->drained = true;
             d->changed.notify_all();
@@ -706,7 +639,7 @@ void collect_thread(Decoder *d) {
         }
         if (result == AMF_REPEAT || result == AMF_OK) {
             if (!d->hand_over->confirm(false)) break;
-            nap();  // the next picture is still being decoded
+            nap();  // Next picture is still decoding.
             continue;
         }
         if (result == AMF_RESOLUTION_CHANGED || result == AMF_RESOLUTION_UPDATED)
@@ -728,14 +661,14 @@ void destroy(Decoder *d) {
         d->collector.join();
     }
     trace("close: releasing the pictures held");
-    if (d->hand_over) d->hand_over->slots.finish_copies();  // (the copies still reading them)
+    if (d->hand_over) d->hand_over->slots.finish_copies();  // Wait for async GPU copies before releasing surfaces.
     for (amf::AMFSurface *surface : d->slots) {
         if (surface) surface->Release();
     }
     for (amf::AMFSurface *surface : d->deferred.take_all()) surface->Release();
-    d->hand_over.reset();  // before the textures Vulkan imported
+    d->hand_over.reset();  // Destroy Vulkan imports before releasing D3D11 textures.
     if (d->immediate) d->immediate->Release();
-    if (d->pending.surface) d->pending.surface->Release();  // decoding stopped with a copy pending
+    if (d->pending.surface) d->pending.surface->Release();  // Release in-flight fallback surface if stopped early.
     for (ID3D11Texture2D *texture : d->shared) {
         if (texture) texture->Release();
     }
@@ -759,8 +692,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         copy_text(error, error_size, g_amf_error);
         return nullptr;
     }
-    // Widened pictures are decoded as without the hand-over, whose shader
-    // does not widen (amf_handover.slang).
+    // Reject hand-over with scaling, widening, or odd crops (`amf_handover.slang` does not widen/scale).
     if (!params_valid(*params) || !amf_codec(params->codec)
         || (params->handover && (is_scaled(*params) || params->widen || (params->crop_w & 1) || (params->crop_h & 1)))) {
         copy_text(error, error_size, "invalid decoder parameters");
@@ -780,7 +712,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         destroy(d);
         return nullptr;
     }
-    // Scaled pictures stay on the GPU, to be scaled there.
+    // Keep scaled surfaces on the GPU for D3D11 compute scaling unless CPU scaling is forced.
     if (is_scaled(d->params) && d->params.cpu_scaling != 1) d->scaled.start(d->params);
     std::string text;
     if (!open_session(params->device, params->codec, params->bit_depth, params->width, params->height, d->extradata,
@@ -824,14 +756,13 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         if (result == AMF_INPUT_FULL || result == AMF_DECODER_NO_FREE_SURFACES) {
             if (watch.gave_up()) break;
             if (d->hand_over) {
-                // Its queue is full: once the collecting thread has taken a
-                // picture (or a millisecond on), try again.
+                // Input queue full: wait briefly for `collect_thread` to drain a frame and retry.
                 std::unique_lock<std::mutex> guard(d->mutex);
                 d->changed.wait_for(guard, std::chrono::milliseconds(1), [d] { return d->failed || d->aborted; });
                 if (d->failed || d->aborted) break;
                 continue;
             }
-            // Its queue is full: take its pictures, then try again.
+            // Input queue full: drain ready outputs on this thread before retrying.
             if (!collect(d, false)) break;
             Sleep(1);
             continue;
@@ -855,7 +786,7 @@ NVF_API int nvf_finish(void *handle) {
         AMF_RESULT result = drain(d);
         if (result != AMF_OK && !d->stopped()) {
             d->fail("Finishing the video failed (" + result_text(result) + ")");
-        } else if (d->hand_over) {  // the collecting thread takes the rest, to the end
+        } else if (d->hand_over) {  // Wait for `collect_thread` to reach `AMF_EOF`.
             StuckWatch watch(*d);
             std::unique_lock<std::mutex> guard(d->mutex);
             while (!d->changed.wait_for(guard, std::chrono::milliseconds(50),
@@ -878,11 +809,11 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
     return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
 }
 
-// Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
+// Downloads `slot`'s cropped (and optionally scaled) frame into tightly packed planar `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (d->hand_over) return d->hand_over->result(d->hand_over->slots.download(slot, host));
-    if (d->scaled.started()) {  // scaled when it was decoded
+    if (d->scaled.started()) {  // Already scaled into `d->scaled` on decode.
         d->scaled.copy(slot, host);
         return 0;
     }
@@ -914,12 +845,12 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 
 NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
-// Why the pictures are scaled on the CPU, when the GPU was to scale them.
+// Copies the CPU-scaling fallback reason into `out` and returns its length.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
     return static_cast<Decoder *>(handle)->scaled.note_text(out, size);
 }
 
-// Whether AMD's GPU decoder decodes `codec` 4:2:0 at `bit_depth` and this size.
+// Returns 1 if AMF supports 4:2:0 `codec` at `bit_depth` and `width x height` on `device`, or 0 with `error`.
 NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     if (!load_amf()) {
         copy_text(error, error_size, g_amf_error);

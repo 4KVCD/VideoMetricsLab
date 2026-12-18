@@ -27,12 +27,11 @@ namespace vml::app_log {
 
 namespace {
 
-// Rotated before a line would take the file to 5 MB, with four older files
-// kept: 25 MB at most.
+// Rotate before exceeding 5 MB, keeping 4 backups (25 MB max total).
 constexpr std::uintmax_t max_bytes = 5 * 1024 * 1024;
 constexpr int backups = 4;
 
-// Each line ends as a text file's lines do on the system.
+// Native line ending for log files.
 #ifdef _WIN32
 constexpr std::string_view newline = "\r\n";
 #else
@@ -43,13 +42,13 @@ constexpr int info = static_cast<int>(Level::info);
 
 struct State {
     std::mutex mutex;
-    std::ofstream file;  // the log, while it is written
+    std::ofstream file;                // active log file stream
     std::filesystem::path path;
-    std::uintmax_t size = 0;  // the log's length in bytes
-    std::uintmax_t next_rotation = 0;  // the length to try again at, after a rotation that failed
+    std::uintmax_t size = 0;           // current log file size in bytes
+    std::uintmax_t next_rotation = 0;  // backoff size threshold after a failed rotation
     Forward forward;
-    std::optional<int> console;  // the lowest level written to standard error
-    ConsoleLine console_line;    // where those go instead (console_lines_to)
+    std::optional<int> console;        // minimum level written to stderr
+    ConsoleLine console_line;          // custom stderr sink (console_lines_to())
 };
 
 State& state() {
@@ -57,12 +56,11 @@ State& state() {
     return instance;
 }
 
-// The lowest level a line must have to go anywhere, read without the lock
-// by enabled(); above every level while lines go nowhere.
+// Lock-free minimum active log level for enabled() (`nowhere` when no sink is active).
 constexpr int nowhere = std::numeric_limits<int>::max();
 std::atomic<int> threshold{nowhere};
 
-// threshold, after a change to where lines go; with the lock held.
+// Recomputes `threshold` under `log.mutex`.
 void update_threshold(const State& log) {
     int lowest = log.forward || log.file.is_open() ? info : nowhere;
     if (log.console) {
@@ -71,10 +69,8 @@ void update_threshold(const State& log) {
     threshold = lowest;
 }
 
-// The calling thread's name, in plain characters, with nothing to destroy
-// when the thread ends. Don't keep a std::string in thread-local storage:
-// MinGW's emulated thread-local storage corrupts the heap as threads holding
-// one end (6 runs in 20 of a test whose lanes end at once).
+// Fixed-size POD buffer for thread names (no destructor): MinGW's emulated TLS
+// corrupts the heap when threads holding a thread_local std::string exit concurrently.
 constexpr std::size_t name_room = 64;
 thread_local std::array<char, name_room> thread_name{};
 std::atomic<int> unnamed_threads{0};
@@ -103,7 +99,7 @@ std::string level_name(int level) {
     }
 }
 
-// The local time now, as "2026-10-14 10:21:36" and its milliseconds.
+// Returns local timestamp ("YYYY-MM-DD HH:MM:SS") and milliseconds.
 std::pair<std::string, int> timestamp() {
     const auto now = std::chrono::system_clock::now();
     const auto since_epoch = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
@@ -120,8 +116,8 @@ std::string three_digits(int milliseconds) {
     return digits;
 }
 
-// "2026-10-14 10:21:36.123 INFO    [MainThread] vml.job_runner: text": a line of the log's file, the line breaks in
-// `text` the system's own.
+// Formats a log file line ("YYYY-MM-DD HH:MM:SS.mmm LEVEL   [Thread] name: text")
+// with native line endings.
 std::string file_line(int level, std::string_view name, std::string_view text) {
     const auto [stamp, milliseconds] = timestamp();
     std::string level_text = level_name(level);
@@ -141,9 +137,7 @@ std::string file_line(int level, std::string_view name, std::string_view text) {
     return line;
 }
 
-// "2026-10-14 10:21:36,123 ERROR vml.job_runner: text", as the command line's
-// logging.basicConfig writes a line to standard error ("%(asctime)s
-// %(levelname)s %(name)s: %(message)s").
+// Formats a stderr line matching Python logging.basicConfig ("YYYY-MM-DD HH:MM:SS,mmm LEVEL name: text").
 std::string console_line(int level, std::string_view name, std::string_view text) {
     const auto [stamp, milliseconds] = timestamp();
     return stamp + "," + three_digits(milliseconds) + " " + level_name(level) + " " + std::string(name) + ": " +
@@ -156,9 +150,8 @@ std::filesystem::path numbered(const std::filesystem::path& path, int number) {
     return rotated;
 }
 
-// Each older file one number up, the oldest dropped, the log the first of them, and a new log started. A log another
-// program holds stays where it is with the older ones, the log goes on in it, and this is tried again only after
-// another bit of log.
+// Rotates log files (.1 .. .4). If another process holds the log open, reopens
+// it and backs off rotation by max_bytes/8 rather than failing every write.
 void rotate(State& log) {
     log.file.close();
     std::error_code error;
@@ -185,7 +178,7 @@ void rotate(State& log) {
     std::filesystem::remove(first, error);
     std::filesystem::rename(moved, first, error);
     if (error) {
-        std::filesystem::rename(moved, log.path, error);  // goes on in it rather than leave it under another name
+        std::filesystem::rename(moved, log.path, error);  // restore original path rather than leaving .rotating behind
     }
     log.file.open(log.path, std::ios::binary | std::ios::app);
     const std::uintmax_t size = std::filesystem::file_size(log.path, error);
@@ -212,7 +205,7 @@ void write_line(int level, std::string_view name, std::string_view text) {
         return;
     }
     const std::string line = file_line(level, name, text);
-    // An empty log is never rotated, however long the line.
+    // Never rotate an empty log file regardless of line length.
     if (log.size > 0 && log.size + line.size() >= std::max<std::uintmax_t>(max_bytes, log.next_rotation)) {
         rotate(log);
     }
@@ -305,11 +298,11 @@ void write(int level, std::string_view name, std::string_view text) {
 void set_thread_name(std::string name) { name_this_thread(name); }
 
 std::vector<std::filesystem::path> log_files(const std::optional<std::filesystem::path>& directory) {
-    // The files named *.log*: the log, its rotations, the crash report.
+    // Collect all non-empty *.log* files (active log, rotated backups, crash reports).
     const std::filesystem::path folder = directory.value_or(log_dir());
     std::vector<std::filesystem::path> files;
     std::error_code error;
-    // increment(error), not a range-for: its ++ throws if reading fails.
+    // Use increment(error) instead of range-for so directory read errors don't throw.
     for (std::filesystem::directory_iterator entry(folder, error);
          !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
         const std::string name = platform::path_text(entry->path().filename());
@@ -348,7 +341,7 @@ std::optional<std::pair<std::string, bool>> log_text_to_share(const std::optiona
     const std::filesystem::path folder = directory.value_or(log_dir());
     const std::filesystem::path current = folder / log_file_name;
     std::vector<std::filesystem::path> files;
-    for (int number = backups; number > 0; --number) {  // the oldest first
+    for (int number = backups; number > 0; --number) {  // oldest backup first
         files.push_back(numbered(current, number));
     }
     files.push_back(current);
@@ -387,8 +380,7 @@ std::pair<std::string, bool> text_to_share(const std::vector<std::string>& all_l
     if (all_lines.empty()) {
         return {std::string(), false};
     }
-    // From the session that started the latest run (or, with no run, the
-    // latest line's session).
+    // Start from the session containing the latest run (or the latest session if none).
     std::size_t last_run = all_lines.size() - 1;
     for (std::size_t i = all_lines.size(); i-- > 0;) {
         if (all_lines[i].find(run_start) != std::string::npos) {
@@ -408,14 +400,13 @@ std::pair<std::string, bool> text_to_share(const std::vector<std::string>& all_l
     if (python_length(text) <= limit) {
         return {std::move(text), false};
     }
-    // The session's first lines (what the app ran on: version, system, CPU,
-    // FFmpeg, GPUs), within a quarter of the limit.
+    // Keep up to 12 header lines (version, OS, CPU, FFmpeg, GPUs) within 25% of `limit`.
     std::size_t head = 0;
     while (head < std::min<std::size_t>(lines.size(), 12) &&
            python_length(joined(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(head) + 1)) <= limit / 4) {
         ++head;
     }
-    // Then as many of the last lines as fit.
+    // Fill the remaining budget with as many trailing lines as fit.
     const std::size_t head_length = python_length(joined(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(head)));
     long long budget = static_cast<long long>(limit) - static_cast<long long>(head_length) - 120;
     std::size_t tail_start = lines.size();
@@ -443,7 +434,7 @@ std::vector<std::string> environment_lines(std::string_view version) {
             std::to_string(platform::logical_cores()) + " logical processors",
     };
     if (const std::optional<unsigned long long> memory = platform::total_memory()) {
-        // Whole gigabytes, a half to the even one.
+        // Round to nearest whole GB (half-to-even).
         const double gigabytes = static_cast<double>(*memory) / (1024.0 * 1024.0 * 1024.0);
         lines.push_back("Memory: " + std::to_string(static_cast<long long>(std::nearbyint(gigabytes))) + " GB");
     }

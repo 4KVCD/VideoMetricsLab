@@ -1,6 +1,5 @@
-// The scores FFmpeg writes: libvmaf's JSON log, read as it streams past,
-// and xpsnr's stats file, as one run's per-frame scores (ParsedScores), and
-// a ranged run's cut to its range.
+// Parsers for FFmpeg score logs (streaming SAX parser for libvmaf JSON and regex parser
+// for XPSNR stats) plus frame-range trimming (ffmpeg_run_parts.h).
 #include "ffmpeg_run_parts.h"
 
 #include <nlohmann/json.hpp>
@@ -20,15 +19,14 @@ namespace {
 
 using namespace run_parts;
 
-// Reads libvmaf's JSON log as it streams past, keeping only the per-frame scores the app uses. A feature-length log
-// runs to hundreds of megabytes, and a parsed copy of the whole of it to gigabytes; this keeps four bytes per score. It
-// reads the root's "frames", each frame's "frameNum" and its "metrics", the last of a key given twice.
+// Streaming SAX parser for libvmaf JSON logs that retains only 4 bytes per score
+// (avoiding multi-GB DOM trees on feature-length films). Uses last-wins for duplicate keys.
 class LogReader final : public nlohmann::json::json_sax_t {
 public:
     explicit LogReader(const std::map<int, double>& xpsnr) : xpsnr_(xpsnr) {}
 
     std::vector<int> frames;
-    std::map<std::string, std::vector<float>> scores;  // by metric, those a frame has a score of
+    std::map<std::string, std::vector<float>> scores;  // metric key -> per-frame scores
 
     bool null() override { return value(std::nullopt); }
     bool boolean(bool) override { return value(std::nullopt); }
@@ -49,7 +47,7 @@ public:
                     next_ = Next::frame_number;
                 } else if (name == "metrics") {
                     next_ = Next::metrics;
-                    frame_.metrics_is_object = false;  // until it is seen to be one
+                    frame_.metrics_is_object = false;  // set true when start_object() enters "metrics"
                     frame_.present.fill(false);
                     frame_.number_of.fill(std::nullopt);
                 }
@@ -86,8 +84,7 @@ public:
     bool start_array(std::size_t) override {
         const bool frames_array = !open_.empty() && open_.back() == Place::root && next_ == Next::frames;
         if (frames_array) {
-            // The last "frames" is the one read, as by a parser that keeps the
-            // last of a key given twice.
+            // Match DOM last-key-wins semantics if "frames" appears more than once.
             frames.clear();
             scores.clear();
         }
@@ -104,12 +101,12 @@ public:
     }
 
 private:
-    // What an open object or array is.
+    // Parser nesting state for open JSON objects/arrays.
     enum class Place { root, frames, frame, metrics, other };
-    // What the value after a key is.
+    // Expected role of the upcoming JSON value after a key.
     enum class Next { other, frames, frame_number, metrics };
 
-    // The metric keys whose presence and numbers a frame is read for.
+    // Metric keys extracted from each frame's "metrics" object.
     static constexpr std::array<const char*, 7> metric_keys{"vmaf",   "vmaf_neg",   "vmaf_v1", "psnr_y",
                                                             "psnr",   "float_ssim", "ssim"};
     enum Metric { vmaf, vmaf_neg, vmaf_v1, psnr_y, psnr, float_ssim, ssim };
@@ -152,7 +149,7 @@ private:
         return true;
     }
 
-    // Keeps a frame's scores, if it has any of the metrics the app reads.
+    // Commits the finished frame's scores if its "metrics" object contained any known key.
     void finish_frame() {
         const bool has_any =
             frame_.metrics_is_object && std::any_of(frame_.present.begin(), frame_.present.end(), [](bool p) { return p; });
@@ -160,8 +157,7 @@ private:
             return;
         }
         const int frame_number = frame_.number.value_or(static_cast<int>(frames.size()));
-        // A real 0.0 is a score: "psnr" is read only where "psnr_y" has no
-        // number, not where it is zero.
+        // Preserve exact 0.0 scores: only fall back from psnr_y/float_ssim when absent.
         const auto first = [this](Metric a, Metric b) {
             return frame_.number_of[a] ? frame_.number_of[a] : frame_.number_of[b];
         };
@@ -175,12 +171,12 @@ private:
         keep("vmaf_v1", frame_.number_of[vmaf_v1]);
     }
 
-    // The last of `frames`' score of a metric: NaN where it has none, as for the frames before the metric's first one.
+    // Appends `score` (or NaN if missing) to `scores[key]`, backfilling prior frames with NaN.
     void keep(const std::string& key, const std::optional<double>& score) {
         auto kept = scores.find(key);
         if (kept == scores.end()) {
             if (!score) {
-                return;  // so far, the run did not ask for it
+                return;  // metric not present in this log so far
             }
             kept = scores.emplace(key, std::vector<float>(frames.size() - 1, std::nanf(""))).first;
         }
@@ -188,9 +184,9 @@ private:
     }
 
     const std::map<int, double>& xpsnr_;
-    std::vector<Place> open_;  // the objects and arrays open, outermost first
+    std::vector<Place> open_;            // stack of open JSON containers (outermost first)
     Next next_ = Next::other;
-    std::optional<std::size_t> metric_;  // the metric key just read, if it is one
+    std::optional<std::size_t> metric_;  // active metric key inside "metrics" object
     Frame frame_;
 };
 

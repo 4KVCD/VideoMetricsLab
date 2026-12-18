@@ -15,16 +15,14 @@ namespace vml::app {
 
 namespace {
 
-// Room around the plotting area for the axes' labels, the legend and the
-// BD-rate label.
+// Plot area margins for axis labels, legend, and BD-rate header.
 constexpr int margin_left = 58;
 constexpr int margin_right = 16;
 constexpr int margin_top = 30;
 constexpr int margin_bottom = 40;
 constexpr double dot_radius = 4.0;
 
-// The lowest and highest of `values`, widened by `pad` of their span on each
-// side (a span of nothing by `flat` either way).
+// Return [min, max] of `values` padded by `pad` * span (or +/- `flat` if constant).
 std::pair<double, double> padded_range(const std::vector<double>& values, double pad, double flat) {
     const auto [lowest, highest] = std::ranges::minmax(values);
     const double span = highest - lowest;
@@ -34,8 +32,7 @@ std::pair<double, double> padded_range(const std::vector<double>& values, double
     return {lowest - span * pad, highest + span * pad};
 }
 
-// A rate as an axis label: "500", "2k", "1.5k", "20k"; with the digits
-// that tell it from a tick `gap` away ("10.05k" next to "10.1k").
+// Format a bitrate tick ("500", "2k", "1.5k") with enough precision to distinguish adjacent ticks `gap` apart.
 QString rate_label(double kbps, double gap) {
     const int digits = std::max(3, static_cast<int>(std::floor(std::log10(kbps)) - std::floor(std::log10(gap))) + 1);
     return kbps >= 1000 ? QString::number(kbps / 1000, 'g', digits) + QStringLiteral("k")
@@ -57,10 +54,7 @@ std::vector<double> rate_ticks(double lo, double hi) {
     if (ticks.size() >= 2) {
         return ticks;
     }
-    // A range within a step of those (622 to 861 kb/s, between 500 and
-    // 1000): round rates evenly spaced across it as well. A 1, 2 or 5 times
-    // a power of ten step for about 5 across is at most half the range, so
-    // 2 at least fall in it.
+    // Narrow bitrate span with <2 decade ticks: add linear nice ticks across the range.
     const double low = std::pow(10.0, lo);
     const double high = std::pow(10.0, hi);
     const double step = nice_value_step(high - low, 5);
@@ -75,10 +69,10 @@ std::vector<double> rate_ticks(double lo, double hi) {
 
 namespace {
 
-// The decimals that tell ticks `step` apart: 0 for 5, 1 for 0.5, 2 for 0.02.
+// Decimal places needed to distinguish ticks spaced by `step`.
 int decimals_for(double step) { return std::max(0, static_cast<int>(std::ceil(-std::log10(step) - 1e-9))); }
 
-// The chart's label, bold, at the top left above the plotting area.
+// Draw bold BD-rate header label above the top-left of the plot area.
 void draw_label(QPainter& painter, const QRect& area, const QString& label, const QColor& text) {
     QFont bold = painter.font();
     bold.setBold(true);
@@ -142,7 +136,7 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
     }
     const Plot& plot = *plot_;
 
-    // The axes' ranges, from every dot and every curve's point
+    // Compute axis bounds across all measured dots and interpolated curve points.
     std::vector<double> log_rates;
     std::vector<double> scores;
     for (const Curve* curve : {&plot.anchor, &plot.test}) {
@@ -154,7 +148,7 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
         }
     }
     if (log_rates.empty()) {
-        draw_label(painter, area, plot.label, colours.text);  // the n/a and why: there is no encode to draw
+        draw_label(painter, area, plot.label, colours.text);  // Show N/A reason when no points exist.
         return;
     }
     const auto [x_low, x_high] = padded_range(log_rates, 0.05, 0.1);
@@ -165,12 +159,12 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
     const auto y_of = [&](double score) {
         double fraction = (score - y_low) / (y_high - y_low);
         if (plot.lower_is_better) {
-            fraction = 1 - fraction;  // up is better on every chart
+            fraction = 1 - fraction;  // Invert Y so higher is always better.
         }
         return area.bottom() - fraction * area.height();
     };
 
-    // The scores both curves cover, shaded across the plot
+    // Shade the overlapping score interval used for BD-rate integration.
     const QColor test_colour = theme::color("link", dark);
     if (const std::optional<std::pair<double, double>> shared = shared_scores()) {
         QColor shade = test_colour;
@@ -180,7 +174,7 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
         painter.fillRect(QRectF(area.left(), top, area.width(), bottom - top), shade);
     }
 
-    // The grid, its labels and the axes' names
+    // Draw grid lines, axis frame, tick labels, and axis titles.
     painter.setPen(colours.grid);
     const double score_step = nice_value_step(y_high - y_low, 6);
     const int score_decimals = decimals_for(score_step);
@@ -203,7 +197,7 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
         painter.drawText(QRectF(0, y_of(score) - text_height / 2.0, margin_left - 6, text_height),
                          Qt::AlignRight | Qt::AlignVCenter, label);
     }
-    double kbps_gap = std::numeric_limits<double>::infinity();  // the closest two ticks', for their labels' digits
+    double kbps_gap = std::numeric_limits<double>::infinity();  // Smallest gap between adjacent ticks.
     for (std::size_t i = 1; i < kbps_ticks.size(); ++i) {
         kbps_gap = std::min(kbps_gap, kbps_ticks[i] - kbps_ticks[i - 1]);
     }
@@ -220,8 +214,7 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
                      plot.metric_label);
     painter.restore();
 
-    // The curves and their dots: the anchor's dashed and grey, the test's
-    // solid in the accent colour
+    // Draw anchor (dashed muted) and test (solid accent) curves and dots.
     const QColor anchor_colour = theme::color("muted", dark);
     painter.setClipRect(area);
     for (const auto& [curve, colour, style] : {std::tuple{&plot.anchor, anchor_colour, Qt::DashLine},
@@ -244,7 +237,7 @@ void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours,
     }
     painter.setClipping(false);
 
-    // The BD-rate at the top left, the legend at the top right
+    // Draw BD-rate label (top-left) and legend (top-right).
     draw_label(painter, area, plot.label, colours.text);
     int right = area.right();
     for (const auto& [curve, colour, style] : {std::tuple{&plot.test, test_colour, Qt::SolidLine},

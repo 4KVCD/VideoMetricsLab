@@ -1,6 +1,5 @@
-// The app's tabs: Ctrl+Tab and Ctrl+Page between tabs, tab
-// widgets that keep the focus where it was, and a row of pills for a few
-// tabs.
+// Tab widget helpers: focus preservation on tab clicks, Ctrl+Tab / Ctrl+Page navigation,
+// precision-touchpad wheel accumulation, QuietTabWidget, WatchedTabBar, and wrapping TabPills.
 #pragma once
 
 #include <QTabBar>
@@ -16,62 +15,40 @@ class QWheelEvent;
 
 namespace vml::app {
 
-// A click on one of `tabs`' tabs leaves the focus where it was outside the
-// pages, and nowhere in them: Qt moves the focus from the page it leaves to
-// the first control of the one it shows (QStackedLayout), so once a box on a
-// page had been clicked, every tab clicked then had its first box focused
-// (Video Compare's Zoom, Videos' reference, BD-rate's Name). Switching tabs
-// from the keyboard (Ctrl+Tab) still takes the focus along, as Qt has it.
+// Prevents clicking a tab in `tabs` from moving keyboard focus into the first control of
+// the newly shown page (QStackedLayout's default), while preserving keyboard tab navigation.
 void keep_focus_on_tab_click(QTabWidget* tabs);
 
-// A tab widget inside one of the window's tabs (Settings' sections, Metric
-// Graphs' metrics): Ctrl+Tab and Ctrl+Shift+Tab pass it by, to the window's
-// tabs, wherever the focus is; Ctrl+PgDn and Ctrl+PgUp (the window's, which
-// asks ctrl_page_tabs_in) step through its own.
+// Routes Ctrl+Tab / Ctrl+Shift+Tab past nested `tabs` (e.g. Settings sections) to the main
+// window tabs, while registering `tabs` for Ctrl+PgDn / Ctrl+PgUp navigation.
 void pass_ctrl_tab_up(QTabWidget* tabs);
-// A hidden tab bar shown as `shown` (Worst Frames' and Video Compare's
-// metric pills): Ctrl+PgDn and Ctrl+PgUp step through its tabs while `shown`
-// is shown.
+// Registers a hidden QTabBar (backed by visible `shown`, e.g. TabPills) for Ctrl+PgDn / Ctrl+PgUp.
 void step_by_ctrl_page(QTabBar* bar, QWidget* shown);
-// The tabs Ctrl+PgDn and Ctrl+PgUp step in `page` (one of the window's tabs):
-// the tab widget pass_ctrl_tab_up was given, or the bar step_by_ctrl_page
-// was, where shown; or none.
+// Finds the nested QTabBar controlled by Ctrl+PgDn / Ctrl+PgUp inside `page`, or nullptr.
 QTabBar* ctrl_page_tabs_in(QWidget* page);
-// `tabs` on to its next (`step` 1) or previous (-1) tab that is enabled and
-// shown, round from the last to the first.
+// Advances `tabs` by `step` (+1 or -1) to the next enabled visible tab, wrapping around.
 void step_tab(QTabBar* tabs, int step);
 
-// A wheel's turns in whole notches, 120 of angleDelta each: a precision
-// touchpad's many small deltas add up to one, and a turn the other way, with
-// other keys held, a new gesture (Qt::ScrollBegin) or after a pause starts a
-// notch afresh, so a part-notch left over steps nothing later. A Mac
-// touchpad's glide once the fingers lift (Qt::ScrollMomentum) counts for
-// nothing; a Windows one's comes as plain wheel events, with no phase to tell
-// it from the fingers', and counts as they do.
+// Accumulates precision-touchpad angleDelta values into discrete 120-unit wheel notches.
+// Resets remainder on direction reversal, modifier change, ScrollBegin, or pause > pause_ms,
+// and ignores macOS ScrollMomentum glide events.
 class WheelNotches {
 public:
-    // The notches `event` completes: up positive, down negative.
+    // Adds `event` and returns the number of completed notches (positive = up, negative = down).
     int add(const QWheelEvent& event);
 
-    // A pause after which a part-notch is let go: longer than the gaps
-    // within one gesture (a touchpad's events come every few ms), shorter
-    // than a deliberate second touch.
+    // Idle timeout after which a partial notch remainder is discarded.
     static constexpr unsigned long pause_ms = 500;
 
 private:
     int rest_ = 0;
     Qt::KeyboardModifiers modifiers_;
-    unsigned long last_ = 0;  // the timestamp of the last event counted
+    unsigned long last_ = 0;  // Timestamp of the last counted wheel event
 };
 
-// A QTabWidget that lays itself out again, and repaints, only when that can
-// change something. Qt's QTabWidget lays itself out again at every
-// LayoutRequest, and repaints the whole of itself with it, so a label's text
-// changing on one of its pages (a running video's lines, a playback time) would repaint
-// every control on the tab.
-//
-// On the Mac, Control+Tab and Control+Shift+Tab switch its tabs, as Ctrl+Tab
-// does on Windows (Qt's own is Command+Tab there, the system's app switcher).
+// QTabWidget that suppresses redundant full-widget relayouts/repaints on LayoutRequest when
+// tab geometry has not changed (avoiding repaints on every progress-label or timestamp tick).
+// On macOS, also binds Control+Tab / Control+Shift+Tab to switch tabs (since Cmd+Tab is OS-reserved).
 class QuietTabWidget : public QTabWidget {
     Q_OBJECT
 
@@ -89,8 +66,7 @@ private:
     std::optional<Shape> laid_out_for_;
 };
 
-// A QTabBar that says when a tab is added or removed (QTabBar has no signal
-// for it), for a TabPills showing its tabs. QuietTabWidget's bar is one.
+// QTabBar subclass that emits tabs_changed() on tabInserted/tabRemoved (used by TabPills).
 class WatchedTabBar : public QTabBar {
     Q_OBJECT
 
@@ -105,27 +81,18 @@ protected:
     void tabRemoved(int index) override;
 };
 
-// A tab bar's tabs as a row of pills that wraps onto more rows where they do
-// not fit, every name whole. A QTabBar scrolls instead, with arrows that
-// leave a tab cut at one end (Metric Graphs' metrics, Worst frames'), and a
-// sliver of the tab before when scrolled back. The bar stays the model:
-// hidden, it keeps the tabs, their order and the current one; a pill clicked
-// makes its tab current, as a click on the tab would, and the bar's own
-// signals (currentChanged, tabBarClicked) still come.
-//
-// The pills follow the bar's current tab and, through a WatchedTabBar, its
-// tabs. Where the bar's signals are blocked while it changes, rebuild() after.
-// The widget takes the keyboard focus (Tab): Left, Right, Home and End move
-// the current tab, as on a tab bar.
+// Renders a hidden QTabBar's tabs as a flow-wrapping row of pill buttons so tab labels are
+// never clipped behind QTabBar scroll arrows. Keeps the QTabBar as the model and supports
+// Left/Right/Home/End keyboard navigation when focused.
 class TabPills : public QWidget {
     Q_OBJECT
 
 public:
     explicit TabPills(QTabBar* bar, QWidget* parent = nullptr);
 
-    // The pills made again from the bar's tabs, its current one checked.
+    // Rebuilds pill buttons from `bar_`'s current tabs (call manually if bar signals were blocked).
     void rebuild();
-    // The pills, in the bar's order (for tests).
+    // Returns pill buttons in tab order (for tests).
     const std::vector<QToolButton*>& pills() const { return pills_; }
 
     bool hasHeightForWidth() const override { return true; }
@@ -140,8 +107,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    // Places the pills in rows `width` wide (when `apply`) and returns the
-    // height they take.
+    // Lays out pills into wrapped rows within `width` (moving widgets if `apply`) and returns total height.
     int place(int width, bool apply) const;
     void schedule_rebuild();
     void check_current();

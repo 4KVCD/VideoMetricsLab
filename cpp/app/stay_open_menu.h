@@ -1,5 +1,4 @@
-// A menu of check boxes that stays open while boxes are ticked, so several
-// can be switched in one visit: the Saved Results table's columns.
+// QMenu subclass that stays open when toggling checkable actions (e.g. column visibility menus).
 #pragma once
 
 #include <QAction>

@@ -1,7 +1,4 @@
-// The quick saves (issue #224, docs/ARCHITECTURE.md, "Exports"): each
-// card's save button (SaveButton), which saves what the card shows at one click
-// into the export folder, in the formats Settings' Quick saves names, and
-// says how it went on the indicator (export_indicator.h).
+// One-click quick saves and split SaveButton widget (#224, #261; see docs/ARCHITECTURE.md).
 #pragma once
 
 #include <QIcon>
@@ -29,15 +26,10 @@ namespace vml::app {
 class FileWrites;
 struct QuickFile;
 
-// Runs a quick save's `save` off the window's thread, then `done` with how
-// it went, on the window's thread.
+// Executes `save` off the UI thread and delivers the outcome to `done` on the UI thread.
 using QuickSaveRunner = std::function<void(std::function<ExportOutcome()> save, ExportReport done)>;
 
-// What a tab's save buttons need of the window: the export folder they save in
-// (Settings' Export folder, or Documents where it is blank), the formats a
-// quick save writes data in (quick_formats), and where its files are written
-// (`background`: the window's file writer, file_writes.h). Unset: no folder,
-// no format, written at once.
+// Window-provided quick-save configuration (export folder, enabled formats, and background writer).
 struct QuickSaves {
     std::function<QString()> folder;
     std::function<std::vector<std::string>()> formats;
@@ -45,97 +37,60 @@ struct QuickSaves {
 
     QString export_folder() const { return folder ? folder() : QString(); }
     std::vector<std::string> data_formats() const { return formats ? formats() : std::vector<std::string>{}; }
-    // Writes `files` in `into` (save_quick) by `background`, then says how
-    // it went to `done` (report_to). A 2-hour film's bitrate data takes a few
-    // hundred ms to make and write, more on a slow export folder: the window
-    // answers meanwhile.
+    // Write `files` into `into` (via `background` if set) and report outcome to `done`.
     void save(const QString& into, std::vector<QuickFile> files, const ExportReport& done) const;
-    // The same in the export folder, as a card's save button saves.
     void save_in_export_folder(std::vector<QuickFile> files, const ExportReport& done) const;
 };
 
-// QuickSaves' background on `writes` (the window's file writer), after the
-// writes queued before it. One that throws (out of memory, say) says so as
-// its error.
+// Wrap `FileWrites` as a QuickSaveRunner.
 QuickSaveRunner written_by(FileWrites& writes);
 
-// The formats quick saves write data in, Settings' Quick saves
-// (Settings::quick_save_formats), in Settings' order: JSON, then CSV.
+// Enabled quick-save data formats from `settings` in canonical order (JSON, CSV).
 std::vector<std::string> quick_formats(const Settings& settings);
 
-// "JSON and CSV", "JSON" or "CSV": the formats as a tooltip names them.
+// Human-readable format list for tooltips ("JSON and CSV", "JSON", "CSV").
 QString formats_text(const std::vector<std::string>& formats);
 
-// The refusal of a data save while Settings' Quick saves ticks no format.
 QString no_format_text();
-// The refusal of a save of a card that shows nothing yet.
 QString nothing_shown_text();
 
-// What a save button's tooltip says it saves: "Save {what}, as {formats}, in the
-// export folder.", or, for an image or images alone, "Save {what} in the
-// export folder."; then where Save as... is. `formats` empty: images alone.
+// Build quick-save tooltip for `what` and `formats` (empty `formats` = image only).
 QString quick_save_tooltip(const QString& what, const std::vector<std::string>& formats);
 
-// Marks `view` (a table, list or chart) as not data to save: a list of files
-// to read, a list to pick from. Every other one is on a card with a save button
-// (the appearance tests check it: EveryCardThatShowsDataHasASaveIcon).
+// Tag `view` as non-exportable so appearance tests don't require a SaveButton on its card.
 void not_exported(QWidget* view);
-// Whether `view` is marked so.
 bool is_not_exported(const QWidget* view);
 
-// One file of a quick save: its name, and what writes it at the path given
-// (the error, empty when written). `write` runs off the window's thread
-// (QuickSaves::save): it must not touch a widget, so it holds plain data,
-// taken when the save button was clicked.
+// Single file payload for a quick save; `write` runs off the UI thread and must
+// only capture plain data (no QWidgets).
 struct QuickFile {
     QString name;
     std::function<QString(const QString& path)> write;
 };
 
-// A data file for each format (quick_formats' keys) of a quick save, named
-// `stem` with the format's extension, its text made by `text` for that
-// format now: `text` may read the card.
+// Snapshot text data in each enabled format on the UI thread into background-writable QuickFiles.
 std::vector<QuickFile> data_files(const QString& stem, const std::vector<std::string>& formats,
                                   const std::function<std::string(const std::string& format)>& text);
-// An image's file, `name`, drawn by `image` now, on the window's thread.
+// Render a QPixmap on the UI thread into a background-writable QImage QuickFile.
 QuickFile image_file(const QString& name, const std::function<QPixmap()>& image);
 
-// Where the files named go in `folder`: each name as it is, or all numbered
-// alike where any is taken, on disk or in `reserved` (unique_output_names):
-// never over a file already there.
+// Resolve non-colliding output paths in `folder` (numbering all names together on collision).
 std::vector<QString> quick_save_paths(const QString& folder, const std::vector<QString>& names,
                                       std::set<std::filesystem::path>& reserved);
 
-// Writes `files` in `folder` at their quick_save_paths, in order, stopping at
-// the first that fails: the files written, or why not.
+// Write `files` sequentially into `folder` at unique paths, stopping on first error.
 ExportOutcome save_quick(const QString& folder, const std::vector<QuickFile>& files);
 
-// The tab bar's Export button's icon (issue #224's mockup): an arrow rising
-// out of a tray, drawn in `button`'s text color (grayed when it is
-// disabled) each time it is painted, as SaveButton draws its disk: it
-// follows every theme in both interfaces, with no icon file to keep. The
-// glyph is square, at the left of the icon's size: any more is room before
-// the button's text.
+// Vector tray+arrow icon for the tab-bar Export button, painted dynamically in the button's palette.
 QIcon export_icon(QWidget* button);
 
-// What a save button saves: a picture (PNG) or data (JSON, CSV). Each kind
-// has its own glyph, so the two never look alike (issue #261).
+// Visual glyph type for SaveButton (image vs. tabular data, #261).
 enum class SaveKind { picture, data };
 
-// A card's save button, in its top-right corner (issue #261): a glyph for
-// its kind, words saying what it saves ("Save graph"), and an arrow on its
-// right, divided from the words by a line: a split button. A click on the
-// words saves what the card shows at once (`save`); the arrow (on the press,
-// as a menu opens), Alt+Down, the menu key or a right-click opens Save as...
-// (`save_as` fills the menu). Without `save_as` (a card whose Save as...
-// would only repeat its right-click menu) it has no arrow: set `save_as`
-// before it is first shown, as its size depends on it. Greyed while
-// `why_not` gives a reason, which its tooltip says; else its tooltip is
-// `describe`'s. Looked at again as the pointer comes to it, and on
-// refresh(). Its accessible name is its words.
-// Words when there's room: its minimum width is its glyph and arrow alone,
-// so its row never widens the window; given less than its words need (a
-// narrow window, a long translation), it shows the glyph and arrow only.
+// Split quick-save button placed in card headers (#261): clicking the main area
+// runs `save`; clicking the dropdown arrow (or Alt+Down / right-click) opens
+// `save_as`. Collapses to glyph+arrow when space is tight. Set `save_as` before
+// showing, since sizeHint() depends on it.
 class SaveButton : public QPushButton {
     Q_OBJECT
 
@@ -146,22 +101,17 @@ public:
     std::function<QString()> describe;
     std::function<void()> save;
     std::function<void(QMenu&)> save_as;
-    // A right-click on `view` opens the Save as... items there, where there
-    // are any: with no format ticked too, which greys the button alone.
+    // Attach `save_as` as the custom context menu on `view`.
     void offer_on(QWidget* view);
 
     SaveKind kind() const { return kind_; }
-    // Greyed or not, and its tooltip, as things are now.
+    // Re-evaluate `why_not` / `describe` to update enabled state and tooltip.
     void refresh();
-    // What it saves, or why it can't: its tooltip's first line, as plain
-    // text (the window may show tooltips as rich text).
+    // First line of current tooltip (plain text) for accessibility.
     QString summary() const;
-    // Opens Save as... under the button, from its start edge.
     void open_menu();
-    // The arrow's part of the button, at its end: the right, or the left in
-    // a right-to-left language, where the style mirrors its glyph and words.
     QRect arrow_rect() const;
-    // Whether it is wide enough to show its words (else glyph and arrow).
+    // True when wide enough to display label text beside the glyph.
     bool shows_words() const;
 
     QSize sizeHint() const override;
@@ -175,12 +125,9 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    // The glyph's part of the button when it shows no words.
     static constexpr int glyph_only_width = 30;
-    // How much of its side padding it gives up before showing no words.
     static constexpr int padding_given_up = 12;
     int arrow_width() const;
-    // The rest of the button, beside the arrow: its glyph and words.
     QRect label_rect() const;
     SaveKind kind_;
 };

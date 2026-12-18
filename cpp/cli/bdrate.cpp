@@ -16,8 +16,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// The file a table comes from, read; nothing, with the reason in `why`, when
-// it cannot be.
+// Reads a rate-table CSV file; on failure, appends the error message to `why` and returns std::nullopt.
 std::optional<RateTable> read_table_file(const std::string& text_path, std::string& why) {
     const std::filesystem::path path = python_path(text_path);
     try {
@@ -28,8 +27,8 @@ std::optional<RateTable> read_table_file(const std::string& text_path, std::stri
     }
 }
 
-// The files could not give BD-rates (exit_input): `why` printed, and with
-// --json the document of the error, as the results would be written.
+// Reports an input error (exit_input) to stderr and, if `--json` was given,
+// writes a structured error JSON document.
 int refuse_input(const BdrateArguments& arguments, const std::string& why, const char* code) {
     print_error(why);
     if (arguments.json_path) {
@@ -65,10 +64,10 @@ int bdrate(const BdrateArguments& arguments) {
     try {
         report = bd_rate_report(*anchor, *test, bd_rate_options(arguments));
     } catch (const std::runtime_error& error) {
-        print_error(error.what());  // --group-by naming no column of the anchor's
+        print_error(error.what());  // e.g. --group-by column not found in anchor CSV.
         return exit_usage;
     }
-    // As the BD-rate tab warns of them
+    // Include whole-file bitrate warnings (matching the GUI BD-rate tab).
     for (const RateTable* table : {&*anchor, &*test}) {
         for (std::string& warning : whole_file_rate_warnings(*table)) {
             report.warnings.push_back(std::move(warning));
@@ -87,7 +86,7 @@ int bdrate(const BdrateArguments& arguments) {
         return refuse_input(arguments, "the anchor and the test have no sequence in common",
                             codes::no_common_sequence);
     }
-    // Each file named as the table heads its columns.
+    // Use basenames as table column labels.
     const auto name_of = [](const std::string& path) { return platform::path_text(python_path(path).filename()); };
     const Json document =
         bd_rate_json(report, arguments.anchor, arguments.test, name_of(arguments.anchor), name_of(arguments.test));

@@ -11,8 +11,7 @@
 
 namespace vml::app {
 
-// What the tasks' calls check on the GUI thread: whether their owner is
-// still there, and how many tasks are still to finish. The GUI thread only.
+// GUI-thread-only liveness and active-task counter shared with posted callbacks.
 struct BackgroundTasks::Post::State {
     bool alive = true;
     std::size_t running = 0;
@@ -21,7 +20,7 @@ struct BackgroundTasks::Post::State {
 void BackgroundTasks::Post::operator()(std::function<void()> call) const {
     QCoreApplication* const application = QCoreApplication::instance();
     if (application == nullptr) {
-        return;  // after main's QApplication: nothing is left to tell
+        return;  // QApplication has already exited
     }
     QMetaObject::invokeMethod(
         application,
@@ -55,8 +54,7 @@ CancelToken BackgroundTasks::run(TaskPool& pool, TaskPool::When when, Work work,
                     app_log::write(app_log::Level::error, "vml.background", "A background task failed");
                 }
             }
-            // Counted down even when the owner's results were dropped, so
-            // that what waits for the tasks (closing the window) goes on.
+            // Always decrement `running` and invoke `finished` even if cancelled, so waiters unblock.
             post([state = post.state_, finished = std::move(finished)] {
                 --state->running;
                 if (finished) {

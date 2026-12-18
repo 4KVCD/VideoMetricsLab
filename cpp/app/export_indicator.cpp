@@ -37,10 +37,7 @@ namespace {
 // How long "Saved" stays before it fades, and how long the fade takes.
 constexpr int saved_shown_ms = 6000;
 constexpr int fade_ms = 600;
-// The widest a line's own text is shown: as wide as this many of the font's
-// average characters (about 600 pixels at 100 %, whatever the script). A
-// longer one (a path, a long translation) is cut, all of it in the tooltip,
-// so that it never widens the window.
+// Max displayed width in average characters (~600 px at 100%) before eliding; full text goes in tooltip.
 constexpr int shown_chars = 90;
 
 QString fitted(const QFontMetrics& metrics, const QString& text) {
@@ -401,10 +398,7 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
         dismiss_failure();
         return true;
     }
-    // A click on a failure's text dismisses it, but not one on a link:
-    // Details shows the reason, and the failure stays with it. Seen here
-    // before the label takes the release, which then says whether a link was
-    // clicked (linkActivated): so it is looked at once that is done.
+    // Click on non-link failure text dismisses it; defer to next tick so linkActivated runs first.
     if (watched == label_ && event->type() == QEvent::MouseButtonRelease && stays()) {
         dismiss_pending_ = true;
         QTimer::singleShot(0, this, [this] {

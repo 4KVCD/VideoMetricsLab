@@ -1,9 +1,7 @@
-// Whether a video's stream describes film grain for its player to add, read
-// from the stream itself without decoding it: H.274 film grain
-// characteristics SEI messages in H.264, HEVC and VVC, AOM's AFGS1 grain in a
-// T.35 SEI message, and AV1's own film grain. FFmpeg's decoders would say so
-// too, but a decoder with delay gives no frame from the first packets, and
-// FFmpeg's VVC parser rejects VVenC's --fga 3 (H.274 model 1) messages.
+// Bitstream-level film grain detection without decoding: parses H.274 SEI
+// messages (H.264/HEVC/VVC), AOM AFGS1 T.35 SEI messages, and AV1 sequence
+// headers. Avoids decoder buffering delay and FFmpeg's VVC parser rejecting
+// VVenC --fga 3 (H.274 model 1) SEI messages.
 #pragma once
 
 #include <optional>
@@ -17,73 +15,60 @@
 
 namespace vml {
 
-// The kinds of film grain a stream describes, as bits of VideoInfo::film_grain: the decoder libraries' too
-// (Params::film_grain_kinds).
+// Bitmask flags for film grain types signaled in a bitstream (shared with
+// VideoInfo::film_grain and native Params::film_grain_kinds).
 enum FilmGrainKind : unsigned {
-    film_grain_h274 = GRAIN_H274,                  // H.274's frequency filtering model (model 0)
-    film_grain_h274_model_1 = GRAIN_H274_MODEL_1,  // H.274's auto-regression model
-    film_grain_afgs1 = GRAIN_AFGS1,                // AOM's AFGS1, in a T.35 SEI message
-    film_grain_av1 = GRAIN_AV1,                    // AV1's own, in its sequence header
-    film_grain_av2 = GRAIN_AV2,                    // AV2's film grain model (av2_probe.h finds it)
+    film_grain_h274 = GRAIN_H274,                  // H.274 frequency filtering model (model 0)
+    film_grain_h274_model_1 = GRAIN_H274_MODEL_1,  // H.274 auto-regressive model (model 1)
+    film_grain_afgs1 = GRAIN_AFGS1,                // AOM AFGS1 in T.35 SEI
+    film_grain_av1 = GRAIN_AV1,                    // AV1 sequence-header film grain
+    film_grain_av2 = GRAIN_AV2,                    // AV2 film grain (detected by av2_probe.h)
 };
 
-// The kinds' names, as run files keep them ("h274", "h274 model 1", "afgs1",
-// "av1"), and back; a name it does not know is left out.
+// Converts between FilmGrainKind bitmasks and serialized names ("h274",
+// "h274 model 1", "afgs1", "av1"); unknown names are ignored.
 std::vector<std::string> film_grain_names(unsigned kinds);
 unsigned film_grain_from_names(const std::vector<std::string>& names);
 
-// The film grain an H.264, HEVC or VVC elementary stream (`codec`: "h264",
-// "hevc" or "vvc"; Annex B, start codes and all) describes in its prefix SEI
-// messages of layer 0: an H.274 film grain characteristics message that does
-// not cancel the grain (with its model), and AFGS1. 0 for none.
+// Scans layer-0 prefix SEI messages in an H.264/HEVC/VVC Annex B stream for
+// active H.274 (model 0/1) and AFGS1 film grain flags. Returns 0 if none.
 unsigned film_grain_in_annex_b(std::string_view stream, std::string_view codec);
 
-// Whether an AV1 stream of OBUs (the low-overhead format, as MKV and MP4 hold
-// it) has film grain: its first sequence header's film_grain_params_present.
-// Nothing when it has no sequence header, or one that does not end where
-// its fields do (damaged, or not read as written).
+// Reads `film_grain_params_present` from the first sequence header in an AV1
+// low-overhead OBU stream, or std::nullopt if missing/malformed.
 std::optional<unsigned> film_grain_in_av1(std::string_view obus);
 
-// Whether an AV1 temporal unit (one MKV or MP4 packet) has a sequence header,
-// then a shown key frame as its first frame: decoding can start there, and
-// gives the pictures a decode from the start gives, film grain included (a
-// shown key frame resets every reference and sends its own grain). A key
-// frame kept hidden for later (a forward key frame) or a frame shown again
-// does not.
+// Returns true if an AV1 temporal unit begins with a sequence header followed
+// by a shown key frame (safe random-access point that resets references and
+// film grain state; excludes hidden forward key frames and show_existing_frame).
 bool av1_opens_with_shown_key_frame(std::string_view temporal_unit);
 
-// The FFmpeg command that copies the first frames of `info`'s video out of
-// its file as the stream itself, for the functions above: without FFmpeg's
-// stream analysis (no_stream_analysis), or with it (`analysed`) for a file
-// that fails without. Without it, VVC's sequence header is written field by
-// field to standard error too (palette_in_header_trace).
+// Builds the FFmpeg command to copy the first few packets as raw bitstream for
+// inspection. Disables stream analysis unless `analysed` is true; for VVC
+// without analysis, also traces sequence headers to stderr for palette checks.
 std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, const VideoInfo& info,
                                                  bool analysed = false);
 
-// Whether an H.264 Annex B stream is monochrome: its first sequence parameter
-// set's chroma_format_idc is 0 (only the High profiles code it; the others
-// are 4:2:0). FFmpeg reports such a video as 4:2:0, its software decoder
-// giving it grey chroma (128) and NVIDIA's leaving the chroma unset.
+// Returns true if an H.264 Annex B stream's first SPS signals monochrome
+// (chroma_format_idc == 0). Needed because FFmpeg reports these as 4:2:0 and
+// NVDEC leaves chroma uninitialized.
 bool h264_monochrome_in_annex_b(std::string_view stream);
 
-// VideoInfo::vvc_palette, from the fields FFmpeg's trace_headers filter names in a VVC stream's sequence header
-// (`trace`: standard error's text): whether the last sps_palette_enabled_flag in it is 1.
+// Parses FFmpeg's `trace_headers` stderr output for a VVC stream to check
+// whether the last `sps_palette_enabled_flag` is 1.
 bool palette_in_header_trace(std::string_view trace);
 
-// What a video's first 3 frames say, read from its stream by FFmpeg.
+// Stream-level properties extracted from a video's first 3 frames.
 struct StreamStart {
-    // The film grain it describes (FilmGrainKind bits, 0 for none); 0
-    // without reading for a codec with no film grain. Nothing when it cannot
-    // be read (FFmpeg missing or failing, no sequence header).
+    // FilmGrainKind bitmask (0 if none or codec has no film grain); std::nullopt if unreadable.
     std::optional<unsigned> film_grain;
-    // VideoInfo::monochrome_h264; false where it cannot be read.
+    // True for monochrome H.264 (false if unreadable).
     bool monochrome_h264 = false;
-    // VideoInfo::vvc_palette; false where it cannot be read.
+    // True if VVC SPS enables palette mode (false if unreadable).
     bool vvc_palette = false;
 };
 
-// Reads `info`'s video's first frames (film_grain_scan_command). Throws
-// Cancelled once `cancel` says so.
+// Inspects the first frames of `info` via film_grain_scan_command(). Throws Cancelled.
 StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, const CancelToken& cancel);
 
 }  // namespace vml

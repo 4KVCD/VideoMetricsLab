@@ -27,8 +27,7 @@ QString media_info_string(const VideoInfo& info) {
 }
 
 QString length_string(const VideoInfo& info) {
-    // From its first frame, as lengths are compared (durations_match): a
-    // Matroska video's duration counts from the file's zero.
+    // Use length_seconds() (from first frame) to match durations_match().
     return info.frame_rate_unknown() ? QString() : QString::fromStdString(format_hms(info.length_seconds(), 1));
 }
 
@@ -95,8 +94,7 @@ QString preset_label(const CvvdpPreset& preset) {
 QString automatic_cvvdp_label() { return tr("Automatic (SDR or HDR, as the reference is)"); }
 
 QString display_description(const CvvdpDisplay& display) {
-    // The resolution as CvvdpDisplay::describe() writes it: a whole number
-    // as one, a hand-edited fraction ("3840.5") as it is.
+    // Match CvvdpDisplay::describe(): integer when whole, else exact decimal.
     const auto resolution = [](double value) {
         return value == std::floor(value) ? std::to_string(static_cast<long long>(value)) : python_repr(value);
     };

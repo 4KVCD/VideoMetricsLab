@@ -17,13 +17,13 @@ namespace {
 
 using Doing = MetricGroup::Doing;
 
-// One decimal, rounded down, so that 99.96 % does not read "100.0%" while work remains.
+// Formats percent to 1 decimal, truncated down so 99.96% never displays as "100.0%" while running.
 std::string percent_text(double percent) {
     const long long tenths = std::clamp(std::llround(std::floor(percent * 10.0 + 1e-6)), 0LL, 1000LL);
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + "%";
 }
 
-// A second at the least, as work remains.
+// Clamp remaining time to at least 1 s while work is still active.
 std::string time_text(double seconds) { return format_hms(std::max(1.0, seconds)); }
 
 std::string remaining(double seconds, const Wording& wording) {
@@ -52,7 +52,7 @@ std::string after_colon(const std::string& head, const std::string& text, const 
     return wording.text("{kind}: {labels}", {{"kind", head}, {"labels", text}});
 }
 
-// Why metrics start over, as a sentence. Each reason has its words (no default).
+// Formats a restart reason as a standalone sentence (exhaustive switch, no default).
 std::string starts_over_sentence(const StartOver& over, const Wording& wording) {
     const auto& say = wording.text;
     switch (over.why) {
@@ -77,7 +77,7 @@ std::string starts_over_sentence(const StartOver& over, const Wording& wording) 
     return {};
 }
 
-// The same after the metrics' names. A text of its own for each, as not every language writes a word alike there.
+// Formats a restart reason for parenthetical display after metric names (separate strings for i18n).
 std::string starts_over_after_names(const StartOver& over, const Wording& wording) {
     const auto& say = wording.text;
     switch (over.why) {
@@ -102,7 +102,7 @@ std::string starts_over_after_names(const StartOver& over, const Wording& wordin
     return {};
 }
 
-// "Checking for black bars 40.0% (0:00:04 remaining)"; beside the video's percent without a figure of its own.
+// Formats black-bar detection progress; omits its own percent once overall video percent is shown.
 std::string black_bar_words(const VideoView& view, const Wording& wording) {
     const auto& say = wording.text;
     if (view.percent || !view.check || view.check->total <= 0) {
@@ -116,7 +116,7 @@ std::string black_bar_words(const VideoView& view, const Wording& wording) {
     return in_brackets(text, remaining(*view.check->seconds_left, wording), wording);
 }
 
-// What stands beside the percent. Each thing that happens has its words (no default).
+// Formats the headline status beside the overall percent (exhaustive switch, no default).
 std::string beside_words(const VideoView& view, const Wording& wording) {
     const auto& say = wording.text;
     switch (view.happens) {
@@ -148,7 +148,7 @@ std::string beside_words(const VideoView& view, const Wording& wording) {
     return {};
 }
 
-// A place's numbers for some of its metrics: "1–3", or "1, 3".
+// Formats 1-based metric indices as a contiguous range ("1–3") or comma list ("1, 3").
 std::string numbers_text(std::vector<int> numbers) {
     std::sort(numbers.begin(), numbers.end());
     if (numbers.size() > 1 && numbers.back() - numbers.front() == static_cast<int>(numbers.size()) - 1) {
@@ -165,7 +165,8 @@ std::string place_name(Device place, const Wording& wording) {
     return place == Device::cpu ? wording.text("CPU metrics", {}) : wording.text("GPU metrics", {});
 }
 
-// "CPU metrics: PSNR, SSIM" where they are all it has or all run side by side, else "GPU metrics 1–2 of 4: VMAF NEG, SSIMULACRA2".
+// Formats a device group heading: "CPU metrics: PSNR, SSIM" when all run together, or
+// "GPU metrics 1–2 of 4: VMAF NEG, SSIMULACRA2" when running in turns.
 std::string heading(const PlaceView& place, const MetricGroup& group, const Wording& wording) {
     const std::string kind = place_name(place.place, wording);
     const std::string names = listed(group.names, wording);
@@ -178,7 +179,7 @@ std::string heading(const PlaceView& place, const MetricGroup& group, const Word
                                                                    {"labels", names}});
 }
 
-// How far metrics that play are: "52.0% (212.4 fps, 0:00:20 remaining)", as far as it is known.
+// Formats active progress figures: "52.0% (212.4 fps, 0:00:20 remaining)".
 std::string playing_words(const MetricGroup& group, const Wording& wording) {
     std::vector<std::string> details;
     if (group.fps > 0) {
@@ -195,7 +196,7 @@ std::string playing_words(const MetricGroup& group, const Wording& wording) {
     return percent.empty() ? figures : in_brackets(percent, figures, wording);
 }
 
-// Whether every metric under way does one and the same, which stands beside the percent: not on each place's line again.
+// Returns true if every group's activity is already stated in the headline status, avoiding duplication.
 bool said_beside(const VideoView& view) {
     const auto is_said = [&view](const MetricGroup& group) {
         switch (group.doing) {
@@ -205,7 +206,7 @@ bool said_beside(const VideoView& view) {
             return view.happens == Happens::checks_black_bars;
         case Doing::starts_over:
             return view.happens == Happens::starts_over && group.start_over == view.start_over;
-        case Doing::waits_for_video:  // for those that do it
+        case Doing::waits_for_video:  // Wait details are still shown per group in group_words().
             return true;
         default:
             return false;
@@ -216,7 +217,7 @@ bool said_beside(const VideoView& view) {
     });
 }
 
-// What a group of a place's metrics does, after their names (no default).
+// Formats one metric group's status line (exhaustive switch, no default).
 std::string group_words(const PlaceView& place, const MetricGroup& group, bool is_said, const Wording& wording) {
     const auto& say = wording.text;
     const std::string head = heading(place, group, wording);
@@ -238,7 +239,7 @@ std::string group_words(const PlaceView& place, const MetricGroup& group, bool i
         const std::string figures = playing_words(group, wording);
         return figures.empty() ? head : head + "   " + figures;
     }
-    case Doing::failed:  // the reason is in the row's tooltip once the run is over
+    case Doing::failed:  // Failure details appear in the row tooltip after the run finishes.
         return say("{kind} failed", {{"kind", head}});
     }
     return head;
@@ -246,7 +247,7 @@ std::string group_words(const PlaceView& place, const MetricGroup& group, bool i
 
 std::string decoded_on(bool gpu) { return gpu ? "GPU" : "CPU"; }
 
-// Where one video is decoded: for which metrics too, where passes side by side differ.
+// Formats decoder location for one video, annotating per-metric when concurrent passes differ.
 std::string decoded_where(const std::vector<DecodingView>& decoding, bool DecodingView::*on_gpu,
                           const Wording& wording) {
     const bool gpu = decoding.front().*on_gpu;
@@ -302,7 +303,7 @@ std::vector<std::string> place_lines(const VideoView& view, const Wording& wordi
     return lines;
 }
 
-// The places' figures alone, for a narrow line: "CPU 52.0% (212.4 fps)"; English, as the command line is.
+// Compact English per-device figures for narrow CLI lines (e.g., "CPU 52.0% (212.4 fps)").
 std::string short_places(const VideoView& view) {
     std::vector<std::string> parts;
     for (const PlaceView& place : view.places) {
@@ -316,7 +317,7 @@ std::string short_places(const VideoView& view) {
     return joined(parts, "  ");
 }
 
-// `text` with its middle left out, where it is longer than `width` characters.
+// Elides the middle of `text` with "..." if it exceeds `width` characters.
 std::string shortened_in_the_middle(const std::string& text, std::size_t width) {
     if (python_length(text) <= width) {
         return text;
@@ -346,7 +347,7 @@ VideoWords video_words(const VideoView& view, bool source_only, const Wording& w
 
 std::string backup_words(const BackupUsed& backup, const Wording& wording) {
     const auto& say = wording.text;
-    const auto text = [&backup, &say, &wording]() -> std::string {  // each case has its words (no default)
+    const auto text = [&backup, &say, &wording]() -> std::string {  // Exhaustive switch, no default.
         const std::string metrics = listed(shown_names(backup.metrics), wording);
         switch (backup.what) {
         case Backup::cpu_after_gpu_error:

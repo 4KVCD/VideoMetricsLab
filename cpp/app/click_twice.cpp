@@ -56,8 +56,7 @@ void ClickTwice::show_line_in(QLabel* label) {
 }
 
 void ClickTwice::style_as_armed(QLabel* label, bool armed) {
-    // A template, not the colour itself: a switch between light and dark
-    // recolours the line while it shows (theme::refresh fills it again).
+    // Use a theme token template so light/dark switches recolour the label automatically.
     theme::style(label, armed ? QStringLiteral("color: {failed}; font-weight: 600;") : QString());
 }
 

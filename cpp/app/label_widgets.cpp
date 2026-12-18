@@ -47,7 +47,7 @@ void WrappingLabel::set_text(const QString& text, const QString& tooltip) {
 
 namespace {
 constexpr char16_t no_break_space = 0x00A0;
-constexpr char16_t word_joiner = 0x2060;  // invisible; no line break on either side
+constexpr char16_t word_joiner = 0x2060;  // Zero-width no-break joiner.
 }  // namespace
 
 QString WrappingLabel::unbroken(QString text) {
@@ -60,7 +60,7 @@ QString WrappingLabel::unhyphenated(QString text) {
 
 QString WrappingLabel::full_text() const {
     QString text = QLabel::text();
-    if (textFormat() == Qt::RichText) {  // its words, without the markup
+    if (textFormat() == Qt::RichText) {  // Strip HTML markup.
         QTextDocument document;
         document.setHtml(text);
         text = document.toPlainText();
@@ -76,7 +76,7 @@ void WrappingLabel::clear_text() {
 
 void WrappingLabel::resizeEvent(QResizeEvent* event) {
     QLabel::resizeEvent(event);
-    if (width() != fitted_width_) {  // not for the height it set itself
+    if (width() != fitted_width_) {  // Ignore height-only resizes caused by fit_height().
         fit_height(true);
     }
 }
@@ -94,10 +94,8 @@ void WrappingLabel::changeEvent(QEvent* event) {
 }
 
 void WrappingLabel::fit_height(bool may_shrink) {
-    // Measured as QLabel draws it: a word-wrapped plain text as
-    // QStyle::drawItemText with Qt::TextWordWrap does, rich text as a text
-    // document at the label's width (its markup takes no room). Before it is
-    // laid out the width is a placeholder: one line, until a real width comes.
+    // Measure wrapped height at the current width (using QTextDocument for rich text
+    // and QFontMetrics for plain text); default to one line before first layout.
     fitted_width_ = width();
     const int frame = height() - contentsRect().height();
     const int room = contentsRect().width();
@@ -165,9 +163,7 @@ void ElidedLabel::showEvent(QShowEvent* event) {
 
 void ElidedLabel::fit() {
     const int width = contentsRect().width();
-    // Not cut until shown and laid out: before that the width is a
-    // placeholder, not the room the line will have.
-    // The whole text where it fits, else the shorter one, cut if need be.
+    // Skip elision until visible and laid out; prefer full_, else shorter_ (elided if needed).
     QString shown = full_;
     if (isVisible() && width > 0 && fontMetrics().horizontalAdvance(full_) > width) {
         shown = fontMetrics().elidedText(shorter_.isEmpty() ? full_ : shorter_, mode_, width);
@@ -184,7 +180,7 @@ WarningGlyph::WarningGlyph(QWidget* parent) : WarningGlyph(MessageKind::warning,
 WarningGlyph::WarningGlyph(MessageKind kind, QWidget* parent) : QWidget(parent), kind_(kind) {
     const int side = fontMetrics().height();
     setFixedSize(side, side);
-    setAttribute(Qt::WA_TransparentForMouseEvents);  // its note's tooltip shows over it too
+    setAttribute(Qt::WA_TransparentForMouseEvents);  // Let hover events pass through for tooltips.
 }
 
 void WarningGlyph::paintEvent(QPaintEvent* /*event*/) {
@@ -198,16 +194,14 @@ WarningNote::WarningNote(QWidget* parent) : QWidget(parent) {
     row->setSpacing(6);
     glyph_ = new WarningGlyph(this);
     text_ = new ElidedLabel(this);
-    text_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // cut, never widening the window
-    // By its name: a label's sheet without a selector is its tooltip's too
-    // (Qt gives a tooltip its widget's sheet), which came out amber and bold.
+    text_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Elide rather than widen window.
+    // Scope the stylesheet by objectName so Qt does not inherit it onto the tooltip popup.
     text_->setObjectName("warningNoteText");
     theme::style(text_, "#warningNoteText { color: {stale}; font-weight: 600; } "
                         "#warningNoteText[plain=\"true\"] { color: {muted}; font-weight: 400; }");
     row->addWidget(glyph_, 0, Qt::AlignVCenter);
     row->addWidget(text_, 1, Qt::AlignVCenter);
-    // Empty, it stays in its line, an empty space there: hidden, it left the
-    // line's buttons (Calculate metrics, Pause, Cancel) to stretch across.
+    // Keep WarningNote visible as an empty spacer when blank so neighboring buttons do not stretch.
     glyph_->setVisible(false);
 }
 
@@ -218,7 +212,7 @@ void WarningNote::set_text(const QString& text, const QString& tooltip, bool war
     }
     if (text_->property("plain").toBool() == warning) {
         text_->setProperty("plain", !warning);
-        text_->style()->unpolish(text_);  // the sheet's [plain] rule, again
+        text_->style()->unpolish(text_);  // Re-evaluate [plain] stylesheet selector.
         text_->style()->polish(text_);
     }
     text_->set_text(text, tooltip);
@@ -235,13 +229,13 @@ void WarningNote::clear() {
 
 namespace {
 
-// The colour set_readout_text chose.
+// Active readout text color setting.
 ReadoutText& chosen_readout_text() {
     static ReadoutText chosen;
     return chosen;
 }
 
-// A text's line count and its longest line's length in characters.
+// Returns {line_count, longest_line_length} for `text`.
 std::pair<int, qsizetype> text_extent(const QString& text) {
     int lines = 1;
     qsizetype longest = 0;
@@ -262,7 +256,7 @@ ReadoutText readout_text_of(const std::string& choice, const std::string& custom
     if (choice == "accent") {
         return {.kind = ReadoutText::Kind::accent};
     }
-    // As a typed accent is checked (theme::accent_of): "#rrggbb" alone.
+    // Accept only 6-digit "#rrggbb" hex strings (matching theme::accent_of).
     const QString hex = QString::fromStdString(custom);
     if (choice == "custom" && hex.size() == 7 && QColor::isValidColorName(hex) && hex.startsWith(QLatin1Char('#'))) {
         return {.kind = ReadoutText::Kind::custom, .custom = QColor(hex)};
@@ -283,8 +277,7 @@ void set_readout_text(const ReadoutText& text) {
 }
 
 QColor readout_text_colour(const QPalette& palette) {
-    // The accent read at each paint: a new accent, or the system's or the
-    // look's changing, is followed as the rest of the window follows it.
+    // Query theme::accent_shown() dynamically so live accent/theme switches apply immediately.
     const ReadoutText& chosen = chosen_readout_text();
     if (chosen.kind == ReadoutText::Kind::standard || theme::in_contrast_theme()) {
         return palette.color(QPalette::WindowText);
@@ -293,8 +286,7 @@ QColor readout_text_colour(const QPalette& palette) {
 }
 
 ReadoutLabel::ReadoutLabel(const QString& text, QWidget* parent) : QWidget(parent), text_(text) {
-    // The tab's colour, which the pane it sits on is drawn in, and a label's
-    // text colour.
+    // Fill with tab pane base color so repaints do not dirty underlying widgets.
     setBackgroundRole(QPalette::Base);
     setForegroundRole(QPalette::WindowText);
     setAutoFillBackground(true);
@@ -309,24 +301,21 @@ void ReadoutLabel::set_text(const QString& text) {
     text_ = text;
     right_to_left_ = text_.isRightToLeft();
     text_size_.reset();
-    // The text is not measured here: as QLabel measures it, a readout takes
-    // 0.13 ms, and painting it measures it again. It is laid out again only
-    // when it has more lines, or a longer one, than the text it was last
-    // sized for (sizeHint): a readout's lines keep their lengths as the
-    // values in them change.
+    // Avoid expensive fontMetrics measurement (~0.13 ms) on every hover move:
+    // only notify the layout when line count or max line length increases.
     const auto [lines, longest] = text_extent(text_);
     if (lines > sized_for_.first || longest > sized_for_.second) {
         updateGeometry();
     }
-    update(contentsRect());  // the text's room; its indent moves to the right for right-to-left text
+    update(contentsRect());
 }
 
 void ReadoutLabel::set_hint(const QString& text) {
     const bool was_reading = !hint_;
     set_text(text);
-    hint_ = true;  // drawn in the window's text colour (paintEvent)
+    hint_ = true;  // Painted in WindowText rather than readout_text_colour().
     if (was_reading) {
-        update(contentsRect());  // its colour changes even where its text does not
+        update(contentsRect());  // Repaint for color change even if text matched.
     }
 }
 
@@ -344,9 +333,7 @@ void ReadoutLabel::reserve_lines(int lines) {
 }
 
 QSize ReadoutLabel::sizeHint() const {
-    // As QLabel sizes plain text that does not wrap (QLabelPrivate::
-    // sizeForWidth): the text, the indent and the room after the text, the
-    // margins. Measured only here, when the layout asks.
+    // Lazily measure plain text bounds when queried by the layout.
     if (!text_size_) {
         text_size_ = measure(text_);
         sized_for_ = text_extent(text_);
@@ -366,22 +353,16 @@ QSize ReadoutLabel::sizeHint() const {
 }
 
 QSize ReadoutLabel::minimumSizeHint() const {
-    // As tall as the text, but no wider than its indent and margins: a long
-    // line (a long file name in it) is cut at the edge, not made the least
-    // width of the page. As QLabel's, it was the text's whole width, so a
-    // readout over a long-named video widened the Metric Graphs tab past
-    // the window: the tab scrolled sideways, and Worst frames' divider could
-    // not be dragged, the chart's side being at its least width already.
+    // Keep minimum width independent of text length so long video names clip
+    // instead of widening the tab or locking the Worst Frames splitter.
     const QMargins margins = contentsMargins();
     return QSize(indent_ + trailing_ + margins.left() + margins.right(), sizeHint().height());
 }
 
 void ReadoutLabel::paintEvent(QPaintEvent* /*event*/) {
-    // As QLabel paints plain text; the background is filled already.
     QPainter painter(this);
     QStyleOption option;
     option.initFrom(this);
-    // A reading in the readouts' colour (set_readout_text).
     if (isEnabled() && !hint_) {
         option.palette.setColor(option.palette.currentColorGroup(), QPalette::WindowText,
                                 readout_text_colour(option.palette));
@@ -398,23 +379,19 @@ void ReadoutLabel::changeEvent(QEvent* event) {
 }
 
 QSize ReadoutLabel::measure(const QString& text) const {
-    // As QLabel measures it: laid out within 2000 pixels, less the indent,
-    // the room after the text and the margins.
+    // Match QLabel's 2000 px bounding box for unwrapped plain text measurement.
     const QMargins margins = contentsMargins();
     const int width = 2000 - (indent_ + trailing_ + margins.left() + margins.right());
     return fontMetrics().boundingRect(0, 0, width, 2000, alignment(), text).size();
 }
 
 int ReadoutLabel::alignment() const {
-    // At the left and top, or at the right for right-to-left text.
     return static_cast<int>(QStyle::visualAlignment(right_to_left_ ? Qt::RightToLeft : Qt::LeftToRight,
                                                     Qt::AlignLeft | Qt::AlignTop));
 }
 
 QRect ReadoutLabel::text_rect() const {
-    // The room for the text: the contents, less the indent on the side the
-    // text starts and at the top (QLabelPrivate::documentRect), and the room
-    // kept on the side it ends.
+    // Contents rect inset by top/leading indent and trailing padding.
     QRect rect = contentsRect();
     if (right_to_left_) {
         rect.setRight(rect.right() - indent_);

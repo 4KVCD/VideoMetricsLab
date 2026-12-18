@@ -20,10 +20,8 @@ namespace vml {
 
 bool metric_covers_whole_test(const ComparisonResult& result, const std::string& key) {
     const long long shift = result.leads.shift();
-    // The metric's frames (range_frames: [start, end], null to the end) from the test video's first to its
-    // last within durations_match's tolerance (a tenth of a second or two frames): an aligned pair's common
-    // length, where the test is the shorter video, is all of it. CVVDP scores whole seconds, so its part of
-    // that range is its nearest seconds (cvvdp_seconds), as in a run with no range: that is all of it too.
+    // Check whether the metric's range_frames spans the full test video within
+    // durations_match tolerance (0.1 s or 2 frames), accounting for CVVDP's whole-second rounding.
     const FrameMetricResult* scored = result.metric_results.frame(key);
     const SequenceMetricResult* whole = scored == nullptr ? result.metric_results.sequence(key) : nullptr;
     if (scored == nullptr && whole == nullptr) {
@@ -32,7 +30,7 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     const MetricProvenance& provenance = scored != nullptr ? scored->provenance : whole->provenance;
     const auto marked = provenance.parameters.find("range_frames");
     if (marked == provenance.parameters.end()) {
-        return shift <= 0;  // the whole video, unless the test video's lead passes over its start
+        return shift <= 0;  // whole video unless a positive test lead skips its start
     }
     const VideoInfo& test = result.distorted_info;
     const double fps = test.fps > 0 ? test.fps : result.fps;
@@ -40,13 +38,12 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     if (fps <= 0 || !range.is_array() || range.size() != 2 || !range[0].is_number_integer()) {
         return false;
     }
-    // The whole test video in the reference's frames, which the scores' are: `shift` before its own (its leads).
+    // Map the test video's [0, frames) span into reference frame coordinates.
     const long long frames = test.estimated_frame_count();
     long long first = -shift;
     long long end = frames - shift;
     if (key == "cvvdp" && result.leads.test <= 0) {
-        // The seconds are the reference's, which the test video need not start or end on. They go to the test
-        // video's end: a reference that ends first leaves a part of it unscored.
+        // CVVDP rounds to whole reference seconds; clamp to the test video's bounds.
         const double source_fps = result.source_info.fps > 0 ? result.source_info.fps : fps;
         const auto [second_start, second_end] =
             compared_frames(cvvdp_seconds(ComparedRange{first, end, RangeUnit::frames}, source_fps, end, frames,
@@ -59,7 +56,7 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
         return false;
     }
     if (!range[1].is_number_integer()) {
-        return true;  // to the end
+        return true;  // open-ended range runs to EOF
     }
     const long long tolerance = std::max(2LL, std::llround(0.1 * fps));
     return range[1].get<long long>() >= end - tolerance;
@@ -76,9 +73,7 @@ RateRefusal rate_refusal(const ComparisonResult& result) {
     if (result.resample_target) {
         return RateRefusal::resolution_test;
     }
-    // Each metric judged by its own range (CVVDP's whole seconds): one run's scores are of one range, so
-    // a score of only a part of the video makes the result a part's, as a whole.
-    // Of a part (a range, or a lead): rated by that part's own bitrate, where it was read.
+    // Partial runs (range or positive test lead) require a measured scored_bit_rate.
     if (scored_test_frames(result)) {
         return result.scored_bit_rate.value_or(0) > 0 ? RateRefusal::none : RateRefusal::range;
     }
@@ -93,8 +88,7 @@ std::optional<std::pair<long long, long long>> scored_test_frames(const Comparis
 }
 
 std::optional<std::pair<long long, long long>> frames_scored_of_test(const ComparisonResult& result) {
-    // Each metric judged by its own range, in the test video's frames (scores_cover_whole_test); with no
-    // scores, by the leads alone.
+    // Return nullopt when the full test video was scored (or no positive lead when unscored).
     const long long shift = result.leads.shift();
     if (result.metric_results.keys().empty() ? shift <= 0 : scores_cover_whole_test(result)) {
         return std::nullopt;
@@ -102,7 +96,7 @@ std::optional<std::pair<long long, long long>> frames_scored_of_test(const Compa
     const VideoInfo& test = result.distorted_info;
     const double fps = test.fps > 0 ? test.fps : result.fps;
     const long long frames = test.estimated_frame_count();
-    // The frame metrics' range where there is one (they share it), else CVVDP's seconds.
+    // Prefer a frame metric's range_frames (all frame metrics share it); fall back to CVVDP seconds.
     std::optional<std::pair<long long, std::optional<long long>>> range;
     for (const std::string& key : result.metric_results.keys()) {
         const FrameMetricResult* scored = result.metric_results.frame(key);
@@ -111,7 +105,7 @@ std::optional<std::pair<long long, long long>> frames_scored_of_test(const Compa
         const auto marked = provenance.parameters.find("range_frames");
         if (marked == provenance.parameters.end()) {
             if (scored != nullptr) {
-                range = std::pair(0LL, std::nullopt);  // the whole (after the lead)
+                range = std::pair(0LL, std::nullopt);  // whole stream from lead onward
                 break;
             }
             continue;
@@ -136,7 +130,7 @@ std::optional<std::pair<long long, long long>> frames_scored_of_test(const Compa
     if (!range) {
         range = std::pair(0LL, std::nullopt);
     }
-    // The scores' frames are the reference's: the test video's own are `shift` on (frame_range.h).
+    // Shift from reference frame indices back to test-video frame indices.
     const long long first = std::max(0LL, range->first + shift);
     const long long end = range->second ? *range->second + shift : frames;
     if (end <= first) {
@@ -162,14 +156,13 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
         return std::nullopt;
     }
     const double base = first_frame_time_given.value_or(first_frame_time(data));
-    // The packets in presentation order (by their times), from the first frame shown.
+    // Sort packets into presentation order starting from the first displayed frame.
     std::vector<std::size_t> order(data.times.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
     std::ranges::stable_sort(order, [&data](std::size_t a, std::size_t b) { return data.times[a] < data.times[b]; });
     const auto shown = std::ranges::find_if(order, [&data, base](std::size_t i) { return data.times[i] >= base; });
     std::vector<std::size_t> frames_shown(shown, order.end());
-    // Each packet's frame: by its place (the whole stream, as scoring counts frames: a variable frame rate
-    // too), or by its time where `data` is some of the stream's packets.
+    // Index packets sequentially for whole-stream data (handles VFR), or by PTS for partial reads.
     const auto frame_of = [&](std::size_t place) {
         return first_frame_time_given && fps > 0
                    ? std::llround((data.times[frames_shown[place]] - base) * fps)
@@ -177,7 +170,7 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
     };
     long long bytes = 0;
     std::optional<std::size_t> part_first;
-    std::optional<std::size_t> after_part;  // the place of the first frame after the part
+    std::optional<std::size_t> after_part;  // index of the first frame past `end`
     for (std::size_t place = 0; place < frames_shown.size(); ++place) {
         const long long frame = frame_of(place);
         if (frame >= end) {
@@ -192,9 +185,8 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
     if (!part_first) {
         return std::nullopt;
     }
-    // From its first frame's time to the next frame's: a container's times may be rounded (Matroska holds them
-    // to the millisecond), once over the part, where its durations were rounded once a frame (0.042 s for
-    // 1/24 s put a part 0.8 % low). The stream's last frame lasts a frame at a known rate, else its duration.
+    // Measure span from first-frame PTS to next-frame PTS to avoid accumulating per-frame
+    // container duration rounding error (e.g. MKV 42 ms vs 41.67 ms at 24 fps -> 0.8% drift).
     const double start = data.times[frames_shown[*part_first]];
     double seconds = 0;
     if (after_part) {

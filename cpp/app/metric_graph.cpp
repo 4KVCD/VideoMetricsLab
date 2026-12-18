@@ -17,8 +17,7 @@ namespace {
 
 std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResult>& result,
                                      const MetricDefinition& metric) {
-    // A metric is calculated for a whole run or not at all, so its scores
-    // are there or not, frame for frame.
+    // Frame metrics are either present for the run or absent entirely.
     const FrameMetricResult* scores = result->metric_results.frame(std::string(metric.key));
     if (scores == nullptr || scores->values.empty()) {
         return std::nullopt;
@@ -29,8 +28,7 @@ std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResul
     line.drawn.owner = result;
     if (metric.can_be_infinite() &&
         std::any_of(scores->values.begin(), scores->values.end(), [](float v) { return std::isinf(v) && v > 0; })) {
-        // Drawn at a stand-in; the result's own scores, which the statistics,
-        // the readout and exports read, keep infinity.
+        // Substitute +inf only in the plotted copy; keep raw +inf in curve/stats/exports.
         auto drawn = std::make_shared<std::pair<std::shared_ptr<const ComparisonResult>, std::vector<float>>>(
             result, scores->values);
         for (float& value : drawn->second) {
@@ -51,11 +49,9 @@ std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResul
 
 std::optional<MetricLine> timeline(const std::shared_ptr<const ComparisonResult>& result,
                                    const MetricDefinition& metric) {
-    // A whole-video metric's timeline: CVVDP's JOD for each second, drawn at
-    // the middle of its second, so that the pointer anywhere over the second
-    // lands on it (at its first frame, half a second in would pick the
-    // next). The statistics are of the seconds; the whole video's score is
-    // in the table's CVVDP column.
+    // Per-second timeline for sequence metrics (e.g. CVVDP JOD): plot each
+    // sample at the midpoint of its second so hover picks the enclosing second.
+    // Statistics summarize the per-second values; the table shows the overall score.
     const SequenceMetricResult* seconds = result->metric_results.sequence(std::string(metric.key));
     if (seconds == nullptr || !seconds->has_timeline()) {
         return std::nullopt;
@@ -108,8 +104,7 @@ QString line_label(const ComparisonResult& result, const QString& name) {
 }
 
 std::filesystem::path color_path(const ComparisonResult& result) {
-    // A resolution test is a video of its own (its made-up path, as its
-    // row's): drawn in the reference's gray, several were alike.
+    // Resolution tests keep their synthetic path so multiple targets get distinct colours.
     const std::filesystem::path& physical = result.distorted_info.path;
     if (!physical.empty() &&
         result.distorted == synthetic_scale_direction_variant_path(physical, result.scale_direction)) {

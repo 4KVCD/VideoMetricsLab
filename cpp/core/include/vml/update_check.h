@@ -1,10 +1,5 @@
-// Is there a newer release? Asked once, when the app starts.
-//
-// The releases are published on GitHub, and GitHub's public API lists them
-// with their notes, so no server of our own is needed. No key either: GitHub
-// allows 60 such requests an hour from one address. Nothing is sent but the
-// request itself; GitHub sees the address it comes from, as it would for any
-// page. The window asks on a thread of its own (update_offer.h).
+// Startup update checker querying GitHub's public Releases API (unauthenticated,
+// 60 req/hr limit). Invoked on a background thread by update_offer.h.
 #pragma once
 
 #include <cstddef>
@@ -19,21 +14,20 @@
 
 namespace vml {
 
-// The newest 100 releases, the most one request gives.
+// GitHub Releases API endpoint (up to 100 latest releases per request).
 inline constexpr std::string_view releases_url =
     "https://api.github.com/repos/4KVCD/VideoMetricsLab/releases?per_page=100";
-// How long the question may take, all of it.
+// Total HTTP timeout for the update check.
 inline constexpr int update_check_timeout_seconds = 8;
 
-// GitHub could not be asked, or its answer could not be read.
+// Thrown when GitHub cannot be reached or its response cannot be parsed.
 class UpdateCheckError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// A release on GitHub: its version ("1.3", from the tag "v1.3"), its page,
-// its notes, and this system's package to download, if it has one
-// (package_name_here).
+// Metadata for a published GitHub release, including the platform-specific
+// package download URL when available (package_name_here()).
 struct Release {
     std::string version;
     std::string page_url;
@@ -41,71 +35,61 @@ struct Release {
     std::optional<std::string> download_url = std::nullopt;
 };
 
-// The file of a release that is this system's package, as the release
-// scripts name it (scripts/build_release.ps1, build_release_macos.sh):
-// Windows' zip, or Apple silicon Macs'; nothing where none is published
-// (Linux, an Intel Mac's own build).
+// Expected release asset filename for this OS/architecture (Windows zip or
+// Apple Silicon macOS), or nullopt where no prebuilt package is published.
 std::optional<std::string_view> package_name_here();
 
-// Whether `release` is one to offer here: one with this system's package,
-// or any where no package is published.
+// True if `release` should be offered on this platform (has a matching package,
+// or no prebuilt package exists for this platform).
 bool offers_package_here(const Release& release);
 
-// "v1.2.1" -> {1, 2, 1}; trailing zeros dropped, so 1.3 and 1.3.0 are the
-// same version. Nothing for anything that is not a plain version.
+// Parses a version string (e.g. "v1.2.1" -> {1, 2, 1}), stripping trailing
+// zeros so 1.3 == 1.3.0; returns nullopt for non-version strings.
 std::optional<std::vector<long long>> version_tuple(std::string_view text);
 
-// Whether `candidate` is a newer version than `current`, compared as
-// numbers: 1.10 is newer than 1.9.
+// Numeric version comparison (e.g. 1.10 > 1.9).
 bool is_newer(std::string_view candidate, std::string_view current);
 
-// The releases in the body of GitHub's answer, the newest version first;
-// drafts, pre-releases and entries that name no version are left out. Throws
-// UpdateCheckError when that leaves none.
+// Parses GitHub's releases JSON body into Release structs, newest version first,
+// skipping drafts, pre-releases, and unparseable tags. Throws UpdateCheckError if empty.
 std::vector<Release> releases_from_answer(std::string_view body);
 
-// Sends the question: platform::http_send, or a stand-in for the tests.
+// HTTP transport callback (defaults to platform::http_send; injectable for tests).
 using UpdateQuestion =
     std::function<platform::HttpResponse(const platform::HttpRequest&, const std::function<bool()>& stop)>;
 
-// Asks GitHub for them, through `send` (none: platform::http_send), as
-// "VideoMetricsLab/<version>". Waits for the answer up to
-// update_check_timeout_seconds, or until `stop` says so. Throws
-// UpdateCheckError where there is none.
+// Fetches published releases from GitHub with User-Agent "VideoMetricsLab/<version>",
+// honoring `update_check_timeout_seconds` and `stop`. Throws UpdateCheckError on failure.
 std::vector<Release> ask_for_releases(const std::function<bool()>& stop = nullptr,
                                       const UpdateQuestion& send = nullptr);
 
-// How strongly an update is offered.
+// Urgency level of an available update.
 enum class UpdateKind {
     normal,
-    recommended,  // more than update_recommended_after releases behind
-    // This version, X.Y or X.Y.Z, has a later X.Y.Z: one is released only to
-    // fix an important bug. However many releases behind it is.
+    recommended,  // more than `update_recommended_after` releases behind
+    // A newer patch release (X.Y.Z) exists for the current X.Y line (bug-fix release).
     important,
 };
 inline constexpr std::size_t update_recommended_after = 3;
 
-// An update to offer.
+// Recommended update derived from the published release list.
 struct UpdateAdvice {
     UpdateKind kind = UpdateKind::normal;
-    std::string current;  // the version to update from
-    // Every release newer than `current` that has this system's package, the
-    // newest first; never empty.
+    std::string current;  // currently installed version
+    // All newer releases applicable to this platform, newest first (non-empty).
     std::vector<Release> missed;
-    // UpdateKind::important: the first of them that fixes this version's
-    // bug, the oldest later X.Y.Z. Else empty.
+    // For UpdateKind::important: oldest patch release fixing `current`; empty otherwise.
     std::string fixed_in;
 
     const Release& offered() const { return missed.front(); }
 };
 
-// What to offer someone on `current`, from releases_from_answer's list;
-// nothing where no newer release has this system's package.
+// Evaluates whether an update should be offered for `current` given `releases`,
+// returning nullopt if already up to date.
 std::optional<UpdateAdvice> update_advice(const std::vector<Release>& releases, const std::string& current);
 
-// What a release brings, in short: the first paragraph of its notes, below
-// their headings, as one line of plain text (no bold, code or link marks).
-// Empty where the notes start with something else, such as a list.
+// Extracts the first body paragraph of release `notes` (below headings) as a
+// single plain-text line with Markdown formatting stripped, or empty if none.
 std::string first_paragraph(std::string_view notes);
 
 }  // namespace vml

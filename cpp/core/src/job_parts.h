@@ -1,7 +1,4 @@
-// What the files of job_runner.h share: task_plan.cpp, planned_gpu_checks.cpp,
-// yuv_scores.cpp, job_run.cpp, job_result.cpp, job_runner.cpp and video_view.cpp.
-// Private to vml_core: in a namespace of its own, so that no name here meets another
-// file's own helper of the same name.
+// Internal helpers shared across the job_runner implementation files.
 #pragma once
 
 #include <algorithm>
@@ -18,16 +15,13 @@ inline bool contains(const std::vector<std::string>& keys, std::string_view key)
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
-// `key` as the video's metrics (`asked`) name it: a plane not asked for
-// itself, which plan_tasks calculates with its metric, by its metric (VMAF
-// YUV for its U and V).
+// Maps an implicitly computed plane key (e.g. VMAF U/V) to its parent metric key unless explicitly requested.
 inline std::string name_as_asked(const std::string& key, const std::vector<std::string>& asked) {
     const MetricDefinition* metric = find_metric(key);
     return metric != nullptr && metric->is_plane() && !contains(asked, key) ? std::string(metric->plane_of) : key;
 }
 
-// A task's `keys` as the video's metrics (`asked`) name them (name_as_asked),
-// each once.
+// Maps `keys` through name_as_asked(), deduplicating while preserving order.
 inline std::vector<std::string> as_asked(const std::vector<std::string>& keys, const std::vector<std::string>& asked) {
     std::vector<std::string> named;
     for (const std::string& key : keys) {

@@ -24,9 +24,8 @@ char32_t folded(char32_t code_point) {
     return found != std::end(foldings) && found->from == code_point ? found->to : code_point;
 }
 
-// A code point read from the front of `text`, and how many bytes it takes;
-// none where they are not UTF-8 (overlong, a surrogate, past U+10FFFF, cut
-// short).
+// Decoded UTF-8 code point and its byte length; nullopt on invalid sequences
+// (overlong encodings, surrogates, > U+10FFFF, or truncated bytes).
 struct Decoded {
     char32_t code_point = 0;
     std::size_t bytes = 0;
@@ -38,8 +37,7 @@ std::optional<Decoded> decode(std::string_view text) {
     if (lead < 0x80) {
         return Decoded{lead, 1};
     }
-    // The lead byte's high bits say the length; its other bits start the
-    // code point, which must be at least `least` (no overlong forms).
+    // High bits of the lead byte encode byte length; `least` rejects overlong encodings.
     struct Lead {
         unsigned char mask;
         unsigned char marker;
@@ -66,8 +64,7 @@ std::optional<Decoded> decode(std::string_view text) {
     return Decoded{code_point, length};
 }
 
-// QChar::isSpace: tab to carriage return, space, U+0085, and the Zs, Zl and
-// Zp categories (unchanged since Unicode 6.3).
+// Matches QChar::isSpace: U+0009..U+000D, U+0020, U+0085, and Unicode Zs/Zl/Zp categories.
 bool is_space(char32_t code_point) {
     constexpr std::array<char32_t, 9> separators{0x00A0, 0x1680, 0x2028, 0x2029, 0x202F,
                                                  0x205F, 0x3000, 0x0085, 0x0020};
@@ -103,7 +100,7 @@ std::string case_folded(std::string_view utf8) {
             append_utf8(text, folded(read->code_point));
             utf8.remove_prefix(read->bytes);
         } else {
-            text += utf8.front();  // not UTF-8: kept as it is
+            text += utf8.front();  // Pass invalid UTF-8 bytes through unchanged.
             utf8.remove_prefix(1);
         }
     }
@@ -118,7 +115,7 @@ std::string_view without_surrounding_space(std::string_view utf8) {
         }
         utf8.remove_prefix(read->bytes);
     }
-    // From the end: back to the last lead byte, the code point it starts.
+    // Walk backward from the end to the last UTF-8 lead byte.
     while (!utf8.empty()) {
         std::size_t start = utf8.size() - 1;
         while (start > 0 && utf8.size() - start < 4 && (static_cast<unsigned char>(utf8[start]) & 0xC0) == 0x80) {

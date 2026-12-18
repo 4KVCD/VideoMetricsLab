@@ -20,7 +20,7 @@ using Json = nlohmann::ordered_json;
 
 constexpr std::string_view default_name = "Default";
 
-// The folders a complete export names, said where they are not on this PC.
+// Folder-path settings checked for existence on the target machine after complete imports.
 constexpr std::array<std::string_view, 3> folder_keys{"ffmpeg_dir", "cache_dir", "export_dir"};
 
 bool same_name(std::string_view a, std::string_view b) {
@@ -42,11 +42,9 @@ Json profile_json(const SegmentProfile& profile) {
                 {"merge_frames", profile.rules.merge_frames}};
 }
 
-// The profiles a list of them holds (as profile_json writes them), read as
-// Settings reads its own: Default by its name.
+// Parses an exported JSON array of weak-segment profiles (including "Default") via Settings.
 std::vector<SegmentProfile> profiles_of(const Json& list) {
-    // Read through Settings, which reads the named ones and leaves out a
-    // nameless or doubled one; Default apart.
+    // Delegate validation/deduplication to segment_profiles(); handle "Default" separately.
     Settings reader;
     Json named = Json::array();
     std::vector<SegmentProfile> profiles;
@@ -57,7 +55,7 @@ std::vector<SegmentProfile> profiles_of(const Json& list) {
         const auto name = item.find("name");
         if (name != item.end() && name->is_string() && is_default(name->get<std::string>())) {
             Json fields = item;
-            fields["name"] = "x";  // read as a named one, then made Default
+            fields["name"] = "x";  // temporarily name so segment_profiles() parses it, then restore as Default
             Settings one;
             one.weak_segment_profiles_json = Json::array({fields}).dump();
             const std::vector<SegmentProfile> read = segment_profiles(one);
@@ -71,13 +69,12 @@ std::vector<SegmentProfile> profiles_of(const Json& list) {
     }
     reader.weak_segment_profiles_json = named.dump();
     const std::vector<SegmentProfile> read = segment_profiles(reader);
-    profiles.insert(profiles.end(), read.begin() + 1, read.end());  // past the reader's own Default
+    profiles.insert(profiles.end(), read.begin() + 1, read.end());  // skip reader's synthetic Default
     return profiles;
 }
 
-// A name for `name` that none of `profiles` has: "Name (2)", "Name (3)"...
-// A name saved with a comma (read, though no new name may hold one) loses
-// its commas first, or no number would ever make it free.
+// Generates a unique profile name ("Name (2)", "Name (3)", ...), replacing commas
+// with spaces first since profile names disallow commas.
 std::string free_name(const std::vector<SegmentProfile>& profiles, const std::string& name) {
     std::string base = is_default(name) ? std::string(default_name) : name;
     std::replace(base.begin(), base.end(), ',', ' ');
@@ -99,7 +96,7 @@ bool never_exported(std::string_view key) {
 bool this_pcs_setting(std::string_view key) { return scope_of(key) == SettingScope::this_pc; }
 
 nlohmann::ordered_json export_settings(const Settings& settings, SettingsExport kind) {
-    // With the key and mouse bindings also where they are the defaults: imported, {} puts the defaults back.
+    // Keep empty key/mouse binding maps so importing {} explicitly resets bindings to defaults.
     const Json all = settings_object(settings, EmptyObjects::kept);
     Json kept = Json::object();
     for (auto item = all.begin(); item != all.end(); ++item) {
@@ -152,7 +149,7 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
     SettingsImport imported;
     imported.settings = Json::object();
     const auto newer = [&](std::string_view ours) {
-        // A later version of the same file ("settings-export-2"): not read.
+        // Detect a newer schema version of the same format family (e.g. "settings-export-2").
         return kind.starts_with(std::string(ours.substr(0, ours.rfind('-') + 1))) && kind != ours;
     };
     if (kind == settings_export_format) {
@@ -163,17 +160,16 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
         const auto export_kind = data.find("export");
         imported.kind = export_kind != data.end() && *export_kind == "complete" ? SettingsExport::complete
                                                                                 : SettingsExport::scrubbed;
-        // Read as Settings reads them, for the profiles; the rest as written.
+        // Parse profiles through Settings so validation matches normal loading.
         const Settings read = Settings::from_object_text(settings->dump());
         imported.profiles = segment_profiles(read);
-        // Default only where the file holds its rules: one without them (cut
-        // by hand) would read as the built-in rules and stand against this PC's.
+        // Only include Default if the export explicitly contained weak_segment_conditions.
         if (!settings->contains("weak_segment_conditions")) {
             imported.profiles.erase(imported.profiles.begin());
         }
         imported.profile_in_use = read.weak_segment_profile;
         for (auto item = settings->begin(); item != settings->end(); ++item) {
-            // A scrubbed file brings none of this PC's settings, whatever it holds.
+            // Scrubbed exports ignore machine-specific settings even if hand-edited in.
             const bool this_pc = *imported.kind == SettingsExport::scrubbed && this_pcs_setting(item.key());
             if (!never_exported(item.key()) && !this_pc && scope_of(item.key()) != SettingScope::profile) {
                 imported.settings[item.key()] = item.value();
@@ -209,15 +205,13 @@ std::vector<std::string> profile_conflicts(const Settings& current, const Settin
 SettingsImported apply_settings_import(const Settings& current, const SettingsImport& incoming,
                                        const std::function<ProfileConflict(const std::string&)>& conflict) {
     SettingsImported done;
-    // The settings: the file's over this PC's.
+    // Overlay imported non-profile settings onto current settings.
     Json merged = settings_object(current, EmptyObjects::kept);
     for (auto item = incoming.settings.begin(); item != incoming.settings.end(); ++item) {
         if (never_exported(item.key()) || !merged.contains(item.key())) {
-            continue;  // a secret, or a setting this version doesn't have
+            continue;  // skip secrets and settings unknown to this app version
         }
-        // A value the setting cannot hold (a number for a folder, a fraction
-        // for a whole number) is left out: Settings would read it as the
-        // default, losing this PC's.
+        // Skip wrong-typed values so they don't overwrite local settings with defaults.
         if (!setting_fits(item.key(), item.value())) {
             continue;
         }
@@ -228,10 +222,9 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
         done.taken.insert(item.key());
     }
     done.settings = Settings::from_object_text(merged.dump());
-    // The profiles: this PC's kept, the file's added or asked about.
+    // Merge weak-segment profiles, consulting `conflict` on name collisions with different rules.
     std::vector<SegmentProfile> profiles = segment_profiles(current);
-    // The file's profile in use as it is named here after: taken, the same
-    // already, or kept both under another name; none where it was skipped.
+    // Final local name of the imported active profile (nullopt if skipped).
     std::optional<std::string> in_use_here;
     const auto in_use = [&incoming](const SegmentProfile& profile) {
         return incoming.kind && (profile.name.empty() ? is_default(incoming.profile_in_use)
@@ -253,7 +246,7 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
             if (in_use(profile)) {
                 in_use_here = there->name;
             }
-            continue;  // already here
+            continue;  // identical profile already exists locally
         }
         switch (conflict(profile.name.empty() ? std::string(default_name) : profile.name)) {
             case ProfileConflict::replace:
@@ -287,7 +280,7 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
     }
     store_segment_profiles(done.settings, profiles);
     done.settings.weak_segment_profile = in_use_here.value_or(current.weak_segment_profile);
-    // Folders named that this PC doesn't have.
+    // Report any imported folder paths that do not exist on this machine.
     for (const std::string_view key : folder_keys) {
         const auto found = incoming.settings.find(std::string(key));
         if (found == incoming.settings.end() || !found->is_string() || found->get<std::string>().empty()) {

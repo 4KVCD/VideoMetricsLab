@@ -26,8 +26,7 @@ namespace vml {
 
 namespace {
 
-// One line of ffprobe's compact output: the value of `key`, the last one
-// given, or nothing when the line has none.
+// Extracts the last value of `key` from an ffprobe compact-format line, or nullopt.
 std::optional<std::string_view> field(std::string_view line, std::string_view key) {
     std::optional<std::string_view> found;
     line = python_strip(line);
@@ -44,8 +43,7 @@ std::optional<std::string_view> field(std::string_view line, std::string_view ke
     return found;
 }
 
-// A number as ffprobe printed it, or nothing for none ("N/A") or one that is
-// not finite.
+// Parses a finite double from an ffprobe field (nullopt for empty or "N/A").
 std::optional<double> number(std::optional<std::string_view> value) {
     if (!value || value->empty() || *value == "N/A") {
         return std::nullopt;
@@ -54,7 +52,7 @@ std::optional<double> number(std::optional<std::string_view> value) {
     return parsed && std::isfinite(*parsed) ? parsed : std::nullopt;
 }
 
-// Turns (start, end, value) spans into the points of a stepped line.
+// Expands (start, end, value) intervals into stepped polyline points.
 void step_points(const std::vector<double>& starts, const std::vector<double>& ends, const std::vector<float>& values,
                  BitratePlot& plot) {
     plot.times.reserve(values.size() * 2);
@@ -69,7 +67,7 @@ void step_points(const std::vector<double>& starts, const std::vector<double>& e
 
 }  // namespace
 
-// ------------------------------------------------------------------ the data
+// ------------------------------------------------------------------ BitrateData
 
 double BitrateData::start_time() const { return times.empty() ? 0.0 : times.front(); }
 
@@ -93,8 +91,7 @@ double BitrateData::average_kbps() const {
 
 namespace {
 
-// The packets' average bitrate, and their lowest and highest second's
-// (seconds counted from their first packet's start).
+// Computes average, minimum, and maximum per-second bitrates (relative to start_time).
 BitrateSummary summary_of(const BitrateData& data) {
     BitrateSummary summary;
     summary.average_kbps = data.average_kbps();
@@ -131,12 +128,11 @@ std::optional<BitrateSummary> frames_summary(const BitrateData& data, long long 
     frames.times.assign(data.times.begin() + begin, data.times.begin() + end);
     frames.durations.assign(data.durations.begin() + begin, data.durations.begin() + end);
     frames.sizes.assign(data.sizes.begin() + begin, data.sizes.begin() + end);
-    return summary_of(frames);  // keyframes play no part in it
+    return summary_of(frames);  // keyframes are not used by summary_of()
 }
 
 std::optional<std::pair<long long, long long>> frames_between(const BitrateData& data, double from, double to) {
-    // The times are in presentation order: found by halving, not read
-    // through at each redraw (#221's review).
+    // Times are in presentation order: binary search avoids linear scans on every redraw.
     const std::size_t first = first_at(data.times, from);
     const std::size_t end = end_at(data.times, to);
     if (end <= first) {
@@ -150,7 +146,7 @@ bool other_frame_rates(const BitrateData& a, const BitrateData& b) {
         if (data.frame_count() < 2) {
             return std::nullopt;
         }
-        const double span = data.times.back() - data.times.front();  // in presentation order
+        const double span = data.times.back() - data.times.front();  // presentation order
         return span > 0 ? std::optional(static_cast<double>(data.frame_count() - 1) / span) : std::nullopt;
     };
     const std::optional<double> first = rate(a);
@@ -158,7 +154,7 @@ bool other_frame_rates(const BitrateData& a, const BitrateData& b) {
     return first && second && std::abs(*first - *second) > 0.01 * std::max(*first, *second);
 }
 
-// ------------------------------------------------------------------ the graphs
+// ------------------------------------------------------------------ Plots & bins
 
 SecondBins second_bins(const BitrateData& data, bool adjust_start) {
     SecondBins bins;
@@ -174,7 +170,7 @@ SecondBins second_bins(const BitrateData& data, bool adjust_start) {
         bins.starts.push_back(static_cast<double>(bin));
         bins.ends.push_back(static_cast<double>(bin) + 1.0);
     }
-    // Packets that all start and end at one whole second have no bin; no ffprobe output seen gives such packets.
+    // Guard against zero-span streams where all packets have duration 0 at an integer second.
     if (bins.starts.empty()) {
         return bins;
     }
@@ -191,7 +187,7 @@ SecondBins second_bins(const BitrateData& data, bool adjust_start) {
             byte_counts[static_cast<std::size_t>(index)] += size;
             continue;
         }
-        // Shared between the seconds it spans, in proportion.
+        // Prorate packet bytes across all 1-second bins it overlaps.
         const long long begin_index = std::max(0LL, static_cast<long long>(std::floor(start)) - first_bin);
         const long long end_index = std::min(last_index, static_cast<long long>(std::ceil(end)) - 1 - first_bin);
         for (long long index = begin_index; index <= end_index; ++index) {
@@ -200,7 +196,7 @@ SecondBins second_bins(const BitrateData& data, bool adjust_start) {
             byte_counts[at] += size * overlap / duration;
         }
     }
-    // The first and last seconds count only the part the stream covers.
+    // Normalize partial first/last bins by their actual stream coverage.
     bins.rates.reserve(byte_counts.size());
     for (std::size_t index = 0; index < byte_counts.size(); ++index) {
         const double coverage = std::max(
@@ -208,7 +204,7 @@ SecondBins second_bins(const BitrateData& data, bool adjust_start) {
         bins.rates.push_back(static_cast<float>(byte_counts[index] * 8 / coverage / 1000));
     }
     if (!adjust_start) {
-        // The file's own timeline on the axis.
+        // Shift bins back to the file's original timeline.
         for (std::size_t index = 0; index < bins.starts.size(); ++index) {
             bins.starts[index] += offset;
             bins.ends[index] += offset;
@@ -283,15 +279,12 @@ BitratePlot gop_plot(const BitrateData& data, bool adjust_start) {
     return plot;
 }
 
-// ------------------------------------------------------------ the difference
+// ------------------------------------------------------------------ Differences
 
 namespace {
 
-// A stepped graph's steps (step_points' start and end pairs), each ending
-// where the next one starts, as its line is drawn: a group of pictures ends
-// where its last frame ends, which rounding puts a little before or after the
-// next one's start (5.296 s and 5.297 s in a VVC film), so that they neither
-// overlap nor leave gaps.
+// Extracts contiguous step intervals from a stepped BitratePlot, snapping each
+// step's end to the next step's start to eliminate sub-millisecond rounding gaps/overlaps.
 struct Steps {
     std::vector<double> starts;
     std::vector<double> ends;
@@ -311,8 +304,7 @@ Steps steps_of(const BitratePlot& plot) {
     return steps;
 }
 
-// The value of the step covering the time `from` (NaN for none), for times
-// that only rise: `index`, the step looked at, moves forward between calls.
+// Sweeps `index` forward to return the step value covering `from` (or NaN if none).
 double step_value(const Steps& steps, std::size_t& index, double from) {
     while (index < steps.starts.size() && steps.ends[index] <= from) {
         ++index;
@@ -336,8 +328,7 @@ BitratePlot frame_difference_plot(const BitratePlot& first, const BitratePlot& s
 BitratePlot step_difference_plot(const BitratePlot& first, const BitratePlot& second) {
     const Steps a = steps_of(first);
     const Steps b = steps_of(second);
-    // Every step's start and end: between two neighbours, each graph is one
-    // step or none.
+    // Union of all step boundaries so each sub-interval has constant values in both plots.
     std::vector<double> bounds;
     bounds.reserve(2 * (a.starts.size() + b.starts.size()));
     for (const Steps* steps : {&a, &b}) {
@@ -365,12 +356,11 @@ std::vector<double> seconds_difference(const BitrateData& first, const BitrateDa
     return second_difference(mine.starts, mine.rates, theirs.starts, theirs.rates);
 }
 
-// ------------------------------------------------------------- the CSV files
+// ------------------------------------------------------------------ CSV & JSON
 
 namespace {
 
-// kb/s in a CSV cell: to a tenth, finer than the tab shows (1 kb/s at most) and coarser than a float's rates are
-// exact at film bitrates.
+// Formats kb/s to 0.1 kb/s precision for CSV export.
 std::string kbps_cell(double kbps) { return format_fixed(kbps, 1); }
 
 }  // namespace
@@ -408,7 +398,7 @@ std::string gops_csv(const BitrateData& data, bool adjust_start) {
 
 namespace {
 
-// A figure rounded as the CSV files write it (`places` decimals), or null.
+// Rounds finite `value` to `places` decimal digits for JSON, or returns null.
 nlohmann::ordered_json rounded_to(double value, int places) {
     if (!std::isfinite(value)) {
         return nullptr;
@@ -458,7 +448,7 @@ std::string frame_difference_csv(const BitrateData& first, const BitrateData& se
 
 std::string step_difference_csv(const BitratePlot& difference) {
     std::string text = "start_s,end_s,kbps\r\n";
-    // A step's start and end are its two points (step_points)
+    // Each step is stored as two consecutive points (start, end).
     for (std::size_t index = 0; index + 1 < difference.times.size(); index += 2) {
         const float kbps = difference.values[index];
         text += format_fixed(difference.times[index], 6) + "," + format_fixed(difference.times[index + 1], 6) + "," +
@@ -467,7 +457,7 @@ std::string step_difference_csv(const BitratePlot& difference) {
     return text;
 }
 
-// ------------------------------------------------------------- the packets
+// ------------------------------------------------------------------ PacketList
 
 PacketList::PacketList(double fps, bool frame_rate_only)
     : fps_(fps), fallback_duration_(fps > 0 ? 1.0 / fps : 0.0), frame_rate_only_(frame_rate_only && fps > 0) {}
@@ -477,15 +467,14 @@ void PacketList::add(std::string_view line) {
     if (!size) {
         return;
     }
-    // A duration of nothing, or of 0, is one frame's.
+    // Fall back to 1/fps when duration is missing or zero.
     const std::optional<double> given = number(field(line, "duration_time"));
     const double duration = !frame_rate_only_ && given && *given != 0.0 ? *given : fallback_duration_;
     const auto count = static_cast<long long>(packets_.size());
     const std::optional<std::string_view> pos = field(line, "pos");
     const long long position = pos ? python_int(*pos).value_or(count) : count;
     const std::string_view flags = field(line, "flags").value_or("");
-    // A stream that has only its frame rate: each packet a frame, at its number over the rate (not the sum of the
-    // durations before it, whose rounding grew a 5 s stream at 120 fps into a sixth second)
+    // For frame-rate-only streams, derive PTS as count/fps to avoid cumulative rounding drift.
     const std::optional<double> pts =
         frame_rate_only_ ? std::optional(static_cast<double>(count) / fps_) : number(field(line, "pts_time"));
     const std::optional<double> dts = frame_rate_only_ ? std::nullopt : number(field(line, "dts_time"));
@@ -503,8 +492,7 @@ BitrateData PacketList::finish(const std::filesystem::path& path) const {
         long long position;
         bool keyframe;
     };
-    // A packet without a presentation time takes its decode time, and one
-    // with neither follows the packets before it.
+    // Resolve missing timestamps: fall back to DTS, then end of previous packet.
     std::vector<Resolved> resolved;
     resolved.reserve(packets_.size());
     double next_time = 0.0;
@@ -513,8 +501,7 @@ BitrateData PacketList::finish(const std::filesystem::path& path) const {
         resolved.push_back({time, packet.duration, packet.size, packet.position, packet.keyframe});
         next_time = std::max(next_time, time + packet.duration);
     }
-    // Packets come in decode order. The graphs and the groups of pictures go
-    // in presentation order, so B-frames are put back in place.
+    // Sort packets from decode order into presentation order for plotting and GOP bins.
     std::stable_sort(resolved.begin(), resolved.end(), [](const Resolved& a, const Resolved& b) {
         return a.time != b.time ? a.time < b.time : a.position < b.position;
     });
@@ -531,12 +518,11 @@ BitrateData PacketList::finish(const std::filesystem::path& path) const {
     return bitrate_data(path, std::move(times), std::move(durations), std::move(sizes), std::move(keyframes));
 }
 
-// ------------------------------------------------------------- reading a video
+// ------------------------------------------------------------------ Video reading
 
 namespace {
 
-// What the bitrate read lists of each packet (bitrate_command; PacketList
-// reads them).
+// ffprobe packet fields requested by bitrate_command() and parsed by PacketList.
 constexpr std::array<std::string_view, 6> bitrate_entries{"pts_time", "dts_time", "duration_time",
                                                           "size",     "pos",      "flags"};
 
@@ -561,10 +547,8 @@ std::vector<std::string> bitrate_command(const std::string& ffprobe, const Video
 
 namespace {
 
-// An AV2 video's temporal units as packets: each one's size, and a frame's
-// time at its number. That is its place in decoding order: a unit's picture
-// may be shown a few frames from it, as a B-frame's would, but AV2's files
-// do not say where (an AV2 video's display order is known only by decoding).
+// Reads AV2 temporal units directly in decode order (display order requires
+// decoding, which AV2 containers don't expose in packet headers).
 BitrateData av2_bitrate(const VideoInfo& info, const CancelToken& cancel,
                         const std::function<void(long long, long long)>& on_progress) {
     if (info.fps <= 0) {
@@ -605,9 +589,7 @@ BitrateData av2_bitrate(const VideoInfo& info, const CancelToken& cancel,
     return data;
 }
 
-// The packets ffprobe would list (bitrate_command), listed in this process
-// where FFmpeg here reads them as ffprobe does (list_packets_here) and read
-// as ffprobe's lines are. Nothing where the listing is left to ffprobe.
+// Attempts in-process packet listing via list_packets_here(); returns nullopt to fall back to ffprobe.
 std::optional<BitrateData> bitrate_read_here(const VideoInfo& info, const CancelToken& cancel,
                                              const std::function<void(long long, long long)>& on_progress,
                                              const std::string& read_intervals) {
@@ -657,8 +639,7 @@ BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& i
             return std::move(*data);
         }
     }
-    // ffprobe's complaints, read as they come, the last 200 lines kept: a
-    // damaged file can report one for every packet.
+    // Keep only the last 200 stderr lines (corrupt files can log per packet).
     struct Complaints {
         std::mutex mutex;
         std::deque<std::string> lines;
@@ -701,7 +682,7 @@ BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& i
                 said += line;
             }
         }
-        // As a run reports it: two runs of the same file give it alike (ffmpeg_log.h).
+        // Strip non-deterministic FFmpeg text for consistent error messages.
         const std::string detail(python_strip(repeatable_ffmpeg_text(replace_invalid_utf8(said))));
         throw BitrateError(detail.empty() ? "ffprobe exited with code " + platform::exit_code_text(exit_code) + "."
                                           : last_characters(detail, 2000));

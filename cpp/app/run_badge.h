@@ -1,11 +1,7 @@
-// The progress button's state (#226), in both interfaces: Ready before a
-// run, the run's progress during it, and how it ended after it.
-//
-// RunBadge keeps which of these the button shows. Done and Cancelled stay
-// until the next run starts or until the ticked videos or their metrics
-// differ from those the run ended with: then the button is Ready again,
-// the app being ready to run what is ticked now. badge_look gives the
-// button's text, the state its accessible name says, its bar and its tone.
+// State machine and presentation helpers for the title-bar progress button.
+// RunBadge tracks Ready / Running / Done / Cancelled phases, returning to Ready once
+// the selected videos or metrics change after a run ends. badge_look() formats the
+// button's label, accessible state, progress fraction, and tone.
 #pragma once
 
 #include <QString>
@@ -16,34 +12,32 @@
 
 namespace vml::app {
 
-// The ticked videos and their metrics, as a run would take them: each
-// video's identity and its metrics' keys, in the table's order.
+// Snapshot of ticked rows and their requested metric keys, in table order.
 using RunTicks = std::vector<std::pair<std::string, std::vector<std::string>>>;
 
-// A run's videos in counts, and how far it has got (0 to 1).
+// Video counts and overall progress fraction (0..1) for a run.
 struct RunCounts {
-    int total = 0;     // the videos run (those skipped as already scored left out)
-    int finished = 0;  // over, failed ones included
-    int failed = 0;    // failed, wholly or in part
+    int total = 0;        // Videos included in the run (excluding already-scored skips)
+    int finished = 0;     // Completed videos, including failed ones
+    int failed = 0;       // Wholly or partially failed videos
     double fraction = 0.0;
-    int in_progress = 0;  // started and not over
+    int in_progress = 0;  // Videos currently running
 };
 
 class RunBadge {
 public:
     enum class Phase { ready, running, done, cancelled };
 
-    // A run starts: its progress until it ends.
+    // Transitions to Phase::running and clears previous run summary state.
     void start();
-    // The run has ended, cancelled or not, with `counts`, `tooltip` (what
-    // the end said) and the `ticks` it ended with: Done or Cancelled.
+    // Transitions to Phase::done or Phase::cancelled, saving final counts, tooltip, and ticks.
     void end(bool cancelled, RunCounts counts, QString tooltip, RunTicks ticks);
-    // The ticks now. Done or Cancelled, with ticks other than the run ended
-    // with, is Ready again. True if the phase changed.
+    // Resets Done/Cancelled back to Ready if `ticks` differs from the ended run's ticks.
+    // Returns true if the phase changed.
     bool ticks_now(const RunTicks& ticks);
 
     Phase phase() const { return phase_; }
-    // The ended run's: for Done and Cancelled.
+    // Final counts and tooltip from the last completed/cancelled run.
     const RunCounts& ended_counts() const { return counts_; }
     const QString& ended_tooltip() const { return tooltip_; }
 
@@ -54,8 +48,8 @@ private:
     RunTicks ticks_;
 };
 
-// The button's look: its text ("Video 1 of 2 · 50%"), its state for the
-// accessible name ("Video 1 of 2, 50%"), its bar (0 to 1), and its tone.
+// Presentation model for the progress button: display text, screen-reader state,
+// progress bar fraction (0..1), and visual tone.
 struct BadgeLook {
     enum class Tone { normal, error, muted };
     QString text;
@@ -64,14 +58,10 @@ struct BadgeLook {
     Tone tone = Tone::normal;
 };
 
-// The look for `phase`: Ready; the run's progress, `paused` or not, or
-// Canceling... once Cancel is clicked (`cancelling`: muted, the bar where it
-// was then); Finished · 2 of 2 (the bar full), or Finished · 1 failed in the
-// error colour; Canceled · 1 of 2 finished (muted, the bar where it stopped). `counts` are
-// the run's, live while it runs.
+// Computes the button's display model for `phase`, `paused`, `counts`, and `cancelling`.
 BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false);
 
-// Ready's tooltip: how many test videos are ticked, and their metrics.
+// Builds the Ready-state tooltip summarizing how many videos and metrics are ticked.
 QString ready_tooltip(const RunTicks& ticks);
 
 }  // namespace vml::app

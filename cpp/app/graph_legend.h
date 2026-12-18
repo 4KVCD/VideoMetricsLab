@@ -1,8 +1,6 @@
-// What Worst Frames' graph shows, opened by the ⓘ beside its save button: a
-// row for each mark it draws (the scores' line, a worst frame's dot, a weak
-// segment's shading, the segment selected, the frame selected), each with
-// a swatch drawn in the colours the graph draws it in now (its tab gives
-// them), so that it reads the same for every video and in every look.
+// Legend popup for the Worst Frames graph (opened via the ⓘ button): lists each
+// visual mark (score line, worst-frame dot, weak-segment shading, selected
+// segment, selected frame) with live-colored swatches matching the active theme.
 #pragma once
 
 #include <QString>
@@ -15,14 +13,14 @@ class QWidget;
 
 namespace vml::app {
 
-// The graph a legend is of.
+// Visual properties of the graph described by a GraphLegend.
 struct LegendGraph {
-    QString metric;        // the metric shown, by its label
-    bool lower_is_better;  // its graph drawn upside down (said in a last row)
-    bool per_second;       // scored each second (CVVDP), not each frame
-    VideoLook line;        // the scores' line
-    QColor dot;            // a worst frame's dot
-    QColor selected_dot;   // the selected one's
+    QString metric;        // Metric display label.
+    bool lower_is_better;  // Graph is inverted vertically (noted at the bottom).
+    bool per_second;       // Scored per second (CVVDP) rather than per frame.
+    VideoLook line;        // Score curve color and dash style.
+    QColor dot;            // Worst-frame marker color.
+    QColor selected_dot;   // Selected worst-frame marker color.
 };
 
 class GraphLegend : public PopupPanel {
@@ -31,10 +29,10 @@ class GraphLegend : public PopupPanel {
 public:
     explicit GraphLegend(const LegendGraph& graph, QWidget* parent = nullptr);
 
-    // Opens it under `anchor`, its right edge on the anchor's, kept on screen.
+    // Opens right-aligned below `anchor`, clamped to the available screen area.
     void open_under(QWidget* anchor);
 
-    // The rows' texts, in order, for the tests.
+    // Returns all legend row descriptions in display order (used by tests).
     QStringList texts() const;
 };
 

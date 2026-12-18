@@ -4,7 +4,7 @@ namespace vml::platform {
 
 namespace {
 
-// `text` as curl reads a quoted value in its configuration.
+// Formats `text` as a double-quoted value for a curl `-K` config file.
 std::string curl_quoted(std::string_view text) {
     std::string quoted = "\"";
     for (const char c : text) {

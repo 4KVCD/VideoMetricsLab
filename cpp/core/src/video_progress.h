@@ -1,20 +1,18 @@
-// How far a video is and how long it takes yet: one number each, worked out here alone from its state, whenever that
-// changes (vml/video_state.h's percent and seconds_left).
+// Computes overall video completion percentage and ETA (VideoState::percent, seconds_left):
 //
-//   left    = the longest chain of passes that wait for one another, in seconds
-//   worked  = the seconds in which a pass of this video was under way: no pauses, no waiting for others
-//   percent = worked / (worked + left), 99.9 at most until the end
+//   left    = remaining seconds along the longest chain of dependent passes
+//   worked  = active scoring seconds for this video (excluding pauses and external waits)
+//   percent = worked / (worked + left), capped at 99.9% until finished
 //
-// Where `left` turns out longer than it was thought, that would fall. The percent then goes on from the one shown, over
-// the rest up to 100, by the same rule with the work since: more slowly, but it neither falls nor waits.
+// If `left` grows mid-run, progress continues monotonically from the last displayed percent
+// over the remaining range up to 100% instead of dropping backward.
 //
-// A pass's seconds a frame are its own over its last 10 seconds, once it has played 2, or those of its attempt before in
-// the same places; else this PC's record of the same metrics there (speed_history.h), times how much faster or slower
-// the video's other passes are now than their own records, as the PC may have been busy then; else what a typical PC takes
-// (typical_speeds.h), times how much faster or slower this one is at the video's passes that it has timed. The percent
-// needs that guess, and with it stands until the passes that play have a speed of their own or a recorded one, as it
-// does not come back down from a guess too high. No time left is said while any of the guess is in it, nor while a pass
-// waits for another video, whose time nobody here knows. Private to vml_core.
+// Per-pass frame time comes from: (1) its own 10-second rolling pace once settled (2 s),
+// or its previous attempt on the same devices; (2) recorded speeds on this machine
+// (speed_history.h) scaled by this run's observed ratio; (3) typical mid-range PC speeds
+// (typical_speeds.h) scaled similarly. Typical-PC estimates are used for percentage only
+// (never ETA), and ETA is suppressed whenever any pass is blocked by another video.
+// Private to vml_core.
 #pragma once
 
 #include <deque>
@@ -27,17 +25,16 @@
 
 namespace vml::job_parts {
 
-// This PC's seconds a frame for a pass of those metrics in those places, for a video of so many pixels; none: never
-// timed here.
+// Looks up recorded seconds/frame on this machine for a pass at `pixels`; nullopt if never timed.
 using RecordedSpeed = std::function<std::optional<double>(const PassState& pass, long long pixels)>;
 
 class VideoProgress {
 public:
-    // `length`: the frames the video's files promise each of its passes; 0: not known. `pixels`: of a frame.
+    // `length`: expected frame count per pass (0 if unknown); `pixels`: frame pixel count.
     VideoProgress(RecordedSpeed recorded, long long pixels, long long length);
 
-    // Fills in `state`'s percent and seconds left, and each playing pass's fps over its last seconds. `now`: the run's clock
-    // without its pauses.
+    // Updates `state.percent`, `state.seconds_left`, and active passes' FPS.
+    // `now` is the run's monotonic active clock (excluding paused time).
     void work_out(VideoState& state, double now);
 
 private:
@@ -45,51 +42,50 @@ private:
         double at;
         long long frames;
     };
-    // The counts of a pass's attempt, over its last seconds.
+    // Rolling frame-count samples for one pass attempt.
     struct Played {
         int attempt = 0;
-        std::vector<Device> places;  // of its metrics
-        long long told = 0;          // its last count
-        double first_told_at = 0.0;  // when its very first came
-        bool waited = false;         // for the next, as the GPU's programs were made: seconds in a first run
-        Count first{};               // of those after its very first, which its decoders' start is in
+        std::vector<Device> places;  // Device assignment per metric
+        long long told = 0;          // Last observed frame count
+        double first_told_at = 0.0;  // Timestamp of the first non-zero frame count
+        bool waited = false;         // True if a long gap followed frame 1 (e.g., GPU shader compilation)
+        Count first{};               // Second sample (excludes initial decoder startup)
         std::deque<Count> counts;
-        std::optional<double> pace_before;  // seconds a frame, of the attempt before
+        std::optional<double> pace_before;  // Seconds/frame carried over from the prior attempt
     };
-    // What is left of one pass, or of a chain of them.
+    // Remaining time estimate for a pass or dependency chain.
     struct Rest {
-        double seconds = 0.0;  // of all of it
-        double timed = 0.0;    // of what was ever timed on this PC
+        double seconds = 0.0;  // Total estimated seconds remaining
+        double timed = 0.0;    // Portion backed by real/recorded timings on this PC
     };
 
     void note_counts(const VideoState& state, double now);
-    // The pass's seconds a frame over its last seconds, or before it started over; none: it has not played long enough.
+    // Rolling seconds/frame once settled (or from the prior attempt); nullopt if not yet settled.
     std::optional<double> own_pace(const PassState& pass) const;
-    // Its fps: by that pace, else over the moments since its second count. Before that its scorer's own, but 0, none, where
-    // it waited after its first frame: the scorer's has that wait in it.
+    // Display FPS: from own_pace(), else recent samples, else scorer FPS (0 if GPU stalled after frame 1).
     double fps_to_show(const PassState& pass) const;
-    // Its pace over all it has played: what it says of the other passes, as a moment's stall says nothing of them.
+    // Whole-attempt average seconds/frame (used to scale other passes without transient stalls).
     std::optional<double> average_pace(const PassState& pass) const;
     std::optional<double> recorded_pace(const PassState& pass) const;
-    // Whether each pass that plays has a speed, its own or a recorded one.
+    // True if every currently playing pass has a measured or recorded pace.
     bool speeds_known(const VideoState& state) const;
-    // How many times their recorded seconds the passes of `queue` take now; 1: none can be told yet.
+    // Ratio of current observed pace to recorded pace for `queue` (1.0 if none comparable).
     double against_recorded(const VideoState& state, Device queue) const;
-    // How many times a typical PC's seconds this one takes for the passes of `queue` it has timed; 1: none yet.
+    // Ratio of this machine's timed pace to typical-PC pace for `queue` (1.0 if none timed).
     double against_typical(const VideoState& state, Device queue) const;
-    // The frames the pass has to go through; none: not known.
+    // Total frames expected for `pass`, or nullopt if unknown.
     std::optional<long long> length_of(const VideoState& state, const PassState& pass) const;
-    // None: its length is not known.
+    // Remaining time for `pass`, or nullopt if its length is unknown.
     std::optional<Rest> rest_of(const VideoState& state, const PassState& pass) const;
-    // The longest chain of passes; none: the length of one is not known.
+    // Critical-path remaining time across all passes, or nullopt if any pass length is unknown.
     std::optional<Rest> longest_chain(const VideoState& state) const;
 
     RecordedSpeed recorded_;
     long long pixels_;
     long long length_;
-    std::map<int, Played> played_;  // by the pass's id
-    bool scored_ = false;           // whether any pass has counted a frame
-    bool under_way_ = false;        // whether a pass was under way at `last_`
+    std::map<int, Played> played_;  // Keyed by pass ID
+    bool scored_ = false;           // True once any pass has reported at least one frame
+    bool under_way_ = false;        // True if any pass was active at `last_`
     std::optional<double> last_;
     double worked_ = 0.0;
     std::optional<double> percent_;
@@ -97,8 +93,8 @@ private:
         double worked = 0.0;
         double percent = 0.0;
     };
-    Mark counted_from_;  // where the percent is counted from: the beginning, until `left` grows
-    Mark shown_at_;      // as the percent last went on
+    Mark counted_from_;  // Anchor for monotonic progress (resets to shown_at_ if remaining time grows)
+    Mark shown_at_;      // Most recently displayed (worked, percent) pair
 };
 
 }  // namespace vml::job_parts

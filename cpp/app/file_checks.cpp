@@ -10,7 +10,7 @@ namespace vml::app {
 
 namespace {
 
-// Files remembered at most (more are forgotten all at once).
+// Cap cached entries to bound memory; clears on overflow.
 constexpr std::size_t most_known = 256;
 
 }  // namespace

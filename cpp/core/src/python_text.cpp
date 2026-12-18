@@ -25,8 +25,8 @@ std::string_view strip(std::string_view text) {
     return text;
 }
 
-// `text` without its underscores, or nothing if one is not between two
-// digits (Python's rule for numbers written with underscores).
+// Removes numeric underscores from `text`, or returns nullopt if any underscore
+// is not strictly between two digits (matching Python numeric literals).
 std::optional<std::string> without_underscores(std::string_view text) {
     std::string kept;
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -53,9 +53,7 @@ bool equals_ignoring_case(std::string_view a, std::string_view b) {
     return true;
 }
 
-// Whether `text` is a decimal number as Python's float() reads one:
-// digits with an optional point (or a point and digits), then an optional
-// exponent; the sign already taken off.
+// Returns true if unsigned `text` matches Python's decimal float syntax.
 bool is_decimal_number(std::string_view text) {
     std::size_t i = 0;
     std::size_t digits = 0;
@@ -111,7 +109,7 @@ std::optional<double> python_float(std::string_view text) {
     if (!is_decimal_number(number)) {
         return std::nullopt;
     }
-    // strtod reads the decimal text to the nearest double, as Python does.
+    // std::strtod rounds decimal text to the nearest double, matching Python's float().
     const std::string terminated(number);
     return sign * std::strtod(terminated.c_str(), nullptr);
 }
@@ -130,8 +128,7 @@ std::optional<long long> python_int(std::string_view text) {
     if (number.empty()) {
         return std::nullopt;
     }
-    // The lowest number is one further from 0 than the highest: FFmpeg writes
-    // it for a missing timestamp (AV_NOPTS_VALUE).
+    // Allow LLONG_MIN (magnitude LLONG_MAX + 1), which FFmpeg writes for AV_NOPTS_VALUE.
     unsigned long long value = 0;
     const unsigned long long limit =
         static_cast<unsigned long long>(std::numeric_limits<long long>::max()) + (negative ? 1 : 0);
@@ -141,11 +138,11 @@ std::optional<long long> python_int(std::string_view text) {
         }
         const auto digit = static_cast<unsigned long long>(c - '0');
         if (value > (limit - digit) / 10) {
-            return std::nullopt;  // Python would give a bigger number; none of ours is
+            return std::nullopt;  // overflows 64-bit signed int (no app value exceeds this)
         }
         value = value * 10 + digit;
     }
-    // Negated as an unsigned number, which wraps to the lowest one exactly.
+    // Unsigned negation wraps LLONG_MIN cleanly without signed overflow.
     return static_cast<long long>(negative ? 0 - value : value);
 }
 
@@ -160,9 +157,8 @@ std::string replace_invalid_utf8(std::string_view text) {
             result += text[i++];
             continue;
         }
-        // The length of the sequence the lead byte starts, and the range its
-        // second byte must be in (which rules out overlong forms, surrogates
-        // and numbers past U+10FFFF).
+        // Determine expected sequence length and valid second-byte bounds
+        // (rejecting overlong forms, surrogates, and code points > U+10FFFF).
         std::size_t length = 0;
         unsigned char low = 0x80;
         unsigned char high = 0xBF;
@@ -177,13 +173,13 @@ std::string replace_invalid_utf8(std::string_view text) {
             low = lead == 0xF0 ? 0x90 : 0x80;
             high = lead == 0xF4 ? 0x8F : 0xBF;
         }
-        if (length == 0) {  // not a lead byte at all
+        if (length == 0) {  // invalid lead byte
             result += replacement;
             ++i;
             continue;
         }
-        // The longest well-formed beginning of the sequence; a sequence cut
-        // short becomes one U+FFFD, as Python decodes it.
+        // Consume the maximal valid prefix; emit one U+FFFD per truncated/invalid sequence
+        // (matching Python's UTF-8 "replace" error handler).
         std::size_t good = 1;
         while (good < length && i + good < text.size()) {
             const auto byte = static_cast<unsigned char>(text[i + good]);
@@ -226,10 +222,10 @@ std::string ascii_upper(std::string_view text) {
 
 namespace {
 
-// The whitespace Python's str.strip() takes off ASCII text.
+// ASCII whitespace characters stripped by Python's str.strip().
 bool is_python_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r') || (c >= '\x1c' && c <= '\x1f'); }
 
-// Whether `c` starts a UTF-8 character: any byte but a continuation byte.
+// Returns true if `c` is a UTF-8 leading byte (not a 10xxxxxx continuation byte).
 bool starts_character(char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }
 
 }  // namespace
@@ -322,8 +318,7 @@ std::string python_os_error(const std::error_code& error, const std::filesystem:
         prefix = "[WinError " + std::to_string(error.value()) + "] ";
         reason = error.message();
     } else {
-        // The C library's own words, as Python's strerror() (the standard
-        // library's generic category words them in lower case).
+        // Use CRT strerror_s to match Python's capitalization (std::generic_category lowercases).
         char text[256] = {};
         strerror_s(text, sizeof text, error.value());
         reason = text;
@@ -331,7 +326,7 @@ std::string python_os_error(const std::error_code& error, const std::filesystem:
 #else
     reason = error.message();
 #endif
-    // Windows' text ends in a full stop, which Python leaves out.
+    // Strip trailing period from Windows error messages to match Python's OSError text.
     return prefix + std::string(without_full_stop(reason)) + ": " + python_string_repr(platform::path_text(path));
 }
 
@@ -340,7 +335,7 @@ std::vector<std::string_view> python_splitlines(std::string_view text) {
     std::size_t start = 0;
     std::size_t i = 0;
     while (i < text.size()) {
-        // How many bytes the line break at i takes, if there is one.
+        // Byte length of the line-break sequence at i (0 if not a line break).
         std::size_t length = 0;
         const auto byte = static_cast<unsigned char>(text[i]);
         if (byte == '\r') {
@@ -379,7 +374,7 @@ std::string python_list2cmdline(const std::vector<std::string>& arguments) {
         if (quoted) {
             line += '"';
         }
-        std::size_t backslashes = 0;  // waiting to be doubled, if a quote follows them
+        std::size_t backslashes = 0;  // buffered backslashes; doubled only if followed by '"'
         for (const char c : argument) {
             if (c == '\\') {
                 ++backslashes;
@@ -396,7 +391,7 @@ std::string python_list2cmdline(const std::vector<std::string>& arguments) {
         }
         line.append(backslashes, '\\');
         if (quoted) {
-            line.append(backslashes, '\\');  // doubled before the closing quote
+            line.append(backslashes, '\\');  // double trailing backslashes before closing quote
             line += '"';
         }
     }

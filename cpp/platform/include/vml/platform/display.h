@@ -1,4 +1,4 @@
-// The displays' HDR state.
+// Display HDR capability and state queries.
 #pragma once
 
 #include <optional>
@@ -6,30 +6,29 @@
 
 namespace vml::platform {
 
-// The HDR state of a monitor, with nothing for what Windows does not say.
+// HDR capabilities and active settings for a monitor; fields remain std::nullopt
+// when the OS or driver does not report them.
 struct DisplayHdrInfo {
     std::string device_name;
     std::optional<bool> hdr_supported;
     std::optional<bool> hdr_enabled;
     std::optional<int> bits_per_color_channel;
-    // Windows' SDR content brightness: the white SDR is shown at while HDR
-    // is on.
+    // Windows SDR content brightness slider value in nits (when HDR is active).
     std::optional<double> sdr_white_nits;
     bool operator==(const DisplayHdrInfo&) const = default;
 };
 
-// The HDR state of the monitor nearest `window` (a native window handle), as Windows' display configuration says it;
-// all unknown elsewhere, or when a driver does not say. Only read: nothing about the display is changed.
+// Queries the HDR state of the monitor nearest `window` (HWND on Windows).
+// Read-only (never alters display settings). Returns empty optional fields on
+// non-Windows platforms or if the driver does not report advanced color info.
 DisplayHdrInfo query_display_hdr(void* window);
 
-// A macOS display's HDR state from its NSScreen's
-// maximumPotentialExtendedDynamicRangeColorComponentValue: the EDR headroom,
-// in multiples of SDR white. macOS shows PQ through EDR on any display that
-// has headroom (an XDR panel, an external display with HDR on, and SDR panels
-// with brightness to spare), mapping it into that headroom as its own players
-// do: above 1, HDR is on; 1 or less, off (whether the display could show HDR
-// is not known then); anything else, unknown. SDR white is not known: macOS
-// keeps SDR at its reference white.
+// Builds a DisplayHdrInfo from macOS's NSScreen
+// maximumPotentialExtendedDynamicRangeColorComponentValue (EDR headroom as a
+// multiple of SDR white). Headroom > 1.0 indicates HDR/EDR is active (XDR
+// panel, HDR external display, or SDR panel with brightness headroom); <= 1.0
+// means HDR is off (support unknown); non-positive/NaN leaves fields unknown.
+// sdr_white_nits stays unset because macOS renders SDR at reference white.
 DisplayHdrInfo display_hdr_from_edr(double potential_headroom, std::string device_name);
 
 }  // namespace vml::platform

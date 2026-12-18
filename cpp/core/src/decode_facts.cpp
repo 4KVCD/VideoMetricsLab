@@ -1,8 +1,6 @@
-// What the app learns of a file's decoding and keeps for the process
-// (decode_facts.h): whether its packets repeat timestamps, and the pairs the
-// app's own decoding refused. Each is kept with the file as it was then
-// (file_identity: path, size and time): a file replaced under the same name
-// (a test video encoded again) is asked again, not given the old file's.
+// Process-local cache of decoding facts (decode_facts.h): repeating packet
+// timestamps and pairs where in-app decoding was refused. Entries are keyed
+// with file_identity() so replaced files are re-checked.
 
 #include "vml/decode_facts.h"
 
@@ -27,14 +25,14 @@ namespace {
 
 using Pair = std::pair<std::filesystem::path, std::filesystem::path>;
 
-// Each refused pair, with its two files' identities when it was refused.
+// Refused (source, distorted) pairs paired with their file identities at refusal time.
 std::mutex refused_mutex;
 std::map<Pair, std::pair<std::string, std::string>>& refused_pairs() {
     static std::map<Pair, std::pair<std::string, std::string>> pairs;
     return pairs;
 }
 
-// Whether a file's packets repeat timestamps, with its identity when that was found.
+// Cached repeating-timestamp verdict paired with the file identity when checked.
 struct RepeatsVerdict {
     bool repeats = false;
     std::string identity;
@@ -45,9 +43,9 @@ std::map<std::filesystem::path, RepeatsVerdict>& repeats_known() {
     return known;
 }
 
-// The verdict on `file` where one was given of it as it is now (`identity`, read before the lock: a slow
-// share's stat does not hold up the window's thread behind it); one given of a file since replaced is
-// forgotten. With repeats_mutex held, the compare and the erase in one hold.
+// Looks up a cached verdict under repeats_mutex, evicting it if the file's
+// identity changed. Caller computes `identity` outside the lock to avoid
+// blocking the UI thread on slow network-share stat() calls.
 std::optional<bool> repeats_now(const std::filesystem::path& file, const std::string& identity) {
     std::map<std::filesystem::path, RepeatsVerdict>& known = repeats_known();
     const auto found = known.find(file);
@@ -61,13 +59,13 @@ std::optional<bool> repeats_now(const std::filesystem::path& file, const std::st
     return found->second.repeats;
 }
 
-// Whether the program `tool` (a path, or a name on the PATH) has `name` in its file name.
+// Returns true if the stem of `tool` contains `name` (case-insensitive).
 bool is_program(const std::string& tool, std::string_view name) {
     return ascii_lower(platform::path_text(platform::path_from_text(tool).stem())).find(name) != std::string::npos;
 }
 
-// The program that lists a file's packets: the ffprobe given, or, given FFmpeg (Video Compare and stills have only
-// it), the ffprobe beside it; FFmpeg itself with none there.
+// Resolves ffprobe from `tool` (checking beside ffmpeg if ffmpeg was passed),
+// falling back to `tool` itself when ffprobe isn't found.
 std::string packets_tool(const std::string& tool) {
     if (is_program(tool, "ffprobe") || !is_program(tool, "ffmpeg")) {
         return tool;
@@ -83,13 +81,12 @@ std::string packets_tool(const std::string& tool) {
     return there ? platform::path_text(beside) : tool;
 }
 
-// The presentation times of `file`'s first 240 packets that have one, of the video stream the app reads (V: not cover
-// art): ffprobe's, of the times as stored, or FFmpeg's framecrc of a stream copy, whose muxing may have mended some of
-// them. Nothing where the program did not answer, or `stop` ended it.
+// Reads PTS values for the first 240 video packets via in-process packet
+// listing, ffprobe, or ffmpeg framecrc. Returns nullopt on error or stop.
 std::optional<std::vector<long long>> first_packet_times(const std::string& tool, const std::filesystem::path& file,
                                                          const std::function<bool()>& stop) {
     const bool probe = is_program(tool, "ffprobe");
-    // ffprobe's listing in this process where FFmpeg here reads the file as it does (list_packets_here)
+    // Prefer in-process packet listing when ffprobe is requested.
     std::optional<std::string> listed;
     if (probe) {
         PacketListing listing;
@@ -116,7 +113,7 @@ std::optional<std::vector<long long>> first_packet_times(const std::string& tool
             }
             listed = std::move(output.standard_output);
         } catch (const platform::ProcessError&) {
-            return std::nullopt;  // not started
+            return std::nullopt;  // failed to launch
         }
     }
     std::vector<long long> times;
@@ -126,7 +123,7 @@ std::optional<std::vector<long long>> first_packet_times(const std::string& tool
         if (!probe && !packet) {
             continue;
         }
-        // (ffprobe's N/A, a raw stream's or a packet's without one, is no number)
+        // Skip non-numeric PTS entries such as ffprobe's "N/A".
         if (const std::optional<long long> time = framecrc::time_in(probe ? std::string_view(line) : packet->pts)) {
             times.push_back(*time);
         }
@@ -140,7 +137,7 @@ std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file) {
     {
         const std::lock_guard lock(repeats_mutex);
         if (!repeats_known().contains(file)) {
-            return std::nullopt;  // the file is not read for a name never answered
+            return std::nullopt;  // avoid stat() for uncached paths
         }
     }
     const std::string identity = file_identity(file);
@@ -156,7 +153,7 @@ void note_timestamps_repeat(const std::filesystem::path& file, bool repeats) {
 
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
                              const std::function<bool()>& stop) {
-    // Read before the packets are: a file replaced while they are read is asked again next time.
+    // Snapshot identity before reading packets so concurrent replacement invalidates the cache.
     std::string identity = file_identity(file);
     {
         const std::lock_guard lock(repeats_mutex);
@@ -164,14 +161,13 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
             return *known;
         }
     }
-    // A file that is not there has no answer either: no process is started to find that out (each would take
-    // ~15 ms, and the failure is not remembered).
+    // Skip spawning a subprocess for missing files (~15 ms wasted per call).
     if (std::error_code missing; !std::filesystem::exists(file, missing)) {
         return false;
     }
     const std::optional<std::vector<long long>> times = first_packet_times(packets_tool(ffprobe), file, stop);
     if (!times) {
-        return false;  // no answer: asked again next time, not remembered as one
+        return false;  // probe failed: don't cache so future calls can retry
     }
     const bool repeats = times_repeat_beside_a_gap(*times);
     const std::lock_guard lock(repeats_mutex);
@@ -211,10 +207,10 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
     {
         const std::lock_guard lock(refused_mutex);
         if (!refused_pairs().contains({source, distorted})) {
-            return false;  // the files are not read for a pair never refused, as almost every pair is
+            return false;  // fast path: avoid stat() for pairs never refused
         }
     }
-    // Read outside the lock, as timestamps_repeat_known does; then compared, and erased, in one hold.
+    // Compute file identities outside the lock, then verify/evict under one hold.
     const std::pair identities{file_identity(source), file_identity(distorted)};
     const std::lock_guard lock(refused_mutex);
     std::map<Pair, std::pair<std::string, std::string>>& pairs = refused_pairs();
@@ -223,7 +219,7 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
         return false;
     }
     if (found->second != identities) {
-        pairs.erase(found);  // either file replaced since: the app's decoding is tried again
+        pairs.erase(found);  // file replaced; allow retrying in-app decoding
         return false;
     }
     return true;

@@ -1,4 +1,4 @@
-// The system on Linux and macOS.
+// POSIX (Linux and macOS) implementation of system.h APIs.
 #include "vml/platform/system.h"
 
 #include "vml/platform/process.h"
@@ -28,7 +28,7 @@
 #include <mutex>
 #include <thread>
 
-extern char** environ;  // the process's environment (POSIX; macOS's headers do not declare it)
+extern char** environ;  // POSIX environment array (not declared in macOS headers).
 
 namespace vml::platform {
 
@@ -115,7 +115,7 @@ std::optional<unsigned long long> available_memory() {
 #else
     std::ifstream meminfo("/proc/meminfo");
     for (std::string line; std::getline(meminfo, line);) {
-        if (line.starts_with("MemAvailable:")) {  // "MemAvailable:   12345678 kB"
+        if (line.starts_with("MemAvailable:")) {  // Format: "MemAvailable:   12345678 kB"
             return std::strtoull(line.c_str() + 13, nullptr, 10) * 1024;
         }
     }
@@ -169,7 +169,7 @@ std::string cpu_model_name() {
 }
 #else
 std::string cpu_model_name() {
-    // The first core's "model name   : Intel(R) ..." line
+    // Parse the first core's "model name : ..." entry.
     std::ifstream file("/proc/cpuinfo");
     std::string line;
     while (std::getline(file, line)) {
@@ -185,14 +185,12 @@ std::string cpu_model_name() {
 }
 #endif
 
-DisplayHdrInfo query_display_hdr(void* /*window*/) { return {}; }  // not known here: SDR at 100 nits
+DisplayHdrInfo query_display_hdr(void* /*window*/) { return {}; }  // Unknown on POSIX; caller defaults to SDR 100 nits.
 
 #ifdef __APPLE__
 bool keep_system_awake(bool awake) {
-    // A power assertion against idle sleep for the run, as Windows' "system
-    // required" request: the display may still sleep. While it is held, App
-    // Nap does not slow the app either. It is the process's, not the
-    // thread's; held once however many ask, and let go by the last.
+    // Process-wide reference-counted IOPMAssertion preventing idle system sleep
+    // (display may still sleep) and disabling App Nap during scoring runs.
     static std::mutex mutex;
     static int holds = 0;
     static IOPMAssertionID assertion = kIOPMNullAssertionID;
@@ -225,7 +223,7 @@ std::vector<unsigned> gpu_vendor_ids() { return {}; }
 #ifdef __APPLE__
 namespace {
 
-// A sysctl text value, or "" where there is none.
+// Reads a string sysctl value, returning "" on failure.
 std::string sysctl_text(const char* name) {
     char text[256] = {};
     std::size_t size = sizeof text;
@@ -254,8 +252,8 @@ std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned>) { r
 
 #ifdef __APPLE__
 std::optional<GpuDriverFacts> gpu_driver_facts() {
-    // The GPU drivers come with macOS, and MoltenVK with the app: the
-    // system's build and the Mac's model tell them apart.
+    // macOS ships GPU drivers with the OS and bundles MoltenVK with the app,
+    // so OS build + Mac model uniquely identify the GPU driver stack.
     const std::string build = sysctl_text("kern.osversion");
     if (build.empty()) {
         return std::nullopt;
@@ -281,7 +279,7 @@ std::optional<long long> modified_ns(const std::filesystem::path& file) {
 
 bool on_network_drive(const std::filesystem::path& path) {
 #ifdef __APPLE__
-    // The nearest part of the path that exists (a folder not made yet).
+    // Walk up to the nearest existing ancestor in case `path` has not been created yet.
     std::error_code error;
     std::filesystem::path existing = std::filesystem::absolute(path, error);
     while (!existing.empty() && !std::filesystem::exists(existing, error) && existing != existing.parent_path()) {
@@ -298,19 +296,19 @@ bool on_network_drive(const std::filesystem::path& path) {
 #endif
 }
 
-void crash_quietly() {}  // a crash shows no dialog here
+void crash_quietly() {}  // POSIX crashes do not display modal dialogs.
 
 namespace {
 
-// The file crashes are reported in (report_crashes_to).
+// File descriptor opened by report_crashes_to() for signal-safe crash logging.
 int crash_file = -1;
 
 void write_crash_text(const char* text) {
     [[maybe_unused]] const ssize_t written = write(crash_file, text, std::strlen(text));
 }
 
-// Writes what happened and the calling stack, with only what a signal
-// handler may call, then lets the signal end the process as it would have.
+// Async-signal-safe crash handler: writes signal name and backtrace, then
+// re-raises the signal (with default disposition restored by SA_RESETHAND).
 void report_signal(int signal_number) {
     write_crash_text(signal_number == SIGSEGV   ? "Fatal signal: segmentation fault\nStack:\n"
                      : signal_number == SIGBUS  ? "Fatal signal: bus error\nStack:\n"
@@ -321,7 +319,7 @@ void report_signal(int signal_number) {
     const int count = backtrace(frames, 64);
     backtrace_symbols_fd(frames, count, crash_file);
     write_crash_text("\n");
-    raise(signal_number);  // SA_RESETHAND made its handling the default again
+    raise(signal_number);  // Default handler restored via SA_RESETHAND.
 }
 
 }  // namespace
@@ -331,8 +329,7 @@ bool report_crashes_to(const std::filesystem::path& file) {
     if (crash_file < 0) {
         return false;
     }
-    // Loaded now: the first call may load the unwinder, which a signal
-    // handler must not.
+    // Warm up backtrace() now so libgcc/unwinder is loaded before a signal fires.
     void* warm[1];
     backtrace(warm, 1);
     struct sigaction action {};
@@ -346,7 +343,7 @@ bool report_crashes_to(const std::filesystem::path& file) {
 }
 
 void end_process_now(int exit_code) {
-    end_programs_now();  // what it started goes with it, as Windows' jobs end with a process
+    end_programs_now();  // Kill child process groups before _exit() (matches Windows Job Object close).
     _exit(exit_code);
 }
 
@@ -354,9 +351,9 @@ int process_id() { return static_cast<int>(getpid()); }
 
 bool process_running(int pid) {
     if (pid <= 0) {
-        return pid == 0;  // as psutil counts it
+        return pid == 0;  // Matches psutil.pid_exists(0).
     }
-    return kill(pid, 0) == 0 || errno == EPERM;  // EPERM: it runs, but is not ours to signal
+    return kill(pid, 0) == 0 || errno == EPERM;  // EPERM means the process exists under another user.
 }
 
 bool open_elsewhere(const std::filesystem::path& /*path*/) { return false; }
@@ -370,10 +367,10 @@ std::error_code flush_to_disk(const std::filesystem::path& file) {
         return why(descriptor);
     }
 #ifdef __APPLE__
-    // macOS's fsync leaves the bytes in the drive's own cache, which a power
-    // cut empties; F_FULLFSYNC has the drive write them too. Some network and
-    // USB volumes refuse it: fsync then, but not after a write that failed,
-    // which a second call may no longer tell.
+    // On macOS, fsync() only flushes to the drive's volatile cache; F_FULLFSYNC
+    // flushes to physical storage. Fall back to fsync() on volumes that do not
+    // support F_FULLFSYNC (but not after a real disk failure, which a second
+    // call might mask).
     std::error_code error = why(fcntl(descriptor, F_FULLFSYNC));
     if (error && !disk_failed(error)) {
         error = why(fsync(descriptor));
@@ -390,7 +387,7 @@ bool disk_failed(const std::error_code& error) {
         case ENOSPC:
         case EDQUOT:
         case EIO:
-        case ENXIO:  // the device is gone (ENODEV is macOS's "not supported by this device")
+        case ENXIO:  // Device gone (ENODEV on macOS means "operation not supported by device").
             return true;
         default:
             return false;
@@ -419,12 +416,11 @@ std::string path_text(const std::filesystem::path& path) { return path.string();
 
 std::string composed_as_typed(std::string_view name) {
 #ifdef __APPLE__
-    // APFS and HFS+ keep or give names decomposed (NFD): "e" and an accent are
-    // two characters there and one in what the user typed. Composed (NFC).
+    // APFS/HFS+ return NFD-decomposed Unicode filenames; normalize to NFC to match typed text.
     const CFStringRef text = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(name.data()),
                                                      static_cast<CFIndex>(name.size()), kCFStringEncodingUTF8, false);
     if (text == nullptr) {
-        return std::string(name);  // not UTF-8
+        return std::string(name);  // Not valid UTF-8; return unchanged.
     }
     const CFMutableStringRef composed = CFStringCreateMutableCopy(nullptr, 0, text);
     CFRelease(text);
@@ -442,15 +438,14 @@ std::string composed_as_typed(std::string_view name) {
 #endif
 }
 
-// As the file system compares names: macOS's ignore how an accent is
-// written; Linux's compare the bytes.
+// Normalizes filenames for comparison: NFC on macOS, byte-exact on Linux.
 std::string name_as_compared(std::string_view name) { return composed_as_typed(name); }
 
 std::filesystem::path path_from_text(std::string_view utf8) { return std::filesystem::path(utf8); }
 
-std::string_view pasted_path(std::string_view text) { return text; }  // a quote is a name's own here
+std::string_view pasted_path(std::string_view text) { return text; }  // Quotes are valid filename chars on POSIX.
 
-bool is_device_path(std::string_view) { return false; }  // Windows' alone
+bool is_device_path(std::string_view) { return false; }  // Windows-only concept.
 
 std::optional<std::string> fopen_path(const std::filesystem::path& path) { return path.string(); }
 

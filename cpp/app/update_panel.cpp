@@ -21,7 +21,7 @@ namespace vml::app {
 
 namespace {
 
-// GitHub's text among it: plain, never read as HTML.
+// Always plain text so GitHub release notes are never interpreted as HTML.
 QLabel* wrapped_label(const QString& text) {
     auto* label = new QLabel(text);
     label->setTextFormat(Qt::PlainText);
@@ -36,38 +36,36 @@ QLabel* title_label(const QString& text) {
     return label;
 }
 
-// Notes that can be selected, to copy.
+// Selectable plain-text label for release notes.
 QLabel* notes_label(const std::string& notes) {
     QLabel* label = wrapped_label(QString::fromStdString(notes));
     label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     return label;
 }
 
-// The panel's least and greatest width, in average characters: long lines
-// wrapped, and wide enough that the text reads as lines.
+// Panel width bounds in average characters.
 constexpr int narrowest = 72;
 constexpr int widest = 80;
 
-// `notes`, scrolled where they are long.
+// Wraps `notes` in a borderless, height-capped QScrollArea.
 QScrollArea* scrolled(QWidget* notes) {
     notes->setObjectName(QStringLiteral("updateNotes"));
     auto* scroll = new QScrollArea;
     scroll->setWidget(notes);
     scroll->setWidgetResizable(true);
-    // On the panel's own colour: a QScrollArea fills itself with the window's.
+    // Inherit the panel's card background instead of QScrollArea's window fill.
     scroll->viewport()->setAutoFillBackground(false);
     notes->setAutoFillBackground(false);
     scroll->setFrameShape(QFrame::NoFrame);
-    // Short notes get their own height: the size hint of text that wraps is
-    // that of narrower lines, and left a gap below them. The width here is the
-    // narrowest panel's, less its margins and a scroll bar.
+    // Cap height to actual wrapped height (up to 14 lines) so short notes do
+    // not leave blank space below them.
     const int room = notes->fontMetrics().averageCharWidth() * (narrowest - 8);
     const int whole = notes->hasHeightForWidth() ? notes->heightForWidth(room) : notes->sizeHint().height();
     scroll->setMaximumHeight(std::min(notes->fontMetrics().height() * 14, whole));
     return scroll;
 }
 
-// The newest version and the one this is, above its notes.
+// Builds the layout for a normal update (version headline + release notes).
 void add_available(QVBoxLayout* layout, const UpdatePanelText& text) {
     const Release& release = text.advice.offered();
     layout->addWidget(title_label(update_heading(text.advice.kind)));
@@ -84,7 +82,7 @@ void add_available(QVBoxLayout* layout, const UpdatePanelText& text) {
     }
 }
 
-// Each release missed, the newest first: its version, and what it brought.
+// Lists each missed release (newest first) with its first paragraph.
 QWidget* missed_releases(const std::vector<Release>& missed) {
     auto* list = new QWidget;
     auto* layout = new QVBoxLayout(list);
@@ -103,7 +101,7 @@ QWidget* missed_releases(const std::vector<Release>& missed) {
     return list;
 }
 
-// Why to update, and what this version has missed.
+// Builds the layout for a recommended or important update.
 void add_recommended_or_important(QVBoxLayout* layout, const UpdatePanelText& text) {
     const bool important = text.advice.kind == UpdateKind::important;
     auto* heading = new QHBoxLayout;
@@ -111,7 +109,7 @@ void add_recommended_or_important(QVBoxLayout* layout, const UpdatePanelText& te
     heading->addWidget(title_label(update_heading(text.advice.kind)), 1);
     layout->addLayout(heading);
     QLabel* reason = wrapped_label(update_reason(text.advice));
-    // By its name: a sheet without a selector would be a tooltip's too.
+    // Scope stylesheet by object name so it does not cascade to child tooltips.
     reason->setObjectName(QStringLiteral("updateReason"));
     theme::style(reason, important ? "#updateReason { color: {failed}; font-weight: 600; "
                                      "border: 1px solid {error_border}; padding: 6px; }"
@@ -166,7 +164,7 @@ QPushButton* fill_update_panel(QFrame* panel, const UpdatePanelText& text, const
 
     auto* buttons = new QHBoxLayout;
     buttons->addStretch(1);
-    // Closed first: what the button does may open something of its own.
+    // Close the panel before invoking the action (e.g. opening a browser URL).
     const auto add_button = [&](const QString& label, const std::function<void()>& action) {
         auto* button = new QPushButton(label);
         QObject::connect(button, &QPushButton::clicked, panel, [panel, action] {

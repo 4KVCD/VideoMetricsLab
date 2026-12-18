@@ -8,9 +8,9 @@ namespace vml::platform {
 
 namespace {
 
-// The watched thread, read by every blocking_call: the default id is no
-// thread's, so nothing matches it until a watch is made. The function is
-// read only by the watched thread, so its lock is never contended.
+// Watched thread ID checked by every blocking_call(); default-constructed
+// std::thread::id matches no live thread until watching is enabled.
+// `told_function` is only read on the watched thread, keeping `told_mutex` uncontended.
 std::atomic<std::thread::id> watched_thread;
 std::mutex told_mutex;
 std::function<void(std::string_view)> told_function;
@@ -18,8 +18,8 @@ std::function<void(std::string_view)> told_function;
 }  // namespace
 
 void watch_blocking_calls(std::thread::id thread, std::function<void(std::string_view what)> told) {
-    // The thread is forgotten before the function changes and named after,
-    // so that a blocking_call in between finds no watch or the new one.
+    // Clear the watched thread before swapping the callback and set it after,
+    // so concurrent blocking_call() calls see either no watcher or the new one.
     watched_thread.store(std::thread::id());
     {
         const std::lock_guard lock(told_mutex);
@@ -37,7 +37,7 @@ void blocking_call(std::string_view what) {
         const std::lock_guard lock(told_mutex);
         told = told_function;
     }
-    // Called outside the lock: a watcher that logs may reach a labelled call.
+    // Invoke outside the lock so a logging callback cannot deadlock on a nested blocking_call().
     if (told) {
         told(what);
     }

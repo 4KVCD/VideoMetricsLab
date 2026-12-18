@@ -1,4 +1,4 @@
-// A raw stream's frame rate and frames, and a raw YUV file's details (ffprobe.h).
+// Raw bitstream frame-rate/frame-count probing and raw YUV probing (ffprobe.h).
 
 #include "vml/ffprobe.h"
 
@@ -25,13 +25,10 @@ using namespace ffprobe_parts;
 
 namespace {
 
-// Each codec whose raw streams' stored rate FFmpeg reports, and how many of
-// what it reports make a frame a second. Measured on streams made at known
-// rates, 24000/1001 among them: H.264's and MPEG-1's are reported doubled, as
-// H.264's headers count in fields, also for progressive video. Any other codec
-// goes unlisted because it stores none (EVC, APV, MJPEG), or what is reported
-// is its format's clock and not the video's (H.261 and H.263 read 30000/1001
-// made at 15 too), or no stream of it could be made to check (VC-1, CAVS, AVS3).
+// Codecs whose raw bitstreams carry a stored frame rate reported by FFmpeg, with the
+// divisor to convert FFmpeg's reported rate to FPS (H.264 and MPEG-1 report field rate,
+// i.e. 2x progressive FPS). Unlisted codecs store no rate (EVC/APV/MJPEG), report only
+// a fixed container clock (H.261/H.263), or could not be verified (VC-1/CAVS/AVS3).
 struct StoredRate {
     std::string_view codec;
     int reports_per_frame;
@@ -52,17 +49,13 @@ const StoredRate* stored_rate_of(std::string_view codec_name) {
     return found == stored_rates.end() ? nullptr : &*found;
 }
 
-// What is reported above this was not stored. Told to read a stream at the
-// rate below, FFmpeg reports that rate where a stream has none (or its demuxer's
-// 1200000 ticks a second), and leaves a stored one as it is.
+// Probe sentinel: passing -framerate 1999 makes FFmpeg echo 1999 (or 1200000) when
+// no rate is stored in the bitstream, while preserving any real stored rate (<= 1000 fps).
 constexpr double highest_reported_frame_rate = 1000;
 constexpr const char* rate_no_stream_stores = "1999";
 
-// The frames of `info`, a raw stream. ffprobe's parser splits the stream into
-// its frames without decoding them (3.4 s for a 4K VVC film of 151,919 frames,
-// 800 MB), but reads the whole file, so it has as long as a slow disk needs.
-// (The csv format adds a comma after some streams' count: "480,".) A raw YUV
-// file is read with its size and pixel format (probe_options).
+// Counts frames in a raw bitstream or raw YUV file by parsing packets without decoding
+// (~3.4 s for 151,919 4K VVC frames; 1-hour timeout for slow disks).
 long long counted_frames(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     const std::vector<std::string> input = info.probe_options();
@@ -101,13 +94,13 @@ std::optional<double> frame_rate_in_stream(const VideoInfo& info, const std::str
         const std::string reported(python_strip(run_ffprobe(command, info.path, std::chrono::seconds(60), cancel)));
         return stored_frame_rate(info.codec_name, parse_frame_rate(reported));
     } catch (const ProbeError&) {
-        return std::nullopt;  // it was read a moment ago: only its rate stays unknown
+        return std::nullopt;  // file was just probed successfully; treat rate as unknown
     }
 }
 
 VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel) {
     const std::optional<double> rate = frame_rate_in_stream(info, ffprobe, cancel);
-    if (info.codec_name != "av2") {  // its units were counted as it was probed (av2_probe.h)
+    if (info.codec_name != "av2") {  // AV2 temporal units were already counted in av2_probe.h
         info.nb_frames = counted_frames(info, ffprobe, cancel);
     }
     if (rate) {
@@ -119,9 +112,9 @@ VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const 
 }
 
 VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe, const CancelToken& cancel) {
-    info.timed_raw = true;  // a raw YUV file is read at it (probe_options)
+    info.timed_raw = true;  // used by probe_options() when reading raw YUV files
     info.fps = fps;
-    if (info.codec_name != "av2") {  // its units were counted as it was probed (av2_probe.h)
+    if (info.codec_name != "av2") {  // AV2 temporal units were already counted in av2_probe.h
         info.nb_frames = counted_frames(info, ffprobe, cancel);
     }
     info.set_frame_rate(fps);

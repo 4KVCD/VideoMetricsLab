@@ -1,4 +1,4 @@
-// The CVVDP display editor: edits the display CVVDP models, and saves it as a preset. Every value changes the score.
+// Dialog for editing CVVDP display parameters and saving custom display presets.
 #pragma once
 
 #include <QString>
@@ -24,34 +24,25 @@ class CvvdpDisplayDialog : public AppDialog {
     Q_OBJECT
 
 public:
-    // `own_preset` is the name of the user's preset being edited, if the
-    // display is one: its name can then be changed ("Save preset" renames and
-    // updates it). `new_preset` is the "Add preset..." form, which can only
-    // save a new preset. `taken_names` are every preset name in use, which a
-    // new name may not repeat.
+    // `own_preset`: name of the user preset being edited (allows in-place save/rename), if any.
+    // `new_preset`: true for "Add preset..." (only allows saving a new preset).
+    // `taken_names`: existing preset names that cannot be duplicated.
     CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* parent, std::optional<std::string> own_preset,
                        bool new_preset, std::set<std::string> taken_names);
 
-    // The edited display. A value the user did not change keeps its exact
-    // original value: the boxes show fewer decimals than a display can have,
-    // and reading 0.7472 m back as 0.747 made "Apply without saving" with
-    // nothing changed drop the CVVDP score and turn the preset into "Custom".
+    // Returns the edited display, preserving full precision of untouched fields so spinbox display
+    // rounding doesn't spuriously mark unchanged presets as "Custom".
     CvvdpDisplay display() const;
-    // The preset name typed, without the spaces around it.
     std::string preset_name() const;
-    // Closes the dialog with the action `wanted` ("save", "save_new" or
-    // "apply"), or says why the name or the display cannot be used.
+    // Validates name/parameters and accepts with `wanted` ("save", "save_new", or "apply"),
+    // or displays the error inline in `problem_line`.
     void finish(const QString& wanted);
 
-    // After exec(), which button closed it: "save" (update or rename the
-    // user's preset), "save_new", or "apply" (use without saving).
+    // Action that accepted the dialog: "save", "save_new", or "apply".
     QString action;
 
-    // The fields, as the tests fill them in.
     QLineEdit* name_edit = nullptr;
-    // Above the buttons: why the last Save or Apply was refused (a name
-    // taken, a value CVVDP cannot model), the dialog staying open; empty
-    // until then, two lines kept so nothing moves as it comes.
+    // Inline validation error label above the button box (fixed 2-line min height).
     QLabel* problem_line = nullptr;
     QSpinBox* width_spin = nullptr;
     QSpinBox* height_spin = nullptr;

@@ -1,4 +1,4 @@
-// The window's exports (window_exports.h).
+// Main-window export coordination (see window_exports.h).
 #include "window_exports.h"
 
 #include <QItemSelectionModel>
@@ -45,8 +45,7 @@ std::vector<int> WindowExports::graph_selection_rows() const {
 }
 
 std::optional<BundleVideo> WindowExports::exportable_video(const RowData& row_data) const {
-    // A finished run of the reference's, whatever its ticked metrics: what it
-    // has is exported, as Save selected results did.
+    // Requires a finished (non-partial, non-companion-display) run matching the current reference.
     const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
     if (!window_.rows.reference() || !run || run->partial || row_data.cvvdp_display_of ||
         !same_path(run->result.source, window_.rows.reference()->path)) {
@@ -57,8 +56,7 @@ std::optional<BundleVideo> WindowExports::exportable_video(const RowData& row_da
 }
 
 std::optional<BundleVideo> WindowExports::scored_video(const RowData& row_data) const {
-    // An exportable video whose every ticked metric scored, or failed on the
-    // run (settled_for_export).
+    // Further requires every ticked metric to have either scored or failed.
     std::optional<BundleVideo> video = exportable_video(row_data);
     if (!video) {
         return std::nullopt;
@@ -124,7 +122,7 @@ std::optional<BitrateStats> WindowExports::bitrate_stats_of(
     const std::optional<std::filesystem::path>& saved_folder) const {
     const std::optional<BitrateStats>& recorded = reference ? result.source_bitrate : result.distorted_bitrate;
     if (saved_folder) {
-        // As saved with the comparison: the file there now may be another, a new encode under its name (#134).
+        // Prefer bitrate saved with the comparison; the file on disk may have been replaced (#134).
         if (std::optional<BitrateStats> saved = saved_bitrate_stats(cache_folder_of(window_.settings), *saved_folder,
                                                                     reference, &saved_bitrate_stats_)) {
             return saved;
@@ -136,7 +134,7 @@ std::optional<BitrateStats> WindowExports::bitrate_stats_of(
     if (const std::shared_ptr<const BitrateData> read = window_.bitrate.data_of(file)) {
         return bitrate_stats(*read);
     }
-    return recorded;  // a run file's, as read when it was saved
+    return recorded;  // fallback to stats recorded in the run file
 }
 
 BitrateLookup WindowExports::bitrate_lookup() const {
@@ -164,11 +162,8 @@ std::vector<int> WindowExports::export_menu_rows() const {
 }
 
 void WindowExports::fill_videos_quick_menu(QMenu& menu) {
-    // The quick grabs Saved Results' save icon offers too (add_quick_grabs),
-    // the run file last: of the selected rows scored, else of every scored
-    // row, as they are when one is clicked (export_menu_rows: the menu's own
-    // event loop delivers a run's results while it is open). The archive is
-    // the tab bar's Export panel's, and the table's right-click's.
+    // Populate quick-save formats; re-query export_menu_rows() on click since
+    // background runs may finish while the menu is open.
     SavedResultsPanel::add_quick_grabs(menu, !export_menu_rows().empty(),
                                        [this](SavedResultsPanel::Export kind) { export_rows_as(kind); });
 }
@@ -185,7 +180,7 @@ QString WindowExports::rows_save_text() const {
 }
 
 void WindowExports::save_rows_results() {
-    // As Results as JSON / CSV in the Export menu (export_rows_as), at one click.
+    // One-click equivalent of Results as JSON / CSV from the Export menu.
     const std::vector<int> rows = export_menu_rows();
     if (rows.empty() || !window_.rows.reference()) {
         return;
@@ -209,8 +204,7 @@ void WindowExports::export_rows(const std::optional<std::filesystem::path>& fold
 }
 
 void WindowExports::export_rows_of(std::vector<int> rows, const std::optional<std::filesystem::path>& folder) {
-    // Of videos whose ticked metrics are all scored (or failed), as the menu
-    // offered it.
+    // Filter to rows whose ticked metrics are all settled (scored or failed).
     std::erase_if(rows, [this](int row) { return !scored_video(*window_.rows[static_cast<std::size_t>(row)]); });
     if (rows.empty() || !window_.rows.reference()) {
         return;
@@ -238,8 +232,7 @@ void WindowExports::export_rows_as(SavedResultsPanel::Export kind) {
         export_rows();
         return;
     }
-    // Their results document as Export results lists them (exported_runs),
-    // with what each run knows of how it was made.
+    // Include full run provenance via runs_document().
     ExportSet set{{}, runs_document(runs_of(rows)), saved_weak_rules()};
     for (const int row : rows) {
         set.items.push_back(
@@ -292,8 +285,7 @@ void WindowExports::export_saved_contents(const std::vector<LoadedSavedResult>& 
         folders.push_back(saved.folder);
         saved_folders.emplace_back(saved.folder);
     }
-    // Several of one reference: named after it; of different references
-    // (results and score summaries only), after none of them.
+    // Name multi-video exports after their shared reference, or "Saved Results" if mixed.
     const QString name = !several                 ? results.front().label
                          : one_reference(results) ? text_of(reference.stem())
                                                   : QStringLiteral("Saved Results");
@@ -324,8 +316,7 @@ SegmentRules WindowExports::saved_weak_rules() const {
 }
 
 SegmentRules WindowExports::archive_rules() const {
-    // The Export panel's choice, kept by Saved Results (whose Export menu
-    // had the picker): the profile in use until another is picked.
+    // Uses the Export panel / Saved Results weak-segment picker choice.
     return window_.saved_results.segment_rules();
 }
 
@@ -339,7 +330,7 @@ void WindowExports::export_automatically(const RowData& row_data) {
     if (!video || runs.empty()) {
         return;
     }
-    // In the export folder where chosen and set; else beside the test video.
+    // Write to the configured export folder if requested and set, else beside the video.
     const QString chosen = export_folder_in_use(window_.settings.export_dir);
     const std::filesystem::path folder = window_.settings.after_run_place == "folder" && !chosen.isEmpty()
                                              ? path_of(chosen)
@@ -350,13 +341,11 @@ void WindowExports::export_automatically(const RowData& row_data) {
 }
 
 std::vector<ExportedRun> WindowExports::exported_runs() const {
-    // What Export results saves, from either table's menu: each test video
-    // with its scores, in the Videos tab's order, then each other run on
-    // Metric Graphs (a saved run added there, say) in the graph's order. A
-    // video's result so far, during its run, is not its scores yet.
+    // Collect completed Videos-tab runs in table order (skipping partial runs),
+    // attaching companion CVVDP display rows to their parent video, followed by
+    // any additional saved runs loaded onto Metric Graphs.
     const auto display_of = [this](const ComparisonResult& result, const std::string& preferred) {
-        // The preset of the display its CVVDP score was made for, as its
-        // provenance records it.
+        // Resolve the CVVDP display preset recorded in metric provenance.
         const SequenceMetricResult* cvvdp = result.metric_results.sequence("cvvdp");
         const std::optional<CvvdpSettings> settings = cvvdp != nullptr ? cvvdp_display_of(*cvvdp) : std::nullopt;
         const std::optional<CvvdpPreset> preset =
@@ -366,9 +355,8 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
     const auto facts_of = [this](const RowData& row_data, const CompletedRun& run) {
         return run.from_saved_scores ? window_.saved_facts(row_data, run.result) : run.facts;
     };
-    // A row standing in for another row's file, scored another way (its
-    // path made up: add_companion_row), is that file's variant; a resolution
-    // test, a stand-in too, says what it is itself (resolution_test).
+    // Companion rows (add_companion_row) share a media file with a synthetic path;
+    // resolution tests are self-describing and do not set `variant_of`.
     const auto variant_of = [](const RowData& row_data) -> std::optional<std::filesystem::path> {
         if (row_data.options.resample_test || !row_data.media_path) {
             return std::nullopt;
@@ -376,9 +364,9 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
         return *row_data.media_path;
     };
     std::vector<ExportedRun> runs;
-    std::set<std::string> listed;  // the rows' lines on the graph
-    std::map<std::filesystem::path, std::size_t> run_of_row;  // a row's path: its run's place in `runs`
-    std::vector<const RowData*> display_rows;                 // rows scoring another display (cvvdp_display_of)
+    std::set<std::string> listed;                             // graph identities already covered
+    std::map<std::filesystem::path, std::size_t> run_of_row;  // row path -> index in `runs`
+    std::vector<const RowData*> display_rows;                 // companion CVVDP display rows
     for (const std::shared_ptr<RowData>& row_data : window_.rows) {
         const std::shared_ptr<CompletedRun>& run = row_data->completed_run;
         if (!run) {
@@ -403,9 +391,8 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
                         variant_of(*row_data),
                         run->from_saved_scores});
     }
-    // Another display's CVVDP is listed with the video it was scored for: in
-    // its row's entry, or as an entry of its own where that row has no
-    // scores to export.
+    // Attach companion CVVDP display runs to their parent video entry (or emit
+    // standalone if the parent row has no exportable scores).
     for (const RowData* row_data : display_rows) {
         const std::shared_ptr<CompletedRun>& run = row_data->completed_run;
         std::shared_ptr<const ComparisonResult> result(run, &run->result);
@@ -433,11 +420,11 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
     return runs;
 }
 
-// ------------------------------------------------- the tab bar's Export panel
+// ------------------------------------------------------- Tab-bar Export panel
 
 ExportPanel::Videos WindowExports::videos() const {
-    // The open tab's selection where it lists videos (Videos, Metric Graphs'
-    // statistics, Saved Results), else none; and every scored video.
+    // Describe the active tab's selection (Videos, Metric Graphs, or Saved Results)
+    // alongside the count of all scored videos.
     ExportPanel::Videos videos;
     const QString tab = window_.tabs.tabText(window_.tabs.currentIndex()).remove(QLatin1Char('&'));
     const auto selection_text = [&tab](const std::vector<QString>& names) {
@@ -472,17 +459,17 @@ ExportPanel::Videos WindowExports::videos() const {
             videos.selection = names.empty() ? app::tr("The selected videos on {tab}", {{"tab", tab}})
                                              : selection_text(names);
             if (names.empty()) {
-                // A saved run's line: its comparison is exported from Saved Results.
+                // Saved runs graphed from disk must be exported from Saved Results.
                 videos.selection_refused = nothing_scored_text();
             }
         }
         break;
     case tab_saved_results: {
-        // As listed: reading hundreds to name them would take seconds.
+        // Use listed labels directly; loading hundreds of saved results here would stall UI.
         const std::vector<QString> names = window_.saved_results.selected_labels();
         if (!names.empty()) {
             videos.selection = selection_text(names);
-            // Refused while graphs or weak segments are ticked (the panel).
+            // ExportPanel disables graph/weak-segment exports across mixed references.
             if (window_.saved_results.several_references()) {
                 videos.selection_mixed = one_reference_text();
             }
@@ -511,7 +498,7 @@ void WindowExports::pick_rules(const QString& choice) { window_.saved_results.pi
 QString WindowExports::folder() const { return window_.dialogs.export_folder(); }
 
 void WindowExports::change_folder() {
-    // A dialog closes the panel (a popup): open again once it is answered.
+    // Hide the popup panel while the modal folder dialog is open, then reopen it.
     export_panel_->hide();
     const QString chosen = window_.dialogs.choose_folder(app::tr("Export to"), window_.dialogs.export_folder());
     if (!chosen.isEmpty()) {
@@ -521,12 +508,11 @@ void WindowExports::change_folder() {
     export_panel_->open_under(&window_.export_button);
 }
 
-// The panel's ticks are Settings' Exports include itself.
+// ExportPanel mutates Settings directly; persist the updated flags.
 void WindowExports::choices_changed() { window_.settings_changed(); }
 
 void WindowExports::export_videos(bool selection) {
-    // Into the export folder, as the panel says, without a dialog; its
-    // names numbered where taken, as every export's.
+    // Write directly into the configured export folder (auto-numbering collisions).
     const std::filesystem::path folder = path_of(window_.dialogs.export_folder());
     std::error_code ignored;
     std::filesystem::create_directories(folder, ignored);

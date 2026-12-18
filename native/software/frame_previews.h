@@ -1,9 +1,6 @@
-// Black-bar previews' own frames, from their times on (nvf_previews_luma), and the
-// HEVC pictures before it that need not be decoded.
+// In-process arbitrary-frame black-bar previews (`nvf_previews_luma`), including safe HEVC non-ref skipping.
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
 #pragma once
 
@@ -23,10 +20,7 @@
 
 namespace {
 
-// The decoder of `stream` as ffmpeg.exe's own-frame preview command
-// (preview_command, in software) opens it: every picture, on frame and
-// slice threads, `threads` of them (any number gives the same pictures; the
-// caller's share of the CPU); its pictures' cropping applied by the caller.
+// Opens `stream`'s software decoder for frame previews with `threads` threads and manual cropping.
 bool open_frames_decoder(KeyframeDecode &k, const AVStream *stream, int threads, std::string &why) {
     const AVCodec *codec = g_demux.avcodec_find_decoder(stream->codecpar->codec_id);
     if (!new_decoder(k, codec, stream, why)) return false;
@@ -36,20 +30,15 @@ bool open_frames_decoder(KeyframeDecode &k, const AVStream *stream, int threads,
     return open_decoder(k, codec, options, why);
 }
 
-// Whether an HEVC stream's pictures are all in one temporal sub-layer, as
-// its sequence parameter sets (SPS) say: then a picture FFmpeg's
-// AVDISCARD_NONREF skips (TRAIL_N, RASL_N and the others: a sub-layer
-// non-reference picture, which only a picture of a higher sub-layer may
-// refer to) is referred to by no picture at all, and skipping it changes no
-// other picture. Read from the stream's extradata (hvcC, or Annex B) and
-// from the packets given to read (in-band SPSs); no until an SPS is seen,
-// and for good once any NAL unit says more layers or sub-layers.
+// Tracks whether an HEVC stream has only one temporal sub-layer (from extradata hvcC/Annex B and in-band SPS).
+// In a single-sub-layer stream, pictures skipped by `AVDISCARD_NONREF` (TRAIL_N, RASL_N, etc.) are never referenced
+// by any other picture, so skipping them before the target timestamp is bit-exact.
 class HevcOneSubLayer {
 public:
     explicit HevcOneSubLayer(const AVCodecParameters *par) {
         const uint8_t *data = par->extradata;
         const size_t size = par->extradata_size > 0 ? static_cast<size_t>(par->extradata_size) : 0;
-        if (size >= 23 && data[0] == 1) {  // hvcC (ISO/IEC 14496-15): packets' NAL units length-prefixed
+        if (size >= 23 && data[0] == 1) {  // ISO/IEC 14496-15 hvcC record (length-prefixed NAL units).
             length_size_ = (data[21] & 3) + 1;
             read_hvcc(data, size);
         } else {
@@ -57,7 +46,7 @@ public:
         }
     }
 
-    // A packet's NAL units
+    // Scans all NAL units in one packet.
     void read(const uint8_t *data, int packet_size) {
         const size_t size = packet_size > 0 ? static_cast<size_t>(packet_size) : 0;
         if (length_size_ == 0) {
@@ -77,8 +66,7 @@ public:
     bool yes() const { return seen_sps_ && one_; }
 
 private:
-    // hvcC's arrays of NAL units after its 23-byte header, each unit's
-    // length in 2 bytes
+    // Parses NAL unit arrays after the 23-byte hvcC header (2-byte big-endian length per unit).
     void read_hvcc(const uint8_t *data, size_t size) {
         size_t at = 23;
         for (int array = 0; array < data[22]; array++) {
@@ -96,9 +84,7 @@ private:
         }
     }
 
-    // NAL units each after a 00 00 01 start code, up to the next one (a
-    // 4-byte start code's first 00 ends the unit before: only the first
-    // bytes of a unit are read)
+    // Splits Annex B 00 00 01 start-code NAL units (only the first 3 bytes of each unit are inspected).
     void read_annex_b(const uint8_t *data, size_t size) {
         size_t begin = 0;
         bool in_unit = false;
@@ -113,11 +99,8 @@ private:
         if (in_unit && begin < size) nal(data + begin, size - begin);
     }
 
-    // One NAL unit, its 2-byte header first (forbidden bit, nal_unit_type 6
-    // bits, nuh_layer_id 6, nuh_temporal_id_plus1 3); an SPS's first byte
-    // after it holds sps_video_parameter_set_id (4 bits), then
-    // sps_max_sub_layers_minus1 (3 bits). No emulation prevention byte can
-    // come before that byte: the header's second byte is never 0.
+    // Inspects the 2-byte HEVC NAL header (`nuh_layer_id`, `nuh_temporal_id_plus1`) and, for SPS (type 33),
+    // `sps_max_sub_layers_minus1` in byte 2 (no emulation prevention byte can precede it since byte 1 is non-zero).
     void nal(const uint8_t *unit, size_t size) {
         constexpr int sps = 33;
         if (size < 2) return;
@@ -130,15 +113,12 @@ private:
         if ((unit[2] >> 1) & 7) one_ = false;
     }
 
-    size_t length_size_ = 0;  // the bytes of a NAL unit's length in packets (hvcC); 0: Annex B start codes
+    size_t length_size_ = 0;  // NAL length field size in bytes (hvcC), or 0 for Annex B start codes.
     bool seen_sps_ = false;
     bool one_ = true;
 };
 
-// What ffmpeg.exe's filters are built for (ffmpeg_filter.c's
-// ifilter_send_frame): a picture that differs from the first in any of it
-// has them built again, which a detection takes as the video changing size
-// (crop_previews.cpp's run_detection).
+// Returns the frame properties that trigger filtergraph reinitialization in ffmpeg.exe (`ifilter_send_frame`).
 std::array<long long, 9> filters_built_for(const AVFrame *picture) {
     return {picture->width,
             picture->height,
@@ -151,24 +131,18 @@ std::array<long long, 9> filters_built_for(const AVFrame *picture) {
             static_cast<long long>(picture->crop_right)};
 }
 
-// decode_frames: pictures were skipped where that may change the pictures
-// after them or their times; decode the preview again, skipping none.
+// Sentinel returned by `decode_frames` when non-ref skipping could alter timestamps; caller retries without skipping.
 constexpr int kDecodeInFull = -100;
 
-// decode_frames' skipping: where it is asked for and the stream is HEVC of
-// one sub-layer (HevcOneSubLayer), the pictures before the preview's time
-// (`first`, in the stream's time base) that no picture refers to are not
-// decoded, while every packet so far had a time.
+// Controls HEVC non-reference frame skipping before `first_` (stream time base) when the stream has
+// a single temporal sub-layer and every packet carries a PTS.
 class HevcSkipping {
 public:
     HevcSkipping(bool skip, const AVCodecParameters *par, long long first)
         : may_skip_(skip && par->codec_id == AV_CODEC_ID_HEVC), one_sub_layer_(par), first_(first) {}
 
-    // What the decoder does with the picture of `packet`, the packet just
-    // read: AVDISCARD_NONREF skips it if no picture refers to it,
-    // AVDISCARD_DEFAULT decodes it. Nothing where a picture was skipped and
-    // this packet has no time: its picture's time would be guessed from
-    // those before it (kDecodeInFull).
+    // Returns `AVDISCARD_NONREF` when safe to skip, `AVDISCARD_DEFAULT` otherwise, or `std::nullopt`
+    // (triggering `kDecodeInFull`) if a PTS-less packet arrives after frames have already been skipped.
     std::optional<AVDiscard> discard_for(const AVPacket &packet) {
         if (packet.pts == AV_NOPTS_VALUE) {
             if (skipped_) return std::nullopt;
@@ -180,22 +154,19 @@ public:
         return skipping ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
     }
 
-    // Whether a picture may have been skipped.
+    // Returns true if any packet was sent with `AVDISCARD_NONREF`.
     bool skipped() const { return skipped_; }
 
 private:
     const bool may_skip_;
     HevcOneSubLayer one_sub_layer_;
     const long long first_;
-    bool timed_ = true;     // every packet so far had a time
-    bool skipped_ = false;  // a picture may have been skipped
+    bool timed_ = true;     // True while every packet seen so far has a valid PTS.
+    bool skipped_ = false;  // True once any packet was marked `AVDISCARD_NONREF`.
 };
 
-// The picture just decoded checked against what ffmpeg.exe makes of it: 0
-// where it is taken as it is; NVF_ERROR (why) where ffmpeg.exe builds its
-// filters again (`filters`: what they were built for, from the first
-// picture) or makes its time up; kDecodeInFull where its time may differ
-// for a picture skipped before it.
+// Checks `picture` for filtergraph-breaking format changes (`NVF_ERROR`) or timestamp issues that
+// require retrying without skipping (`kDecodeInFull`). Returns 0 if acceptable.
 int check_picture(const AVFrame *picture, std::optional<std::array<long long, 9>> &filters, bool skipped,
                   std::string &why) {
     const std::array<long long, 9> built_for = filters_built_for(picture);
@@ -209,25 +180,15 @@ int check_picture(const AVFrame *picture, std::optional<std::array<long long, 9>
         why = std::string("a picture of it has no time (") + ffmpeg_program + " makes one up)";
         return NVF_ERROR;
     }
-    // The time FFmpeg picked from the packets' (guess_correct_pts) counts
-    // the pictures before: fewer here
+    // `guess_correct_pts` depends on prior packet counts, which skipping changes.
     if (skipped && picture->best_effort_timestamp != picture->pts) return kDecodeInFull;
     return 0;
 }
 
-// nvf_previews_luma's work: the first `count` pictures from each of the times
-// `starts_us` on (in order), kept in k.kept, as ffmpeg.exe's own-frame
-// preview command takes them (an accurate -ss: decoded from the keyframe the
-// seek lands on, those before the time trimmed), in one run for the first
-// `answered` times, whose seeks land on one keyframe (OneKeyframe). Where
-// `skip` is set and the stream is HEVC of one sub-layer, the pictures before
-// the first time that no picture refers to are not decoded (HevcSkipping:
-// about half the work of a 4K film's preview); where that may change what
-// comes after (a packet or picture with no time once one was skipped; a time
-// guessed from fewer pictures than ffmpeg.exe's: check_picture),
-// kDecodeInFull. NVF_FRAME: `count` kept of each; NVF_END: the file ended
-// first. Stopped, it answers the previews that have all theirs (NVF_ABORTED:
-// none has).
+// Decodes `count` frames starting at each timestamp in `starts_us` into `k.kept` for all leading targets
+// sharing the same keyframe (`OneKeyframe`), setting `answered` to how many targets were satisfied.
+// When `skip` is true on single-sub-layer HEVC, skips unreferenced pre-target frames (`HevcSkipping`),
+// returning `kDecodeInFull` if timestamps become ambiguous. Returns `NVF_FRAME`, `NVF_END`, `NVF_ABORTED`, or `NVF_ERROR`.
 int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long long> &starts_us, size_t count,
                   int threads, bool skip, StopCall stop, void *context, size_t &answered, std::string &why) {
     const int index = open_at(k, path, starts_us[0], Probe::frames, stop, context, why);
@@ -240,26 +201,22 @@ int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long lo
     }
     k.seeked();
     if (!open_frames_decoder(k, stream, threads, why)) return NVF_ERROR;
-    // ffmpeg.exe shifts the times back by the seek's and the file's start
-    // (ffmpeg_demux.c's ts_offset, rounded to the nearest in the stream's
-    // time base, half away from 0) and trims the pictures before 0: those
-    // before `first`, unshifted
+    // Match ffmpeg.exe's `ts_offset` rounding in stream time base to compute each target's start PTS.
     const long long file_start = k.input->start_time != AV_NOPTS_VALUE ? k.input->start_time : 0;
     std::vector<long long> first;
     for (const long long start_us : starts_us) {
         first.push_back(g_demux.av_rescale_q(start_us + file_start, AV_TIME_BASE_Q, stream->time_base));
     }
     HevcSkipping skipping(skip, stream->codecpar, first[0]);
-    std::vector<size_t> given(first.size());  // how many pictures each has
-    // In MPEG-TS and MPEG-PS ffmpeg.exe moves the times after a jump
-    // (ts_discontinuity_detect): left to it
+    std::vector<size_t> given(first.size());  // Frames collected per target timestamp.
+    // Leave MPEG-TS / MPEG-PS timestamp discontinuities (`ts_discontinuity_detect`) to ffmpeg.exe.
     const bool jumps_matter = format_flags & AVFMT_TS_DISCONT;
     OneKeyframe keyframe(first, !jumps_matter);
     long long last_dts = AV_NOPTS_VALUE;
-    std::optional<std::array<long long, 9>> filters;  // what ffmpeg.exe's filters are built for (check_picture)
+    std::optional<std::array<long long, 9>> filters;  // Initial frame properties for `check_picture`.
     while (true) {
         const int read = read_stream_packet(k, index, stop, context, why);
-        if (read == NVF_ABORTED) {  // those that have their pictures keep them
+        if (read == NVF_ABORTED) {  // Return any leading targets that already collected all `count` frames.
             for (answered = 0; answered < keyframe.settled() && given[answered] == count;) answered++;
             return answered > 0 ? NVF_FRAME : NVF_ABORTED;
         }
@@ -280,7 +237,7 @@ int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long lo
             }
             const std::optional<AVDiscard> discard = skipping.discard_for(*k.packet);
             if (!discard) return kDecodeInFull;
-            k.decoder->skip_frame = *discard;  // frame threads take it per packet
+            k.decoder->skip_frame = *discard;  // Frame-threaded decoders latch `skip_frame` per packet.
         }
         const unsigned dropped = k.dropped_before_headers();
         int result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
@@ -290,13 +247,12 @@ int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long lo
                 why = *failed;
                 return NVF_ERROR;
             }
-            // This packet's picture dropped before the stream's headers:
-            // ffmpeg.exe counts a decode error and reads on, as here
+            // Ignore packets dropped before stream headers arrive (matches ffmpeg.exe).
             if (!end && k.dropped_before_headers() > dropped) continue;
             why = "decoding it failed: " + av_error(result);
             return NVF_ERROR;
         }
-        // Every picture the decoder has, so that it takes the next packet
+        // Drain all available frames so the decoder can accept the next packet.
         while ((result = g_av.avcodec_receive_frame(k.decoder, k.frame)) >= 0) {
             if (const int wrong = check_picture(k.frame, filters, skipping.skipped(), why)) return wrong;
             for (size_t i = 0; i < first.size() && k.frame->best_effort_timestamp >= first[i]; i++) {
@@ -311,7 +267,7 @@ int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long lo
             }
             g_av.av_frame_unref(k.frame);
             answered = keyframe.previews();
-            if (given[answered - 1] == count && keyframe.settled() == answered) return NVF_FRAME;  // the earlier ones have theirs
+            if (given[answered - 1] == count && keyframe.settled() == answered) return NVF_FRAME;  // Earlier targets are also full.
         }
         if (result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) {
             const std::optional<std::string> failed = k.failure();

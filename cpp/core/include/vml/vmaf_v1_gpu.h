@@ -1,21 +1,10 @@
-// VMAF v1 with the GPU: the score FFmpeg's libvmaf gives for a VMAF v1 model (vmaf_v1.0.16 and its variants), several
-// times faster.
-//
-// VMAF v1 is predicted from four features:
-// - ADM3 and motion3, about two thirds of the CPU's work, are calculated on
-//   the GPU by the Vulkan engine's VMAF v1 mode, which follows libvmaf's CPU
-//   code (integer_adm.c, integer_motion.c) in integer arithmetic and gives
-//   the same values bit for bit on any GPU.
-// - CAMBI and SpEED chroma are calculated on the GPU too when the engine
-//   supports the model's options for them, again bit for bit as libvmaf's
-//   CPU code; otherwise by the bundled libvmaf's own CPU extractors, on
-//   threads beside the GPU: the same code on the same frames.
-// libvmaf then predicts the score from the four features, so the score is
-// libvmaf's CPU score.
-//
-// The frames decoded in the app stay on the GPU with NVIDIA's decoder, and
-// with AMD's, which hands them over to Vulkan (gpu_frames.h); Windows' own
-// decoder's pictures are even read where it left them, as textures.
+// GPU-accelerated VMAF v1 scoring (vmaf_v1.0.16 and variants), bit-exact with
+// libvmaf's CPU implementation:
+// - ADM3 and motion3 run in integer Vulkan shaders matching libvmaf's C code.
+// - CAMBI and SpEED chroma run on Vulkan when supported by the model's options,
+//   otherwise on libvmaf's CPU extractors in parallel with the GPU.
+// - libvmaf predicts the final scores from the four extracted features.
+// Supports zero-copy GPU handoff from NVIDIA/AMD/Windows decoders (gpu_frames.h).
 #pragma once
 
 #include <array>
@@ -36,42 +25,31 @@
 
 namespace vml {
 
-// What a score calculated this way records as having calculated it (its
-// provenance): "libvmaf-fast v1 (Vulkan: ADM3, motion3, CAMBI, SpEED)".
+// Provenance string for GPU VMAF v1 scores (e.g. "libvmaf-fast v1 (Vulkan: ADM3, motion3, CAMBI, SpEED)").
 std::string v1_library_build();
 
-// How a V1Scorer scores, and from which decoders.
+// Configuration for constructing a V1Scorer.
 struct V1ScorerOptions {
-    int n_subsample = 1;             // every which frame is scored
-    std::optional<int> device{};     // Vulkan's number for the GPU (nothing: the best)
-    std::optional<int> threads{};    // libvmaf's for CAMBI and SpEED on the CPU (nothing: as many as the cores allow)
-    std::string name = "vmaf_v1";    // what the scores are given as
-    // The decoder the frames come from on the GPU (add_decoded): the lumas, and the chroma SpEED reads, are copied on
-    // the GPU into memory the decoder and Vulkan share, and the planes libvmaf's extractors read are downloaded
-    // straight into their pictures. Null for frames in system memory.
+    int n_subsample = 1;             // score every Nth frame
+    std::optional<int> device{};     // Vulkan device ordinal (nullopt = auto)
+    std::optional<int> threads{};    // libvmaf CPU thread count for CAMBI/SpEED fallback (nullopt = auto)
+    std::string name = "vmaf_v1";    // output metric key
+    // Optional GPU decoder sharing memory with Vulkan for add_decoded() (null for host frames).
     GpuFrameStream* shared = nullptr;
-    // With `shared` (the test video's then), the source's decoder where it does not share that one's GPU memory
-    // (SharedSlots): the engine must then calculate every feature itself from the planes copied on the GPU, as nothing
-    // is downloaded from the decoders (VmafV1Error otherwise).
+    // Optional separate reference GPU decoder when it does not share `shared`'s
+    // memory (requires all features to run on GPU; throws VmafV1Error otherwise).
     GpuFrameStream* shared_reference = nullptr;
-    bool gpu_speed = true;  // false: libvmaf's CPU code calculates SpEED even where the engine could
-    // The decoders give their pictures as textures (GpuFrameStream::gives_textures): the engine then reads them where
-    // they are, without copying them, if it can, and pictures() says whether it does; each pair's slots are then given
-    // back through release_later.
+    bool gpu_speed = true;  // false forces SpEED to CPU libvmaf
+    // Read decoder textures directly without copying (requires release_later()).
     bool pictures = false;
-    // The pictures are to be converted (convert_on_gpu, asked for before the first pair): the engine then copies them
-    // out of the memory they come in, which costs time where no conversion follows.
+    // Enable GPU picture conversion path (convert_on_gpu() for HDR VMAF).
     bool converts = false;
 };
 
-// Calculates VMAF v1 of frame pairs given in order: 4:2:0 frames packed as
-// FFmpeg's rawvideo writes them (add) or as planes wherever they are
-// (add_planes), at `bit_depth` bits (16-bit little-endian samples above 8
-// bits), with their chroma, which SpEED reads.
+// PairScorer for VMAF v1 on Vulkan (4:2:0 packed or planar frames, 8..16 bits).
 class V1Scorer : public PairScorer {
 public:
-    // `model` is the model's file. Throws VmafV1Error (or VmafVulkanError,
-    // LibvmafError).
+    // Throws VmafV1Error, VmafVulkanError, or LibvmafError.
     V1Scorer(int width, int height, int bit_depth, const std::filesystem::path& model, const V1ScorerOptions& how);
     ~V1Scorer() override;
     V1Scorer(const V1Scorer&) = delete;
@@ -82,76 +60,52 @@ public:
     void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
     void add_planes(const FramePlanes& reference, const FramePlanes& distorted) override;
 
-    // Whether the next pair given is scored (every n_subsample-th): the
-    // distorted frame of one that is not is not read (motion reads the
-    // source's alone), and may be given as no planes.
+    // True if the next frame pair is scored (every n_subsample-th); unscored
+    // pairs do not read distorted frames (only reference is needed for motion).
     bool scores_next() const;
 
-    // Scores one more pair held by the decoders, for a scorer made with
-    // `shared`. The CPU copies none of it.
+    // Submits a pair from shared GPU decoders without host copies.
     void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
 
-    // Before the first pair, for a scorer made with `shared` alone: whether it
-    // may take add_decoded_mixed's pairs, or why not (in `why`): not where the
-    // engine reads or converts the decoder's pictures, nor with an engine that
-    // takes no planes the CPU writes, nor where libvmaf's CPU extractors read
-    // the pictures in system memory too. SpEED's chroma then goes through the
-    // engine's host memory, as the CPU cannot write the decoder's shared one.
+    // Enables mixed GPU+CPU decoding (add_decoded_mixed()) before frame 0, or
+    // returns false with reason in `why` (unsupported with pictures/converts mode
+    // or CPU feature extractors).
     bool start_mixed(std::string& why);
 
-    // Scores one more pair of which `gpu` (the decoder the scorer was made
-    // with as `shared`) holds one video's picture, copied on the GPU into the
-    // engine's memory, and the other video's, `host`'s side, is in system
-    // memory at `cpu`, written there by the CPU. The source's is read on
-    // every pair (motion), the test video's only where the pair is scored
-    // (`cpu` may then be no planes). After start_mixed.
+    // Submits a pair where `gpu` holds one side on-GPU and `cpu` holds `host` side
+    // in system memory (after start_mixed()). Distorted `cpu` may be empty when !scores_next().
     void add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu, int gpu_slot);
 
-    // Whether the engine calculates SpEED: not with `gpu_speed` false, nor
-    // where the engine does not take the model's options for it. libvmaf's
-    // CPU code then does.
+    // True if SpEED is running on the Vulkan engine (false if on CPU libvmaf).
     bool calculates_speed() const;
 
-    // Whether the engine reads the decoders' pictures where they are.
+    // True if reading decoder textures directly in-place (`pictures` mode).
     bool pictures() const;
 
-    // In pictures mode, gives `stream`'s `slot`, which the pairs given so far
-    // no longer need, back once the engine has read it: after the last frame
-    // given, or for a source picture (`reference`) after the next frame too,
-    // because the next frame's motion feature reads it.
+    // Schedules `stream`'s `slot` for release once the engine finishes reading it
+    // (reference slots wait an extra frame because motion reads the previous frame).
     void release_later(GpuFrameStream& stream, int slot, bool reference);
 
-    // Whether convert_on_gpu may be asked for, or why not (in `why`): not
-    // where libvmaf's CPU extractors read the converted pictures (CAMBI or
-    // SpEED off the GPU), nor with an engine without the conversion.
+    // True if convert_on_gpu() is supported on this scorer, else sets `why`.
     bool can_convert_on_gpu(std::string& why) const;
 
-    // For HDR VMAF, before the first pair: has the engine convert each pair
-    // given from here on with `plans` (libvmaf's vmaf_picture_convert_gpu_plan,
-    // the source's then the test video's) before scoring it, so that the
-    // pairs given are the videos' own 4:2:0 pictures, 16-bit samples; for a
-    // scorer made with `shared`, add_decoded then has the decoders copy all
-    // three planes of each picture on the GPU. False, with why in `why`,
-    // where the engine refuses the plans; the scorer must then not be used.
+    // Configures GPU HDR conversion plans (source, distorted) before frame 0;
+    // returns false with reason in `why` if rejected (do not use scorer on failure).
     bool convert_on_gpu(const std::array<std::span<const std::uint32_t>, 2>& plans, std::string& why);
 
-    // Whether it was made with `shared` (it takes add_decoded's pairs, not
-    // add_planes').
+    // True if constructed with `shared` GPU decoder memory.
     bool shares_decoders() const;
 
-    // With convert_on_gpu: one picture of side `side` (0 the source) converted
-    // by the GPU into the three planes at `out`, to be checked against
-    // libvmaf's conversion.
+    // Converts a single 16-bit frame of `side` (0 = source) on GPU into `out`
+    // for bit-exact verification against CPU zimg.
     void test_convert(int side, const std::array<const std::uint16_t*, 3>& planes,
                       const std::array<std::ptrdiff_t, 3>& strides, const std::array<std::uint16_t*, 3>& out,
                       const std::array<std::ptrdiff_t, 3>& out_strides);
 
-    // The features of the frames scored. Call it once every frame has been
-    // given.
+    // Flushes and returns extracted per-frame features (call after all frames are added).
     V1Features features();
 
-    // The frames scored, and the model's scores for them (as `name`),
-    // predicted by libvmaf and rounded as its JSON log rounds them.
+    // Flushes, runs libvmaf prediction, and returns scores rounded to 6 decimals.
     PairScores finish() override;
 
 private:

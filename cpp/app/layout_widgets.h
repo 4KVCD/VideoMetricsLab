@@ -1,5 +1,6 @@
-// The app's layouts: a page that scrolls to the control in
-// focus, and rows of controls that wrap to the width they have.
+// Layout helpers: ScrollingPage (auto-scrolling tab wrapper), FlowLayout
+// (wrapping horizontal layout with optional separators and right-aligned end group),
+// and WrapRow (fixed-height wrapper around FlowLayout).
 #pragma once
 
 #include <QLayout>
@@ -9,9 +10,8 @@
 
 namespace vml::app {
 
-// A page in a scroll area, to be a tab of its own. While the window is large
-// enough, the page fills the tab exactly as it would without the scroll
-// area; when the window is smaller than the page needs, the tab scrolls.
+// Scrollable tab page wrapper that fills the tab seamlessly when space permits
+// and scrolls automatically to keep newly focused controls in view.
 class ScrollingPage : public QScrollArea {
     Q_OBJECT
 
@@ -22,13 +22,9 @@ private:
     void show_focus(QWidget* old, QWidget* now);
 };
 
-// A row of controls that goes on to another line where it has less room
-// than it needs, rather than make its window that wide: its least width is
-// its widest control's. On one line it is laid out as a QHBoxLayout ending
-// in a stretch lays it out: each control at its own width, from the left,
-// and as high as the line (a control of a fixed height in its middle).
-// A spacing set is the room between controls on a line, and its lines are
-// then the style's vertical spacing apart.
+// Wrapping horizontal layout whose minimum width is its widest item rather than
+// the sum of all items. Supports grouped sub-layouts, line-break-aware
+// separators, and a trailing right-aligned group.
 class FlowLayout : public QLayout {
 public:
     FlowLayout() = default;
@@ -36,17 +32,12 @@ public:
     FlowLayout(const FlowLayout&) = delete;
     FlowLayout& operator=(const FlowLayout&) = delete;
 
-    // Controls in it that are to stay together on one line.
+    // Adds a child layout whose items stay together on one line.
     void addLayout(QLayout* layout);
-    // A gap between groups (theme::separator): drawn only between two
-    // controls on one line, never at a line's start or end.
+    // Adds a separator widget that is automatically hidden at line breaks.
     void add_separator(QWidget* separator);
-    // Controls kept at the right end of the last line (as a box layout's
-    // after a stretch), added last: narrowed down to their least width
-    // before they go to a line of their own. A group that stretches across
-    // (one with a stretch, or a control that does) takes the whole room
-    // left on its line, as a box layout gives it: a note before a check box
-    // has that room, the box at the right end.
+    // Adds a trailing group anchored to the right end of the final line (wrapping
+    // to its own line if it cannot fit at minimum width; expands if horizontally expanding).
     void add_end(QLayout* layout);
 
     void addItem(QLayoutItem* item) override;
@@ -63,21 +54,17 @@ public:
 private:
     int gap() const;
     int line_gap() const;
-    // Lays the items out in `rect` (placing them when `place`); returns the
-    // height they take.
+    // Computes wrapped layout in `rect` (applying geometries when `place` is true); returns total height.
     int lay_out(const QRect& rect, bool place) const;
 
     QList<QLayoutItem*> items_;
-    QList<const QLayoutItem*> separators_;  // add_separator's, among items_
-    QLayoutItem* end_ = nullptr;            // add_end's, the last of items_
+    QList<const QLayoutItem*> separators_;
+    QLayoutItem* end_ = nullptr;
 };
 
-// A row of controls in a FlowLayout (flow()) that tells its parent layout
-// a plain height, the one its lines take at its width now, rather than a
-// height for each width. A height-for-width row made its whole page ask
-// its scroll area for the page's preferred height, not its least: at the
-// window's least size the Bitrate Viewer's table grew to its full height
-// and the footer went below the window.
+// Wraps a FlowLayout while reporting a plain fixed height for its current width
+// (hasHeightForWidth() == false). Avoids Qt's height-for-width propagation
+// causing parent scroll areas to request preferred height instead of minimum height.
 class WrapRow : public QWidget {
     Q_OBJECT
 
@@ -94,11 +81,10 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    // The lines' height at `width`, with the row's margins.
     int height_at(int width) const;
 
     FlowLayout* flow_ = nullptr;
-    int fitted_height_ = -1;  // height_at(width()) as last told to the parent
+    int fitted_height_ = -1;  // Last height reported to the parent layout.
 };
 
 }  // namespace vml::app

@@ -21,14 +21,14 @@ bool UpdateNotice::may_open(const QWidget* badge) {
 
 UpdateNotice::UpdateNotice(QWidget* badge) : QFrame(badge->window()), badge_(badge) {
     setAttribute(Qt::WA_DeleteOnClose);
-    theme::set_role(this, "card");  // opaque, with an edge: the window's tab is behind it
+    theme::set_role(this, "card");  // opaque bordered surface over the tab contents
     set_accessible_role(this, QAccessible::AlertMessage);
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget* old, QWidget* now) {
         if (old != nullptr && isAncestorOf(now) && !isAncestorOf(old)) {
             focus_before_ = old;
         }
     });
-    // The badge moves in its window with any widget around it.
+    // Watch all ancestors up to the window so place() tracks layout/resize changes.
     for (QWidget* widget = badge; widget != nullptr; widget = widget->parentWidget()) {
         widget->installEventFilter(this);
         if (widget->isWindow()) {
@@ -46,7 +46,7 @@ void UpdateNotice::open() {
 }
 
 void UpdateNotice::closeEvent(QCloseEvent* event) {
-    // Not to a widget on a tab that is no longer shown: keys would go to it unseen.
+    // Avoid restoring focus to a hidden widget (e.g. on a switched-away tab).
     if (focus_before_ != nullptr && focus_before_->isVisible() && isAncestorOf(QApplication::focusWidget())) {
         focus_before_->setFocus();
     }

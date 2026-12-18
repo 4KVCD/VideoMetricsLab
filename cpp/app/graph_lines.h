@@ -1,5 +1,5 @@
-// Metric Graphs' lines without their widgets: a run's figures for the
-// statistics, and one line's points, by frame and by time.
+// Pure data/math layer for Metric Graphs: per-run statistics, per-curve point
+// lookups (by frame or time), difference curves, and hover snapping.
 #pragma once
 
 #include <QString>
@@ -20,8 +20,8 @@
 
 namespace vml::app {
 
-// One run's line on one metric's page: its statistics and points (the
-// result's own arrays, or ones made for the line, which `owner` keeps).
+// One run's curve on a metric page: summary statistics and point arrays
+// (backed by either the ComparisonResult or a buffer kept alive by `owner`).
 struct MetricCurve {
     ScoreStats stats;
     std::span<const float> values;
@@ -29,18 +29,16 @@ struct MetricCurve {
     std::span<const double> times;
     std::shared_ptr<const void> owner;
     QString label;
-    std::string identity;  // its run's (GraphPanel::Run)
+    std::string identity;  // Run identity (GraphPanel::Run::identity).
     bool visible = true;
-    // A per-second line (CVVDP): each second's start; each point is drawn at
-    // the middle of its second. Empty for a per-frame line.
+    // Start timestamp of each second for per-second metrics (CVVDP), whose
+    // plotted `times` are midpoints; empty for per-frame metrics.
     std::vector<double> starts;
-    // The run's other metrics with any score, in the app's order, for the
-    // readout after the "|": with the same frame numbers as this line (the
-    // usual case, read by index) or not (a subsampled one, by frame), or a
-    // per-second one (CVVDP), read as the second the frame is in: `frames`
-    // are the seconds' first frames, and `seconds_end` the frame after the
-    // last second (its start and a typical second's length: a ranged run's
-    // seconds can end before its frames do).
+    // Companion metrics from the same run (in display order) shown in the hover
+    // readout after "|". Looked up by index when `same_frames` is true, by
+    // binary search on `frames` when subsampled, or by containing second when
+    // `by_second` is true (`frames` holds each second's first frame and
+    // `seconds_end` is the exclusive end frame of the last second).
     struct Other {
         const MetricDefinition* metric = nullptr;
         std::span<const int> frames;
@@ -52,140 +50,120 @@ struct MetricCurve {
     std::vector<Other> others;
 };
 
-// ------------------------------------------------------------ a run's figures
+// ------------------------------------------------------------------ Run statistics
 
-// How many frames score +inf (no difference from the reference found), by metric, where
-// a metric has any.
+// Counts +inf frames (identical to reference) per metric, omitting metrics with zero.
 std::map<std::string, long long> identical_frame_counts(const ComparisonResult& result);
 
-// Each metric's figure for the whole run: the mean of its frames by the
-// metric's own way of averaging, or a whole-video score (CVVDP).
+// Whole-run aggregate score per metric (using each metric's aggregation rule,
+// or the whole-video score for sequence metrics like CVVDP).
 std::map<std::string, std::optional<double>> metric_means(const ComparisonResult& result);
 
-// A metric's figure for frames `range` of a run, as metric_means gives the
-// whole run's: their mean by the metric's own way of averaging. Nothing for
-// a whole-video score (CVVDP), which has none for part of a video, and where
-// no frame in range has a score.
+// Aggregate score for frames within `range` [first, last]. Returns nullopt for
+// sequence metrics (CVVDP) or when no frame in range is scored.
 std::optional<double> range_mean(const ComparisonResult& result, const MetricDefinition& metric,
                                  std::pair<int, int> range);
 
-// How many of frames `range` of a run score +inf for a metric, as
-// identical_frame_counts counts the whole run's, and how many the metric
-// scored.
+// Returns {identical_count, total_scored} for `key` within `range` [first, last].
 std::pair<long long, long long> identical_in_range(const ComparisonResult& result, const std::string& key,
                                                    std::pair<int, int> range);
 
-// The same of the whole run, its infinite frames counted already (`identical`, identical_frame_counts).
+// Returns {identical_count, total_scored} for the whole run using precomputed `identical`.
 std::pair<long long, long long> identical_in_run(const ComparisonResult& result, const std::string& key,
                                                  const std::map<std::string, long long>& identical);
 
 ScoreStats stats_of(std::span<const float> values, const MetricDefinition& metric);
 
-// The median of `values`: the middle one, or the mean of the two.
+// Median of `values` (matching NumPy's median).
 double median(std::vector<double> values);
 
 bool worst_is_high(const MetricDefinition& metric);
 
-// ------------------------------------------------------------- a line's points
+// ------------------------------------------------------------------ Curve queries
 
-// The index of a per-frame line's point at exactly `frame`, or nothing.
+// Returns the index of `frame` on a per-frame curve, or nullopt if absent.
 std::optional<std::size_t> index_of_frame(const MetricCurve& curve, int frame);
 
-// The typical time between a line's points.
+// Average time step between consecutive points in `times` (1.0 if < 2 points).
 double step_of(std::span<const double> times);
 
-// The index of the second containing time `x` on a per-second line, the first
-// for a time before it.
+// Index of the second containing timestamp `x` on a per-second curve (0 if before start).
 std::size_t second_at(const MetricCurve& curve, double x);
 
-// When point `index` begins: its frame's time, or its second's start.
+// Start time of point `index`: frame timestamp, or second start for per-second curves.
 double start_time(const MetricCurve& curve, std::size_t index);
 
-// A line's scores among frames `range` (points_in_range).
+// Subspan of `curve.values` covering frames in `range` [first, last].
 std::span<const float> scores_in_range(const MetricCurve& curve, std::pair<int, int> range);
 
-// The frame after a per-second line's last second: where its run reached, as
-// it was saved (a ranged run's range_frames end, a whole run's
-// cvvdp_frames_reached; vship_run.cpp's cvvdp_result). A ranged run's seconds
-// are rounded to whole ones, so they can end before its frames do. Saved
-// without either: the last second as long as the longest (seconds at 29.97
-// fps are 29 or 30 frames), and a run of one second to the end.
+// Exclusive end frame after the last second of a per-second metric (CVVDP).
+// Reads saved `range_frames[1]` or `cvvdp_frames_reached` if present; otherwise
+// estimates from the longest second interval (or INT_MAX for single-second runs).
 int seconds_end(const SequenceMetricResult& seconds);
 
-// What point `index` of a line is paired by with another's (difference.h):
-// its frame number, or for a per-second line (CVVDP) its second's number (a
-// run started part way into a second has a shorter first one, paired with
-// the other run's whole one).
+// Pairing key for difference curves (difference.h): frame number for per-frame
+// curves, or integer second index for per-second curves (CVVDP).
 long long pairing_key(const MetricCurve& curve, std::size_t index);
 
-// `first` minus `second` at each point of `first` (difference.h), as the band
-// draws it: in floats, NaN a gap.
+// Computes `first - second` aligned to `first`'s points (NaN where unpaired).
 std::vector<float> difference_of(const MetricCurve& first, const MetricCurve& second);
 
-// The other metrics at this point: by index where they share the line's
-// frame numbers, by frame number where they do not.
+// Looks up companion metric values for `curve` at (`frame`, `index`).
 std::map<std::string, std::optional<double>> other_values(const MetricCurve& curve, int frame, std::size_t index);
 
-// How many steps either side of the pointer the readout looks for a point to
-// snap to.
+// Half-width (in time steps / pixels) of the hover snap search window.
 inline constexpr double hover_search_steps = 5;
 
-// The lines of one metric's page, by series: what they are asked, by frame,
-// by time and by the pointer's place. The series' ids follow the table's order.
+// Collection of MetricCurves on a single metric page, keyed by series ID
+// (ordered to match the statistics table).
 class PageLines {
 public:
     explicit PageLines(const MetricDefinition& metric);
 
     const std::map<int, MetricCurve>& curves() const { return curves_; }
-    // The line of `series_id`, or none.
+    // Returns the curve for `series_id`, or nullptr if absent.
     const MetricCurve* curve(int series_id) const;
 
-    // Adds or replaces a line; takes one away, whether there was one.
+    // Inserts/replaces or removes a curve (erase returns true if it existed).
     void set(int series_id, MetricCurve curve) { curves_[series_id] = std::move(curve); }
     bool erase(int series_id) { return curves_.erase(series_id) > 0; }
-    // Gives the lines the new ids `renumbered` names (old to new).
+    // Remaps series IDs according to `renumbered` (old -> new).
     void renumber(const std::map<int, int>& renumbered);
-    // Whether there is such a line; for set_label, whether its name changed.
+    // Updates visibility or label; returns false if absent (or unchanged for set_label).
     bool set_visible(int series_id, bool visible);
     bool set_label(int series_id, const QString& label);
 
-    // The frame numbers the shown lines span, for the Go to frame box.
+    // Combined [min, max] frame range across all visible curves.
     std::pair<int, int> frame_range() const;
-    // The series ids of the two shown lines, in the table's order, when
-    // exactly two are shown: the pair the band draws.
+    // Returns the two visible series IDs (in table order) when exactly two are visible.
     std::optional<std::pair<int, int>> difference_pair() const;
-    // The seconds frames `frames.first` to `frames.second` take, over the
-    // shown lines with a point among them; nothing where none has one.
+    // Returns the [start, end] time span covering `frames` across visible curves.
     std::optional<std::pair<double, double>> highlight_of(std::pair<int, int> frames) const;
 
-    // The frame at time `time` on the first shown line, for a range dragged
-    // across the chart: its nearest point's, or within a per-second line's
-    // second, the frame that far into it. Nothing when no line is shown.
+    // Maps chart timestamp `time` to a frame number on the first visible curve
+    // (interpolating within a second for per-second curves).
     std::optional<int> frame_at(double time) const;
-    // The first shown line's frames in time, for the time boxes
-    // (FrameControls::Timeline): a frame's time, and the frame at a time,
-    // the first at it or after or the last at it or before, within half a
-    // millisecond. A per-second line (CVVDP) places a frame between its
-    // seconds' first frames.
+    // Converts between frame numbers and timestamps on the first visible curve
+    // (for FrameControls::Timeline). `frame_at_time` snaps to the first frame at/after
+    // or last frame at/before `seconds` (within 0.5 ms).
     std::optional<double> time_of_frame(int frame) const;
     std::optional<int> frame_at_time(double seconds, bool at_or_after) const;
 
-    // A line's point.
+    // A specific sample on a curve.
     struct HoverPoint {
         const MetricCurve* curve = nullptr;
         std::size_t index = 0;
     };
-    // The point to report for the lines of `shown` at time `x`, value `y` of
-    // the pointer, one for all of them: the worst nearby, so that a dip is
-    // easy to land on. An infinite `y` (the graph's keys): the point nearest
-    // in time. Nothing when no line has a scored point near.
+    // Finds the hover target across `shown` near (`x`, `y`), snapping to the
+    // worst nearby score so narrow dips are easy to inspect. If `y` is infinite
+    // (keyboard cursor), returns the point nearest in time.
     std::optional<HoverPoint> find_hover_point(const std::vector<const MetricCurve*>& shown, double x, double y,
                                                       double x_per_pixel) const;
 
 private:
     const MetricDefinition* metric_;
-    // Hover snaps to the worst frame nearby: a dip for VMAF, a peak for
-    // Butteraugli. The search works on sign * value, so lowest means worst.
+    // +1 for higher-is-better, -1 for lower-is-better so `sign_ * value` is
+    // always minimized at the worst score.
     float sign_;
     std::map<int, MetricCurve> curves_;
 };

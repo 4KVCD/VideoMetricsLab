@@ -11,8 +11,8 @@ void Session::use_saved_scores(const SavedScoresUse& use) {
         set_crop_store({});
         return;
     }
-    // Detection asks for the store on threads of its own, so the store holds
-    // the folder rather than reading the settings.
+    // Capture the cache folder directly so background black-bar threads never
+    // need to read Settings.
     set_crop_store(
         [folder = use.folder, save = use.save] {
             if (save) {
@@ -27,7 +27,7 @@ void Session::use_tools(const std::string& ffmpeg, const std::string& ffprobe) {
     set_video_fingerprinter(fingerprinter_using(ffmpeg, ffprobe));
     stream_reader_ = stream_fingerprinter_using(ffmpeg, ffprobe);
     install_stream_fingerprinter();
-    DecodingCapabilities::forget_remembered();  // asked again of these tools, even at the same path
+    DecodingCapabilities::forget_remembered();  // Re-probe decoders for the newly configured tools.
 }
 
 void Session::recognise_test_remuxes(bool on) {

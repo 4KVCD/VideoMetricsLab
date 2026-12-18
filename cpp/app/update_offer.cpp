@@ -27,13 +27,13 @@ namespace vml::app {
 
 namespace {
 
-const app_log::Logger logger("vml.main_window");  // the window's: the update check's lines are as they were
+const app_log::Logger logger("vml.main_window");  // keep update-check logs under the main-window category
 
 }  // namespace
 
 struct UpdateOffer::Asking {
     std::mutex mutex;
-    UpdateOffer* offer = nullptr;  // nullptr once its answer is wanted no more
+    UpdateOffer* offer = nullptr;  // cleared once cancelled or destroyed
     std::atomic<bool> stop = false;
     UpdateQuestion ask;
 };
@@ -49,27 +49,25 @@ void UpdateOffer::check() {
 }
 
 void UpdateOffer::ask() {
-    // Not Qt's network: it finds the proxy on the thread that asks, and the
-    // app's end waits for its look-up of a name. And a thread let go of, not a
-    // pool's, whose end is waited for.
+    // Use a detached std::thread instead of QNetworkAccessManager or a thread
+    // pool so DNS/proxy lookups never block application shutdown.
     asking_ = std::make_shared<Asking>();
     asking_->offer = this;
     asking_->ask = window_.ask;
     try {
         std::thread([asking = asking_] {
             const Answer answer = answer_of(*asking);
-            // Held while the call is queued, so that the offer cannot go in
-            // between; one gone before the call comes takes it with it.
+            // Lock across invokeMethod so `offer` cannot be destroyed mid-queue.
             const std::lock_guard lock(asking->mutex);
             if (UpdateOffer* offer = asking->offer) {
                 QMetaObject::invokeMethod(offer, [offer, answer] { offer->on_answer(answer); }, Qt::QueuedConnection);
             }
         }).detach();
-    } catch (const std::system_error& error) {  // no thread to be had
+    } catch (const std::system_error& error) {  // thread creation failed
         on_answer({.advice = {}, .newest = {}, .error = error.what()});
         return;
     }
-    // The question has the same limit, but a call it is in may not heed it.
+    // Enforce a UI-side timeout in case the underlying HTTP/proxy call hangs.
     QTimer::singleShot(update_check_timeout_seconds * 1000, this,
                        [this] { on_answer({.advice = {}, .newest = {}, .error = "no answer in time"}); });
 }
@@ -97,7 +95,7 @@ void UpdateOffer::stop_asking() {
 
 void UpdateOffer::on_answer(const Answer& answer) {
     if (!asking_) {
-        return;  // too late, or the time up after the answer
+        return;  // already cancelled, timed out, or answered
     }
     stop_asking();
     if (!answer.error.empty()) {
@@ -116,16 +114,15 @@ void UpdateOffer::on_answer(const Answer& answer) {
 }
 
 void UpdateOffer::offer(const UpdateAdvice& advice) {
-    // Nothing is shown for a release the user chose to skip, until updating
-    // is recommended or important.
+    // Honor skipped_update_version for normal updates, but still show
+    // recommended or important updates.
     if (advice.kind == UpdateKind::normal && advice.offered().version == window_.settings.skipped_update_version) {
         return;
     }
     offered_ = advice;
     TitleButtons* badge = window_.badge();
     badge->set_update(QString::fromStdString(advice.offered().version), advice.kind);
-    // Opened on the badge's press, as Add/remove metrics' panel is on its
-    // button's (popup_panel.h): connected once a badge.
+    // Connect press-to-open once per badge button (matching popup_panel.h).
     auto* button = qobject_cast<QAbstractButton*>(badge->update_button());
     if (button != nullptr && hooked_badge_ != button) {
         hooked_badge_ = button;
@@ -140,7 +137,7 @@ void UpdateOffer::open_by_itself() {
     QWidget* badge = window_.badge()->update_button();
     const std::string opened =
         offered_->offered().version + (offered_->kind == UpdateKind::important ? " important" : " recommended");
-    // Where it may not now, it does at the next start.
+    // If suppressed now (e.g. obstructed), it will retry on next launch.
     if (opened == window_.settings.opened_update_notice || !window_.notice_seen() || !UpdateNotice::may_open(badge)) {
         return;
     }
@@ -166,10 +163,10 @@ void UpdateOffer::badge_pressed() {
         return;
     }
     if (notice_ != nullptr && notice_->isVisible()) {
-        close_notice();  // as a press on a PopupPanel's button closes it
+        close_notice();  // toggle closed like a PopupPanel button
         return;
     }
-    delete panel_;  // made again each time, for the update offered now
+    delete panel_;  // rebuild fresh for the currently offered update
     panel_ = new PopupPanel(window_.widget);
     panel_->setAttribute(Qt::WA_DeleteOnClose);
     QPushButton* download_button = fill(panel_);
@@ -193,7 +190,7 @@ QString UpdateOffer::keeps_text() const {
 }
 
 void UpdateOffer::download(const Release& release) const {
-    // This system's package itself, where the release names it.
+    // Prefer the direct platform package URL when present, else the release page.
     QDesktopServices::openUrl(QUrl(QString::fromStdString(release.download_url.value_or(release.page_url))));
 }
 

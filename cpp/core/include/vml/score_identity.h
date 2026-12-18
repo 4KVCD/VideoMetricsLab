@@ -1,9 +1,6 @@
-// The texts a saved score is identified by: its implementation's
-// compatibility id, and the colour-tag mapping it was made with. A saved
-// score is reused only where these match what a run would record now, so
-// each text is written once, here, for both the code that saves scores and
-// the code that reads them. Changing one makes every score saved under the
-// old text be calculated again.
+// Compatibility IDs and colour-tag mapping identifiers used to key saved
+// scores. Shared between score writers and readers so changing any constant
+// invalidates only the affected saved scores.
 #pragma once
 
 #include <string>
@@ -11,28 +8,21 @@
 
 namespace vml::score_identity {
 
-// FFmpeg's libvmaf filter, or libvmaf in the app: VMAF v0.6.1, VMAF NEG,
-// VMAF v1, PSNR and SSIM.
+// FFmpeg libvmaf or built-in libvmaf (VMAF v0.6.1, VMAF NEG, VMAF v1, PSNR, SSIM).
 inline constexpr std::string_view libvmaf = "ffmpeg-libvmaf-v1";
 
-// XPSNR weighted by the source's activity, as XPSNR is defined. (Version 1
-// was weighted by the test video's.)
+// XPSNR weighted by reference activity (v1 mistakenly weighted by test activity).
 inline constexpr std::string_view xpsnr = "ffmpeg-xpsnr-v2";
 
-// The Vship scores' ids are version 2 for Vship-fast's, which computes as
-// libjxl and pycvvdp do, and version 1 for Vship 5.1's (stock Vship 5.1.2's
-// now, HIP's and CUDA's with them, and the app's own before Vship-fast). A
-// video's row is set to a build (VshipBuild) and reads only Vship-fast's, or
-// only stock Vship's, saved scores: they differ slightly. A version 1 score is
-// calculated again for a pair whose
-// colours a later fix reads otherwise (stale_score in score_validity.cpp).
-
-// A metric (`key`) calculated by Vship on the GPU, and SSIMULACRA2 or
-// Butteraugli calculated by the app's engines on the CPU (libjxl 0.12.0's
-// tools' scores, so they keep the tools' "libjxl-cpu" ids), with the requests
-// that take a score of theirs from either, one per Vship build. Vship 5.1's
-// GPU ids are "<key>-vship-gpu-v1", and SSIMULACRA2's and Butteraugli's had
-// Vship's version inside before that ("<key>-vship-5.1.0-gpu-v1").
+// Vship GPU score IDs: v2 for Vship-fast (matching libjxl and pycvvdp), v1 for
+// stock Vship 5.1.2 (and legacy HIP/CUDA/app builds). Each video row selects one
+// VshipBuild and only reuses scores from that build since they differ slightly.
+// Legacy v1 scores are invalidated on colour-handling mismatches (stale_score in
+// score_validity.cpp).
+//
+// CPU SSIMULACRA2 and Butteraugli keep the "libjxl-cpu-v1" suffix from libjxl
+// 0.12.0; auto/fallback requests accept either GPU or CPU per Vship build.
+// Older Vship 5.1 scores embedded the version ("<key>-vship-5.1.0-gpu-v1").
 inline constexpr std::string_view vship_gpu_suffix = "-vship-gpu-v2";
 inline constexpr std::string_view vship51_gpu_suffix = "-vship-gpu-v1";
 inline std::string vship_gpu(std::string_view key) { return std::string(key) + std::string(vship_gpu_suffix); }
@@ -49,66 +39,50 @@ inline std::string vship51_gpu_or_cpu(std::string_view key) {
     return std::string(key) + std::string(vship51_gpu_or_cpu_suffix);
 }
 
-// Whether a score's id is one of Vship 5.1's on the GPU.
+// True if `id` is a stock Vship 5.1 GPU score ID.
 inline bool is_vship51_id(std::string_view id) {
     return id.ends_with(vship51_gpu_suffix) || is_vship51_gpu("ssimulacra2", id) || is_vship51_gpu("butteraugli", id);
 }
-// Whether a score's id is one of Vship-fast's.
+// True if `id` is a Vship-fast GPU score ID.
 inline bool is_vship_fast_id(std::string_view id) { return id.ends_with(vship_gpu_suffix); }
 
-// A video's film grain as a score was made with it, where it records that
-// (film_grain_identity in film_grain_scoring.h): H.274's added by VVdeC,
-// AFGS1 by FFmpeg's decoders, AV2's by splot (its mark keeps the name of dav2d, which
-// added it before, alike); or the grain left out. AV1's,
-// which every decoder adds alike, is recorded by no score (its mark is
-// score_validity.h's): film_grain_av1 is only what the window compares outside
-// Windows (film_grain_route_identity).
-// v2: each picture's own grain seed (VVdeC #486). The later decoder fixes
-// (#486 as reviewed, #490's Cr scale) change scores too little to make saved
-// ones be calculated again, so they keep v2.
+// Film-grain synthesis identifiers recorded with scores (film_grain_identity in
+// film_grain_scoring.h): H.274 via VVdeC, AFGS1 via FFmpeg, AV2 via splot (keeps
+// the legacy "av2-dav2d-v1" tag), or "without" when grain is omitted. AV1 grain
+// is identical across decoders so scores omit it; `film_grain_av1` is used only
+// for non-Windows route comparisons (film_grain_route_identity).
+// h274-vvdec-v2 reflects per-picture grain seeds (VVdeC #486); later minor fixes
+// (#486 review, #490 Cr scale) keep v2 to avoid invalidating saved scores.
 inline constexpr std::string_view film_grain_h274 = "h274-vvdec-v2";
 inline constexpr std::string_view film_grain_afgs1 = "afgs1-ffmpeg-v1";
 inline constexpr std::string_view film_grain_av1 = "av1-v1";
 inline constexpr std::string_view film_grain_av2 = "av2-dav2d-v1";
 inline constexpr std::string_view film_grain_left_out = "without";
 
-// How the videos' colour tags were read, as a score records it. A Vship GPU
-// score: as Vship 5.1.1's FFVship reads them; "/2" marks the version that
-// reads a video without chroma siting with the other video's
-// (shared_chroma_location in vship.h). A CPU SSIMULACRA2 or Butteraugli
-// score: as Vship reads them, with Vship's Butteraugli 3-norm; "/2" marks
-// the version that converts a scaled video to RGB after its tags are set.
-// "/3", both: the version that reads a video without a colour matrix with
-// the other's, or both untagged with the reference's guess
-// (with_shared_matrix in colour.h). "/4", CPU: the version that converts an
-// 8-bit video to RGB as precisely as a deeper one (to_rgb in
-// perceptual_cpu.cpp). Then, GPU "/4" and CPU "/5": the version that reads a
-// video without colour tags with the other's (with_shared_colours). A score
-// of an older mapping is calculated again where it would differ (stale_score
-// in score_validity.cpp).
+// Colour-tag mapping versions recorded with perceptual scores. Older versions
+// are invalidated only for video pairs where the fix changes the result
+// (stale_score in score_validity.cpp):
+// - GPU (ffvship-5.1.1): /2 shares chroma siting, /3 shares colour matrix,
+//   /4 shares all missing colour tags (with_shared_colours).
+// - CPU (vship-5.1.1): /2 converts scaled video to RGB after tagging, /3 shares
+//   colour matrix, /4 fixes 8-bit YUV->RGB precision, /5 shares missing colour tags.
 inline constexpr std::string_view vship_colour_tags = "ffvship-5.1.1/4";
 inline constexpr std::string_view cpu_colour_tags = "vship-5.1.1/5";
-// The mappings before those, whose scores differ only for a pair whose videos
-// with_shared_colours reads otherwise (colours_lent).
+// Previous versions before sharing missing colour tags (colours_lent).
 inline constexpr std::string_view vship_colour_tags_unlent = "ffvship-5.1.1/3";
 inline constexpr std::string_view cpu_colour_tags_unlent = "vship-5.1.1/4";
-// The CPU mapping before "/4", whose scores differ only for a pair with an
-// 8-bit video: FFmpeg converted 4:2:0 and 4:2:2 ones to RGB in 8 bits, about
-// 2 steps of 255 too dark.
+// CPU version before the 8-bit 4:2:0/4:2:2 RGB precision fix (~2/255 too dark).
 inline constexpr std::string_view cpu_colour_tags_8_bit_rgb = "vship-5.1.1/3";
-// The mappings before "/3", whose scores differ only for a pair whose
-// videos' matrices with_shared_matrix reads otherwise (matrix_shared).
+// Versions before sharing missing colour matrices (matrix_shared).
 inline constexpr std::string_view vship_colour_tags_unshared_matrix = "ffvship-5.1.1/2";
 inline constexpr std::string_view cpu_colour_tags_unshared_matrix = "vship-5.1.1/2";
-// The Vship mapping before "/2", whose scores differ only for a pair with
-// one video's chroma siting given and the other's not.
+// GPU version before sharing chroma siting when only one video specifies it.
 inline constexpr std::string_view vship_colour_tags_unshared_siting = "ffvship-5.1.1";
 
-// The parameter a CPU SSIMULACRA2 or Butteraugli score of a resolution test
-// records the size its test picture was scaled down to under ("[w,h]"). One
-// without it was made before the CPU's process was told of the test, which
-// scored the source against itself: it is calculated again (stale_score in
-// score_validity.cpp).
+// Parameter key recording the downscale target "[w,h]" for CPU SSIMULACRA2 /
+// Butteraugli resolution tests. Scores lacking it were computed before the CPU
+// worker received resolution-test info (scoring source vs itself) and are
+// invalidated by stale_score().
 inline constexpr std::string_view cpu_resample_via = "resample_via";
 
 }  // namespace vml::score_identity

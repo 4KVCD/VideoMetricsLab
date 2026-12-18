@@ -1,4 +1,4 @@
-// The window's tab change: the tab opened brought up to date (the result tabs by ResultTabs).
+// MainWindow tab-switch handler (keeps result tabs, shortcuts, and save buttons in sync).
 #include "main_window.h"
 
 #include "quick_save.h"
@@ -14,12 +14,9 @@
 namespace vml::app {
 
 void MainWindow::on_tab_changed(int index) {
-    // Video Compare left: the tab opened is drawn now, before anything else.
-    // Its video is a native window over the window's own picture, which is
-    // not drawn under it: there, the picture still held the tab open before
-    // Video Compare. The tab switch has hidden that window already, and
-    // until the new tab was drawn at the next pass of the event loop, the
-    // old tab showed through for a frame or two (KI-24).
+    // Force an immediate repaint when leaving Video Compare: its native video
+    // child window leaves the area beneath it stale in Qt's backing store, so
+    // the previous tab would briefly flash through before the next paint (KI-24).
     const int left = std::exchange(shown_tab_, index);
     if (left == tab_frame_compare && index != tab_frame_compare) {
         if (QWidget* page = tabs_->currentWidget()) {
@@ -27,26 +24,25 @@ void MainWindow::on_tab_changed(int index) {
         }
     }
     if (index == tab_frame_compare) {
-        update_offer_->close_notice();  // the video's native window would cover it, its buttons too
+        update_offer_->close_notice();  // Native video surface would overlap the notice.
     }
-    // The tab just opened, brought up to date.
+    // Refresh the newly opened tab.
     if (index == tab_saved_results) {
         saved_results_panel_->refresh();
     } else if (index == tab_settings) {
-        settings_panel().refresh_status();  // built the first time it is opened
+        settings_panel().refresh_status();  // Lazily builds SettingsPanel on first visit.
     } else {
-        result_tabs_->opened(index);  // Metric Graphs, Worst Frames or Video Compare
+        result_tabs_->opened(index);  // Metric Graphs, Worst Frames, or Video Compare.
     }
-    // The list of keys, open (not modal), lists the new tab's.
+    // Sync the non-modal F1 shortcut list to the active tab.
     shortcuts_->follow_tab(index);
-    // Its save buttons greyed or not for what it shows now: what they save
-    // may have changed while another tab was open.
+    // Refresh SaveButtons in case exportable state changed while on another tab.
     if (QWidget* page = tabs_->widget(index)) {
         for (SaveButton* save : page->findChildren<SaveButton*>()) {
             save->refresh();
         }
     }
-    result_tabs_->prepare_video_compare(index);  // from the tabs beside it
+    result_tabs_->prepare_video_compare(index);  // Pre-warm native playback from adjacent tabs.
 }
 
 }  // namespace vml::app

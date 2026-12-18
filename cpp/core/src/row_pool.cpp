@@ -9,17 +9,14 @@
 namespace vml {
 namespace {
 
-// A pass is usually followed by the next one within microseconds, so idle
-// threads spin this many times before they sleep, which costs a system call
-// to wake them from (about 2000 pauses are 10 to 50 microseconds, depending
-// on the CPU).
+// Spin count before sleeping (~10-50 us): consecutive passes usually start within microseconds,
+// so brief spinning avoids wake-up syscall latency.
 constexpr int kSpins = 2000;
 
-// Bands per thread: enough for threads that start late or run on slower
-// cores to even out, few enough that taking a band costs nothing.
+// Work-stealing granularity: 4 bands per thread balances uneven core speeds with minimal overhead.
 constexpr std::size_t kBandsPerThread = 4;
 
-// claim_'s fields.
+// Bitmask for 16-bit band counts/indices packed in claim_.
 constexpr std::uint64_t kBandMask = 0xFFFF;
 
 constexpr std::uint64_t make_claim(std::uint32_t pass, std::uint64_t bands, std::uint64_t next) {
@@ -42,10 +39,7 @@ RowPool::RowPool(std::size_t threads) {
     try {
         for (std::size_t i = 0; i < helpers; ++i) workers_.emplace_back([this] { worker(); });
     } catch (...) {
-        // A thread that cannot start (std::system_error): the destructor does
-        // not run for a pool that was never built, so the threads already
-        // started are stopped here, as joinable threads left behind would end
-        // the process.
+        // Clean up already-spawned threads on std::system_error (destructor won't run).
         stop_workers();
         throw;
     }
@@ -55,7 +49,7 @@ RowPool::~RowPool() { stop_workers(); }
 
 void RowPool::stop_workers() noexcept {
     stop_.store(true);
-    pass_.fetch_add(1);  // seq_cst, as the sleepers' check
+    pass_.fetch_add(1);  // seq_cst to pair with sleepers_ check in worker()
     pass_.notify_all();
     for (std::thread& t : workers_) t.join();
 }
@@ -67,8 +61,8 @@ std::size_t RowPool::band_size(std::size_t rows, std::size_t align) const {
 }
 
 void RowPool::dispatch(std::size_t rows, std::size_t band_rows, Call call, void* fn) {
-    // The previous pass is over (run() waits for it), but a thread may still
-    // be about to try a claim in it: that claim fails, as claim_ moves on.
+    // Safe even if a straggler from the finished pass still attempts a claim:
+    // advancing the pass number in claim_ causes stale claims to fail.
     const std::uint32_t pass = pass_.load(std::memory_order_relaxed) + 1;
     const auto bands = static_cast<std::uint32_t>((rows + band_rows - 1) / band_rows);  // <= kMaxBands
     call_.store(call, std::memory_order_relaxed);
@@ -77,7 +71,7 @@ void RowPool::dispatch(std::size_t rows, std::size_t band_rows, Call call, void*
     band_rows_.store(band_rows, std::memory_order_relaxed);
     pending_.store(bands, std::memory_order_relaxed);
     claim_.store(make_claim(pass, bands, 0), std::memory_order_release);
-    pass_.store(pass);  // seq_cst: either a thread going to sleep sees it, or this sees the sleeper
+    pass_.store(pass);  // seq_cst: pairs with worker() sleepers_ increment to prevent lost wakeups
     if (sleepers_.load() != 0) pass_.notify_all();
 
     take_bands(pass);
@@ -87,7 +81,7 @@ void RowPool::dispatch(std::size_t rows, std::size_t band_rows, Call call, void*
         if (spin < kSpins) {
             cpu_relax();
         } else {
-            pending_.wait(left, std::memory_order_acquire);  // the last band's thread notifies
+            pending_.wait(left, std::memory_order_acquire);  // notified by thread finishing the last band
         }
     }
 }
@@ -99,14 +93,13 @@ void RowPool::take_bands(std::uint32_t pass) noexcept {
     const std::size_t band_rows = band_rows_.load(std::memory_order_relaxed);
     std::uint64_t claim = claim_.load(std::memory_order_acquire);
     for (;;) {
-        // A claim succeeds only while this pass has a band left, so before
-        // it is done; and the next pass is set up only after every band of
-        // this one is done, so the values read above are this pass's.
+        // Succeeds only while `pass` still has unclaimed bands; the next pass is not
+        // published until all bands complete, so the relaxed loads above remain valid.
         const std::uint64_t next = claim & kBandMask;
         if ((claim >> 32) != pass || next >= (claim >> 16 & kBandMask)) return;
         if (!claim_.compare_exchange_weak(claim, claim + 1, std::memory_order_acquire,
                                           std::memory_order_acquire)) {
-            continue;  // claim holds the current value
+            continue;  // `claim` was updated with the latest value by CAS
         }
         const std::size_t y0 = static_cast<std::size_t>(next) * band_rows;
         call(fn, y0, std::min(rows, y0 + band_rows));
@@ -124,7 +117,7 @@ void RowPool::worker() {
             pass = pass_.load(std::memory_order_acquire);
         }
         while (pass == seen) {
-            sleepers_.fetch_add(1);  // seq_cst, as dispatch's check
+            sleepers_.fetch_add(1);  // seq_cst to pair with pass_ store in dispatch()
             if (pass_.load() == seen) pass_.wait(seen);
             sleepers_.fetch_sub(1);
             pass = pass_.load(std::memory_order_acquire);

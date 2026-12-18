@@ -34,7 +34,7 @@ using Value = CpuFeature::Value;
 using enum CpuMetricsCost;
 using enum ExtractorStart;
 
-// The planes of a picture of libvmaf's (no chroma in one of the luma alone).
+// Wraps a VmafPicture's plane pointers and strides as FramePlanes.
 FramePlanes planes_of(const VmafPicture& picture) {
     FramePlanes planes{};
     for (std::size_t plane = 0; plane < planes.size(); ++plane) {
@@ -44,18 +44,15 @@ FramePlanes planes_of(const VmafPicture& picture) {
     return planes;
 }
 
-// The `error` of the GPU's scorer of `metrics` as GpuMetricsFailed, which the pass's caller answers.
+// Wraps a GPU scorer exception as GpuMetricsFailed for the pass caller to handle.
 GpuMetricsFailed gpu_failed(const std::vector<std::string>& metrics, const std::exception& error) {
     return GpuMetricsFailed(metric_labels(metrics, " and ") + " on the GPU failed: " + error.what());
 }
 
-// libvmaf's CAMBI score without options; with them it is named from them
-// (cambi_feature).
+// Default libvmaf CAMBI feature name when no options are set (otherwise derived by cambi_feature()).
 constexpr std::string_view cambi_default_feature = "Cambi_feature_cambi_score";
 
-// A plane of a metric of the three planes (MetricDefinition::plane_of) is
-// the feature its metric's extractor gives for that plane, read in the same
-// pass (extractors_for starts the extractor for its metric).
+// Table mapping metric keys to their libvmaf CPU extractors, feature names, rounding, and cost class.
 constexpr std::array<CpuFeature, 25> cpu_features{{
     {"psnr", "psnr", "psnr_y", 6, light, with_options},
     {"ssim", "float_ssim", "float_ssim", 6, light, with_options},
@@ -86,18 +83,13 @@ constexpr std::array<CpuFeature, 25> cpu_features{{
     {"vmaf_yuv_v", "", "", 6, light, with_defaults, Value::chroma_vmaf},
 }};
 
-// The PSNR of the planes' squared errors weighted (6 Y + Cb + Cr) / 8, from
-// the planes' PSNR in dB. 10^(-PSNR / 10) is a plane's MSE / peak^2, and the
-// three planes share one peak, so it cancels. A plane at libvmaf's ceiling
-// (6 x bits + 12 dB) counts as the ceiling's error: the result never exceeds
-// it.
+// Computes 6:1:1 MSE-weighted PSNR (in dB) from per-plane PSNR values; the common peak cancels out.
 double psnr_of_weighted_mse(double y, double cb, double cr) {
     const auto error = [](double psnr) { return std::pow(10.0, -psnr / 10.0); };
     return -10.0 * std::log10((6 * error(y) + error(cb) + error(cr)) / 8);
 }
 
-// `feature`'s value of a frame from what its features read as calculated:
-// `value` (its feature) and `cb` and `cr` (a 6:1:1 metric's chroma ones).
+// Combines raw extractor values (`value`, `cb`, `cr`) according to `feature.value`.
 double combined(const CpuFeature& feature, double value, double cb, double cr) {
     switch (feature.value) {
     case CpuFeature::Value::planes_611:
@@ -105,64 +97,46 @@ double combined(const CpuFeature& feature, double value, double cb, double cr) {
     case CpuFeature::Value::planes_611_mse:
         return psnr_of_weighted_mse(value, cb, cr);
     case CpuFeature::Value::delta_e:
-        return std::pow(10.0, (45.0 - value) / 20.0);  // +infinity (identical) gives 0
+        return std::pow(10.0, (45.0 - value) / 20.0);  // +inf (identical) maps to 0.
     default:
         return value;
     }
 }
 
-// The limits cpu_metrics_unfit checks, from libvmaf's extractors.
-constexpr int ms_ssim_smallest_plane = 176;  // float_ms_ssim: 11 x 2^4, its window at the 5th scale
-constexpr int cambi_smallest_side = 216;     // cambi.c CAMBI_MIN_WIDTH_HEIGHT, for one of the two sides
-constexpr int cambi_largest_width_plus_height = 6092;  // its window then stays under its 4226-entry tables
-constexpr int cambi_option_smallest = 144;   // the range of its enc_width and enc_height
+// Dimension and bit-depth limits enforced by cpu_metrics_unfit(), matching libvmaf's extractors.
+constexpr int ms_ssim_smallest_plane = 176;             // 11 * 2^4 for the 5th scale window.
+constexpr int cambi_smallest_side = 216;                // CAMBI_MIN_WIDTH_HEIGHT in cambi.c.
+constexpr int cambi_largest_width_plus_height = 6092;   // Keeps CAMBI window within its 4226-entry lookup tables.
+constexpr int cambi_option_smallest = 144;              // Valid enc_width / enc_height bounds.
 constexpr int cambi_option_largest = 7680;
-constexpr int psnr_hvs_smallest_side = 16;   // two 8x8 blocks of 4:2:0 chroma
+constexpr int psnr_hvs_smallest_side = 16;              // Two 8x8 blocks of 4:2:0 chroma.
 constexpr int psnr_hvs_deepest = 12;
-constexpr int vmaf_smallest_plane = 32;      // VMAF's smallest side (the registry's), for each chroma plane
+constexpr int vmaf_smallest_plane = 32;                 // Minimum VMAF plane dimension (per chroma plane).
 
-// The most memory CpuScorer's pictures may take (unless two pairs alone take
-// more, at 8K). On 4K 10-bit video from NVIDIA's decoder, PSNR + SSIM run
-// at 49 fps with 2 pairs, 93 with 3, 129 with 4, 159 with 5, and 172 with 6
-// (this limit) or 8, where the decoders' feed levels off. XPSNR's pairs take
-// longer, and it keeps a pair from the previous frames, so it gets more:
-// 135 fps with 7 pairs, 154 with 8, 169 with 9 (its limit) and 171 with 10.
+// Picture-pool memory budgets for CpuScorer (sized so decoders stay saturated without excess RAM):
+// - light (PSNR/SSIM): 200 MB (~6 pairs at 4K 10-bit); XPSNR gets 270 MB (~9 pairs) due to temporal state.
 constexpr std::size_t picture_memory = std::size_t{200} << 20;
 constexpr std::size_t xpsnr_picture_memory = std::size_t{270} << 20;
-// PSNR-HVS-M takes about 3.5 times as long as PSNR per pair: alone on the
-// CPU (Core Ultra 9 285K, software-decoded video), 4K 10-bit runs at 115 fps
-// with 6 pairs, 181 with 9, 200 with 11, 223 with 13 (12 threads and this
-// limit: 13 pairs of 4K 10-bit pictures with chroma) and 225 with 25; 1080p
-// 8-bit at 662 fps with 9 pairs, 834 with 13 and 830 with 25.
+// - medium (PSNR-HVS-M): up to 12 threads and 420 MB (~13 pairs at 4K 10-bit).
 constexpr int medium_threads = 12;
 constexpr std::size_t medium_picture_memory = std::size_t{420} << 20;
-// MS-SSIM, CAMBI and CIEDE2000, and VMAF's models (FFmpeg's libvmaf filter
-// runs them on every core), take far longer per pair than the decoders
-// take to feed one, so they get a pair per thread: on 4K 10-bit video beside
-// GPU VMAF (RTX 5090, Core Ultra 9 285K, 24 threads), the five new metrics
-// run at 6.0 fps with 6 pairs, 10.8 with 12 and 15.1 with 24 (this limit:
-// 24 pairs of 4K 10-bit pictures with chroma), for 850 MB more at the peak.
+// - heavy (MS-SSIM, CAMBI, CIEDE2000, CPU VMAF): 800 MB (~1 pair per thread up to 24 at 4K 10-bit).
 constexpr std::size_t heavy_picture_memory = std::size_t{800} << 20;
-// The most threads a pair's MS-SSIM is shared by (cpu_threads): one frame
-// thread scales 7.1 / 13.2 / 19.1 fps with 0 / 1 / 2 helpers (4K 10-bit).
+// Max threads sharing a single MS-SSIM frame pair (1 frame thread + 2 helpers).
 constexpr int ms_ssim_threads_per_pair = 3;
 
 bool has(const std::vector<std::string>& metrics, std::string_view key) {
     return std::find(metrics.begin(), metrics.end(), key) != metrics.end();
 }
 
-// An extractor of libvmaf's and the options it is started with.
+// libvmaf feature extractor name and its key/value options.
 using ExtractorOptions = std::vector<std::pair<std::string, std::string>>;
 struct Extractor {
     std::string name;
     ExtractorOptions options;
 };
 
-// The size CAMBI scores the test video at (its enc_width and enc_height):
-// its own, where it was scaled up to the compared size on at least one side
-// and not down on the other, and libvmaf takes that size; otherwise nothing,
-// the compared size (cambi.c itself scores a video scaled down at the
-// compared size).
+// Returns CAMBI's enc_width/enc_height when the test video was upscaled to `width`x`height` and fits CAMBI's bounds.
 std::optional<std::pair<int, int>> cambi_encode_size(const CambiInput& cambi, int width, int height) {
     const auto in_range = [](int side) { return side >= cambi_option_smallest && side <= cambi_option_largest; };
     if (cambi.width <= 0 || cambi.height <= 0 || cambi.width > width || cambi.height > height ||
@@ -172,9 +146,7 @@ std::optional<std::pair<int, int>> cambi_encode_size(const CambiInput& cambi, in
     return std::pair(cambi.width, cambi.height);
 }
 
-// The name libvmaf gives CAMBI's score with these options
-// (feature_name.c's vmaf_feature_name_from_options): its alias "cambi", then
-// each option's own short name and value, in the order of the options' names.
+// Builds the libvmaf CAMBI feature name for `options`, matching vmaf_feature_name_from_options().
 std::string cambi_feature(const ExtractorOptions& options) {
     if (options.empty()) {
         return std::string(cambi_default_feature);
@@ -188,21 +160,14 @@ std::string cambi_feature(const ExtractorOptions& options) {
     return name;
 }
 
-// The extractors that score `metrics`, each started once; a plane of a
-// metric (MetricDefinition::plane_of) starts its metric's. PSNR and SSIM read
-// the chroma planes only for their 6:1:1 metric. With XPSNR, the luma's PSNR
-// comes from the squared errors it sums anyway (its option "psnr"), not a
-// pass of its own over both pictures (4K PSNR + SSIM + XPSNR 6% faster with
-// Intel's decoder, 11% with NVIDIA's); PSNR then scores the chroma alone, for
-// PSNR YUV. A run that has PSNR's or SSIM's Y saved asks for the U and V
-// planes alone (JobRun's make_611 makes the 6:1:1 of them), and PSNR and
-// SSIM then score the chroma alone.
+// Builds the deduplicated list of libvmaf extractors for `requested`.
+// Fuses luma PSNR into XPSNR (`psnr=true`) when both are requested, and skips luma on PSNR/SSIM when only chroma is needed.
 std::vector<Extractor> extractors_for(const std::vector<std::string>& requested, int frame_rate,
                                       const ExtractorOptions& cambi) {
     std::vector<std::string> metrics;
     for (const std::string& metric : requested) {
         if (is_vmaf_model_key(metric)) {
-            continue;  // its model's features (use_features_from_model)
+            continue;  // VMAF models register their own features via use_features_from_model().
         }
         if (cpu_feature(metric) == nullptr) {
             throw std::invalid_argument(metric + " is not scored with libvmaf's CPU extractors");
@@ -214,15 +179,14 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
             return std::find(requested.begin(), requested.end(), key) != requested.end();
         });
     };
-    const bool psnr_yuv = has(metrics, "psnr_yuv") || has(metrics, "psnr_yuv_mse");  // the planes' PSNR
+    const bool psnr_yuv = has(metrics, "psnr_yuv") || has(metrics, "psnr_yuv_mse");  // Chroma planes requested.
     const bool ssim_yuv = has(metrics, "ssim_yuv");
     const bool psnr_luma = asked({"psnr", "psnr_yuv", "psnr_yuv_mse", "psnr_yuv_y"});
     const bool ssim_luma = asked({"ssim", "ssim_yuv", "ssim_yuv_y"});
     const bool xpsnr = has(metrics, "xpsnr");
     std::vector<Extractor> extractors;
     if (psnr_yuv || (psnr_luma && !xpsnr)) {
-        // Set both ways, as libvmaf's PSNR reads the chroma of a 4:2:0
-        // picture by default.
+        // Explicitly set both flags because libvmaf's psnr enables chroma by default for 4:2:0.
         extractors.push_back({"psnr", {{"enable_chroma", psnr_yuv ? "true" : "false"},
                                        {"enable_luma", psnr_luma && !xpsnr ? "true" : "false"}}});
     }
@@ -232,13 +196,11 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
             extractors.back().options.emplace_back("enable_chroma", "true");
         }
         if (!ssim_luma) {
-            extractors.back().options.emplace_back("enable_luma", "false");  // libvmaf-fast's
+            extractors.back().options.emplace_back("enable_luma", "false");  // libvmaf-fast extension.
         }
     }
     if (xpsnr) {
-        // Weighted by the source's activity (the extractor's default), as
-        // FFmpeg's filter weights by its first input, the source in the app's
-        // commands.
+        // Default activity weighting uses the reference (first input), matching FFmpeg's xpsnr filter.
         extractors.push_back({"xpsnr", {{"frame_rate", std::to_string(frame_rate)}}});
         if (psnr_luma) {
             extractors.back().options.emplace_back("psnr", "true");
@@ -247,7 +209,7 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
     if (has(metrics, "cambi")) {
         extractors.push_back({"cambi", cambi});
     }
-    // MS-SSIM's planes share one set of decimated buffers, as SSIM's do.
+    // MS-SSIM chroma planes share decimated pyramid buffers with luma.
     const bool ms_ssim_yuv = has(metrics, "ms_ssim_yuv");
     if (ms_ssim_yuv || has(metrics, "ms_ssim")) {
         extractors.push_back({"float_ms_ssim", {}});
@@ -258,11 +220,11 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
     for (const std::string& key : requested) {
         const CpuFeature* const feature = cpu_feature(key);
         if (feature == nullptr || feature->extractor.empty()) {
-            continue;  // a VMAF model's, or VMAF YUV's U or V
+            continue;  // Handled by VMAF models or ChromaVmaf.
         }
         const bool started = std::ranges::any_of(
             extractors, [feature](const Extractor& extractor) { return extractor.name == feature->extractor; });
-        if (started || (xpsnr && feature->extractor == "psnr")) {  // the luma's PSNR: XPSNR's
+        if (started || (xpsnr && feature->extractor == "psnr")) {  // Luma PSNR is already folded into XPSNR.
             continue;
         }
         if (feature->start == with_options) {
@@ -273,7 +235,7 @@ std::vector<Extractor> extractors_for(const std::vector<std::string>& requested,
     return extractors;
 }
 
-// A context of libvmaf's, closed however the check ends.
+// RAII guard for a temporary VmafContext.
 struct Context {
     const Libvmaf& library;
     VmafContext* context = nullptr;
@@ -287,8 +249,7 @@ struct Context {
 bool scores_xpsnr_and_psnr() {
     const Libvmaf& library = libvmaf();
     Context made{library};
-    // When vmaf_init fails it frees the context it made but leaves the
-    // pointer to it set, so the context is only kept once it has started.
+    // vmaf_init() frees the context on error but leaves the out-pointer non-null; only store it on success.
     VmafContext* context = nullptr;
     check_libvmaf(library.init(&context, VmafConfiguration{VMAF_LOG_LEVEL_ERROR, 0, 1, 0, 0}), "Starting libvmaf");
     made.context = context;
@@ -362,8 +323,7 @@ bool helpers_share_pairs(std::string_view key) {
 bool cpu_metrics_read_chroma(const std::vector<std::string>& metrics) {
     return std::any_of(metrics.begin(), metrics.end(), [](const std::string& metric) {
         const CpuFeature* feature = cpu_feature(metric);
-        // Without U and V, libvmaf scores no frame of VMAF v1 (error -22). A custom
-        // VMAF model that read them would fail so too, and fall back to FFmpeg's libvmaf.
+        // VMAF v1 requires U/V planes (libvmaf returns -22 without them).
         return (feature != nullptr || is_vmaf_model_key(metric)) && metric_definition(metric).reads_chroma;
     });
 }
@@ -387,7 +347,7 @@ std::map<std::string, std::string> cpu_metrics_unfit(const std::vector<std::stri
     const auto square = [](int side) { return std::to_string(side) + "x" + std::to_string(side); };
     std::map<std::string, std::string> unfit;
     for (const std::string& key : metrics) {
-        const std::string_view metric = scored_by(key);  // a plane is unfit where its metric is
+        const std::string_view metric = scored_by(key);  // Plane metrics inherit their parent's limits.
         if ((metric == "ms_ssim" && std::min(width, height) < ms_ssim_smallest_plane) ||
             (metric == "ms_ssim_yuv" && std::min(width, height) < 2 * ms_ssim_smallest_plane)) {
             const int side = metric == "ms_ssim" ? ms_ssim_smallest_plane : 2 * ms_ssim_smallest_plane;
@@ -433,7 +393,7 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
     frame_bytes_ = packed_.bytes();
     const ExtractorOptions cambi_with = cambi_options(how.cambi, width, height, bit_depth);
     start_gpu(width, height, bit_depth, how, cambi_with, shared_decoder);
-    // VMAF YUV's U and V where the GPU does not take them: contexts of their own, not extractors of this one's.
+    // Run VMAF YUV U/V in dedicated ChromaVmaf contexts when not handled on GPU.
     std::vector<std::string> chroma_vmaf;
     std::ranges::copy_if(libvmaf_metrics_, std::back_inserter(chroma_vmaf), is_chroma_vmaf);
     if (!chroma_vmaf.empty()) {
@@ -441,7 +401,7 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
                                                     threads);
         std::erase_if(libvmaf_metrics_, is_chroma_vmaf);
     }
-    // What reads the pictures: the GPU's metrics too, unless they take the decoders'.
+    // Allocate chroma planes if any CPU metric or host-fed GPU metric reads them.
     chroma_ = chroma_vmaf_ || cpu_metrics_read_chroma(libvmaf_metrics_) ||
               (gpu_ && !gpu_->takes_shared() && cpu_metrics_read_chroma(gpu_->metrics()));
     decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
@@ -462,7 +422,7 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
                     throw LibvmafError("Setting " + extractor.name + "'s " + key + " failed");
                 }
             }
-            // libvmaf frees the options (if it refuses them early, a few bytes leak).
+            // Ownership of `options` transfers to vmaf_use_feature().
             check_libvmaf(library_.use_feature(context_, extractor.name.c_str(), options),
                           "Starting " + extractor.name);
         }
@@ -514,9 +474,9 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& h
     try {
         gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *how.gpu, wanted, static_cast<int>(step_),
                                                   cambi_with, how.vmaf_model, shared_decoder);
-    } catch (const LibvmafError& error) {  // VmafVulkanError among them
+    } catch (const LibvmafError& error) {  // Includes VmafVulkanError.
         if (memory_refused(error) == true) {
-            // Other GPU tasks may hold it: for the pass's caller, which knows of them, to answer
+            // Propagate OOM so the pass caller can retry alone on the GPU before falling back to CPU.
             throw gpu_failed(wanted, error);
         }
         logger.warning(metric_labels(wanted, " and ") + " are calculated on the CPU: " + error.what());
@@ -529,10 +489,7 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& h
 }
 
 void CpuScorer::release() {
-    // The page-locked memory is unregistered first, because vmaf_close frees
-    // the pictures, and memory must be unregistered from CUDA before it is
-    // freed. No copy into it can be under way (a download returns once its
-    // copy is done), and an extractor still reading it is not affected.
+    // Unpin CUDA-registered host buffers before vmaf_close() frees the underlying VmafPictures.
     for (const auto& [address, stream] : pinned_) {
         if (stream != nullptr) {
             stream->unpin(address);
@@ -547,18 +504,16 @@ void CpuScorer::release() {
         library_.close(context_);
         context_ = nullptr;
     }
-    // The helper threads end with their scratch (a scorer in the app's own
-    // process; an isolated one's process ends anyway).
+    // Tear down helper threads and their scratch buffers (matters for in-process callers).
     library_.set_helper_threads(0);
 }
 
 void CpuScorer::score(PooledPair& pair) {
-    // Each copies the planes it reads before it returns. U and V take every pair (VMAF's motion reads the frame
-    // before); the GPU's scorer is given every one too, and reads those it needs.
+    // Feed every frame to ChromaVmaf (needed for temporal motion) and to host-fed GPU metrics.
     if (chroma_vmaf_) {
         chroma_vmaf_->add(pair.reference, pair.distorted);
     }
-    if (gpu_ && !gpu_->takes_shared()) {  // else add_decoded gave it the pair
+    if (gpu_ && !gpu_->takes_shared()) {  // Shared GPU metrics already received the pair in add_decoded().
         give_gpu([&] { gpu_->add(planes_of(pair.reference), planes_of(pair.distorted)); });
     }
     if (!libvmaf_metrics_.empty()) {
@@ -571,7 +526,7 @@ void CpuScorer::give_gpu(const std::function<void()>& give) {
     try {
         give();
     } catch (const GpuDecodeFailedError&) {
-        throw;  // the decoder's, which the run answers as it does any (not a GPU metric's)
+        throw;  // Propagate decoder failures directly rather than misattributing them to GPU metrics.
     } catch (const std::exception& error) {
         throw gpu_failed(gpu_->metrics(), error);
     }
@@ -595,8 +550,7 @@ bool CpuScorer::laid_out_packed(const VmafPicture& picture) const {
     if (!chroma_) {
         return true;
     }
-    // libvmaf's planes follow one another (vmaf_picture_alloc); a packed
-    // frame's chroma rows are half the width rounded up, libvmaf's down.
+    // vmaf_picture_alloc() packs planes contiguously; odd widths round chroma down, unlike PackedFrame (which rounds up).
     const auto* y = static_cast<const std::uint8_t*>(picture.data[0]);
     const auto* u = static_cast<const std::uint8_t*>(picture.data[1]);
     const auto* v = static_cast<const std::uint8_t*>(picture.data[2]);
@@ -616,13 +570,13 @@ void CpuScorer::add_planes(const FramePlanes& reference, const FramePlanes& dist
         throw std::logic_error("the GPU's metrics take the decoders' pictures: the pairs go to add_decoded");
     }
     if (gpu_alone()) {
-        // The engine copies the planes from where they are, as it would from libvmaf's picture.
+        // Copy directly from caller planes into GPU scorer without allocating a VmafPicture.
         give_gpu([&] { gpu_->add(reference, distorted); });
         ++count_;
         return;
     }
     PooledPair pair(library_, context_);
-    // The two at the same time, the source's on the side thread.
+    // Copy reference and distorted planes in parallel.
     side_.both([&] { fill(pair.reference, reference); }, [&] { fill(pair.distorted, distorted); });
     score(pair);
 }
@@ -643,8 +597,7 @@ void CpuScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFr
         return;
     }
     PooledPair pair(library_, context_);
-    // At 4K a picture's download was about half of the time this thread spent on a pair.
-    // As little as the GPU's metrics read, where nothing else does.
+    // Download only the sides needed (e.g. reference-only on skipped subsample frames when only GPU metrics run).
     const bool reads_reference = !only_gpu_reads || gpu_->reads_reference();
     const bool reads_test = !only_gpu_reads || gpu_->scores_next();
     if (reads_reference && reads_test) {
@@ -670,16 +623,16 @@ bool CpuScorer::give_gpu_alone(GpuFrameStream& reference, int reference_slot, Gp
         return true;
     }
     if (reference.gives_planes() && test.gives_planes()) {
-        // The engine copies them from where the software decoder holds them.
+        // Feed directly from software decoder slot planes without copying into a VmafPicture.
         give_gpu([&] { gpu_->add(reference.slot_planes(reference_slot), test.slot_planes(test_slot)); });
         return true;
     }
-    // NVIDIA's decoder writes into libvmaf's pictures instead, which download() page-locks for it.
+    // NVIDIA decoders download into CUDA-pinned VmafPictures instead (handled by download()).
     const auto pins = [](const GpuFrameStream& stream) { return gpu_decoder(stream.backend()).cuda_copies; };
     if (!gpu_->takes_luma_alone() || pins(reference) || pins(test)) {
         return false;
     }
-    // Each luma plane written once, into the engine's memory, by the decoders in download_both's order.
+    // Write luma directly into the GPU scorer's staging buffers.
     const Plane packed = packed_.luma(nullptr);
     const auto row_bytes = static_cast<std::size_t>(packed.stride);
     const auto write = [&](GpuFrameStream& stream, int slot, std::uint8_t* plane) {
@@ -709,16 +662,11 @@ void CpuScorer::download_both(VmafPicture& reference_picture, GpuFrameStream& re
 void CpuScorer::take_both(const GpuFrameStream& reference, const GpuFrameStream& test,
                           const std::function<void()>& take_reference, const std::function<void()>& take_test) {
     if (downloads_at_once(reference.backend(), test.backend())) {
-        // The two decoders write their pictures at the same time, the
-        // source's on the side thread: one after the other they took about
-        // 3 ms each per 4K 10-bit pair, on the one thread that feeds the
-        // scorers.
+        // Overlap both downloads on two threads when both backends support concurrent downloads.
         side_.both(take_reference, take_test);
     } else if (reference.gives_planes() || test.gives_planes()) {
-        // A picture copied from where the software decoder holds it calls
-        // only on that decoder, so it is copied on the side thread beside the
-        // other decoder's download, which stays on this thread, as it always
-        // was (Intel's and AMD's are not known to download from another).
+        // Overlap a software-decoder plane copy on the side thread with the GPU download on this thread
+        // (Intel/AMD decoders stay on the calling thread).
         if (reference.gives_planes()) {
             side_.both(take_reference, take_test);
         } else {
@@ -732,13 +680,12 @@ void CpuScorer::take_both(const GpuFrameStream& reference, const GpuFrameStream&
 
 void CpuScorer::download(VmafPicture& picture, GpuFrameStream& stream, int slot, std::size_t which) {
     void* const address = picture.data[0];
-    // NVIDIA's decoder writes an odd size's chroma rows and columns rounded
-    // up, one more than libvmaf's planes hold.
+    // NVIDIA's decoder rounds odd chroma dimensions up, exceeding libvmaf's rounded-down chroma planes.
     if (gpu_decoder(stream.backend()).cuda_copies && !(chroma_ && odd_)) {
         {
-            const std::lock_guard lock(pinned_mutex_);  // the two videos' downloads run at once
+            const std::lock_guard lock(pinned_mutex_);  // Guard against concurrent reference/test downloads.
             if (!pinned_.contains(address)) {
-                // The picture's planes, one after the other (vmaf_picture_alloc).
+                // Pin the contiguous Y(+U+V) allocation from vmaf_picture_alloc().
                 const std::uint64_t bytes = static_cast<std::uint64_t>(picture.stride[0]) * picture.h[0] +
                                             (chroma_ ? 2 * static_cast<std::uint64_t>(picture.stride[1]) * picture.h[1]
                                                      : 0);
@@ -752,7 +699,7 @@ void CpuScorer::download(VmafPicture& picture, GpuFrameStream& stream, int slot,
             stream.download_planes(slot, {address, nullptr, nullptr}, {picture.stride[0], 0, 0});
         }
     } else if (stream.gives_planes()) {
-        fill(picture, stream.slot_planes(slot));  // one copy, whatever the picture's row spacings
+        fill(picture, stream.slot_planes(slot));  // Single copy directly from decoder planes.
     } else if (laid_out_packed(picture)) {
         stream.download(slot, {static_cast<std::uint8_t*>(address), decoded_bytes_});
     } else {
@@ -774,7 +721,7 @@ PairScores CpuScorer::finish() {
     if (!libvmaf_metrics_.empty()) {
         check_libvmaf(library_.read_pictures(context_, nullptr, nullptr, 0), "Finishing");
     }
-    // The GPU's values, and U's and V's of the CPU: one for each pair scored (every step_-th frame).
+    // Collect GPU and CPU chroma-VMAF results (one score per subsampled frame).
     std::map<std::string, std::vector<double>> on_gpu;
     if (gpu_) {
         give_gpu([&] { on_gpu = gpu_->finish(); });
@@ -796,7 +743,7 @@ PairScores CpuScorer::finish() {
                 double score = 0;
                 check_libvmaf(library_.score_at_index(context_, model->second, &score, frame),
                               "Reading " + metric + " for frame " + std::to_string(frame));
-                column.push_back(to_6_decimals(score));  // as libvmaf's log, which FFmpeg's route reads
+                column.push_back(to_6_decimals(score));  // Match libvmaf JSON log precision.
             }
             result.by_metric.emplace_back(metric, std::move(column));
             continue;
@@ -812,13 +759,12 @@ PairScores CpuScorer::finish() {
                 throw LibvmafError(metric + " has " + std::to_string(column.size()) + " scores for " +
                                    std::to_string(result.frames.size()) + " frames");
             }
-            result.by_metric.emplace_back(metric, std::move(column));  // to 6 decimals already
+            result.by_metric.emplace_back(metric, std::move(column));  // Already rounded to 6 decimals.
             continue;
         }
         const auto read = [&](std::string_view feature_name, unsigned frame) {
             if (metric_on_gpu) {
-                // The GPU's columns by libvmaf's feature names, CAMBI's as "cambi" (libvmaf's name comes from its
-                // options: cambi_feature).
+                // GPU results use libvmaf feature names except CAMBI, which is keyed as "cambi".
                 return on_gpu.at(metric == "cambi" ? metric : std::string(feature_name)).at(frame / step_);
             }
             const std::string name(feature_name);
@@ -835,7 +781,7 @@ PairScores CpuScorer::finish() {
         const bool of_planes = feature.value == Value::planes_611 || feature.value == Value::planes_611_mse;
         const std::string_view name = metric == "cambi" ? std::string_view(cambi_feature_) : feature.feature;
         for (const unsigned frame : result.frames) {
-            // at full precision, then rounded once
+            // Combine at full precision, then round once.
             const double value = combined(feature, read(name, frame), of_planes ? read(feature.cb, frame) : 0.0,
                                           of_planes ? read(feature.cr, frame) : 0.0);
             column.push_back(python_round(value, feature.decimals));
@@ -863,8 +809,7 @@ bool cpu_scores_xpsnr() {
 }
 
 int cpu_pairs(int width, int height, int bit_depth, int threads, bool xpsnr, bool chroma, CpuMetricsCost cost) {
-    // A picture's bytes as vmaf_picture_alloc lays it out: rows of 32
-    // samples, and with chroma two planes half as wide and tall.
+    // Match vmaf_picture_alloc() 32-sample row alignment.
     const auto plane = [&](int w, int h) {
         return static_cast<std::size_t>((w + 31) & ~31) * static_cast<std::size_t>(h) * bytes_per_sample(bit_depth);
     };
@@ -888,29 +833,19 @@ int cpu_pairs(int width, int height, int bit_depth, int threads, bool xpsnr, boo
 CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const std::vector<std::string>& metrics,
                        bool chroma) {
     threads = std::max(0, threads);
-    // With libvmaf calculating nothing, each pair is given back as soon as the
-    // GPU has copied it: two pairs are all the decoders need.
+    // When all metrics run on GPU, pairs are released immediately after copy; 2 pairs suffice.
     if (metrics.empty()) {
         return {2, static_cast<unsigned>(std::min(threads, 2)), 0};
     }
-    // MS-SSIM alone: each pair gets up to three threads (its frame thread and
-    // two helpers), the rest go to more pairs. Each frame thread keeps its own
-    // MS-SSIM buffers and a pair of pictures, so a third of the frame threads
-    // take about half the memory, at a cost in speed: 4K 10-bit on a Core
-    // Ultra 9 285K (24 threads), 24 frame threads 72 fps and 1678 MB at the
-    // peak, 8 frame threads + 16 helpers 58-61 fps and 834 MB (1080p 8-bit:
-    // 369-376 fps and 458 MB, 362-368 fps and 310 MB). With any other metric,
-    // fewer frame threads would slow that one, which is not split.
+    // For MS-SSIM alone, split threads as 1 frame thread + 2 helpers per pair to roughly halve peak RAM
+    // (each frame thread allocates its own MS-SSIM buffers). Other metrics are not helper-split.
     const bool ms_ssim_alone = std::all_of(metrics.begin(), metrics.end(), helpers_share_pairs);
     const int busy = ms_ssim_alone ? (threads + ms_ssim_threads_per_pair - 1) / ms_ssim_threads_per_pair : threads;
     const int pairs = cpu_pairs(width, height, bit_depth, busy, has(metrics, "xpsnr"), chroma,
                                 cpu_metrics_cost(metrics));
-    // No more frame threads than pairs: a pair is scored by one thread, and
-    // each thread that ever scores one keeps its own copy of every
-    // extractor's buffers (MS-SSIM's and CAMBI's: about 100 MB each at 4K).
+    // Never spawn more frame threads than pairs (each thread retains ~100 MB of extractor buffers at 4K).
     const int frame_threads = std::min(busy, pairs);
-    // The threads left over share each pair's MS-SSIM (with other metrics,
-    // only those the pairs' memory limit leaves idle, at 8K).
+    // Assign leftover threads as MS-SSIM helpers (also helps mixed runs when memory caps pair count at 8K).
     const bool ms_ssim = std::any_of(metrics.begin(), metrics.end(), helpers_share_pairs);
     const int helpers = ms_ssim ? threads - frame_threads : 0;
     return {pairs, static_cast<unsigned>(frame_threads), static_cast<unsigned>(helpers)};
@@ -932,25 +867,20 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
 PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
     const std::vector<std::string> metrics = plan_keys(plan);
     std::vector<DecodePlan> plans = pair_plans(request, !cpu_metrics_read_chroma(metrics));
-    // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own)
+    // Use vvdec-vulkan for VVC when requested; plain_streams does not ask for AMD/Intel handover.
     const StreamChoice choice = plain_streams(plans, request.want_vvdec, false);
     PairStreams streams(request, std::move(plans), choice);
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
-    // Where the two decoders share GPU memory, the GPU's metrics may take their pictures on the GPU (CpuScorer's
-    // `shared_decoder`): pair_transport.cpp's may_share, whose backend term always holds here, as the GPU's metrics
-    // are the Vulkan engine's. Only NVIDIA's decoders hand their pictures over in this pass (plain_streams asks no
-    // other to), so AMD's and Intel's pairs go through system memory, as do vvdec-vulkan's (HostPairs).
+    // Allow zero-copy GPU handover to Vulkan extra metrics when both streams share NVIDIA GPU memory.
     const bool may_share = plan.cpu.gpu && !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
-    // Declared after the streams so that it goes first: it gives back the
-    // memory their decoders page-locked, and the GPU memory they imported.
+    // Declared after `streams` so it unpins/unimports memory before decoders close.
     CpuScorer scorer(request.size.first, request.size.second, request.bit_depth, metrics, request.n_subsample,
                      plan.cpu, plan.models, may_share ? &test : nullptr);
     if (plan.on_gpu_metrics) {
         plan.on_gpu_metrics(scorer.metric_keys(), scorer.gpu_metrics());
     }
-    // vvdec-vulkan's GPU copies its pictures only into a buffer of its stream's, from which they are copied into the
-    // scorer's pictures. Last, so that it goes first: its side thread's jobs use the scorer.
+    // vvdec-vulkan copies into its own importable host buffer; declared last so its side thread stops before `scorer`.
     std::optional<HostPairs> pairs;
     if (choice.vvdec.any()) {
         pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());

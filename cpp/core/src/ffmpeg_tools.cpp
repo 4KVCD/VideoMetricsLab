@@ -22,8 +22,7 @@ namespace vml {
 namespace {
 
 #ifdef _WIN32
-// Whether `name` matches `pattern`, whose only wildcard is "*" (any run of
-// characters), ignoring case as Windows does.
+// Case-insensitive glob match supporting '*' wildcards (Windows folder lookup).
 bool matches(std::string_view name, std::string_view pattern) {
     if (pattern.empty()) {
         return name.empty();
@@ -58,10 +57,8 @@ std::vector<std::filesystem::path> matching_folders(const std::filesystem::path&
 }
 #endif
 
-// The common install folders to look in. Windows: winget's FFmpeg
-// packages, then C:\ffmpeg\bin and C:\Program Files\ffmpeg\bin. macOS:
-// Homebrew's (Apple silicon, then Intel) and MacPorts' -- an app opened
-// from the Finder does not have them on its PATH.
+// Common FFmpeg install locations checked after PATH (WinGet/C:\ffmpeg on
+// Windows; Homebrew/MacPorts on macOS since Finder-launched apps lack them in PATH).
 std::vector<std::filesystem::path> candidate_folders() {
     std::vector<std::filesystem::path> candidates;
 #ifdef _WIN32
@@ -114,8 +111,8 @@ std::vector<std::filesystem::path> mac_preferred_ffmpeg_folders() {
     if (platform::environment_variable(ffmpeg_folders_variable)) {
         return {};
     }
-    // This system's Homebrew only: on Apple silicon /usr/local's is an Intel
-    // one's (from a migrated Mac), which would come before the PATH's own.
+    // Use only this architecture's Homebrew prefix (avoid picking an Intel
+    // /usr/local build on Apple Silicon).
 #if defined(__aarch64__) || defined(__arm64__)
     return {"/opt/homebrew/opt/ffmpeg-full/bin"};
 #else
@@ -152,10 +149,8 @@ std::string locate_tool(std::string_view name, const Settings& settings) {
     return std::string(name);
 }
 
-// What find_tool found, by the tool's name and the Settings folder it was
-// looked for with: each search goes through every folder on the PATH, and
-// the window starts a reading of videos with both tools each time videos
-// are added. Kept until the tools are checked again (check_tools).
+// Cache of resolved tool paths keyed by (tool name, Settings::ffmpeg_dir).
+// Cleared by find_tools() when the user re-checks tools.
 struct FoundTools {
     std::mutex mutex;
     std::map<std::pair<std::string, std::string>, std::string> paths;
@@ -238,11 +233,8 @@ std::vector<std::string> ToolsStatus::problems() const {
     return issues;
 }
 
-// How long `<tool> -version` may take. It takes tens of milliseconds, even
-// with every core busy, but on a PC busy with encodes and comparisons a
-// start of ffprobe has taken over 15 seconds. FFmpeg and ffprobe are checked
-// at once, so a tool that hangs holds up what waits for the check (the
-// window as it opens) no longer than the two checked in turn at 15 s did.
+// Timeout for `<tool> -version` / `-filters` probes (30s to survive heavy CPU load;
+// ffmpeg and ffprobe are probed concurrently).
 constexpr std::chrono::seconds tool_check_timeout{30};
 
 namespace {

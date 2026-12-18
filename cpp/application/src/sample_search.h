@@ -1,4 +1,4 @@
-// A test far shorter than the reference looked for in all of it, for check_pair_alignment. Private to vml_application.
+// Full-reference keyframe search for short test clips (private to vml_application).
 #pragma once
 
 #include <functional>
@@ -11,14 +11,15 @@
 
 namespace vml {
 
-// Where a part of the test may sit in the reference (find_in_reference of it), and the two lined up around an offset
-// (align_with). Each is given the progress to tell, 0 to 1.
+// Callbacks for coarse keyframe search (find_in_reference) and frame-exact
+// verification around a candidate offset (align_with); progress is in [0, 1].
 using FindPlaces = std::function<SamplePlaces(const FrameSpan&, const std::function<void(double)>&)>;
 using AlignAt = std::function<Alignment(long long, const std::function<void(double)>&)>;
 
-// The test of `request` looked for in all of the reference by `find`, and each place that names proven frame by frame
-// by `align_at`. searched_whole is set: found, or not found with every part of the reference ruled out (no_match) or
-// not (uncertain, not_ruled_out). `progress` 0 to 1. Throws as align_pair does.
+// Searches the entire reference for `request.test` via `find`, then verifies
+// each candidate offset frame by frame via `align_at`. Sets `searched_whole`
+// and reports `no_match` only if every region was ruled out (otherwise
+// `uncertain` with `not_ruled_out`). Throws as align_pair does.
 Alignment align_sample(const PairAlignmentRequest& request, const FindPlaces& find, const AlignAt& align_at,
                        const std::function<void(const std::string&)>& say,
                        const std::function<void(double)>& progress);

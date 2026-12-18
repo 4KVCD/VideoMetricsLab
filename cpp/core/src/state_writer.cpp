@@ -32,7 +32,7 @@ std::vector<std::string> keys_of(const PassState& pass) {
 
 bool among(const std::vector<int>& ids, int id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
 
-// The state of a pass from here on:
+// Pass state transition helpers:
 
 void run(PassState& pass) {
     pass.phase = PassPhase::starting;
@@ -59,17 +59,17 @@ void forget_reason(PassState& pass) {
     pass.to_cpu.clear();
 }
 
-// The pass is over. What it gave no score of is to do again or given up: that is told next.
+// Marks the pass ended; remaining unscored metrics will be retried or failed next.
 void close(PassState& pass) {
     queue(pass);
     pass.phase = PassPhase::ended;
     forget_reason(pass);
 }
 
-// The pass's next attempt, from its first frame, where it has counted one or is over.
+// Advances to the next attempt from frame 0 if the pass has already counted frames or ended.
 void begin_again(PassState& pass) {
     if (pass.frames == 0 && pass.phase != PassPhase::ended) {
-        return;  // still this one
+        return;  // Still on the current attempt.
     }
     ++pass.attempt;
     pass.phase = PassPhase::queued;
@@ -78,7 +78,7 @@ void begin_again(PassState& pass) {
     pass.past_length = false;
 }
 
-// Why the metrics `about` of the pass start over. With none of them there the reason is not its own.
+// Records why metrics in `about` are restarting (and which move to CPU); no-op if none match.
 void give_reason(PassState& pass, Restart why, const std::vector<std::string>& about,
                  const std::vector<std::string>& to_cpu) {
     forget_reason(pass);
@@ -98,20 +98,21 @@ void give_reason(PassState& pass, Restart why, const std::vector<std::string>& a
     }
 }
 
-// How many frames a report promises in all; none: it does not know.
+// Returns the promised total frame count if valid and >= done, or nullopt if unknown.
 std::optional<long long> promised(const TaskCount& counted) {
     return counted.total >= counted.done && counted.total > 0 ? std::optional(counted.total) : std::nullopt;
 }
 
-// The pass has gone through `frames` frames of `length` (none: not known any more). Its scorer says that the last is in
-// with as many in all as it has done, and one more than it has done where the files promised no more (whole_so_far).
+// Updates frame progress (`length` == nullopt when total is no longer known). Scorers signal
+// the final frame by reporting total == done, or total == done + 1 when the file exceeded
+// its estimated length (whole_so_far).
 void count(PassState& pass, long long frames, std::optional<long long> length, double fps) {
     pass.frames = frames;
     pass.fps = fps;
     if (frames > 0) {
         pass.phase = length == frames ? PassPhase::finishing : PassPhase::playing;
         pass.check.reset();
-        forget_reason(pass);  // said until now
+        forget_reason(pass);  // Clear restart notice once progress resumes.
     }
     const bool last_promised = length == frames + 1 && pass.length == frames;
     pass.past_length = !length && pass.length && frames >= *pass.length;
@@ -120,8 +121,8 @@ void count(PassState& pass, long long frames, std::optional<long long> length, d
     }
 }
 
-// The pass's scorer began again without a word of why: still a start over, not a count that falls. The attempt's number
-// stays, so that nothing that follows is taken for another's.
+// Handles a frame count regression without an explicit restart reason. Keeps the current
+// attempt number so subsequent reports are not mistaken for another attempt.
 void count_falls(PassState& pass) {
     pass.frames = 0;
     pass.fps = 0.0;
@@ -204,7 +205,7 @@ int StateWriter::hand_over(Task& task, Task& to, const std::vector<std::string>&
         taken.length = from.length;
         std::copy_if(from.metrics.begin(), from.metrics.end(), std::back_inserter(taken.metrics), leaves);
         std::erase_if(from.metrics, leaves);
-        if (from.restart != Restart::none) {  // the metrics take their reason along
+        if (from.restart != Restart::none) {  // Carry the restart reason with the moved metrics.
             const std::vector<std::string> about = from.restarting;
             const std::vector<std::string> to_cpu = from.to_cpu;
             give_reason(taken, from.restart, about, to_cpu);
@@ -244,7 +245,7 @@ void StateWriter::leave(Task& task, const std::vector<int>& but) {
         if (among(but, id)) {
             continue;
         }
-        // One that was only said to start, and has not, has its turn after these
+        // A pass that never counted frames and wasn't explicitly named stays queued for later.
         before.frames == 0 && !task.named && !before.left().empty() ? queue(before) : close(before);
     }
 }
@@ -317,7 +318,7 @@ bool StateWriter::counts(std::size_t task, const TaskCount& counted) {
     Task& own = tasks_[task];
     goes_on(own);
     if (counted.done < own.before) {
-        own.before = 0;  // the task counts from its start again: stock Vship after the app's own
+        own.before = 0;  // Task restarted counting from 0 (e.g., stock Vship fallback).
     }
     own.reached = counted.done;
     const long long frames = counted.done - own.before;
@@ -332,7 +333,7 @@ bool StateWriter::counts(std::size_t task, const TaskCount& counted) {
         if (fell) {
             count_falls(now);
         } else if (frames >= now.frames && (now.phase != PassPhase::finishing || own.now.size() == 1)) {
-            count(now, frames, length, counted.fps);  // else the report is of the part behind (counts_part)
+            count(now, frames, length, counted.fps);  // Otherwise this report is from a slower parallel part (counts_part).
         }
     }
     changed();
@@ -345,7 +346,7 @@ bool StateWriter::counts_part(std::size_t task, const std::vector<std::string>& 
         PassState& now = pass(id);
         const std::vector<std::string> own = keys_of(now);
         if (!std::all_of(own.begin(), own.end(), [&keys](const std::string& key) { return contains(keys, key); })) {
-            continue;  // the others are in it too: it is as far as the part behind
+            continue;  // Pass contains other metrics too, so it tracks the slower part overall.
         }
         of_a_pass = true;
         if (now.phase == PassPhase::queued) {
@@ -365,8 +366,8 @@ bool StateWriter::counts_part(std::size_t task, const std::vector<std::string>& 
 
 void StateWriter::starts_over(Task& task, Restart why, const std::vector<std::string>& about,
                               const std::vector<std::string>& to_cpu, bool waits) {
-    std::vector<int> again;          // these passes: their next attempt, or the reason for one that has not counted yet
-    std::vector<std::string> apart;  // these metrics leave a pass whose others go on
+    std::vector<int> again;          // Passes restarting in place (or recording a reason before counting).
+    std::vector<std::string> apart;  // Metrics splitting out of a pass whose other metrics continue.
     for (const int id : task.passes) {
         const PassState& found = pass(id);
         const std::vector<std::string> left = found.left();
@@ -389,8 +390,8 @@ void StateWriter::starts_over(Task& task, Restart why, const std::vector<std::st
     const auto is_now = [&task](int id) { return among(task.now, id); };
     const bool others_go_on =
         std::any_of(task.now.begin(), task.now.end(), [&again](int id) { return !among(again, id); });
-    // One scorer makes all that is under way side by side. But a Vship pass that has ended with its failures is
-    // followed by those that make them again, one after the other
+    // Normally active passes run in parallel, but a named Vship pass that failed is
+    // followed sequentially by retry passes for its failed metrics.
     const bool in_turn =
         task.named && !again.empty() && !(others_go_on && std::any_of(again.begin(), again.end(), is_now));
     if (in_turn) {
@@ -401,7 +402,7 @@ void StateWriter::starts_over(Task& task, Restart why, const std::vector<std::st
     for (const int id : again) {
         is_now(id) ? run(pass(id)) : queue(pass(id));
     }
-    if (!apart.empty()) {  // beside the rest of their pass
+    if (!apart.empty()) {  // Run split-out metrics alongside the rest of their pass.
         const int beside = hand_over(task, task, apart);
         give_reason(pass(beside), why, about, to_cpu);
         run(pass(beside));
@@ -421,7 +422,7 @@ void StateWriter::goes_on(Task& task) {
 void StateWriter::says(std::size_t task, const RunStatus& status) {
     Task& own = tasks_[task];
     const bool waits = status.activity == Activity::waiting;
-    std::vector<int> about_these = own.now;  // the passes the status is about
+    std::vector<int> about_these = own.now;  // Passes affected by this status.
     if (status.restart != Restart::none) {
         std::vector<std::string> about = status.restarting;
         for (const int id : own.now) {
@@ -441,7 +442,7 @@ void StateWriter::says(std::size_t task, const RunStatus& status) {
     }
     own.alone = own.alone || waits;
     if (status.kind == StatusKind::gpu_retry_alone) {
-        own.before = own.reached = 0;  // what runs again counts from its start
+        own.before = own.reached = 0;  // Retry counts from frame 0.
     }
     for (const int id : about_these) {
         PassState& now = pass(id);
@@ -516,9 +517,9 @@ void StateWriter::leaves_to(std::size_t task, std::size_t other, const std::vect
     Task& to = tasks_[other];
     PassState& own = pass(hand_over(from, to, keys));
     queue(own);
-    own.decoding.reset();  // it has decoders of its own
+    own.decoding.reset();  // The new task uses its own decoders.
     give_reason(own, why, keys, {});
-    // Each task's plan is what it begins with if it starts afresh
+    // Keep each task's plan updated in case it later starts afresh.
     PlannedPass planned{own.queue, {}};
     for (PlannedPass& before : from.plan) {
         const auto leaves = [&keys](const auto& metric) { return contains(keys, metric.first); };
@@ -539,7 +540,7 @@ void StateWriter::starts_afresh(std::size_t task, Restart why, bool in_queue) {
     own = {.plan = own.plan, .passes = add_passes(own.plan)};
     for (int& id : own.passes) {
         PassState& fresh = pass(id);
-        // A pass with the metrics of one before is that pass once more
+        // Reuse the previous pass ID and increment attempt when the metric set matches.
         const auto same = std::find_if(before.begin(), before.end(), [&fresh](const PassState& old) {
             return same_keys(keys_of(old), keys_of(fresh));
         });
@@ -568,7 +569,7 @@ void StateWriter::ends_video(VideoEnd end) {
     changed();
 }
 
-// What keeps the task's first queued pass.
+// Returns what is blocking this task's first queued pass.
 PassWait StateWriter::wait_of(std::size_t task) {
     const Task& own = tasks_[task];
     PassWait wait;
@@ -589,11 +590,11 @@ PassWait StateWriter::wait_of(std::size_t task) {
 
 void StateWriter::changed() {
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        std::optional<int> before;  // the task's pass whose turn comes first
+        std::optional<int> before;  // Earlier unfinished pass in this task.
         for (const int id : tasks_[task].passes) {
             PassState& own = pass(id);
             if (own.phase == PassPhase::queued) {
-                own.began = 0;  // also one whose other metrics went before it in a pass of their own
+                own.began = 0;  // Reset even if sibling metrics split off and ran ahead.
             } else if (own.began == 0) {
                 own.began = ++begun_;
             }

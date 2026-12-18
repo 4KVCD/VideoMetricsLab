@@ -1,8 +1,5 @@
-// How a video's film grain is scored: with the grain its stream tells the
-// player to add (what viewers see) or without it (the coded pictures only),
-// as the user chooses for each video (VideoInfo::with_film_grain). One rule,
-// effective_film_grain, for the decoders, the routes, the saved scores and
-// the labels.
+// Film-grain scoring rules: resolves whether a video is scored with or without
+// synthesized film grain across decoders, routing, saved-score identities, and UI.
 #pragma once
 
 #include <optional>
@@ -17,100 +14,75 @@
 namespace vml {
 
 enum class GrainScoring {
-    none,     // the stream describes no film grain, or it is not known (not read)
-    with,     // its grain is added, as `kinds` says
-    without,  // its grain is left out
+    none,     // no film grain signaled, or stream not inspected
+    with,     // synthesize film grain according to `kinds`
+    without,  // score coded pictures without film grain
 };
 
 struct FilmGrainScoring {
     GrainScoring scoring = GrainScoring::none;
-    unsigned kinds = 0;  // FilmGrainKind bits (film_grain_detect.h)
-    // Why the video is scored without its grain whatever is chosen: grain
-    // nothing here adds (H.274's outside VVC, where only VVdeC adds it;
-    // AFGS1 in H.264). Empty otherwise.
+    unsigned kinds = 0;  // FilmGrainKind bitmask (film_grain_detect.h)
+    // Reason when grain is forced off regardless of user choice (e.g., H.274
+    // outside VVC or AFGS1 in H.264, which no decoder here synthesizes).
     std::string why_without;
 };
 
-// The film grain `info`'s video is scored with: its stream's grain
-// (VideoInfo::film_grain) and the choice (with unless chosen without).
+// Resolves how `info` is scored (defaults to GrainScoring::with when grain is
+// present and supported, unless the user chose without).
 FilmGrainScoring effective_film_grain(const VideoInfo& info);
 
-// Whether `info`'s video can be scored with its film grain or without, as
-// the user chooses: grain read, and none that nothing here adds (why_without).
+// Returns true if the user can toggle film grain on/off for `info`.
 bool film_grain_choosable(const VideoInfo& info);
 
-// The choice Settings::film_grain_default makes for a video with none of its
-// own: with its grain (true), without (false), or nothing to ask ("" and any
-// other text).
+// Parses Settings::film_grain_default into true (with), false (without),
+// or std::nullopt (prompt/unset).
 std::optional<bool> film_grain_default_choice(std::string_view setting);
 
-// The film grain choice a video takes as it is read: one held for it (a
-// comparison file's), else the other of its film grain twin's choice
-// (`twin_other`), else Settings' default (`setting`, film_grain_default_choice).
+// Resolves a video's initial film-grain choice on load: saved `held` choice,
+// else its twin's choice (`twin_other`), else Settings default (`setting`).
 std::optional<bool> film_grain_choice_on_read(std::optional<bool> held, std::optional<bool> twin_other,
                                               std::string_view setting);
 
-// Whether `grain` is H.274's, added: only the app's software decoder adds it
-// as it should (VVC's, by VVdeC, at any bit depth). FFmpeg's own decoder adds
-// it at 8 bits only, rounded down, and GPU decoders add none.
+// Returns true if `grain` requires the app's own decoder to synthesize H.274
+// grain accurately (VVdeC supports all bit depths; FFmpeg only does 8-bit
+// rounded down, and GPU decoders do not synthesize H.274 grain).
 bool only_the_app_adds(const FilmGrainScoring& grain);
 
-// Whether the app's own decoder makes `info`'s pictures wherever a route can
-// take them from it: a codec app_decoders.h lists (VVC, by VVdeC, but not with
-// the palette mode: VideoInfo::vvc_palette), or a video whose grain only the
-// app adds.
+// Returns true if the app's own decoder should decode `info` whenever a route
+// accepts it (codecs in app_decoders.h except VVC palette mode, or grain
+// satisfying only_the_app_adds()).
 bool decoded_by_the_app(const VideoInfo& info);
 
-// Whether nothing but the app's decoder may make them: a video whose grain
-// only the app adds, or a listed codec FFmpeg does not decode. A route its
-// pictures cannot reach from the app refuses the metric (FilmGrainRefusal);
-// any other video decoded_by_the_app is decoded by FFmpeg there instead.
+// Returns true if FFmpeg cannot substitute for the app's decoder (grain
+// requiring only_the_app_adds(), or a codec FFmpeg lacks). Routes that cannot
+// accept app-decoded frames throw FilmGrainRefusal.
 bool only_the_app_decodes(const VideoInfo& info);
 
-// `grain` as a decoder is told it (grain_decoding.h's `film_grain`): 1 added,
-// 0 left out, -1 as the decoder adds it by itself (none, or not known).
+// Converts `grain` to the native decoder parameter (1 = apply, 0 = omit, -1 = default).
 int decoder_film_grain(const FilmGrainScoring& grain);
 
-// How the app's own decoders decode `info` with its grain as it is scored:
-// grain_decoding.h's rule, which the scoring decoder takes from its plan (a
-// video with vvc_palette has FFmpeg's decoder).
+// Returns the GrainDecoding policy for `info` (VVC palette mode uses FFmpeg).
 GrainDecoding video_grain_decoding(const VideoInfo& info);
 
-// The film grain options of an FFmpeg command that shows `info`'s pictures
-// (Frame Compare's stills, Video Compare's FFmpeg playback): none where
-// FFmpeg adds the grain as the video is scored, else -export_side_data
-// film_grain, which leaves it out. Out too where only the app adds it as it
-// should (only_the_app_adds): FFmpeg would add other grain, or none.
+// Returns FFmpeg input options for preview/playback commands (`-export_side_data
+// film_grain` when grain should be omitted or when only_the_app_adds() applies).
 std::vector<std::string> picture_grain_options(const VideoInfo& info);
 
-// What a saved score records of `info`'s film grain as it is scored
-// (score_identity.h's film_grain_*): nothing where every score made before
-// the choice existed scored it so too, so that those still answer: no
-// grain, grain not known, grain left out that no decoder added then either
-// (H.274's deeper than 8 bits or of model 1, AFGS1 in H.264), and AV1's
-// added (a Mac's older scores are told apart by a mark, score_validity.h).
-// Any other was scored one way or another by route, maker and FFmpeg version.
+// Returns the film-grain identity token stored in saved scores, or std::nullopt
+// when legacy pre-toggle scores already matched the same behavior.
 std::optional<std::string> film_grain_identity(const VideoInfo& info);
 
-// What the window compares to keep a row's scores for its reference as read
-// again, or a run's for its row: film_grain_identity, except that outside
-// Windows a video scored with AV1's grain is not one whose grain is not
-// known, which a Mac's run made before 2.3 (a run file) may have decoded
-// without it.
+// Like film_grain_identity(), but outside Windows distinguishes AV1-with-grain
+// from unknown grain (pre-v2.3 macOS runs could decode AV1 without grain).
 std::optional<std::string> film_grain_route_identity(const VideoInfo& info);
 
-// Gives `into` the film grain of `from`, as read and as chosen: the videos of
-// a result saved before either was known take those of the run or row whose
-// request found it, so that its scores are saved and shown as they were made.
+// Copies probed and chosen film-grain fields from `from` into `into` (used
+// when loading legacy results saved before film-grain metadata existed).
 void take_film_grain(VideoInfo& into, const VideoInfo& from);
 
-// A video to be scored with its film grain where its pictures would come
-// from a decoder that adds other grain or none (FFmpeg's command line for
-// H.274's): the metric is not calculated, rather than calculated without
-// the grain the user asked for. Not a failure of the route: fallbacks pass
-// it on, as they do Cancelled. decode_failed(): the app's decoder, the only
-// one for the pictures, began and could not decode them, rather than
-// declining the video (FailureCause::decode_failed).
+// Thrown when a video cannot be scored with its requested film grain on a
+// route (non-fallback error, propagated like Cancelled). `decode_failed` is
+// true if the app's decoder started and failed mid-stream rather than declining.
 class FilmGrainRefusal : public std::runtime_error {
 public:
     explicit FilmGrainRefusal(const std::string& message, bool decode_failed = false)

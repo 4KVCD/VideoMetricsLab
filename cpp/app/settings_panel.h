@@ -1,11 +1,6 @@
-// The Settings tab: the app-wide settings, saved as soon as they are edited.
-//
-// The panel applies what is global itself: the theme.
-// It tells the window, with signals, about the changes that concern the
-// window: the defaults for newly added videos, how many test videos Video
-// Compare decodes, and the FFmpeg folder, which the window then checks
-// again. The saved-results folder needs nothing applied: the window reads it
-// from the settings whenever it needs it.
+// Settings tab: edits and persists app-wide Settings immediately on change.
+// Applies global appearance changes directly and emits signals for MainWindow-owned
+// state (new-row defaults, Video Compare decoder count, FFmpeg folder, shortcuts, etc.).
 #pragma once
 
 #include <QString>
@@ -71,143 +66,99 @@ class SettingsPanel : public QWidget {
     Q_OBJECT
 
 public:
-    // What the panel asks of the window.
+    // MainWindow interface used by SettingsPanel.
     class Host {
     public:
         virtual ~Host() = default;
-        // The window's latest check of FFmpeg: each check starts two
-        // programs, so the panel does not check again itself.
+        // Returns the window's latest FFmpeg/ffprobe check result (avoids spawning duplicate probes).
         virtual ToolsStatus tools() const = 0;
-        // Whether a check of FFmpeg is under way (the folder just changed):
-        // tools() is the one before it until it is done.
+        // True while an FFmpeg presence check is currently running.
         virtual bool checking_tools() const = 0;
-        // Says what an action did, on the window's tab bar indicator
-        // (ExportIndicator::show_note; `from`, its sender: note_from).
+        // Displays a transient status note on the tab-bar indicator.
         virtual void notify(const QString& text, ExportIndicator::Note kind, const QString& from) = 0;
-        // Says how an export of the log went, there (its show_outcome).
+        // Reports the outcome of a log export on the tab-bar indicator.
         virtual void report_export(const ExportOutcome& outcome) = 0;
-        // Saves an edit made here: the window's settings_changed, off this
-        // thread. It says a failure.
+        // Schedules an asynchronous save of Settings (reports errors via the indicator).
         virtual void save() = 0;
-        // Calls `then` once the settings are saved; not where they could not be.
+        // Runs `then` once pending settings saves succeed (skipped on save failure).
         virtual void when_saved(std::function<void()> then) = 0;
-        // save(), waited for, with the settings `imported` from a file, which
-        // are written whether they changed here or not: whether they were saved.
+        // Synchronously persists Settings (forcing `imported` keys to be written); returns true on success.
         virtual bool save_now(const std::set<std::string>& imported) = 0;
     };
 
-    // `settings` are the window's own, which this panel edits and saves;
-    // `file_writes` the window's queue of writes, which clearing the saved
-    // results goes through; `dialogs` the window's, which outlive the panel
-    // (its tests answer them).
+    // `settings`, `file_writes`, `dialogs`, and `host` are owned by MainWindow and outlive this panel.
     SettingsPanel(Settings& settings, FileWrites& file_writes, const Dialogs& dialogs, Host& host,
                   QWidget* parent = nullptr);
     ~SettingsPanel() override;
 
-    // Shows the tools and the saved results as they are now. Called when the
-    // tab is shown, when its folders change and when the saved results are
-    // cleared. The saved results are counted on a thread of their own: a
-    // thousand take 0.3 s, which would hold the window.
+    // Refreshes FFmpeg status and recounts saved results asynchronously (can take ~0.3 s for 1000+ entries).
     void refresh_status();
-    // While metrics are calculated (`active`), locks what a running
-    // calculation uses (the ffmpeg folder, the saved results' folder, Clear
-    // saved results) and says so at the top of the panel; the rest stays
-    // editable. The window calls it as a run starts and ends. A folder typed
-    // and not yet applied as the run starts (the box loses the focus as it is
-    // locked) is applied once the run ends: the run keeps the folders it
-    // started with.
+    // Locks/unlocks controls used by an active run (FFmpeg folder, cache folder, Delete, Import)
+    // and shows the lock banner. Uncommitted folder edits are applied once the run ends.
     void set_run_active(bool active);
-    // Applies a folder (FFmpeg's, the saved results') typed and not yet
-    // applied, before a run is planned: F5 leaves the focus in the box.
+    // Flushes any typed but unfocused folder edits before planning a run (e.g. triggered via F5).
     void commit_typed_folders();
-    // Saves a notification template still being typed (saved once typing
-    // pauses): the window is closing.
+    // Flushes any debounced notification template edit before closing the window.
     void save_pending_edit();
-    // Settings.theme set to `value` ("", "light" or "dark") as its choice in
-    // Settings > Appearance would: saved and applied (the title bar's theme
-    // menu).
+    // Selects `value` ("", "light", or "dark") via the Appearance theme buttons (title-bar menu hook).
     void choose_theme(const QString& value);
-    // Shows the settings `changed` (changed_settings' keys) as they are now,
-    // without treating it as an edit: changed elsewhere in the window (the
-    // Export panel, a profile saved from Worst Frames, a column heading's
-    // default, a question's "Don't ask again").
+    // Refreshes controls for settings modified outside this panel without triggering edits.
     void show_settings(const std::set<std::string>& changed);
-    // Settings.light_look (`dark` false) or dark_look set to `value`, as its
-    // button in Settings > Appearance would (the title bar's theme menu).
+    // Selects `value` via the Appearance light/dark look buttons (title-bar menu hook).
     void choose_look(bool dark, const QString& value);
-    // The accent's first choice named again, and the accent box showing the
-    // one in use where none is chosen, for the theme the window shows now:
-    // called by the window when the system's colour scheme, contrast theme
-    // or palette changes. Sets no palette or style.
+    // Updates system-accent labels and hex display on OS theme/palette changes without setting styles.
     void refresh_theme();
-    // Shows a FFmpeg folder the window has already saved (after the user
-    // located ffmpeg.exe), without treating it as an edit.
+    // Displays an FFmpeg folder already persisted by MainWindow (e.g. after Locate) without editing.
     void show_ffmpeg_folder(const QString& directory);
-    // The line under the FFmpeg folder: "Checking FFmpeg..." while a check is
-    // under way, else what the latest check found. Called by the window as a
-    // check starts and once it is done.
+    // Updates the FFmpeg status label from Host::checking_tools() / Host::tools().
     void show_tools_status();
-    // Settings > Saved Results shown (the details panel's link).
+    // Switches to the Saved Results sub-tab.
     void show_saved_results_section();
-    // Settings > Shortcuts shown (the list of keys' button).
+    // Switches to the Shortcuts sub-tab.
     void show_shortcuts_section();
-    // Delete...: the saved results delete_scope names (every one, those last
-    // saved more than delete_days ago, or from delete_from to delete_to),
-    // after the question every deletion of them asks (saved_deletion.h),
-    // which says what goes; read first on a thread of its own, the question
-    // asked once it is (or at once, by the tests' wait_for_deletion_count).
+    // Lists saved results matching `delete_scope` off-thread, then prompts and queues deletion.
     void delete_saved_results();
     void wait_for_deletion_count();
-    // Waits for the saved results' count (refresh_status), and shows it.
+    // Blocks until the background saved-results count finishes and updates the UI (for tests).
     void wait_for_count();
-    // Settings > Weak segments' New..., Rename... and Delete (the tests call
-    // them, with the dialogs answered).
+    // Weak-segment profile management actions (also called directly by tests).
     void new_weak_profile();
-    // From preset...: preset `key`'s rules (segment_presets.h) into the
-    // profile in use.
+    // Applies preset `key` (segment_presets.h) to the active weak-segment profile.
     void load_weak_preset(std::string_view key);
     void rename_weak_profile();
-    // Deletes the profile in use: what Delete's second click does (it is
-    // clicked twice, as Start over: on_weak_profile_delete_clicked).
+    // Deletes the active weak-segment profile (second click of the armed Delete button).
     void delete_weak_profile();
-    // Settings > General > Settings file, and the profiles' Export/Import (settings_panel_transfer.cpp).
+    // Settings & profile import/export helpers (settings_panel_transfer.cpp).
     QGroupBox* build_transfer_box();
     QPushButton* build_profile_transfer_button();
     void export_settings_file(SettingsExport kind);
     void export_profiles_file(bool all);
-    // A settings file's settings and profiles (`profiles_only`: its profiles alone) taken in.
+    // Imports a settings/profiles JSON file (`profiles_only` ignores non-profile settings).
     void import_file(bool profiles_only);
     bool write_transfer_file(const QString& file, const nlohmann::ordered_json& document);
     void on_weak_profile_delete_clicked();
 
-    // The controls, for the window's tests.
-    // The sub-tabs, each a page of related boxes: General, Metrics, Weak
-    // segments, Storage and Notifications.
+    // Public control pointers (inspected by window/panel tests).
     QTabWidget* sections = nullptr;
     QLineEdit* ffmpeg_edit = nullptr;
-    // What a running calculation uses, locked while it runs (set_run_active),
-    // and the note that says so.
+    // Controls disabled while a run is active, plus the banner explaining why.
     std::vector<QWidget*> run_locked_;
-    bool run_active_ = false;  // set_run_active's: the folders' boxes are not read meanwhile
+    bool run_active_ = false;  // True while locked; suppresses reading typed folder edits
     QLabel* run_lock_note = nullptr;
     QLabel* ffmpeg_status = nullptr;
     QLineEdit* cache_edit = nullptr;
     QLabel* cache_summary = nullptr;
-    // Rebuild index: the saved results' index read again from their folders
-    // (saved_index.h), and what it found, beside it.
+    // "Rebuild index" button and status label (saved_index.h).
     QPushButton* rebuild_index_button = nullptr;
     QLabel* rebuild_index_note = nullptr;
-    // Settings > Saved Results' Saved scores box: a card for the score used
-    // or for each, and the details panel's columns by their keys.
-    QComboBox* saved_pick = nullptr;    // Use: which score (Settings::saved_score_pick)
-    QComboBox* saved_device = nullptr;  // ...on which device first
-    QComboBox* saved_engine = nullptr;  // ...by which engine first
+    // Saved Results > Saved scores controls.
+    QComboBox* saved_pick = nullptr;    // Settings::saved_score_pick
+    QComboBox* saved_device = nullptr;  // Settings::saved_score_device
+    QComboBox* saved_engine = nullptr;  // Settings::saved_score_engine
     QRadioButton* saved_versions_used = nullptr;
     QRadioButton* saved_versions_each = nullptr;
     std::map<std::string, QCheckBox*> saved_details_boxes;
-    // Delete...'s row: its scope (DeleteScope: every one, those saved more
-    // than some days ago, or from a date to another), the days or the dates
-    // it takes, what it would delete, and the button.
+    // Saved Results > Delete row controls.
     enum class DeleteScope { all, older, between };
     QComboBox* delete_scope = nullptr;
     QSpinBox* delete_days = nullptr;
@@ -216,17 +167,13 @@ public:
     QLabel* delete_preview = nullptr;
     QPushButton* delete_button = nullptr;
     QLineEdit* export_edit = nullptr;
-    // Exported graphs' colours: the palette, and a chosen background and
-    // text colour.
+    // Exported graph PNG color theme and custom background/text overrides.
     QComboBox* export_graph_theme = nullptr;
-    // Exports include: a box for each kind of export (by its key in
-    // export_item_keys), and whether as a .zip file (data true) or loose
-    // files. After each run: whether, and where (data "beside", "folder").
+    // Storage > Exports include, Quick saves, and After each run controls.
     std::map<std::string, QCheckBox*> export_item_boxes;
-    std::map<std::string, QCheckBox*> export_format_boxes;  // by export_format_keys' key
+    std::map<std::string, QCheckBox*> export_format_boxes;  // Keyed by export_format_keys()
     QComboBox* export_form = nullptr;
-    // Quick saves: a box for each format a save button writes data in.
-    std::map<std::string, QCheckBox*> quick_format_boxes;  // by export_format_keys' key
+    std::map<std::string, QCheckBox*> quick_format_boxes;   // Keyed by export_format_keys()
     QCheckBox* after_run_box = nullptr;
     QComboBox* after_run_place = nullptr;
     QPushButton* export_background_button = nullptr;
@@ -240,78 +187,63 @@ public:
     QPushButton* copy_log_button = nullptr;
     QPushButton* export_log_button = nullptr;
     QCheckBox* default_gpu = nullptr;
-    MetricList* default_metrics = nullptr;  // Default metrics: what new videos start with ticked
+    MetricList* default_metrics = nullptr;  // Default metrics checked on newly added videos
     QComboBox* cvvdp_default = nullptr;
     QComboBox* film_grain_default = nullptr;
-    QComboBox* vship_build_default = nullptr;  // none where stock Vship 5.1.2 is not bundled
+    QComboBox* vship_build_default = nullptr;  // Null when stock Vship 5.1.2 is not bundled
     QCheckBox* more_gpu_at_once = nullptr;
-    QComboBox* gpu_choice = nullptr;  // none on a PC with one GPU and none chosen
-    QComboBox* vvc_decoder = nullptr;  // none where vvdec-vulkan is not bundled (a Mac)
-    // Weak segments: the profile in use (its name the data, "" for Default),
-    // its New, Rename and Delete, and the editor of its rules.
+    QComboBox* gpu_choice = nullptr;    // Null on single-GPU systems with no saved choice
+    QComboBox* vvc_decoder = nullptr;   // Null when vvdec-vulkan is not bundled (e.g. macOS)
+    // Weak segments profile selector, inline rename/create control, and rules editor.
     QComboBox* weak_profile = nullptr;
-    InPlaceName* weak_profile_name = nullptr;  // holds weak_profile; New and Rename type the name in it
+    InPlaceName* weak_profile_name = nullptr;  // Wraps weak_profile for inline New/Rename editing
     QPushButton* weak_profile_rename = nullptr;
     QPushButton* weak_profile_delete = nullptr;
-    QLabel* weak_profile_delete_line = nullptr;  // Delete's line while it is armed: weak_profile_name's problem line
+    QLabel* weak_profile_delete_line = nullptr;  // Armed-delete confirmation hint
     SegmentRulesEditor* weak_segments = nullptr;
     QComboBox* decoded_videos = nullptr;
     QComboBox* language = nullptr;
-    // Settings > Appearance (settings_appearance.cpp, theme::apply_appearance):
-    // the accent, the system's ("") or "#rrggbb", its choices (each
-    // button's "hex") and the code shown and typed; light or dark (each
-    // button's "value": "", "light" or "dark").
+    // Appearance > Theme and accent controls (settings_appearance.cpp).
     QButtonGroup* accent_buttons = nullptr;
-    QRadioButton* system_accent = nullptr;  // the first choice: the system's accent, or the look's
+    QRadioButton* system_accent = nullptr;  // System default or active look's default accent
     QWidget* accent_controls = nullptr;
     QLineEdit* accent_hex = nullptr;
     QString accent_value;
     QButtonGroup* theme_buttons = nullptr;
-    QButtonGroup* light_look_buttons = nullptr;  // Settings.light_look's
-    QButtonGroup* dark_look_buttons = nullptr;   // Settings.dark_look's
-    // Settings > Appearance > Readout: Metric Graphs' readout, and every
-    // readout's text colour.
-    QButtonGroup* readout_mode_buttons = nullptr;    // Settings.graph_readout's
-    QButtonGroup* readout_corner_buttons = nullptr;  // Settings.graph_readout_corner's
-    QCheckBox* readout_flip = nullptr;               // Settings.graph_readout_flip
-    QButtonGroup* readout_text_buttons = nullptr;    // Settings.readout_text's
-    QPushButton* readout_custom_button = nullptr;    // Settings.readout_text_custom, picked on it
-    // Settings > Appearance > Graphs: the videos' lines.
-    QButtonGroup* palette_buttons = nullptr;     // Settings.graph_palette's
-    QButtonGroup* line_width_buttons = nullptr;  // Settings.graph_line_width's
-    // The readout's and the graphs' controls ticked as settings_ has them
-    // (show_settings).
+    QButtonGroup* light_look_buttons = nullptr;  // Settings::light_look
+    QButtonGroup* dark_look_buttons = nullptr;   // Settings::dark_look
+    // Appearance > Readout controls.
+    QButtonGroup* readout_mode_buttons = nullptr;    // Settings::graph_readout
+    QButtonGroup* readout_corner_buttons = nullptr;  // Settings::graph_readout_corner
+    QCheckBox* readout_flip = nullptr;               // Settings::graph_readout_flip
+    QButtonGroup* readout_text_buttons = nullptr;    // Settings::readout_text
+    QPushButton* readout_custom_button = nullptr;    // Settings::readout_text_custom
+    // Appearance > Graphs controls.
+    QButtonGroup* palette_buttons = nullptr;     // Settings::graph_palette
+    QButtonGroup* line_width_buttons = nullptr;  // Settings::graph_line_width
     void show_readout_settings();
     void show_readout_text();
-    // The custom readout colour's button: its swatch and code, or a prompt
-    // to pick one.
     void show_readout_custom();
-    // Picks the readouts' own colour; chosen, it is the one shown. From the
-    // Custom choice (`from_choice`), Cancel goes back to the choice before.
     void choose_readout_colour(bool from_choice);
-    QWidget* look_controls = nullptr;            // both, VML Modern's alone
-    // How test videos' names are shown (video_names.h), and for "ends" how
-    // many characters of each end.
+    QWidget* look_controls = nullptr;
+    // Video name truncation controls (video_names.h).
     QComboBox* video_names = nullptr;
     QWidget* video_name_ends = nullptr;
     QSpinBox* video_name_start = nullptr;
     QSpinBox* video_name_end = nullptr;
-    QCheckBox* remember_position = nullptr;  // Settings.remember_window_position
+    QCheckBox* remember_position = nullptr;  // Settings::remember_window_position
     QCheckBox* remember_size = nullptr;
     QCheckBox* remember_videos = nullptr;
     QCheckBox* check_updates = nullptr;
     QCheckBox* confirm_close = nullptr;
     QCheckBox* keyboard_shortcuts = nullptr;
-    QCheckBox* sync_metric = nullptr;  // Settings.sync_metric_across_tabs
+    QCheckBox* sync_metric = nullptr;  // Settings::sync_metric_across_tabs
     QPushButton* shortcuts_list_button = nullptr;
-    // Notifications (settings_notifications.cpp): when, the services and
-    // their keys, how the keys are stored, and the message's templates with
-    // their preview.
+    // Notifications controls (settings_notifications.cpp).
     QCheckBox* notify_finished = nullptr;
     QCheckBox* notify_with_failures = nullptr;
     QCheckBox* notify_cancelled = nullptr;
     QSpinBox* notify_min_minutes = nullptr;
-    // The services: a list (ticked: on) and the chosen one's page.
     QListWidget* notify_services = nullptr;
     QStackedWidget* service_pages = nullptr;
     QCheckBox* pushover_enabled = nullptr;
@@ -321,7 +253,7 @@ public:
     QCheckBox* discord_enabled = nullptr;
     QLineEdit* discord_webhook = nullptr;
     QLineEdit* discord_mention = nullptr;
-    QComboBox* discord_mention_when = nullptr;  // data: "problems", "always"
+    QComboBox* discord_mention_when = nullptr;  // Item data: "problems", "always"
     QCheckBox* discord_silent = nullptr;
     QCheckBox* gotify_enabled = nullptr;
     QLineEdit* gotify_url = nullptr;
@@ -345,9 +277,9 @@ public:
     QLineEdit* webhook_url = nullptr;
     QLineEdit* webhook_header = nullptr;
     QCheckBox* show_keys = nullptr;
-    QComboBox* secret_storage = nullptr;  // data: true encrypted
+    QComboBox* secret_storage = nullptr;  // Item data: true = encrypted, false = plain text
     QLabel* secret_note = nullptr;
-    QWidget* secret_glyph = nullptr;  // the warning glyph beside it, when the keys are in plain text
+    QWidget* secret_glyph = nullptr;  // Warning glyph shown when secrets are stored in plain text
     QLineEdit* notify_title = nullptr;
     QPlainTextEdit* notify_message = nullptr;
     QPlainTextEdit* notify_video_line = nullptr;
@@ -356,32 +288,27 @@ public:
     QLabel* notify_preview = nullptr;
 
 signals:
-    // Imported settings were saved: the app restarts to apply them, the
-    // window's place, size and videos not saved over them as it closes.
+    // Emitted after importing a full settings file so MainWindow restarts without overwriting it.
     void import_restart_requested();
-    // The defaults for newly added videos may have changed (any edit).
+    // Emitted when defaults for newly added videos may have changed.
     void defaults_changed();
-    // How many test videos Video Compare keeps decoding (any edit).
+    // Emitted when Video Compare's decoded-video limit changes.
     void decoded_videos_changed(int count);
-    // The FFmpeg folder changed and was saved: the window checks the tools.
+    // Emitted when the FFmpeg folder changes so MainWindow re-checks tools.
     void ffmpeg_folder_changed();
-    // Delete... has deleted saved results, those of its dates or all (but
-    // any in use): the window's rows are to be calculated again.
+    // Emitted after Delete removes saved results so MainWindow invalidates cached row states.
     void saved_results_cleared();
-    // A setting saved shows only once the app starts again (the language):
-    // `what` says so; the window offers to restart. Empty: the
-    // setting went back, and no restart is needed any more.
+    // Emitted when a restart-required setting (e.g. language) changes; empty clears the banner.
     void restart_needed(const QString& what);
-    // Keyboard shortcuts was clicked: the window shows its list.
+    // Emitted when the user clicks "Keyboard shortcuts" to open ShortcutsDialog.
     void shortcuts_requested();
-    // Enable keyboard shortcuts was ticked or unticked (saved).
+    // Emitted when Enable keyboard shortcuts is toggled.
     void keyboard_shortcuts_changed();
-    // Synchronize metric focus across tabs ticked and applied: the tabs brought
-    // into step now, not at the next choice.
+    // Emitted when Synchronize metric focus across tabs is turned on.
     void metric_sync_turned_on();
 
 private:
-    friend class SettingsPanelTest;  // a Delete that fails (tests/app)
+    friend class SettingsPanelTest;  // Tests deletion failure handling (tests/app)
 
     QGroupBox* build_ffmpeg_box();
     QGroupBox* build_storage_box();
@@ -390,7 +317,7 @@ private:
     QGroupBox* build_saved_scores_box();
     QGroupBox* build_defaults_box();
     QGroupBox* build_weak_segments_box();
-    // Settings > Storage > Exports include, and After each run.
+    // Storage > Exports include, Quick saves, and After each run rows.
     QWidget* build_export_choices();
     QWidget* build_quick_save_choices();
     QWidget* build_after_run_export();
@@ -403,83 +330,52 @@ private:
     QWidget* build_accent_row();
     QGroupBox* build_readout_box();
     QGroupBox* build_graphs_box();
-    // The accent chosen (accent_value): its choice ticked, its code shown.
+    // Syncs accent buttons and hex input to `hex` (choose_accent also persists the edit).
     void set_accent(const QString& hex);
-    void choose_accent(const QString& hex);  // set_accent, as an edit
-    // The accent's first choice named for the look shown: "Theme default"
-    // where it has an accent of its own, else the system's.
+    void choose_accent(const QString& hex);
+    // Updates the default accent radio label ("Theme default" vs "Same as Windows/macOS").
     void name_system_accent();
     QWidget* build_notifications_page();
     QGroupBox* build_notify_when_box();
     QGroupBox* build_services_box();
-    // A service's page: "Send to {service}" (`enabled`), its rows, where its
-    // keys come from (`hint`), and Send test.
+    // Builds one notification service's settings page with enable box, fields, hint, and Send test.
     QWidget* service_page(const QString& service, QCheckBox*& enabled, bool Settings::*on,
                           const std::vector<std::pair<QString, QWidget*>>& rows, const QString& hint);
-    // A field for a key: hidden as typed until Show keys, its stored value
-    // shown (show_secret).
-    // A key's field, for the secret setting `stored` (secret_settings), kept
-    // with it in secret_edits_: stored from it as it changes.
+    // Creates a password-masked QLineEdit bound to a secret field in `secret_edits_`.
     QLineEdit* secret_edit(std::string& stored);
     QGroupBox* build_keys_box();
     QGroupBox* build_message_box();
-    // A secret's field: its stored value as it reads back, or empty with a
-    // note where it cannot be read back here.
+    // Populates `edit` with the decrypted secret, or clears it with a re-entry placeholder if unreadable.
     void show_secret(QLineEdit* edit, const std::string& stored);
-    // The notifications' part of read_typed_text.
     void read_notification_texts();
-    // The preview of the message, from a sample run.
     void show_notification_preview();
-    // The keys' note: what their storage means.
     void show_secret_note();
-    // Puts `field` ("{name}") where the cursor is in the template last edited.
+    // Inserts `field` at the cursor in the most recently focused notification template editor.
     void insert_notification_field(const QString& field);
-    // Sends the sample message to `service` alone, and says how it went.
     void send_notification_test(const QString& service);
 
-    // The folder the saved results are in now.
     std::filesystem::path cache_folder() const;
     void show_cache_summary();
     void on_file_writes_idle();
-    // A control of one setting: shown as it is, and saved as it is changed,
-    // that setting alone, so that no other is saved as its control shows it.
-    // What else depends on the control is connected beside it. A drop-down's
-    // entries have their values as data, a group's buttons as "value". A list
-    // of keys has a box for each key of `order`, the order it is saved in;
-    // `boxes` and `order` must live as long as the panel.
+    // Two-way bindings that populate a control from `settings_` and persist only that field on edit.
     void bind(QCheckBox* box, bool Settings::*setting);
     void bind(QSpinBox* box, int Settings::*setting);
     void bind(QButtonGroup* group, std::string Settings::*setting);
-    template <typename Value>  // bool, int or std::string
+    template <typename Value>  // bool, int, or std::string
     void bind(QComboBox* box, Value Settings::*setting);
     void bind(const std::map<std::string, QCheckBox*>& boxes, const std::vector<std::string>& order,
               std::vector<std::string> Settings::*setting);
-    // An edit: `change` made to the settings (none where they have it, or
-    // where it is typed text), what is typed taken, all saved, what is global
-    // applied, and the window told.
+    // Applies `change`, reads typed text fields, saves settings, applies global changes, and emits signals.
     void on_edited(const std::function<void()>& change = {});
-    // An edit has been saved: says so, and what shows only after a restart.
     void on_saved();
-    // Copies what is typed (folders, the notifications' texts and keys) into
-    // the settings.
     void read_typed_text();
-    // Applies at once what changed since `before` and is not the window's
-    // alone: the theme.
     void apply_global_changes(const Settings& before);
-    // Lets the user pick a folder for `edit`, and saves it; a programs'
-    // folder (`programs`: FFmpeg's) kept as picked, through any link
-    // (Dialogs::choose_program_folder).
+    // Opens a folder picker for `edit` (`programs` preserves symlink paths for FFmpeg).
     void pick_directory(const QString& title, QLineEdit* edit, bool programs = false);
-    // Exported graphs' colour buttons: each shows the colour exports use
-    // now, and its value when one is chosen.
     void show_export_colors();
-    // Lets the user choose a colour for `button` (or go back to the
-    // palette's, with Reset color), and saves it.
     void choose_export_color(QPushButton* button, const QString& title);
-    // Accent's Custom...: a colour picked in a dialog; none if it is closed.
     void choose_custom_accent();
-    // Fills the profile list from Settings, the one in use picked, and
-    // shows its rules; no edit.
+    // Populates the weak-segment profile dropdown and editor without firing edit signals.
     void fill_weak_profiles();
     void on_copy_log();
     void on_export_log();
@@ -488,59 +384,45 @@ private:
     FileWrites& file_writes_;
     const Dialogs& dialogs_;
     Host& host_;
-    // The saved results being counted (refresh_status), and the folder; a
-    // newer count replaces an older one before it is shown. The count is
-    // stopped when a newer one replaces it or the panel goes, so that a
-    // first reading of the index (minutes, for a large cache on a share)
-    // does not keep the app running after its window has closed.
+    // Background cache summary counter (cancelled on refresh or destruction).
     QFutureWatcher<CacheSummary>* counting_ = nullptr;
     CancelToken counting_cancel_;
     std::filesystem::path counted_folder_;
-    // The index being made again (Rebuild index): how many it holds, or
-    // nothing where it could not be made; stopped as the panel goes.
+    // Background index rebuild task (Rebuild index button).
     QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
     CancelToken rebuilding_cancel_;
     void rebuild_index();
     void show_index_rebuilt();
-    // What deleting the saved results did, while it is under way; empty
-    // within until it is done, and where it failed.
+    // Result of an in-flight FileWrites deletion, read once FileWrites becomes idle.
     std::shared_ptr<std::optional<ClearedResults>> cleared_;
-    // The saved comparisons read for Delete...'s question, and the folder.
+    // Background listing for the Delete... confirmation prompt.
     QFutureWatcher<std::vector<SavedComparison>>* deletion_listing_ = nullptr;
-    CancelToken deletion_cancel_;  // as the panel goes
+    CancelToken deletion_cancel_;
     std::filesystem::path deletion_folder_;
-    bool dates_chosen_ = false;  // the dates edited: the count no longer sets them
-    QString deleted_note_;  // what the last deletion deleted, said once under Delete...
-    QVariantAnimation* delete_pulse_ = nullptr;  // that line fading from bold to muted
+    bool dates_chosen_ = false;  // True once the user manually edits delete_from / delete_to
+    QString deleted_note_;       // Summary of the last deletion shown once under Delete...
+    QVariantAnimation* delete_pulse_ = nullptr;  // Highlight fade animation for deleted_note_
     void pulse_delete_preview();
     void say(const QString& text, ExportIndicator::Note kind = ExportIndicator::Note::done,
              const QString& from = {}) const;
-    // show_settings' parts: the export folder and Exports include; every
-    // CVVDP preset, the default selected.
     void show_export_choices();
     void fill_cvvdp_default_combo();
-    std::string started_language_;  // the language the app started in: another shows after a restart
-    QString restart_said_;           // the restart last asked for (restart_needed), or none
-    // The range delete_scope names: the saved times from (none: no bound) up
-    // to, not including, the second; everything with DeleteScope::all.
+    std::string started_language_;  // Language at startup (changing away requires restart)
+    QString restart_said_;          // Last restart-needed message emitted, or empty
+    // Inclusive-start, exclusive-end timestamp bounds for DeleteScope (nullopt = unbounded).
     std::pair<std::optional<std::chrono::system_clock::time_point>,
               std::optional<std::chrono::system_clock::time_point>>
     deletion_range() const;
     DeleteScope deletion_scope() const;
     QLabel* delete_days_label_ = nullptr;
     QLabel* delete_to_label_ = nullptr;
-    // What Delete... would delete, from the count (cache_summary), under its row.
     void show_delete_preview();
-    // The scope's own controls shown (the days, or the dates).
     void show_delete_scope();
-    // The question, once the comparisons are read, and the deletion queued.
     void ask_and_delete(const std::vector<SavedComparison>& listed);
-    ClickTwice* weak_profile_guard_ = nullptr;  // Delete, clicked twice
-    bool filling_profiles_ = false;  // fill_weak_profiles: not an edit
-    // Send test's sender; the templates' edits saved a moment after typing
-    // stops; the template a field is inserted into.
+    ClickTwice* weak_profile_guard_ = nullptr;  // Two-click confirmation guard for profile Delete
+    bool filling_profiles_ = false;             // Suppresses edits during fill_weak_profiles()
     Notifier* test_notifier_ = nullptr;
-    // Each key's field and its setting in settings_: hidden until Show keys.
+    // Pairs of (Settings secret member, QLineEdit) toggled by Show keys.
     std::vector<std::pair<std::string*, QLineEdit*>> secret_edits_;
     QTimer* template_typing_ = nullptr;
     QWidget* last_template_ = nullptr;

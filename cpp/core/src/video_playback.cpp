@@ -15,14 +15,14 @@ namespace vml {
 
 namespace {
 
-// A file as FFmpeg is given it: its full path.
+// Resolves `path` to a canonical string for FFmpeg (falling back to the original path on error).
 std::string resolved_text(const std::filesystem::path& path) {
     std::error_code error;
     const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
     return platform::path_text(error ? path : resolved);
 }
 
-// A number as Python's f"{value:.12g}" writes it.
+// Formats `value` with 12 significant digits (matching Python's f"{value:.12g}").
 std::string twelve_digits(double value) { return format_general(value, 12); }
 
 }  // namespace
@@ -98,8 +98,8 @@ Size playback_dimensions(const FrameComparison& comparison, std::optional<Size> 
 }
 
 std::vector<PlaybackProcessing> playback_modes(const std::optional<std::string>& hwaccel) {
-    // The GPU's own decoder first. Don't use FFmpeg's Vulkan decoder: on an
-    // RTX 5090 it corrupts 2-3% of HEVC frames (FFmpeg 9.0.1, driver 616.92).
+    // Prefer native GPU decode first. Avoid FFmpeg's Vulkan decoder: on an RTX 5090
+    // (FFmpeg 9.0.1, driver 616.92) it corrupts 2-3% of HEVC frames.
     if (!hwaccel) {
         return {PlaybackProcessing::software, PlaybackProcessing::cpu};
     }
@@ -119,14 +119,14 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     if (fps <= 0 || start_frame < 0) {
         throw std::invalid_argument("invalid playback frame rate or start frame");
     }
-    // The reference's frame as this video's own (the leads: frame_range.h); its first where it starts later.
+    // Map reference frame index to this side's frame index (clamped to 0 if it starts later).
     start_frame = std::max(0LL, video_frame(comparison, side, start_frame));
     const Size size = playback_dimensions(comparison, maximum);
     const bool gpu = processing != PlaybackProcessing::cpu;
     const bool interop = processing == PlaybackProcessing::interop;
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error"});
     if (interop) {
-        // NVDEC's pictures handed to a Vulkan device made from the CUDA one.
+        // Pass NVDEC CUDA surfaces directly to a Vulkan device derived from the CUDA context.
         command.insert(command.end(), {"-init_hw_device", "cuda=decode", "-init_hw_device", "vulkan=preview@decode",
                                        "-filter_hw_device", "preview"});
     } else if (gpu) {
@@ -139,8 +139,8 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     const VideoInfo& info = frame_video_info(comparison, side);
     const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps, timing.first_picture), timing.lead,
                                        timing.reach, read_origin(info));
-    // A raw stream, or a file whose packets repeat timestamps: read from its start, its frames counted, not
-    // placed by their times (counted_from_start).
+    // Raw streams and files with duplicate packet timestamps must be decoded from frame 0
+    // and counted rather than timestamp-seeked (counted_from_start).
     const bool counted = counted_from_start(ffmpeg, info);
     if (info.is_raw_stream()) {
         const std::vector<std::string> reading = info.input_options();
@@ -151,7 +151,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     const std::vector<std::string> accel_args = hwaccel_args(accel);
     append(command, accel_args);
     if (interop && accel == "cuda") {
-        command.insert(command.end(), {"-hwaccel_device", "decode"});  // the device the Vulkan one is made from
+        command.insert(command.end(), {"-hwaccel_device", "decode"});  // Match the CUDA device Vulkan was derived from.
     }
     const std::vector<std::string> grain = picture_grain_options(info);
     append(command, grain);
@@ -160,19 +160,17 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     const std::optional<CropBox>& crop = side == FrameSide::source ? comparison.source_crop : comparison.distorted_crop;
     std::vector<std::string> ops;
     if (counted) {
-        ops.push_back(raw_stream_start_filter(start_frame));  // likewise
+        ops.push_back(raw_stream_start_filter(start_frame));  // Count frames from start.
         if (!info.is_raw_stream()) {
-            // Timed by their count at once: libplacebo, below, paces pictures by their times, and drops one of
-            // two pictures on one time.
+            // Re-stamp PTS monotonically by frame index so libplacebo doesn't drop duplicate-PTS frames.
             const std::string counted_rate = twelve_digits(fps);
             ops.push_back("setpts=N/(" + counted_rate + "*TB)");
         }
     } else if (const std::optional<std::string> trim = trim_filter(start)) {
-        ops.push_back(*trim);  // before fps and setpts, which number the frames anew
+        ops.push_back(*trim);  // Must precede fps/setpts, which renumber timestamps.
     }
     if (gpu) {
-        // Only missing HDR descriptions are filled in; a transfer declared
-        // SDR is never overwritten.
+        // Fill in only missing HDR tags; never overwrite an explicit SDR transfer tag.
         const bool assumed_hdr = colors.mode == PreviewColorMode::hdr_to_sdr && info.color_transfer.empty();
         if (hdr_kind(info) || assumed_hdr) {
             struct Param {
@@ -198,7 +196,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
             ops.push_back("hwdownload");
             ops.push_back("format=" + hw_native_format(info.pix_fmt));
         }
-        ops.push_back("hwupload");  // NVDEC's CUDA frames, in interop: on the GPU
+        ops.push_back("hwupload");  // In interop mode, maps NVDEC CUDA frames onto Vulkan on GPU.
         std::vector<std::string> options{"w=" + std::to_string(size.first), "h=" + std::to_string(size.second),
                                          "format=rgba", "colorspace=gbr", "range=pc"};
         if (crop) {
@@ -209,8 +207,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
             options.insert(options.end(), {"normalize_sar=1", "fit_mode=contain"});
         }
         if (colors.mode != PreviewColorMode::unmanaged) {
-            // One mapping for both sides: detecting each scene's peak on its
-            // own would render an encode differently from its source.
+            // Disable per-scene peak detection so source and encode tone-map identically.
             options.insert(options.end(), {"color_primaries=bt709", "color_trc=iec61966-2-1", "tonemapping=bt.2390",
                                            "peak_detect=0"});
         }
@@ -220,7 +217,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     }
     const std::string rate = twelve_digits(fps);
     if (counted && !info.is_raw_stream()) {
-        // Numbered as they come: fps would drop one of two pictures on one time and repeat another
+        // Skip the fps filter here: it would drop duplicate-PTS frames and duplicate others.
         ops.insert(ops.end(), {"setpts=N/(" + rate + "*TB)", "setsar=1"});
     } else {
         ops.insert(ops.end(), {"fps=" + rate, "setpts=N/(" + rate + "*TB)", "setsar=1"});
@@ -246,11 +243,8 @@ std::optional<std::vector<std::string>> build_audio_command(const std::filesyste
     if (comparison.fps <= 0) {
         return std::nullopt;
     }
-    // From the file's start, as the frames are (seek_seconds). An MPEG-TS's
-    // or MPEG-PS's frames count from its first decoded picture (a capture cut
-    // mid-GOP: its first keyframe, up to an interval after its first packet);
-    // another's from the container's start, also where its packets have no
-    // presentation times (a frame or two off, kept as it was).
+    // Align audio seek with video frame 0 (matching seek_seconds). MPEG-TS/PS frames start at
+    // the first decoded keyframe (`first_picture`); other containers use `start_offset`.
     const double start = seeks_to_any_packet(comparison.source_info) && first_picture
                              ? *first_picture
                              : comparison.source_info.start_offset;

@@ -1,5 +1,5 @@
-// The plan of a video's decoding in the app (decode_plan.h), as the decoders' libraries are given it, and
-// the check that FFmpeg's scale filter gives the pictures the decoders' scaling does.
+// In-app decode planning (decode_plan.h), native parameter packing, and
+// swscale bit-exactness verification against the built-in scaler.
 
 #include "vml/decode_plan.h"
 
@@ -45,17 +45,16 @@ std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_
 
 namespace {
 
-// The rows of a chroma plane beside `rows` of luma, and its columns beside `columns`.
+// Chroma plane dimensions for a given luma width/height and chroma layout.
 int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayout::yuv420 ? (rows + 1) / 2 : rows; }
 int chroma_columns_of(int columns, ChromaLayout chroma) {
     return chroma == ChromaLayout::yuv444 ? columns : (columns + 1) / 2;
 }
 
-// The scaler FFmpeg converts a pixel format with, whatever scales the pictures: other chroma made 4:2:0.
+// Scaler used when converting chroma layout (e.g. 4:2:2/4:4:4 -> 4:2:0).
 constexpr std::string_view format_scaler = "bicubic";
 
-// The app's scaling algorithms, as the decoders' filters number them
-// (native/scale/scale_filter.h).
+// Maps scaler algorithm name to native/scale/scale_filter.h's SCALER_* enum.
 int scaler_number(std::string_view algorithm) {
     if (algorithm == "bilinear") {
         return SCALER_BILINEAR;
@@ -69,23 +68,16 @@ int scaler_number(std::string_view algorithm) {
     return SCALER_BICUBIC;
 }
 
-// The scale check's picture, and the sizes it is scaled to: up (the widest)
-// and down. Each makes bicubic row filters of another tap count (4, 8, 12),
-// the counts FFmpeg's arm64 builds pick their row code by. All even, so
-// their chroma planes stack whole.
+// Synthetic 4:2:0 test image and target sizes (even dimensions) exercising
+// 4-, 8-, and 12-tap bicubic row filters (matching FFmpeg arm64 filter dispatch).
 constexpr int check_width = 96, check_height = 64;
 constexpr std::array<std::pair<int, int>, 3> check_sizes{{{150, 100}, {52, 34}, {40, 26}}};
 constexpr int stack_width = check_sizes[0].first;
 constexpr int stack_height = check_height + check_sizes[0].second + check_sizes[1].second + check_sizes[2].second;
 
-// FFmpeg's own made-up 4:2:0 picture at `depth` bits and the check sizes'
-// scales of it, as `ffmpeg`'s scale filter makes them, in one frame, one
-// above the other, each padded to the widest; nothing if FFmpeg did not
-// make it (`why` says why). The picture is left-sited, as H.264's and
-// HEVC's are by default: FFmpeg 9's scale filter scales chroma centred
-// whatever the siting (it sets each picture's to its in_chroma_loc option,
-// unspecified), as the decoders do, while an FFmpeg that kept the siting
-// would scale it otherwise and fail the check.
+// Generates a synthetic left-sited 4:2:0 frame and vertically stacks FFmpeg's
+// scaled outputs for `check_sizes`. Tagged left-sited to verify that FFmpeg
+// scales chroma centered (ignoring siting) just like our built-in scaler.
 std::optional<std::string> check_picture(const std::string& ffmpeg, const std::string& algorithm, int depth,
                                          std::string& why, const CancelToken& cancel) {
     const std::string format = depth > 8 ? "yuv420p10le" : "yuv420p";
@@ -107,8 +99,7 @@ std::optional<std::string> check_picture(const std::string& ffmpeg, const std::s
         stacked += "[" + name + "p]";
     }
     graph += ";" + stack + stacked + "vstack=" + std::to_string(check_sizes.size() + 1) + "[out]";
-    // The picture as the bytes FFmpeg writes (run_program reads lines), read
-    // on a thread of its own, as run_program reads.
+    // Read raw stdout bytes on a separate thread to avoid pipe deadlock.
     platform::ChildProcess child = platform::ChildProcess::start(
         {ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-filter_complex", graph, "-map", "[out]", "-frames:v", "1",
          "-f", "rawvideo", "-pix_fmt", format, "pipe:1"});
@@ -130,9 +121,8 @@ std::optional<std::string> check_picture(const std::string& ffmpeg, const std::s
     return made;
 }
 
-// Whether `made`, check_picture's frame at `depth` bits, holds the pictures
-// the decoders' scaler makes with `algorithm`, rounded as `rounding` says
-// (scale_filter.h). `why` says where they first differ.
+// Compares our built-in scaler (with `rounding`) byte-for-byte against FFmpeg's
+// stacked output in `made`. Sets `why` on the first mismatch.
 bool scaled_as_decoders(const std::string& made, const std::string& algorithm, int depth, Rounding rounding,
                         std::string& why) {
     const std::size_t sample = bytes_per_sample(depth);
@@ -167,7 +157,7 @@ bool scaled_as_decoders(const std::string& made, const std::string& algorithm, i
     return true;
 }
 
-// ffmpeg_column_rounding's answers, by FFmpeg and algorithm.
+// Cache of detected swscale rounding modes keyed by (ffmpeg path, algorithm).
 struct KnownRoundings {
     std::mutex mutex;
     std::map<std::pair<std::string, std::string>, std::optional<Rounding>> found;
@@ -187,11 +177,9 @@ const Codec* find_codec(std::string_view name) {
     return found == std::end(codecs) ? nullptr : found;
 }
 
-// How `ffmpeg`'s scale filter rounds the pictures the decoders give when
-// they scale with `algorithm` (native/scale/scale_filter.h: swscale's own
-// arithmetic, as FFmpeg 9's x86 and arm64 builds and its C code run it); nothing where
-// it scales otherwise, say a later version whose scaler changed: FFmpeg then
-// scales. Found once for each FFmpeg and algorithm, at 8 and 10 bits.
+// Detects which swscale rounding mode (x86, C, or arm64) matches `ffmpeg`'s
+// scale filter at 8 and 10 bits for `algorithm`, cached per (ffmpeg, algorithm).
+// Returns nullopt if FFmpeg scales differently (forcing fallback to FFmpeg scaling).
 std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
                                                const CancelToken& cancel) {
     auto& [mutex, found] = known_roundings();
@@ -208,7 +196,7 @@ std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const 
             if (scaled_as_decoders(*eight, algorithm, 8, ROUNDING_X86, why)) {
                 rounding = ROUNDING_X86;
             } else if (scaled_as_decoders(*eight, algorithm, 8, ROUNDING_C, why_not_c)) {
-                rounding = ROUNDING_C;  // or arm64's, the same at 8 bits
+                rounding = ROUNDING_C;  // or arm64 (identical at 8-bit; disambiguated at 10-bit)
             }
         }
         if (rounding) {
@@ -250,9 +238,8 @@ void note_column_rounding(const std::string& ffmpeg, const std::string& algorith
     found.emplace(std::pair(ffmpeg, algorithm), rounding);
 }
 
-// The plan as the decoder libraries take it, `rounding` how the FFmpeg the
-// app runs rounds a scaled picture; `handover` asks AMD's decoder to keep
-// its pictures on the GPU (NVIDIA's always does).
+// Packs a DecodePlan into NativeParams for the decoder DLLs (`handover` asks
+// AMD's decoder to keep frames on GPU; NVIDIA always does).
 NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
                            const std::vector<unsigned char>& extradata, bool handover) {
     const auto [out_w, out_h] = plan.output_size();
@@ -274,7 +261,7 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
                         out_h,
                         scaler_number(plan.scaler),
                         plan.widen,
-                        0,  // cpu_scaling: Intel's and AMD's tests only
+                        0,  // cpu_scaling: used only by Intel/AMD unit tests
                         handover ? 1 : 0,
                         plan.film_grain,
                         static_cast<int>(plan.film_grain_kinds),
@@ -345,9 +332,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     const FilmGrainScoring grain = effective_film_grain(info);
     const bool software_only = only_the_app_adds(grain);
     if (info.is_raw_stream() && !decoded_by_the_app(info)) {
-        // A raw stream's packets have no timestamps to check the pictures
-        // by, only their count (DecodePlan::untimed); FFmpeg decodes it,
-        // but VVC, which VVdeC decodes.
+        // Raw streams lack packet timestamps; only app-decoded codecs (VVC/AV2) use them here.
         throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
     }
     const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(ascii_lower(info.pix_fmt));
@@ -356,15 +341,14 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
                                         " is decoded by FFmpeg");
     }
     if (ascii_lower(info.color_space) == "gbr") {
-        // RGB in the planes of a 4:4:4 picture: AV2's probe calls it yuv444p, FFmpeg's decoders gbrp
+        // RGB stored in 4:4:4 planes (AV2 probe reports yuv444p; FFmpeg reports gbrp).
         throw GpuDecodeUnavailableError("RGB video is decoded by FFmpeg");
     }
     if (info.width <= 0 || info.height <= 0) {
         throw GpuDecodeUnavailableError("the video's size is unknown");
     }
     if (info.width % 2 != 0 || info.height % 2 != 0) {
-        // The decoders refuse it only once started (NVIDIA's decodes to an
-        // even size), so the pass would start, fail and be made again.
+        // Odd dimensions are rejected up front so GPU decoders don't fail mid-pass.
         throw GpuDecodeUnavailableError("an odd-sized video is decoded by FFmpeg");
     }
     DecodePlan plan;
@@ -380,14 +364,11 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         plan.crop_w = info.width;
         plan.crop_h = info.height;
     } else {
-        // FFmpeg's crop filter keeps a 4:2:0 crop on whole chroma samples:
-        // its left and top edges move to the even sample at or before them,
-        // and an odd width or height loses its last column or row.
+        // FFmpeg's crop filter snaps 4:2:0 edges to even samples; 4:2:2/4:4:4
+        // honor odd coordinates, which the built-in decoders don't support.
         const int cut_as_asked = (plan.chroma != ChromaLayout::yuv420 ? crop->y | crop->h : 0) |
                                  (plan.chroma == ChromaLayout::yuv444 ? crop->x | crop->w : 0);
         if ((cut_as_asked & 1) != 0) {
-            // 4:2:2 has a chroma row for each luma row, and 4:4:4 a column for each too: FFmpeg cuts the odd ones
-            // as asked. No crop the app makes.
             throw GpuDecodeUnavailableError("an odd crop of 4:2:2 or 4:4:4 video is cut by FFmpeg");
         }
         plan.crop_x = crop->x & ~1;
@@ -408,7 +389,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         if (plan.via_w <= 0 || plan.via_h <= 0) {
             throw GpuDecodeUnavailableError("the size it is scaled to first is empty");
         }
-        // The decoders keep a crop on even samples; FFmpeg scales back to the crop's own size.
+        // Built-in decoders snap crops to even pixels; FFmpeg scales back to the exact odd crop.
         if (crop && !crop->is_noop(info.width, info.height) && ((crop->x | crop->y | crop->w | crop->h) & 1) != 0) {
             throw GpuDecodeUnavailableError("a resolution test with an odd crop is scaled by FFmpeg");
         }
@@ -432,8 +413,7 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
     if (!plan.scaled()) {
         return std::nullopt;
     }
-    // The filters the decoders would make for each step (luma along and
-    // down, then chroma); none where swscale would cascade.
+    // Verify each scaling step builds non-empty luma/chroma filters (taps == 0 means swscale cascades).
     const int scaler = scaler_number(plan.scaler);
     std::vector<std::pair<int, int>> sizes{{plan.crop_w, plan.crop_h}};
     if (plan.via_w > 0) {

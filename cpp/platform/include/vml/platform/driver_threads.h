@@ -1,17 +1,16 @@
-// The threads a display driver runs in this process. Windows only.
+// Priority adjustment for GPU display driver threads in this process (Windows only).
 #pragma once
 
 namespace vml::platform {
 
-// Gives normal priority to the threads a display driver runs in this process
-// below it, for good: how many there were. Never raises a thread above normal,
-// nor one that did not begin in a driver's file (the app's own, Qt's).
+// Raises any below-normal-priority thread in this process whose start address
+// lies inside a Windows display driver to normal priority, returning the count
+// raised. Never raises threads above normal or touches app/Qt threads.
 //
-// NVIDIA's Direct3D driver starts 24 of them with a device, at the lowest
-// priority there is. While other programs keep every core busy (an encode, a
-// build), Windows does not let such a thread run, and one that is needed holds
-// up every thread of this process that starts or ends: closing a playback took
-// 19 s and more, and so did whatever else the window waited for.
+// NVIDIA's D3D11 driver spawns ~24 worker threads per device at the lowest
+// priority. Under heavy CPU load (encoding or building), Windows starves those
+// threads, stalling thread creation/exit and D3D11 teardown (closing playback
+// could block for 19+ seconds).
 int raise_driver_threads();
 
 }  // namespace vml::platform

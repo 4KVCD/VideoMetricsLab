@@ -39,39 +39,37 @@ using namespace frames_parts;
 
 namespace {
 
-// How long closing a stream waits for its feeding thread to stop.
+// Maximum time close() waits for the packet-feeding thread to stop.
 constexpr std::chrono::seconds feeder_timeout(30);
 
 }  // namespace
 
 struct GpuFrameStream::State {
     std::optional<RangeSeek> seek;
-    std::string codec;  // the plan's
-    std::optional<StreamFormat> format;  // the plan's, where it is not 4:2:0
-    bool keeps_own_chroma = false;       // the plan's
-    std::optional<Picture> first_in_range;  // skip_after_seek's, for next() to give
+    std::string codec;                      // From the decode plan.
+    std::optional<StreamFormat> format;     // From the decode plan, when chroma is not 4:2:0.
+    bool keeps_own_chroma = false;          // From the decode plan.
+    std::optional<Picture> first_in_range;  // Buffered by skip_after_seek() for the next() call.
 
     explicit State(std::string_view backend_name)
         : backend(backend_name),
           decoder(backend_name == software_decoder ? "the software decoder" : "the GPU's decoder"),
           checks(decoder) {}
 
-    // The decoder's last error message.
+    // Returns the decoder's last error message.
     std::string error_text() const {
         std::array<char, 1024> text{};
         library->error(handle, text.data(), static_cast<int>(text.size()));
         return buffer_text(text.data(), text.size());
     }
 
-    // The kind of the decoder's last error. None but FAILURE_OTHER says anything against the GPU's decoding of the
-    // batch's other videos.
+    // Returns the decoder's last failure category; only FAILURE_OTHER discredits GPU decoding for other videos.
     FailureKind failure_kind() const {
         const int kind = library->failure_kind != nullptr ? library->failure_kind(handle) : FAILURE_OTHER;
         return kind > FAILURE_OTHER && kind <= FAILURE_FORMAT_CHANGES ? FailureKind(kind) : FAILURE_OTHER;
     }
 
-    // `error` of the checks of its pictures, as this decoder's. Repeated timestamps are the file's: the GPU's
-    // decoding stays trusted.
+    // Wraps a picture-check error for this decoder; repeated timestamps are a file defect and do not discredit the GPU.
     GpuDecodeFailedError checks_failed(const GpuDecodeFailedError& error) const {
         return GpuDecodeFailedError(error.what(), backend,
                                     backend != software_decoder && error.kind() != DecodeFailure::timestamps_repeat,
@@ -79,33 +77,32 @@ struct GpuFrameStream::State {
     }
 
     std::string backend;
-    std::string decoder;    // for messages
-    std::string file_name;  // the video's, for the log
+    std::string decoder;    // Human-readable name for error messages.
+    std::string file_name;  // Basename of the video for log messages.
     std::filesystem::path video;
     PictureChecks checks;
     const DecoderLibrary* library = nullptr;
-    // AV1's sequence header or FFV1's configuration, which the decoder may
-    // read for as long as it runs.
+    // Codec configuration (AV1 sequence header or FFV1 extradata) kept alive for the decoder's lifetime.
     std::vector<unsigned char> configuration;
     void* handle = nullptr;
-    // Whether the pictures are handed over on the GPU (handover()).
+    // True when decoded pictures are handed over directly on the GPU.
     bool handover = false;
-    bool lends_planes = false;   // gives_planes()
-    bool untimed = false;        // DecodePlan::untimed
-    bool software_only = false;  // DecodePlan::software_only
-    std::size_t frame_bytes = 0;  // the plan's
-    // importable_buffer's, of importable_bytes: freed by close() once the decoder that imported it has closed, and
-    // never by this state's destructor, which a feeding thread left running may reach while the decoder still holds it.
+    bool lends_planes = false;    // True when gives_planes() is supported.
+    bool untimed = false;         // From DecodePlan::untimed.
+    bool software_only = false;   // From DecodePlan::software_only.
+    std::size_t frame_bytes = 0;  // From the decode plan.
+    // Aligned buffer for importable_buffer(); freed in close() only after the decoder closes (never in ~State,
+    // since a detached feeder thread may keep the decoder alive).
     std::uint8_t* importable = nullptr;
     std::unique_ptr<PacketSource> reader;
-    bool reader_started = false;  // FFmpeg's, as the stream is made; AV2's own as it starts
+    bool reader_started = false;  // FFmpeg reader starts in the constructor; AV2 reader starts in start().
     std::atomic<bool> closing{false};
 
     void* open(const DecoderLibrary& opening, const NativeParams& params, std::string& said) {
         return open_decoder(opening, params, format, keeps_own_chroma, said);
     }
 
-    // What ended the feeding thread, when it failed.
+    // Error message captured when the feeding thread fails.
     std::mutex feed_mutex;
     std::optional<std::string> feed_error;
 
@@ -114,19 +111,16 @@ struct GpuFrameStream::State {
     std::condition_variable feeder_ended_signal;
     bool feeder_ended = false;
 
-    // The feeding thread: gives FFmpeg's packets to the decoder, noting each
-    // packet's timestamp for the checks of the pictures. It keeps its own
-    // copy of the decoder's handle, which a close that gives up on this
-    // thread clears.
+    // Packet-feeding thread: pushes demuxed packets to the decoder and records timestamps for picture checks.
+    // Captures the decoder handle locally so close() can clear `handle` if it has to detach this thread.
     void feed() {
         void* const decoder_handle = handle;
         try {
             std::vector<std::uint8_t> data;
             long long pts = 0;
             int flags = 0;
-            // An H.264 stream sought to an I picture with a recovery point (h264_opens_cleanly): the packets
-            // after it in decode order stamped before it are its leading pictures, which may refer to pictures
-            // before the seek and which the decoders may drop; they come out, if at all, before the range.
+            // After an H.264 seek to a recovery-point I-frame (h264_opens_cleanly), subsequent decode-order packets
+            // with earlier PTS are leading pictures that decoders may drop; they precede the scored range.
             const bool leading_may_drop = seek.has_value() && codec == "h264";
             std::optional<long long> first_pts;
             while (reader->next(data, pts, flags)) {
@@ -137,7 +131,7 @@ struct GpuFrameStream::State {
                     checks.fed(pts, (flags & discard_flag) != 0, leading_may_drop && pts < *first_pts);
                 }
                 if (library->push(decoder_handle, data.data(), static_cast<int>(data.size()), pts) != 0) {
-                    return;  // a decoder error, or a close: next() reports it
+                    return;  // Decoder error or close: reported by next().
                 }
             }
             library->finish(decoder_handle);
@@ -148,7 +142,7 @@ struct GpuFrameStream::State {
         }
     }
 
-    // The feeding failed: next() says why, unless the stream is closing.
+    // Records a feeding error for next() (unless already closing) and aborts the decoder.
     void stop_feeding(void* decoder_handle, const std::string& why) {
         if (!closing) {
             const std::lock_guard lock(feed_mutex);
@@ -172,14 +166,13 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         throw GpuDecodeUnavailableError(*refusal);
     }
     const Rounding rounding = plan_rounding(plan, ffmpeg);
-    // The GPUs' scalers (NVIDIA's, the D3D11 shader) round as FFmpeg's x86
-    // builds and its C code do, not as its arm64 ones: only the CPU's does.
+    // GPU scalers (NVIDIA, D3D11) match FFmpeg's x86/C rounding, not arm64; only the CPU scaler matches arm64.
     if (rounding == ROUNDING_ARM64 && backend != software_decoder && backend != apple_decoder) {
         throw GpuDecodeUnavailableError("the " + std::string(backend) +
                                         " decoder's scaler does not round as this FFmpeg (an arm64 build) does");
     }
     state.library = &load_decoder(backend);
-    // Windows' decoder below is tried for the AMD backend: both take the same adapter.
+    // Media Foundation (tried below for AMD) uses the same adapter index.
     device = decoder_device(backend, device);
     if (backend == nvidia_decoder && device < 0) {
         throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
@@ -197,7 +190,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         reader_options.insert(reader_options.end(), {"-copyts", "-ss", format_fixed(plan.seek->start, 9)});
     }
     if (start) {
-        // As the stills' -ss (frame_extract.cpp): FFmpeg reads it to the microsecond.
+        // Match frame_extract.cpp: FFmpeg parses -ss to microsecond precision.
         reader_options.insert(reader_options.end(), {"-ss", format_fixed(*start, 9)});
     }
     if (plan.codec == "av2") {
@@ -206,21 +199,19 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     } else {
         auto reader = std::make_unique<PacketReader>(ffmpeg, info.path, plan.codec, reader_options, plan.untimed);
         reader->decode_with_stream_parameter_sets(ffprobe);
-        // FFmpeg started now, its first packets (~50-100 ms) read while the decoder opens and the caller sets up
-        // its scorer; nothing it reads depends on either. A stream that then fails to open ends it (~PacketReader).
+        // Start FFmpeg now so initial packets (~50-100 ms) arrive while the decoder and scorer initialize;
+        // ~PacketReader terminates it if opening the decoder fails.
         reader->start();
         state.reader = std::move(reader);
         state.reader_started = true;
     }
     state.configuration = configuration(ffprobe, info.path, plan.codec);
-    // vvdec-vulkan's decoder only hands over: on the GPU, or into host memory it imported
+    // vvdec-vulkan always uses handover (either on GPU or into imported host memory).
     state.handover = backend == nvidia_decoder || backend == vvdec_decoder || (handover && can_hand_over(plan, backend));
     std::string said;
     if (state.handover && backend == amd_decoder) {
-        // Windows' own decoder first (native/mf_frames.cpp): the same decoder
-        // hardware as AMF's, faster and with less CPU. Where it cannot be used
-        // (not bundled, or no decoder for the codec on the GPU; HEVC's and
-        // AV1's come with Windows' video extensions), AMF's is.
+        // Prefer Media Foundation (native/mf_frames.cpp) on AMD: same hardware as AMF, faster with less CPU.
+        // Fall back to AMF when MF is unavailable or lacks the codec's Windows video extension.
         try {
             const DecoderLibrary& windows = load_decoder(media_foundation_decoder);
             state.handle = state.open(windows, native_params(plan, rounding, device, pool, state.configuration, true), said);
@@ -234,18 +225,15 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         }
     }
     if (state.handover && backend == amd_decoder && state.handle == nullptr && plan.codec == "av1") {
-        // AMF's AV1 decoder, handing over, answers some packets (temporal
-        // units with hidden frames) with AMF_REPEAT, having taken part of
-        // them: neither going on nor submitting them again gives the right
-        // pictures (a Radeon 8060S: pictures missing, or VMAF 8-30 where it
-        // is 98). Into system memory it decodes them right.
+        // AMF AV1 handover returns AMF_REPEAT on temporal units with hidden frames after partially consuming them,
+        // causing missing/corrupted frames (Radeon 8060S: VMAF 8-30 vs 98); system-memory output decodes cleanly.
         logger.info(state.file_name + ": AMF decodes AV1 into system memory, not handing its pictures over");
         state.handover = false;
     }
     if (state.handover && backend != nvidia_decoder && state.handle == nullptr) {
         state.handle = state.open(*state.library, native_params(plan, rounding, device, pool, state.configuration, true), said);
         if (state.handle == nullptr && backend == vvdec_decoder) {
-            // It has no system-memory route: its own reason, not a second open's refusal
+            // vvdec-vulkan has no system-memory fallback; propagate its open error directly.
             throw GpuDecodeUnavailableError(said.empty() ? state.decoder + " could not start" : said);
         }
         if (state.handle == nullptr) {
@@ -265,13 +253,13 @@ GpuFrameStream::~GpuFrameStream() {
     try {
         close();
     } catch (...) {
-        // Closing gives up on what does not stop; nothing is left to report.
+        // close() logs and gives up on stuck decoders; destructors must not throw.
     }
 }
 
 void GpuFrameStream::start() {
     if (!state_->reader_started) {
-        state_->reader->start();  // AV2's, read in this process: nothing to hide by starting it early
+        state_->reader->start();  // AV2 is read in-process, so there is no startup latency to hide.
         state_->reader_started = true;
     }
     state_->feeder = std::thread([state = state_] {
@@ -284,9 +272,7 @@ void GpuFrameStream::start() {
 
 void GpuFrameStream::throw_final_if_software_only(const GpuDecodeFailedError& error) const {
     if (state_->software_only && state_->backend != vvdec_decoder) {
-        // The only decoder for its pictures: decoding them again by another
-        // route would fail the same way. (VVdeC on the CPU is another for
-        // vvdec-vulkan's.)
+        // No other decoder can handle this stream (except VVdeC on CPU as fallback for vvdec-vulkan).
         throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what(), true);
     }
 }
@@ -303,7 +289,7 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next(const CancelToken& c
 std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const CancelToken& cancel) {
     State& state = *state_;
     if (state.first_in_range) {
-        // skip_after_seek had to take it to know it was there
+        // Buffered by skip_after_seek() when it located the range start.
         return std::exchange(state.first_in_range, std::nullopt);
     }
     while (true) {
@@ -313,8 +299,7 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
         int code = 0;
         while ((code = state.library->pop(state.handle, 100, &slot, &pts)) == NVF_FRAME) {
             if (state.untimed) {
-                // Each picture comes back with its own packet's time, given
-                // in decode order; shown in display order, it is the next due.
+                // Untimed streams echo packet PTS in decode order; assign the earliest pending PTS for display order.
                 pts = state.checks.earliest_waiting().value_or(pts);
             }
             bool discarded = false;
@@ -352,10 +337,10 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
         const std::string said = state.error_text();
         const FailureKind kind = state.failure_kind();
         if (kind == FAILURE_SIZE_CHANGES) {
-            throw VideoSizeChanged(said, state.video);  // software decoding scales it (size_changes.h)
+            throw VideoSizeChanged(said, state.video);  // Software decoding scales to the initial size (size_changes.h).
         }
         if (kind == FAILURE_FORMAT_CHANGES) {
-            throw VideoSizeChanged(said, state.video, same_size);  // software decoding keeps its size
+            throw VideoSizeChanged(said, state.video, same_size);  // Software decoding handles format changes at the same size.
         }
         const bool unsuited = kind == FAILURE_FILE_UNSUITED;
         throw GpuDecodeFailedError(said.empty() ? state.decoder + " failed" : said, state.backend,
@@ -383,14 +368,10 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
     while (true) {
         std::optional<Picture> picture;
         try {
-            picture = next_picture(cancel);  // not next(): a failure here is the seek's (SeekRefused), not final
+            picture = next_picture(cancel);  // Not next(): failures here are treated as SeekRefused rather than final.
         } catch (const GpuDecodeFailedError& error) {
-            // A decoder that refuses the file itself (an interlaced video, its chroma or bit depth) would refuse
-            // it from its start too: that is no fault of the seek, which stays on for the run, and the pass goes
-            // to FFmpeg as it would have unsought. Taken for the seek's, it turned seeking off for the run, the
-            // pass was made again from the start by the same decoders, which refused again, and FFmpeg then
-            // decoded the video from its start to the range (an interlaced H.264 Blu-ray: 408 s for 240 frames at
-            // frame 60,000).
+            // File-level refusals (interlaced, unsupported chroma/bit depth) would fail from frame 0 too, so do not
+            // disable range seeking for the run — let FFmpeg handle the file with seeking intact.
             if (error.kind() == DecodeFailure::file_unsuited) {
                 throw_final_if_software_only(error);
                 throw;
@@ -415,7 +396,7 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
         const auto now = std::chrono::steady_clock::now();
         if (on_skipped && now - reported >= std::chrono::milliseconds(250)) {
             reported = now;
-            on_skipped(number + 1 - saved);  // numbered from the picture the seek landed on
+            on_skipped(number + 1 - saved);  // Counted from the frame the seek landed on.
         }
     }
 }
@@ -475,7 +456,7 @@ std::uint8_t* GpuFrameStream::importable_buffer() {
         auto* const buffer =
             static_cast<std::uint8_t*>(::operator new(bytes, std::align_val_t{host_import_alignment}));
         if (!pin(buffer, bytes)) {
-            ::operator delete(buffer, std::align_val_t{host_import_alignment});  // nothing was imported
+            ::operator delete(buffer, std::align_val_t{host_import_alignment});  // Import failed; free immediately.
             throw GpuDecodeUnavailableError("vvdec-vulkan's GPU cannot import host memory to copy its pictures into",
                                             std::string(vvdec_decoder));
         }
@@ -632,9 +613,9 @@ std::optional<std::pair<std::uint64_t, void*>> GpuFrameStream::import_memory(voi
     unsigned long long address = 0;
     void* memory = nullptr;
     int result = -1;
-    if (state.library->import_memory != nullptr) {  // NVIDIA's
+    if (state.library->import_memory != nullptr) {  // NVIDIA CUDA import.
         result = state.library->import_memory(state.handle, handle, size, 1, &address, &memory);
-    } else if (state.library->import_vulkan != nullptr && exporter != nullptr) {  // AMD's
+    } else if (state.library->import_vulkan != nullptr && exporter != nullptr) {  // AMD Vulkan import.
         result = state.library->import_vulkan(state.handle, handle, size, exporter->memory_type,
                                               exporter->device_uuid.data(), exporter->driver_uuid.data(), &address,
                                               &memory);
@@ -657,7 +638,7 @@ bool GpuFrameStream::handover() const { return state_->handover; }
 
 bool GpuFrameStream::shares_gpu_memory_with(const GpuFrameStream& other) const {
     return handover() && other.handover() && state_->library == other.state_->library &&
-           !decodes_with_vulkan(state_->backend);  // (each copies into memory it imported itself: both_copy_on_gpu)
+           !decodes_with_vulkan(state_->backend);  // Vulkan decoders each import memory separately (both_copy_on_gpu).
 }
 
 bool GpuFrameStream::pin(void* host, std::uint64_t size) {
@@ -707,21 +688,19 @@ void GpuFrameStream::close() {
         if (feeder_stopped) {
             state.feeder.join();
         } else {
-            // It holds the state, which lives on with it, and the library it
-            // feeds stays loaded for it, even as the program ends.
+            // The detached thread retains `state`; pin the decoder library so it stays loaded until process exit.
             keep_decoder_loaded(*state.library);
             state.feeder.detach();
         }
     }
     if (!feeder_stopped) {
-        // Never seen: leaking the decoder is safer than freeing it under the
-        // running thread.
+        // Leak the handle rather than freeing it while the detached thread is still using it.
         logger.error("The " + state.backend + " decoder's feeding thread did not stop; its decoder is left open");
     } else if (!close_decoder(*state.library, state.handle)) {
         logger.error(state.file_name + ": the " + state.backend + " decoder did not close in " +
                      std::to_string(close_timeout.count()) + " s; it is left open");
     } else if (state.importable != nullptr) {
-        // The decoder released its import as it closed (a decoder left open keeps the buffer)
+        // Safe to free now that the decoder closed and released its import (leaked decoders keep the buffer).
         ::operator delete(state.importable, std::align_val_t{host_import_alignment});
         state.importable = nullptr;
     }
@@ -738,7 +717,7 @@ GpuFrameStream open_pass_stream(const VideoInfo& info, const DecodePlan& plan, i
         if (!decodes_with_vulkan(decoder)) {
             throw;
         }
-        throw GpuDecodeUnavailableError(error.what(), decoder);  // for the caller to turn it off
+        throw GpuDecodeUnavailableError(error.what(), decoder);  // Tag backend so the caller can disable it.
     }
 }
 

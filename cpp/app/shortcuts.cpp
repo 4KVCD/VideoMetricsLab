@@ -28,10 +28,10 @@ namespace vml::app {
 
 namespace {
 
-// The tooltip as it was before any shortcut line, kept on the button.
+// Dynamic property storing a button's original tooltip before shortcut text is appended.
 const char* const kept = "vmlTipWithoutShortcut";
 
-// A key as the system names it ("Ctrl+O", in the window's language).
+// Formats a key sequence using platform-native names (e.g. Cmd on macOS).
 QString key_text(const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); }
 
 }  // namespace
@@ -56,11 +56,8 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
     : AppDialog(parent, app::tr("Keyboard shortcuts")) {
     setObjectName(QStringLiteral("shortcutsDialog"));
     auto* layout = new QVBoxLayout(body());
-    // What the list shows, and Show all tabs, at the top, on the side the
-    // window reads from: the list's growth (fit_to_screen keeps that corner
-    // where it is) never moves them, so a click on the box leaves it under
-    // the pointer. The heading on one line: wrapped, a longer one would push
-    // the box down.
+    // Anchor heading (single-line) and "Show all tabs" at the leading top corner so
+    // resizing the dialog on toggle never shifts the checkbox out from under the cursor.
     heading_ = new QLabel;
     heading_->setObjectName(QStringLiteral("shortcutsHeading"));
     heading_->setTextFormat(Qt::PlainText);
@@ -68,25 +65,22 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
     layout->addWidget(heading_);
     show_all_ = new QCheckBox(app::tr("Show all tabs"));
     show_all_->setObjectName(QStringLiteral("shortcutsShowAll"));
-    show_all_->setChecked(show_all);  // the window's, kept while it is open (not saved)
+    show_all_->setChecked(show_all);  // Session-only preference maintained by MainWindow
     connect(show_all_, &QCheckBox::toggled, this, [this](bool on) {
         refresh();
         emit show_all_toggled(on);
     });
     layout->addWidget(show_all_, 0, Qt::AlignLeading);
     layout->addSpacing(8);
-    // In a scroll area, sized to the list up to what the screen has room for
-    // (fit_to_screen): at a large text size (Windows' Text size at 200%) on a
-    // small screen, the list scrolls rather than going off it. The grid is
-    // made by fill().
+    // Scroll area sized to content up to available screen room (fit_to_screen), so
+    // high DPI / 200% text scaling scrolls cleanly instead of clipping off-screen.
     auto* content = new QWidget;
     scroll_ = new QScrollArea;
     scroll_->setWidget(content);
     scroll_->setWidgetResizable(true);
     scroll_->setFrameShape(QFrame::NoFrame);
     layout->addWidget(scroll_, 1);
-    // Settings > Shortcuts, where the keys are changed: as its Keyboard
-    // shortcuts button opens this list, this button opens it.
+    // Link to Settings > Shortcuts to edit bindings.
     auto* change = new QPushButton(app::tr("Change keys in Settings > Shortcuts"));
     change->setObjectName(QStringLiteral("shortcutsChange"));
     connect(change, &QPushButton::clicked, this, [this] {
@@ -101,11 +95,10 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
     buttons->addWidget(close);
     layout->addSpacing(8);
     layout->addLayout(buttons);
-    // Enter closes it wherever the focus is, as before: not Settings'
-    // button, the first of the two. The list has the first focus (present).
+    // Make Close the default button for Enter (rather than the Settings link button).
     close->setDefault(true);
     add_tab_keys();
-    // Keys changed while it is open (Settings > Shortcuts): listed anew.
+    // Refresh live if bindings are edited in Settings > Shortcuts while this dialog is open.
     connect(key_bindings_signal(), &KeyBindingsSignal::changed, this, [this] {
         use_tab_keys();
         if (isVisible()) {
@@ -116,12 +109,8 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
 }
 
 void ShortcutsDialog::add_tab_keys() {
-    // The window's shortcuts work while it is the active window only. The
-    // list follows the tab, so the tab keys switch it from here too, the
-    // focus staying here: Go to a tab's as bound now, and the next-tab key
-    // with or without Shift. Actions of this window, as the window's are of
-    // it: Qt matches their keys as it does the window's (on any keyboard
-    // layout), before the focused control has them.
+    // Mirror MainWindow's tab-switching shortcuts locally so users can browse tabs
+    // while this modeless dialog has focus.
     const auto add = [this](const QList<QKeySequence>& keys, auto triggered) {
         auto* action = new QAction(this);
         action->setShortcutContext(Qt::WindowShortcut);
@@ -158,9 +147,7 @@ void ShortcutsDialog::present() {
     show();
     raise();
     activateWindow();
-    // The list first, its arrows scrolling it, and Enter's button Close: an
-    // F1 while it is open (raised again) too. After show(): a control not
-    // shown yet takes no focus.
+    // Focus the scroll area after show() (hidden widgets reject focus) so arrow keys scroll immediately.
     close_->setDefault(true);
     scroll_->setFocus(Qt::OtherFocusReason);
 }
@@ -171,9 +158,8 @@ void ShortcutsDialog::show_tab(TabKeys keys) {
 }
 
 void ShortcutsDialog::refresh() {
-    // The list's labels are made anew: one the focus was on (a click on a
-    // key's text gives it the focus) is gone, the focus with it. The list
-    // keeps it then, so its arrows still scroll it.
+    // Rebuilding labels destroys any focused label inside the list; restore focus to scroll_
+    // so arrow-key scrolling keeps working.
     QWidget* focus = focusWidget();
     const bool in_list = focus != nullptr && scroll_->widget()->isAncestorOf(focus);
     heading_->setText(heading());
@@ -194,10 +180,8 @@ QString ShortcutsDialog::heading() const {
 }
 
 void ShortcutsDialog::fill() {
-    // A new grid each time: a grid's rows never go (takeAt leaves them, with
-    // their minimum heights), so a shorter list after a longer one (Show all
-    // tabs cleared, a tab with fewer keys) kept the longer one's 8 px gap
-    // rows past its last row, blank space at the bottom.
+    // Recreate QGridLayout on each fill because QGridLayout retains old row minimum heights
+    // after takeAt(), which would leave empty vertical gaps when shrinking the list.
     if (grid_ != nullptr) {
         while (QLayoutItem* item = grid_->takeAt(0)) {
             delete item->widget();
@@ -209,12 +193,9 @@ void ShortcutsDialog::fill() {
     grid_->setHorizontalSpacing(24);
     grid_->setColumnStretch(1, 1);
     grid_->setColumnStretch(4, 1);
-    grid_->setColumnMinimumWidth(2, 16);  // between the sides
+    grid_->setColumnMinimumWidth(2, 16);  // Gutter between left and right columns
     rows_[0] = rows_[1] = 0;
-    // The groups that work anywhere, then the tab's own (all of them for Show
-    // all tabs), in key_groups()' order. Each group's actions with keys
-    // (unbound ones have nothing to press), then the keys of its that can't
-    // be changed.
+    // Populate global groups plus active tab's groups (or all groups), skipping unbound actions.
     const bool all = show_all_->isChecked();
     const auto shown = [&](KeyGroup group) {
         return all || group == KeyGroup::window || group == KeyGroup::tabs ||
@@ -242,14 +223,13 @@ void ShortcutsDialog::fill() {
                 row(keys_text(keys), action_text(action.id));
             }
         }
-        for (const FixedKey& fixed : fixed_list) {  // the keys the window keeps (key_bindings.h)
+        for (const FixedKey& fixed : fixed_list) {  // Non-rebindable built-in shortcuts (key_bindings.h)
             if (fixed.group == group) {
                 row(fixed.keys, fixed.action);
             }
         }
     }
-    // Video Compare's mouse, as its gestures are set now, under its keys;
-    // a gesture set to nothing left out, as an unbound action is.
+    // Append active Video Compare mouse gestures under its keyboard shortcuts.
     if (all || tab_.mouse) {
         side_ = right(KeyGroup::video_compare) ? 1 : 0;
         bool headed = false;
@@ -275,20 +255,15 @@ void ShortcutsDialog::fit_to_screen() {
     }
     const QRect free = screen->availableGeometry();
     QSize room(free.width() * 9 / 10, free.height() * 3 / 4);
-    // As big as the list, no bigger: a list shorter than the one before (a
-    // tab with fewer keys) shrinks it too.
+    // Resize tightly to fit the current list so switching to a shorter tab shrinks the dialog.
     const auto fitted = [this](QSize list_room) {
         fit_to(list_room);
-        body()->updateGeometry();  // measured now, not at the layouts' next pass
+        body()->updateGeometry();  // Force immediate layout measurement
         layout()->activate();
         resize(minimumSizeHint());
     };
     if (!isVisible()) {
-        // Centred over the window when shown (AppDialog), the whole dialog
-        // within the screen's 3/4: the list's room less the title bar,
-        // heading, box and buttons (the dialog's least height but the
-        // list's, as the layout counts the list's: its set minimum, else its
-        // own least).
+        // Before first show: subtract non-list chrome height from the 3/4-screen budget.
         body()->updateGeometry();
         layout()->activate();
         const int list = scroll_->minimumHeight() > 0 ? scroll_->minimumHeight() : scroll_->minimumSizeHint().height();
@@ -296,40 +271,28 @@ void ShortcutsDialog::fit_to_screen() {
         fitted(room);
         return;
     }
-    // Open (a tab switched to, Show all tabs ticked): its top corner on the
-    // side the window reads from stays where it is, so neither the heading
-    // nor the box moves; the list grows down and away from it, as far as
-    // the screen goes, and scrolls past that. Put by the user so near the
-    // screen's edge that the list would be a sliver: a quarter of the
-    // screen at least, and then moved just enough to bring the edges it
-    // pushes off its screen (the one it is mostly on) back onto it, the
-    // bottom and the far side; an edge on another screen (a dialog put
-    // across two) is left where it is.
+    // While already open, anchor the leading top corner so the heading and checkbox stay put,
+    // growing down/outward within the screen and nudging back only if pushed past a dead edge.
     const bool rtl = layoutDirection() == Qt::RightToLeft;
     const QRect frame = frameGeometry();
-    const QSize around = frame.size() - scroll_->size();  // the title bar, heading, box and buttons
+    const QSize around = frame.size() - scroll_->size();  // Non-list dialog chrome
     room = room.boundedTo(QSize((rtl ? frame.right() - free.left() : free.right() - frame.left()) + 1 - around.width(),
                                 free.bottom() + 1 - frame.top() - around.height()))
                .expandedTo(QSize(free.width() / 4, free.height() / 4));
     const int width_before = width();
     fitted(room);
-    // Measured after the resize, the frame and its margins as they are now,
-    // and moved by the difference only: the frame read before it may still
-    // lack its margins just after the dialog is shown, and a move to its
-    // corner then shifted the dialog by them.
+    // Adjust position relative to post-resize frameGeometry() to avoid Qt frame-margin drift.
     const QRect now = frameGeometry();
     QRect own = now;
     if (rtl) {
-        own.translate(width_before - width(), 0);  // grown or shrunk on the left
+        own.translate(width_before - width(), 0);  // Keep top-right corner anchored in RTL
     }
     const auto on_a_screen = [](const QPoint& point) {
         const QList<QScreen*> screens = QGuiApplication::screens();
         return std::any_of(screens.begin(), screens.end(),
                            [&point](const QScreen* one) { return one->availableGeometry().contains(point); });
     };
-    // At or past an edge of its screen with no other screen beyond: what
-    // Qt reckons the frame (its margins a few pixels off Windows' own) may
-    // still leave the frame seen a pixel or two past the work area.
+    // Detect edges touching a non-multi-monitor screen boundary (with 4 px slack for Qt/Windows frame mismatch).
     const int near = 4;
     const bool at_bottom = own.bottom() + near > free.bottom() &&
                            !(on_a_screen(own.bottomLeft() + QPoint(0, near)) &&
@@ -347,30 +310,26 @@ void ShortcutsDialog::fit_to_screen() {
     if (at_side && rtl && own.left() < free.left()) {
         own.moveLeft(free.left());
     }
-    own.moveTop(std::max(own.top(), std::min(now.top(), free.top())));  // its title bar kept in reach
+    own.moveTop(std::max(own.top(), std::min(now.top(), free.top())));  // Keep title bar reachable
     if (own.topLeft() != now.topLeft()) {
         move(pos() + (own.topLeft() - now.topLeft()));
-        // Not "placed by its maker" (AppDialog::showEvent).
+        // Clear WA_Moved so AppDialog::showEvent does not treat this as a manual user placement.
         setAttribute(Qt::WA_Moved, false);
     }
 #ifdef _WIN32
     if (at_bottom || at_side) {
-        fit_shown_frame(this);  // the frame Windows shows inside the work area, as the window's (#435)
+        fit_shown_frame(this);  // Clamp actual Win32 frame inside work area (#435)
     }
 #endif
 }
 
 void ShortcutsDialog::fit_to(QSize room) {
-    // The list whole where it fits; else as high as `room` (what the screen
-    // leaves beside the title and Close), with a scroll bar. Wider than it (a
-    // long-text language at a large text size on a small screen), one side
-    // under the other; still wider, a scroll bar sideways too.
+    // Try two columns first; fall back to one column if too wide for `room`, then add scrollbars as needed.
     QWidget* content = scroll_->widget();
     const auto filled = [&](bool one_side) {
         one_side_ = one_side;
         fill();
-        // Shown now: a label added to a list already open would be shown only
-        // later (Qt queues it), and left out of the size measured here.
+        // Explicitly show newly created labels so sizeHint() includes them immediately.
         for (int at = 0; at < grid_->count(); ++at) {
             if (QWidget* widget = grid_->itemAt(at)->widget()) {
                 widget->show();
@@ -393,9 +352,7 @@ void ShortcutsDialog::fit_to(QSize room) {
 
 namespace {
 
-// A label of the list, on the side the window reads from, whatever its text's
-// own direction: in a right-to-left language a key or name in Latin letters
-// (Space, BD-rate) would otherwise sit on the left of its column.
+// Creates a label aligned to the UI's reading edge regardless of Latin/RTL text direction.
 QLabel* list_label(const QString& text) {
     auto* label = new QLabel(text);
     label->setAlignment(Qt::AlignAbsolute | Qt::AlignVCenter |
@@ -408,12 +365,12 @@ QLabel* list_label(const QString& text) {
 void ShortcutsDialog::add_heading(const QString& text) {
     auto* heading = list_label(text);
     QFont bold = heading->font();
-    bold.setWeight(QFont::DemiBold);  // the same weight as the title role
+    bold.setWeight(QFont::DemiBold);  // Match the "title" role weight
     heading->setFont(bold);
     theme::set_role(heading, "title");
     int& row = rows_[side_];
     if (row > 0) {
-        ++row;  // a gap above each heading but the first
+        ++row;  // 8 px spacer row above each section heading after the first
         grid_->setRowMinimumHeight(row - 1, 8);
     }
     grid_->addWidget(heading, row++, side_ * 3, 1, 2, Qt::AlignTop);

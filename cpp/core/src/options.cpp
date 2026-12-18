@@ -12,8 +12,7 @@ namespace vml {
 
 namespace {
 
-// The bit of `metric`, an entry of metrics(), in MetricSwitches: its place in
-// the registry.
+// Bit index of `metric` in MetricSwitches (its position in the metrics() registry).
 std::size_t switch_bit(const MetricDefinition& metric) {
     if (!metric.has_switch()) {
         throw std::logic_error("no option called compute_" + std::string(metric.key));
@@ -21,8 +20,7 @@ std::size_t switch_bit(const MetricDefinition& metric) {
     return static_cast<std::size_t>(&metric - metrics().data());
 }
 
-// The registry's entry of metric `key`, for MetricSwitches (which refuses one
-// without a switch).
+// Looks up a switched metric in the registry; throws std::logic_error if unknown.
 const MetricDefinition& switched_metric(std::string_view key) {
     if (const MetricDefinition* metric = find_metric(key)) {
         return *metric;
@@ -30,8 +28,7 @@ const MetricDefinition& switched_metric(std::string_view key) {
     throw std::logic_error("no option called compute_" + std::string(key));
 }
 
-// Whether `options` ask for `metric`, an entry of metrics(): by its switch,
-// or as a libvmaf feature; never a metric FFmpeg's run does not score.
+// True if `options` enables `metric` (either via its switch or extra_features).
 bool asks_for(const VmafOptions& options, const MetricDefinition& metric) {
     if (!metric.ffmpeg_binding) {
         return false;
@@ -98,12 +95,10 @@ std::filesystem::path synthetic_film_grain_variant_path(const std::filesystem::p
 
 namespace {
 
-// What a display companion's name holds between the test video's name and
-// its extension: " [CVVDP on " the display "]".
+// Marker inserted between stem and extension for CVVDP display companion rows (" [CVVDP on <display>]").
 constexpr std::string_view cvvdp_variant_opening = " [CVVDP on ";
 
-// Whether a file name cannot hold `c` on some system: a made-up path is
-// never opened, but it is split as a path.
+// True if `c` is illegal in filenames (synthetic paths are never opened, but are parsed with std::filesystem::path).
 bool unfit_for_a_file_name(char c) { return std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos; }
 
 }  // namespace

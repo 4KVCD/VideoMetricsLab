@@ -1,4 +1,4 @@
-// What the app asks of the system it runs on: every subject's header.
+// Umbrella header for platform system queries (display, GPUs, machine, paths, secrets, process).
 #pragma once
 
 #include <chrono>

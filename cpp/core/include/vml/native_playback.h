@@ -1,5 +1,5 @@
-// Video Compare's native playback: which comparisons play natively, and how the presenter's shader shows each video's
-// colours. The decoding and the presenting themselves are the window's (cpp/app/native_*).
+// Native Video Compare playback eligibility and shader color-conversion math
+// (decoding and presentation live in cpp/app/native_*).
 #pragma once
 
 #include <array>
@@ -11,42 +11,39 @@
 
 namespace vml {
 
-// Why a comparison cannot play natively, or nothing when it can: unmanaged colours, HDR forced onto untagged video, and
-// HDR primaries the shader does not convert play through FFmpeg.
+// Returns a reason if `comparison` cannot play natively under `colors`
+// (unmanaged color, forced HDR on untagged video, or unsupported HDR primaries),
+// or std::nullopt if eligible.
 std::optional<std::string> native_playback_problem(const FrameComparison& comparison,
                                                    const PreviewColorSettings& colors);
 
-// Whether HDR video is mapped to SDR: when the user chose HDR to SDR, or when
-// the display is not known to be in HDR mode.
+// Returns true if HDR content should be tone-mapped to SDR (user selected HDR
+// to SDR, or display is not known to be in HDR mode).
 bool needs_sdr_tonemap(const PreviewColorSettings& colors);
 
-// An HDR video's primaries by FFmpeg's name, untagged taken as BT.2020.
+// Normalizes an HDR primaries tag to FFmpeg's name (defaults untagged to bt2020).
 std::string hdr_primaries(std::string_view tag);
 
-// Whether the shader converts HDR video of these primaries (BT.709, BT.2020
-// and Display P3, all with D65 white).
+// Returns true if the presenter shader supports `primaries` (BT.709, BT.2020, Display P3).
 bool shader_supports(std::string_view primaries);
 
-// What the shader does to one video's frames: nothing; HDR mapped to SDR
-// BT.709; or HDR kept for an HDR display and converted to the PQ in BT.2020
-// it takes (BT.2020 PQ itself is passed through as it comes).
+// Per-video presenter shader mode: pass-through (`none`), HDR-to-SDR BT.709
+// tone-mapping (`sdr`), or HDR conversion to BT.2020 PQ (`hdr`).
 enum class NativeShading { none, sdr, hdr };
 NativeShading native_shading_mode(const VideoInfo& info, const PreviewColorSettings& colors);
 
-// The shader's parameters for HDR video of `kind` ("HDR10 / PQ" or "HLG") in
-// `primaries`, as vmaf_present_frame takes them: 1 to map to SDR BT.709 or
-// 2 to keep HDR as PQ in BT.2020; the transfer, 1 PQ or 2 HLG; the source
-// primaries' luminance weights (3); linear source RGB to the target's by rows
-// (9); 1000 nits mapped to SDR white (HLG's display peak too); SDR white, 100.
+// Packs the 16-float uniform block for `vmaf_present_frame`: mode (1=SDR,
+// 2=HDR), transfer (1=PQ, 2=HLG), 3 source luminance weights, 3x3 linear RGB
+// matrix, 1000-nit reference peak, and 100-nit SDR white.
 std::array<float, 16> shading_parameters(std::string_view kind, std::string_view primaries, bool hdr);
 
-// The presenter's YUV-to-RGB conversion for a frame's planes as its shader samples them (NV12's 8-bit codes / 255,
-// P010's 10-bit codes in the top of 16 bits / 65535): three rows of Y, U and V coefficients and an offset. `matrix`
-// names the YUV matrix (bt709, bt601, bt2020, smpte240m, fcc; BT.709 for any other).
+// Computes the 3x4 YUV-to-RGB matrix + offset for normalized NV12 (8-bit) or
+// P010 (10-bit high-aligned) shader samples (`bt709`, `bt601`, `bt2020`,
+// `smpte240m`, `fcc`; defaults to BT.709).
 std::array<float, 12> yuv_to_rgb(std::string_view matrix, bool full_range, bool ten_bit);
 
-// The name yuv_to_rgb has for a frame's YUV matrix, from FFmpeg's name for it (AVFrame's colorspace); an unknown one by
-// the frame's `height` in rows: BT.601 up to 576 rows, BT.709 above.
+// Maps an FFmpeg colorspace name to yuv_to_rgb()'s matrix name (guessing BT.601
+// for height <= 576 and BT.709 above when unspecified).
 std::string_view yuv_matrix_name(std::string_view ffmpeg_space, int height);
 
 }  // namespace vml

@@ -11,13 +11,11 @@ namespace vml {
 
 namespace {
 
-// A comparison at or above this size counts as 4K.
+// Minimum dimensions treated as 4K for Auto model selection.
 constexpr int uhd_width_threshold = 3840;
 constexpr int uhd_height_threshold = 2160;
 
-// A bundled model: its stable id (saved in options and results; a path is
-// never saved, since it differs between installs), the metric it belongs to
-// ("vmaf_v1" or "vmaf_hdr"), its file, and the name the window shows it by.
+// Bundled model descriptor: stable ID (persisted instead of install-dependent paths), metric key, relative file, and UI label.
 struct BuiltinModel {
     std::string_view id;
     std::string_view metric;
@@ -25,8 +23,7 @@ struct BuiltinModel {
     const char* name;
 };
 
-// The bundled models, in the order of the window's VMAF v1 and HDR VMAF
-// dropdowns.
+// Bundled VMAF v1 and HDR VMAF models in UI dropdown order.
 constexpr std::array<BuiltinModel, 16> builtin_models{{
     {"vmaf_v1_3d0h", "vmaf_v1", "vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json", N_("VMAF v1 (1080p / 3H)")},
     {"vmaf_v1_5d0h", "vmaf_v1", "vmaf_v1.0.16/vmaf_v1.0.16_5d0h.json", N_("VMAF v1 (1080p phone / 5H)")},
@@ -72,10 +69,10 @@ const std::string_view* model_file(std::string_view model_id) {
 
 bool is_uhd(int width, int height) { return width >= uhd_width_threshold || height >= uhd_height_threshold; }
 
-// What a model= value that names a file starts with.
+// Prefix identifying a file-based model= option.
 constexpr std::string_view model_file_prefix = "path=";
 
-// Where a packaged build has its resources, whether they are there or not.
+// Expected resource directory for a packaged build (may not exist in dev builds).
 const std::filesystem::path& packaged_place() {
 #ifdef __APPLE__
     static const std::filesystem::path place =
@@ -97,15 +94,15 @@ std::optional<std::filesystem::path> packaged_resource_folder() {
 }
 
 std::optional<std::filesystem::path> repository_resource_folder(std::filesystem::path folder) {
-    while (folder.is_absolute()) {  // else it would be looked for where the program was started from
+    while (folder.is_absolute()) {  // Avoid searching relative to the current working directory.
         std::error_code error;
-        // Both: a damaged installation must not take some other "resources" folder above it.
+        // Require both markers so a broken install does not pick up an unrelated "resources" folder.
         if (std::filesystem::is_regular_file(folder / "cpp" / "CMakeLists.txt", error) &&
             std::filesystem::is_directory(folder / "resources" / "models", error)) {
             return folder / "resources";
         }
         std::filesystem::path parent = folder.parent_path();
-        if (parent == folder) {  // a drive's or a share's root is its own parent
+        if (parent == folder) {  // Reached filesystem root.
             break;
         }
         folder = std::move(parent);
@@ -114,8 +111,7 @@ std::optional<std::filesystem::path> repository_resource_folder(std::filesystem:
 }
 
 std::filesystem::path resource_folder() {
-    // An empty one names no folder (a script that "removed" it with
-    // PowerShell 7's SetEnvironmentVariable($name, $null) left it so).
+    // Ignore empty VML_RESOURCES (e.g. unset via PowerShell 7 SetEnvironmentVariable($name, $null)).
     if (const std::optional<std::string> named = platform::environment_variable("VML_RESOURCES");
         named && !named->empty()) {
         return platform::path_from_text(*named).make_preferred();
@@ -125,7 +121,7 @@ std::filesystem::path resource_folder() {
     }
     static const std::optional<std::filesystem::path> repository =
         repository_resource_folder(platform::executable_path().parent_path());
-    return repository.value_or(packaged_place());  // neither: what is missing is said to be missing there
+    return repository.value_or(packaged_place());  // Fall back to packaged path for missing-file error messages.
 }
 
 bool is_builtin_model_choice(std::string_view choice) {
@@ -137,7 +133,7 @@ std::filesystem::path builtin_model_path(std::string_view model_id) {
     if (file == nullptr) {
         throw std::invalid_argument("Unknown built-in VMAF model: " + std::string(model_id));
     }
-    // Separators as the system writes them (backslashes on Windows).
+    // Normalize path separators to the host OS convention (backslashes on Windows).
     const std::filesystem::path path = (resource_folder() / "models" / platform::path_from_text(*file)).make_preferred();
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
@@ -155,7 +151,7 @@ std::string builtin_choice(std::string_view model_id) {
 
 namespace {
 
-// Auto, then each bundled model of `metric` (its word its id).
+// Builds dropdown choices for `metric`: Auto followed by each bundled model.
 std::vector<ModelChoice> choices_of(std::string_view metric) {
     std::vector<ModelChoice> made{
         {N_("Auto (analysis resolution)"), std::string(auto_model_choice), std::string(auto_word)}};
@@ -167,10 +163,7 @@ std::vector<ModelChoice> choices_of(std::string_view metric) {
     return made;
 }
 
-// The model= value ("path=<file>") of `choice`, a bundled model of `metric`,
-// or of `automatic` when the choice is Auto. Throws std::invalid_argument
-// for a choice that is not one of that metric's models ("Not a VMAF v1
-// model: ...", `kind` naming them).
+// Resolves a bundled model choice (or `automatic` for Auto) to "path=<file>"; throws std::invalid_argument if invalid.
 std::string resolve_builtin(const std::string& choice, std::string_view metric, std::string_view kind,
                             const std::string& automatic) {
     const std::string& chosen = choice == auto_model_choice ? automatic : choice;
@@ -229,8 +222,7 @@ std::string model_shown(std::string_view model) {
     if (!file) {
         return std::string(model);
     }
-    // Either separator: a path saved on Windows has backslashes, and one
-    // read on another system is still that path.
+    // Accept both '/' and '\\' so paths saved on Windows still normalize on other platforms.
     const std::string_view name = file->substr(file->find_last_of("/\\") + 1);
     for (const BuiltinModel& builtin : builtin_models) {
         const std::string_view bundled = builtin.file.substr(builtin.file.find_last_of('/') + 1);
@@ -259,8 +251,7 @@ std::string resolve_model(const VmafOptions& options, int width, int height) {
 }
 
 std::string v1_model_for_resolution(int width, int height) {
-    // Below 4K, the 1080p model at three screen heights; at 4K, the 4K model
-    // at one and a half: the conditions v0.6.1's two models were made for.
+    // Match v0.6.1 Auto viewing conditions: 1.5H at 4K, 3H below 4K.
     return builtin_choice(is_uhd(width, height) ? "vmaf_v1_1d5h_2160" : "vmaf_v1_3d0h");
 }
 
@@ -269,8 +260,7 @@ std::string resolve_v1_model(const VmafOptions& options, int width, int height) 
 }
 
 std::string hdr_model_for_resolution(int width, int height) {
-    // As VMAF v1's Auto: at 4K the 4K model at one and a half screen
-    // heights, below it the 1080p model at three.
+    // Match VMAF v1 Auto viewing conditions: 1.5H at 4K, 3H below 4K.
     return builtin_choice(is_uhd(width, height) ? "hdr_vmaf_1d5h_2160" : "hdr_vmaf_3d0h");
 }
 

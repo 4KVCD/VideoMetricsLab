@@ -20,10 +20,8 @@ namespace vml {
 
 namespace alignment_parts {
 
-// Frames [first, end) of `whole`, as a read of them alone hands them over: the frames, whether the video ended
-// before `end`, and stopped where `enough` says (asked after each frame, as the readers ask it; not the video's
-// end then). Nothing where `whole` does not hold them: they start before it or past its end, or go on past an
-// end it did not reach.
+// Slices frames [first, end) out of `whole` (honoring `enough` per frame),
+// returning nullopt if `whole` does not cover the requested span.
 std::optional<Fingerprints> cut_frames(const Fingerprints& whole, long long first, long long end,
                                        const std::function<bool(const Fingerprints&)>& enough) {
     if (first < whole.first || first > whole.end() || (end > whole.end() && !whole.reached_end)) {
@@ -55,15 +53,15 @@ std::optional<Fingerprints> cut_frames(const Fingerprints& whole, long long firs
 
 namespace {
 
-// A block's fingerprints as vectors: each frame less its mean, and each
-// frame's difference from the one before (none for the block's first).
+// Precomputed zero-mean spatial vectors and frame-to-frame temporal difference
+// vectors with their squared L2 norms (energies).
 struct Prepared {
     long long first = 0;
     long long count = 0;
     std::size_t size = 0;
-    std::vector<float> picture;  // count x size
+    std::vector<float> picture;  // count * size
     std::vector<float> picture_energy;
-    std::vector<float> motion;   // count x size; frame 0's is zero
+    std::vector<float> motion;   // count * size; frame 0 is zero
     std::vector<float> motion_energy;
     bool has_motion(long long number) const { return number > first; }
 };
@@ -122,7 +120,7 @@ float dot(const float* a, const float* b, std::size_t n) {
 }
 
 struct OffsetScore {
-    double combined = -2.0;  // below any real score: not enough overlap
+    double combined = -2.0;  // sentinel below any valid score (insufficient overlap)
     double spatial = 0.0;
     double temporal = 0.0;
     long long overlap = 0;
@@ -155,8 +153,7 @@ OffsetScore score_offset(const Prepared& test, long long test_first, long long t
         return score;
     }
     score.spatial = picture_num / picture_den;
-    // Motion counts where there is some: a still window's differences are
-    // its noise, which says nothing of where it is.
+    // Only use temporal correlation when motion exceeds noise floor; still scenes fall back to spatial.
     const bool moves = motion_frames > 0 && motion_den / (2.0 * static_cast<double>(motion_frames) *
                                                           static_cast<double>(n)) >= still_energy;
     score.temporal = moves ? motion_num / motion_den : score.spatial;
@@ -172,7 +169,7 @@ std::vector<bool> content_frames(const Fingerprints& prints, const AlignmentOpti
     std::vector<bool> content(static_cast<std::size_t>(prepared.count));
     for (long long k = 0; k < prepared.count; ++k) {
         const double detail = std::sqrt(prepared.picture_energy[static_cast<std::size_t>(k)] / n);
-        // The first frame's motion is the second's.
+        // Use frame 1's motion as a proxy for frame 0.
         const long long m = k == 0 ? std::min(1LL, prepared.count - 1) : k;
         const double motion = m > 0 ? std::sqrt(prepared.motion_energy[static_cast<std::size_t>(m)] / n) : 0.0;
         content[static_cast<std::size_t>(k)] = detail >= options.detail && motion >= options.motion;
@@ -233,24 +230,24 @@ std::vector<signed char> frame_states(const Fingerprints& test, const Fingerprin
     const std::vector<bool> test_content = content_frames(test, options);
     const std::vector<bool> reference_content = content_frames(reference, options);
     const std::size_t n = t.size;
-    // Detail enough to tell pictures apart: a dim scene's or a fade's fingerprint is mostly an encode's noise.
+    // Require sufficient spatial detail; dim scenes/fades are dominated by encoding noise.
     const double clear = options.frame_detail * options.frame_detail * static_cast<double>(n);
     for (long long frame = test.first; frame < test.end(); ++frame) {
         const long long other = frame - offset;
         if (other < reference.first || other >= reference.end()) {
-            continue;  // nothing of the reference's there
+            continue;  // out of reference bounds
         }
         const auto tk = static_cast<std::size_t>(frame - test.first);
         const auto rk = static_cast<std::size_t>(other - reference.first);
         signed char& state = states[tk];
         if (test_content[tk] != reference_content[rk]) {
-            // A still card or a held picture against the film's moving pictures, or the other way.
+            // Static/black frame paired against moving content (or vice versa).
             const bool moving_clear = test_content[tk] ? t.picture_energy[tk] >= clear : r.picture_energy[rk] >= clear;
             state = moving_clear ? -1 : 0;
             continue;
         }
         if (!test_content[tk] || t.picture_energy[tk] < clear || r.picture_energy[rk] < clear) {
-            continue;  // black, stills, or too little detail on either side: says nothing
+            continue;  // both static/black or insufficient detail: inconclusive
         }
         const double energy = static_cast<double>(t.picture_energy[tk]) + r.picture_energy[rk];
         const double spatial = 2.0 * dot(t.picture.data() + tk * n, r.picture.data() + rk * n, n) / energy;
@@ -280,7 +277,7 @@ WindowMatch match_window(const Fingerprints& test, long long test_first, long lo
         return match;
     }
     if (reference.count() == 0) {
-        match.verdict = WindowMatch::Verdict::no_match;  // looked for past the reference's end: not there
+        match.verdict = WindowMatch::Verdict::no_match;  // search window falls past reference EOF
         return match;
     }
     {
@@ -296,7 +293,7 @@ WindowMatch match_window(const Fingerprints& test, long long test_first, long lo
     const long long needed = std::max(1LL, (test_end - test_first) / 2);
     const double still_energy = options.motion * options.motion / 4;
     std::vector<OffsetScore> scores(static_cast<std::size_t>(offset_max - offset_min + 1));
-    // The offsets shared among threads: each is a few hundred thousand dot products.
+    // Evaluate candidate offsets in parallel across worker threads.
     const unsigned threads = std::max(1U, std::min(8U, std::thread::hardware_concurrency()));
     std::atomic<long long> next{offset_min};
     {
@@ -309,7 +306,7 @@ WindowMatch match_window(const Fingerprints& test, long long test_first, long lo
                 }
             },
             "Alignment");
-    }  // waits for them
+    }  // join worker threads
     std::size_t best = 0;
     for (std::size_t i = 1; i < scores.size(); ++i) {
         if (scores[i].combined > scores[best].combined) {
@@ -335,9 +332,7 @@ WindowMatch match_window(const Fingerprints& test, long long test_first, long lo
         }
     }
     {
-        // The PSNR check's frames: those of the window with the most motion, where a wrong offset shows
-        // (a still has the same PSNR at every offset), among those the reference has at this offset and the
-        // ones beside it.
+        // Pick the highest-motion sub-window for PSNR confirmation (stills have identical PSNR at adjacent offsets).
         const long long span = std::min<long long>(options.confirm_frames, test_end - test_first);
         const long long low = std::max(test_first, reference.first + match.offset + 1);
         const long long high = std::min(test_end, reference.end() + match.offset - 1);

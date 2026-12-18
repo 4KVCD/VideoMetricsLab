@@ -32,7 +32,7 @@ int write_document(const std::filesystem::path& file, const nlohmann::ordered_js
 
 int settings_command(const SettingsArguments& arguments, const ChosenSettings& chosen) {
     const std::filesystem::path file = python_path(arguments.items.front());
-    if (arguments.action != "import") {  // import writes the settings file it reads, as it is asked to
+    if (arguments.action != "import") {  // `import` intentionally updates the settings file it reads.
         std::vector<InputFile> inputs;
         add_settings_input(inputs, arguments.profile);
         if (const std::optional<std::string> wrong = output_files_refusal({{"FILE", arguments.items.front()}}, inputs)) {
@@ -71,7 +71,7 @@ int settings_command(const SettingsArguments& arguments, const ChosenSettings& c
         print_error(error.what());
         return exit_input;
     }
-    if (arguments.profiles_only) {  // the window's Import profiles...
+    if (arguments.profiles_only) {  // Matches the GUI's "Import profiles..." action.
         incoming.settings = nlohmann::ordered_json::object();
         incoming.kind.reset();
     }

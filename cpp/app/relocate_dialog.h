@@ -1,9 +1,6 @@
-// Saved Results' "Relocate files...": the saved paths of files that moved,
-// or are reached another way (a drive that became a share), rewritten from
-// one folder to another (saved_relocation.h). A preview first: each saved
-// result with a file under the old folder, the file at its new path checked
-// to be the one scored; only those found the same can be ticked, and only
-// those ticked are rewritten. `vml-cli saved relocate FROM TO` does the same.
+// "Relocate files..." dialog for Saved Results (GUI equivalent of `vml-cli saved relocate`).
+// Previews saved comparisons under an old folder, verifies moved files at the
+// new folder match the scored files, and rewrites paths for checked rows.
 #pragma once
 
 #include <QFutureWatcher>
@@ -29,27 +26,21 @@ namespace vml::app {
 
 class RelocateDialog : public AppDialog {
 public:
-    // `base`: the saved results' folder. `suggested`: folders to offer as the
-    // old one (those whose references are not found, most first). `locked`:
-    // whether a run uses a saved result now (left as it is). `choose_folder`:
-    // the folder picker (Dialogs').
+    // `base`: saved-results directory; `suggested`: missing reference folders;
+    // `locked`: returns true if an active run is using a saved folder.
     RelocateDialog(QWidget* parent, std::filesystem::path base, const QStringList& suggested,
                    std::function<bool(const std::filesystem::path&)> locked,
                    std::function<QString(const QString&, const QString&)> choose_folder);
     ~RelocateDialog() override;
 
-    // How many saved results were rewritten (0 until Rewrite paths).
     int rewritten() const { return rewritten_; }
 
-    // For tests: the plan shown, and which rows are ticked.
     const std::vector<PlannedRelocation>& plan() const { return plan_; }
     std::vector<bool> ticked() const;
     void preview();
     void rewrite();
 
-    // Not while Rewrite paths runs (Close, Escape or the title bar's X):
-    // closed then, the dialog would say 0 rewritten, and Saved Results would
-    // not refresh to the new paths.
+    // Block closing while `writing_` is active so rewritten_ and Saved Results stay consistent.
     void reject() override;
 
 private:
@@ -68,14 +59,13 @@ private:
     QPushButton* close_button_ = nullptr;
     QFutureWatcher<std::vector<PlannedRelocation>>* planning_ = nullptr;
     QFutureWatcher<std::vector<RelocationResult>>* writing_ = nullptr;
-    CancelToken preview_cancel_;  // stops the preview, and a whole stream being read for it
-    // How far the preview, then the rewriting, is: files checked or results
-    // rewritten, of how many (0: not known yet).
+    CancelToken preview_cancel_;
+    // Shared atomic progress counters for background preview and rewrite tasks.
     std::shared_ptr<std::atomic<int>> done_ = std::make_shared<std::atomic<int>>(0);
     std::shared_ptr<std::atomic<int>> total_ = std::make_shared<std::atomic<int>>(0);
     std::vector<PlannedRelocation> plan_;
     int rewritten_ = 0;
-    int locked_out_ = 0;  // of those ticked, how many a run had taken by Rewrite paths
+    int locked_out_ = 0;  // Checked rows skipped because a run locked them before rewrite().
 };
 
 }  // namespace vml::app

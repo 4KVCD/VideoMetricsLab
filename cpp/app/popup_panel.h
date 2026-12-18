@@ -1,8 +1,6 @@
-// A panel a button opens as a popup (Qt::Popup): Add/remove metrics'
-// (MetricsPanel) and the tab bar's Export panel (ExportPanel). It closes on
-// a press outside it or on Esc; a second click on its button closes it too.
-// Its button is drawn pressed while it is open, as a Qt button's menu holds
-// its button down (docs/ARCHITECTURE.md, "Buttons that open a panel").
+// Base class for button-anchored Qt::Popup panels (MetricsPanel, ExportPanel).
+// Closes on outside press, Esc, or re-clicking its anchor button, and holds
+// the anchor button visually pressed while open (see docs/ARCHITECTURE.md).
 #pragma once
 
 #include <QFrame>
@@ -25,26 +23,16 @@ public:
     explicit PopupPanel(QWidget* parent = nullptr);
     ~PopupPanel() override;
 
-    // The button that opens the panel: a press on it while the panel is open
-    // closes the panel, and is not passed on to the button, whose click would
-    // open it again at once. A press anywhere else outside the panel closes
-    // it and still reaches what it lands on (a tab clicked is switched to).
-    // A button anchor is held down while the panel is open, however it was
-    // opened or closed.
+    // Associate an anchor widget: clicking it while open closes the panel
+    // without re-opening, and button anchors stay visually pressed while open.
     void set_anchor(QWidget* anchor);
 
-    // Opens a panel (`open`) on `button`'s press, as Qt opens a button's
-    // menu, not on its click: a click's release comes a whole press later
-    // (80-150 ms as people click), which reads as lag. The button stays down
-    // from the press, and the panel keeps it so until it closes, as the
-    // popup takes the release. `pressed` alone, for a click() (UI
-    // Automation's Invoke) and Space emit it too: each opens the panel once.
+    // Trigger `open` on `button`'s press (matching QMenu feel without release
+    // lag) and install a filter that swallows the closing click on the anchor.
     static void open_on_press(QAbstractButton* button, std::function<void()> open);
 
-    // Opens it under `anchor`, its right edge on the anchor's (as the Export
-    // panel opens), or its left edge on the anchor's (`left_edges`, for a
-    // button at a card's left), kept on screen: above the anchor where there
-    // is no room below. `anchor` becomes its anchor (set_anchor).
+    // Position and show below `anchor` (right-aligned by default, or left-aligned
+    // when `left_edges` is true), flipping above if out of screen room.
     void open_under(QWidget* anchor, bool left_edges = false);
 
 protected:
@@ -54,11 +42,10 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
-    // The anchor drawn down while the panel is open (a button's), or up.
     void hold_anchor_down(bool down);
 
     QPointer<QWidget> anchor_;
-    QMetaObject::Connection anchor_released_;  // its released signal's, set_anchor's
+    QMetaObject::Connection anchor_released_;
 };
 
 }  // namespace vml::app

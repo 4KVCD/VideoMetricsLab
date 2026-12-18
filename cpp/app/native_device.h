@@ -1,8 +1,6 @@
-// What Video Compare's native playback runs on: the bundled FFmpeg
-// libraries, loaded once, and the one GPU device the decoders decode on and
-// the presenter draws with, Direct3D 11's on Windows, Metal's on macOS. Both
-// decoding and drawing take the device's lock, never held while waiting for
-// the display.
+// Shared GPU device and bundled FFmpeg library loader for Video Compare's
+// native playback (D3D11 on Windows, Metal + VideoToolbox on macOS). Decoding
+// and presenting synchronize via `lock()`, never held across display waits.
 #pragma once
 
 #ifdef _WIN32
@@ -24,26 +22,20 @@ struct __CVBuffer;
 
 namespace vml::app {
 
-// Loads the bundled FFmpeg libraries (tools/ffmpeg), once per process, by
-// their paths, so that the app's calls into them, which load them by name
-// only when first made, find them loaded. Returns why they cannot be used,
-// or nothing when they can.
+// Load bundled FFmpeg libraries from tools/ffmpeg once per process so delay-
+// loaded calls resolve them. Returns an error message on failure, or nullopt.
 std::optional<std::string> load_ffmpeg_libraries();
 
 #ifdef _WIN32
 class NativeDevice {
 public:
-    // The session's device on the first GPU (adapter 0, or VML_GPU_VENDOR's
-    // first: platform::first_gpu_adapter), made the first time and again once
-    // lost (a GPU reset). Making one
-    // takes about 0.14 s while the driver loads, so it is not made per
-    // comparison. Throws std::runtime_error when there is none.
+    // Return the process-wide D3D11 device (created lazily and recreated if
+    // lost; ~140 ms driver init). Throws std::runtime_error on failure.
     static std::shared_ptr<NativeDevice> shared();
-    // Lets go of the session's device: it goes once nothing else holds it,
-    // and shared() makes another.
+    // Drop the shared reference; a new device is created on the next shared() call.
     static void release_shared();
 
-    // A device on the GPU DXGI lists `adapter`th (the tests try each).
+    // Create a device on DXGI adapter `adapter` (tests iterate adapters).
     explicit NativeDevice(unsigned adapter = 0);
     ~NativeDevice();
     NativeDevice(const NativeDevice&) = delete;
@@ -51,18 +43,14 @@ public:
 
     ID3D11Device* device() const { return device_.Get(); }
     ID3D11DeviceContext* context() const { return context_.Get(); }
-    // FFmpeg's D3D11VA device over it, for the decoders (a reference of
-    // their own each).
+    // FFmpeg D3D11VA hardware device context shared by decoders.
     AVBufferRef* hardware() const { return hardware_; }
-    // Whether its decoders keep reference pictures of their own, which a
-    // flush by FFmpeg leaves in them: no, they are told them with each picture.
+    // D3D11VA passes reference lists explicitly per frame, so flushes don't leak stale refs.
     static constexpr bool keeps_references = false;
-    // The lock every use of the device's immediate context takes: FFmpeg's
-    // decoding (given it as its lock), uploads and the presenter's drawing.
+    // Synchronizes immediate-context use across FFmpeg decode, uploads, and presentation.
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const;
-    // The codecs the GPU's Direct3D 11 video decoding takes, as the self-test
-    // names them ("H.264", "HEVC 10-bit"...).
+    // Hardware-supported D3D11 video decoder names ("H.264", "HEVC 10-bit", ...).
     std::vector<std::string> gpu_decoders() const;
 
 private:
@@ -72,16 +60,13 @@ private:
     std::recursive_mutex mutex_;
 };
 #else
-// A picture on macOS: a CoreVideo pixel buffer (CVPixelBufferRef), on an
-// IOSurface the GPU reads, NV12 or P010's layout ('420v'/'420f', 'x420'/'xf20').
+// CoreVideo pixel buffer (CVPixelBufferRef) backed by an IOSurface (NV12 or P010).
 using PixelBuffer = ::__CVBuffer*;
-// Holds a pixel buffer for as long as it lives.
 using HeldPixelBuffer = std::shared_ptr<::__CVBuffer>;
 
 class NativeDevice {
 public:
-    // The session's device, the Mac's GPU, made the first time. Throws
-    // std::runtime_error when there is none.
+    // Return the process-wide Metal/VideoToolbox device; throws if unavailable.
     static std::shared_ptr<NativeDevice> shared();
     static void release_shared();
 
@@ -90,29 +75,21 @@ public:
     NativeDevice(const NativeDevice&) = delete;
     NativeDevice& operator=(const NativeDevice&) = delete;
 
-    // id<MTLDevice>, and a CVMetalTextureCacheRef over it: what the presenter
-    // and the scaler read pictures with (native_device_mac.mm).
+    // Raw id<MTLDevice> and CVMetalTextureCacheRef for presenter and scaler.
     void* metal() const { return metal_; }
     void* texture_cache() const { return texture_cache_; }
-    // FFmpeg's VideoToolbox decoding device, for the decoders (a reference
-    // of their own each).
+    // FFmpeg VideoToolbox hardware device context.
     AVBufferRef* hardware() const { return hardware_; }
-    // As on Windows: yes, FFmpeg (9.0.2) tells VideoToolbox of no flush.
+    // FFmpeg 9.0.2 does not flush VideoToolbox's internal reference list.
     static constexpr bool keeps_references = true;
-    // The lock the device's work takes, as on Windows: the scaler's and the
-    // presenter's.
+    // Synchronizes texture cache, scaler, and presenter work.
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const { return false; }
-    // The codecs VideoToolbox decodes on this Mac's GPU, as the self-test
-    // names them ("H.264", "AV1"...).
+    // Hardware-supported VideoToolbox decoder names ("H.264", "AV1", ...).
     std::vector<std::string> gpu_decoders() const;
-    // A pixel buffer `width` x `height` (even) for a picture, 10-bit
-    // (P010's layout) or 8 (NV12's), from pools kept for each size and
-    // format; nothing when none can be made.
+    // Allocate a pooled even-sized NV12 (8-bit) or P010 (10-bit) CVPixelBuffer.
     HeldPixelBuffer take_buffer(int width, int height, bool ten_bit);
-    // The part `crop` (x, y, width, height) of `picture` scaled to `size`, by
-    // the GPU (an area filter, each output pixel the average of the source
-    // pixels it covers); nothing when it cannot be.
+    // Crop (`x, y, w, h`) and area-filter `picture` to `size` on the GPU.
     HeldPixelBuffer scale(PixelBuffer picture, const std::array<int, 4>& crop, std::pair<int, int> size);
 
 private:

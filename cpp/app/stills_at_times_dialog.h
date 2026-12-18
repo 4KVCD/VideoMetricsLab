@@ -1,9 +1,6 @@
-// Video Compare's "Frame pairs at times..." (Save stills' Save as...): the
-// pair shown saved as stills at a list of times on the reference's own clock,
-// typed or loaded from a text file, as compared or at each video's own
-// resolution, into a folder. The panel saves them in the background
-// (FrameComparePanel::save_stills_at); the dialog says how far it has got and
-// can stop it. `vml-cli stills REFERENCE TEST --at TIMES` does the same.
+// "Frame pairs at times..." dialog in Video Compare: saves reference + test stills at
+// user-entered or file-loaded reference timestamps, either at compared or native resolution.
+// Delegates background saving to FrameComparePanel::save_stills_at(); matches `vml-cli stills --at`.
 #pragma once
 
 #include <optional>
@@ -24,21 +21,20 @@ class StillsAtTimesDialog : public AppDialog {
 public:
     StillsAtTimesDialog(FrameComparePanel& panel, FrameComparePanel::Host& host);
 
-    // The controls, for tests.
+    // Test accessors.
     QPlainTextEdit* times() const { return times_; }
     QLineEdit* folder() const { return folder_; }
     QLabel* status() const { return status_; }
     QPushButton* save_button() const { return save_; }
     QPushButton* close_button() const { return close_; }
 
-    // The pairs the times are, in order, a time given twice once; nothing,
-    // with the reason in the status line, where one is not a time or past
-    // the pair's frames, or none is given.
+    // Parses and deduplicates entered timestamps into StillPairs, or reports the first error
+    // in `status_` and returns nullopt.
     std::optional<std::vector<StillPair>> pairs();
-    // Save: the pairs saved, if they are all good and a folder is given.
+    // Validates inputs and starts saving still pairs via FrameComparePanel::save_stills_at().
     void save();
 
-    // While saving: stops it (the pairs written are kept) rather than closing.
+    // Stops an in-progress save (keeping already-written files) instead of closing the dialog.
     void reject() override;
 
 private:
@@ -52,8 +48,8 @@ private:
     QPushButton* save_ = nullptr;
     QPushButton* close_ = nullptr;
     bool saving_ = false;
-    bool started_here_ = false;  // the save running is this dialog's
-    bool told_ = false;          // its outcome is in the status line (saved or failed)
+    bool started_here_ = false;  // True while tracking a save started by this dialog
+    bool told_ = false;          // True once still_saved or still_failed wrote the outcome to status_
 };
 
 }  // namespace vml::app

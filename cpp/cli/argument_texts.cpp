@@ -544,8 +544,8 @@ options:
                         and SSIMULACRA2 and Butteraugli rather than on the GPU
                         where one can
 )"
-// (Two literals: MSVC takes at most 16,380 bytes in one, error C2026. The
-// test SourceLimits.StringLiteralsFitMsvc holds every literal under it.)
+// Split into two string literals because MSVC limits a single literal to 16,380 bytes (C2026);
+// verified by SourceLimits.StringLiteralsFitMsvc.
 R"(  --no-gpu-decode       decode the videos on the CPU
   --gpu-decode {auto,nvidia,intel,amd}
                         decode the videos on the GPU: auto, the first GPU

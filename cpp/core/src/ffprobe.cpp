@@ -34,8 +34,7 @@ using namespace ffprobe_parts;
 
 namespace ffprobe_parts {
 
-// ffprobe's output for `command` (ffprobe reading `path`), within `limit`.
-// Throws ProbeError, with why, when it cannot be had, and Cancelled.
+// Runs ffprobe with timeout and cancellation; throws ProbeError on failure or Cancelled.
 std::string run_ffprobe(const std::vector<std::string>& command, const std::filesystem::path& path,
                         std::chrono::seconds limit, const CancelToken& cancel) {
     const std::string& ffprobe = command.front();
@@ -86,9 +85,8 @@ int packet_sample_seconds(long long bits_per_second) {
 }
 
 PacketSample packet_sample_from_csv(std::string_view packets, double seconds) {
-    // The most of the bytes the packets span that may be the container's: a
-    // larger share is no container's (MPEG-TS's is about 5 %), but a stretch
-    // the sample's packets do not cover.
+    // Cap estimated container overhead at 50% (anything higher reflects gaps in
+    // sampled packets rather than container framing).
     constexpr double most_overhead = 0.5;
     PacketSample sample;
     sample.seconds = seconds;
@@ -97,10 +95,7 @@ PacketSample packet_sample_from_csv(std::string_view packets, double seconds) {
     long long past_last_byte = 0;
     int placed = 0;
     for (const std::string_view line : python_splitlines(packets)) {
-        // ffprobe's order, not the one asked for: the stream's index, the
-        // packet's size, its place in the file ("N/A" for a packet with
-        // none: MPEG-TS's audio frames split from a PES packet), then
-        // possibly more fields (side data).
+        // ffprobe CSV columns are fixed in stream_index, size, pos order (plus optional side data).
         const std::size_t first = line.find(',');
         const std::size_t second = first == line.npos ? line.npos : line.find(',', first + 1);
         if (second == line.npos) {
@@ -135,10 +130,7 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
 
 namespace {
 
-// The text of the packet listing `command` asks ffprobe for (`listing`: its
-// options), listed in this process where FFmpeg here reads the file as
-// ffprobe does (packets_listed_here; `format_name`: ffprobe's name of its
-// format, empty where not known), else by ffprobe (run_ffprobe).
+// Lists packets in-process when possible, otherwise shells out to ffprobe.
 std::string listed_packets_text(const PacketListing& listing, const std::vector<std::string>& command,
                                 const std::filesystem::path& path, const std::string& format_name,
                                 std::chrono::seconds limit, const CancelToken& cancel) {
@@ -150,14 +142,9 @@ std::string listed_packets_text(const PacketListing& listing, const std::vector<
     return run_ffprobe(command, path, limit, cancel);
 }
 
-// The packets of the file's first seconds (packet_sample_seconds of a file
-// of `bits_per_second`), for the rates of the streams that state none (Opus
-// and subtitles in Matroska) and the container's own share: the whole file
-// is not read (a 2-hour film's first two minutes, 7 to 13 MB, took 0.14 to
-// 0.6 s; seeking to other points in an FFmpeg-written Matroska file read
-// most of it). A start that is not typical of the film is a few percent off
-// its average (audio 108.7 against 112.9 kb/s), under 1 % of the video's
-// rate. None where they cannot be read.
+// Samples packets from the start of the file (packet_sample_seconds) to
+// estimate non-video stream bitrates and container overhead without scanning
+// the whole file. Returns nullopt on failure.
 std::optional<PacketSample> sampled_packets(const std::filesystem::path& path, const std::string& format_name,
                                             long long bits_per_second, const std::string& ffprobe,
                                             const CancelToken& cancel) {
@@ -217,9 +204,8 @@ bool listed_sizes_differ(std::string_view listed, int width, int height) {
 
 namespace {
 
-// Whether any of an AV1 video's first pictures is coded at another size than
-// its header says (VideoInfo::coded_at_another_size), as decoded in software.
-// Not known, as for a file ffprobe cannot decode: as its header says.
+// Checks whether any of an AV1 stream's first 8 frames is coded at a different
+// resolution than the stream header declares.
 bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     std::string listed;
     try {
@@ -232,10 +218,8 @@ bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe
     return listed_sizes_differ(listed, info.width, info.height);
 }
 
-// The rate of a video's pictures where it has soft pulldown (VideoInfo::
-// soft_pulldown): 24000/1001 where the stream is timed at NTSC's rates, 24
-// where at whole ones. ffprobe decodes its first 12 packets' pictures (65 ms
-// for a 1080 MPEG-2 video); nothing where it has none or they cannot be read.
+// Detects 3:2 soft pulldown from the first 12 frames' repeat_pict flags,
+// returning 24 or 24000/1001 fps (or nullopt if not soft pulldown).
 std::optional<double> soft_pulldown_rate(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     if (!may_have_soft_pulldown(info, info.field_order)) {
         return std::nullopt;
@@ -297,9 +281,9 @@ std::optional<std::vector<long long>> first_timestamps(const VideoInfo& info, co
     }
 }
 
-// Whether a file's timestamps are in decoding order: its packets' stamps
-// only rise as stored (cheap: read, not decoded), and, decoded, its pictures'
-// go back. Raw streams carry no stamps of their own and are not asked.
+// Detects files whose container timestamps are stored in decoding order (DTS)
+// rather than display order (PTS): packet PTS strictly rises while decoded frame
+// PTS goes backwards. Skipped for raw streams and non-reordered streams.
 bool stamped_in_decoding_order(const VideoInfo& info, std::string_view probe_json, const std::string& ffprobe,
                                const CancelToken& cancel) {
     if (info.is_raw_stream() || !reorders_pictures(probe_json)) {
@@ -352,13 +336,8 @@ std::string format_and_streams(const std::filesystem::path& path, const std::str
     return run_ffprobe(command, path, std::chrono::seconds(60), cancel);
 }
 
-// A Matroska video's lead_in (matroska_lead_in) where its first stored
-// picture is not its first shown one. FFmpeg's start_time for Matroska is
-// the first stored packet's time, but a stream that opens with leading
-// pictures, as libvvenc's do, stores its key picture (at 0.958 s in a 24 fps
-// VVenC encode) before pictures shown from 0: the lead_in would drop 23 of
-// its frames from its length. The earliest of its first packets' times is
-// its first shown picture's; the lead_in stays where they cannot be read.
+// Adjusts Matroska lead_in when the first stored packet isn't the earliest
+// displayed picture (e.g. VVenC open-GOP leading pictures before the keyframe).
 double first_shown_lead_in(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     command.insert(command.end(), {"-select_streams", std::string(video_stream), "-read_intervals", stamps_judged,
@@ -373,9 +352,8 @@ double first_shown_lead_in(const VideoInfo& info, const std::string& ffprobe, co
     return earliest ? std::clamp(*earliest, 0.0, info.lead_in) : info.lead_in;
 }
 
-// The reads of a video's first packets that follow its format's (probe_video), and their answers. Each needs only
-// what the format said (`probed`), and none reads another's answer. Each is a short ffprobe run, mostly the
-// program's own start (~50 ms), so side by side they take about the longest one's time, not their sum.
+// Runs follow-up head probes (rate sample, timestamp order, lead-in, AV1 coded
+// size, soft pulldown) concurrently to overlap ffprobe startup latency (~50 ms each).
 class HeadReads {
 public:
     // `sample_rate`: the packet sample for the video's rate is read too (RateSample::now).

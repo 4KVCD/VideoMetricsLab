@@ -1,7 +1,6 @@
-// The bitrate command: each video's video stream read with ffprobe as the
-// Bitrate Viewer tab reads it (vml/bitrate.h): its codec, length, frames and
-// bitrate (the average, and the lowest and highest one-second bitrate), as a
-// table or JSON, and with --csv its graphs' figures as CSV files.
+// The `bitrate` subcommand: inspects video stream packets via ffprobe (matching
+// the Bitrate Viewer tab, vml/bitrate.h) and outputs summary tables, JSON, or
+// per-frame/per-second/per-GOP CSV files.
 #pragma once
 
 #include <filesystem>
@@ -20,58 +19,49 @@
 
 namespace vml::cli {
 
-// Runs the bitrate command with `chosen` settings; returns the exit code: 0
-// when every video was read, 1 when a file could not be written, 2 for a
-// wrong command, 4 when a video was not read, 130 for Ctrl+C.
+// Runs `bitrate` with `chosen` settings; returns exit code 0 on success,
+// 1 on file write error, 2 on usage error, 4 if a video could not be read,
+// or 130 on Ctrl+C.
 int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen);
 
-// A video of the command: what ffprobe says of it and its packets, or why it
-// could not be read.
+// Per-video result for `bitrate`: metadata and packet data, or an error.
 struct BitrateVideo {
     std::filesystem::path path;
     std::optional<VideoInfo> info;
     std::optional<BitrateData> data;
     std::string error;
-    std::string error_code{};  // error's (codes.h)
+    std::string error_code{};  // Machine-readable code from codes.h.
 };
 
-// --difference: the first video's bitrate minus the second's, from each
-// stream's start.
+// Bitrate delta for `--difference` (first video minus second, aligned from start).
 struct BitrateDifference {
     std::filesystem::path first;
     std::filesystem::path second;
-    double average_kbps = 0;                   // the whole streams' averages subtracted
-    std::optional<double> average_percent;     // that against the second's average; none when it is 0
-    std::optional<DifferenceSummary> seconds;  // of the seconds both have, by number (seconds_difference)
+    double average_kbps = 0;                   // Overall average bitrate difference (kbps).
+    std::optional<double> average_percent;     // Percentage difference vs second video (unset if second is 0).
+    std::optional<DifferenceSummary> seconds;  // Per-second delta over overlapping seconds.
 };
 
-// The difference of two videos both read; nothing otherwise.
+// Computes BitrateDifference when exactly two readable videos are given; otherwise std::nullopt.
 std::optional<BitrateDifference> bitrate_difference(const std::vector<BitrateVideo>& videos);
 
-// The videos read, as the command prints them: a row each, rates in Mb/s;
-// then the difference's table, if any.
+// Formats readable videos as a text table (rates in Mb/s), followed by the difference table if present.
 std::string bitrate_table(const std::vector<BitrateVideo>& videos,
                           const std::optional<BitrateDifference>& difference = std::nullopt);
 
-// The videos as the command writes them in JSON: each read one's figures (its
-// length, frames and bytes from its packets), each other's error; and the
-// difference, if any.
+// Serializes all video results (stats or error) and optional difference as JSON.
 nlohmann::ordered_json bitrate_json(const std::vector<BitrateVideo>& videos,
                                     const std::optional<BitrateDifference>& difference = std::nullopt);
 
-// The first video's three CSV files of its difference from the second in
-// `folder` (vml/bitrate.h's frame_difference_csv and step_difference_csv, of
-// the seconds' and groups of pictures' graphs), named
-// <first>_minus_<second>_bitrate_frames.csv and so on; the paths written.
-// Throws std::runtime_error when one cannot be written.
+// Writes per-frame, per-second, and per-GOP difference CSVs into `folder`
+// (`<first>_minus_<second>_bitrate_*.csv`) and returns the written paths.
+// Throws std::runtime_error on write failure.
 std::vector<std::filesystem::path> write_difference_csvs(const BitrateVideo& first, const BitrateVideo& second,
                                                          const std::filesystem::path& folder, bool adjust_start,
                                                          std::set<std::filesystem::path>& reserved);
 
-// A video's three CSV files in `folder` (vml/bitrate.h's frames_csv,
-// seconds_csv and gops_csv), named after its file with one name free for all
-// three (unique_output_paths); the paths written. Throws std::runtime_error
-// when one cannot be written.
+// Writes frames, seconds, and GOPs bitrate CSVs for `video` into `folder`
+// using collision-free filenames (unique_output_paths). Throws std::runtime_error on failure.
 std::vector<std::filesystem::path> write_bitrate_csvs(const BitrateVideo& video, const std::filesystem::path& folder,
                                                       bool adjust_start, std::set<std::filesystem::path>& reserved);
 

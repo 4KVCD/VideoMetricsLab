@@ -13,10 +13,8 @@ namespace {
 
 int sign(double value) { return (value > 0) - (value < 0); }
 
-// An end point's slope: Moler's three-point formula (Numerical Computing with
-// MATLAB, pchiptx.m), as scipy's _edge_case: 0 where it would turn against the
-// first secant, and at most three times that secant where the two secants
-// differ in sign, so that the curve does not overshoot.
+// Endpoint derivative using Moler's non-centered 3-point PCHIP formula
+// (matches scipy's _edge_case), clamped to prevent overshoot.
 double edge_slope(double h0, double h1, double m0, double m1) {
     const double slope = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
     if (sign(slope) != sign(m0)) {
@@ -28,9 +26,7 @@ double edge_slope(double h0, double h1, double m0, double m1) {
     return slope;
 }
 
-// The integral of the Hermite cubic of one interval (width h, values y0 and
-// y1, slopes d0 and d1) from its start to the fraction s of it: the integrals
-// of the four Hermite basis functions, weighted.
+// Analytical integral of a cubic Hermite segment of width `h` from 0 to normalized `s`.
 double hermite_integral(double h, double y0, double y1, double d0, double d1, double s) {
     const double s2 = s * s;
     const double s3 = s2 * s;
@@ -42,15 +38,14 @@ double hermite_integral(double h, double y0, double y1, double d0, double d1, do
     return h * (y0 * h00 + h * d0 * h10 + y1 * h01 + h * d1 * h11);
 }
 
-// A curve as PCHIP takes it: the scores ascending (x) and the log rates (y).
+// PCHIP curve with ascending scores (`x`) and log bitrates (`y`).
 struct Curve {
     std::vector<double> x;
     std::vector<double> y;
     std::vector<double> slopes;
 };
 
-// The curve of `points`, or why there is none; with `copies_once`, a point
-// exactly like another is left out (bd_rate).
+// Builds a PCHIP curve from `points`, optionally deduplicating identical (score, kbps) pairs.
 BdRateGap make_curve(std::span<const RatePoint> points, bool lower_is_better, Curve& curve, bool copies_once) {
     if (points.size() < 2) {
         return BdRateGap::too_few_points;
@@ -66,7 +61,7 @@ BdRateGap make_curve(std::span<const RatePoint> points, bool lower_is_better, Cu
     for (std::size_t index = 0; index < sorted.size(); ++index) {
         if (copies_once && index > 0 && sorted[index].score == sorted[index - 1].score &&
             sorted[index].kbps == sorted[index - 1].kbps) {
-            continue;  // the same encode twice: one point
+            continue;  // deduplicate identical encode point
         }
         if (index > 0 && sorted[index].score <= sorted[index - 1].score) {
             return BdRateGap::tied_scores;
@@ -83,7 +78,7 @@ BdRateGap make_curve(std::span<const RatePoint> points, bool lower_is_better, Cu
     return BdRateGap::none;
 }
 
-// The curve's integral from `lo` to `hi`, both within its scores.
+// Integrates `curve` over [lo, hi] (must lie within curve's x-range).
 double integral(const Curve& curve, double lo, double hi) {
     double total = 0.0;
     for (std::size_t index = 0; index + 1 < curve.x.size(); ++index) {
@@ -115,11 +110,10 @@ std::vector<double> pchip_slopes(std::span<const double> x, std::span<const doub
         secants[index] = (y[index + 1] - y[index]) / widths[index];
     }
     if (count == 2) {
-        return {secants[0], secants[0]};  // a straight line
+        return {secants[0], secants[0]};  // linear segment
     }
     std::vector<double> slopes(count, 0.0);
-    // Inside: the weighted harmonic mean of the two secants, 0 where they
-    // differ in sign or one is flat (a peak or plateau stays one)
+    // Interior slopes: weighted harmonic mean of adjacent secants (0 at local extrema/plateaus).
     for (std::size_t index = 1; index + 1 < count; ++index) {
         const double before = secants[index - 1];
         const double after = secants[index];
@@ -168,7 +162,7 @@ TargetResult setting_for_score(std::span<const SettingPoint> points, double scor
     const std::size_t last = x.size() - 1;
     double value = 0;
     if (score < x.front() || score > x.back()) {
-        // The straight line through the two encodes at that end
+        // Linear extrapolation from the two nearest endpoint encodes.
         const std::size_t from = score < x.front() ? 0 : last - 1;
         value = y[from] + (y[from + 1] - y[from]) / (x[from + 1] - x[from]) * (score - x[from]);
         result.extrapolated = true;
@@ -186,7 +180,7 @@ TargetResult setting_for_score(std::span<const SettingPoint> points, double scor
             const double s = (score - x[i]) / h;
             const double s2 = s * s;
             const double s3 = s2 * s;
-            // The Hermite cubic of the interval at the fraction s of it
+            // Evaluate cubic Hermite polynomial at normalized position `s`.
             value = (2 * s3 - 3 * s2 + 1) * y[i] + (s3 - 2 * s2 + s) * h * slopes[i] + (-2 * s3 + 3 * s2) * y[at] +
                     (s3 - s2) * h * slopes[at];
             result.bracket = std::pair{order[i], order[at]};
@@ -231,7 +225,7 @@ std::vector<RatePoint> pchip_curve(std::span<const RatePoint> points, bool lower
         while (index + 2 < curve.x.size() && x > curve.x[index + 1]) {
             ++index;
         }
-        // The interval's Hermite cubic at x: the four basis functions, weighted
+        // Evaluate cubic Hermite polynomial at `x`.
         const double h = curve.x[index + 1] - curve.x[index];
         const double t = (x - curve.x[index]) / h;
         const double t2 = t * t;

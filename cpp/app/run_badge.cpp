@@ -39,17 +39,13 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         break;
     case RunBadge::Phase::running: {
         if (cancelling) {
-            // As the status line says, paused or not (Cancel ends a paused
-            // run too), the bar where the run was at the click: not the
-            // progress of videos the cancel cut short.
+            // Show "Canceling..." even if paused, holding the progress bar where Cancel was clicked.
             look.fraction = std::clamp(counts.fraction, 0.0, 1.0);
             parts = {app::tr("Canceling...")};
             look.tone = BadgeLook::Tone::muted;
             break;
         }
-        // The number of the video being worked on, "Video 1 of 1", not of
-        // those finished, which reads as if nothing were under way; the range
-        // of those being worked on when several run at once.
+        // Show 1-based index (or range when multiple videos run concurrently) of active videos.
         const int first = std::min(counts.finished + 1, counts.total);
         const int last = std::min(counts.finished + std::max(1, counts.in_progress), counts.total);
         const QString working =
@@ -64,8 +60,8 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         break;
     }
     case RunBadge::Phase::done:
-        look.fraction = 1.0;  // every video is over, failed or not
-        // "Finished", as the run's end message and its notification say it
+        look.fraction = 1.0;  // Full bar once all videos have finished (including failures)
+        // Use "Finished" to match the status line and run-end notification wording.
         if (counts.failed > 0) {
             parts = {app::tr("Finished"), app::tr("{count} failed", {{"count", counts.failed}})};
             look.tone = BadgeLook::Tone::error;
@@ -75,7 +71,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         }
         break;
     case RunBadge::Phase::cancelled:
-        look.fraction = std::clamp(counts.fraction, 0.0, 1.0);  // where it stopped
+        look.fraction = std::clamp(counts.fraction, 0.0, 1.0);  // Hold bar where the run stopped
         parts = {app::tr("Canceled"),
                  app::tr("{done} of {total} finished", {{"done", counts.finished}, {"total", counts.total}})};
         look.tone = BadgeLook::Tone::muted;

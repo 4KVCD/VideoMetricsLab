@@ -1,7 +1,7 @@
-// The displays on Windows.
+// Windows display HDR state queries via QueryDisplayConfig / DisplayConfigGetDeviceInfo.
 #include "vml/platform/display.h"
 
-#include "text_windows.h"  // before the system's headers: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <vector>
 
@@ -9,8 +9,8 @@ namespace vml::platform {
 
 namespace {
 
-// The display configuration's requests and answers, laid out as Windows
-// lays them out (wingdi.h), for the two that older SDKs lack.
+// Local mirror of Windows wingdi.h DisplayConfig structs for older SDKs that
+// omit DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO and DISPLAYCONFIG_SDR_WHITE_LEVEL.
 struct DeviceInfoHeader {
     UINT32 type;
     UINT32 size;
@@ -20,14 +20,14 @@ struct DeviceInfoHeader {
 
 struct AdvancedColorInfo {
     DeviceInfoHeader header;
-    UINT32 value;  // bit 0: HDR supported; bit 1: HDR on
+    UINT32 value;  // bit 0: advancedColorSupported; bit 1: advancedColorEnabled.
     UINT32 color_encoding;
     UINT32 bits_per_color_channel;
 };
 
 struct SdrWhiteLevel {
     DeviceInfoHeader header;
-    ULONG level;  // in thousandths of 80 nits
+    ULONG level;  // SDR white level in thousandths of 80 nits (1000 = 80 nits).
 };
 
 constexpr UINT32 get_source_name = 1;      // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
@@ -49,8 +49,8 @@ DisplayHdrInfo query_display_hdr(void* window) {
         return info;
     }
 
-    // The active display paths; asked again if they change in between. Nothing is known, not even the monitor's name,
-    // if they cannot be listed.
+    // Query active display paths, retrying if display topology changes mid-call.
+    // Returns an empty DisplayHdrInfo (without device_name) if enumeration fails.
     std::vector<DISPLAYCONFIG_PATH_INFO> paths;
     std::vector<DISPLAYCONFIG_MODE_INFO> modes;
     bool listed = false;

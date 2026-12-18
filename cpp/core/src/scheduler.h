@@ -1,5 +1,5 @@
-// A run's two queues and the lanes that work through them (job_runner.cpp). Private
-// to vml_core.
+// CPU and GPU task queues and worker lanes for JobScheduler (job_runner.cpp).
+// Private to vml_core.
 #pragma once
 
 #include <array>
@@ -25,7 +25,7 @@
 
 namespace vml::job_parts {
 
-// `count` children of `cancel`, one for each job.
+// Creates `count` child CancelTokens linked to `cancel`, one per job.
 inline std::vector<CancelToken> job_tokens(const CancelToken& cancel, std::size_t count) {
     std::vector<CancelToken> tokens;
     tokens.reserve(count);
@@ -35,7 +35,7 @@ inline std::vector<CancelToken> job_tokens(const CancelToken& cancel, std::size_
     return tokens;
 }
 
-// Runs a list of videos' tasks in the CPU's and the GPU's queues.
+// Dispatches video comparison tasks across CPU and GPU worker lanes.
 class Scheduler {
 public:
     Scheduler(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
@@ -52,8 +52,7 @@ public:
 
     void run();
 
-    // Sends `cancelled` once: it means the run stopped, and when several
-    // videos are running they all stop together.
+    // Fires events.cancelled at most once when the overall run is cancelled.
     void report_cancelled_once() {
         if (!cancellation_reported_.exchange(true) && events.cancelled) {
             events.cancelled();
@@ -64,22 +63,21 @@ public:
     const TaskRunner& runner;
     const PerceptualRunner& perceptual_runner;
     const bool gpu_metrics_together;
-    const int gpu_capacity;  // the run's passes' (gpu_run_capacity)
+    const int gpu_capacity;  // concurrent GPU pass capacity (gpu_run_capacity)
     const CancelToken& cancel;
-    // Each job's token, a child of `cancel`, made before the run so that a
-    // job can be stopped alone at any time (JobScheduler::cancel_job).
+    // Per-job child tokens created upfront so individual jobs can be cancelled anytime.
     const std::vector<CancelToken> job_cancels;
 
 private:
-    using Picked = std::pair<JobRun*, std::size_t>;  // a video, and one of its tasks
-    // A task a lane has taken, with its share of the GPU's pass (the GPU's queue's).
+    using Picked = std::pair<JobRun*, std::size_t>;  // (video job, task index)
+    // Task dequeued by a lane, along with its GPU-pass share slot if on the GPU queue.
     struct Taken {
         JobRun* run;
         std::size_t task;
         std::optional<GpuShare> share;
     };
 
-    // What the tasks of one video wait for, to be sent to it.
+    // Updated wait reasons to emit for one video.
     struct WaitsToSend {
         JobRun* run;
         TaskWaits waits;
@@ -87,59 +85,53 @@ private:
 
     std::optional<Taken> next_task(Device pool);
     std::optional<Taken> take_next(Device pool);
-    // Whether no task waits in a queue or runs.
+    // True when both queues are empty and no tasks are running.
     bool all_done() const;
-    // What keeps task `task` of `run`, still in its queue, from starting now.
+    // Returns why queued `task` of `run` cannot start yet.
     TaskWait wait_of(const JobRun& run, std::size_t task) const;
-    // What the tasks of the videos in progress wait for, of those where it has changed since it was last asked.
+    // Collects wait-reason updates for in-progress videos whose wait state changed.
     std::vector<WaitsToSend> changed_waits();
-    // Whether video `index` runs a heavy_cpu task (MetricTask): it runs one at a time, in either queue.
+    // True if video `index` currently has a heavy_cpu task running on either queue.
     bool runs_heavy(std::size_t index) const;
     void drain_queue(Device pool);
     void drain_gpu_queue();
-    // Runs a task a lane has taken, then frees its place. False when an
-    // event's receiver failed (lane_error_): the lane stops.
+    // Executes `taken` and releases its slot; returns false if a callback threw (lane_error_).
     bool run_taken(Device pool, Taken taken);
 
     const std::vector<VmafJob>& jobs_;
     std::vector<std::unique_ptr<JobRun>> runs_;
     std::atomic<bool> cancellation_reported_{false};
-    // The scorers run in this process (no isolation program: the tests),
-    // where libvmaf's and Vship's state is not reentrant: the GPU's queue
-    // runs one task at a time, as before passes were shared.
+    // True when scoring in-process without child isolation (e.g. unit tests): libvmaf/Vship
+    // state is not reentrant, so the GPU queue runs strictly one task at a time.
     bool gpu_serial_ = true;
-    // The capacity the GPU's passes take tasks within: one task at a time with gpu_serial_, else the run's.
+    // Effective GPU pass capacity (1 when gpu_serial_, otherwise gpu_capacity).
     int pass_capacity() const { return gpu_serial_ ? gpu_pass_alone : gpu_capacity; }
-    // How the GPU's queue runs a video's tasks, for the run's first line in the log.
+    // Human-readable GPU concurrency summary for the run's startup log.
     std::string gpu_sharing_text() const {
         if (pass_capacity() == gpu_pass_alone) {
             return gpu_serial_ ? "one task at a time" : "one task at a time (integrated GPU)";
         }
         return "its tasks side by side while they fit one GPU pass (capacity " + std::to_string(gpu_capacity) + ")";
     }
-    // Guards what follows; `room_` is signalled whenever a lane may find
-    // room for a task.
+    // Protects scheduling state below; `room_` notifies lanes when capacity frees up.
     std::mutex mutex_;
     std::condition_variable room_;
     std::array<std::deque<Picked>, 2> queues_;
     std::array<int, 2> busy_{0, 0};
-    std::vector<Picked> running_;  // the tasks lanes have taken, until they end
-    // The GPU has no room for this run's next task though none of its own is on it: another run's passes are.
+    std::vector<Picked> running_;  // currently executing tasks across all lanes
+    // True when no local GPU task is running but another process/run holds GPU capacity.
     bool gpu_held_elsewhere_ = false;
     std::set<std::size_t> in_flight_;
-    // Each video's admission, by its index (run() makes them before any lane starts): whether a lane has taken
-    // any of its tasks, which puts it in progress, which of them, and what it was last told the others wait for.
+    // Per-video admission tracking: whether started, which tasks were taken, and last-sent waits.
     struct Admission {
         bool started = false;
         std::vector<bool> taken;
         std::vector<std::optional<TaskWait>> waits;
     };
     std::vector<Admission> admission_;
-    // Counts the changed_waits: two lanes may send theirs in the other order.
+    // Monotonic sequence number for wait-update events (ordered across lanes).
     unsigned long long waits_asked_ = 0;
-    // What ended a lane, to be thrown by run(). The other lanes then start
-    // no more tasks: the videos that lane left unfinished would hold their
-    // places in progress for good.
+    // First unhandled callback exception from any lane; halts further dispatches and rethrows in run().
     std::exception_ptr lane_error_;
 };
 

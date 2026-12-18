@@ -23,8 +23,7 @@ namespace vml::app {
 
 namespace {
 
-// dav1d's functions, from its library, loaded once for the life of the
-// process; or why they could not be.
+// Process-wide dynamically loaded dav1d function table.
 struct Dav1dLibrary {
     std::optional<platform::DynamicLibrary> library;
     QString problem;
@@ -39,8 +38,7 @@ struct Dav1dLibrary {
     void (*data_unref)(Dav1dData*) = nullptr;
     void (*picture_unref)(Dav1dPicture*) = nullptr;
 
-    // Loads the library at `path` and binds its functions, checking its API's
-    // major version.
+    // Load dav1d from `path`, bind entry points, and verify API major version.
     void load(const std::filesystem::path& path) {
         std::error_code ignored;
         if (!std::filesystem::is_regular_file(path, ignored)) {
@@ -81,8 +79,7 @@ const Dav1dLibrary& dav1d() {
     return functions;
 }
 
-// FFmpeg's pixel format for pictures of `layout` (I400 to I444, the same
-// values in dav1d and splot) and `depth`.
+// Map dav1d/splot pixel layout (I400..I444) and bit depth to AVPixelFormat.
 AVPixelFormat pixel_format(int layout, int depth) {
     static_assert(kDav1dI400 == kSplotI400 && kDav1dI444 == kSplotI444, "dav1d's and splot's layouts");
     const int index = depth == 8 ? 0 : depth == 10 ? 1 : depth == 12 ? 2 : -1;
@@ -98,22 +95,19 @@ AVPixelFormat pixel_format(int layout, int depth) {
     return layout >= kDav1dI400 && layout <= kDav1dI444 ? formats[layout][index] : AV_PIX_FMT_NONE;
 }
 
-// A dav1d decoder, as avcodec is asked.
+// Stateful dav1d wrapper implementing the avcodec send/receive contract.
 struct Dav1dDecoder {
     const Dav1dLibrary& api;
     void* context = nullptr;
-    // The sequence header, given before the first packet and again after
-    // each seek, in case the packets after it do not repeat it.
+    // Sequence header prepended before the first packet and after each seek.
     std::vector<std::uint8_t> sequence_header;
     bool header_due = true;
-    // The packet last sent, as much of it as the decoder has not taken yet.
+    // Unconsumed remainder of the last sent packet.
     Dav1dData pending{};
-    // Whether the decoder has been asked for a picture since it was last
-    // given data (see receive()).
+    // True after get_picture() has been called since the last send_data().
     bool asked_since_data = false;
-    // The picture last received, held until release().
+    // Currently held output picture (valid until release()).
     Dav1dPicture picture{};
-    // Whether the end of the stream was sent.
     bool finished = false;
     AVColorSpace matrix = AVCOL_SPC_UNSPECIFIED;
     AVColorRange range = AVCOL_RANGE_UNSPECIFIED;
@@ -126,10 +120,8 @@ struct Dav1dDecoder {
         }
         Dav1dSettings settings{};
         api.default_settings(&settings);
-        // As FFmpeg's libdav1d decoder sets it, and the software decoder: the
-        // operating point's highest spatial layer only, film grain applied as
-        // the video is scored; its own threads, as many as the CPU has. No
-        // log: there is no console.
+        // Match FFmpeg's libdav1d defaults: highest spatial layer only, auto
+        // threads, silence logging (no console).
         settings.all_layers = 0;
         settings.n_threads = 0;
         settings.max_frame_delay = 0;
@@ -154,8 +146,7 @@ struct Dav1dDecoder {
             return 0;
         }
         if (pending.sz > 0) {
-            // Never so once receive() has said EAGAIN: it says so only when the
-            // decoder has taken all of the packet before.
+            // Caller must drain via receive() until EAGAIN before sending again.
             return AVERROR(EAGAIN);
         }
         const std::size_t header = header_due ? sequence_header.size() : 0;
@@ -172,13 +163,12 @@ struct Dav1dDecoder {
         return feed();
     }
 
-    // Gives the decoder what it has not taken of the packet last sent.
+    // Retry feeding any unconsumed packet data to dav1d.
     int feed() {
         if (pending.sz == 0) {
             return 0;
         }
-        // EAGAIN: it still holds some of the packet before, and takes this one
-        // once a picture has been taken.
+        // EAGAIN means dav1d's input queue is full; keep `pending` until a picture is pulled.
         const int result = api.send_data(context, &pending);
         if (result < 0 && result != kDav1dAgain) {
             api.data_unref(&pending);
@@ -194,9 +184,8 @@ struct Dav1dDecoder {
             if (const int fed = feed(); fed < 0) {
                 return fed;
             }
-            // Asked for a picture once per packet: asked again straight away,
-            // the decoder drains, waiting for each frame its threads are still
-            // decoding. Only at the end is that wanted.
+            // Call get_picture() at most once per fed packet until EOF; calling
+            // it again immediately forces dav1d to drain its thread pipeline.
             if (asked_since_data && !finished) {
                 return AVERROR(EAGAIN);
             }
@@ -205,7 +194,7 @@ struct Dav1dDecoder {
             asked_since_data = true;
             if (result == kDav1dAgain) {
                 if (pending.sz > 0) {
-                    continue;  // it has read what it held, and takes the rest of the packet now
+                    continue;  // Input buffer freed; retry feeding the rest of `pending`.
                 }
                 if (!finished) {
                     return AVERROR(EAGAIN);
@@ -213,7 +202,7 @@ struct Dav1dDecoder {
                 if (draining) {
                     return AVERROR_EOF;
                 }
-                continue;  // at the end: asked again, it drains
+                continue;  // EOF: loop again to drain remaining buffered frames.
             }
             if (result < 0) {
                 return result;
@@ -261,31 +250,26 @@ struct Dav1dDecoder {
     }
 };
 
-// splot's error as FFmpeg's: a stream it cannot decode, or a wrong call.
+// Map splot error codes to AVERROR.
 int splot_error(int result) {
     return result == kSplotDecodeError ? AVERROR_INVALIDDATA : AVERROR(EINVAL);
 }
 
-// A splot decoder, as avcodec is asked. splot copies each temporal unit it
-// is given into its own queue and gives its pictures in display order, timed
-// here by the units fed (av2/display_order.h). Asked for a picture, it says
-// EAGAIN at once while it wants units; with its queue full, or drained, it
-// waits until it has decoded one.
+// Stateful splot AV2 wrapper implementing the avcodec send/receive contract.
+// Timestamps are tracked in display order via Av2DisplayOrder.
 struct SplotDecoder {
     const SplotCalls& api;
     const SplotSettings settings;
     void* context = nullptr;
-    // The unit last sent while splot's queue was full: fed once a picture has
-    // been taken.
+    // Unconsumed temporal unit held when splot's input queue is full.
     std::vector<std::uint8_t> pending;
     long long pending_stamp = 0;
     bool has_pending = false;
-    // The picture last received, held until release().
+    // Currently held output picture (valid until release()).
     SplotPicture picture{};
     bool holding = false;
-    // The stamps of the units splot took, to time its pictures by.
+    // Display-order timestamp tracker for fed temporal units.
     Av2DisplayOrder display_order;
-    // Whether the end of the stream was sent, and passed on to splot.
     bool finished = false;
     bool drained = false;
 
@@ -310,8 +294,7 @@ struct SplotDecoder {
             return 0;
         }
         if (has_pending) {
-            // Never so once receive() has said EAGAIN: it says so only once
-            // splot has taken the unit before.
+            // Caller must drain via receive() until EAGAIN before sending again.
             return AVERROR(EAGAIN);
         }
         pending.assign(packet->data, packet->data + packet->size);
@@ -320,7 +303,7 @@ struct SplotDecoder {
         return feed();
     }
 
-    // Gives splot the unit last sent, if it has not taken it yet.
+    // Retry feeding the held temporal unit if splot's queue has space.
     int feed() {
         if (!has_pending || context == nullptr) {
             return 0;
@@ -328,39 +311,38 @@ struct SplotDecoder {
         const SplotDataProps props{pending_stamp, 0, 0};
         const int result = api.send_data(context, pending.data(), pending.size(), &props);
         if (result == kSplotAgain) {
-            return 0;  // its queue is full: taken once a picture has been
+            return 0;  // Queue full; retry after pulling a picture.
         }
         has_pending = false;
         if (result != kSplotOk) {
             return splot_error(result);
         }
-        display_order.fed(pending_stamp);  // taken: its picture will come
+        display_order.fed(pending_stamp);  // Accepted; expect a corresponding output picture.
         return 0;
     }
 
     int receive(AVFrame* frame) {
         release();
         if (context == nullptr) {
-            return AVERROR(EINVAL);  // it did not start again after a seek
+            return AVERROR(EINVAL);  // Reopen failed during flush().
         }
         while (true) {
             if (const int fed = feed(); fed < 0) {
                 return fed;
             }
             if (finished && !has_pending && !drained) {
-                api.drain(context);  // the end: it gives every picture it holds
+                api.drain(context);  // Signal EOF to flush buffered pictures.
                 drained = true;
             }
             const int result = api.get_picture(context, &picture);
             if (result == kSplotAgain) {
                 if (has_pending) {
-                    continue;  // room again in its queue: the unit goes in now
+                    continue;  // Queue has space now; feed pending unit.
                 }
                 return AVERROR(EAGAIN);
             }
             if (result == kSplotEof) {
-                // splot has given every picture: one for each unit, or the
-                // pictures shown were timed wrongly.
+                // Every fed unit must produce a picture, or timestamps are misaligned.
                 return display_order.empty() ? AVERROR_EOF : AVERROR_INVALIDDATA;
             }
             if (result != kSplotOk) {
@@ -388,7 +370,7 @@ struct SplotDecoder {
             frame->color_primaries = AVCOL_PRI_UNSPECIFIED;
             frame->color_trc = AVCOL_TRC_UNSPECIFIED;
             if (splot_says_colour(picture.color)) {
-                frame->color_primaries = static_cast<AVColorPrimaries>(picture.color.primaries);  // H.273's codes are FFmpeg's
+                frame->color_primaries = static_cast<AVColorPrimaries>(picture.color.primaries);  // H.273 codes match FFmpeg.
                 frame->color_trc = static_cast<AVColorTransferCharacteristic>(picture.color.transfer);
                 frame->colorspace = static_cast<AVColorSpace>(picture.color.matrix);
                 frame->color_range = picture.color.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
@@ -405,8 +387,7 @@ struct SplotDecoder {
         picture = SplotPicture{};
     }
 
-    // splot has no flush: a seek starts it again, with the same settings.
-    // Where it does not start, receive() says so.
+    // splot lacks a flush API; close and reopen with the same settings.
     void flush() {
         release();
         api.close(&context);
@@ -437,8 +418,7 @@ Dav1dVideo::Dav1dVideo(const AVCodecParameters& stream, bool apply_grain)
     state_->range = stream.color_range;
     state_->primaries = stream.color_primaries;
     state_->transfer = stream.color_trc;
-    // The configuration (an av1C record) holds the sequence header after its
-    // own 4 bytes, as the GPU metrics' decoders are given it.
+    // Extract the sequence header OBU following the 4-byte av1C header.
     if (stream.extradata_size > 4 && (stream.extradata[0] & 0x80) != 0) {
         state_->sequence_header.assign(stream.extradata + 4, stream.extradata + stream.extradata_size);
     }

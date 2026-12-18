@@ -1,9 +1,7 @@
-// What the update offered says, and its buttons: the contents of the panel
-// the update's badge opens, and of the notice that opens by itself
-// (update_offer.h). An update as any other: what the newest version brings
-// (its notes), Download, Skip this version and Later. One recommended or
-// important (UpdateKind): the reason, in yellow or red, what each release
-// since this version brought, Download and Later.
+// Content builder for the update popup panel and auto-opened UpdateNotice
+// (update_offer.h). Normal updates show latest release notes with Download,
+// Skip this version, and Later; recommended/important updates show a colored
+// reason banner, summaries of all missed releases, Download, and Later.
 #pragma once
 
 #include <QString>
@@ -19,25 +17,22 @@ namespace vml::app {
 
 struct UpdatePanelText {
     UpdateAdvice advice;
-    QString keeps;  // that updating keeps the saved results and settings, and where they are
+    QString keeps;  // reassurance that saved scores and settings are stored separately
 };
 
-// What its buttons do, once they have closed the panel; Later does no more.
+// Callbacks invoked after a panel button closes the panel (Later only closes).
 struct UpdatePanelActions {
     std::function<void()> download;
     std::function<void()> skip;
 };
 
-// "Update available", "Update recommended" or "Important update": the panel's
-// heading, and its name to a screen reader.
+// Translated heading ("Update available", "Update recommended", or "Important update").
 QString update_heading(UpdateKind kind);
 
-// Why a recommended or important update is one: how far behind this version
-// is, or which release fixed its bug.
+// Translated explanation of why an update is recommended or important.
 QString update_reason(const UpdateAdvice& advice);
 
-// Fills `panel`, a frame with no layout yet, whose close() its buttons call.
-// Returns its Download button, for a panel that takes the focus.
+// Populates an empty `panel` QFrame and returns its Download button for focus.
 QPushButton* fill_update_panel(QFrame* panel, const UpdatePanelText& text, const UpdatePanelActions& actions);
 
 }  // namespace vml::app

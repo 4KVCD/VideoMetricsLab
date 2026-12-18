@@ -37,10 +37,9 @@ namespace vml::app {
 
 namespace {
 
-// pass_ctrl_tab_up's: Ctrl+Tab ignored before the tab widget sees it goes on
-// to its parents, as a key it didn't take would. (Ctrl+PgDn and Ctrl+PgUp,
-// which step a marked tab widget's tabs, are the window's own shortcuts:
-// ctrl_page_tabs below.)
+// Forwards Ctrl+Tab and Ctrl+Backtab to parent widgets by ignoring them before
+// the tab widget consumes them. (Ctrl+PgDn and Ctrl+PgUp are handled by the
+// window's own shortcuts via ctrl_page_tabs below.)
 class CtrlTabUp : public QObject {
 public:
     explicit CtrlTabUp(QTabWidget* tabs) : QObject(tabs) {}
@@ -61,7 +60,7 @@ protected:
 
 }  // namespace
 
-// Marks the tab widgets Ctrl+PgDn and Ctrl+PgUp step (ctrl_page_tabs_in).
+// Property marking tab widgets stepped by Ctrl+PgDn / Ctrl+PgUp (ctrl_page_tabs_in).
 const char* const ctrl_page_tabs = "vmlCtrlPageTabs";
 
 void pass_ctrl_tab_up(QTabWidget* tabs) {
@@ -69,7 +68,7 @@ void pass_ctrl_tab_up(QTabWidget* tabs) {
     tabs->setProperty(ctrl_page_tabs, true);
 }
 
-// On the widget a hidden bar is shown as: the bar (step_by_ctrl_page).
+// Property linking a visible proxy widget (e.g. TabPills) to its hidden QTabBar.
 const char* const ctrl_page_bar = "vmlCtrlPageBar";
 
 void step_by_ctrl_page(QTabBar* bar, QWidget* shown) {
@@ -110,7 +109,7 @@ void step_tab(QTabBar* tabs, int step) {
 
 int WheelNotches::add(const QWheelEvent& event) {
     if (event.phase() == Qt::ScrollBegin) {
-        rest_ = 0;  // a new gesture (its first event has no delta on the Mac)
+        rest_ = 0;  // new gesture (its first event has zero delta on macOS)
     }
     const int delta = event.angleDelta().y();
     if (event.phase() == Qt::ScrollMomentum || delta == 0) {
@@ -129,8 +128,8 @@ int WheelNotches::add(const QWheelEvent& event) {
 }
 
 void keep_focus_on_tab_click(QTabWidget* tabs) {
-    // Before the tab changes (tabBarClicked comes first): a focus in the page
-    // shown now is cleared, so the page coming has none to take over.
+    // tabBarClicked fires before the tab switches; clear focus in the current
+    // page so the incoming page does not inherit it.
     QObject::connect(tabs->tabBar(), &QTabBar::tabBarClicked, tabs, [tabs] {
         QWidget* focus = QApplication::focusWidget();
         if (focus != nullptr && tabs->currentWidget() != nullptr && tabs->currentWidget()->isAncestorOf(focus)) {
@@ -140,11 +139,12 @@ void keep_focus_on_tab_click(QTabWidget* tabs) {
 }
 
 QuietTabWidget::QuietTabWidget(QWidget* parent) : QTabWidget(parent) {
-    setTabBar(new WatchedTabBar(this));  // for a TabPills in its place, where one is
+    setTabBar(new WatchedTabBar(this));  // notifies TabPills when tabs change
     keep_focus_on_tab_click(this);
 #ifdef Q_OS_MACOS
-    // Control+Tab reaches the window, not the focused control, and only as
-    // a ShortcutOverride (no KeyPress follows): seen before either takes it.
+    // On macOS, Control+Tab reaches the window rather than the focused control
+    // and arrives only as ShortcutOverride (no KeyPress follows). Intercept it
+    // at the application level before either consumes it.
     qApp->installEventFilter(this);
 #endif
 }
@@ -179,12 +179,11 @@ void WatchedTabBar::tabRemoved(int index) {
 
 namespace {
 
-// Room between pills, across and between rows.
+// Spacing between pills, horizontally and between wrapped rows.
 constexpr int pill_spacing = 4;
 
-// A pill as wide as its name needs in bold, checked or not: the checked
-// pill's name is bold (semibold in VML Modern), and a pill that widened when
-// checked would move the pills after it, or onto another row.
+// Reserves bold text width whether checked or not, because the checked pill
+// uses bold/semibold text and growing on selection would shift or wrap neighbors.
 class PillButton : public QToolButton {
 public:
     using QToolButton::QToolButton;
@@ -203,7 +202,7 @@ public:
 
 TabPills::TabPills(QTabBar* bar, QWidget* parent) : QWidget(parent), bar_(bar) {
     setFocusPolicy(Qt::TabFocus);
-    set_accessible_role(this, QAccessible::PageTabList);  // its pills are its tabs
+    set_accessible_role(this, QAccessible::PageTabList);  // exposes pills as tabs
     QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
@@ -215,7 +214,7 @@ TabPills::TabPills(QTabBar* bar, QWidget* parent) : QWidget(parent), bar_(bar) {
 }
 
 void TabPills::schedule_rebuild() {
-    // One rebuild for the many tabs a bar gets at once (a tab per metric).
+    // Coalesce bursts of tab insertions/removals (e.g. adding one tab per metric).
     if (!rebuild_pending_) {
         rebuild_pending_ = true;
         QTimer::singleShot(0, this, [this] { rebuild(); });
@@ -225,8 +224,8 @@ void TabPills::schedule_rebuild() {
 void TabPills::rebuild() {
     rebuild_pending_ = false;
     const auto count = static_cast<std::size_t>(std::max(0, bar_->count()));
-    // Pills beyond the bar's tabs go later, not now: rebuild() can run from
-    // a pill's own click (a metric chosen lays the tabs out again).
+    // Defer deletion of excess pills because rebuild() can run inside a pill's
+    // own click handler (e.g. selecting a metric that rebuilds the tab bar).
     for (std::size_t index = count; index < pills_.size(); ++index) {
         pills_[index]->hide();
         pills_[index]->deleteLater();
@@ -237,19 +236,19 @@ void TabPills::rebuild() {
         pill->setCheckable(true);
         pill->setFocusPolicy(Qt::NoFocus);
         pill->setProperty("vmlRole", "pill");
-        // Toggled, not clicked: a screen reader presses a pill through its
-        // toggle action (VoiceOver's AXPress, Narrator's Toggle), which emits
-        // no clicked. check_current's own ticks are made with it blocked.
+        // Connect to toggled rather than clicked: screen readers activate pills
+        // via their toggle action (VoiceOver AXPress, Narrator Toggle), which
+        // does not emit clicked. Programmatic updates in check_current() block signals.
         connect(pill, &QToolButton::toggled, this, [this, pill] {
             const auto at = std::find(pills_.begin(), pills_.end(), pill);
             if (at == pills_.end()) {
                 return;
             }
             const int index = static_cast<int>(at - pills_.begin());
-            // The tab's own click, for what listens to it (keep_focus_on_tab_click).
+            // Forward tabBarClicked so listeners like keep_focus_on_tab_click still run.
             emit bar_->tabBarClicked(index);
             bar_->setCurrentIndex(index);
-            check_current();  // a click on the checked pill unchecked it
+            check_current();  // re-check if the user clicked the already-active pill
         });
         pills_.push_back(pill);
     }
@@ -269,10 +268,10 @@ void TabPills::rebuild() {
 void TabPills::check_current() {
     const int current = bar_->currentIndex();
     for (std::size_t index = 0; index < pills_.size(); ++index) {
-        const QSignalBlocker quiet(pills_[index]);  // not a choice: no tabBarClicked
+        const QSignalBlocker quiet(pills_[index]);  // programmatic sync, not a user click
         pills_[index]->setChecked(static_cast<int>(index) == current);
     }
-    update();  // the focus frame follows the current pill
+    update();  // move the keyboard focus frame to the newly active pill
 }
 
 int TabPills::place(int width, bool apply) const {
@@ -284,7 +283,7 @@ int TabPills::place(int width, bool apply) const {
             continue;
         }
         const QSize size = pill->sizeHint();
-        if (x > 0 && x + size.width() > width) {  // whole pills only: this one starts the next row
+        if (x > 0 && x + size.width() > width) {  // wrap whole pills onto the next row
             x = 0;
             y += row_height + pill_spacing;
             row_height = 0;
@@ -303,7 +302,7 @@ int TabPills::heightForWidth(int width) const {
 }
 
 QSize TabPills::sizeHint() const {
-    // Every pill on one row; the layout gives the row what room it has.
+    // Preferred size puts all pills on one row; heightForWidth wraps as needed.
     int width = 0;
     int height = 0;
     for (QToolButton* pill : pills_) {
@@ -317,7 +316,7 @@ QSize TabPills::sizeHint() const {
 }
 
 QSize TabPills::minimumSizeHint() const {
-    // The widest pill: narrower, a name would be cut.
+    // Never narrower than the widest pill so labels are not clipped.
     QSize widest(0, 0);
     for (QToolButton* pill : pills_) {
         if (!pill->isHidden()) {
@@ -328,8 +327,7 @@ QSize TabPills::minimumSizeHint() const {
 }
 
 bool TabPills::event(QEvent* event) {
-    // A pill's size changed (a style sheet or font applied to it): its
-    // updateGeometry() asks its parent, this, to lay out again.
+    // A pill's size changed (e.g. style sheet or font update); re-wrap pills.
     if (event->type() == QEvent::LayoutRequest) {
         updateGeometry();
         place(width(), true);
@@ -361,7 +359,7 @@ void TabPills::keyPressEvent(QKeyEvent* event) {
 }
 
 void TabPills::paintEvent(QPaintEvent* /*event*/) {
-    // Reached with the keyboard: a focus frame around the current pill.
+    // Draw a keyboard focus frame around the active pill when focused.
     const int current = bar_->currentIndex();
     if (!hasFocus() || current < 0 || current >= static_cast<int>(pills_.size())) {
         return;
@@ -376,7 +374,7 @@ void TabPills::paintEvent(QPaintEvent* /*event*/) {
 #ifdef Q_OS_MACOS
 namespace {
 
-// Whether `tabs` has a tab to go to: another one enabled and shown.
+// Returns true if `tabs` has at least one other enabled, visible tab to switch to.
 bool has_another_tab(const QuietTabWidget& tabs) {
     for (int index = 0; index < tabs.count(); ++index) {
         if (index != tabs.currentIndex() && tabs.isTabEnabled(index) && tabs.isTabVisible(index)) {
@@ -386,11 +384,11 @@ bool has_another_tab(const QuietTabWidget& tabs) {
     return false;
 }
 
-// The tabs Control+Tab switches, as Ctrl+Tab's on Windows: the innermost
-// with a tab to go to holding the focus, in its own window (not the window
-// a dialog was opened from); with the focus elsewhere in the active window
-// (a click on the Mac focuses no button), the window's outermost. None while
-// a popup is open (a combo box's list), as with Qt's own.
+// Finds the QuietTabWidget that Control+Tab should switch on macOS, matching
+// Windows Ctrl+Tab behavior: the innermost switchable tab widget containing the
+// focus widget in the active window, or the active window's outermost switchable
+// tab widget if focus is elsewhere (macOS button clicks do not move focus).
+// Returns nullptr while a popup (such as a combo box list) is open.
 QuietTabWidget* tabs_for_keys() {
     QWidget* const window = QApplication::activeWindow();
     if (window == nullptr || QApplication::activePopupWidget() != nullptr) {
@@ -427,8 +425,8 @@ bool QuietTabWidget::eventFilter(QObject* watched, QEvent* event) {
         held.testAnyFlags(Qt::ControlModifier | Qt::AltModifier) || tabs_for_keys() != this) {
         return QTabWidget::eventFilter(watched, event);
     }
-    // Switched at the override; a KeyPress after it (a test's) is only taken,
-    // or it would move the focus as Tab.
+    // Switch tabs on ShortcutOverride; consume any following KeyPress (such as
+    // from synthetic test events) so it does not move focus like plain Tab.
     if (event->type() == QEvent::ShortcutOverride) {
         const bool back = key->key() == Qt::Key_Backtab || held.testFlag(Qt::ShiftModifier);
         const int tabs = count();

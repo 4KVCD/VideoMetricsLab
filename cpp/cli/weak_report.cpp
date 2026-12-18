@@ -25,8 +25,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// One metric's worst dips in `video`, as a table under the metric's name:
-// the frame, its time, and every metric's score there, this one's first.
+// Appends a table of the `count` worst dips for metric `key` in `video`, showing every metric's score at each dip.
 void add_worst_table(std::vector<std::string>& lines, const TestVideo& video, const std::string& key,
                      std::size_t count) {
     const ComparisonResult& result = *video.result;
@@ -114,8 +113,8 @@ std::vector<std::string> take_saved_segments(OutputArguments& arguments, const S
         throw std::invalid_argument(option + ": no weak segment profile has that name; the app's: " + names);
     }
     const SegmentRules& saved = profile->rules;
-    // The conditions given after it: those on a metric replace all the
-    // profile's on it, in the first one's place, or are added after them.
+    // CLI conditions override all profile conditions for the same metric (in place of the first),
+    // and conditions for new metrics are appended after the profile's.
     const std::vector<WeakCondition> given = arguments.segments;
     const auto given_on = [&given](const std::string& key) {
         return std::any_of(given.begin(), given.end(), [&key](const WeakCondition& c) { return c.key == key; });
@@ -142,8 +141,8 @@ std::vector<std::string> take_saved_segments(OutputArguments& arguments, const S
         }
     }
     if (arguments.segments.empty() && given.empty() && !arguments.segments_preset) {
-        // A profile with no condition on the metrics compared: the starting
-        // condition on the metric shown, as the window's exports take it.
+        // When a profile has no condition matching the scored metrics, fall back to the default
+        // starting condition for the active graph metric (matching GUI exports).
         if (const std::optional<WeakCondition> start =
                 starting_condition_for(saved.conditions, asked, settings.graph_metric)) {
             arguments.segments.push_back(*start);
@@ -194,7 +193,7 @@ std::string worst_text(const std::vector<TestVideo>& videos, std::size_t count) 
 
 namespace {
 
-// A video's segments' first line: how many, where which conditions hold, and their frames and time.
+// Formats the header line for a video's weak segments: count, conditions, total weak frames, and duration.
 std::string segments_head(const TestVideo& video, const SegmentRules& rules, const std::vector<WeakSegment>& segments,
                           const Json& summary) {
     std::string conditions;
@@ -214,9 +213,8 @@ std::string segments_head(const TestVideo& video, const SegmentRules& rules, con
     return head;
 }
 
-// The legend under the head: each condition's frames and how many are in the segments, as the Worst Frames tab
-// says them under its conditions; the conditions left out (`unscored`, said as `said_left_out`); and why frames
-// that hold are in no segment.
+// Appends the per-condition frame counts, any skipped unscored conditions, and filtering notes
+// (matching the GUI's Worst Frames tab).
 void add_segments_legend(std::vector<std::string>& lines, const SegmentRules& rules, const Json& summary,
                          const std::vector<WeakCondition>& unscored, const std::string& said_left_out) {
     bool left_out = false;
@@ -243,13 +241,11 @@ void add_segments_legend(std::vector<std::string>& lines, const SegmentRules& ru
     }
 }
 
-// The segments table's header: the frames and times, then each metric's end and mean, and with `weak_by` which
-// conditions made each segment weak.
+// Builds the weak-segments table header: frame/time columns, per-metric extreme and mean, and optional "Weak by".
 std::vector<std::string> segments_table_header(const SegmentRules& rules, const WeakSegment& first, bool weak_by) {
     std::vector<std::string> header{"First", "Last", "Frames", "Start", "End"};
     for (const SegmentMetric& metric : first.metrics) {
-        // The end the metric's conditions look for (segment_end):
-        // VMAF's lowest, or its highest for vmaf>98; Butteraugli's highest.
+        // Label the extreme column by direction (`segment_end`): e.g. VMAF min (or max for `vmaf>98`), Butteraugli max.
         const MetricDefinition& definition = metric_definition(metric.key);
         const std::string label(definition.short_label);
         header.push_back(label + (segment_end(rules, definition) == SegmentEnd::highest ? " max" : " min"));
@@ -282,8 +278,7 @@ std::vector<std::string> segment_row(const SegmentRules& rules, const WeakSegmen
     return row;
 }
 
-// One video's segments: by the conditions on metrics it has scores of, as its --segments-dir file and the JSON;
-// the others are said left out. At most `shown` rows.
+// Appends a video's weak-segments summary and up to `shown` table rows, skipping conditions for unscored metrics.
 void add_video_segments(std::vector<std::string>& lines, const TestVideo& video, const SegmentRules& given,
                         std::size_t shown) {
     std::vector<WeakCondition> unscored;
@@ -305,8 +300,7 @@ void add_video_segments(std::vector<std::string>& lines, const TestVideo& video,
     if (segments.empty()) {
         return;
     }
-    // With more than one condition, any of which makes a frame weak:
-    // which of them made each segment weak (the tab's Weak by column).
+    // Show the "Weak by" column when multiple OR conditions are active so each segment identifies what triggered it.
     const bool weak_by = rules.conditions.size() > 1 && !rules.all;
     std::vector<std::vector<std::string>> rows{segments_table_header(rules, segments.front(), weak_by)};
     for (std::size_t i = 0; i < segments.size() && i < shown; ++i) {
@@ -338,8 +332,7 @@ void add_segments_json(Json& document, const std::vector<TestVideo>& videos, con
     Json& entries = document.at("videos");
     for (std::size_t v = 0; v < videos.size() && v < entries.size(); ++v) {
         if (videos[v].result) {
-            // As its --segments-dir file: by the conditions on metrics it
-            // has scores of, the others in "left_out".
+            // Match `--segments-dir`: evaluate only conditions on scored metrics and record the rest in `left_out`.
             std::vector<WeakCondition> left_out;
             const SegmentRules used = scored_rules(videos[v].result->metric_results, rules, &left_out);
             entries[v]["weak_segments"] = video_segments_json(*videos[v].result, weak_segments(*videos[v].result, used),
@@ -362,8 +355,7 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
         if (!video.result) {
             continue;
         }
-        // As the window's exports make it: by the conditions on metrics it
-        // has scores for, the rest said in the JSON.
+        // Match GUI exports: evaluate only conditions on scored metrics and record skipped ones in JSON.
         const VideoSegmentsFile file = video_segments_file(*video.result, rules, true, true);
         const std::string suffix = "." + file.suffix;
         const std::vector<std::filesystem::path> paths =

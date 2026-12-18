@@ -1,5 +1,4 @@
-// How a chart draws a line (ChartWidget::draw_series): point by point or a
-// stroke a column, its dashes and the dots on its points.
+// Low-level line, dash, and marker rasterization helpers for ChartWidget.
 #pragma once
 
 #include <QRect>
@@ -12,30 +11,24 @@ namespace vml::app {
 
 struct ChartSeries;
 
-// The rows a value axis spans in `rect`: from its bottom row (the lowest
-// value) to its top row (the highest), both on the frame drawn around it.
-// Spanning the rect's height instead put the highest value on the row above
-// the frame: a VMAF line at 100 over the line for 100.
+// Pixel row span of `rect` (height - 1, min 1) so both min and max values land on the frame edges.
 double rows_spanned(const QRect& rect);
 
-// The row, in `rect`, of a value `fraction` of the way up its axis.
+// Pixel row in `rect` corresponding to normalized upward fraction `fraction` in [0, 1].
 double row_at(const QRect& rect, double fraction);
-// A value `value_fraction` of the way up its axis, as a share of the height:
-// the same, or from the top on an `inverted` axis (the lowest value at the
-// top). And back.
+// Converts normalized value fraction to height fraction (flips when `inverted` is true).
 double height_fraction(double value_fraction, bool inverted);
 
-// Where a line is drawn on its chart: the times from `start`, `span` seconds
-// long, over the columns of `rect`, the values `range` over its rows.
+// Coordinate mapping for drawing one ChartSeries inside `rect`.
 struct LineScale {
     QRect rect;
-    int chart_height = 0;  // the whole chart's: a line is not cut above and below `rect`
+    int chart_height = 0;  // Full widget height (lines are clipped horizontally, not vertically)
     double start = 0.0;
     double span = 1.0;
     std::pair<double, double> range;
-    bool inverted = false;  // the lowest value at the top
+    bool inverted = false;  // True when lower values map to the top
 };
-// `width` in pixels of the mouse.
+// Draws `series` at logical line width `width`.
 void draw_line(QPainter& painter, const ChartSeries& series, const LineScale& scale, double width);
 
 }  // namespace vml::app

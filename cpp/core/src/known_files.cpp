@@ -46,9 +46,8 @@ std::optional<std::string> sampled_of(const std::filesystem::path& file) {
 
 namespace {
 
-// The video fingerprint of the file of identity `identity` that this process
-// has: made here, or recorded by a saved comparison it has read (another one
-// of the same reference). None for neither. `known`'s mutex held.
+// Returns the cached video fingerprint for `identity` (either computed or read from a saved comparison).
+// Caller must hold `known.mutex`.
 std::optional<std::optional<std::string>> known_video_locked(KnownFiles& known, const std::string& identity) {
     if (const auto found = known.video.find(identity); found != known.video.end()) {
         return found->second;
@@ -66,10 +65,8 @@ std::optional<std::optional<std::string>> known_video_locked(KnownFiles& known, 
 
 }  // namespace
 
-// The video fingerprint of `file`, made once per process: a caller asking
-// while another makes it waits for that answer (without the mutex). One
-// stopped by `cancel` is not kept; a caller that waited for it then makes it
-// itself, unless its own `cancel` stopped too.
+// Computes or retrieves the cached video fingerprint for `file`. Concurrent callers share one in-flight
+// computation; cancelled computations are not cached so other waiters retry.
 std::optional<std::string> video_of(const std::filesystem::path& file, const CancelToken& cancel) {
     const std::string identity = file_identity(file);
     KnownFiles& known = known_files();
@@ -99,9 +96,9 @@ std::optional<std::string> video_of(const std::filesystem::path& file, const Can
             if (cancel.cancelled()) {
                 return std::nullopt;
             }
-            continue;  // the one making it was stopped: made here
+            continue;  // In-flight computation was cancelled; compute it here.
         }
-        // Ends the wait of those waiting for it, whatever happens here.
+        // Always fulfill the promise on scope exit so waiting threads never hang.
         std::optional<std::optional<std::string>> made;
         struct Answers {
             KnownFiles& known;
@@ -121,7 +118,7 @@ std::optional<std::string> video_of(const std::filesystem::path& file, const Can
         } const answers{known, identity, answer, made};
         std::optional<std::string> fingerprint = fingerprinter(file, cancel);
         if (cancel.cancelled()) {
-            return std::nullopt;  // not kept: the next caller makes it
+            return std::nullopt;  // Do not cache cancelled results.
         }
         made = fingerprint;
         return fingerprint;
@@ -130,11 +127,8 @@ std::optional<std::string> video_of(const std::filesystem::path& file, const Can
 
 namespace {
 
-// The stream of the file of identity `identity` (its first `packets`
-// packets: all, or head_packets for a test video) that `recorded` recorded
-// for it, as its own file or as one confirmed since to have its stream (a
-// master moved once: not read again for each of its comparisons); nothing
-// for none.
+// Returns the stream fingerprint recorded in `recorded` for `identity` (`packets` = 0 for full stream,
+// or `head_packets` for test video prefix), or nullopt if absent.
 std::optional<std::string> recorded_stream(const RecordedComparison& recorded, const std::string& identity,
                                            int packets) {
     if (packets == 0 && recorded.reference.stream && recorded.reference.is_file(identity)) {
@@ -151,9 +145,9 @@ std::optional<std::string> recorded_stream(const RecordedComparison& recorded, c
     return std::nullopt;
 }
 
-// As a saved comparison this process has read recorded it.
+// Looks up a previously recorded stream fingerprint across all loaded comparisons.
 std::optional<std::string> recorded_stream(KnownFiles& known, const std::string& identity, int packets) {
-    RecordedList recorded;  // the files of those in doubt are read without `known`'s mutex
+    RecordedList recorded;  // Collect candidates under lock, then verify outside `known.mutex`.
     {
         const std::lock_guard lock(known.mutex);
         for (const auto& [base, listing] : known.recorded) {
@@ -176,14 +170,8 @@ std::optional<std::string> recorded_stream(KnownFiles& known, const std::string&
 
 }  // namespace
 
-// The stream fingerprint of `file`'s first `packets` packets (0: all), read
-// once a process (a read cancelled is not kept, one failed is not tried
-// again: stream_failed), or as a saved comparison recorded it for this same
-// file (another comparison of the same reference: not read again). Not
-// `read`: only one read or recorded before. Nothing without a stream
-// fingerprinter (the setting off), not even one read before, and nothing
-// kept for when one is set. Empty for a file with no coded stream to read
-// (raw pictures).
+// Returns the stream fingerprint of `file`'s first `packets` packets (0 = whole stream), computing it once
+// per process if `read` is true. Returns nullopt if stream fingerprinting is disabled, failed, or cancelled.
 std::optional<std::string> stream_of(const std::filesystem::path& file, int packets, bool read,
                                      const CancelToken& cancel) {
     const std::pair<std::string, int> key{file_identity(file), packets};
@@ -223,33 +211,26 @@ std::optional<std::string> stream_of(const std::filesystem::path& file, int pack
     return fingerprint;
 }
 
-// stream_of's fingerprint where it was read or recorded before: nothing is read.
+// Returns the cached or recorded stream fingerprint without reading the file.
 std::optional<std::string> known_stream_of(const std::filesystem::path& file, int packets) {
     return stream_of(file, packets, false, CancelToken());
 }
 
-// Whether a read of `file`'s stream (its first `packets` packets) failed in
-// this process: not known, rather than another stream.
+// True if reading `file`'s stream fingerprint previously failed in this process.
 bool stream_failed(const std::filesystem::path& file, int packets) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
     return known.stream_failed.contains({file_identity(file), packets});
 }
 
-// Whether streams are read (a stream fingerprinter set: Settings' "Recognize
-// scored test videos even after they're remuxed" on).
+// True when a stream fingerprinter is configured (remux recognition enabled).
 bool streams_read() {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
     return static_cast<bool>(known.stream_fingerprinter);
 }
 
-// The whole stream of `file`, not known yet, read where the lookup may
-// (`reads`), which is told of the file first: a line in the log says how long
-// it took, to tell what (`to_tell`), and what it told (`told`, of the stream,
-// or of none where it was not read). Nothing where the lookup may not (it
-// then says one was wanted) or is over, or where the file cannot be read
-// (stream_failed: not tried again in this process).
+// Reads and logs `file`'s full stream fingerprint if `reads.whole` permits; otherwise sets `reads.whole_wanted`.
 std::optional<std::string> read_whole_stream(
     const std::filesystem::path& file, StreamReads& reads, const std::string& to_tell,
     const std::function<std::string(const std::optional<std::string>&)>& told) {
@@ -261,7 +242,7 @@ std::optional<std::string> read_whole_stream(
         return std::nullopt;
     }
     if (reads.cancel.cancelled()) {
-        return std::nullopt;  // the lookup is over: nothing to read, nor to say
+        return std::nullopt;  // Lookup cancelled; skip reading and logging.
     }
     if (reads.announce) {
         reads.announce(file);
@@ -275,12 +256,8 @@ std::optional<std::string> read_whole_stream(
     return whole;
 }
 
-// Whether `file`'s whole stream is `recorded` (a saved comparison's), `head`
-// (where recorded) checked first from its first packets. The whole stream
-// is read once a process, and only by a lookup that may (read_whole_stream):
-// any other matches nothing. Nothing (not known) where streams are not read,
-// or the file's could not be read (a share that dropped: not another stream
-// for all that). `what` says in the log what the read was for.
+// Checks whether `file`'s full stream matches `recorded` (fast-rejecting via `head` first when present).
+// Returns nullopt if stream matching is disabled or the file could not be read.
 std::optional<bool> stream_is(const std::filesystem::path& file, const std::string& recorded,
                               const std::string& head, const std::string& what, StreamReads& reads) {
     if (!streams_read()) {
@@ -295,7 +272,7 @@ std::optional<bool> stream_is(const std::filesystem::path& file, const std::stri
             return stream_failed(file, head_packets) ? std::nullopt : std::optional(false);
         }
         if (*first != head) {
-            return false;  // another stream: told by its first packets
+            return false;  // Fast-rejected by head packets.
         }
     }
     std::optional<std::string> whole = known_stream_of(file, 0);
@@ -313,19 +290,14 @@ std::optional<bool> stream_is(const std::filesystem::path& file, const std::stri
     return *whole == recorded;
 }
 
-// This process found by its whole stream that the file of identity
-// `identity` is the video of that side of the comparison
-// in `folder`, though at another path or time: kept until the comparison's
-// identity.json records it (record_confirmed), so that another process
-// finds it by its path without reading it again.
+// Records that `identity` matched `side` of `folder` by stream hash, pending persistence to identity.json.
 void note_confirmed(const std::filesystem::path& folder, VideoSide side, const std::string& identity) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
     known.confirmed[folder].insert({side, identity});
 }
 
-// The files this process noted for that side's video of the comparison in
-// `folder` (note_confirmed), taken: recorded now.
+// Drains pending stream-confirmed file identities for `side` of `folder`.
 std::vector<std::string> take_confirmed(const std::filesystem::path& folder, VideoSide side) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
@@ -360,8 +332,7 @@ void set_video_fingerprinter(VideoFingerprinter fingerprinter) {
 
 void fingerprint_ahead(const std::filesystem::path& file, const std::filesystem::path& base,
                        const CancelToken& cancel) {
-    // Decoded beside the listing, which reads two files a comparison where there is no index yet: a new reference's
-    // pictures do not wait for it. Stopped where it finds the fingerprint.
+    // Decode video fingerprint concurrently with scanning `base`; cancel decoding if the scan already has it.
     CancelToken decoding = cancel.child();
     const std::future<void> decoded = std::async(std::launch::async, [&] { video_of(file, decoding); });
     recorded_comparisons(base, cancel);
@@ -373,7 +344,7 @@ void fingerprint_ahead(const std::filesystem::path& file, const std::filesystem:
     if (is_known()) {
         decoding.cancel();
     }
-}  // `decoded` waits for the decode to end
+}  // `decoded` destructor joins the async task before `decoding` is destroyed.
 
 void set_stream_fingerprinter(StreamFingerprinter fingerprinter) {
     KnownFiles& known = known_files();

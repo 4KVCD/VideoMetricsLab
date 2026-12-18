@@ -1,5 +1,5 @@
-// A command's progress on standard error: lines, the line a terminal redraws, or
-// --progress jsonl's events.
+// CLI progress reporting on stderr: in-place terminal status line, periodic
+// log lines for redirected stderr, or structured `--progress jsonl` events.
 #pragma once
 
 #include <algorithm>
@@ -24,19 +24,19 @@
 
 namespace vml::cli {
 
-// The run's progress on stderr, nothing with --quiet: lines that stay, and how far the videos are. On a terminal that is
-// one line, of the first of the running videos until it ends, then of the next: redrawn in place, as the window draws its
-// lines, at once when its words change, and once a second as its figures go on. Elsewhere each video's line is written
-// out, at most every ten seconds.
+// Renders run progress to stderr (suppressed by `--quiet` unless `jsonl` is set).
+// On an interactive terminal, redraws a single status line in place for the
+// first active job (immediately on text changes, once per second for counters);
+// on non-terminal stderr, prints periodic status lines at most every 10 seconds.
 class Progress {
     using Clock = std::chrono::steady_clock;
 
 public:
-    // Makes a video's line, of at most `width` characters, as it is `since` seconds after it was told.
+    // Formats a job's status line (up to `width` chars) given `since` seconds elapsed since last update.
     using LineText = std::function<std::string(double since, std::size_t width)>;
 
-    // With `jsonl` (--progress jsonl), everything is written as events, a
-    // JSON object a line (event()), -q or not: for a program to read.
+    // When `jsonl` is true (`--progress jsonl`), emits one JSON object per line
+    // regardless of `--quiet`.
     explicit Progress(bool quiet, bool jsonl = false)
         : quiet_(quiet && !jsonl),
           redraw_(!jsonl && platform::is_terminal(platform::Stream::error)),
@@ -46,22 +46,19 @@ public:
 
     bool jsonl() const { return jsonl_; }
 
-    // --progress jsonl: writes `event` as a line, with "seconds" from the
-    // start of the command added after its "event".
+    // Emits a JSONL `event` line, injecting elapsed `"seconds"` immediately after `"event"`.
     void event(nlohmann::ordered_json event) {
         const std::lock_guard lock(mutex_);
         write_event(std::move(event));
     }
 
-    // --progress jsonl: names job `index` in its events from now on
-    // (`who`'s keys are added to them: its video's path...).
+    // Registers identifying JSON fields (e.g. video path) attached to all JSONL events for job `index`.
     void name_job(std::size_t index, nlohmann::ordered_json who) {
         const std::lock_guard lock(mutex_);
         jobs_[index] = std::move(who);
     }
 
-    // --progress jsonl: `event`, of job `index`, at most once a second for
-    // that job: its newest figures. An event of a job that ended is not sent.
+    // Emits a rate-limited (<= 1/s per job) JSONL progress event for `index` unless it already finished.
     void job_event(std::size_t index, nlohmann::ordered_json event) {
         const std::lock_guard lock(mutex_);
         const Clock::time_point now = Clock::now();
@@ -73,7 +70,7 @@ public:
         write_event(with_job(index, std::move(event)));
     }
 
-    // Writes a line that stays.
+    // Writes a persistent informational line (suppressed by --quiet in text mode).
     void message(const std::string& text) {
         const std::lock_guard lock(mutex_);
         if (jsonl_) {
@@ -83,7 +80,7 @@ public:
         write(text);
     }
 
-    // Writes a line that stays, with -q too: a failure the user must see.
+    // Writes a persistent error/warning line (always shown, even with --quiet).
     void problem(const std::string& text) {
         const std::lock_guard lock(mutex_);
         if (jsonl_) {
@@ -97,7 +94,7 @@ public:
         platform::write_text(platform::Stream::error, wipe() + text + "\n" + shown_);
     }
 
-    // Starts drawing new figures once a second, on a terminal, until done().
+    // Starts the 1-second terminal redraw thread until done().
     void start() {
         const std::lock_guard lock(mutex_);
         if (redraw_ && !quiet_ && !ticker_.joinable()) {
@@ -106,10 +103,10 @@ public:
         }
     }
 
-    // What the line of the video of job `index` says from now on; `other_words`: not only other figures. Not once it has
-    // ended (finished): a stopped video's tasks may still tell their state.
+    // Updates the active status line for job `index` (`other_words` forces an
+    // immediate terminal redraw). Ignored after finished() or canceling().
     void job(std::size_t index, LineText text, bool other_words) {
-        if (quiet_ || jsonl_) {  // (jsonl: job_event)
+        if (quiet_ || jsonl_) {  // JSONL uses job_event() instead.
             return;
         }
         const std::lock_guard lock(mutex_);
@@ -130,10 +127,8 @@ public:
         }
     }
 
-    // Writes `text`, a line that stays, for the video of job `index`, which
-    // has ended: its line is not drawn again.
-    // With --progress jsonl, a "video_done" event with `status` ("done",
-    // "partial", "failed", "cancelled", "timed_out") where given, and `text`.
+    // Marks job `index` finished, prints persistent summary `text`, and emits
+    // a JSONL `video_done` event (with optional `status`: done/partial/failed/cancelled/timed_out).
     void finished(std::size_t index, const std::string& text, const char* status = nullptr) {
         const std::lock_guard lock(mutex_);
         ended_.insert(index);
@@ -159,8 +154,7 @@ public:
         }
     }
 
-    // The run's Cancel was asked for, as a message has said: the line being redrawn is wiped, and none is drawn or
-    // written from now on, as its figures would go on as if nothing had happened.
+    // Clears the in-place terminal line and suppresses further job updates once cancellation begins.
     void canceling() {
         const std::lock_guard lock(mutex_);
         if (redraw_ && !quiet_ && !shown_.empty()) {
@@ -171,7 +165,7 @@ public:
         lines_.clear();
     }
 
-    // Wipes the line being redrawn, at the end of the run.
+    // Stops the redraw thread and clears any active terminal status line at run end.
     void done() {
         stop_ticking();
         const std::lock_guard lock(mutex_);
@@ -183,14 +177,14 @@ public:
     }
 
 private:
-    // A running video's line, when it was told, and when it was written last (elsewhere than on a terminal).
+    // State for one active job's status line and last non-terminal print time.
     struct Line {
         LineText text;
         Clock::time_point told;
         std::optional<Clock::time_point> written;
     };
 
-    // Once a second until the run ends: the line with its new figures.
+    // Background loop refreshing the terminal status line every second.
     void tick() {
         std::unique_lock lock(mutex_);
         while (!woken_.wait_for(lock, redraw_every_, [this] { return stopping_; })) {
@@ -200,7 +194,7 @@ private:
         }
     }
 
-    // Stops the ticks; the thread ends before this returns.
+    // Signals and joins the redraw thread.
     void stop_ticking() {
         std::thread ticker;
         {
@@ -214,7 +208,7 @@ private:
         }
     }
 
-    // Draws the first running video's line in place of the one shown.
+    // Redraws the first active job's line in place on stderr.
     void draw() {
         const Line& line = lines_.begin()->second;
         const std::string wiped = wipe();
@@ -222,7 +216,7 @@ private:
         platform::write_text(platform::Stream::error, wiped + shown_);
     }
 
-    // Writes a line that stays: on a terminal, above the line being redrawn.
+    // Prints a persistent line (above the redrawn status line when on a terminal).
     void write(const std::string& text) {
         if (quiet_) {
             return;
@@ -234,8 +228,7 @@ private:
         platform::write_text(platform::Stream::error, wipe() + text + "\n" + shown_);
     }
 
-    // --progress jsonl: `event` with the seconds since the command started
-    // after its "event", written as a line.
+    // Serializes a JSONL event with elapsed `"seconds"` inserted right after `"event"`.
     void write_event(nlohmann::ordered_json event) {
         nlohmann::ordered_json timed;
         for (auto item = event.begin(); item != event.end(); ++item) {
@@ -249,7 +242,7 @@ private:
                              timed.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n");
     }
 
-    // `event` with "job" and job `index`'s keys (name_job) after its "event".
+    // Inserts `"job"` and registered job metadata immediately after `"event"`.
     nlohmann::ordered_json with_job(std::size_t index, nlohmann::ordered_json event) const {
         nlohmann::ordered_json named;
         std::size_t at = 0;
@@ -266,29 +259,28 @@ private:
         return named;
     }
 
-    // What wipes the line being redrawn, leaving the cursor at its start.
+    // Returns carriage-return padding sequence that erases the currently displayed line.
     std::string wipe() const { return "\r" + std::string(python_length(shown_), ' ') + "\r"; }
 
     static constexpr std::chrono::seconds redraw_every_{1};
     static constexpr std::chrono::seconds write_every_{10};
-    static constexpr std::size_t widest_line_ = 118;  // characters
+    static constexpr std::size_t widest_line_ = 118;  // Max terminal line width in code points.
     const bool quiet_;
     const bool redraw_;
     const bool jsonl_;
     const Clock::time_point began_;
-    // --progress jsonl: each job's keys (name_job) and when each last had an
-    // event (job_event). The jobs that ended (finished), in both forms.
+    // Per-job JSONL metadata, rate-limit timestamps, and finished job IDs.
     std::map<std::size_t, nlohmann::ordered_json> jobs_;
     std::map<std::size_t, Clock::time_point> last_event_;
     std::set<std::size_t> ended_;
     std::mutex mutex_;
-    // The running videos; on a terminal the line being redrawn, and the thread that draws new figures once a second.
+    // Active job lines, currently rendered terminal line, and 1-second ticker thread.
     std::map<std::size_t, Line> lines_;
     std::string shown_;
     std::thread ticker_;
     std::condition_variable woken_;
     bool stopping_ = false;
-    bool canceling_ = false;  // canceling() was called
+    bool canceling_ = false;  // True once canceling() has been called.
 };
 
 }  // namespace vml::cli

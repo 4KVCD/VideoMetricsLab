@@ -43,10 +43,10 @@ using namespace run_events;
 
 const app_log::Logger logger("vml.job_runner");
 
-// A fake run's task (FakeRun): frames counted at about 120 a second to three
-// fifths of the video, then held there, until the run is cancelled; paused
-// while the run is. A failing one fails at once. Nothing is read or scored.
-// It never returns: its job's real task is never run.
+// Simulates a comparison task for FakeRun: counts frames at ~120 fps up to 60%
+// of the video, then holds there until cancelled (pausing while the run is
+// paused). A failing fake run throws immediately. Nothing is decoded or scored,
+// and the function never returns so the real task never executes.
 [[noreturn]] void fake_task(FakeRun fake, long long total, const ProgressCallback& on_progress,
                             const CancelToken& cancel) {
     if (fake == FakeRun::failing) {
@@ -54,8 +54,8 @@ const app_log::Logger logger("vml.job_runner");
     }
     total = std::max(total, 1000LL);
     long long current = 0;
-    // A step of 12 frames every tenth tick of 10 ms: a cancel is seen within
-    // 10 ms.
+    // Advance by 12 frames every 100 ms (10 ticks of 10 ms) so cancellation is
+    // noticed within 10 ms.
     for (int tick = 0;; ++tick) {
         cancel.throw_if_cancelled();
         if (!cancel.paused() && tick % 10 == 0) {
@@ -68,11 +68,10 @@ const app_log::Logger logger("vml.job_runner");
     }
 }
 
-// The jobs of a fake run (FakeRun): without the saved scores a video's
-// result is made from, a failed or cancelled fake video has no result, and
-// so is never shown or saved again (a real run keeps and saves what was
-// saved, with what it finished); and a video scored already, which has
-// nothing planned, is given a task to fake rather than failing at once.
+// Prepares jobs for a FakeRun: clears cached results so a cancelled or failed
+// fake job produces no result and is never displayed or saved, and adds a dummy
+// task to already-cached jobs so they run the fake loop instead of finishing
+// immediately.
 void fake_jobs(std::vector<RunJob>& jobs) {
     for (RunJob& run_job : jobs) {
         VmafJob& job = run_job.job;
@@ -82,11 +81,11 @@ void fake_jobs(std::vector<RunJob>& jobs) {
             job.tasks.push_back(MetricTask{
                 TaskKind::ffmpeg, job.metric_keys.empty() ? std::vector<std::string>{"psnr"} : job.metric_keys});
         }
-        run_job.save.reset();  // nothing to save
+        run_job.save.reset();  // Nothing to save in a fake run.
     }
 }
 
-// Whether two paths name the same file, as the system compares names.
+// Returns whether two paths refer to the same file using platform-native name comparison.
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
     const auto compared = [](const std::filesystem::path& path) {
         return platform::name_as_compared(platform::path_text(std::filesystem::path(path).make_preferred()));
@@ -94,15 +93,13 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
     return compared(a) == compared(b);
 }
 
-// Finds the black bars of each video that detects them, in list order, on a
-// thread of its own as the run starts: each job would otherwise detect its
-// own as it starts, a minute or more of FFmpeg for a long video, while the
-// run ahead of it goes on, rather than hold up its own job. A job whose bars
-// are being found waits for that answer, and takes it (job_crops), so the
-// crops, and the scores, are those it would find itself. What fails is left
-// for the job, which meets it again and says why. On a part of the run's
-// token (`run`): paused and cancelled with the run; stops, ending a
-// detection under way, as it goes.
+// Pre-detects black bars on a background thread in job order while earlier jobs
+// are running, avoiding a 1+ minute FFmpeg scan stall when each job starts.
+// If a job reaches crop detection while its scan is still running, job_crops()
+// waits for and reuses this result, guaranteeing identical crops and scores.
+// Failures are ignored here so the job itself retries and reports the error.
+// Uses a child token of `run` so it pauses and cancels with the run, and cancels
+// any in-flight detection on destruction.
 class BlackBarsAhead {
 public:
     BlackBarsAhead(const std::vector<VmafJob>& jobs, std::string ffmpeg, const CancelToken& run)
@@ -116,7 +113,7 @@ public:
                   }
                   try {
                       job_crops(job, ffmpeg, stop_);
-                  } catch (const std::exception&) {  // Cancelled too
+                  } catch (const std::exception&) {  // Includes Cancelled.
                   }
               }
           }) {}
@@ -128,26 +125,24 @@ public:
     }
 
 private:
-    CancelToken stop_;  // before thread_, which uses it
+    CancelToken stop_;  // Declared before thread_, which uses it.
     std::thread thread_;
 };
 
-// A reference whose scores the run saves, and the saved scores' folder it
-// saves them in.
+// Reference video path and target folder for saving its comparison scores.
 struct SavedReference {
     std::filesystem::path file;
     std::filesystem::path folder;
     bool operator==(const SavedReference&) const = default;
 };
 
-// Makes the video fingerprint of each reference whose scores the run saves
-// (fingerprint_ahead) as the run starts, where no saved comparison has it: a
-// save records it (identity.json), so the first video's save would otherwise
-// wait for the reference's five decodes, and every save queued after it too.
-// A save asking for it meanwhile waits for this one. On a token of its own,
-// not the run's: a cancelled run still saves what its videos finished, and
-// those saves need it. Stops, ending the decodes under way, as it goes, once
-// the saves are written.
+// Precomputes video fingerprints (fingerprint_ahead) for saved reference videos
+// on a background thread when the run starts. Saving scores writes identity.json,
+// which would otherwise block the first save (and all queued saves behind it) on
+// five reference decodes. A save that needs a fingerprint in progress waits for
+// this thread. Uses its own CancelToken (not the run's) because a cancelled run
+// still saves completed videos; destruction stops any remaining decodes once all
+// saves have finished.
 class FingerprintsAhead {
 public:
     explicit FingerprintsAhead(std::vector<SavedReference> references)
@@ -158,7 +153,7 @@ public:
                   }
                   try {
                       fingerprint_ahead(reference.file, reference.folder, stop_);
-                  } catch (const std::exception&) {  // left for the save, which meets it again
+                  } catch (const std::exception&) {  // Leave errors for the save path to handle.
                   }
               }
           }) {}
@@ -170,12 +165,12 @@ public:
     }
 
 private:
-    CancelToken stop_;  // before thread_, which uses it
+    CancelToken stop_;  // Declared before thread_, which uses it.
     std::thread thread_;
 };
 
-// Tells `on_event` `event`, from a thread whose caller must not throw (the
-// write queue's).
+// Delivers `event` to `on_event` without letting exceptions escape (used on the
+// write-queue thread).
 void tell_safely(const RunEventSink& on_event, RunEvent event) {
     try {
         on_event(std::move(event));
@@ -184,11 +179,11 @@ void tell_safely(const RunEventSink& on_event, RunEvent event) {
     }
 }
 
-// A run's saves, on the Session's write queue one at a time (a video's CVVDP
-// on further displays shares its comparison folder's context.json), so that
-// a video's next task does not wait for its save. Counted, so that the run
-// ends once its own saves are written, whatever else is queued. It knows which
-// score files it wrote: scores that count no more are deleted from those alone.
+// Serializes a run's score saves on Session's WriteQueue so subsequent tasks do
+// not block on disk writes (and so multi-display CVVDP runs safely share one
+// context.json). Tracks pending writes so the run waits for its own saves before
+// returning, and tracks which files this run wrote so withdrawn scores are only
+// deleted from files it created.
 class RunSaves {
 public:
     RunSaves(WriteQueue& writes, const RunEventSink& on_event) : writes_(writes), on_event_(on_event) {}
@@ -196,8 +191,8 @@ public:
     RunSaves& operator=(const RunSaves&) = delete;
     ~RunSaves() { end(); }
 
-    // Saves `result`, job `job`'s, as `target` says, then tells ScoresSaved or
-    // SaveFailed. The write shares the result: nothing is copied.
+    // Queues a save of `result` for `job` to `target`, then emits ScoresSaved
+    // or SaveFailed. Shares the immutable result pointer without copying.
     void save(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
         auto folder = std::make_shared<std::filesystem::path>();
         write([this, job, target, result = std::move(result), folder] { *folder = store(job, target, *result); },
@@ -210,7 +205,7 @@ public:
               });
     }
 
-    // Saves `result` as `target` says, telling nothing: a failure is logged.
+    // Queues a silent save of `result` to `target` without emitting events; logs warnings on failure.
     void save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
         write([target, result = std::move(result)] { store(target, *result, nullptr); },
               [label = target.label](const std::string& error) {
@@ -220,7 +215,7 @@ public:
               });
     }
 
-    // Deletes `scores`, job `job`'s, which count no more, from the files it saved them in.
+    // Deletes invalidated `scores` for `job` from the files this run wrote.
     void take_back(std::size_t job, const MetricResultSet& scores) {
         write([this, job, scores] { files_[job].wrong.merge(withdraw_scores(scores, files_[job].written)); },
               [job](const std::string& error) {
@@ -231,8 +226,9 @@ public:
               });
     }
 
-    // Waits until every save asked for has been written and told, then tells (SaveFailed) of the withdrawn scores
-    // whose files are still there: not before, as a later save of the metric made again replaces its file.
+    // Waits for all queued writes and callbacks to finish, then reports SaveFailed
+    // for any withdrawn score files that could not be deleted (checked only at the
+    // end because a later recalculation of the same metric overwrites the file).
     void end() {
         wait();
         for (const auto& [job, files] : std::exchange(files_, {})) {
@@ -250,7 +246,8 @@ public:
     }
 
 private:
-    // A job's score files: those the run wrote, and those of them that may still hold withdrawn scores.
+    // Tracks score files written by this run for a job, plus any withdrawn files
+    // that failed to delete and may still contain stale scores.
     struct JobFiles {
         WrittenScores written;
         WrittenScores wrong;
@@ -261,7 +258,8 @@ private:
         return store_result(target.folder, result.source, target.test, target.recipe, result, target.label,
                             target.metrics, written);
     }
-    // The same for job `job`, its files noted, also those written before a failure.
+    // Stores results for `job` and records every file written, including files
+    // written before an exception is thrown partway through.
     std::filesystem::path store(std::size_t job, const SaveTarget& target, const ComparisonResult& result) {
         struct Noted {
             JobFiles& files;
@@ -276,14 +274,15 @@ private:
         return store(target, result, &noted.now);
     }
 
-    // Waits until every save asked for has been written and told.
+    // Blocks until all submitted writes and their completion callbacks finish.
     void wait() {
         std::unique_lock lock(mutex_);
         written_.wait(lock, [this] { return pending_ == 0; });
     }
 
-    // Queues `work`, then `told` with why it failed (empty: it did not). Every write goes through here: it is counted
-    // (wait) until both have ended, or at once no more where it could not be queued.
+    // Submits `work` to the WriteQueue followed by `told(error)` (empty error on
+    // success). Keeps `pending_` incremented until both finish, or decrements
+    // immediately if submission throws.
     void write(std::function<void()> work, std::function<void(const std::string& error)> told) {
         {
             const std::lock_guard lock(mutex_);
@@ -300,7 +299,7 @@ private:
         }
     }
 
-    // A write has ended.
+    // Marks one queued write complete and wakes waiters.
     void done() {
         const std::lock_guard lock(mutex_);
         --pending_;
@@ -312,11 +311,12 @@ private:
     std::mutex mutex_;
     std::condition_variable written_;
     std::size_t pending_ = 0;
-    std::map<std::size_t, JobFiles> files_;  // the write queue's, until wait() has returned
+    std::map<std::size_t, JobFiles> files_;  // Accessed only on the write queue until wait() returns.
 };
 
-// What this PC has timed of whole passes, for the time left of a run. The file is read on the write queue: asking never
-// waits for it, so a run's first moments may go without.
+// Cached pass-speed history for ETA estimation. Loaded asynchronously on the
+// WriteQueue so lookups never block (early frames may return std::nullopt until
+// the initial load completes).
 class PassSpeeds {
 public:
     void read() {
@@ -337,9 +337,9 @@ private:
     MachineFacts machine_;
 };
 
-// One run of run_comparisons: the jobs' scheduler, their events turned into
-// RunEvents, the saves, and the --video-timeout watch. `rates`: the bit rates
-// sampled as it goes, or none.
+// Executes a single run_comparisons() call: owns the JobScheduler, converts
+// scheduler callbacks into RunEvents, manages async saves, and enforces
+// --video-timeout. `rates` holds bitrates sampled asynchronously (may be null).
 class Comparisons {
 public:
     Comparisons(Session& session, RunRequest& request, const RunEventSink& on_event, const CancelToken& cancel,
@@ -370,7 +370,7 @@ public:
 
     void run() {
         if (fake_ != FakeRun::none) {
-            scheduler_.run();  // nothing read, not even ahead
+            scheduler_.run();  // Skip all I/O and look-ahead in fake runs.
             return;
         }
         if (!scheduler_.jobs().empty()) {
@@ -379,14 +379,14 @@ public:
         count_saved();
     }
 
-    // The run was cancelled: told once, however it was found.
+    // Emits RunCancelled at most once regardless of how cancellation is detected.
     void tell_cancelled() {
         if (!cancel_told_.exchange(true)) {
             on_event_(RunCancelled{});
         }
     }
 
-    // The run itself failed (`why`): every job not ended fails with it.
+    // Marks every job that has not yet ended as failed with `why`.
     void fail_the_rest(const std::string& why) {
         for (std::size_t job = 0; job < ended_.size(); ++job) {
             if (end(job)) {
@@ -395,7 +395,7 @@ public:
         }
     }
 
-    // Waits for the run's saves (also done as it goes).
+    // Waits for all queued saves from this run to complete (also called by RunSaves::~RunSaves).
     void end_saves() { saving_.end(); }
 
 private:
@@ -405,23 +405,22 @@ private:
     };
 
     void run_the_jobs() {
-        // The first pass's process starts and loads its GPU drivers while the run looks ahead (the command line's
-        // started earlier, as it read the videos: this one then does nothing).
+        // Pre-spawn and warm up the isolated worker process's GPU drivers while
+        // look-ahead runs (no-op if the CLI already warmed it up during probing).
         const ChildrenAhead children_ahead(cancel_, child_warm_up());
-        trust_gpu_decoding();  // found wrong in an earlier run, maybe under another program's load: asked again
+        trust_gpu_decoding();  // Re-enable GPU decode in case a prior run disabled it under transient load.
         scheduler_.calculate_saved_scores_of_other_bars(environment_.ffmpeg);
         const FingerprintsAhead fingerprints_ahead(saved_references());
         const BlackBarsAhead bars_ahead(scheduler_.jobs(), environment_.ffmpeg, cancel_);
-        // The run's saves are written while the look-ahead still runs, on
-        // every path (a throw too): a save waits for its reference's
-        // fingerprint, which ending the look-ahead would stop.
+        // Flush saves before destroying FingerprintsAhead (including on throw),
+        // because pending saves wait on in-flight reference fingerprints.
         const SavesWritten saves_written{saving_};
         start_watch();
         scheduler_.run();
         stop_watch();
     }
 
-    // What the run's children started ahead warm up: what any of its jobs' passes uses.
+    // Computes the union of GPU/driver warm-up requirements across all jobs in this run.
     ChildWarmUp child_warm_up() const {
         ChildWarmUp warm_up;
         for (const VmafJob& job : scheduler_.jobs()) {
@@ -430,15 +429,15 @@ private:
         return warm_up;
     }
 
-    // The saved runs' frames, counted with the jobs' counter (each file read
-    // once in the whole run), one after another; each counted told, and
-    // saved again where it is saved. A pause holds it between videos.
+    // Counts exact frame totals and missing range bitrates for jobs answered
+    // from saved scores, reusing the run's deduplicated FrameCounter. Pauses
+    // between videos and re-saves any updated metadata.
     void count_saved() {
         if (saved_.empty()) {
             return;
         }
         if (cancel_.cancelled()) {
-            tell_cancelled();  // nothing counted: no CountingSaved
+            tell_cancelled();  // Nothing counted, so omit CountingSaved.
             return;
         }
         on_event_(CountingSaved{saved_.size()});
@@ -459,13 +458,13 @@ private:
                     const FramesShort counts =
                         count_frames_short(*result.frames_short, result.source_info, result.distorted_info,
                                            count_frames_, result.leads);
-                    // Counted, or refused (kept, so that it is not read again at every run); else its
-                    // files could not be read: counted again next time.
+                    // Persist both completed counts and explicit refusals (so we do not
+                    // re-scan on every run); leave transient read errors unpersisted to retry later.
                     if (counts.counted() || counts.counts_refused) {
                         changed.counts = counts;
                     }
                 }
-                // Scores of a part saved before their part's bitrate was read (KI-31).
+                // Backfill range bitrate for partial runs saved before range bitrate was recorded (KI-31).
                 if (const std::optional<std::pair<long long, long long>> part = scored_test_frames(result);
                     part && !result.scored_bit_rate) {
                     try {
@@ -484,7 +483,7 @@ private:
             }
             on_event_(changed);
             if (saved.save) {
-                auto counted = std::make_shared<ComparisonResult>(result);  // the one copy the save needs
+                auto counted = std::make_shared<ComparisonResult>(result);  // Single copy for the async save.
                 if (changed.counts) {
                     counted->frames_short = changed.counts;
                 }
@@ -496,28 +495,27 @@ private:
         }
     }
 
-    // The bits per second of the test video's frames [first, end): its packets
-    // as the Bitrate Viewer saved them where they are, else read with ffprobe
-    // and saved (KI-31). A raw stream is always read, as the Bitrate Viewer
-    // reads it. Read, with no packets of the part to rate it by: 0, saved as
-    // such, so that the file isn't read again at each load (#365's review: a
-    // film read whole over a share takes half a minute). A read that fails
-    // (BitrateError: the file away, a share dropped) is tried again.
+    // Computes the average bitrate (bps) of test video frames [first, end).
+    // Uses saved Bitrate Viewer packet data if available; otherwise reads only
+    // the needed interval via ffprobe (falling back to a full scan for VFR,
+    // raw streams, or AV2) (KI-31). Returns 0 when the read succeeds with no
+    // packets in the range so the result is cached and we do not re-scan on
+    // every load (review #365). Throws BitrateError on I/O failure so it can be retried.
     std::optional<long long> part_rate(const VideoInfo& test, long long first, long long end,
                                        const CancelToken& cancel) const {
         const std::shared_ptr<const PartStart> start = part_start(test, cancel);
         if (start->saved) {
             return part_bit_rate(start->saved->data, first, end, test.fps).value_or(0);
         }
-        // Only the part's packets, with a margin, after the first ones (where the first frame is): a run of ten
-        // seconds of a film does not read the whole film.
+        // Read only packets covering [first, end) with a margin, using the head
+        // packets to anchor frame 0, so a short range scan avoids reading the whole file.
         if (start->head) {
             const BitrateData& head = *start->head;
             const double base = first_frame_time(head);
             const std::string to =
                 format_fixed(base + static_cast<double>(end) / test.fps + 2.0, 3);
-            // A seek lands on a keyframe near its time, which may come after it: from further back until the
-            // part's first frame is read, then from the start.
+            // ffprobe's interval seek lands on a nearby keyframe that may be past
+            // `first`; back off exponentially until `first` is included (or start of file).
             for (double back = 2.0;; back *= 4) {
                 const double from = base + static_cast<double>(first) / test.fps - back;
                 const BitrateData part = analyze_video_bitrate(environment_.ffprobe, test, cancel, {},
@@ -526,9 +524,10 @@ private:
                     return std::llround((time - base) * test.fps) <= first;
                 });
                 if (reached || from <= 0) {
-                    // A frame at each frame's time: the part's frames are those its times say. Else frames were
-                    // dropped or added there (a variable frame rate): only the whole stream numbers its frames as
-                    // scoring does (#365's review: a part where 24 fps ran at 19.2 was rated 25 % high).
+                    // Use the interval result only if frame timestamps match CFR 1:1.
+                    // For VFR (dropped/extra frames), fall back to a full scan so frame
+                    // numbering matches scoring (review #365: a 19.2 fps section in a
+                    // 24 fps file was otherwise overestimated by 25%).
                     if (frames_at_times(part, first, end, test.fps, base) == end - first) {
                         return part_bit_rate(part, first, end, test.fps, base).value_or(0);
                     }
@@ -540,10 +539,9 @@ private:
         return part_bit_rate(data, first, end, test.fps).value_or(0);
     }
 
-    // What part_rate starts from: the test video's packets as the Bitrate Viewer saved them where they are; else,
-    // where it reads only the part's packets, the video's head, its first packets, by which it places the part's
-    // frames (where the first is). A raw stream, timed by counting its packets, and AV2, read by the app, are read
-    // whole: neither.
+    // Starting data for part_rate(): either saved Bitrate Viewer packet data, or
+    // the file's first 32 packets (`head`) to establish frame 0's timestamp for
+    // interval reads. Both are empty for raw streams and AV2 (which are scanned whole).
     struct PartStart {
         std::optional<SavedBitrate> saved;
         std::optional<BitrateData> head;
@@ -562,8 +560,8 @@ private:
         return start;
     }
 
-    // The test video's PartStart, read as its job started (read_part_start_ahead) where it was and the file has not
-    // changed since, else now.
+    // Returns the pre-fetched PartStart for `test` if its file identity still
+    // matches, otherwise reads it synchronously.
     std::shared_ptr<const PartStart> part_start(const VideoInfo& test, const CancelToken& cancel) const {
         std::shared_future<std::shared_ptr<const PartStart>> ahead;
         {
@@ -581,10 +579,10 @@ private:
         return std::make_shared<const PartStart>(read_part_start(test, cancel));
     }
 
-    // Starts reading job `job`'s PartStart as the job starts, beside its scoring, so that its part's rate after it
-    // waits for the part's own read alone: for a job with a range (a run of the whole videos scores no part) whose
-    // part's rate is not saved already. Once a file: the run's other jobs of the same test video share it. What
-    // fails is not kept: part_rate reads it again, and meets the failure itself.
+    // Prefetches PartStart asynchronously when a ranged job starts (if its range
+    // bitrate is not already cached) so part_rate() only waits on the interval
+    // read. Deduplicated per file identity across jobs; errors return nullptr so
+    // part_rate() retries and reports them directly.
     void read_part_start_ahead(std::size_t job) {
         const VmafJob& starting = scheduler_.jobs()[job];
         if (fake_ != FakeRun::none || (starting.options.range_start == 0 && starting.options.range_end == 0) ||
@@ -603,17 +601,16 @@ private:
             std::async(std::launch::async, [this, test]() -> std::shared_ptr<const PartStart> {
                 try {
                     return std::make_shared<const PartStart>(read_part_start(test, cancel_));
-                } catch (const std::exception&) {  // Cancelled too
+                } catch (const std::exception&) {  // Includes Cancelled.
                     return nullptr;
                 }
             }).share()};
     }
 
-    // Starts proving job `job`'s range seeks as it starts, beside its black-bar detection (prove_range_seeks_ahead),
-    // for the passes that decode its videos on the GPU and so read them from a seek (a job with a metric on the GPU,
-    // GPU decoding on): their metrics' frames with and without VMAF's look around, and CVVDP's. A run of FFmpeg's
-    // or the CPU's decoding alone proves them in its pass, where they may need another proof (FFmpeg's graph reads
-    // the file through). Nothing for a job whose scores are all saved.
+    // Prefetches range-seek verification alongside black-bar detection for jobs
+    // that will GPU-decode a subrange (covers ranges with and without VMAF's
+    // temporal margin, plus CVVDP's longer lookback). Skipped for CPU/FFmpeg-only
+    // jobs (which verify in-pass if needed) and fully cached jobs.
     void prove_range_seeks_ahead_for(std::size_t job) const {
         const VmafJob& starting = scheduler_.jobs()[job];
         const VmafOptions& options = starting.options;
@@ -624,7 +621,7 @@ private:
         const VideoInfo& source = starting.source_info;
         std::vector<FrameRange> ranges{run_range(options, source, true), run_range(options, source, false)};
         const std::vector<std::string>& keys = starting.metric_keys;
-        if (std::find(keys.begin(), keys.end(), "cvvdp") != keys.end()) {  // CVVDP's pass reads further back
+        if (std::find(keys.begin(), keys.end(), "cvvdp") != keys.end()) {  // CVVDP reads further back.
             ranges.push_back(vship_ranges(options, source, starting.distorted_info,
                                           perceptual_step("cvvdp", options.n_subsample), {"cvvdp"})
                                  .pass);
@@ -633,10 +630,9 @@ private:
                                 cancel_);
     }
 
-    // The counts files state, always (they cost nothing); whole files read
-    // only when asked. Each file once: every test video's pairing asks for
-    // the reference's, and a saved run's may be a job's. A fake run reads no
-    // file.
+    // Builds a deduplicated FrameCounter for this run (reads container headers
+    // always, full packet scans only if `read_whole_files_` is set). Returns an
+    // empty counter for fake runs.
     FrameCounter frame_counter() const {
         if (fake_ != FakeRun::none) {
             return {};
@@ -644,7 +640,7 @@ private:
         return counting_each_file_once(container_frame_counter(environment_.ffprobe, cancel_, read_whole_files_));
     }
 
-    // Each job's save, and its job made ready to be faked where the run is.
+    // Extracts each job's SaveTarget, first rewriting jobs for FakeRun if active.
     static std::vector<std::optional<SaveTarget>> saves_of(std::vector<RunJob>& jobs, FakeRun faked) {
         if (faked != FakeRun::none) {
             fake_jobs(jobs);
@@ -663,7 +659,7 @@ private:
         return plain;
     }
 
-    // The references of the jobs whose scores are saved, each once.
+    // Returns deduplicated (reference file, save folder) pairs for jobs that save scores.
     std::vector<SavedReference> saved_references() const {
         std::vector<SavedReference> references;
         const std::vector<VmafJob>& jobs = scheduler_.jobs();
@@ -679,7 +675,7 @@ private:
         return references;
     }
 
-    // Marks job `job` ended; false when it had ended already.
+    // Marks `job` as ended; returns false if it had already ended.
     bool end(std::size_t job) {
         const std::lock_guard lock(mutex_);
         deadlines_.ended(job);
@@ -694,13 +690,12 @@ private:
         return timed_out_[job];
     }
 
-    // The run's own clock less its pauses: what --video-timeout counts.
+    // Active run time excluding pauses, used for --video-timeout deadlines.
     double running_seconds() const { return cancel_.now() - cancel_.paused_seconds(); }
 
-    // Tells job `job`'s scores, `result` (partly_failed: with what failed),
-    // and saves them where the job is saved: told first, so that its
-    // ScoresSaved comes after them. The event and the save share one copy,
-    // with the bit rates sampled since the run started.
+    // Applies any sampled bitrates to `result`, emits JobScores, and queues the
+    // save (if enabled) using the same shared result pointer. Emitting first
+    // guarantees ScoresSaved arrives after JobScores.
     void tell_scores(std::size_t job, JobScores::Kind kind, const ComparisonResult& result,
                      const std::string& message = {}, const std::string& stderr_tail = {},
                      const MetricFailures& failures = {}) {
@@ -754,9 +749,9 @@ private:
         events.job_facts = [this](std::size_t job, const RunFacts& facts) {
             auto shared = std::make_shared<const RunFacts>(facts);
             if (fake_ == FakeRun::none) {
-                // This PC's speed of each metric, for Saved Results' estimates and the time left of the videos that
-                // follow (speed_history.h): written off the run's threads, after the saves queued before it.
-                // Made on this PC's CPU and GPU as they are now (its last GPU probe's).
+                // Record per-metric speeds for Saved Results estimates and future
+                // ETAs (speed_history.h) on the WriteQueue, using the current
+                // CPU and last-probed GPU metadata.
                 writes_.submit([shared, speeds = speeds_] {
                     record_run_speeds(*shared, this_machine({}, {}), speed_history_file());
                     speeds->read();
@@ -779,12 +774,12 @@ private:
         return events;
     }
 
-    // Each job on its own token (JobScheduler), given here as `token`.
+    // Runs a job task using the per-job CancelToken supplied by JobScheduler.
     TaskRunner task_runner() const {
         return [this](const VmafJob& job, const VmafOptions& options, const ProgressCallback& on_progress,
                       const StatusCallback& on_status, const CancelToken& token) {
             if (fake_ != FakeRun::none) {
-                fake_task(fake_, job.distorted_info.nb_frames, on_progress, token);  // never returns
+                fake_task(fake_, job.distorted_info.nb_frames, on_progress, token);  // Never returns.
             }
             return run_job_task(environment_, job, options, on_progress, on_status, token);
         };
@@ -793,7 +788,7 @@ private:
         return [this](const VmafJob& job, const std::vector<std::string>& keys, bool together,
                       const PerceptualHooks& hooks, const CancelToken& token) {
             if (fake_ != FakeRun::none) {
-                fake_task(fake_, job.distorted_info.nb_frames, hooks.on_progress, token);  // never returns
+                fake_task(fake_, job.distorted_info.nb_frames, hooks.on_progress, token);  // Never returns.
             }
             const PerceptualRequest request{environment_, job.source_info,         job.distorted_info,
                                             job.options,  job.perceptual_backends, job.cvvdp};
@@ -801,9 +796,9 @@ private:
         };
     }
 
-    // --video-timeout: ten times a second, each video due is marked timed out
-    // and told (JobTimedOut), then stopped alone, so that every later event
-    // of it says timed_out. Nothing runs without the option.
+    // Watchdog for --video-timeout: polls every 100 ms, marks expired jobs as
+    // timed_out_, emits JobTimedOut, and cancels each expired job individually
+    // so subsequent events carry timed_out = true. Not started when unset.
     void start_watch() {
         if (video_timeout_) {
             watch_ = std::thread([this] { watch(); });
@@ -824,7 +819,7 @@ private:
         while (!woken_.wait_for(lock, std::chrono::milliseconds(100), [this] { return stopping_; })) {
             const std::vector<std::size_t> due = deadlines_.due(running_seconds()).jobs;
             if (due.empty() || cancel_.cancelled()) {
-                continue;  // a cancelled run stops every video anyway
+                continue;  // A cancelled run stops all jobs anyway.
             }
             for (const std::size_t job : due) {
                 timed_out_[job] = true;
@@ -844,49 +839,47 @@ private:
     const FakeRun fake_;
     const RunEnvironment environment_;
     const bool read_whole_files_;
-    const std::filesystem::path bitrate_folder_;  // the saved bitrate's (empty: none read or saved)
+    const std::filesystem::path bitrate_folder_;  // Saved bitrate folder (empty to disable reading/saving).
     const bool read_saved_bitrate_;
     const std::optional<double> video_timeout_;
-    const FrameCounter count_frames_;                     // before the scheduler, whose events take it
-    const std::vector<SavedRun> saved_;                   // the request's
-    const std::vector<std::optional<SaveTarget>> saves_;  // each job's
-    WriteQueue& writes_;  // the process's (Session::writes)
-    const std::shared_ptr<PassSpeeds> speeds_ = std::make_shared<PassSpeeds>();  // before the scheduler
-    RunSaves saving_;  // before the scheduler: its saves are waited for after the scheduler has gone
-    // Guards what follows.
+    const FrameCounter count_frames_;                     // Declared before scheduler_, whose events capture it.
+    const std::vector<SavedRun> saved_;                   // Fully cached runs from the request.
+    const std::vector<std::optional<SaveTarget>> saves_;  // Per-job save targets.
+    WriteQueue& writes_;                                  // Process-wide queue (Session::writes).
+    const std::shared_ptr<PassSpeeds> speeds_ = std::make_shared<PassSpeeds>();  // Declared before scheduler_.
+    RunSaves saving_;  // Declared before scheduler_ so saves flush after scheduler_ is destroyed.
+    // Guards the deadline/timeout state below.
     std::mutex mutex_;
     std::condition_variable woken_;
-    std::vector<bool> ended_;      // each job: its result or failure told
-    std::vector<bool> timed_out_;  // each job: stopped by --video-timeout
+    std::vector<bool> ended_;      // Per job: true once a final result or failure event was emitted.
+    std::vector<bool> timed_out_;  // Per job: true if cancelled by --video-timeout.
     Deadlines deadlines_;
     bool stopping_ = false;
     std::atomic<bool> cancel_told_ = false;
-    // The GPU passes' (gpu_run_capacity), from the kept answer of the run's GPU checks: a run that asked none (the
-    // unit tests) never lists the GPUs.
+    // Concurrent GPU pass limit derived from cached GPU probe results (skips GPU enumeration if never probed, e.g. in unit tests).
     const int gpu_capacity_;
-    // Each test video's PartStart read ahead (read_part_start_ahead), with the file as it was then (file_identity).
-    // Before the scheduler, whose jobs read them; their end waits for the reads still under way, which use only what
-    // is above.
+    // Prefetched PartStart futures keyed by test video path, paired with file identity.
+    // Declared before scheduler_ so in-flight async reads finish cleanly before members above are destroyed.
     struct PartStartAhead {
         std::string identity;
         std::shared_future<std::shared_ptr<const PartStart>> start;
     };
     mutable std::mutex starts_mutex_;
     std::map<std::filesystem::path, PartStartAhead> starts_ahead_;
-    JobScheduler scheduler_;  // after what its events use
-    std::thread watch_;       // last: started once the rest is made
+    JobScheduler scheduler_;  // Declared after all members used by its event callbacks.
+    std::thread watch_;       // Declared last so it starts only after all other members are initialized.
 };
 
-// run_comparisons, with the bit rates sampled as it goes (`rates`, or none).
+// Executes run_comparisons() with optional live bitrate estimates (`rates`).
 void run_jobs(Session& session, RunRequest request, const RunEventSink& on_event, const CancelToken& cancel,
               const SampledRates* rates) {
     Comparisons run(session, request, on_event, cancel, rates);
-    // A background boundary: whatever goes wrong ends the videos the run had
-    // not ended, with why, rather than the program.
+    // Background thread boundary: convert uncaught exceptions into JobFailed
+    // events for unfinished jobs instead of terminating the process.
     try {
         run.run();
     } catch (const Cancelled&) {
-        run.tell_cancelled();  // the videos not ended are cancelled, as the run is: not failed
+        run.tell_cancelled();  // Unfinished jobs are cancelled with the run, not failed.
     } catch (const std::exception& error) {
         logger.error(std::string("The run failed: ") + error.what());
         run.fail_the_rest(error.what());
@@ -942,7 +935,7 @@ ComparisonRun::ComparisonRun(Session& session, const Settings& settings, RunRequ
       }) {}
 
 ComparisonRun::~ComparisonRun() {
-    // Not told as a blocking call: the end of its owner, on purpose.
+    // Intentionally not flagged as a blocking call: called only when the owner is shutting down.
     if (thread_.joinable()) {
         thread_.join();
     }
@@ -973,8 +966,8 @@ void ComparisonRun::wait() {
 }
 
 void ComparisonRun::run(Session& session, const Settings& settings, RunRequest request) {
-    // A background boundary: whatever goes wrong before the run starts fails
-    // its videos, with why, rather than ending the program.
+    // Background thread boundary: convert pre-run setup errors into JobFailed
+    // events for all jobs instead of terminating the process.
     const std::size_t job_count = request.jobs.size();
     try {
         if (request.fake == FakeRun::none) {
@@ -991,7 +984,7 @@ void ComparisonRun::run(Session& session, const Settings& settings, RunRequest r
         }
         run_jobs(session, std::move(request), on_event_, cancel_, &rates_);
     } catch (const std::exception& error) {
-        // Nothing of the run began: every video ends with why.
+        // Nothing started, so fail every job with the setup error.
         for (std::size_t job = 0; job < job_count; ++job) {
             tell_safely(on_event_, JobFailed{job, error.what(), "", false, FailureCause::other});
         }

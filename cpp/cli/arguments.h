@@ -1,5 +1,4 @@
-// The command line's arguments, read as Python's argparse reads them (argument_parser.h): unambiguous abbreviations of
-// long options, --option=value, and exit code 2 for a wrong command.
+// CLI argument definitions and parser entry points (using argument_parser.h).
 #pragma once
 
 #include <optional>
@@ -19,279 +18,257 @@
 namespace vml::cli {
 
 inline constexpr const char* program = "VideoMetricsLab-cli";
-// The exit codes. What each command gives them for, and which it gives where
-// more than one applies, is exit_codes.h's.
+// CLI exit codes (see exit_codes.h for per-command rules and precedence).
 inline constexpr int exit_ok = 0;
-inline constexpr int exit_failed = 1;  // a video or a metric failed, or a file could not be written
-inline constexpr int exit_usage = 2;   // a wrong command: nothing done (some found only once the videos are read)
-// Every score asked for is there, but a quality gate (--require,
-// --fail-on-segments: quality_gates.h) is not met.
+inline constexpr int exit_failed = 1;  // Video/metric failure or output write error.
+inline constexpr int exit_usage = 2;   // Invalid CLI arguments (some detected after reading videos).
+// All requested scores succeeded, but a quality gate (--require or --fail-on-segments) failed.
 inline constexpr int exit_gate_failed = 3;
-// An input could not be read: the reference, a test video, a pattern that
-// finds no file, the --batch list, the --settings file, bdrate's files.
-// The others are still done where there are others.
+// One or more inputs could not be read (video, unmatched glob, --batch, --list,
+// --settings, or bdrate CSV). Other valid inputs still run when possible.
 inline constexpr int exit_input = 4;
-// --timeout or --video-timeout stopped the run, or a video's (timeout's own code).
+// Stopped by --timeout or --video-timeout (matches GNU timeout's exit code).
 inline constexpr int exit_timeout = 124;
 inline constexpr int exit_cancelled = 130;
 
-// Which settings a command takes and where its saved scores are: options of
-// compare, bitrate, devices, saved and report (--cache-dir of compare,
-// bitrate and saved; --no-save and --no-cache of compare and bitrate).
+// Settings and cache-override flags shared across subcommands (compare, bitrate,
+// devices, saved, report, etc.).
 struct ProfileArguments {
-    // --settings: the settings file read in place of the profile's, never written.
+    // --settings: read-only settings file used instead of the active profile.
     std::optional<std::string> settings_file;
-    bool no_settings = false;  // --no-settings: every setting at its default (Settings::defaults)
-    std::optional<std::string> cache_dir;  // --cache-dir: the saved scores' folder in place of the settings'
-    bool no_save = false;   // --no-save: saved scores read, nothing saved
-    bool no_cache = false;  // --no-cache: saved scores neither read nor saved
+    bool no_settings = false;              // --no-settings: use built-in defaults (Settings::defaults).
+    std::optional<std::string> cache_dir;  // --cache-dir: override saved-results directory.
+    bool no_save = false;                  // --no-save: read saved scores, do not write new ones.
+    bool no_cache = false;                 // --no-cache: neither read nor write saved scores.
 };
 
-// What compare writes and prints of its scores, and saved show and report of
-// scores made before; diff and the saved command's other actions take some of
-// it.
+// Output and weak-segment flags shared by compare, saved, report, and diff.
 struct OutputArguments {
-    std::optional<std::string> csv;  // the folder for each video's per-frame scores
-    // --frames-json: the folder for each video's per-frame scores as JSON (<video>.frames.json).
+    std::optional<std::string> csv;  // Output directory for per-frame CSV files.
+    // --frames-json: output directory for per-frame JSON files (<video>.frames.json).
     std::optional<std::string> frames_json;
-    // --score-summary: the folder for the score summary (score_summary.h), a JSON and a CSV file a reference.
+    // --score-summary: output directory for per-reference JSON + CSV score summaries (score_summary.h).
     std::optional<std::string> score_summary;
-    // --run-dir: the folder for each video's saved run (<name>.metrics.json), as Save analysis results writes it.
+    // --run-dir: output directory for per-video saved run files (<name>.metrics.json).
     std::optional<std::string> run_dir;
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the tables
-    std::optional<int> worst;  // --worst N: each metric's N worst dips, after the tables
-    // --segments: where scores fall past these (weak_frames.h), with the
-    // options that shape the segments; unset ones take SegmentRules' defaults.
+    std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of tables.
+    std::optional<int> worst;              // --worst N: print N worst dips per metric after tables.
+    // --segments: weak-frame threshold conditions (weak_frames.h); unset options use SegmentRules defaults.
     std::vector<WeakCondition> segments;
-    // --segments saved: the conditions and options saved in the window's
-    // Settings > Weak segments (weak_segment_*), taken once the settings are
-    // read (take_saved_segments); until then `segments` holds the conditions
-    // given after it, which change the profile's.
+    // --segments saved: load thresholds/options from Settings > Weak segments
+    // (take_saved_segments); any explicit `segments` entries override them.
     bool segments_saved = false;
-    // --segments profile:NAME: that profile's rather than the one in use
-    // (segments_saved set too).
+    // --segments profile:NAME: load named weak-segment profile (sets segments_saved).
     std::optional<std::string> segments_profile;
-    // --segments preset:KEY: that weak segment preset's (segment_presets.h;
-    // segments_saved set too).
+    // --segments preset:KEY: load built-in weak-segment preset (sets segments_saved).
     std::optional<std::string> segments_preset;
     bool segments_all = false;
-    bool segments_any = false;  // --segments-any: any condition, whatever the profile or preset says
+    bool segments_any = false;  // --segments-any: match any condition, overriding profile/preset.
     std::optional<int> segment_min_frames;
     std::optional<int> segment_merge_frames;
-    std::optional<std::string> segments_dir;  // the folder for each video's segment files
-    // --segments-report: one file of every test video's segments (JSON, or CSV for a .csv name).
+    std::optional<std::string> segments_dir;  // Output directory for per-video segment files.
+    // --segments-report: combined segments report file (JSON, or CSV if ending in .csv).
     std::optional<std::string> segments_report;
-    // --stills: the folder for PNGs of the worst frames (stills.h); --stills-from
-    // "worst" (each metric's worst dips) or "segments" (each weak segment's
-    // worst frame), --stills-count how many dips of each metric, or segments.
+    // --stills: output directory for worst-frame PNGs (stills.h); --stills-from
+    // selects "worst" or "segments"; --stills-count limits dips per metric or segments.
     std::optional<std::string> stills;
     std::optional<std::string> stills_from;
     std::optional<int> stills_count;
     bool quiet = false;
 };
 
-// The compare command's arguments.
+// Parsed arguments for `compare`.
 struct CompareArguments : OutputArguments {
     ProfileArguments profile;
-    std::vector<std::string> command_line;  // every word given, for the results' record
-    std::optional<std::string> reference;   // none with --batch or --list
-    std::vector<std::string> tests;         // files, or patterns such as encodes\*.mkv; none with --batch or --list
-    // --batch: a CSV file listing the references and test videos (batch_file.h), in place of
-    // REFERENCE and TEST, so that one process compares them all.
+    std::vector<std::string> command_line;  // Raw argv tokens recorded in output metadata.
+    std::optional<std::string> reference;   // Unset when using --batch or --list.
+    std::vector<std::string> tests;         // File paths or globs (e.g. encodes\*.mkv); empty with --batch/--list.
+    // --batch: CSV file listing (reference, test) pairs to score in one process (batch_file.h).
     std::optional<std::string> batch;
-    // --list: a comparison list (comparison_list_file.h) saying what is compared and how it
-    // is measured, in place of REFERENCE, TEST and the measurement options.
+    // --list: comparison list file specifying videos and measurement options (comparison_list_file.h).
     std::optional<std::string> list;
-    // --save-list: the comparison list the command plans, written to this file before it runs.
+    // --save-list: write the planned comparison list to this file before running.
     std::optional<std::string> save_list;
-    // --scores-csv: a CSV file of each test video's bitrate and scores, as bdrate reads them.
+    // --scores-csv: write per-video bitrate and metric scores CSV (readable by `bdrate`).
     std::optional<std::string> scores_csv;
-    std::optional<std::vector<std::string>> metrics;  // keys, in the registry's order
+    std::optional<std::vector<std::string>> metrics;  // Metric keys in registry order.
     std::string model = "auto";
-    std::string model_v1 = "auto";   // a word of v1_model_choices (model_select.h)
-    std::string model_hdr = "auto";  // a word of hdr_model_choices
-    CropMode black_bars = CropMode::automatic;  // never manual, which a crop given makes
-    // --align: a pair whose lengths alone differ is lined up by content first (pair_alignment.h), its
-    // common length compared where it lines up from the start; not given: Settings' align_by_content.
+    std::string model_v1 = "auto";   // Choice from v1_model_choices (model_select.h).
+    std::string model_hdr = "auto";  // Choice from hdr_model_choices.
+    CropMode black_bars = CropMode::automatic;  // Overridden to CropMode::manual if a crop flag is given.
+    // --align: enable/disable content alignment for mismatched durations (defaults to Settings::align_by_content).
     std::optional<bool> align;
-    // --align-whole-video (Settings::align_whole_video, PairAlignmentRequest::whole_reads).
+    // --align-whole-video: overrides Settings::align_whole_video (PairAlignmentRequest::whole_reads).
     std::optional<bool> align_whole_video;
-    // Crops entered by hand (--source-crop, --test-crop): either one makes the run's black bars
-    // CropMode::manual.
+    // Manual crop overrides (--source-crop, --test-crop); either switches black_bars to CropMode::manual.
     std::optional<CropEdges> source_crop;
     std::optional<CropEdges> test_crop;
-    // Each video's lead (--source-lead, --test-lead): its first frames passed over before the two are
-    // paired (VmafOptions::leads). Given, no alignment check is made.
+    // Exact leading frames to skip (--source-lead, --test-lead); skips content alignment when set.
     std::optional<long long> source_lead;
     std::optional<long long> test_lead;
-    // Given as a time (VmafOptions::source_lead_near, test_lead_near): lined up by content around it.
+    // Approximate lead times in seconds around which content alignment searches.
     std::optional<double> source_lead_near;
     std::optional<double> test_lead_near;
-    std::vector<std::string> notes;  // said as the run starts: an odd crop edge taken up to even
-    // A word of scale_direction_choices, or scale_both_word (each direction, a video of its own).
+    std::vector<std::string> notes;  // Startup notes (e.g. odd crop edge rounded up to even).
+    // Scaling direction from scale_direction_choices, or scale_both_word to score both directions.
     std::string scale_to = "test";
     std::string scaler = std::string(default_scaler);
-    std::optional<long long> duration_ms;  // milliseconds from the start of the videos
-    std::optional<std::pair<long long, long long>> range_ms;  // milliseconds; an end of 0: to the end
-    // The first frame and the one past the last (--frames); an end of 0: to the end.
+    std::optional<long long> duration_ms;                    // Duration limit in ms from start.
+    std::optional<std::pair<long long, long long>> range_ms;  // [start_ms, end_ms]; end_ms == 0 means through EOF.
+    // [first_frame, end_frame_exclusive] (--frames); end == 0 means through EOF.
     std::optional<std::pair<long long, long long>> frames;
     std::optional<std::string> colour;
-    // "with" or "without" (VideoInfo::with_film_grain), or "both" (each, a video of its own)
+    // "with", "without" (VideoInfo::with_film_grain), or "both" (scores both as separate runs).
     std::optional<std::string> film_grain;
-    std::optional<double> fps;            // a raw YUV file's frame rate, a raw stream's in place of what it stores
-    std::optional<std::string> size;      // a raw YUV file's picture size, "1920x1080"
-    std::optional<std::string> pix_fmt;   // a raw YUV file's pixel format, as FFmpeg names it
+    std::optional<double> fps;           // Frame rate for raw YUV or override for raw bitstreams.
+    std::optional<std::string> size;     // Raw YUV dimensions (e.g. "1920x1080").
+    std::optional<std::string> pix_fmt;  // Raw YUV FFmpeg pixel format name.
     std::vector<std::string> cvvdp_displays;
-    // --resolution-test: each width and scaling algorithm, in the order given, each once. One given
-    // without an algorithm has --scaler's, wherever --scaler is given (empty until all are read).
+    // --resolution-test: deduplicated (width, scaler) pairs in CLI order; empty
+    // scaler inherits --scaler once all flags are parsed.
     std::vector<std::pair<int, std::string>> resolution_tests;
-    bool cvvdp_fill = false;  // CvvdpSettings::resize_to_display
+    bool cvvdp_fill = false;  // Maps to CvvdpSettings::resize_to_display.
     int subsample = 1;
     std::optional<int> threads;
     std::optional<Device> vmaf_on;
     std::optional<Device> cambi_on;
     std::optional<Device> ciede2000_on;
     std::optional<Device> ms_ssim_on;
-    std::optional<std::string> vship;      // a build's vship_build_value ("vship-fast", "vship", ...)
-    bool vship_one_pass = false;           // --vship-pass one (RunRequest::gpu_metrics_together)
-    std::optional<bool> more_gpu_at_once;  // Settings::more_gpu_metrics_at_once
+    std::optional<std::string> vship;      // Vship build choice ("vship-fast", "vship", etc.).
+    bool vship_one_pass = false;           // --vship-pass one (RunRequest::gpu_metrics_together).
+    std::optional<bool> more_gpu_at_once;  // Overrides Settings::more_gpu_metrics_at_once.
     bool cpu = false;
     bool no_gpu_decode = false;
-    std::optional<std::string> gpu_decode;  // "auto", or the maker: "nvidia", "intel" or "amd"
-    std::optional<Device> vvc_decoder;   // Settings::vvc_decode_on_gpu
-    std::optional<bool> test_remuxes;    // Settings::recognise_test_remuxes
-    bool bitrate_stats = true;           // each file's bitrate read for the reports' statistics
-    // --gpu: the GPU to score on, by name (gpu_choice.h); "auto" for a discrete one first (Settings::gpu)
+    std::optional<std::string> gpu_decode;  // "auto", "nvidia", "intel", or "amd".
+    std::optional<Device> vvc_decoder;      // Overrides Settings::vvc_decode_on_gpu.
+    std::optional<bool> test_remuxes;       // Overrides Settings::recognise_test_remuxes.
+    bool bitrate_stats = true;              // Compute per-video bitrate statistics for reports.
+    // --gpu: target GPU name or "auto" (prefers discrete GPU; overrides Settings::gpu).
     std::optional<std::string> gpu;
-    std::optional<int> parallel;  // --parallel, no longer used: compare says it is ignored
-    std::optional<bool> frame_counts;  // Settings::check_frame_counts
+    std::optional<int> parallel;       // Deprecated --parallel flag (accepted and ignored with a note).
+    std::optional<bool> frame_counts;  // Overrides Settings::check_frame_counts.
     bool recalculate = false;
-    bool difference = false;  // the first test video minus the second, too
-    // --require: the bars each test video's scores must reach (quality_gates.h), from every --require given.
+    bool difference = false;  // Also compute first test video minus second test video.
+    // --require: quality gate thresholds applied to every test video (quality_gates.h).
     std::vector<GateRule> require;
-    // --fail-on-segments: a test video with a weak segment (by --segments) fails the quality gate.
+    // --fail-on-segments: fail the quality gate if any weak segment is detected.
     bool fail_on_segments = false;
-    // --log-file: the file the app's log is written to as well, as the window's log (file_names.h's fields in it).
+    // --log-file: path template for writing the full app log (supports file_names.h fields).
     std::optional<std::string> log_file;
-    // --name: the template each test video's files are named after, in place of its file's name (file_names.h).
+    // --name: output filename template replacing the test video's stem (file_names.h).
     std::optional<std::string> name;
-    // --notify: the run's notification as it ends, as the app's Settings > Notifications say (notify.h).
+    // --notify: send completion notifications configured in Settings > Notifications (notify.h).
     bool notify = false;
     bool verbose = false;
-    // --progress: "text" (lines for a person) or "jsonl" (Progress::event: a JSON object a line, for a program).
+    // --progress: "text" (human-readable) or "jsonl" (one JSON event object per line).
     std::string progress = "text";
-    // --timeout: whole seconds the command may take, from its start; past them it is cancelled (exit_timeout).
+    // --timeout: overall command timeout in seconds (exits with exit_timeout).
     std::optional<long long> timeout;
-    // --video-timeout: whole seconds each video's run may take, from its start; past them it alone is stopped.
+    // --video-timeout: per-video timeout in seconds (cancels only that video).
     std::optional<long long> video_timeout;
-    // --cancel-on-stdin-eof: the end of standard input cancels the run, as Ctrl+C does.
+    // --cancel-on-stdin-eof: cancel the run when stdin closes (like Ctrl+C).
     bool cancel_on_stdin_eof = false;
 };
 
-// The bitrate command's arguments.
+// Parsed arguments for `bitrate`.
 struct BitrateArguments {
     ProfileArguments profile;
-    std::vector<std::string> videos;  // files, or patterns such as encodes\*.mkv
-    std::optional<double> fps;        // a raw stream's frame rate, in place of what it stores
-    std::optional<std::string> csv;   // the folder for each video's CSV files
-    bool no_adjust_start = false;     // the CSV files' times from the file's start (only with csv)
-    bool difference = false;          // the first video's bitrate minus the second's (two videos only)
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the table
+    std::vector<std::string> videos;       // File paths or globs (e.g. encodes\*.mkv).
+    std::optional<double> fps;             // Frame rate override for raw bitstreams.
+    std::optional<std::string> csv;        // Output directory for per-video CSVs.
+    bool no_adjust_start = false;          // Keep raw container timestamps in CSVs (requires --csv).
+    bool difference = false;               // Compute first video minus second video (2 videos only).
+    std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of a table.
     bool quiet = false;
 };
 
-// The bdrate command's arguments.
+// Parsed arguments for `bdrate`.
 struct BdrateArguments {
-    std::string anchor;  // the anchor's CSV file: a row per encode
-    std::string test;    // the test encoder's
-    std::optional<std::vector<std::string>> metrics;  // keys, in the registry's order
-    std::optional<std::string> group_by;   // a column of the anchor's file
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the table
+    std::string anchor;                               // Anchor encoder CSV (one row per encode).
+    std::string test;                                 // Test encoder CSV.
+    std::optional<std::vector<std::string>> metrics;  // Metric keys in registry order.
+    std::optional<std::string> group_by;              // Grouping column name from the CSV.
+    std::optional<std::string> json_path;             // "-" writes JSON to stdout instead of a table.
     bool quiet = false;
 };
 
-// The devices command's arguments.
+// Parsed arguments for `devices`.
 struct DevicesArguments {
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the lines
-    ProfileArguments profile;  // its settings only
+    std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of text lines.
+    ProfileArguments profile;              // Settings flags only.
 };
 
-// The describe command's arguments.
+// Parsed arguments for `describe`.
 struct DescribeArguments {
-    std::optional<std::string> json_path;  // --json: written there; "-" or none prints it
+    std::optional<std::string> json_path;  // Output path ("-" or unset prints to stdout).
 };
 
-// The inspect command's arguments.
+// Parsed arguments for `inspect`.
 struct InspectArguments {
-    std::vector<std::string> videos;  // files, or patterns
-    int keyframes = 8;                 // --keyframes: how many of each video's first keyframes to list
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the lines
-    ProfileArguments profile;  // its settings only (FFmpeg's folder)
+    std::vector<std::string> videos;       // File paths or globs.
+    int keyframes = 8;                     // --keyframes: number of initial keyframes to list per video.
+    std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of text lines.
+    ProfileArguments profile;              // Settings flags only (for FFmpeg path).
 };
 
-// The saved command's arguments (list, show or delete the saved results),
-// and the report command's (run files): what to do, its items (IDs, test
-// videos' paths, or run files), and what to write.
+// Parsed arguments for `saved`, `report`, and `diff`.
 struct SavedArguments {
-    std::string action;  // "list", "show", "delete", "rebuild", "relocate" or "audit"; "report" for the report command
+    std::string action;  // "list", "show", "delete", "rebuild", "relocate", "audit", or "report".
     std::vector<std::string> items;
-    std::optional<std::string> filter;  // list --filter: part of a label, test video's or reference's path
-    bool dry_run = false;               // relocate --dry-run: the plan said, nothing rewritten
-    std::optional<std::string> report;  // audit --report: "health", "card" or "both" (none: both)
-    std::optional<std::vector<std::string>> metrics;  // audit -m: keys, in the registry's order
+    std::optional<std::string> filter;                // `list --filter`: substring matched against label/paths.
+    bool dry_run = false;                             // `relocate --dry-run`: print plan without modifying files.
+    std::optional<std::string> report;                // `audit --report`: "health", "card", or "both" (default).
+    std::optional<std::vector<std::string>> metrics;  // `audit -m`: metric keys in registry order.
     OutputArguments output;
-    ProfileArguments profile;  // --settings, --no-settings; saved's --cache-dir
+    ProfileArguments profile;  // --settings, --no-settings, and `saved --cache-dir`.
 };
 
-// The settings command's arguments (PF-18): export the settings to a file,
-// or the weak segment profiles alone, or import a file of either.
+// Parsed arguments for `settings` (export/import settings or weak-segment profiles; PF-18).
 struct SettingsArguments {
-    std::string action;              // "export", "profiles" or "import"
-    std::vector<std::string> items;  // FILE, then (profiles) the profiles' names
-    bool complete = false;           // export --complete: this PC's folders, GPU and window too
-    bool profiles_only = false;      // import --profiles-only: a settings file's profiles alone
-    std::optional<std::string> on_conflict;  // import: "replace", "keep-both" or "skip"
-    ProfileArguments profile;        // --settings, --no-settings (import writes --settings FILE)
+    std::string action;                      // "export", "profiles", or "import".
+    std::vector<std::string> items;          // Target FILE, followed by profile names for `profiles`.
+    bool complete = false;                   // `export --complete`: include machine-specific paths, GPU, and window state.
+    bool profiles_only = false;              // `import --profiles-only`: import only weak-segment profiles.
+    std::optional<std::string> on_conflict;  // `import`: "replace", "keep-both", or "skip".
+    ProfileArguments profile;                // --settings, --no-settings (`import` writes to --settings FILE).
 };
 
-// The target command's arguments: where encodes reach a score (its
-// question), and what to write.
+// Parsed arguments for `target` (find bitrate/parameter reaching a target score).
 struct TargetArguments : TargetQuestion {
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the table
+    std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of a table.
     bool quiet = false;
 };
 
-// The align command's arguments.
+// Parsed arguments for `align`.
 struct AlignArguments {
     ProfileArguments profile;
     std::string reference;
     std::string test;
-    CropMode black_bars = CropMode::automatic;  // never manual
-    std::optional<bool> whole_video;            // --align-whole-video (Settings::align_whole_video)
-    // --source-lead, --test-lead: where the test starts, in frames or roughly as a time: the search's centre
-    // (PairAlignmentRequest::center).
+    CropMode black_bars = CropMode::automatic;  // Never manual.
+    std::optional<bool> whole_video;            // --align-whole-video (overrides Settings::align_whole_video).
+    // --source-lead, --test-lead: frame offset or approximate time centering the search (PairAlignmentRequest::center).
     std::optional<long long> source_lead;
     std::optional<long long> test_lead;
     std::optional<double> source_lead_near;
     std::optional<double> test_lead_near;
-    std::optional<std::string> json_path;  // "-" prints the JSON instead of the text
+    std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of text.
     bool quiet = false;
 };
 
-// The stills command's arguments.
+// Parsed arguments for `stills`.
 struct StillsArguments {
     ProfileArguments profile;
     std::string reference;
     std::string test;
-    std::vector<std::string> at;           // --at's values, each a list of times
-    std::optional<std::string> at_file;    // a text file of times
-    std::string out;                       // the folder the stills go in
-    bool align = true;                     // whatever the settings say
-    std::optional<bool> whole_video;       // --align-whole-video (Settings::align_whole_video)
-    std::optional<long long> source_lead;  // given: no alignment check
+    std::vector<std::string> at;                // --at values (comma-separated timestamps/frame specs).
+    std::optional<std::string> at_file;         // File containing timestamps/frame specs.
+    std::string out;                            // Output directory for saved PNGs.
+    bool align = true;                          // Enabled by default regardless of saved settings.
+    std::optional<bool> whole_video;            // --align-whole-video (overrides Settings::align_whole_video).
+    std::optional<long long> source_lead;       // Explicit lead skips content alignment.
     std::optional<long long> test_lead;
-    std::string size = "compared";   // compared or native
-    CropMode black_bars = CropMode::automatic;  // never manual
+    std::string size = "compared";              // "compared" or "native".
+    CropMode black_bars = CropMode::automatic;  // Never manual.
     bool quiet = false;
 };
 
@@ -299,11 +276,11 @@ enum class Command { none, compare, devices, bitrate, bdrate, saved, report, tar
 
 struct Arguments {
     Command command = Command::none;
-    // Help or the version was asked for: print this and exit 0.
+    // Set when --help or --version was requested; caller prints and exits 0.
     std::optional<std::string> print_and_exit;
     CompareArguments compare;
     DevicesArguments devices;
-    SavedArguments saved;  // the saved command's, the report command's, or diff's (OLD and NEW its items)
+    SavedArguments saved;  // Used by `saved`, `report`, and `diff` (items = {OLD, NEW}).
     TargetArguments target;
     BitrateArguments bitrate;
     BdrateArguments bdrate;
@@ -314,11 +291,10 @@ struct Arguments {
     SettingsArguments settings;
 };
 
-// A wrong command; what() is argparse's message (usage, then the error), and
-// error() the error alone ("VideoMetricsLab-cli compare: error: ...").
-// progress_jsonl: it asks for --progress jsonl, read as the parser reads
-// options even where the rest does not parse (false where --progress itself is
-// what is wrong), so the error is said as a problem event.
+// Thrown on CLI usage errors. what() includes usage + error; error() is the
+// error line alone ("VideoMetricsLab-cli compare: error: ...").
+// `progress_jsonl` is true if `--progress jsonl` was parsed successfully so
+// main() can emit the error as a JSONL problem event.
 class UsageError : public std::runtime_error {
 public:
     explicit UsageError(const std::string& error) : std::runtime_error(error), error_(error) {}
@@ -332,29 +308,27 @@ private:
     std::string error_;
 };
 
-// The arguments, without the program's name. Throws UsageError.
+// Parses CLI arguments (excluding argv[0]). Throws UsageError on invalid input.
 Arguments parse_arguments(const std::vector<std::string>& arguments);
 
-// The profile options of the command given, whose settings it runs with; none for a command that reads no settings.
+// Returns the active command's ProfileArguments, or nullptr for commands that do not load settings.
 const ProfileArguments* profile_of(const Arguments& arguments);
 
-// The commands, in the order the top help lists them.
+// Returns all subcommand names in the order listed by top-level --help.
 const std::vector<std::string>& command_names();
 
-// What a command's parser reads, for describe: each of its arguments, the
-// options that cannot be given together, those of which one must be, and
-// its help as -h prints it.
+// Introspection metadata for a subcommand's parser (used by `describe`).
 struct CommandFacts {
-    std::vector<argparse::Argument> arguments;  // in the order the parser has them
-    std::vector<std::pair<std::string, std::string>> exclusive;  // by their first option strings
-    std::vector<std::vector<std::string>> one_required;           // sets of which one must be given
+    std::vector<argparse::Argument> arguments;                    // In parser registration order.
+    std::vector<std::pair<std::string, std::string>> exclusive;   // Mutually exclusive pairs (first flag names).
+    std::vector<std::vector<std::string>> one_required;           // Groups requiring at least one option.
     std::string help;
 };
 CommandFacts command_facts(const std::string& command);
-// The top-level help, printed when no command is given.
+// Returns top-level help text (printed when invoked with no command or -h).
 std::string top_help();
 
-// The app's name and version, as --version prints it.
+// Returns the version string printed by `--version`.
 const std::string& version_line();
 
 }  // namespace vml::cli

@@ -34,9 +34,7 @@ bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, c
     return decoding.uses_gpu() || (want_vvdec && (source.codec_name == "vvc" || distorted.codec_name == "vvc"));
 }
 
-// VP9 and ProRes are Apple's too: VideoToolbox decodes them where the Mac's
-// hardware does (the library asks it), through libavcodec's decoder with its
-// videotoolbox hwaccel, as `-hwaccel videotoolbox` does.
+// VideoToolbox also supports VP9 and ProRes via libavcodec's videotoolbox hwaccel.
 bool decodes_codec(std::string_view codec, std::string_view backend) {
     if (decodes_with_vulkan(backend)) {
         return codec == (backend == vvdec_decoder ? "vvc" : "prores");
@@ -67,9 +65,8 @@ std::optional<std::string> decoder_unavailable_reason(std::string_view backend) 
     }
 }
 
-// Whether `backend` may decode video of the plan's chroma layout: the software decoder any; those that take others
-// than 4:2:0 (takes_other_chroma) what their library says (decoder_supports asks it); FFmpeg's Vulkan decoder
-// ProRes's 4:2:2.
+// Returns true if `backend` can handle the plan's chroma layout (software takes
+// any; GPU backends check takes_other_chroma; Vulkan handles 4:2:2 ProRes).
 static bool decodes_chroma(const DecodePlan& plan, std::string_view backend) {
     return plan.chroma == ChromaLayout::yuv420 || backend == software_decoder ||
            gpu_decoder(backend).takes_other_chroma || (plan.codec == "prores" && backend == vulkan_decoder);
@@ -95,7 +92,7 @@ VvdecUse vvdec_use(bool test_chosen, bool reference_chosen, bool cpu_metrics_bes
 }
 
 bool can_lend_planes(const DecodePlan& plan, std::string_view backend) {
-    // native/software_frames.cpp's nvf_slot_planes: the pictures nvf_download copies as they are.
+    // Matches native/software_frames.cpp's nvf_slot_planes direct-borrow conditions.
     return backend == software_decoder && !plan.scaled() && plan.widen == 0 && (plan.bit_depth <= 8 || plan.shift != 0);
 }
 
@@ -174,9 +171,9 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     if (backend == nvidia_decoder && !chosen_cuda_device()) {
         return {false, "the GPU chosen is not one CUDA lists"};
     }
-    // A decoder's yes holds while the process runs, and asking costs: AMD's opens a decoder session and Windows' own
-    // an MFT each time, NVIDIA's builds its CUDA context the first time (70-90 ms on an RTX 5090). Each video's pass
-    // asks for both of its videos. A no is asked again, as a driver's passing failure may give one.
+    // Cache positive support answers for the process lifetime (probing opens
+    // a decoder session / MFT / CUDA context, costing ~70-90 ms on first call).
+    // Negative answers are not cached in case of transient driver failures.
     using Question = std::tuple<std::string, int, std::string, int, ChromaLayout, int, int>;
     static std::mutex asked_mutex;
     static std::set<Question> answered_yes;
@@ -213,11 +210,11 @@ int decoder_device(std::string_view backend, int device) {
         return adapter ? static_cast<int>(*adapter) : -1;
     }
     if (backend == nvidia_decoder) {
-        return chosen_cuda_device().value_or(-1);  // the GPU chosen, as for libvmaf's CUDA code
+        return chosen_cuda_device().value_or(-1);  // match the CUDA GPU chosen for libvmaf
     }
     if (backend == vulkan_decoder) {
         const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
-        return chosen ? chosen->index : -1;  // the GPU VMAF runs on, whose memory its pictures are copied into
+        return chosen ? chosen->index : -1;  // match the Vulkan GPU running VMAF
     }
     return device;
 }
@@ -228,7 +225,7 @@ bool nvidia_decodes_10bit_h264() {
         throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
     }
     const DecoderLibrary& library = load_decoder(nvidia_decoder);
-    // An older build's no may be a failure to ask.
+    // Older builds without supports_or_unknown cannot distinguish "unsupported" from a query error.
     const bool tells = library.supports_or_unknown != nullptr;
     const auto supports = tells ? library.supports_or_unknown : library.supports;
     std::array<char, 512> error{};
@@ -324,7 +321,7 @@ std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareD
         return decoder == software_decoder || decoder == vulkan_decoder;
     };
     if (decoders[0] != decoders[1] && !no_makers(decoders[0]) && !no_makers(decoders[1])) {
-        return std::nullopt;  // two GPU makers' decoders
+        return std::nullopt;  // cannot mix two different GPU vendors' decoders
     }
     return std::pair(decoders[0], decoders[1]);
 }

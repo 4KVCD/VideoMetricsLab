@@ -1,5 +1,5 @@
-// The notification services' keys as settings.json keeps them: encrypted for this
-// PC's user where the system can.
+// Encryption/decryption of notification service credentials in settings.json
+// using OS per-user encryption where available (Windows DPAPI).
 #pragma once
 
 #include <optional>
@@ -8,19 +8,17 @@
 
 namespace vml {
 
-// A secret (a key, a webhook URL) as settings.json keeps it: encrypted for
-// this PC's user where `encrypted` and the system can ("dpapi:" and
-// base64), else as it is.
+// Encodes `secret` for settings.json: "dpapi:<base64>" when `encrypted` is
+// true and supported on this OS, otherwise plaintext.
 std::string stored_secret(std::string_view secret, bool encrypted);
 
-// A stored secret's own text; nothing where it is encrypted and cannot be
-// read back here (another user's, another PC's).
+// Decodes a stored secret; returns nullopt if encrypted and unreadable on this machine/user.
 std::optional<std::string> secret_of(std::string_view stored);
 
-// Whether a stored secret is encrypted.
+// True if `stored` uses the encrypted prefix.
 bool secret_is_encrypted(std::string_view stored);
 
-// Whether this system can encrypt secrets for its user (Windows).
+// True on platforms supporting per-user secret encryption (Windows).
 bool secrets_can_be_encrypted();
 
 }  // namespace vml

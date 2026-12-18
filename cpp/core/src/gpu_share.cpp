@@ -28,47 +28,42 @@ namespace {
 
 const app_log::Logger logger("vml.gpu_share");
 
-// A metric's weight and its GPU memory at 4K, beyond its process's own (decoders, frame rings, the device). Measured
-// on an RTX 3070 (2026-12-10): GPU time from timestamps, Vship's from its passes at a full GPU; the process's peak
-// dedicated memory at 1920x1080, 3840x1608 and 3840x2160.
+// Per-metric GPU scheduling weight and 4K VRAM overhead above base process memory.
+// Measured on an RTX 3070 (2026-12-10) across 1080p, 3840x1608, and 4K.
 struct MetricCost {
     std::string_view key;
     int weight;
     int memory_mb;
 };
 constexpr MetricCost metric_costs[] = {
-    {"vmaf", 20, 380},  // with NEG: VIF's two gain limits come from one shader pass
+    {"vmaf", 20, 380},  // Covers VMAF NEG too (shared VIF shader pass).
     {"vmaf_v1", 10, 660},
     {"vmaf_hdr", 40, 1200},
-    {"vmaf_yuv_uv", 5, 265},  // VMAF YUV's U and V beside VMAF
+    {"vmaf_yuv_uv", 5, 265},  // VMAF YUV U/V planes alongside VMAF.
     {"ms_ssim", 20, 0},
-    {"ms_ssim_yuv", 30, 70},  // MS-SSIM is its Y
-    {"cambi", 25, 50},  // its time is 15: with MS-SSIM YUV beside SSIMULACRA2 it took longer than in turn at 4K
+    {"ms_ssim_yuv", 30, 70},  // Includes MS-SSIM Y.
+    {"cambi", 25, 50},  // Weighted at 25 (actual GPU time ~15) because running it with MS-SSIM YUV beside SSIMULACRA2 slowed 4K.
     {"ciede2000", 5, 40},
     {"ssimulacra2", 70, 1400},
-    {"cvvdp", 105, 1050},  // 100 at 24 fps, more at higher rates; its frames: cvvdp_frames_mb
+    {"cvvdp", 105, 1050},  // Frame ring memory added separately by cvvdp_frames_mb().
     {"butteraugli", 150, 2250},
 };
-// The one context of the Vulkan engine that MS-SSIM, CAMBI and CIEDE2000 share, at 4K: held once, whichever run.
+// Shared Vulkan context memory at 4K for MS-SSIM, CAMBI, and CIEDE2000 (allocated once).
 constexpr int shared_context_mb = 430;
-// A scorer process's own memory at 4K, where the videos are compared at 8 bits and at more: libvmaf's (VMAF's task, the
-// engine's pass) and Vship's.
+// Base scorer process VRAM at 4K for [8-bit, >8-bit].
 constexpr int libvmaf_process_mb[] = {520, 1180};
 constexpr int vship_process_mb[] = {370, 1000};
-// GPU memory against picture size: about a fifth stays at any size (the measured 1080p figures are 34-50 % of 4K's, for
-// a quarter of the pixels).
+// Fraction of VRAM that stays constant regardless of resolution (~20%; 1080p uses 34-50% of 4K).
 constexpr double fixed_memory_share = 0.2;
 constexpr double pixels_4k = 3840.0 * 2160.0;
 
-// The memory of the frames CVVDP holds: of each video, a quarter of a second and one more, three planes of floats, at
-// the size compared at even where CVVDP fills the display (a 1080p pair on a 4K display then takes 600 MB more, not
-// counted).
+// Estimates VRAM for CVVDP's temporal frame ring (~0.25 s + 1 frame per stream, 3 float planes).
 double cvvdp_frames_mb(double pixels, double fps) {
     const double held = 2 * std::ceil((std::isfinite(fps) && fps > 0 ? fps : 60.0) / 8) + 1;
     return 2 * held * 3 * sizeof(float) * pixels / (1 << 20);
 }
 
-// The entry of metric_costs a key is counted under: planes as their metric, VMAF YUV's U and V as one, NEG as VMAF.
+// Maps a metric key to its metric_costs entry (grouping planes, chroma VMAF, and VMAF NEG).
 std::string_view costed_as(const std::string& key) {
     if (is_chroma_vmaf(key)) {
         return "vmaf_yuv_uv";
@@ -80,15 +75,14 @@ std::string_view costed_as(const std::string& key) {
     return metric != nullptr ? scored_by(key) : std::string_view(key);
 }
 
-// The thread a bound share's task runs on (GpuShare::Bound), for gpu_retry_alone.
+// Thread-local active GPU share, used by gpu_retry_alone().
 struct BoundShare {
     GpuLedger* ledger = nullptr;
     void* held = nullptr;
 };
 thread_local BoundShare bound_share;
 
-// What no program holds of `device`'s memory (platform::gpu_free_memory), found among the system's GPUs by its name:
-// the least of those of one name. Nothing for an integrated GPU, whose memory is the PC's.
+// Queries system-wide free VRAM for a discrete GPU by adapter name; returns nullopt for integrated GPUs.
 std::optional<std::uint64_t> free_of_all_programs(const VulkanDevice& device) {
     constexpr std::uint32_t discrete = 2;
     std::optional<std::uint64_t> least;
@@ -109,19 +103,15 @@ bool is_apples(const VulkanDevice& device) {
     return device.vendor == apple || device.name.starts_with("Apple M");
 }
 
-// Of the memory a Mac has available, what a pass may hold: its GPU shares it with the app's own processes and with
-// other programs.
+// Fraction of available unified memory on macOS that a GPU pass may use.
 constexpr double macs_memory_share = 0.75;
 
 std::optional<GpuFreeMemory> free_gpu_memory() {
-    // Read here (Vulkan's driver loading into this process) only once a GPU check, in a process of its own, has found
-    // Vulkan working on this GPU, as the scorers' processes use it: a driver unproven, unable, or crashing on its
-    // check is never loaded into the window. Unread (CUDA's VMAF beside no Vulkan Vship), the pass's fixed memory cap
-    // holds (gpu_memory_budget_mb).
+    // Only load Vulkan in-process once an isolated GPU probe has proven it works; otherwise fall back to the fixed cap.
     if (isolation_program() && !vulkan_proven()) {
         return std::nullopt;
     }
-    // One read at a time: prepare_gpu_memory_reads' may still be loading the engine as a task reads.
+    // Serialize reads so prepare_gpu_memory_reads() does not race with a task query.
     static std::mutex reading;
     const std::lock_guard lock(reading);
     try {
@@ -129,10 +119,9 @@ std::optional<GpuFreeMemory> free_gpu_memory() {
         if (!device) {
             return std::nullopt;
         }
-        // An ended pass's process still going would count, though the pass waits for it to be gone
-        // (wait_for_ended_gpu_work): the driver then says what is free, but not what other programs hold, which the
-        // last reading of all programs on this GPU still does.
-        static std::optional<std::pair<int, std::uint64_t>> last_free;  // the GPU's number, and that reading
+        // Skip system-wide free queries while an ended pass is still shutting down (its VRAM would skew the reading);
+        // fall back to the driver budget capped by the last clean system-wide reading.
+        static std::optional<std::pair<int, std::uint64_t>> last_free;  // {device_index, bytes}
         if (gpu_work_ending() == 0) {
             if (const std::optional<std::uint64_t> free = free_of_all_programs(*device)) {
                 last_free = {device->index, *free};
@@ -140,12 +129,12 @@ std::optional<GpuFreeMemory> free_gpu_memory() {
             }
             last_free.reset();
         }
-        std::optional<std::uint64_t> free;  // as the driver reports it
+        std::optional<std::uint64_t> free;  // Driver-reported free budget.
         if (const std::optional<GpuMemory> memory = vulkan_memory(device->index); memory && memory->budget != 0) {
             free = memory->budget > memory->used ? memory->budget - memory->used : 0;
         }
-        // All of a Mac's memory is its GPU's too, and the system knows what all programs hold of it; the driver may
-        // allow less. Not so AMD's Ryzen AI Max, whose GPU has a part of its own that the system does not count.
+        // On Apple Silicon, unified memory is shared with the OS; cap by available system RAM * macs_memory_share.
+        // (Not applied to Ryzen AI Max, which has dedicated GPU memory outside OS available RAM.)
         if (const auto of_the_mac = platform::available_memory(); is_apples(*device) && of_the_mac) {
             const auto shared = static_cast<std::uint64_t>(static_cast<double>(*of_the_mac) * macs_memory_share);
             return GpuFreeMemory{std::min(shared, free.value_or(shared)), true, true};
@@ -156,11 +145,11 @@ std::optional<GpuFreeMemory> free_gpu_memory() {
         const bool read_before = last_free && last_free->first == device->index;
         return GpuFreeMemory{read_before ? std::min(*free, last_free->second) : *free, false};
     } catch (const std::exception&) {
-        return std::nullopt;  // Vulkan cannot be loaded, or fails to list
+        return std::nullopt;  // Vulkan unavailable or device enumeration failed.
     }
 }
 
-// Which of gpu_memory_budget_mb's rules gave a pass its budget, for the log.
+// Human-readable description of which budget rule applied, for logging.
 std::string budget_rule(const std::optional<GpuFreeMemory>& free) {
     if (!free) {
         return "a fixed limit: what is free is not known";
@@ -172,7 +161,7 @@ std::string budget_rule(const std::optional<GpuFreeMemory>& free) {
                                  : "what the driver reports free, less a reserve and up to a limit";
 }
 
-// free_gpu_memory, or what a test says is free where that is less.
+// Returns free_gpu_memory(), optionally capped by VML_GPU_MEMORY_BUDGET_MB for testing.
 std::optional<GpuFreeMemory> free_for_a_pass() {
     const std::optional<GpuFreeMemory> free = free_gpu_memory();
     const std::optional<std::uint64_t> cap = memory_test_cap("VML_GPU_MEMORY_BUDGET_MB");
@@ -212,8 +201,7 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
 }
 
 int other_chroma_memory_mb(const std::string& pix_fmt, int width, int height) {
-    // Measured on an RTX 5090 (2026-12-16) with 4K 10-bit H.265: VMAF's task 120 MB more for 4:2:2 and 393 for 4:4:4,
-    // SSIMULACRA2's 152 and 463
+    // Measured on an RTX 5090 (2026-12-16) with 4K 10-bit H.265: +120-152 MB for 4:2:2, +393-463 MB for 4:4:4.
     const int at_4k = pix_fmt.find("444p") != std::string::npos   ? 460
                       : pix_fmt.find("422p") != std::string::npos ? 150
                                                                   : 0;
@@ -231,10 +219,10 @@ int gpu_memory_budget_mb(const std::optional<GpuFreeMemory>& free) {
 
 bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, int capacity) {
     if (running.tasks == 0) {
-        return true;  // a task alone always starts, whatever it costs
+        return true;  // An idle GPU always admits the first task regardless of cost.
     }
     const int heaviest = std::max(running.heaviest, next.heaviest());
-    // At gpu_pass_alone nothing joins, not even a task weighing nothing (its metrics all on the CPU).
+    // When capacity is gpu_pass_alone, no second task may join (even zero-weight ones).
     return capacity != gpu_pass_alone && owner == running.owner && heaviest < gpu_runs_alone_weight &&
            running.weight + next.weight - heaviest <= capacity &&
            running.memory_mb + next.memory_mb <= memory_budget_mb;
@@ -246,7 +234,7 @@ bool gpu_is_small_integrated(const VulkanDevice& device) {
     if (device.kind != integrated) {
         return false;
     }
-    // Windows names them "AMD Radeon(TM) 8060S Graphics", Linux's RADV "AMD Radeon 8060S Graphics (RADV GFX1151)".
+    // Match both Windows ("AMD Radeon(TM) 8060S Graphics") and Linux RADV names.
     const bool ryzen_ai_max = device.vendor == amd && (device.name.find("8060S") != std::string::npos ||
                                                        device.name.find("8065S") != std::string::npos);
     return !ryzen_ai_max && !is_apples(device);
@@ -342,16 +330,16 @@ bool GpuLedger::retry_alone(const CancelToken& cancel, const std::function<void(
     }
     held->retried = true;
     alone_queue_.push_back(held);
-    alone_.notify_all();  // a task waiting in line may now have its turn
-    // Its turn: first in line, no retry under way, and every other task of the pass in line too (a failed task's
-    // GPU work has ended), so that two tasks failing together each retry alone rather than wait for each other.
+    alone_.notify_all();  // Wake any queued task that may now be ready to retry.
+    // Ready when first in queue, no other retry is active, and all active tasks have entered the queue
+    // (preventing deadlock when two co-scheduled tasks fail simultaneously).
     const auto its_turn = [&] {
         return alone_queue_.front() == held && closed_for_ == nullptr &&
                static_cast<std::size_t>(load_.tasks) == alone_queue_.size();
     };
     if (on_retry) {
         const bool waits = !its_turn();
-        lock.unlock();  // it reports a status, which takes the run's locks
+        lock.unlock();  // Callback may acquire run locks.
         on_retry(waits);
         lock.lock();
     }
@@ -364,7 +352,7 @@ bool GpuLedger::retry_alone(const CancelToken& cancel, const std::function<void(
         alone_.wait_for(lock, std::chrono::milliseconds(100));
     }
     alone_queue_.pop_front();
-    closed_for_ = held;  // until its share is given back: the retry runs alone
+    closed_for_ = held;  // Block new admissions until this retry releases its share.
     return true;
 }
 
@@ -383,7 +371,7 @@ GpuLedger& gpu_ledger() {
 
 void prepare_gpu_memory_reads() {
     if (!known_small_integrated_gpu()) {
-        (void)free_gpu_memory();  // gated as the ledger's reads are
+        (void)free_gpu_memory();  // Respects the same Vulkan-proven gate as the ledger.
     }
 }
 
@@ -391,15 +379,15 @@ bool gpu_retry_alone(const CancelToken& cancel, const std::function<void(bool wa
     if (bound_share.ledger == nullptr || !bound_share.ledger->retry_alone(cancel, on_retry)) {
         return false;
     }
-    // Alone in its pass now; nor beside a process of an ended pass still going (the failed one's own, often).
+    // Also wait for any recently ended GPU child processes to finish releasing VRAM.
     wait_for_ended_gpu_work(cancel, ended_gpu_work_wait);
     return true;
 }
 
 namespace {
 
-// The ended GPU work being taken down (gpu_work_ending_began). Never destroyed: the thread that waits for such a
-// process (isolated.cpp) may still count it off while this process exits.
+// Tracks GPU child processes currently shutting down. Intentionally leaked so detached
+// cleanup threads (isolated.cpp) can safely decrement it during process exit.
 struct EndingGpuWork {
     std::mutex mutex;
     std::condition_variable gone;
@@ -441,7 +429,7 @@ bool wait_for_ended_gpu_work(const CancelToken& cancel, std::chrono::millisecond
         if (now >= deadline) {
             return false;
         }
-        // Cancel is looked at between waits short enough to answer it at once.
+        // Poll cancellation every 100 ms while waiting.
         work.gone.wait_until(lock, std::min(deadline, now + std::chrono::milliseconds(100)));
     }
     return true;
@@ -457,8 +445,8 @@ void gpu_note_beside_ended_work() {
 
 namespace {
 
-// The kept answers of small_integrated_gpu, per chosen GPU. The mutex is held while the GPUs are listed, so that
-// known_small_integrated_gpu waits for a check under way.
+// Cached small_integrated_gpu() results keyed by chosen GPU. The mutex is held during the probe
+// so known_small_integrated_gpu() waits for an in-flight check.
 struct GpuKindAnswers {
     std::mutex mutex;
     std::map<std::string, bool> small_integrated;
@@ -468,7 +456,7 @@ GpuKindAnswers& gpu_kind_answers() {
     return answers;
 }
 
-// What decides the GPU the metrics run on: the chosen GPU, and Vulkan's GPU number for testing.
+// Cache key combining the user's chosen GPU and any VML_VMAF_VULKAN_DEVICE override.
 std::string gpu_kind_key() {
     return chosen_gpu().value_or("") + "|" + platform::environment_variable("VML_VMAF_VULKAN_DEVICE").value_or("");
 }
@@ -485,7 +473,7 @@ bool small_integrated_gpu(const CancelToken& cancel) {
     if (cancel.cancelled()) {
         throw Cancelled();
     }
-    // Vulkan cannot be loaded, lists nothing, or its check failed: the GPU's metrics share as on any GPU.
+    // Default to false (allow GPU sharing) if Vulkan is unavailable or the probe fails.
     bool small = false;
     if (isolation_program()) {
         try {
@@ -493,9 +481,9 @@ bool small_integrated_gpu(const CancelToken& cancel) {
                 run_gpu_check("gpu-kind", "the GPU kind check", nlohmann::json::object(), cancel);
             small = answer.value("small_integrated", false);
         } catch (const Cancelled&) {
-            throw;  // no answer kept
+            throw;  // Do not cache a cancelled probe.
         } catch (const std::exception&) {
-            small = false;  // a check that crashed or could not start (IsolatedCrashError, IsolatedError)
+            small = false;  // Probe crashed or failed to start.
         }
     } else {
         small = chosen_gpu_small_integrated().value_or(false);
@@ -509,7 +497,7 @@ std::optional<bool> chosen_gpu_small_integrated() {
         const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
         return chosen ? std::optional(gpu_is_small_integrated(*chosen)) : std::nullopt;
     } catch (...) {
-        return std::nullopt;  // Vulkan cannot be loaded (VmafVulkanError) or fails to list
+        return std::nullopt;  // Vulkan unavailable or enumeration failed.
     }
 }
 

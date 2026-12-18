@@ -19,7 +19,7 @@ HostFrames::HostFrames(GpuFrameStream& stream, const DecodePlan& plan)
         return;
     }
     if (stream.backend() == vvdec_decoder) {
-        target_ = {stream.importable_buffer(), plan.frame_bytes()};  // the only memory its GPU copies into
+        target_ = {stream.importable_buffer(), plan.frame_bytes()};  // vvdec-vulkan only copies into its imported host buffer.
         return;
     }
     buffer_.resize(plan.frame_bytes());

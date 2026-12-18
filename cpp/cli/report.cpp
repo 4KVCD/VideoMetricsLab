@@ -26,14 +26,13 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A video's media information on one line.
+// Formats a video's core media properties on one line.
 std::string media_text(const VideoInfo& info) {
     return std::to_string(info.width) + "x" + std::to_string(info.height) + ", " + format_fixed(info.fps, 3) +
            " fps, " + info.codec_name + ", " + info.pix_fmt + ", " + format_hms(info.duration);
 }
 
-// A table row for CVVDP on each of the video's other displays; why there
-// is none goes to `lines`.
+// Appends table rows for CVVDP on additional displays, writing notes and failure lines to `lines`.
 void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std::string>>& rows,
                             std::vector<std::string>& lines) {
     const MetricDefinition& definition = metric_definition("cvvdp");
@@ -56,15 +55,14 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
     }
 }
 
-// CVVDP on one display, as --json lists each display's, with why there is
-// no score.
+// Builds a JSON display entry for CVVDP on one display, including any error reason.
 ResultsDisplay display_of(const TestVideo& target) {
     ResultsDisplay display{target.display, target.result ? &*target.result : nullptr};
     if (target.result) {
         display.from_saved_scores = target.from_cache;
     }
-    // A further display's run is CVVDP's alone, so its times, files and notes
-    // are this display's; the first display's are the video's own, on its entry.
+    // Additional display entries run CVVDP alone, so they carry their own timing, output paths, and notes;
+    // the primary display shares the main video entry.
     if (target.for_display_only) {
         display.own_run = true;
         display.facts = target.facts ? &*target.facts : nullptr;
@@ -83,7 +81,7 @@ ResultsDisplay display_of(const TestVideo& target) {
         return !summary || summary->at("score").is_null();
     };
     if (reason.empty() && unscored()) {
-        // No score, and CVVDP's own failure does not say why: the run's does.
+        // Fall back to the overall run error or first metric failure when CVVDP itself has no recorded error.
         if (!target.error.empty()) {
             reason = target.error;
             code = target.error_code;
@@ -99,8 +97,7 @@ ResultsDisplay display_of(const TestVideo& target) {
     return display;
 }
 
-// A video's entry as --json writes it: what the command line knows of it,
-// compared with `reference`.
+// Builds a JSON results entry for `video` compared against `reference`.
 ResultsEntry entry_of(const TestVideo& video, const std::filesystem::path& reference, const Summaries& summaries,
                       bool cancelled) {
     ResultsEntry entry{video.path, reference, video.label(), video_status(video, cancelled)};
@@ -124,8 +121,7 @@ ResultsEntry entry_of(const TestVideo& video, const std::filesystem::path& refer
     entry.result = video.result ? &*video.result : nullptr;
     entry.from_saved_scores = video.from_cache;
     entry.summaries = &summaries;
-    // The second of a file compared twice (--scale-to both, --film-grain
-    // both) scores that file another way.
+    // Record the base video path for variant entries created by `--scale-to both` or `--film-grain both`.
     if (!video.variant.empty()) {
         entry.variant_of = video.path;
     }
@@ -143,8 +139,7 @@ ResultsEntry entry_of(const TestVideo& video, const std::filesystem::path& refer
     return entry;
 }
 
-// Several videos side by side: one line each, every metric's score.
-// Nothing for a single video.
+// Appends a side-by-side summary table when two or more videos have results.
 void add_summary(std::vector<std::string>& lines, const std::vector<TestVideo>& videos,
                  const std::vector<Summaries>& summaries) {
     std::vector<std::size_t> scored;
@@ -187,8 +182,7 @@ void add_summary(std::vector<std::string>& lines, const std::vector<TestVideo>& 
     add_table(lines, rows, false);
 }
 
-// --difference's table: a row per metric both videos have, and a note for
-// those only one has.
+// Appends the `--difference` table for metrics shared by both videos, plus a note for single-video metrics.
 void add_difference(std::vector<std::string>& lines, const std::vector<TestVideo>& videos,
                     const std::vector<Summaries>& summaries, const Json& difference, bool cancelled) {
     lines.emplace_back("");
@@ -219,8 +213,7 @@ void add_difference(std::vector<std::string>& lines, const std::vector<TestVideo
     }
 }
 
-// The differences of a metric's points in both results, at the first's
-// points (vml/difference.h); nothing where one has no points of its own.
+// Computes per-frame or per-second score differences (`first - second`) for `key`, or empty if missing in either.
 std::vector<double> paired_differences(const ComparisonResult& first, const ComparisonResult& second,
                                        const std::string& key) {
     if (const SequenceMetricResult* mine = first.metric_results.sequence(key)) {
@@ -348,8 +341,8 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
                 return definition.format_value(summary_number(summary.at(field)));
             };
             const std::string on = ascii_upper(summary.at("computed_on").get<std::string>());
-            if (definition.kind != MetricKind::frame) {  // one score for the video
-                // With several displays, each CVVDP row names its own.
+            if (definition.kind != MetricKind::frame) {  // Sequence-level metric (one score for the whole video).
+                // Label each CVVDP row with its display preset when multiple displays were scored.
                 const std::string label = video.other_displays.empty()
                                               ? std::string(definition.label)
                                               : std::string(definition.label) + " (" + video.display + ")";
@@ -395,8 +388,7 @@ Json error_document(const std::optional<std::string>& reference, const std::stri
 
 namespace {
 
-// The reference's bitrate statistics, as read with its videos' (the first
-// one's that has them).
+// Returns the reference video's bitrate statistics from the first test video result that populated them.
 std::optional<BitrateStats> reference_bitrate(const std::vector<TestVideo>& videos) {
     for (const TestVideo& video : videos) {
         if (video.result && video.result->source_bitrate) {
@@ -414,8 +406,7 @@ Json results_document(const VideoInfo& source, const std::vector<TestVideo>& vid
     std::vector<ResultsEntry> entries;
     entries.reserve(videos.size());
     for (std::size_t v = 0; v < videos.size(); ++v) {
-        // Each video names its reference too, as the window's export does,
-        // whose videos can have different ones.
+        // Include the reference path on every entry to match GUI exports (which can mix multiple references).
         entries.push_back(entry_of(videos[v], source.path, summaries[v], cancelled));
     }
     Json document = vml::results_document(&source, entries, cancelled, record, reference_bitrate(videos));
@@ -429,9 +420,8 @@ Json results_document(const VideoInfo& source, const std::vector<TestVideo>& vid
 
 namespace {
 
-// One video's (or one further display's) per-frame scores in `folder`, as
-// CSV or (`json`) JSON, under a name no other file has. False, and said, when
-// the file cannot be written.
+// Writes per-frame scores for one video (or extra CVVDP display) to `folder` as CSV or JSON under a unique filename.
+// Returns false and logs via `reporter` if writing fails.
 bool write_frames_of(TestVideo& video, const std::string& name, const std::filesystem::path& folder, bool json,
                      std::set<std::filesystem::path>& reserved, const Reporter& reporter) {
     const char* suffix = json ? frames_json_suffix : ".csv";
@@ -501,7 +491,7 @@ bool write_score_summary(const std::vector<TestVideo>& videos, const std::filesy
         }
     }
     if (entries.empty()) {
-        return true;  // nothing scored: nothing to write
+        return true;  // Nothing scored; nothing to write.
     }
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -531,9 +521,8 @@ bool write_score_summary(const std::vector<TestVideo>& videos, const std::filesy
 
 namespace {
 
-// One video's (or one further display's) result in `folder` as a saved run,
-// under a name no other file has, labelled `name`. False, and said, when the
-// file cannot be written.
+// Writes a portable `.metrics.json` run file for one video (or extra CVVDP display) to `folder` under a unique filename.
+// Returns false and logs via `reporter` if writing fails.
 bool write_run_of(TestVideo& video, const std::string& name, const std::filesystem::path& folder,
                   std::set<std::filesystem::path>& reserved, const Reporter& reporter) {
     const std::string suffix(result_suffix);
@@ -580,9 +569,9 @@ bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path
 bool write_difference_csv(const std::vector<TestVideo>& videos, const std::filesystem::path& folder,
                           const Reporter& reporter) {
     if (videos.size() != 2 || !videos[0].result || !videos[1].result) {
-        return true;  // nothing to write: the tables say which has no result
+        return true;  // Fewer than two scored videos; tables already explain which video failed.
     }
-    // write_csvs has made the folder, or said why it could not.
+    // `write_csvs` has already created `folder` (or reported why it failed).
     std::set<std::filesystem::path> reserved;
     const std::filesystem::path path =
         unique_output_path(folder, difference_label(videos[0].file_stem(), videos[1].file_stem()), ".csv", reserved);
@@ -600,7 +589,7 @@ bool write_difference_csv(const std::vector<TestVideo>& videos, const std::files
 std::string output_tables(const OutputArguments& output, const SegmentRules& rules, const VideoInfo& source,
                           const std::vector<TestVideo>& videos, const std::vector<Summaries>& summaries,
                           bool cancelled, const std::optional<nlohmann::ordered_json>& difference) {
-    // How many of a video's weak segments are printed; its files and the JSON have them all.
+    // Cap printed weak segments per video; exported files and JSON still include all of them.
     constexpr std::size_t shown_segments = 20;
     std::string tables = results_table(source, videos, summaries, cancelled, difference);
     if (output.worst) {

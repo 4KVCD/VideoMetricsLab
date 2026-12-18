@@ -1,6 +1,5 @@
-// What a run's processes tell each other of its two videos beside the request itself: the
-// proofs of their seeks, whether their packets repeat timestamps, and that the app's
-// decoders refused them, so that none asks again.
+// Cross-process sharing of cached video facts (range-seek proofs, repeated-timestamp flags,
+// and in-app decoder refusals) so isolated child processes do not re-probe them.
 
 #include "isolated_parts.h"
 
@@ -25,8 +24,7 @@ using namespace isolated_parts;
 
 namespace {
 
-// RangeProofs (gpu_frames.h) as a request or a message carries them; a file as {"path", "bytes", "time", "codec",
-// "rate": [numerator, denominator]}.
+// Serializes RangeProofFile as {"path", "bytes", "time", "codec", "rate": [num, den]}.
 nlohmann::json proof_file_json(const RangeProofFile& file) {
     return {{"path", platform::path_text(file.path)},
             {"bytes", file.stamp.size},
@@ -98,8 +96,7 @@ RangeProofs range_proofs_from(const nlohmann::json& text) {
 
 namespace isolated_parts {
 
-// Proofs another process of the run handed over, kept as this process's own; where they cannot be read, the
-// proofs are made here as before.
+// Imports range-seek proofs sent by another process; ignores malformed JSON so proofs are simply recomputed.
 void take_range_proofs(const nlohmann::json& text) {
     try {
         note_range_proofs(range_proofs_from(text));
@@ -107,7 +104,7 @@ void take_range_proofs(const nlohmann::json& text) {
     }
 }
 
-// The paths of a request's two videos ("source" and "distorted"), where it names both.
+// Extracts "source" and "distorted" video paths from `request`, or empty if either is absent.
 std::vector<std::filesystem::path> request_videos(const nlohmann::json& request) {
     std::vector<std::filesystem::path> videos;
     for (const char* side : {"source", "distorted"}) {
@@ -128,7 +125,7 @@ void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const s
     request["app_decoding_refused"] = app_decoding_refused(source, distorted);
     nlohmann::json answers = nlohmann::json::object();
     for (const auto& [side, file] : {std::pair{"source", &source}, std::pair{"distorted", &distorted}}) {
-        timestamps_repeat_early(ffprobe, *file);  // remembered here: asked once a file
+        timestamps_repeat_early(ffprobe, *file);  // Cached per file so ffprobe runs at most once.
         const std::optional<bool> known = timestamps_repeat_known(*file);
         answers[side] = known ? nlohmann::json(*known) : nlohmann::json(nullptr);
     }
@@ -137,12 +134,12 @@ void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const s
 
 namespace isolated_parts {
 
-// What the parent noted for its child in the request, taken as this process's own.
+// Applies cached video facts forwarded by the parent process in `request`.
 void apply_parent_notes(const nlohmann::json& request) {
     if (request.value("range_seek_off", false) && !range_seek_turned_off()) {
         turn_off_range_seek("its parent process turned them off");
     }
-    // Its parent's answers to whether the videos repeat timestamps (add_pair_facts): not asked again.
+    // Cached repeated-timestamp checks (add_pair_facts).
     if (const auto repeats = request.find("timestamps_repeat"); repeats != request.end() && repeats->is_object() &&
                                                                 request.contains("source") &&
                                                                 request.contains("distorted")) {
@@ -152,11 +149,11 @@ void apply_parent_notes(const nlohmann::json& request) {
             }
         }
     }
-    // Its parent's proofs of the videos' seeks (range_proofs_of): not made again.
+    // Cached range-seek proofs (range_proofs_of).
     if (const auto proofs = request.find("range_proofs"); proofs != request.end()) {
         take_range_proofs(*proofs);
     }
-    // Its parent's note that the app's decoders can't take the pair (app_decoding_refused): FFmpeg at once.
+    // Cached in-app decoder refusal for this pair (go straight to FFmpeg).
     if (request.value("app_decoding_refused", false) && request.contains("source") && request.contains("distorted")) {
         note_app_decoding_refused(platform::path_from_text(request["source"].value("path", "")),
                                   platform::path_from_text(request["distorted"].value("path", "")));

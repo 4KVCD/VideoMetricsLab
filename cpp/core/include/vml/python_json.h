@@ -1,5 +1,5 @@
-// JSON text in the form Python's json module writes: the form of the app's saved files and of the command line's
-// --json. Scripts read it, and a file saved again must be the same to the byte.
+// Python `json`-compatible serialization and value helpers for byte-stable
+// saved files, cache hashes, and CLI `--json` output.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -9,42 +9,34 @@
 
 namespace vml {
 
-// `value` as Python's json.dumps(value, indent=indent) writes it: keys in
-// their order, `indent` spaces a level, every character past ASCII as
-// \uXXXX (surrogate pairs past U+FFFF), floats as Python's repr() writes
-// them, and NaN and infinities as Python writes them (NaN, Infinity,
-// -Infinity), although JSON has none.
+// Formats `value` like `json.dumps(value, indent=indent)`: preserves key order,
+// escapes non-ASCII as `\uXXXX`, formats floats via python_repr(), and emits
+// Python `NaN`/`Infinity`/`-Infinity`.
 std::string python_json_dumps(const nlohmann::ordered_json& value, int indent = 2);
 
-// `value` as the saved scores write it (metric_cache.h), and as the text their names are hashed from: json.dumps(value,
-// sort_keys=True, separators=(",", ":"), allow_nan=False). A sorted json keeps its keys in Python's order. Throws
-// std::invalid_argument for NaN or an infinity, which Python refuses too.
+// Formats `value` like `json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)`
+// (used for cache identity hashing; throws std::invalid_argument on NaN/Inf).
 std::string python_json_compact(const nlohmann::json& value);
 
-// `value` as saved runs write it (run_file.h): json.dumps(value, allow_nan=False), on one line with ", " between items
-// and ": " after keys, keys in their order. Throws std::invalid_argument for NaN or an infinity.
+// Formats `value` as single-line `json.dumps(value, allow_nan=False)` preserving
+// key order (used in run files; throws std::invalid_argument on NaN/Inf).
 std::string python_json_line(const nlohmann::ordered_json& value);
 
-// JSON text these write made readable by nlohmann's parser: a file name's byte
-// that is not UTF-8 is written as Python does, a lone \\udcXX (Linux's names
-// can have them), which that parser refuses along with the whole file. Each
-// becomes U+FFFD: the name is then not the file's, the rest of the file is kept.
+// Replaces lone Python surrogate escapes (`\udcXX` from non-UTF-8 Linux paths)
+// with U+FFFD so nlohmann::json can parse the rest of the file.
 std::string python_json_readable(std::string text);
 
-// Python's str() of a value read from JSON: a text itself; anything else as
-// JSON writes it.
+// Python-style `str()` for a JSON value (unquoted string, or JSON serialization).
 std::string python_str(const nlohmann::json& value);
 
-// Python's repr() of a value read from JSON: None, True, 3.0, 'text',
-// [1, 2], {'a': 1}.
+// Python-style `repr()` for a JSON value (`None`, `True`, `'text'`, `{'a': 1}`).
 std::string python_repr_of(const nlohmann::json& value);
 
-// data[name] as Python reads it from a dict: throws std::invalid_argument
-// for a missing key, saying the key in quotes as Python's KeyError does.
+// Looks up `data[name]`, throwing std::invalid_argument with Python KeyError
+// formatting if missing.
 const nlohmann::json& python_item(const nlohmann::json& data, std::string_view name);
 
-// Python's bool() of a value read from JSON: false for null, false, zero,
-// and an empty text, list or object.
+// Python-style `bool()` truthiness for a JSON value.
 template <typename Json>
 bool python_truthy(const Json& value) {
     switch (value.type()) {
@@ -55,7 +47,7 @@ bool python_truthy(const Json& value) {
         case Json::value_t::number_integer:
         case Json::value_t::number_unsigned:
         case Json::value_t::number_float:
-            return value.template get<double>() != 0.0;  // NaN is true, as in Python
+            return value.template get<double>() != 0.0;  // NaN is truthy, matching Python
         case Json::value_t::string:
             return !value.template get_ref<const std::string&>().empty();
         case Json::value_t::array:

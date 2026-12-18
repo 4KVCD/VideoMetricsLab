@@ -21,20 +21,17 @@ ScrollingPage::ScrollingPage(QWidget* page) {
     setWidget(page);
     setWidgetResizable(true);
     setFrameShape(QFrame::NoFrame);
-    // Not a stop of its own when Tab moves through the controls.
+    // Skip ScrollingPage itself in the Tab chain.
     setFocusPolicy(Qt::NoFocus);
-    // Transparent, so the tab's own pane shows behind the page: setWidget
-    // makes the page paint itself in the window colour.
+    // Keep background transparent so the tab pane shows through.
     page->setAutoFillBackground(false);
     viewport()->setAutoFillBackground(false);
     connect(qApp, &QApplication::focusChanged, this, &ScrollingPage::show_focus);
 }
 
 void ScrollingPage::show_focus(QWidget* /*old*/, QWidget* now) {
-    // Scrolls a control of the page that takes the focus into view. Qt does
-    // this itself only when Tab moves between the page's own controls, not
-    // when the focus comes in from the tab bar. The whole control is shown,
-    // with no margin, so a click near an edge does not make the page jump.
+    // Scroll newly focused child widgets into view (including focus arriving from the tab bar).
+    // Uses zero extra margin so clicks near viewport edges do not cause jumps.
     QWidget* page = widget();
     if (now != nullptr && page != nullptr && page->isAncestorOf(now)) {
         const QPoint centre = now->mapTo(page, now->rect().center());
@@ -86,7 +83,6 @@ QLayoutItem* FlowLayout::takeAt(int index) {
 }
 
 int FlowLayout::gap() const {
-    // As a box layout's: its own, else its parent layout's or the style's.
     if (const int set = spacing(); set >= 0) {
         return set;
     }
@@ -96,9 +92,7 @@ int FlowLayout::gap() const {
 }
 
 int FlowLayout::line_gap() const {
-    // A spacing set is the room between controls on a line, which may be
-    // wider (groups set apart): the lines are then the style's vertical
-    // spacing apart. Else the gap between controls.
+    // When explicit horizontal spacing is set, use the style's vertical spacing between wrapped lines.
     if (spacing() < 0) {
         return gap();
     }
@@ -121,11 +115,11 @@ QSize FlowLayout::minimumSize() const {
 }
 
 QSize FlowLayout::sizeHint() const {
-    // All of it on one line.
+    // Single-line preferred size.
     int width = 0;
     int height = 0;
     for (const QLayoutItem* item : items_) {
-        const bool is_separator = separators_.contains(item) && item->widget() != nullptr;  // hidden or not
+        const bool is_separator = separators_.contains(item) && item->widget() != nullptr;  // Count even if hidden.
         if (!item->isEmpty() || is_separator) {
             const QSize hint = is_separator ? item->widget()->sizeHint() : item->sizeHint();
             width += (width > 0 ? gap() : 0) + hint.width();
@@ -148,17 +142,17 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
     const int between_lines = line_gap();
     const QWidget* parent = parentWidget();
     const Qt::LayoutDirection direction = parent != nullptr ? parent->layoutDirection() : QGuiApplication::layoutDirection();
-    std::vector<std::pair<QLayoutItem*, int>> line;  // the items on the line, and their widths
+    std::vector<std::pair<QLayoutItem*, int>> line;
     int y = area.y();
-    int x = 0;  // the line's width so far
+    int x = 0;
     int line_height = 0;
-    QLayoutItem* end_here = nullptr;  // add_end's, on the line being ended, at its right end
+    QLayoutItem* end_here = nullptr;
     int end_width = 0;
     const auto end_line = [&] {
         if (place) {
             int left = area.x();
             for (const auto& [item, width] : line) {
-                // Left to right, or right to left as the window's language is.
+                // Respect LTR/RTL layout direction.
                 item->setGeometry(QStyle::visualRect(direction, area, QRect(left, y, width, line_height)));
                 left += width + space;
             }
@@ -173,11 +167,8 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
         x = 0;
         line_height = 0;
     };
-    // A separator waits for the control after it: it goes on that control's
-    // line only when both fit there, and is hidden at a break (a line's
-    // start or end), shown again where it is between two. (Hidden, not
-    // given no room: the style sheet fixes its width.) A separator counts
-    // whether hidden or not, as it was hidden here.
+    // Defer placing each separator until the following item fits on the same line;
+    // hide separators that would land at the start or end of a wrapped line.
     QLayoutItem* separator = nullptr;
     int separator_width = 0;
     const auto drop = [place](QLayoutItem* item) {
@@ -195,8 +186,8 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
                                                                     : item->minimumSize().width();
         const int width = std::max(least, std::min(hint.width(), area.width()));
         if (is_separator) {
-            drop(separator);                            // two in a row: the first
-            separator = line.empty() ? nullptr : item;  // none at a line's start
+            drop(separator);                            // Collapse consecutive separators.
+            separator = line.empty() ? nullptr : item;  // Never start a line with a separator.
             separator_width = width;
             if (separator == nullptr) {
                 drop(item);
@@ -221,10 +212,9 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
         line.emplace_back(item, width);
         line_height = std::max(line_height, hint.height());
     }
-    drop(separator);  // none at a line's end
-    // add_end's at the last line's right end: at its own width where that
-    // fits, else narrower down to its least (a SaveButton gives up its
-    // words), else at the right of a line of its own.
+    drop(separator);  // Never end a line with a separator.
+    // Place the trailing `end_` group at the right edge of the last line (shrinking
+    // down to its minimum width before wrapping to a new line).
     if (end_ != nullptr && !end_->isEmpty()) {
         const int hint = end_->sizeHint().width();
         const int least = end_->minimumSize().width();
@@ -246,7 +236,7 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
 }
 
 WrapRow::WrapRow(QWidget* parent) : QWidget(parent), flow_(new FlowLayout) {
-    // The row's own sizes are the ones told: the layout doesn't set them.
+    // WrapRow supplies its own size hints rather than delegating constraints to FlowLayout.
     flow_->setSizeConstraint(QLayout::SetNoConstraint);
     setLayout(flow_);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -262,7 +252,7 @@ QSize WrapRow::minimumSizeHint() const { return {flow_->minimumSize().width(), h
 
 void WrapRow::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    // Another width, maybe another number of lines: the parent asks again.
+    // Notify parent layout if wrapping changed the row's required height.
     if (const int height = height_at(width()); height != fitted_height_) {
         fitted_height_ = height;
         updateGeometry();

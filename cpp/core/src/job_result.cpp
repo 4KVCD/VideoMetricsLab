@@ -22,9 +22,7 @@
 
 namespace vml::job_parts {
 
-// Whether a run cutting `source_crop` and `distorted_crop` from `source` and
-// `distorted` scores the picture `saved` was scored on: the same boxes, or
-// none and a box of the whole frame, which every route cuts as none.
+// True if the requested crops match `saved`'s crops (treating full-frame no-op crops as equivalent to none).
 bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const VideoInfo& distorted,
                    const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop) {
     const auto same_box = [](const std::optional<CropBox>& first, const std::optional<CropBox>& second,
@@ -36,10 +34,8 @@ bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const
     return same_box(saved.source_crop, source_crop, source) && same_box(saved.distorted_crop, distorted_crop, distorted);
 }
 
-// A task's result with each metric on the frames the video's request covers. FFmpeg's metrics cover every
-// n_subsample-th frame when libvmaf calculates any of them, and XPSNR alone covers every frame. XPSNR in one FFmpeg run
-// with libvmaf's metrics is reported for the frames libvmaf's log has. Scored apart from them, beside VMAF on the GPU,
-// it comes back for every frame, and kept that way it would fall off the shared frames, out of the table and the CSV.
+// Subsamples frame metrics to match `job.options.n_subsample` when any non-XPSNR libvmaf metric is requested
+// (e.g. XPSNR scored standalone returns every frame and must align with subsampled metrics).
 void conform(ComparisonResult& result, const VmafJob& job) {
     const bool libvmaf = std::any_of(job.metric_keys.begin(), job.metric_keys.end(), [](const std::string& key) {
         return key != "xpsnr" && metric_definition(key).ffmpeg_binding;
@@ -59,9 +55,7 @@ void conform(ComparisonResult& result, const VmafJob& job) {
     result.metric_results = std::move(conformed);
 }
 
-// The scores of SSIMULACRA2, Butteraugli and CVVDP so far: the output of each
-// of Vship's tasks and of the CPU's perceptual task (or, until one has it, of
-// its finished passes). Nothing until one has scores.
+// Combines completed perceptual task outputs (and in-progress pass outputs) so far, or nullopt if none.
 std::optional<PerceptualTaskOutput> JobRun::perceptual_so_far() const {
     std::vector<const PerceptualTaskOutput*> parts;
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
@@ -100,12 +94,7 @@ bool JobRun::task_calculates(const std::string& key) const {
     });
 }
 
-// Whether the saved scores are of the picture this run scored. The black-bar
-// detection can find another box than the one they were made with (v2.4's
-// replaced FFmpeg's cropdetect, or a black-bar rule changed since they were
-// saved): together they would mix scores of different pictures without a word.
-// calculate_saved_scores_of_other_bars has such scores calculated before the
-// run where it can tell.
+// True if cached scores were computed with the same crops as this run's tasks (avoiding mixing different black-bar crops).
 bool JobRun::saved_scores_fit() const {
     const auto fits = [this](const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop) {
         return cuts_as_saved(*job_.cached_result, job_.source_info, job_.distorted_info, source_crop, distorted_crop);
@@ -117,12 +106,9 @@ bool JobRun::saved_scores_fit() const {
            });
 }
 
-// The video's result from its finished tasks: FFmpeg's, with VMAF, NEG and VMAF v1 from the GPU's task beside it, the
-// perceptual metrics so far, and the saved scores the run keeps. Nothing until a task, or a pass of Vship's, has
-// finished, where it keeps none.
+// Merges finished tasks, partial perceptual passes, and compatible cached scores into a single ComparisonResult.
 std::optional<ComparisonResult> JobRun::merged() const {
-    // The tasks' results in the plan's order: the base is the first (FFmpeg's, with the CPU-only metrics, where
-    // it has one: plan_tasks), and the others' scores are added to it.
+    // Collect finished non-perceptual task results in plan order (the first serves as the base result).
     std::vector<const ComparisonResult*> parts;
     for (const TaskState& state : tasks_) {
         if (state.result) {
@@ -130,17 +116,13 @@ std::optional<ComparisonResult> JobRun::merged() const {
         }
     }
     const ComparisonResult* ffmpeg = parts.empty() ? nullptr : parts.front();
-    // The saved scores the run keeps, if it keeps any.
+    // Keep cached metrics only when their crops match this run.
     const bool cached = job_.cached_result && !job_.cached_metrics.empty() && saved_scores_fit();
     std::optional<ComparisonResult> result;
     if (ffmpeg != nullptr) {
         result = *ffmpeg;
     } else if (cached) {
-        // FFmpeg's metrics are all saved: the saved result is the base, with
-        // its crops and frame count, but the videos as this run reads and
-        // scores them (saved scores keep fewer details, and one saved before
-        // the film grain was known has none: its scores would be saved under
-        // another identity).
+        // Use the cached result as the base, refreshing VideoInfo fields with the current probe.
         result = *job_.cached_result;
         result->source_info.take_current_reading(job_.source_info);
         result->distorted_info.take_current_reading(job_.distorted_info);
@@ -148,8 +130,7 @@ std::optional<ComparisonResult> JobRun::merged() const {
     for (std::size_t part = 1; part < parts.size(); ++part) {
         const ComparisonResult& other = *parts[part];
         result->metric_results.add_all(other.metric_results);
-        // Each VMAF's model comes from the task that calculated it: VMAF with
-        // a custom model file is FFmpeg's.
+        // Preserve VMAF model metadata from whichever task actually computed each VMAF variant.
         if (other.has_metric("vmaf")) {
             result->model = other.model;
         }
@@ -164,8 +145,7 @@ std::optional<ComparisonResult> JobRun::merged() const {
     }
     if (const std::optional<PerceptualTaskOutput> perceptual = perceptual_so_far()) {
         if (!result) {
-            // Only perceptual metrics: the result is made from the job, with
-            // the perceptual task's crops and frame count.
+            // Perceptual-only job: construct the base result from job metadata and perceptual crops/counts.
             result.emplace();
             result->source = job_.source_info.path;
             result->distorted = job_.result_distorted_path.value_or(job_.distorted_info.path);
@@ -174,14 +154,13 @@ std::optional<ComparisonResult> JobRun::merged() const {
             result->distorted_crop = perceptual->distorted_crop;
             result->source_info = job_.source_info;
             result->distorted_info = job_.distorted_info;
-            // As the task scored them: a video whose size changes at the size
-            // its crop is in (size_changes.h).
+            // Record mid-stream size changes at the cropped resolution (size_changes.h).
             mark_size_changes(result->source_info, result->distorted_info);
             result->scale_direction = options_.scale_direction;
             result->scale_algorithm = options_.scale_algorithm;
             result->compared_frame_count = perceptual->compared_frame_count;
             result->leads = options_.pair_leads();
-            if (options_.resample_test) {  // as resample_test_on_gpu's, named by the job where it is
+            if (options_.resample_test) {  // Match resample_test_on_gpu() synthetic path and metadata.
                 result->distorted = job_.result_distorted_path.value_or(
                     synthetic_resample_distorted_path(job_.source_info.path, *options_.resample_test));
                 result->resample_target = options_.resample_test;
@@ -191,8 +170,7 @@ std::optional<ComparisonResult> JobRun::merged() const {
         result->metric_results.add_all(perceptual->metrics);
     }
     if (result && cached) {
-        // Saved metrics fill in only what this run did not calculate: a new
-        // score always replaces the saved one.
+        // Backfill only metrics not computed in this run (new scores always take precedence).
         bool carried_vmaf = false;
         bool carried_v1 = false;
         bool carried_hdr = false;
@@ -205,8 +183,7 @@ std::optional<ComparisonResult> JobRun::merged() const {
             carried_v1 = carried_v1 || key == "vmaf_v1";
             carried_hdr = carried_hdr || key == "vmaf_hdr";
         }
-        // A saved VMAF keeps its model when the run calculated no VMAF (only
-        // NEG, say, or only PSNR, its result the base).
+        // Retain cached VMAF model metadata when the corresponding VMAF metric came from cache.
         if (carried_vmaf && result->model.empty()) {
             result->model = job_.cached_result->model;
         }

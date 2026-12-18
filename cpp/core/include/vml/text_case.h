@@ -1,7 +1,5 @@
-// Text compared as a person reads it, the same on every OS and in both
-// programs: case and the white space at either end ignored by Unicode's own
-// rules (not the C library's locale, not the OS's), as the window's Qt does
-// (Qt::CaseInsensitive, QString::trimmed).
+// Locale-independent Unicode case folding and whitespace trimming matching
+// Qt::CaseInsensitive and QString::trimmed across OSes and CLI/GUI.
 #pragma once
 
 #include <string>
@@ -9,19 +7,15 @@
 
 namespace vml {
 
-// `utf8` with each code point case-folded by Unicode's simple case folding
-// (CaseFolding.txt's C and S lines, of the Unicode version the shipped Qt
-// folds by: scripts/make_case_folding.py). One code point folds to one, so a
-// text holds another exactly when their folded forms do. Bytes that are not
-// UTF-8 (a Linux file name's) are kept as they are.
+// Applies Unicode simple case folding (CaseFolding.txt C and S entries,
+// matching the shipped Qt Unicode version via scripts/make_case_folding.py).
+// Invalid UTF-8 bytes are passed through unchanged.
 std::string case_folded(std::string_view utf8);
 
-// `utf8` without the white space at either end: what QChar::isSpace calls
-// space (tab to carriage return, U+0085, and Unicode's space, line and
-// paragraph separators).
+// Strips leading and trailing Unicode whitespace (matching QChar::isSpace).
 std::string_view without_surrounding_space(std::string_view utf8);
 
-// Adds the UTF-8 encoding of one code point.
+// Appends the UTF-8 encoding of `code_point` to `text`.
 void append_utf8(std::string& text, char32_t code_point);
 
 }  // namespace vml

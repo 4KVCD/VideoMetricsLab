@@ -59,35 +59,33 @@
 #include "vml/python_text.h"
 #include "vml/time_format.h"
 
-// The panel's text is app::tr's: inside a Q_OBJECT class, tr() is Qt's.
+// Use app::tr() explicitly because inside a Q_OBJECT class, bare tr() resolves to Qt's QObject::tr().
 namespace vml::app {
 
 namespace {
 
-// Shown whenever there is no pair to look at. It does not ask for a run:
-// frames are worth comparing before anything has been measured.
+// Shown whenever there is no pair to inspect. Does not ask for a run because
+// frames can be compared before any metrics are calculated.
 const char* const nothing_to_compare = N_("Select a source video and add a test video to compare their frames.");
 
-// The frames kept: at most this many, and while more than two, this many
-// bytes.
+// Still-frame cache caps: at most this many frames, and while holding more than
+// two frames, at most this many bytes.
 constexpr std::size_t cache_limit = 12;
 constexpr qsizetype cache_byte_limit = 192LL * 1024 * 1024;
 
-// How long the tab may be off screen before it lets go of everything it
-// holds (hideEvent): playback's decoders, frames, presenter and sound, the
-// still frames kept, and the GPU's device. Shown again, it plays from the
-// same frame; the device is made again off the window's thread, from when
-// the pointer comes over the tab (prepare_playback).
+// How long the tab can remain hidden before hideEvent releases all held
+// resources (decoders, frames, presenter, audio, cached stills, and the GPU
+// device). When shown again, playback resumes from the same frame and the
+// device is recreated off the UI thread (pre-warmed on hover via prepare_playback).
 constexpr int release_after_ms = 30'000;
 #ifdef VML_NATIVE_PLAYBACK
-// The device being made for a start meanwhile: how long until it is let go
-// of after all, unless the tab is shown.
+// Retry interval when NativePool::unload() defers releasing the GPU device
+// because a background load or teardown is still using it.
 constexpr int retry_unload_ms = 2'000;
 #endif
 
-// Logs the tab's videos going off screen or coming back, with how long they
-// were off screen if given: a reload seen on return is then told from the
-// release after release_after_ms.
+// Logs tab hide/show transitions with elapsed hidden duration so reloads after
+// release_after_ms can be distinguished from other reloads.
 void log_off_screen(const std::string& what, std::optional<qint64> off_screen_ms = std::nullopt) {
     std::string line = "Video Compare: " + what;
     if (off_screen_ms) {
@@ -97,13 +95,13 @@ void log_off_screen(const std::string& what, std::optional<qint64> off_screen_ms
     app_log::write(app_log::Level::info, "vml.playback", line);
 }
 
-// Black bars' mode for a pair: Source only where the test video keeps its
-// full frame (`test_full_frame`), else Auto.
+// Crop mode for a pair: source_only when the test video preserves its full
+// frame (test_full_frame), otherwise automatic.
 CropMode crop_mode(bool test_full_frame) { return test_full_frame ? CropMode::source_only : CropMode::automatic; }
 
-// The boxes a run compares for a pair, from its two files' own black bars
-// (crops_of_files). Where that needs pictures decoded (crops_need_pictures),
-// only with a `ffmpeg` (a worker's thread); without, the boxes alone.
+// Resolves the compared crop boxes from each file's detected black bars.
+// Pass ffmpeg (on a worker thread) when crops_need_pictures() is true; omit it
+// to compute from geometry alone.
 DetectedCrops compared_crops(const VideoInfo& source, const VideoInfo& distorted, const DetectedCrops& files,
                              bool test_full_frame, const std::string* ffmpeg = nullptr,
                              const CancelToken* cancel = nullptr) {
@@ -112,8 +110,8 @@ DetectedCrops compared_crops(const VideoInfo& source, const VideoInfo& distorted
     return {source_crop, distorted_crop};
 }
 
-// Whether a key is one of an action's keys, by the key alone: a release
-// carries whatever modifiers are down by then.
+// Matches a key event against an action's base key (ignoring modifiers, since
+// key-release events may carry different modifiers than the press).
 bool same_key(const QKeyEvent& key, std::string_view id) {
     for (const QKeySequence& keys : keys_for(id)) {
         if (keys[0].key() == key.key()) {
@@ -123,8 +121,8 @@ bool same_key(const QKeyEvent& key, std::string_view id) {
     return false;
 }
 
-// Hands the application's key events to a function, which says whether it
-// takes them.
+// Forwards application-wide key press/release events to a callback that returns
+// true when the event is consumed.
 class KeyWatch : public QObject {
 public:
     KeyWatch(std::function<bool(QObject*, QKeyEvent&)> on_key, QObject* parent)
@@ -143,7 +141,7 @@ private:
 }  // namespace
 
 double parse_timestamp(const QString& value) {
-    // The core's reading (read_time), also the command line's; the reasons in the window's words.
+    // Reuses the core timestamp parser (shared with the CLI) and maps error codes to UI messages.
     const TimeReading reading = read_time(value.toStdString());
     if (reading.seconds) {
         return *reading.seconds;
@@ -183,8 +181,8 @@ FrameView::FrameView(Zoom& zoom, QWidget* parent)
               }
           }) {
     setFocusPolicy(Qt::StrongFocus);
-    set_accessible_role(this, QAccessible::Graphic);  // the frame shown (its name: FrameComparePanel's)
-    // The black screen's text: the message, and the tab's keys under it.
+    set_accessible_role(this, QAccessible::Graphic);  // Accessible name is set by FrameComparePanel.
+    // Centered overlay showing a status message and the shortcut guide beneath it.
     screen_text_ = new QWidget(this);
     screen_text_->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto* column = new QVBoxLayout(screen_text_);
@@ -197,7 +195,7 @@ FrameView::FrameView(Zoom& zoom, QWidget* parent)
     key_guide_ = new KeyGuide;
     column->addWidget(key_guide_, 0, Qt::AlignHCenter);
     column->addStretch(1);
-    show_look();  // light on black until show_empty
+    show_look();  // Light text on dark surround until show_empty() switches to theme colors.
 }
 
 void FrameView::set_message(const QString& message, bool with_keys) {
@@ -222,9 +220,7 @@ void FrameView::show_empty(const QString& message) {
 }
 
 void FrameView::show_look() {
-    // With nothing to compare, the tab's screen is the theme's: its text and
-    // the keys' guide in the palette's colours. Else the message is light on
-    // the black screen.
+    // In empty state, use the window theme palette; otherwise use light text on the dark video surround.
     label_->setStyleSheet(empty_ ? QStringLiteral("background: transparent;")
                                  : QStringLiteral("color: #ddd; background: transparent;"));
     key_guide_->set_themed(empty_);
@@ -242,7 +238,7 @@ void FrameView::set_image(const QImage& image) {
 }
 
 void FrameView::fit_screen_text() {
-    // The keys at the largest size that leaves the message room.
+    // Size the key guide to the largest dimensions that still leave room for the message.
     screen_text_->setGeometry(rect());
     const int message_height = label_->text().isEmpty() ? 0 : label_->heightForWidth(width() * 9 / 10) + 16;
     key_guide_->fit(QSize(width() * 9 / 10, std::max(0, height() * 9 / 10 - message_height)));
@@ -262,8 +258,7 @@ void FrameView::resizeEvent(QResizeEvent* event) {
 }
 
 void FrameView::mousePressEvent(QMouseEvent* event) {
-    // Takes the keyboard focus, for the keys that switch and step, and
-    // starts dragging a frame larger than the view.
+    // Take keyboard focus for compare shortcuts, and begin panning if zoomed in.
     setFocus(Qt::MouseFocusReason);
     if (!drag_.press(event)) {
         QWidget::mousePressEvent(event);
@@ -283,10 +278,9 @@ void FrameView::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void FrameView::paintEvent(QPaintEvent* /*event*/) {
-    // The frame where the zoom puts it, scaled once per size.
+    // Draw the frame at the current zoom placement, caching the downscaled pixmap per size.
     QPainter painter(this);
-    // Black around a frame and while one loads (video_surround.h); with
-    // nothing to compare, the theme's own (show_empty).
+    // Dark surround around frames and while loading (video_surround.h); window theme color when empty.
     painter.fillRect(rect(), empty_ ? palette().color(QPalette::Window) : video_surround());
     if (!image_.isNull()) {
         const double ratio = devicePixelRatioF();
@@ -294,14 +288,14 @@ void FrameView::paintEvent(QPaintEvent* /*event*/) {
         const QSize size(static_cast<int>(std::lround(place.width * ratio)),
                          static_cast<int>(std::lround(place.height * ratio)));
         if (size.width() < image_.width()) {
-            // Smaller than its own pixels, as when fitted: scaled smoothly.
+            // Downscaling (e.g. fit-to-window): smooth filter, cached per target size.
             if (scaled_.isNull() || scaled_.size() != size) {
                 scaled_ = QPixmap::fromImage(image_.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
                 scaled_.setDevicePixelRatio(ratio);
             }
             painter.drawPixmap(QPointF(place.x, place.y), scaled_);
         } else {
-            // Its own size or larger: each pixel a sharp square, to look at.
+            // 100% or zoomed in: nearest-neighbor rendering so individual pixels stay sharp.
             painter.drawImage(QRectF(place.x, place.y, place.width, place.height), image_);
         }
     }
@@ -309,35 +303,34 @@ void FrameView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
-// ----------------------------------------------------------------- the tasks
+// ------------------------------------------------------------------ Background tasks
 
 namespace {
 
-// A file's black bars, or none.
+// Detects black bars for a single file, or returns nullopt if none/unreadable.
 std::optional<CropBox> detect_bars(const std::string& ffmpeg, const VideoInfo& info, const CancelToken& cancel) {
     try {
-        return detect_crop(ffmpeg, info, cancel, std::nullopt, "");  // no scaler: never scaled_to here
+        return detect_crop(ffmpeg, info, cancel, std::nullopt, "");  // No scaler needed: never scaled_to here.
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception&) {
-        // The preview stays usable when a file has no steady bars or cannot
-        // be sampled: a run decides for good.
+        // Keep the preview usable when a file has no steady bars or cannot be sampled.
         return std::nullopt;
     }
 }
 
-// Whether the focus is a box being typed in (text, spin or drop-down), which
-// keeps the keys it types and moves its cursor with.
+// Returns true when focus is in an editable text, spin, or combo widget that
+// should keep typing and cursor-navigation keys.
 bool takes_typing(const QWidget* focus) {
     return qobject_cast<const QLineEdit*>(focus) != nullptr ||
            qobject_cast<const QAbstractSpinBox*>(focus) != nullptr ||
            qobject_cast<const QComboBox*>(focus) != nullptr;
 }
 
-// Whether a key pressed in a seek box starts editing it: not one that steps
-// the frame box's value (it seeks at once), nor a modifier or lock key alone
-// (Shift to Scroll Lock, AltGr), which changes nothing in the box. Windows'
-// SendKeys presses Num Lock around what it types, after Enter too.
+// Returns true when a key pressed in a seek box begins editing its text.
+// Excludes value-stepping keys (Up/Down/PageUp/PageDown, which seek
+// immediately) and standalone modifier/lock keys (e.g. Windows SendKeys
+// toggling Num Lock around typed input).
 bool edits_box(const QKeyEvent& key) {
     const int pressed = key.key();
     const bool steps = pressed == Qt::Key_Up || pressed == Qt::Key_Down || pressed == Qt::Key_PageUp ||
@@ -346,8 +339,8 @@ bool edits_box(const QKeyEvent& key) {
     return !steps && !alone;
 }
 
-// What an entry is known by while its scores come and go: its row, or its
-// identity where it has none.
+// Stable identifier for an entry across score updates: its row key, or its
+// comparison identity if it has no row.
 const std::string& row_key(const FrameComparisonEntry& entry) { return entry.row.empty() ? entry.identity : entry.row; }
 
 }  // namespace
@@ -372,8 +365,8 @@ void FrameComparePanel::extract_frames(const FrameExtractJob& job, FrameCompareP
             continue;
         }
         if (!cancel.cancelled()) {
-            // Decoded here, off the window's thread, which a 4K frame would
-            // hold up for 64-104 ms. A null image if it could not be read.
+            // Decode PNG on the worker thread so a 4K frame does not stall the UI thread (~64-104 ms).
+            // Produces a null QImage if the bytes are unreadable.
             QImage image =
                 QImage::fromData(reinterpret_cast<const uchar*>(png.data()), static_cast<int>(png.size()), "PNG");
             post([panel, generation = job.generation, side, image = std::move(image)] {
@@ -389,7 +382,7 @@ void FrameComparePanel::detect_crops(const PairKey& key, const CropDetectJob& jo
         const bool same_file = job.distorted.path == job.source.path;
         DetectedCrops crops;
         if (!job.known_source && !job.known_distorted && !same_file) {
-            // Both at once: two decoders, in about half the time.
+            // Detect both files concurrently to cut wait time roughly in half.
             std::future<std::optional<CropBox>> distorted =
                 std::async(std::launch::async, [&] { return detect_bars(job.ffmpeg, job.distorted, cancel); });
             crops.source = detect_bars(job.ffmpeg, job.source, cancel);
@@ -411,14 +404,14 @@ void FrameComparePanel::detect_crops(const PairKey& key, const CropDetectJob& jo
     }
 }
 
-// ----------------------------------------------------------------- the panel
+// ------------------------------------------------------------------ Panel construction
 
 FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_videos, TaskPool& pool, Host& host,
                                      QWidget* parent)
     : QWidget(parent), pool_(pool), host_(host), decoded_videos_(std::max(1, decoded_videos)), color_mode_(color_mode) {
-    // The frame line's scores in the metrics' new order (score_text).
+    // Keep the frame readout scores in the user's chosen metric order.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { update_frame_line(); });
-    // A click on the video, once a double-click can no longer follow it.
+    // Fires a single-click gesture once the double-click window has elapsed.
     click_timer_.setSingleShot(true);
     connect(&click_timer_, &QTimer::timeout, this, [this] {
         if (const std::string action = action_for_gesture("click"); !action.empty()) {
@@ -427,9 +420,7 @@ FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_vi
     });
     auto* root = new QVBoxLayout(this);
 
-    // The rows above the view, a toolbar of their own in VML Modern; the
-    // controls under it (playback, the timeline, the loop) a card
-    // (theme::container).
+    // Top controls sit in a toolbar container; bottom playback/seek/loop controls sit in a card.
     QBoxLayout* top_layout = nullptr;
     QWidget* top_bar = theme::container("toolbar", false, &top_layout);
     add_video_row(top_layout);
@@ -443,46 +434,44 @@ FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_vi
     root->addWidget(controls);
     add_labels(root);
     make_timers();
-    // A choice made with the mouse in a drop-down gives the focus back to the tab's controls, as a click on the
-    // timeline does: left on the drop-down, S (hold to see the source) picked the next entry starting with "s"
-    // (another test video), Space opened the list, and the arrows switched nothing. A keyboard user who tabbed
-    // there keeps it (the ring shows). After the list has closed and given the focus back. A list closed with Esc
-    // or a click elsewhere gives it back too (eventFilter: its Hide).
+    // Return focus to the playback controls after mouse selection in a combo box
+    // (mirroring timeline clicks): otherwise S (hold to show source) would
+    // jump to an item starting with "s", Space would reopen the popup, and
+    // arrows would cycle the combo instead of videos/frames. Keyboard users who
+    // tabbed to the combo keep focus (focus ring visible). Dismissing the popup
+    // with Esc or an outside click is handled via QEvent::Hide in eventFilter.
     const std::array<QComboBox*, 4> combos{video_combo, zoom_combo, color_mode_combo, source_resolution_combo};
     for (QComboBox* combo : combos) {
         connect(combo, &QComboBox::activated, this, [this] { give_back_focus_after_choice(); });
     }
 
-    // This panel's own widgets' keys, rather than the whole application's:
-    // a filter on the application would keep every window closed alive.
+    // Install the event filter on this panel's widgets rather than QApplication
+    // so closed windows are not kept referenced.
     installEventFilter(this);
     for (QWidget* child : findChildren<QWidget*>()) {
         child->installEventFilter(this);
     }
     for (QComboBox* combo : combos) {
-        combo->view()->window()->installEventFilter(this);  // the list's popup, made now
+        combo->view()->window()->installEventFilter(this);  // Filter the combo popup window too.
     }
     update_enabled_state();
 }
 
-// The test video's row: the previous and next buttons, the list, and the
-// zoom.
+// Test-video selector row: previous/next buttons, video combo, and zoom combo.
 void FrameComparePanel::add_video_row(QBoxLayout* root) {
     auto* top = new QHBoxLayout;
     previous_video_button = new QPushButton(QString::fromUtf8("\xE2\x86\x90"));  // ←
     connect(previous_video_button, &QPushButton::clicked, this, [this] { cycle_distorted(-1); });
     video_combo = new QComboBox;
-    // The whole names (issue #200), cut to the room the row gives it: as wide
-    // as the longest, it would set the window's minimum width.
+    // Show full names in the popup (issue #200) without letting the longest name
+    // inflate the window's minimum width.
     video_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     video_combo->setMinimumContentsLength(30);
     connect(video_combo, &QComboBox::currentIndexChanged, this, [this](int index) { on_video_selected(index); });
     next_video_button = new QPushButton(QString::fromUtf8("\xE2\x86\x92"));  // →
     connect(next_video_button, &QPushButton::clicked, this, [this] { cycle_distorted(1); });
-    // One zoom for the still frames and playback alike: switching between
-    // them, or between the source and an encode, keeps the same view.
-    // A drop-down only, as every other: each zoom the zoom keys step to is
-    // an entry, so whatever zoom is in force is one it shows.
+    // Shared zoom state across stills, playback, source, and test encodes.
+    // Every keyboard zoom step has a matching combo entry.
     zoom_combo = new QComboBox;
     zoom_combo->addItem(app::tr("Fit to window"), QVariant());
     for (const double factor : zoom_steps) {
@@ -491,7 +480,7 @@ void FrameComparePanel::add_video_row(QBoxLayout* root) {
     zoom_combo->setToolTip(app::tr("Fit to window, or a zoom you choose: at 100% one pixel of the video is one pixel "
                                    "of the screen. Drag a zoomed frame to move it."));
     connect(zoom_combo, &QComboBox::activated, this, [this](int index) { on_zoom_chosen(index); });
-    // Each box named by its label, to a screen reader (setBuddy).
+    // Associate each label with its control for screen readers.
     auto* video_label = new QLabel(app::tr("Test video:"));
     video_label->setBuddy(video_combo);
     top->addWidget(video_label);
@@ -506,8 +495,8 @@ void FrameComparePanel::add_video_row(QBoxLayout* root) {
     root->addLayout(top);
 }
 
-// The colours' row: the HDR preview's mode and the reference's playback
-// size, the colour status, and Advanced info.
+// Color row: HDR preview mode, reference playback resolution, color status,
+// Advanced info, and Save stills.
 void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     auto* color_row = new QHBoxLayout;
     color_mode_combo = new QComboBox;
@@ -525,7 +514,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                                          "SDR-white setting. The fixed mode can recover an untagged PQ file."));
 #endif
     connect(color_mode_combo, &QComboBox::currentIndexChanged, this, [this](int index) { on_color_mode_changed(index); });
-    color_status_label = new ElidedLabel;  // cut with "…" where the row is narrow, whole in its tooltip
+    color_status_label = new ElidedLabel;  // Elides when narrow; full text stays in tooltip.
     theme::style(color_status_label, "color: {muted};");
     auto* color_mode_label = new QLabel(app::tr("HDR preview:"));
     color_mode_label->setBuddy(color_mode_combo);
@@ -548,11 +537,8 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     resolution_label->setBuddy(source_resolution_combo);
     color_row->addWidget(resolution_label);
     color_row->addWidget(source_resolution_combo);
-    // This row would set the window's minimum width: a drop-down is never
-    // narrower than its longest choice by default, and in Spanish, with a
-    // wide system font, the two would push the window past the 1280 pixels
-    // it opens at. So they may be squeezed (their lists still open at full
-    // width), and keep their size while there is room.
+    // Cap minimum width so long translations (e.g. Spanish with a wide font)
+    // do not push the window past its 1280 px default width; popups still open full width.
     for (QComboBox* combo : {color_mode_combo, source_resolution_combo}) {
         const int full = combo->sizeHint().width();
         combo->setMinimumWidth(std::min(full, 170));
@@ -565,8 +551,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                                              "sound. Selectable and copyable."));
     PopupPanel::open_on_press(advanced_info_button, [this] { open_advanced_info(); });
     color_row->addWidget(advanced_info_button);
-    // The frame pair's save button, at the top card's right end (issue #224):
-    // this frame of the reference and of the test video, as PNG.
+    // Quick-save button for exporting the current reference + test frame pair as PNGs (issue #224).
     save_still_button = new SaveButton(app::tr("Save stills"), SaveKind::picture);
     save_still_button->why_not = [this] {
         return current_entry() == nullptr ? nothing_shown_text() : still_save_ ? app::tr("Saving...") : QString();
@@ -580,7 +565,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     save_still_button->save = [this] { save_still(shown_still(StillSize::compared), host_.export_folder()); };
     save_still_button->save_as = [this](QMenu& menu) {
         const auto save_in_a_folder = [this](StillSize size) {
-            // The pair first: playback goes on while the folder is chosen.
+            // Capture the current frame pair before opening the folder dialog, since playback may continue.
             std::optional<StillSaveJob> still = shown_still(size);
             if (const QString folder = host_.choose_folder(); !folder.isEmpty()) {
                 save_still(std::move(still), folder);
@@ -588,8 +573,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
         };
         connect(menu.addAction(app::tr("Frame pair as PNG...")), &QAction::triggered, this,
                 [save_in_a_folder] { save_in_a_folder(StillSize::compared); });
-        // Each video's frame at its own size: two releases of different
-        // resolutions as each one is, black bars cropped.
+        // Save each frame at its own native resolution (cropped for black bars, not scaled to match).
         QAction* native = menu.addAction(app::tr("Frame pair at native resolution..."));
         native->setToolTip(app::tr("Each frame at its video's own size, its black bars cropped as compared, not "
                                    "scaled to the other's."));
@@ -603,11 +587,10 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     root->addLayout(color_row);
 }
 
-// What is shown, and the frames (or the playback) under it.
+// Header label and stacked viewer (still FrameView + lazy VideoCompareView).
 void FrameComparePanel::add_view(QVBoxLayout* root) {
-    // The whole name where it fits, else the shortened one (Settings >
-    // Window > Video names), cut in the middle where neither does. Issue
-    // #200.
+    // Show the full name when it fits, else the shortened name (Settings > Window > Video names),
+    // middle-eliding if neither fits (issue #200).
     showing_label = new ElidedLabel;
     showing_label->set_elide_mode(Qt::ElideMiddle);
     QFont font = showing_label->font();
@@ -625,20 +608,20 @@ void FrameComparePanel::add_view(QVBoxLayout* root) {
     root->addWidget(content_stack_, 1);
 }
 
-// Play, the audio, the frame and timestamp steps, and the timeline.
+// Play/pause, audio toggle, frame/timestamp inputs, and timeline slider.
 void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     auto* seek = new QHBoxLayout;
     play_button = new PlayPauseButton;
-    theme::set_role(play_button, "primary");  // the tab's own action (VML Modern)
+    theme::set_role(play_button, "primary");  // Primary action button in VML Modern.
     connect(play_button, &QPushButton::clicked, this, [this] { on_play_clicked(); });
-    audio_checkbox = new QCheckBox(app::tr("Audio"));  // its tooltip names a key in use (show_keys)
+    audio_checkbox = new QCheckBox(app::tr("Audio"));  // Tooltip populated in show_keys().
     audio_checkbox->setChecked(true);
     connect(audio_checkbox, &QCheckBox::toggled, this, [this](bool enabled) {
         if (video_view != nullptr) {
             video_view->set_audio_enabled(enabled);
         }
         if (is_video_mode()) {
-            update_frame_line();  // "No sound" is said only while Audio is ticked
+            update_frame_line();  // "No sound" is only shown when Audio is checked.
         }
     });
     previous_frame_button = new QPushButton(app::tr("\xE2\x88\x92 Frame"));
@@ -648,8 +631,8 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     frame_spin->setKeyboardTracking(false);
     connect(frame_spin, &QSpinBox::valueChanged, this, [this](int value) { set_frame(value); });
     frame_spin_edit_ = frame_spin->findChild<QLineEdit*>();
-    // Enter goes to the frame typed. The box gives no valueChanged for the
-    // number it held when the typing began, which playback has since left.
+    // Commit on Enter even if the spinbox value equals what it held before typing
+    // (playback may have moved frame_ since then, so valueChanged would not fire).
     connect(frame_spin_edit_, &QLineEdit::returnPressed, this, [this] {
         frame_typing_ = false;
         if (frame_spin->value() != frame_) {
@@ -681,10 +664,9 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     timeline->setAccessibleName(app::tr("Timeline"));
     timeline->setRange(0, 0);
     connect(timeline, &QSlider::valueChanged, this, [this](int value) { set_frame(value); });
-    // A click on it leaves the arrow keys switching the video: it takes no
-    // focus from the mouse (Tab still reaches it), and one in a box being
-    // typed in goes to Play (or "- Frame"), where the keys are the tab's.
-    // The click has already moved the boxes to its frame.
+    // Keep arrow keys bound to video switching after clicking the timeline:
+    // TabFocus prevents mouse clicks from focusing the slider, and clicking it
+    // while typing in a seek box moves focus back to the playback controls.
     timeline->setFocusPolicy(Qt::TabFocus);
     connect(timeline, &QSlider::sliderPressed, this, [this] {
         if (takes_typing(QApplication::focusWidget())) {
@@ -694,12 +676,11 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     root->addWidget(timeline);
 }
 
-// The frame's details, and the keys' guide.
+// Frame details readout and shortcut hint line.
 void FrameComparePanel::add_labels(QVBoxLayout* root) {
-    // Elided, so that the text's width is not the page's (see
-    // QuietTabWidget).
+    // WrappingLabel avoids widening the page's minimum width (see QuietTabWidget).
     detail_label = new WrappingLabel;
-    detail_label->setTextFormat(Qt::RichText);  // the metric chosen in bold (update_frame_line)
+    detail_label->setTextFormat(Qt::RichText);  // Active metric is bolded in update_frame_line().
     detail_label->setAlignment(Qt::AlignCenter);
     detail_label->set_text(app::tr("No frame selected."));
     root->addWidget(detail_label);
@@ -708,15 +689,14 @@ void FrameComparePanel::add_labels(QVBoxLayout* root) {
     theme::style(guide_label, "color: {muted};");
     guide_label->setWordWrap(true);
     root->addWidget(guide_label);
-    // The keys in that line and in the buttons' tooltips are the ones in use
-    // (Settings > Shortcuts).
+    // Keep shortcut hints and button tooltips in sync with Settings > Shortcuts.
     show_keys();
     connect(key_bindings_signal(), &KeyBindingsSignal::changed, this, [this] { show_keys(); });
 }
 
 void FrameComparePanel::show_keys() {
     guide_label->setText(video_compare_hint());
-    // "Hold to see the source" by its key, or by its name with none.
+    // Refer to "show_source" by its key cap if bound, otherwise by action name.
     const std::vector<QKeySequence> source_keys = keys_for("show_source");
     audio_checkbox->setToolTip(app::tr(
         "Native playback plays one source soundtrack continuously across {source} and encode switches. "
@@ -724,7 +704,7 @@ void FrameComparePanel::show_keys() {
         "source's soundtrack too. Video buffering also pauses audio.",
         {{"source", source_keys.empty() ? QStringLiteral("\"%1\"").arg(action_text("show_source"))
                                         : key_cap_text(source_keys.front())}}));
-    // Play and the frame steps keep their (empty) tooltip, with the key in it.
+    // Show shortcut key in tooltips for play and frame-step buttons.
     for (const auto& [button, id] : {std::pair<QAbstractButton*, const char*>{play_button, "play_pause"},
                                      std::pair<QAbstractButton*, const char*>{previous_frame_button, "previous_frame"},
                                      std::pair<QAbstractButton*, const char*>{next_frame_button, "next_frame"}}) {
@@ -739,8 +719,7 @@ void FrameComparePanel::show_keys() {
             show_shortcut_in_tip(button, keys.front());
         }
     }
-    // The worst frames' buttons and the two kinds keep their tooltip, with
-    // the key under it.
+    // Append shortcut keys to the worst-frame stepper and mode toggle tooltips.
     for (const auto& [button, id] :
          {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"},
           std::pair{worst_frames_choice, "worst_or_segments"}, std::pair{weak_segments_choice, "worst_or_segments"}}) {
@@ -759,33 +738,31 @@ void FrameComparePanel::make_timers() {
     display_timer_->setInterval(200);
     connect(display_timer_, &QTimer::timeout, this, [this] { on_display_maybe_changed(); });
     display_watch_ = std::make_unique<DisplayWatch>([this] { display_timer_->start(); });
-    // Pauses as Pause does: Loop does not start it again.
+    // Treat app hide like an explicit pause so Loop does not auto-resume it.
     app_hide_watch_ = std::make_unique<AppHideWatch>([this] {
         if (video_view != nullptr && video_view->playback_requested()) {
             user_paused_ = true;
             video_view->set_playing(false);
         }
     });
-    // While playing, the seek widgets and the frame line follow the frames
-    // ten times a second, not at each.
+    // Throttle seek-widget and readout updates to 10 Hz during playback.
     position_timer_ = new QTimer(this);
     position_timer_->setSingleShot(true);
     position_timer_->setInterval(100);
     connect(position_timer_, &QTimer::timeout, this, [this] { show_video_position(); });
-    // Off screen for a while, the tab lets go of everything it holds
-    // (release_held). Shown again, it plays from the same frame (showEvent).
+    // Release decoders, caches, and GPU device after the tab stays hidden;
+    // showEvent reloads from the same frame.
     release_timer_ = new QTimer(this);
     release_timer_->setSingleShot(true);
     connect(release_timer_, &QTimer::timeout, this, [this] { release_held(); });
-    // A file missing from the pair shown, looked for again while the tab is
-    // shown (watch_missing_files).
+    // Periodically re-check missing files while the tab is visible.
     missing_timer_ = new QTimer(this);
     missing_timer_->setInterval(static_cast<int>(FileChecks::refresh_seconds * 1000));
     connect(missing_timer_, &QTimer::timeout, this, [this] { look_for_missing_files(); });
 }
 
-// Lets go of what the tab holds while off screen: the playback and the
-// still frames first, then the GPU's device, tried again until it can go.
+// Releases held playback/still resources while hidden, then retries unloading
+// the GPU device until no worker still references it.
 void FrameComparePanel::release_held() {
     if (release_stage_ == ReleaseStage::everything) {
         if (off_screen_since_.isValid() && !videos_released_) {
@@ -795,9 +772,8 @@ void FrameComparePanel::release_held() {
         if (video_view != nullptr) {
             video_view->clear();
         }
-        // The still frames too, the one shown with them (33 MB for a 4K
-        // frame): shown again, the tab extracts it again. A message shown
-        // instead (nothing to compare, say) stays.
+        // Drop cached stills and the displayed image (~33 MB each at 4K) so they
+        // are re-extracted on return, while preserving any status message.
         cache_.clear();
         if (!viewer->image().isNull()) {
             viewer->set_message(QString());
@@ -805,8 +781,7 @@ void FrameComparePanel::release_held() {
         release_stage_ = ReleaseStage::device;
     }
 #ifdef VML_NATIVE_PLAYBACK
-    // The device goes once the decoders and the presenter still ending
-    // have let go of it.
+    // Unload the shared GPU device once decoders and presenter have released it.
     if (!NativePool::unload()) {
         release_timer_->start(retry_unload_ms);
     }
@@ -822,7 +797,7 @@ FrameComparePanel::~FrameComparePanel() {
     }
 }
 
-// ------------------------------------------------------------- for the window
+// ------------------------------------------------------------------ Window API
 
 void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
     const FrameComparisonEntry* old_entry = current_entry();
@@ -832,7 +807,7 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
         old_entry != nullptr && !old_entry->row.empty() ? std::optional(old_entry->row) : std::nullopt;
     const std::optional<FrameComparison> old_comparison =
         old_entry != nullptr ? std::optional(old_entry->comparison) : std::nullopt;
-    // The entry chosen before: its row's, whatever scores it has now.
+    // Match the previously selected entry by row key (preserving selection across score updates).
     const auto was_shown = [&](const FrameComparisonEntry& entry) {
         return old_row ? entry.row == *old_row : old_identity && entry.identity == *old_identity;
     };
@@ -842,7 +817,7 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
     }
     ++generation_;
     cancel_frame_extracts();
-    // A file that was missing or unreadable may be back since: tried again.
+    // Clear previous frame-extraction errors so files that returned are retried.
     errors_.clear();
 
     std::size_t current = 0;
@@ -879,12 +854,9 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
         }
     } else if (on_screen_) {
         if (is_video_mode()) {
-            // Only when what is on screen changed: a result arrives for a
-            // video several times while a run goes on, which must not
-            // restart the video being watched; nor must the files' facts
-            // that come in after they are opened and that nothing playing
-            // reads (VideoCompareView::plays_alike: on opening the tab,
-            // every decoder started twice).
+            // Only reload when the displayed pair's playable properties actually
+            // changed: avoids restarting decoders on score updates or metadata
+            // arrivals that playback does not read (VideoCompareView::plays_alike).
             const FrameComparisonEntry* shown = current_entry();
             if (!was_shown(*shown) || !VideoCompareView::plays_alike(*old_comparison, shown->comparison)) {
                 load_current_video();
@@ -896,11 +868,10 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
 }
 
 long long FrameComparePanel::tab_last_frame(const FrameComparisonEntry* shown) const {
-    // The shortest of the pairs that play and of the pair shown: the same pairs playback plays and ends at
-    // the shortest of (load_current_video's series, VideoCompareView::at_end). A row that can't play (its
-    // file gone, a resolution test) ended the tab short of the pairs that play, so the frame box, time and
-    // scores stayed on its last frame while later pictures played; it now ends it only while shown. Off
-    // screen the files are not asked of the disk (on showing, this is worked out again).
+    // Shortest frame count across all playable pairs plus the currently shown
+    // pair (matching VideoCompareView's series end). Unplayable rows (missing
+    // files, resolution tests) only cap the range while selected. While hidden,
+    // skip disk checks (recomputed in showEvent).
     const VideoCompareView::Found found =
         on_screen_ ? found_ : VideoCompareView::Found([](const std::filesystem::path&) { return true; });
     std::optional<long long> shortest;
@@ -916,10 +887,10 @@ long long FrameComparePanel::tab_last_frame(const FrameComparisonEntry* shown) c
 void FrameComparePanel::apply_last_frame() {
     const long long maximum = tab_last_frame(current_entry());
     frame_ = std::min(frame_, maximum);
-    // The loop's centre too: the row would name a frame past the end.
+    // Clamp the loop center too so the loop row never references a frame past the end.
     loop_centre_ = std::min(loop_centre_, maximum);
     set_ranges(maximum);
-    sync_seek_widgets();  // the frame may have come down to the shorter video's end
+    sync_seek_widgets();  // Frame may have been clamped to the shorter video's end.
 }
 
 const FrameComparisonEntry* FrameComparePanel::current_entry() const {
@@ -934,7 +905,7 @@ void FrameComparePanel::set_frame(long long frame) {
     const bool changed = bounded != frame_;
     frame_ = bounded;
     if (!syncing_video_position_) {
-        // A frame the user went to: the loop is around it now.
+        // User-initiated seek: re-center the loop around this frame.
         loop_centre_ = frame_;
         loop_jump_pending_ = false;
         refresh_loop_text();
@@ -942,7 +913,7 @@ void FrameComparePanel::set_frame(long long frame) {
     sync_seek_widgets();
     update_labels();
     if (is_video_mode()) {
-        // Playback seeks there, unless it is playback moving the widgets.
+        // Seek playback unless this call originated from playback position sync.
         const double fps = current_entry()->comparison.fps;
         if (!syncing_video_position_ && video_view != nullptr && fps > 0) {
             video_view->set_position(static_cast<int>(std::nearbyint(static_cast<double>(frame_) / fps * 1000)));
@@ -959,7 +930,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
     if (found == entries_.end()) {
         return OpenAt::no_pair;
     }
-    if (frame < 0 || frame > tab_last_frame(&*found)) {  // the tab's end with that pair shown
+    if (frame < 0 || frame > tab_last_frame(&*found)) {  // Range with that pair selected.
         return OpenAt::past_end;
     }
     const auto index = static_cast<std::size_t>(found - entries_.begin());
@@ -972,7 +943,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
         const QSignalBlocker blocker(video_combo);
         video_combo->setCurrentIndex(static_cast<int>(index));
     }
-    // The frame first: the pair is shown, or loaded to play, from it.
+    // Set the target frame before loading so stills/playback start there directly.
     frame_ = frame;
     loop_centre_ = frame;
     loop_jump_pending_ = false;
@@ -982,7 +953,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
         show_chosen_video();
     } else {
         say_unplayable({});
-        update_labels();  // showEvent shows it
+        update_labels();  // Actual load happens in showEvent.
         update_enabled_state();
     }
     return OpenAt::shown;
@@ -994,7 +965,7 @@ void FrameComparePanel::cycle_distorted(int direction) {
     if (entries_.size() < 2) {
         return;
     }
-    // Around the ends either way (the % of a negative number is negative).
+    // Wrap around in both directions (C++ % can be negative).
     const auto count = static_cast<long long>(entries_.size());
     const long long next = (static_cast<long long>(current_index_) + direction) % count;
     current_index_ = static_cast<std::size_t>((next + count) % count);
@@ -1014,7 +985,7 @@ void FrameComparePanel::set_decoded_videos(int count) {
 
 void FrameComparePanel::prepare_playback() {
 #ifdef VML_NATIVE_PLAYBACK
-    (void)NativePool::load();  // the same loading while it runs
+    (void)NativePool::load();  // Reuses any in-progress load.
     if (!on_screen_) {
         release_stage_ = ReleaseStage::everything;
         release_timer_->start(release_after_ms);
@@ -1039,10 +1010,10 @@ void FrameComparePanel::cancel() {
     }
 }
 
-// ------------------------------------------------------------------ lifecycle
+// ------------------------------------------------------------------ Lifecycle
 
 void FrameComparePanel::showEvent(QShowEvent* event) {
-    // Watches the window's keys and moves, and shows the current pair.
+    // Install window-level event filters, refresh display HDR state, and load the current pair.
     QWidget::showEvent(event);
     on_screen_ = true;
     release_timer_->stop();
@@ -1061,8 +1032,8 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
     }
     display_retried_ = false;
     refresh_display_hdr();
-    apply_last_frame();  // its files asked now (tab_last_frame)
-    update_worst_row();  // whose stops end there
+    apply_last_frame();  // Re-check file availability now that the tab is visible.
+    update_worst_row();  // Re-clamp worst-frame stops to the updated range.
     if (!entries_.empty()) {
         if (is_video_mode()) {
             load_current_video();
@@ -1070,19 +1041,15 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
             show_or_request();
         }
     }
-    // Once the tab switch has placed the focus (after this event): the
-    // window restored from the taskbar keeps its own.
+    // Defer focus until after the tab switch completes; keep existing focus on spontaneous restores (e.g. taskbar).
     if (!event->spontaneous()) {
         QTimer::singleShot(0, this, [this] { focus_controls(); });
     }
 }
 
 void FrameComparePanel::focus_controls() {
-    // Arrived at (Worst Frames' or Metric Graphs' jump, Ctrl+4, the tab
-    // clicked), the tab's focus is on Play, or "- Frame" for still frames:
-    // Qt gave the page back the control it last had, the video once it was
-    // clicked, or nothing after a click on the tab. A focus outside the tab
-    // stays, as the tab bar's for its arrows.
+    // Move focus to Play (or "- Frame" in still mode) when entering the tab,
+    // without stealing focus that sits outside this tab (e.g. on the tab bar).
     QWidget* focus = window()->focusWidget();
     if (!isVisible() || (focus != nullptr && !isAncestorOf(focus))) {
         return;
@@ -1096,20 +1063,18 @@ void FrameComparePanel::focus_controls() {
 }
 
 void FrameComparePanel::give_back_focus_after_choice() {
-    // Once the list has closed and given the focus back to its drop-down.
+    // Defer until after the combo popup closes and returns focus to the combo box.
     if (!keyboard::focus_visible()) {
         QTimer::singleShot(0, this, [this] { focus_controls(); });
     }
 }
 
 void FrameComparePanel::hideEvent(QHideEvent* event) {
-    // Stops the workers and pauses playback; everything the tab holds is let
-    // go of if it stays off screen.
+    // Stop background workers, pause playback, and schedule resource release if hidden for long.
     seek_timer_->stop();
     display_timer_->stop();
     missing_timer_->stop();
-    // A click on the video waiting out the double-click time acts on a tab
-    // no longer seen otherwise.
+    // Cancel any pending single-click gesture so it does not fire after leaving the tab.
     click_timer_.stop();
     click_from_.reset();
     source_shown_by_click_ = false;
@@ -1117,9 +1082,8 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     ++generation_;
     cancel_frame_extracts();
     cancel_crop_detections();
-    // Off screen before the pause: the pause says playback stopped, and with
-    // Loop ticked at the last frame that would play the loop again
-    // (restart_loop_at_end), on a tab no longer seen.
+    // Mark off-screen before pausing so a Loop-enabled pause at the final frame
+    // does not trigger restart_loop_at_end() on a hidden tab.
     on_screen_ = false;
     if (video_view != nullptr) {
         video_view->set_playing(false);
@@ -1144,14 +1108,11 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
 }
 
 bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
-    // The tab's keys anywhere in the window (key_bindings.h: S, Space, the
-    // arrows, by default), its mouse on the video, and the window's moves
-    // between displays.
+    // Intercepts window-wide compare shortcuts, video mouse gestures, combo popup
+    // dismissals, and window display moves.
     const QEvent::Type type = event->type();
     if (type == QEvent::ChildAdded && watched == video_view) {
-        // Native playback's surface, made over the view as each pair starts
-        // to play natively (native_pool.cpp), long after the panel looked at
-        // the view's children: its mouse too.
+        // Attach the filter to native playback surfaces created dynamically after startup.
         if (QObject* child = static_cast<QChildEvent*>(event)->child(); child->isWidgetType()) {
             child->installEventFilter(this);
         }
@@ -1159,10 +1120,9 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     if (!isVisible()) {
         return QWidget::eventFilter(watched, event);
     }
-    // The Frame and Timestamp boxes are being edited from the first key or
-    // click in their text (a selection or a deletion too, before anything is
-    // typed) until Enter or the focus leaves; a step of the frame box's value
-    // or a modifier key alone is not editing (edits_box).
+    // Track active text editing in Frame and Timestamp boxes (from first edit key
+    // or text click until Enter or focus loss) so playback sync does not overwrite
+    // what the user is typing.
     if (watched == frame_spin || watched == frame_spin_edit_ || watched == timestamp_edit) {
         bool& typing = watched == timestamp_edit ? time_typing_ : frame_typing_;
         if ((type == QEvent::KeyPress && edits_box(*static_cast<QKeyEvent*>(event))) ||
@@ -1173,23 +1133,22 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (type == QEvent::Hide) {
-        // A drop-down's list closed, with a choice or none (Esc, a click elsewhere).
+        // Combo popup closed (with or without a selection, e.g. Esc or outside click).
         if (const auto* list = qobject_cast<QWidget*>(watched);
             list != nullptr && list->isWindow() && qobject_cast<QComboBox*>(list->parentWidget()) != nullptr) {
             give_back_focus_after_choice();
         }
     }
     if (watched == window() && (type == QEvent::Move || type == QEvent::ScreenChangeInternal)) {
-        // Asked once the system has finished the move.
+        // Re-check display HDR state once the window finishes moving.
         display_timer_->start();
     }
     if (on_video_mouse(watched, event)) {
         return true;
     }
-    // Keys typed in the window itself: the filter is also on the window's
-    // menus, panels and dialogs that existed when the tab was first shown
-    // (the Theme menu, the Export panel), whose keys are their own. Hold to
-    // see the source's key let go over one is watch_source_hold's.
+    // Only intercept key events belonging to the main window (not child popups,
+    // menus, or dialogs). Key releases for show_source over a popup are handled
+    // by watch_source_hold().
     const auto* watched_widget = qobject_cast<QWidget*>(watched);
     const bool in_window = watched_widget == nullptr || watched_widget->window() == window();
     const bool key_event = (type == QEvent::KeyPress || type == QEvent::KeyRelease) && in_window;
@@ -1199,8 +1158,7 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
             return *taken ? true : QWidget::eventFilter(watched, event);
         }
     }
-    // The panel or the window going: the filter also sees its children hide,
-    // as the frame's own text does when the frame arrives.
+    // Clear hold-to-show-source if the panel or window hides/deactivates (ignore child hides).
     if ((type == QEvent::WindowDeactivate || (type == QEvent::Hide && (watched == this || watched == window()))) &&
         showing_source_) {
         showing_source_ = false;
@@ -1211,12 +1169,9 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void FrameComparePanel::watch_source_hold() {
-    // While the source is held by its key, the key's repeats and release go
-    // wherever the keys go: to a popup opened meanwhile too (a drop-down's
-    // list, a menu, Advanced info), which takes them and deactivates no
-    // window that would end the showing. Taken from it: the release ends the
-    // showing; the repeats are no letters typed in it. Watched on the
-    // application, for that while only.
+    // Temporarily filter application-wide key events while show_source is held so
+    // key repeats/releases directed at a popup (combo list, menu, Advanced info)
+    // still end the hold cleanly instead of typing into the popup.
     if (source_hold_watch_ == nullptr) {
         source_hold_watch_ = new KeyWatch(
             [this](QObject* watched, QKeyEvent& key) {
@@ -1226,7 +1181,7 @@ void FrameComparePanel::watch_source_hold() {
                 }
                 const auto* widget = qobject_cast<QWidget*>(watched);
                 if (widget == nullptr || widget->window() == window() || !same_key(key, "show_source")) {
-                    return false;  // the window's own keys are its filter's (eventFilter)
+                    return false;  // Main-window keys are handled by eventFilter().
                 }
                 if (key.type() == QEvent::KeyRelease && !key.isAutoRepeat()) {
                     showing_source_ = false;
@@ -1241,15 +1196,12 @@ void FrameComparePanel::watch_source_hold() {
 }
 
 std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
-    // The tab's keys are the user's (Settings > Shortcuts), else the defaults
-    // (key_bindings.h). Returns whether the key is taken, or nothing for a
-    // key that is none of the tab's. "Hold to see the source": while its key
-    // is down; its release counts with a modifier held too, as it pressed
-    // none of its own.
+    // Dispatches configured Video Compare shortcuts (key_bindings.h).
+    // Returns true if consumed, false if deferred to the focused widget, or
+    // nullopt if the key does not match any compare action.
     const QEvent::Type type = key.type();
-    // A box being typed in keeps its keys, "hold to see the source"'s too (a
-    // digit given to it stays a digit in the frame box); a release ends a
-    // showing wherever the focus went meanwhile.
+    // Editable boxes keep their keys (including show_source), except a release
+    // still ends an active show_source hold regardless of current focus.
     QWidget* focus = QApplication::focusWidget();
     const bool typing = takes_typing(focus);
     if ((type == QEvent::KeyPress && matches(key, "show_source") && !typing) ||
@@ -1267,15 +1219,14 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     if (type != QEvent::KeyPress) {
         return std::nullopt;
     }
-    // The window's tab bar, where the keys start, and the metric pills keep
-    // the keys they move through their tabs with.
+    // Let QTabBar and TabPills handle their own navigation keys when focused.
     const bool tab_bar_key = (qobject_cast<QTabBar*>(focus) != nullptr || qobject_cast<TabPills*>(focus) != nullptr) &&
                              (key.modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
                              (key.key() == Qt::Key_Left || key.key() == Qt::Key_Right || key.key() == Qt::Key_Home ||
                               key.key() == Qt::Key_End);
     if (matches(key, "play_pause")) {
-        // A button or check box the keys moved to (its focus ring shown)
-        // takes Space, as on Windows; one clicked last leaves it to play.
+        // When a button/checkbox was reached via keyboard (focus ring visible),
+        // let Space activate it; mouse-focused buttons leave Space to play/pause.
         const bool focus_takes_space = key.key() == Qt::Key_Space && keyboard::focus_visible() &&
                                        qobject_cast<QAbstractButton*>(focus) != nullptr;
         if (typing || focus_takes_space) {
@@ -1288,29 +1239,25 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     }
     for (const KeyAction& action : key_actions()) {
         const std::string_view id = action.id;
-        // Another place's keys (the graphs' have the same), and the two above.
+        // Skip actions from other groups and the two handled above.
         if (action.group != KeyGroup::video_compare || id == "show_source" || id == "play_pause" || !matches(key, id)) {
             continue;
         }
-        // The worst frames' keys while their buttons are shown (a scored
-        // pair); else the key is left to whatever has the focus.
+        // Only handle worst-frame shortcuts when the worst-frame row is visible.
         const bool worst = id.ends_with("_worst") || id == "worst_or_segments";
         if (worst && worst_row_->isHidden()) {
             return std::nullopt;
         }
-        // A closed drop-down's Page Up and Down pick its previous and next
-        // item: with the focus on the test video's (where a jump from Worst
-        // Frames can leave it), the default keys would switch the video, not
-        // the worst frame. Text and spin boxes keep them; a drop-down keeps
-        // the kind's key, a letter it finds an item by.
+        // Allow previous/next worst-frame keys (PageUp/PageDown by default) even
+        // when a closed QComboBox has focus, so jumping from Worst Frames does
+        // not accidentally cycle the video combo instead of stepping worst frames.
         const bool steps = id.ends_with("_worst");
         const bool combo = qobject_cast<QComboBox*>(focus) != nullptr;
         const bool kept_by_focus = steps ? typing && !combo : typing;
         if (kept_by_focus || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
             return false;
         }
-        // Switching videos or worst frames on a held key would race through
-        // them; a frame step repeats, as a held button would.
+        // Allow auto-repeat for single-frame steps, but not for video or worst-frame switches.
         if (!key.isAutoRepeat() || id.ends_with("_frame")) {
             run_compare_action(id);
         }
@@ -1320,11 +1267,11 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
 }
 
 void FrameComparePanel::run_compare_action(std::string_view id) {
-    // What Video Compare's keys and mouse gestures do (key_bindings.h).
+    // Executes a Video Compare keyboard or mouse action (key_bindings.h).
     if (id == "play_pause") {
         on_play_clicked();
     } else if (id == "show_source") {
-        showing_source_ = !showing_source_;  // a gesture that is not held: on, then off
+        showing_source_ = !showing_source_;  // Toggle mode for non-held gestures.
         update_labels();
         show_or_request();
     } else if (id == "previous_video" || id == "next_video") {
@@ -1332,7 +1279,7 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
     } else if (id == "previous_frame" || id == "next_frame") {
         set_frame(frame_ + (id == "previous_frame" ? -1 : 1));
     } else if (id == "previous_worst" || id == "next_worst") {
-        if (!worst_row_->isHidden()) {  // as the buttons: only while a scored pair is shown
+        if (!worst_row_->isHidden()) {  // Only active when a scored pair is shown.
             step_worst(id == "previous_worst" ? -1 : 1);
         }
     } else if (id == "worst_or_segments") {
@@ -1346,7 +1293,7 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
     } else if (id == "zoom_toggle") {
         apply_zoom(zoom_.factor ? std::nullopt : std::optional(1.0));
     } else if (id == "zoom_in") {
-        // The next step from the zoom in force; fitted counts as 100%.
+        // Step up from the current zoom (treating fit-to-window as 100%).
         const double now = zoom_.factor.value_or(1.0);
         const auto next = std::find_if(zoom_steps.begin(), zoom_steps.end(), [now](double step) { return step > now; });
         apply_zoom(next != zoom_steps.end() ? *next : zoom_steps.back());
@@ -1359,14 +1306,11 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
 }
 
 void FrameComparePanel::on_video_click() {
-    // A click acts once a double-click can no longer follow, so a
-    // double-click is not two clicks as well; at once with nothing on the
-    // double-click. Showing the source acts at once all the same, as a
-    // double-click can hide it again first; the rest wait, as a second run
-    // does not undo them (zoom_toggle from a zoom in or out does not come
-    // back to that zoom). Play/Pause on the click comes only with nothing on
-    // the double-click (mouse_bindings_without_clash, Settings > Shortcuts),
-    // so it acts at once, never undone by one.
+    // Delay single-click actions until the double-click interval elapses so a
+    // double-click does not also trigger single-click. Exceptions that run
+    // immediately: no double-click action is bound, play_pause (never combined
+    // with double-click per mouse_bindings_without_clash), and show_source
+    // (which a double-click cleanly undoes before running its own action).
     const std::string action = action_for_gesture("click");
     if (action.empty()) {
         return;
@@ -1382,19 +1326,16 @@ void FrameComparePanel::on_video_click() {
 }
 
 bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
-    // The mouse on the video or still frame (Settings > Shortcuts' gestures).
-    // A click is a press and release in one place: a press that moves is
-    // the drag that pans a zoomed frame, as before (on_video_click says when
-    // a click acts). Returns whether the event is taken.
-    // The type first: this sees every event of every widget while the tab
-    // is shown (playback's paints too), and inherits() walks names.
+    // Handles configured mouse gestures on the still viewer and playback surfaces.
+    // A click requires press+release within startDragDistance so panning a zoomed
+    // frame does not trigger click actions. Returns true if the event is consumed.
+    // Check event type first since this filter sees every event on all watched widgets.
     const QEvent::Type type = event->type();
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
         type != QEvent::MouseButtonDblClick && type != QEvent::Wheel) {
         return false;
     }
-    // A still frame, FFmpeg's playback, or native playback's surface (the
-    // presenter's own window in it takes no mouse).
+    // Still viewer, FFmpeg playback surface, or native playback host widget.
     if (!watched->inherits("vml::app::FrameView") && !watched->inherits("vml::app::StreamSurface") &&
         !watched->inherits("vml::app::PairedFrameWidget")) {
         return false;
@@ -1416,10 +1357,10 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
             click_from_ = mouse->globalPosition().toPoint();
-            return false;  // the drag's, too
+            return false;  // Let FrameDrag handle panning too.
         }
         if (mouse->button() == Qt::MiddleButton) {
-            if (action_for_gesture("middle") == "show_source") {  // held: shown while down
+            if (action_for_gesture("middle") == "show_source") {  // Hold while middle button is down.
                 show_source_while(true);
                 return true;
             }
@@ -1437,7 +1378,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
             return true;
         }
         if (mouse->button() == Qt::LeftButton) {
-            source_shown_by_click_ = false;  // a drag's release clears it too
+            source_shown_by_click_ = false;  // Clear on drag release too.
             if (click_from_ && (mouse->globalPosition().toPoint() - *click_from_).manhattanLength() <=
                                    QApplication::startDragDistance()) {
                 on_video_click();
@@ -1449,23 +1390,23 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
     case QEvent::MouseButtonDblClick:
         if (const auto* mouse = static_cast<QMouseEvent*>(event); mouse->button() == Qt::LeftButton) {
             if (action_for_gesture("double_click").empty()) {
-                // Nothing on the double-click: it is the second click's
-                // press (Qt sends no press for it), so its release clicks.
+                // No double-click action: treat as the press of a second single click
+                // (Qt omits MouseButtonPress for the second click of a double-click).
                 click_from_ = mouse->globalPosition().toPoint();
                 return false;
             }
-            click_timer_.stop();  // not a click as well
+            click_timer_.stop();  // Suppress pending single-click action.
             click_from_.reset();
             if (source_shown_by_click_) {
-                run_compare_action("show_source");  // the click's undone: the source hidden
+                run_compare_action("show_source");  // Undo the immediate first-click toggle.
                 source_shown_by_click_ = false;
             }
             return run("double_click");
         }
         return false;
     case QEvent::Wheel: {
-        // A gesture a notch: a touchpad's small deltas add up to one, and
-        // its glide after the fingers lift does nothing.
+        // Trigger once per wheel notch; small touchpad deltas accumulate and
+        // post-lift momentum is ignored by WheelNotches.
         const auto* wheel = static_cast<QWheelEvent*>(event);
         const int delta = wheel->angleDelta().y();
         if (delta == 0) {
@@ -1481,24 +1422,24 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         for (int notch = 0; notch < std::abs(notches); ++notch) {
             run(notches > 0 ? up : down);
         }
-        return true;  // a part of a notch too: the wheel is the gesture's here
+        return true;  // Consume partial notches too so the bound wheel does not scroll elsewhere.
     }
     default:
         return false;
     }
 }
 
-// ------------------------------------------------------------------- playback
+// ------------------------------------------------------------------ Playback
 
 bool FrameComparePanel::is_video_mode() const {
-    // A pair that can play is always played (its paused frames too); still
-    // frames are for the rest: resolution tests, missing files, raw streams.
+    // Use playback mode whenever the pair is playable (even when paused); fall
+    // back to still frames for resolution tests, missing files, and raw streams.
     const FrameComparisonEntry* entry = current_entry();
     return entry != nullptr && VideoCompareView::can_play(entry->comparison, found_).first;
 }
 
 VideoCompareView& FrameComparePanel::ensure_video_view() {
-    // Made the first time a pair plays.
+    // Lazily created on the first playable pair.
     if (video_view != nullptr) {
         return *video_view;
     }
@@ -1511,10 +1452,9 @@ VideoCompareView& FrameComparePanel::ensure_video_view() {
             [this](const PlaybackStatus& status) { on_video_status_changed(status); });
     view->set_audio_enabled(audio_checkbox->isChecked());
     content_stack_->addWidget(view);
-    // Made when first played, long after the controls under it: its Tab stop
-    // goes where the still frame's is, above them.
+    // Place the lazily created view in the tab order right after viewer, above the controls.
     QWidget::setTabOrder(viewer, view);
-    // The tab's keys reach the panel from the view too.
+    // Forward shortcuts and mouse gestures from the view and its children.
     view->installEventFilter(this);
     for (QWidget* child : view->findChildren<QWidget*>()) {
         child->installEventFilter(this);
@@ -1524,7 +1464,7 @@ VideoCompareView& FrameComparePanel::ensure_video_view() {
 }
 
 void FrameComparePanel::load_current_video(std::optional<bool> playing) {
-    // Plays the pair shown, playing or paused as before unless `playing`.
+    // Loads the current pair into VideoCompareView, preserving play/pause unless specified.
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr) {
         if (video_view != nullptr) {
@@ -1533,8 +1473,8 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
         return;
     }
     VideoCompareView& view = ensure_video_view();
-    say_unplayable({});  // it plays: its file is back, say
-    // Black bars already known for its files give a cropped copy.
+    say_unplayable({});  // Clear any prior unplayable message (e.g. file returned).
+    // Apply cached black-bar crops if already detected.
     ensure_auto_crop(entry);
     entry = current_entry();
     seek_timer_->stop();
@@ -1555,9 +1495,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
                    source_resolution_combo->currentData().toBool())) {
         play_button->set_playing(false);
     } else if (!play && fps > 0 && std::abs(view.position() - position_ms) * fps > 500) {
-        // Still on the frame it was left at: another test video of the series
-        // goes on from there, while still frames moved on (more than half a
-        // frame away).
+        // Re-sync position if frame_ moved (> 0.5 frames) while viewing stills.
         view.set_position(position_ms);
     }
     view.show_source(showing_source_);
@@ -1585,23 +1523,21 @@ void FrameComparePanel::on_play_clicked() {
         return;
     }
     const bool play = !view.playback_requested();
-    // What was pressed, and what the view held then: a Play that does
-    // nothing (issue #220) shows here against the states logged.
+    // Log button press alongside current view state to diagnose ignored Play presses (issue #220).
     app_log::write(app_log::Level::info, "vml.playback",
                    std::string("Video Compare: ") + (play ? "Play" : "Pause") + " pressed (playing asked for: " +
                        (view.playback_requested() ? "yes" : "no") + ", playing: " +
                        (view.is_playing() ? "yes" : "no") + ", at frame " + std::to_string(frame_) + ")");
     user_paused_ = !play;
     if (play && loop_checkbox->isChecked() && frame_ == loop_centre_ && entry->comparison.fps > 0) {
-        // Just gone to the frame: the loop plays from its beginning.
+        // Starting playback right on the loop center: jump to loop start first.
         loop_jump_to(loop_start(loop_centre_, loop_before_spin->value(), entry->comparison.fps));
     }
     view.set_playing(play);
 }
 
 void FrameComparePanel::on_video_position_changed(int position_ms) {
-    // The seek widgets follow playback: at once when paused, ten times a
-    // second while playing.
+    // Sync seek widgets immediately when paused, or at 10 Hz while playing.
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr || !is_video_mode() || entry->comparison.fps <= 0) {
         return;
@@ -1623,8 +1559,7 @@ void FrameComparePanel::on_video_position_changed(int position_ms) {
 }
 
 void FrameComparePanel::show_video_position() {
-    // The frame in the seek widgets and the frame line, and only there:
-    // what is shown and its colours are the same at every frame.
+    // Update only the seek widgets and frame readout (header and color status do not change per frame).
     position_timer_->stop();
     syncing_video_position_ = true;
     sync_seek_widgets();
@@ -1634,11 +1569,10 @@ void FrameComparePanel::show_video_position() {
 
 void FrameComparePanel::on_video_playing_changed(bool playing) {
     play_button->set_playing(playing);
-    // The view's status, which came first, says Playing or Paused with its
-    // details (VideoCompareView::playing_status): a bare "Playing" put in
-    // its place here hid them until they changed.
+    // Keep the detailed status already set by VideoCompareView::playing_status;
+    // flush any throttled position update immediately on pause.
     if (!playing && position_timer_->isActive()) {
-        show_video_position();  // the frame it stopped on, now
+        show_video_position();  // Show the exact paused frame immediately.
     } else if (is_video_mode()) {
         update_frame_line();
     }
@@ -1651,23 +1585,22 @@ void FrameComparePanel::on_video_playing_changed(bool playing) {
 }
 
 void FrameComparePanel::on_video_status_changed(const PlaybackStatus& status) {
-    // Playback's status: in full in Advanced info, short in the frame line.
+    // Full status goes to Advanced info; concise summary goes to the frame line.
     if (const auto* failed = std::get_if<playback::Failed>(&status); failed != nullptr && failed->video) {
         const std::optional<int> number = number_in_tab(*failed->video);
         if (!number) {
-            return;  // its row is gone: what was said stays
+            return;  // Row was removed; keep the existing status.
         }
         playback_status_ = playback::Failed{number, failed->error};
     } else {
         playback_status_ = status;
     }
     if (advanced_info_panel_ != nullptr) {
-        advanced_info_panel_->set_text(advanced_info_text());  // open: it follows playback
+        advanced_info_panel_->set_text(advanced_info_text());  // Live-update if open.
     }
     if (is_video_mode()) {
         update_color_status();
-        // Drawn only as the frame moves, the line would keep the status from
-        // before: "Playing" at the end, the last test video's decoder.
+        // Refresh the frame line now so status changes (e.g. end-of-stream or decoder switch) appear immediately.
         update_frame_line();
     }
 }
@@ -1701,7 +1634,7 @@ QString FrameComparePanel::concise_playback_status() const {
     return playback_status_ ? playback_line(*playback_status_, audio_checkbox->isChecked()) : QString();
 }
 
-// ------------------------------------------------------------------- controls
+// ------------------------------------------------------------------ Controls
 
 void FrameComparePanel::on_video_selected(int index) {
     if (index < 0 || static_cast<std::size_t>(index) >= entries_.size() ||
@@ -1715,9 +1648,9 @@ void FrameComparePanel::on_video_selected(int index) {
 void FrameComparePanel::show_chosen_video() {
     ++generation_;
     say_unplayable({});
-    apply_last_frame();  // the pair shown counts, whether it plays or not
+    apply_last_frame();  // Include the newly selected pair in the frame range.
     update_labels();
-    update_enabled_state();  // a pair that plays and one of still frames have other controls
+    update_enabled_state();  // Playable and still-only pairs enable different controls.
     if (is_video_mode()) {
         load_current_video();
     } else {
@@ -1731,7 +1664,7 @@ void FrameComparePanel::on_zoom_chosen(int index) {
 }
 
 void FrameComparePanel::apply_zoom(std::optional<double> factor) {
-    // Fitted (nothing) or at `factor`, around the middle of the view.
+    // Fit-to-window (nullopt) or fixed zoom factor centered on the viewport.
     const bool changed = factor != zoom_.factor;
     zoom_.factor = factor;
     show_zoom();
@@ -1752,7 +1685,7 @@ void FrameComparePanel::show_zoom() {
             break;
         }
     }
-    if (index >= 0) {  // always: every zoom there is is an entry (zoom_steps)
+    if (index >= 0) {  // Every valid zoom factor is present in zoom_steps.
         zoom_combo->setCurrentIndex(index);
     }
 }
@@ -1785,8 +1718,8 @@ void FrameComparePanel::on_timestamp_committed() {
         return;
     }
     clear_timestamp_error();
-    time_typing_ = false;  // entered: the box shows the frame again
-    // A half goes to the even frame. Past the last frame is the last frame (and, cast, would not be a number at all).
+    time_typing_ = false;  // Committed: allow playback sync to update the field again.
+    // Round half-to-even and clamp before casting to avoid overflow on huge timestamps.
     const double frame = std::nearbyint(seconds * entry->comparison.fps);
     set_frame(static_cast<long long>(std::min(frame, static_cast<double>(frame_spin->maximum()))));
 }
@@ -1817,12 +1750,12 @@ void FrameComparePanel::sync_seek_widgets() {
         entry != nullptr && entry->comparison.fps > 0 ? static_cast<double>(frame_) / entry->comparison.fps : 0;
     const QSignalBlocker blocker(timestamp_edit);
     timestamp_edit->setText(qt_text(format_hms(seconds, 3)));
-    clear_timestamp_error();  // the time shown now is a good one
+    clear_timestamp_error();  // Displayed timestamp is now valid.
 }
 
 void FrameComparePanel::clear_timestamp_error() {
-    // Only where one is shown: this runs at every frame played, and a style
-    // set again restyles the box.
+    // Guarded because sync_seek_widgets() runs on every playback tick and
+    // calling theme::style() unconditionally would restyle the widget each time.
     if (timestamp_error_) {
         timestamp_error_ = false;
         theme::style(timestamp_edit, "");
@@ -1843,7 +1776,7 @@ void FrameComparePanel::update_enabled_state() {
     play_button->setEnabled(available && playable);
     audio_checkbox->setEnabled(available && playable);
     loop_checkbox->setEnabled(available && playable);
-    refresh_loop_frames();  // at the frame rate of the pair now shown; the rest of the loop's row
+    refresh_loop_frames();  // Recompute loop span at the current pair's frame rate.
     save_still_button->refresh();
     source_resolution_combo->setEnabled(playable);
     color_mode_combo->setEnabled(available);
@@ -1870,7 +1803,7 @@ void FrameComparePanel::update_labels() {
         showing_label->set_text(app::tr("No videos to compare"));
         detail_label->set_text(app::tr("No frame selected."));
         color_status_label->set_text(app::tr("No video selected."));
-        update_worst_row();  // hidden: the list's pair is gone
+        update_worst_row();  // Hide the worst-frame row when no pair is selected.
         return;
     }
     const FrameComparison& comparison = entry->comparison;
@@ -1882,9 +1815,8 @@ void FrameComparePanel::update_labels() {
                                          : entry->label;
     const QString shorter =
         !showing_source_ && current_index_ < shown_names_.size() ? shown_names_[current_index_] : name;
-    // A still FFmpeg makes from the file leaves out H.274's grain where the
-    // scores have it (only VVdeC adds it as it should); one from VVdeC's
-    // pictures (still_from_the_app) has it, as Video Compare's player does.
+    // FFmpeg-extracted stills omit H.274 film grain that VVdeC synthesizes;
+    // stills extracted via the app's own decoder (still_from_the_app) include it.
     const VideoInfo& shown = frame_video_info(comparison, showing_source_ ? FrameSide::source : FrameSide::distorted);
     const bool grain_not_shown =
         !is_video_mode() && only_the_app_adds(effective_film_grain(shown)) && !still_from_the_app(shown);
@@ -1892,7 +1824,7 @@ void FrameComparePanel::update_labels() {
         grain_not_shown ? QString::fromUtf8(" \xC2\xB7 ") + app::tr("film grain not shown in stills") : QString();
     const QString dash = QString::fromUtf8(" \xE2\x80\x94 ");
     showing_label->set_text_or_shorter(side + dash + name + note, side + dash + shorter + note);
-    update_worst_row();  // shown for the list's pair only
+    update_worst_row();
     update_frame_line();
     update_color_status();
 }
@@ -1904,29 +1836,26 @@ void FrameComparePanel::update_frame_line() {
     }
     const FrameComparison& comparison = entry->comparison;
     const double seconds = comparison.fps > 0 ? static_cast<double>(frame_) / comparison.fps : 0;
-    // Rich text, for the metric chosen in bold: the rest escaped.
+    // Rich text so the active metric can be bolded; escape all other fields.
     QStringList parts{app::tr("Frame {frame:,}", {{"frame", frame_}}).toHtmlEscaped(),
                       qt_text(format_hms(seconds, 3)).toHtmlEscaped(), score_text(*entry)};
     if (is_video_mode()) {
         parts.append(concise_playback_status().toHtmlEscaped());
     }
     if (comparison.auto_crop_pending) {
-        // Said, rather than showing frames that look cropped and are not:
-        // auto black bars are measured during a run, and until then these
-        // are the raw frames.
+        // Warn explicitly while auto-crop is pending so uncropped frames are not mistaken for cropped ones.
         parts.append((crop_detections_.contains(pair_key(*entry))
                           ? app::tr("detecting black bars\xE2\x80\xA6")
                           : app::tr("black bars not detected yet \xE2\x80\x94 shown uncropped"))
                          .toHtmlEscaped());
     }
-    // Three spaces each side, as the plain line had: rich text keeps only one
-    // of a run of ordinary spaces, so two are no-break spaces (and the line
-    // still breaks at the third).
+    // Preserve three-space padding around the middot in rich text (HTML collapses
+    // ordinary spaces, so use two NBSPs plus one breakable space).
     detail_label->set_text(parts.join(QString::fromUtf8("\xC2\xA0\xC2\xA0 \xC2\xB7 \xC2\xA0\xC2\xA0")));
 }
 
 QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
-    // What this frame scored, or why there is no number to show.
+    // Formats per-frame metric scores for the current frame, or an explanation if unavailable.
     if (!entry.scores) {
         return app::tr("No scores loaded").toHtmlEscaped();
     }
@@ -1949,7 +1878,7 @@ QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
         if (std::isnan(value)) {
             continue;
         }
-        // Where the line wraps, a metric's name and score stay together.
+        // Keep each metric's name and value together when the line wraps.
         const QString text = WrappingLabel::unbroken(
             qt_text(std::string(metric.label) + " " + metric.format_value(value) + std::string(metric.value_suffix))
                 .toHtmlEscaped());
@@ -1970,14 +1899,13 @@ PreviewColorSettings FrameComparePanel::color_settings() const {
 }
 
 bool FrameComparePanel::refresh_display_hdr() {
-    // The display's HDR state again; whether it changed.
+    // Re-queries the display's HDR state; returns true if it changed.
     const std::optional<platform::DisplayHdrInfo> found = window_display_hdr(window());
     if (!found && !display_retried_) {
         display_retried_ = true;
         display_timer_->start();
     }
-    // A display not found for a moment (the window between screens) keeps
-    // the state known before.
+    // Keep the last known state if the display is momentarily unavailable (e.g. mid-drag between monitors).
     const platform::DisplayHdrInfo current = found.value_or(display_hdr_);
     if (current == display_hdr_) {
         return false;
@@ -1996,7 +1924,7 @@ void FrameComparePanel::on_display_maybe_changed() {
 }
 
 void FrameComparePanel::update_color_status() {
-    // How the frame's colours are shown.
+    // Updates the color-management status label for the currently shown frame/video.
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr) {
         return;
@@ -2004,7 +1932,7 @@ void FrameComparePanel::update_color_status() {
     const VideoInfo& info = frame_video_info(entry->comparison, shown_side());
     const std::optional<std::string> kind = hdr_kind(info);
     const bool video = is_video_mode();
-    // FFmpeg's playback (the fallback) is an SDR preview, never native.
+    // FFmpeg fallback playback is always SDR, never native HDR presentation.
     const bool ffmpeg_playback = video_view != nullptr && video_view->plays_with_ffmpeg();
     const QString prefix = video ? app::tr("Video playback \xC2\xB7 ") : QString();
     if (color_mode_ == PreviewColorMode::unmanaged) {
@@ -2096,7 +2024,7 @@ void FrameComparePanel::update_color_status() {
     }
 }
 
-// ------------------------------------------------------------------- decoding
+// ------------------------------------------------------------------ Still decoding
 
 std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSide side) const {
     const FrameComparisonEntry* entry = current_entry();
@@ -2106,7 +2034,7 @@ std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSid
     const FrameComparison& comparison = entry->comparison;
     const PreviewColorSettings colors = color_settings();
     const VideoInfo& info = frame_video_info(comparison, side);
-    // The video's own frame (the leads: video_frame), so that a lead changed shows its new picture.
+    // Key by the video's own aligned frame index so changing lead-in offsets invalidates the cache.
     return CacheKey{entry->identity,
                     std::max(0LL, video_frame(comparison, side, frame_)),
                     static_cast<int>(side),
@@ -2129,8 +2057,7 @@ const QImage* FrameComparePanel::current_image() const {
 }
 
 void FrameComparePanel::show_or_request() {
-    // The current frame, extracted first if need be; a pair that plays is
-    // the playback view's.
+    // Displays the current frame (or requests extraction if uncached); delegates playable pairs to video_view.
     if (is_video_mode()) {
         if (video_view != nullptr) {
             video_view->set_color_settings(color_settings());
@@ -2147,7 +2074,7 @@ void FrameComparePanel::show_or_request() {
     if (entry != nullptr) {
         if (const std::optional<std::string> problem =
                 untimed_pair_problem(entry->comparison.source_info, entry->comparison.distorted_info)) {
-            // Not frames placed by a guessed frame rate: what runs say instead.
+            // Do not extract frames using a guessed frame rate; show the same error runs report.
             viewer->set_message(tr_message(qt_text(*problem)));
             return;
         }
@@ -2159,8 +2086,7 @@ void FrameComparePanel::show_or_request() {
             return;
         }
         if (!errors_.contains(*key)) {
-            // Without the keys: shown at each step to a frame not kept yet,
-            // they would flash between the frames.
+            // Omit the key guide on transient loading messages so it does not flash between frames.
             viewer->set_message(shown_side() == FrameSide::source
                                     ? app::tr("Loading source frame {frame:,}\xE2\x80\xA6", {{"frame", frame_}})
                                     : app::tr("Loading test frame {frame:,}\xE2\x80\xA6", {{"frame", frame_}}),
@@ -2171,10 +2097,10 @@ void FrameComparePanel::show_or_request() {
 }
 
 bool FrameComparePanel::show_kept_frame(const CacheKey& key) {
-    // The frame kept for `key`, or why there is none: true where it is shown.
+    // Displays the cached frame (promoting it to MRU) or cached error for key; returns true if an image was shown.
     const auto found = std::find_if(cache_.begin(), cache_.end(), [&key](const auto& item) { return item.first == key; });
     if (found != cache_.end()) {
-        std::pair<CacheKey, QImage> item = *found;  // kept as the newest
+        std::pair<CacheKey, QImage> item = *found;  // Promote to most recently used.
         cache_.erase(found);
         cache_.push_back(std::move(item));
         viewer->set_image(cache_.back().second);
@@ -2187,14 +2113,13 @@ bool FrameComparePanel::show_kept_frame(const CacheKey& key) {
 }
 
 void FrameComparePanel::request_current_frames() {
-    // Extracts the current frame of each side not kept yet, the side shown
-    // first.
+    // Extracts uncached sides for the current frame, prioritizing the visible side.
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr || !on_screen_ || is_video_mode()) {
         return;
     }
     if (untimed_pair_problem(entry->comparison.source_info, entry->comparison.distorted_info)) {
-        show_or_request();  // its explanation, and no frames to extract
+        show_or_request();  // Display the error message; nothing to extract.
         return;
     }
     refresh_display_hdr();
@@ -2214,14 +2139,13 @@ void FrameComparePanel::request_current_frames() {
         return;
     }
     if (sides.front() != preferred) {
-        // Only the other side is still to come: nothing would draw this one,
-        // kept since it was last shown, and the last frame would stay under
-        // this frame's label.
+        // The visible side is already cached (only the hidden side needs extraction):
+        // show it now so the previous frame does not remain under the new frame's label.
         show_kept_frame(*cache_key(preferred));
     }
     cancel_frame_extracts();
-    // `this` is only handed to the calls posted, which run on the window's
-    // thread while the panel is there (tasks_); so for each task below.
+    // `this` is only dereferenced in callbacks posted to the UI thread via tasks_,
+    // which drops callbacks if the panel is destroyed.
     frame_extract_ = tasks_.run(
         pool_, TaskPool::When::now,
         [this, job = FrameExtractJob{generation_, host_.ffmpeg(), entry->comparison, frame_, std::move(sides),
@@ -2230,10 +2154,10 @@ void FrameComparePanel::request_current_frames() {
         });
 }
 
-// -------------------------------------------------------------- black bars
+// ------------------------------------------------------------------ Black-bar detection
 
 FrameComparisonEntry FrameComparePanel::apply_auto_crop(const FrameComparisonEntry& entry) const {
-    // The pair with its black bars, once they are known.
+    // Applies cached auto-crop boxes to entry if available.
     if (!entry.comparison.auto_crop_pending) {
         return entry;
     }
@@ -2249,10 +2173,9 @@ FrameComparisonEntry FrameComparePanel::apply_auto_crop(const FrameComparisonEnt
 }
 
 void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
-    // Starts detecting the shown pair's black bars, unless known or under
-    // way. Those of pairs no longer shown are cancelled: stepping through
-    // pairs left one reading both videos per pair passed, and past the
-    // pool's limit they held up its other work (saved scores looked up).
+    // Starts black-bar detection for the shown pair unless already cached or
+    // in flight. Cancels detections for other pairs so rapid stepping does not
+    // saturate the task pool with stale work.
     if (entry == nullptr) {
         cancel_crop_detections();
         return;
@@ -2264,8 +2187,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     }
     const std::string identity = entry->identity;
     if (auto_crops_.contains(key)) {
-        // Normally applied by set_runs, but an entry may have been replaced
-        // while a result arrived.
+        // Normally applied in set_runs(), but the entry may have been replaced while a result arrived.
         for (FrameComparisonEntry& current : entries_) {
             if (current.identity == identity) {
                 current = apply_auto_crop(current);
@@ -2288,8 +2210,8 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     };
     const CropDetectJob::Known source_crop = known(key.source_file);
     const CropDetectJob::Known distorted_crop = known(key.distorted_file);
-    // Both files' boxes known: the compared boxes at once, unless they need
-    // pictures decoded (then in the task, which detects nothing).
+    // Both per-file crops are cached: resolve compared crops synchronously unless
+    // picture decoding is required (in which case run on the worker pool).
     if (source_crop && distorted_crop &&
         !crops_need_pictures(crop_mode(key.test_full_frame), source, distorted, *source_crop, *distorted_crop)) {
         auto_crops_[key] = compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame);
@@ -2323,8 +2245,7 @@ FrameComparePanel::PairKey FrameComparePanel::pair_key(const FrameComparisonEntr
 }
 
 void FrameComparePanel::reread_file(const std::filesystem::path& path) {
-    // FileChecks' reread: on the pool, as a file on a busy share can take a
-    // few hundred milliseconds to answer.
+    // Run FileChecks disk stat on the worker pool so slow network shares do not stall the UI.
     auto facts = std::make_shared<std::optional<FileChecks::Facts>>();
     tasks_.run(
         pool_, TaskPool::When::now,
@@ -2340,8 +2261,7 @@ void FrameComparePanel::reread_file(const std::filesystem::path& path) {
 }
 
 bool FrameComparePanel::current_files_known() const {
-    // Asks nothing of the disk. A resolution test's files are not asked
-    // about for its still frames.
+    // Non-blocking check against cached FileChecks state (resolution tests skip file checks for stills).
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr || entry->comparison.resample_target) {
         return true;
@@ -2351,8 +2271,7 @@ bool FrameComparePanel::current_files_known() const {
 }
 
 void FrameComparePanel::watch_missing_files() {
-    // A file put back is otherwise seen only at the next tab switch
-    // (FileChecks forgets a missing file; nothing asks while the tab sits).
+    // Poll while visible so a restored file is detected without requiring a tab switch.
     if (!on_screen_ || current_files_known()) {
         missing_timer_->stop();
         return;
@@ -2366,11 +2285,11 @@ void FrameComparePanel::watch_missing_files() {
 void FrameComparePanel::look_for_missing_files() {
     const FrameComparisonEntry* entry = current_entry();
     if (!on_screen_ || entry == nullptr || entry->identity != missing_watched_) {
-        missing_timer_->stop();  // another pair is shown: its own watch, if it needs one
+        missing_timer_->stop();  // Switched pairs; the new pair starts its own watch if needed.
         return;
     }
     if (current_files_known()) {
-        missing_files_looked_at();  // found by another ask meanwhile
+        missing_files_looked_at();  // Already found by another lookup.
         return;
     }
     file_checks_.look_again(frame_input_path(entry->comparison, FrameSide::source));
@@ -2378,7 +2297,7 @@ void FrameComparePanel::look_for_missing_files() {
 }
 
 void FrameComparePanel::missing_files_looked_at() {
-    // Both of the watched pair's files there: shown again, as showEvent does.
+    // Reload the pair once both previously missing files are back on disk.
     const FrameComparisonEntry* entry = current_entry();
     if (!missing_timer_->isActive() || !on_screen_ || entry == nullptr || entry->identity != missing_watched_ ||
         !current_files_known()) {
@@ -2395,8 +2314,7 @@ void FrameComparePanel::missing_files_looked_at() {
 
 void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& source, const VideoInfo& distorted,
                                            const DetectedCrops& files, const std::optional<DetectedCrops>& compared) {
-    // Keeps each file's own black bars and the pair's compared boxes, and
-    // shows the pair cropped if it is still that pair.
+    // Caches per-file and compared crop boxes, and reloads the pair if it is still active.
     auto_crop_files_[key.source_file] = files.source;
     auto_crop_files_[key.distorted_file] = files.distorted;
     auto_crops_[key] = compared ? *compared : compared_crops(source, distorted, files, key.test_full_frame);
@@ -2414,11 +2332,11 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
         ++generation_;
         update_labels();
         if (is_video_mode()) {
-            // Loading the pair again would restart every decoder for nothing,
-            // buffering for a second or so mid-playback.
+            // Skip reloading playback if the detected crops do not change the visible frame,
+            // avoiding an unnecessary ~1s decoder restart mid-playback.
             if (previous && previous->auto_crop_pending &&
                 VideoCompareView::crops_change_nothing(*previous, current->comparison)) {
-                return;  // the pair playing already shows what the crops give
+                return;  // Current playback already matches the detected crops.
             }
             load_current_video(playing);
         } else {
@@ -2428,9 +2346,8 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
 }
 
 void FrameComparePanel::cancel_crop_detections(const std::optional<PairKey>& keep) {
-    // A cancelled detection ends with no answer: it no longer counts as under
-    // way, so the pair shown again starts its detection anew (left under
-    // way, it said "detecting black bars" for good and found none).
+    // Erase cancelled entries so returning to a pair restarts detection instead
+    // of leaving it stuck on "detecting black bars".
     std::erase_if(crop_detections_, [&keep](auto& item) {
         if (keep && item.first == *keep) {
             return false;
@@ -2441,7 +2358,7 @@ void FrameComparePanel::cancel_crop_detections(const std::optional<PairKey>& kee
 }
 
 void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& image) {
-    // Keeps an extracted frame, and shows it if it is the side shown.
+    // Caches an extracted still frame and displays it if it belongs to the active side.
     if (generation != generation_) {
         return;
     }
@@ -2471,7 +2388,7 @@ void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& i
 }
 
 void FrameComparePanel::on_frame_failed(int generation, int side, const QString& error) {
-    // Says why a frame could not be extracted.
+    // Records and displays a frame-extraction error for the active side.
     if (generation != generation_) {
         return;
     }

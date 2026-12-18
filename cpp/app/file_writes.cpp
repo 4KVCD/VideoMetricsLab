@@ -8,8 +8,7 @@ namespace vml::app {
 FileWrites::FileWrites(WriteQueue& queue, QObject* parent) : QObject(parent), queue_(queue) {}
 
 FileWrites::~FileWrites() {
-    // The queue's thread still calls into this object until its last write
-    // has ended (submit's done).
+    // Wait for all queued callbacks to finish before destroying `this`.
     std::unique_lock lock(mutex_);
     idle_.wait(lock, [this] { return pending_ == 0; });
 }
@@ -26,8 +25,7 @@ void FileWrites::submit(QString description, std::function<void()> write,
     }
     queue_.submit(std::move(write), [this, description = std::move(description),
                                      done = std::move(done)](const std::string& error) {
-        // Posted to this object's thread, and dropped if it is gone: the
-        // write's end first, then, after its last, became_idle.
+        // Post completion to this object's thread (auto-dropped if destroyed), then became_idle if empty.
         QMetaObject::invokeMethod(
             this,
             [this, description, done, failure = QString::fromStdString(error)] {
@@ -38,8 +36,7 @@ void FileWrites::submit(QString description, std::function<void()> write,
                 }
             },
             Qt::QueuedConnection);
-        // Under the lock, the last of this object's use here: the destructor
-        // goes on only once it is released.
+        // Decrement under mutex_ as the final access to `this` so ~FileWrites() can safely proceed.
         const std::lock_guard lock(mutex_);
         if (--pending_ == 0) {
             QMetaObject::invokeMethod(this, [this] { emit became_idle(); }, Qt::QueuedConnection);

@@ -19,18 +19,14 @@ namespace vml::vship_parts {
 
 namespace {
 
-// The id a score of `key` is saved under (score_identity.h): Vship-fast's,
-// or Vship 5.1's for stock Vship's builds.
+// Returns the score_identity key for `key` under `build` (Vship-fast vs Vship 5.1).
 std::string score_id(VshipBuild build, const std::string& key) {
     return build != VshipBuild::fast ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
 }
 
-// CVVDP's score, with each second's JOD at the second's first frame. A
-// ranged run's seconds before the range (its warm-up) are left out, and
-// its score is pooled from its seconds' JODs as they are saved (float),
-// as a range cut from a saved result is pooled: the same score either
-// way. Its frames are saved with it (range_frames; a whole run's reach
-// in cvvdp_frames_reached).
+// Builds CVVDP's SequenceMetricResult with per-second JODs. For ranged runs, discards
+// pre-range warm-up windows and truncates per-window JODs to float before pooling so ranged
+// runs match ranges sliced from a cached whole-video result.
 SequenceMetricResult cvvdp_result(const PerceptualRequest& request, const PassPlan& plan, const FrameRange& range,
                                   const std::string& build_name, const PassScores::Cvvdp& scored) {
     std::vector<CvvdpWindow> windows;
@@ -59,16 +55,12 @@ SequenceMetricResult cvvdp_result(const PerceptualRequest& request, const PassPl
                           {"color_tags", nlohmann::json(score_identity::vship_colour_tags).dump()}},
                          build_stamp()};
     if (!windows.empty()) {
-        // Where its run reached, which the length of its last second
-        // needs: a ranged run's in its range_frames, a whole run's on its
-        // own, for a range to be cut from it (metric_cache.cpp).
+        // Record the last frame reached so the final window's length is known when slicing ranges (metric_cache.cpp).
         const long long reached = windows.back().first + windows.back().frames;
         if (request.options.compared_range().whole()) {
             result.provenance.parameters["cvvdp_frames_reached"] = nlohmann::json(reached).dump();
         } else {
-            // A range's score, marked as one even where its nearest
-            // seconds are the whole videos' ("frame 5 to the end" at 24
-            // fps): a range's saved scores are only taken marked.
+            // Always tag ranged runs even if second-rounding covers the whole video, so cache lookup matches.
             mark_range(result.provenance, FrameRange{range.start, reached, 0, std::nullopt}, reached);
         }
     }
@@ -105,10 +97,8 @@ std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const Pas
         video.hwaccel = source ? plan.decoding.source : plan.decoding.distorted;
         video.size = source ? source_size : distorted_size;
         video.passthrough = passthrough_format(video.info, video.hwaccel);
-        // NV12 only where FFmpeg does not scale the video: swscale scales
-        // 8-bit 4:2:0 into NV12 otherwise than into the planes every other
-        // decoding scales it into (other pictures, other scores). P010
-        // comes out of it the same as planes.
+        // Disable NV12 passthrough when scaling: swscale scales NV12 differently from planar YUV
+        // (changing scores); P010 matches planar scaling.
         if (video.passthrough && video.passthrough->second == "nv12" &&
             (video.info.resample_via || content_size(video.info, video.crop) != video.size)) {
             video.passthrough.reset();
@@ -173,7 +163,7 @@ bool takes_frame(const PassFrames& frames, long long frame) {
 }
 
 std::pair<long long, long long> pairs_in_range(const PassFrames& frames, long long pairs) {
-    const auto place_of = [&frames](long long frame) {  // the first pair at or after it
+    const auto place_of = [&frames](long long frame) {  // First pair index at or after `frame`.
         return std::max(0LL, (frame - frames.range.decode_start + frames.step - 1) / frames.step);
     };
     const long long first = std::min(pairs, place_of(frames.range.start));
@@ -191,7 +181,7 @@ MetricResultSet pass_results(const PerceptualRequest& request, const PassPlan& p
         frame_numbers.push_back(number);
         times.push_back(static_cast<double>(number) / std::max(request.source.fps, 1.0));
     }
-    // How the frames reached Vship and how the videos' colour tags were read (each value as JSON text).
+    // Provenance metadata describing frame transport and color tag handling (JSON-encoded values).
     const std::map<std::string, std::string> parameters{
         {"gpu_backend", nlohmann::json(plan.device.backend).dump()},
         {"gpu_name", nlohmann::json(plan.device.name).dump()},

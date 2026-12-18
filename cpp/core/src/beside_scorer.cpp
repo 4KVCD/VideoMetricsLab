@@ -30,7 +30,7 @@ namespace {
 
 const app_log::Logger logger("vml.vmaf_gpu");
 
-// `scores` with `more`'s metrics after its own, the two scored for the same frames (`what` names `more` in the error).
+// Appends `more`'s metric columns onto `scores`, verifying matching frame indices.
 void append_scores(PairScores& scores, PairScores&& more, const std::string& what) {
     if (more.by_metric.empty()) {
         return;
@@ -61,8 +61,8 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
         }
     }
     if (!cpu_metrics.empty()) {
-        // Without models: VMAF is the pass's own metric, never one beside it. In system memory beside HDR VMAF, whose
-        // pairs may go that way (HostPairs).
+        // No VMAF models here (VMAF is the primary pass). Disable shared GPU memory
+        // when HDR VMAF is also beside, since HDR may fall back to host frames.
         cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, n_subsample, plan.cpu,
                      std::vector<std::pair<std::string, std::string>>{}, hdr ? nullptr : shared);
     }
@@ -150,17 +150,13 @@ void BesideScorer::add_beside_gpu(GpuFrameStream& reference, int reference_slot,
             hdr_->add_decoded(reference, reference_slot, test, test_slot);
         }
     };
-    // Only NVIDIA's library downloads on a CUDA stream of its own, apart from
-    // its copies on the GPU (native/nvdec_frames.cpp's download_stream). The
-    // other decoders' downloads and copies of one stream are not known to run
-    // at once (vvdec-vulkan's take turns under its decoder's lock).
+    // Overlap CPU downloads with GPU copies only on decoders with independent
+    // transfer streams (NVIDIA's download_stream); other decoders serialize them.
     if (!(cpu_ || hdr_) || !copies_at_once(reference, test)) {
         add();
         alongside();
     } else {
-        // At the same time, the CPU's downloads wait on the PCIe bus while the
-        // GPU's scorers wait on the GPU (an RTX 5090's 4K pair with all seven
-        // metrics: 4.5 ms one after the other, 3.8 at once).
+        // Overlaps PCIe download latency with GPU scoring (~4.5 -> 3.8 ms on 4K 7-metric RTX 5090).
         if (!side_) {
             side_ = std::make_unique<SideThread>();
         }
@@ -190,7 +186,7 @@ void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int 
     if (const CpuScorer* cpu = scorer->cpu(); cpu != nullptr && plan.on_gpu_metrics) {
         plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
     }
-    // Which pass took them, so that a run shows it decoded the videos once for all of its metrics.
+    // Log which primary pass shares its decoded frames with these beside metrics.
     const std::string pass = plan.backend == PlanRoute::hdr ? "HDR VMAF"
                              : plan.backend == PlanRoute::cpu
                                  ? "the CPU's metrics"

@@ -38,7 +38,7 @@ namespace {
 
 // ---------------------------------------------------------------- the values
 
-// Every metric's key, in the registry's order: "vmaf, vmaf_neg, ...".
+// Returns all registered metric keys as a comma-separated list ("vmaf, vmaf_neg, ...").
 std::string metric_keys_text() {
     std::string keys;
     for (const MetricDefinition& metric : metrics()) {
@@ -47,10 +47,9 @@ std::string metric_keys_text() {
     return keys;
 }
 
-// The metric keys named in a --metrics value, in the registry's order. "all"
-// is every metric but HDR VMAF, which refuses all but PQ videos (with it, a
-// run of SDR videos asked for "all" would fail), and the planes, which are
-// named one by one.
+// Parses `--metrics` into metric keys in registry order. "all" expands to all
+// non-plane metrics except `vmaf_hdr` (which requires PQ HDR10 input and would
+// fail on SDR videos).
 std::vector<std::string> metric_list(const std::string& text) {
     std::vector<std::string> keys;
     if (ascii_lower(python_strip(text)) == "all") {
@@ -84,7 +83,7 @@ std::vector<std::string> metric_list(const std::string& text) {
     return keys;
 }
 
-// A whole number above 0, read as Python's int() reads it.
+// Parses a positive integer (> 0) using Python int() rules.
 long long positive_int(const std::string& text) {
     const std::optional<long long> value = python_int(text);
     if (!value) {
@@ -96,8 +95,7 @@ long long positive_int(const std::string& text) {
     return *value;
 }
 
-// The conditions of a --segments value ("vmaf<90", "ssimulacra2<70"), each
-// naming a metric.
+// Parses weak-segment threshold conditions (e.g. "vmaf<90", "ssimulacra2<70").
 std::vector<WeakCondition> weak_conditions(const std::vector<std::string>& parts) {
     std::vector<WeakCondition> conditions;
     for (const std::string& part : parts) {
@@ -118,8 +116,8 @@ std::vector<WeakCondition> weak_conditions(const std::vector<std::string>& parts
     return conditions;
 }
 
-// --segments' value: conditions; or "saved", "profile:NAME" or "preset:KEY",
-// with conditions after it, if any, that change it (take_saved_segments).
+// Parses `--segments`: explicit conditions, or "saved" / "profile:NAME" /
+// "preset:KEY" with optional override conditions merged by take_saved_segments().
 void read_segments(const std::string& value, OutputArguments& parsed) {
     std::optional<std::string> source;
     std::vector<std::string> conditions;
@@ -142,11 +140,11 @@ void read_segments(const std::string& value, OutputArguments& parsed) {
     parsed.segments_preset = lower.starts_with("preset:")
                                  ? std::optional(std::string(python_strip(source->substr(7))))
                                  : std::nullopt;
-    // Conditions alone must be some; after a profile, none is fine.
+    // Require at least one condition when no saved/profile/preset source was named.
     parsed.segments = source && conditions.empty() ? std::vector<WeakCondition>() : weak_conditions(conditions);
 }
 
-// A whole number from 0 up, read as Python's int() reads it.
+// Parses a non-negative integer (>= 0) using Python int() rules.
 int int_from_zero(const std::string& text) {
     const std::optional<long long> value = python_int(text);
     if (!value) {
@@ -158,8 +156,7 @@ int int_from_zero(const std::string& text) {
     return static_cast<int>(*value);
 }
 
-// A whole number within `range`, the one the window's field takes too
-// (option_values.h): --threads and --subsample.
+// Parses an integer within `range` (matching GUI bounds in option_values.h, e.g. --threads, --subsample).
 int int_in(const std::string& text, IntRange range) {
     const long long value = range.min > 0 ? positive_int(text) : int_from_zero(text);
     if (value < range.min || value > range.max) {
@@ -168,7 +165,7 @@ int int_in(const std::string& text, IntRange range) {
     return static_cast<int>(value);
 }
 
-// A whole number from 1 to `most`.
+// Parses an integer in [1, `most`].
 int int_up_to(const std::string& text, int most) {
     const long long value = positive_int(text);
     if (value > most) {
@@ -177,10 +174,8 @@ int int_up_to(const std::string& text, int most) {
     return static_cast<int>(value);
 }
 
-// A time in milliseconds: "90", "1:30" or "1:01:30" (the minutes and
-// seconds after the first part in two digits, under 60); with `fraction`,
-// its seconds may have up to 3 decimals ("1.5", "1:30.25", as the window's
-// range is to the millisecond). Nothing for other text.
+// Parses seconds or H:MM:SS (e.g. "90", "1:30", "1:01:30") into milliseconds,
+// allowing up to 3 fractional decimal digits when `fraction` is true.
 std::optional<long long> time_ms(std::string_view text, bool fraction) {
     static const std::regex time(R"re(([0-9]{1,9})(?::([0-9]{2}))?(?::([0-9]{2}))?(?:\.([0-9]{1,3}))?)re");
     const std::string stripped(python_strip(text));
@@ -188,7 +183,7 @@ std::optional<long long> time_ms(std::string_view text, bool fraction) {
     if (!std::regex_match(stripped, parts, time) || (parts[4].matched && !fraction)) {
         return std::nullopt;
     }
-    long long seconds = 0;  // no overflow: 9 digits of hours
+    long long seconds = 0;  // Safe from overflow: at most 9 digits of hours.
     for (std::size_t part = 1; part <= 3 && parts[part].matched; ++part) {
         const long long value = std::stoll(parts[part].str());
         if (part > 1 && value >= 60) {
@@ -196,12 +191,12 @@ std::optional<long long> time_ms(std::string_view text, bool fraction) {
         }
         seconds = seconds * 60 + value;
     }
-    std::string decimals = parts[4].str();  // "5" is 500 ms
+    std::string decimals = parts[4].str();  // Right-pad to ms ("5" -> "500").
     decimals.resize(3, '0');
     return seconds * 1000 + std::stoll(decimals);
 }
 
-// --timeout and --video-timeout: whole seconds, above 0.
+// Parses positive whole seconds for `--timeout` and `--video-timeout`.
 long long duration_seconds(const std::string& text) {
     const std::optional<long long> ms = time_ms(text, false);
     if (!ms) {
@@ -213,7 +208,7 @@ long long duration_seconds(const std::string& text) {
     return *ms / 1000;
 }
 
-// --duration: the first milliseconds of the videos, above 0.
+// Parses positive duration in milliseconds for `--duration`.
 long long duration_ms(const std::string& text) {
     const std::optional<long long> ms = time_ms(text, true);
     if (!ms) {
@@ -225,8 +220,7 @@ long long duration_ms(const std::string& text) {
     return *ms;
 }
 
-// --range: START-END in milliseconds, each as --duration reads it; no
-// END: to the videos' end (0). An END written, 0 included, is after START.
+// Parses `--range` ("START-END" in ms; omitted END returns 0 meaning through EOF).
 std::pair<long long, long long> time_range_ms(const std::string& text) {
     const std::size_t dash = text.find('-');
     const std::optional<long long> start =
@@ -244,14 +238,14 @@ std::pair<long long, long long> time_range_ms(const std::string& text) {
     return {*start, *end};
 }
 
-// A resolution test's width and scaling algorithm (--resolution-test): "1280" or "1280:lanczos";
-// none written: empty, for --scaler's (finish_compare).
+// Parses `--resolution-test` ("WIDTH" or "WIDTH:SCALER"); omitted scaler stays
+// empty and inherits `--scaler` in finish_compare().
 std::pair<int, std::string> resolution_test(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,5})\s*(?::\s*([a-z]+)\s*)?)");
     std::smatch parts;
     if (!std::regex_match(text, parts, form) || std::stoi(parts[1].str()) == 0 ||
         (parts[2].matched && !is_scaler(parts[2].str()))) {
-        // The scalers as a sentence: "bicubic, lanczos, bilinear or spline".
+        // Format valid scaler names as "bicubic, lanczos, bilinear or spline".
         std::string names;
         for (std::size_t index = 0; index < scalers.size(); ++index) {
             names += (index == 0 ? "" : index + 1 == scalers.size() ? " or " : ", ") + std::string(scalers[index]);
@@ -262,9 +256,8 @@ std::pair<int, std::string> resolution_test(const std::string& text) {
     return {std::stoi(parts[1].str()), parts[2].str()};
 }
 
-// The resolution tests once every argument is read: --scaler's algorithm
-// for one given without its own, and each test once, in the order given. And
-// --name's template, whose fields --batch widens.
+// Post-parse `compare` finalization: fills omitted resolution-test scalers from
+// `--scaler`, deduplicates resolution tests, and validates `--name` template.
 void finish_compare(CompareArguments& parsed) {
     std::vector<std::pair<int, std::string>> tests;
     for (auto [width, scaler] : parsed.resolution_tests) {
@@ -281,9 +274,8 @@ void finish_compare(CompareArguments& parsed) {
     }
 }
 
-// --frames: FIRST-LAST, whole frame numbers counted from 0, LAST included;
-// no LAST: to the videos' end. As a range: the first frame and the one past
-// the last (0: to the end).
+// Parses `--frames` ("FIRST-LAST", 0-based inclusive) into half-open [first, end)
+// (0 for `end` when LAST is omitted, meaning through EOF).
 std::pair<long long, long long> frame_span(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,15})\s*-\s*(\d{1,15})?\s*)");
     std::smatch parts;
@@ -302,7 +294,7 @@ std::pair<long long, long long> frame_span(const std::string& text) {
     return {first, last + 1};
 }
 
-// A video's lead (--source-lead, --test-lead): a number of frames from 0.
+// Parses a non-negative integer frame lead (`--source-lead`, `--test-lead`).
 long long lead_frames(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,12})\s*)");
     std::smatch parts;
@@ -313,8 +305,8 @@ long long lead_frames(const std::string& text) {
     return std::stoll(parts[1].str());
 }
 
-// --source-lead, --test-lead: a whole number of frames (exact), or a time with a colon or a decimal point
-// (8:00, 480.0: roughly where, in seconds above 0).
+// Parses `--source-lead` / `--test-lead` as either exact frames (integer) or
+// an approximate time in seconds (> 0, containing ':', '.', or ',').
 void lead_value(const std::string& text, std::optional<long long>& frames, std::optional<double>& near) {
     if (text.find_first_of(":.,") == std::string::npos) {
         frames = lead_frames(text);
@@ -330,10 +322,9 @@ void lead_value(const std::string& text, std::optional<long long>& frames, std::
     frames.reset();
 }
 
-// A crop entered by hand (--source-crop, --test-crop): top:bottom:left:right,
-// each edge's lines taken up to an even number as the window takes them
-// (even_crop_edge), with a note in `notes` when one was odd. The option given
-// again takes the place of the one before it, and so does its note.
+// Parses manual crop edges (`TOP:BOTTOM:LEFT:RIGHT`), rounding odd edges up to
+// even (matching even_crop_edge) and recording a note in `notes` (replacing any
+// earlier note for the same option).
 CropEdges crop_edges(const std::string& option, const std::string& text, std::vector<std::string>& notes) {
     const std::optional<CropEdges> edges = parse_crop_edges(text);
     if (!edges) {
@@ -357,8 +348,7 @@ CropEdges crop_edges(const std::string& option, const std::string& text, std::ve
     return even;
 }
 
-// A frame rate (--fps): a fraction of whole numbers below 2^53, as many as a
-// double holds exactly ("24000/1001"), or a number ("23.976"), above 0.
+// Parses `--fps` as a positive finite float or integer ratio ("24000/1001", "23.976").
 double frame_rate(const std::string& text) {
     const std::optional<double> value = typed_frame_rate(text);
     if (!value) {
@@ -373,8 +363,7 @@ double frame_rate(const std::string& text) {
     return *value;
 }
 
-// A picture size (--size): a width and a height of 1 to 5 digits, above 0,
-// given back as FFmpeg's -video_size reads it ("1920x1080").
+// Parses `--size` ("WxH") into normalized FFmpeg `-video_size` form.
 std::string picture_size(const std::string& text) {
     static const std::regex size("([0-9]{1,5})x([0-9]{1,5})");
     const std::string stripped(python_strip(text));
@@ -390,8 +379,7 @@ std::string picture_size(const std::string& text) {
     return std::to_string(width) + "x" + std::to_string(height);
 }
 
-// A pixel format's name (--pix-fmt), as FFmpeg writes them: lower-case
-// letters, digits and underscores ("yuv420p10le").
+// Validates `--pix-fmt` (FFmpeg lowercase alphanumeric + underscore format name).
 std::string pixel_format(const std::string& text) {
     static const std::regex name("[0-9a-z_]+");
     if (!std::regex_match(text, name)) {
@@ -400,22 +388,22 @@ std::string pixel_format(const std::string& text) {
     return text;
 }
 
-// What is said of `value`, which is none of `choices`.
+// Formats argparse-style invalid choice error message.
 std::string wrong_word(const std::string& value, const std::vector<std::string>& choices) {
     return "invalid choice: " + python_string_repr(value) + " (choose from " + join(choices, ", ") + ")";
 }
 
-// `words`, then `more`.
+// Appends `more` to `words` by value.
 std::vector<std::string> and_word(std::vector<std::string> words, std::string_view more) {
     words.emplace_back(more);
     return words;
 }
 
-// Words, each with the value it stands for.
+// Mapping from CLI keyword strings to typed values.
 template <class Value>
 using WordValues = std::vector<std::pair<std::string, Value>>;
 
-// The command line's words of a list of choices, in its order.
+// Extracts CLI keyword strings from a Choice array in order.
 template <class Value, std::size_t count>
 std::vector<std::string> words_of(const std::array<Choice<Value>, count>& choices) {
     std::vector<std::string> words;
@@ -425,8 +413,7 @@ std::vector<std::string> words_of(const std::array<Choice<Value>, count>& choice
     return words;
 }
 
-// A model option's words (--model-v1, --model-hdr): auto, then the bundled
-// models' ids.
+// Extracts CLI keywords ("auto" plus bundled model IDs) for `--model-v1` / `--model-hdr`.
 std::vector<std::string> model_words(const std::vector<ModelChoice>& choices) {
     std::vector<std::string> words;
     for (const ModelChoice& model : choices) {
@@ -443,7 +430,7 @@ std::vector<std::string> vship_words() {
     return words;
 }
 
-// --gpu-decode's words: auto, then the makers.
+// Valid `--gpu-decode` values: "auto" followed by GPU vendor names.
 std::vector<std::string> gpu_decode_words() {
     std::vector<std::string> words = gpu_maker_words();
     words.insert(words.begin(), "auto");
@@ -452,16 +439,15 @@ std::vector<std::string> gpu_decode_words() {
 
 // --------------------------------------------------------------- the options
 //
-// A new option is a line in its command's parser made by one of these, the
-// field it fills (arguments.h), its text in the command's usage and help
-// (argument_texts.cpp; describe_test holds the two together) and in
-// docs/USER_GUIDE.md, and what else it needs or excludes: the parser's
-// `exclusive` or `one_required`, or a rule (rules.cpp). One of compare's whose
-// help says "default: the app's" is in options_from_settings too, and one that
-// writes a FILE in output_files: describe_test names those left out.
+// Checklist for adding a new CLI option:
+// 1. Add its field in arguments.h and wire it into its parser below.
+// 2. Document it in argument_texts.cpp (verified against parser by describe_test)
+//    and docs/CLI.md / docs/USER_GUIDE.md.
+// 3. Add any conflicts/dependencies to `exclusive`, `one_required`, or rules.cpp.
+// 4. For `compare` options defaulting to Settings, add to options_from_settings();
+//    for file-writing options, add to output_files() (describe_test checks both).
 
-// An option with a value, which `read` converts and keeps; what it refuses is
-// said with the option's name, as argparse reports a type's error.
+// Builds a single-value option action that prefixes ArgumentErrors with the flag name.
 Action option(std::vector<std::string> names, std::function<void(const std::string&)> read) {
     Action action;
     action.names = std::move(names);
@@ -475,12 +461,12 @@ Action option(std::vector<std::string> names, std::function<void(const std::stri
     return action;
 }
 
-// An option whose value is kept as `read` gives it.
+// Builds a single-value option that stores `read(value)` directly into `field`.
 template <class Read, class Field>
 Action typed(std::vector<std::string> names, Read read, Field& field) {
     return option(std::move(names), [read, &field](const std::string& value) { field = read(value); });
 }
-// Two such ways: a whole number in `range`, and one from 1 to `most`.
+// Range validator factories for typed().
 auto within(IntRange range) {
     return [range](const std::string& value) { return int_in(value, range); };
 }
@@ -488,21 +474,21 @@ auto up_to(int most) {
     return [most](const std::string& value) { return int_up_to(value, most); };
 }
 
-// An option that takes any text.
+// Builds a single-value option storing a raw string into `field`.
 template <class Field>
 Action text(std::vector<std::string> names, Field& field) {
     return option(std::move(names), [&field](const std::string& value) { field = value; });
 }
 
-// An option that may be given more than once, and keeps each text.
+// Builds a repeatable option that appends each occurrence to `field`.
 Action texts(std::vector<std::string> names, std::vector<std::string>& field) {
     Action action = option(std::move(names), [&field](const std::string& value) { field.push_back(value); });
     action.repeatable = true;
     return action;
 }
 
-// An option that takes one of the words of `taken`, and keeps the value the
-// word stands for. `old`: words it took before, still taken and named nowhere.
+// Builds an enum option mapping keywords in `taken` to values (with optional
+// undocumented legacy aliases in `old`).
 template <class Value, class Field>
 Action words(std::vector<std::string> names, const WordValues<Value>& taken, Field& field,
              const WordValues<Value>& old = {}) {
@@ -523,7 +509,7 @@ Action words(std::vector<std::string> names, const WordValues<Value>& taken, Fie
     return action;
 }
 
-// An option that takes one of `choices` and keeps the word itself.
+// Builds a keyword option storing the matched choice string itself.
 template <class Field>
 Action words(std::vector<std::string> names, const std::vector<std::string>& choices, Field& field) {
     WordValues<std::string> taken;
@@ -533,19 +519,18 @@ Action words(std::vector<std::string> names, const std::vector<std::string>& cho
     return words(std::move(names), taken, field);
 }
 
-// A setting's on or off.
+// Builds an on/off boolean option (with optional legacy aliases in `old`).
 template <class Field>
 Action on_off(std::vector<std::string> names, Field& field, const WordValues<bool>& old = {}) {
     return words(std::move(names), WordValues<bool>{{"on", true}, {"off", false}}, field, old);
 }
 
-// Where a metric is calculated, or VVC decoded.
+// Builds a `gpu`/`cpu` device selection option.
 Action gpu_or_cpu(std::vector<std::string> names, std::optional<Device>& field) {
     return words(std::move(names), WordValues<Device>{{"gpu", Device::gpu}, {"cpu", Device::cpu}}, field);
 }
 
-// How black bars are handled: every way but manual, which a crop given
-// (--source-crop, --test-crop) makes.
+// Builds `--black-bars` accepting all CropModes except manual (set by --source-crop / --test-crop).
 Action black_bars_option(CropMode& field) {
     WordValues<CropMode> taken;
     for (const Choice<CropMode>& mode : crop_mode_choices) {
@@ -564,7 +549,7 @@ Action flag(std::vector<std::string> names, bool& field) {
     return action;
 }
 
-// An option that prints `printed` in place of running.
+// Builds a flag (`--help`, `--version`) that throws Printed to exit immediately with 0.
 Action print_text(std::vector<std::string> names, const std::string& printed) {
     Action action;
     action.names = std::move(names);
@@ -573,7 +558,7 @@ Action print_text(std::vector<std::string> names, const std::string& printed) {
     return action;
 }
 
-// A positional of one value.
+// Builds a required single-value positional argument.
 Action positional(const std::string& name, std::function<void(const std::string&)> read) {
     Action action;
     action.names = {name};
@@ -588,7 +573,7 @@ Action positional_text(const std::string& name, Field& field) {
     return positional(name, [&field](const std::string& value) { field = value; });
 }
 
-// A positional of one value or more.
+// Builds a required one-or-more positional argument list.
 Action positional_texts(const std::string& name, std::vector<std::string>& field) {
     Action action = positional(name, nullptr);
     action.nargs = Nargs::one_or_more;
@@ -596,7 +581,7 @@ Action positional_texts(const std::string& name, std::vector<std::string>& field
     return action;
 }
 
-// What a command does (saved's, settings'): one of `choices`, which name it in the help.
+// Builds a sub-action positional (e.g. `{list,show,...}` for `saved`/`settings`).
 Action positional_action(const std::vector<std::string>& choices, std::string& field) {
     Action action = positional("{" + join(choices, ",") + "}", [choices, &field](const std::string& value) {
         if (std::ranges::find(choices, value) == choices.end()) {
@@ -608,7 +593,7 @@ Action positional_action(const std::vector<std::string>& choices, std::string& f
     return action;
 }
 
-// `action`, not given or given.
+// Marks an action optional or required.
 Action optional(Action action) {
     action.required = false;
     return action;
@@ -618,9 +603,7 @@ Action required(Action action) {
     return action;
 }
 
-// The options that choose the settings (--settings, --no-settings) and, with
-// `cache`, the saved scores (--cache-dir, --no-save, --no-cache), added to
-// `parser`, keeping what they read in `profile`.
+// Registers `--settings`/`--no-settings` and (when `cache` is true) cache flags on `parser`.
 void add_profile_options(Parser& parser, ProfileArguments& profile, bool cache) {
     append(parser.actions, std::vector{text({"--settings"}, profile.settings_file),
                                        flag({"--no-settings"}, profile.no_settings)});
@@ -634,8 +617,7 @@ void add_profile_options(Parser& parser, ProfileArguments& profile, bool cache) 
     }
 }
 
-// --segments and the options that shape the segments, and with `files` those
-// that write them, added to `parser`.
+// Registers `--segments` options (and file export flags when `files` is true) on `parser`.
 void add_segment_options(Parser& parser, OutputArguments& parsed, bool files) {
     append(parser.actions,
            std::vector{
@@ -652,19 +634,19 @@ void add_segment_options(Parser& parser, OutputArguments& parsed, bool files) {
     }
 }
 
-// --stills and the options that pick them, added to `parser`.
+// Registers `--stills`, `--stills-from`, and `--stills-count` on `parser`.
 void add_stills_options(Parser& parser, OutputArguments& parsed) {
     append(parser.actions, std::vector{text({"--stills"}, parsed.stills),
                                        words({"--stills-from"}, {"worst", "segments"}, parsed.stills_from),
                                        typed({"--stills-count"}, up_to(100), parsed.stills_count)});
 }
 
-// --worst: how many of each metric's worst dips the tables list.
+// Builds `--worst` (1..1000 worst dips per metric).
 Action worst_option(OutputArguments& parsed) {
     return typed({"--worst"}, up_to(1000), parsed.worst);
 }
 
-// The rules of a --require value, added to those of the ones before it.
+// Appends parsed `--require` gate rules to `rules`.
 void read_require(const std::string& value, std::vector<GateRule>& rules) {
     try {
         append(rules, read_gate_rules(value));
@@ -673,9 +655,8 @@ void read_require(const std::string& value, std::vector<GateRule>& rules) {
     }
 }
 
-// --parallel: no longer used (the CPU's metrics run one video at a time),
-// still taken so scripts that give it keep working: compare says it is
-// ignored. Not in the usage or the help.
+// Parses any integer for the deprecated hidden `--parallel` flag (accepted and
+// ignored with a note so legacy scripts continue to run).
 int any_int(const std::string& value) {
     const std::optional<long long> number = python_int(value);
     if (!number) {
@@ -685,14 +666,12 @@ int any_int(const std::string& value) {
         std::clamp<long long>(*number, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 }
 
-// ------------------------------------------------------- the commands' parsers
-
-// What each command reads is kept in `parsed`, its arguments (arguments.h).
+// ------------------------------------------------------- subcommand parsers
 
 Parser compare_parser(CompareArguments& parsed) {
     Parser parser;
     parser.actions = {
-        // Required unless --batch or --list gives them: checked once read (rules.h).
+        // Required unless `--batch` or `--list` is given (enforced in rules.cpp).
         optional(positional_text("REFERENCE", parsed.reference)),
         optional(positional_texts("TEST", parsed.tests)),
         typed({"-m", "--metrics"}, metric_list, parsed.metrics),
@@ -704,7 +683,7 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) {
                    parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);
                }),
-        // Frames, exactly; or a time, roughly, lined up by content around it (lead_value).
+        // Exact frame offset or approximate time for content-alignment search (lead_value).
         option({"--source-lead"},
                [&parsed](const std::string& value) { lead_value(value, parsed.source_lead, parsed.source_lead_near); }),
         option({"--test-lead"},
@@ -792,7 +771,7 @@ Parser compare_parser(CompareArguments& parsed) {
                flag({"--cancel-on-stdin-eof"}, parsed.cancel_on_stdin_eof),
            });
     parser.exclusive.emplace_back("--batch", "--save-list");
-    // The list gives the videos and how they are measured.
+    // `--list` supplies all measurement options, so reject conflicting CLI overrides.
     for (const char* name :
          {"-m", "--model", "--model-v1", "--model-hdr", "--black-bars", "--source-crop", "--test-crop", "--scale-to",
           "--scaler", "--resolution-test", "--duration", "--range", "--frames", "--source-lead", "--test-lead",
@@ -818,7 +797,7 @@ Parser bitrate_parser(BitrateArguments& parsed) {
     return parser;
 }
 
-// The output options of saved show and report.
+// Shared output flags for `saved show` and `report`.
 void add_saved_output_options(Parser& parser, OutputArguments& parsed) {
     append(parser.actions,
            std::vector{
@@ -872,7 +851,7 @@ Parser report_parser(SavedArguments& parsed) {
     return parser;
 }
 
-// A number as Python's float() reads it, and finite.
+// Parses a finite float using Python float() rules.
 double finite_float(const std::string& text) {
     const std::optional<double> value = python_float(text);
     if (!value) {
@@ -884,7 +863,7 @@ double finite_float(const std::string& text) {
     return *value;
 }
 
-// One metric's key (--metric).
+// Validates a single registered metric key (`--metric`).
 std::string metric_key(const std::string& text) {
     const std::string key = ascii_lower(python_strip(text));
     if (find_metric(key) == nullptr) {
@@ -909,7 +888,7 @@ Parser target_parser(TargetArguments& parsed) {
     return parser;
 }
 
-// OLD and NEW are `parsed`'s items, in order.
+// Stores OLD and NEW in `parsed.items` in order.
 Parser diff_parser(SavedArguments& parsed) {
     parsed.action = "diff";
     const auto add_item = [&parsed](const std::string& value) { parsed.items.push_back(value); };
@@ -918,8 +897,7 @@ Parser diff_parser(SavedArguments& parsed) {
     add_segment_options(parser, parsed.output, false);
     append(parser.actions, std::vector{text({"--json"}, parsed.output.json_path),
                                        flag({"-q", "--quiet"}, parsed.output.quiet)});
-    // A saved comparison's ID is looked for where saved finds it: the
-    // settings' folder, or --cache-dir's.
+    // Saved comparison IDs resolve against settings' cache folder or `--cache-dir`.
     add_profile_options(parser, parsed.profile, false);
     parser.actions.push_back(text({"--cache-dir"}, parsed.profile.cache_dir));
     return parser;
@@ -977,7 +955,7 @@ Parser stills_parser(StillsArguments& parsed) {
     return parser;
 }
 
-// --out given, but empty: an unset variable in a script.
+// Reject empty `--out ""` (common when a shell variable is unset).
 void finish_stills(const StillsArguments& parsed) {
     if (parsed.out.empty()) {
         throw ArgumentError{"the following arguments are required: --out"};
@@ -1010,25 +988,23 @@ Parser devices_parser(DevicesArguments& parsed) {
 
 // ------------------------------------------------------------- the commands
 
-// A command of the program. A new one is its row here, its parser above, its
-// place in Command and Arguments (arguments.h), its usage, its help and its
-// line in the top help (argument_texts.cpp), its exit codes (exit_codes.cpp),
-// its rules where it has any (rules.cpp), its place in main.cpp's run_command
-// (the macOS build fails without it: -Wswitch) and its part of docs/USER_GUIDE.md.
+// Subcommand registry row. Adding a new subcommand requires: a row here,
+// parser above, Command/Arguments entry in arguments.h, help text in
+// argument_texts.cpp, exit codes in exit_codes.cpp, any rules in rules.cpp,
+// dispatch in main.cpp (-Wswitch enforces exhaustiveness), and docs/CLI.md.
 struct CommandRow {
     std::string name;
     Command command;
     const char* usage;
-    const char* sections;  // its help after the usage, less the exit codes
-    bool examples;         // whether the help ends with the examples
-    Parser (*parser)(Arguments&);  // less its --help, which every command has
-    // The options that choose the settings it runs with; none for a command that reads no settings.
+    const char* sections;          // Help body after usage, excluding exit codes.
+    bool examples;                 // Append shared examples block at the end of --help.
+    Parser (*parser)(Arguments&);  // Subcommand parser (without -h/--help, added by parser_of()).
+    // Accessor for the command's ProfileArguments (nullptr if command ignores settings).
     const ProfileArguments* (*profile)(const Arguments&);
-    // What is left once everything is read and the rules hold: what options say together, or what is still wrong
-    // (ArgumentError). None for most.
+    // Optional post-rule finalizer (cross-option normalization/validation; may throw ArgumentError).
     void (*finish)(Arguments&) = nullptr;
 
-    // Its usage, its sections, its exit codes (exit_codes.h), then the examples.
+    // Assembles full --help output: usage, sections, exit codes, and optional examples.
     std::string help_text() const {
         std::string text = std::string(usage) + sections;
         while (text.ends_with('\n')) {
@@ -1038,7 +1014,7 @@ struct CommandRow {
     }
 };
 
-// The commands, in the order the top help lists them.
+// All subcommands in top-level `--help` order.
 const std::vector<CommandRow>& command_rows() {
     using A = Arguments;
     static const std::vector<CommandRow> rows{
@@ -1074,30 +1050,28 @@ const std::vector<CommandRow>& command_rows() {
     return rows;
 }
 
-// The row of the command called `name`, or none.
+// Looks up a subcommand row by name, or nullptr if unknown.
 const CommandRow* row_named(const std::string& name) {
     const auto found = std::ranges::find(command_rows(), name, &CommandRow::name);
     return found == command_rows().end() ? nullptr : &*found;
 }
 
-// `row`'s whole parser, keeping what it reads in `parsed`.
+// Builds `row`'s complete parser with `-h`/`--help` prepended.
 Parser parser_of(const CommandRow& row, Arguments& parsed) {
     Parser parser = row.parser(parsed);
     parser.actions.insert(parser.actions.begin(), print_text({"-h", "--help"}, row.help_text()));
     return parser;
 }
 
-// Reads `strings`, those after the command's name, into `parsed` with
-// `row`'s parser, then checks the command's rules (rules.h) and finishes it;
-// returns the strings that are none of its. Its errors are said with its own
-// usage (argparse's error() of the command's parser).
+// Parses subcommand tokens, validates rules.cpp constraints, and runs `row.finish`.
+// Wraps ArgumentErrors in UsageError with the subcommand's usage string.
 std::vector<std::string> read_command(const CommandRow& row, const std::vector<std::string>& strings,
                                       Arguments& parsed) {
     const Parser parser = parser_of(row, parsed);
     try {
         GivenArguments given;
         std::vector<std::string> extras = parse_known(parser, strings, &given);
-        std::string action;  // what the command does (saved's, settings'), which some rules are about
+        std::string action;  // Sub-action name (for `saved` / `settings`) checked by rules.
         for (const Action& each : parser.actions) {
             if (each.positional && !each.choices.empty()) {
                 action = given.at(each.name()).front();
@@ -1115,7 +1089,7 @@ std::vector<std::string> read_command(const CommandRow& row, const std::vector<s
     }
 }
 
-// parse_arguments, its result in `parsed`.
+// Top-level parser entry point populating `parsed`.
 void read_arguments(const std::vector<std::string>& arguments, Arguments& parsed) {
     std::vector<std::string> command_extras;
     Action command = positional("COMMAND", nullptr);
@@ -1148,8 +1122,7 @@ void read_arguments(const std::vector<std::string>& arguments, Arguments& parsed
     }
 }
 
-// Whether `arguments` ask compare for --progress jsonl, as its parser reads
-// its options, even where they do not parse.
+// Returns true if `compare` was invoked with `--progress jsonl`, even if other arguments failed to parse.
 bool progress_jsonl_asked(const std::vector<std::string>& arguments) {
     if (arguments.empty() || arguments.front() != "compare") {
         return false;
@@ -1203,7 +1176,7 @@ CommandFacts command_facts(const std::string& command) {
     if (row == nullptr) {
         throw std::invalid_argument("no command " + command);
     }
-    Arguments parsed;  // what a parser would keep: not used
+    Arguments parsed;  // Dummy target for parser construction.
     const Parser parser = parser_of(*row, parsed);
     CommandFacts facts;
     facts.arguments.assign(parser.actions.begin(), parser.actions.end());

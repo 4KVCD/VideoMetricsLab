@@ -11,9 +11,8 @@ namespace {
 
 using namespace playback;
 
-// The details are put together in English, a part for each line, and
-// translated last (tr_message): the errors among them come in English, with
-// FFmpeg's own words.
+// Build detail strings in English first, then translate via tr_message()
+// (dynamic FFmpeg error messages arrive in English).
 
 QString playing_or_paused(bool playing) { return playing ? QStringLiteral("Playing") : QStringLiteral("Paused"); }
 
@@ -121,8 +120,7 @@ QStringList parts_of(const Failed& failed) {
 
 QStringList parts_of(const Ended& /*ended*/) { return {QStringLiteral("Playback ended")}; }
 
-// The frame line's "No sound: why", or just "No audio track" where the
-// reference has none (its reason in full is in Advanced info).
+// Compact no-sound label for the status bar (full reason appears in Advanced info).
 QString no_sound_text(const NoSound& none) {
     return none.kind == NoSound::Kind::no_track ? app::tr("No audio track")
                                                 : app::tr("No sound: {reason}", {{"reason", tr_message(none.why)}});
@@ -139,8 +137,7 @@ QStringList playback_details(const PlaybackStatus& status) {
 }
 
 QString playback_line(const PlaybackStatus& status, bool sound_wanted) {
-    // What it does is said as in the details; how each video is decoded, and
-    // the sound's reason, shorter.
+    // Combine playing/error state, concise GPU/CPU decode tags, and optional no-sound note.
     const QString doing = std::visit(
         [](const auto& now) {
             if constexpr (requires { now.playing; }) {

@@ -1,10 +1,7 @@
-// A team of threads that runs one pass over a picture's rows at a time, for
-// the engines that split one picture's work between threads (Butteraugli).
-// The rows are cut into bands that the threads, the caller among them, take
-// one by one, so that faster cores and threads the system runs late simply
-// take more or fewer bands; run() returns when every band is done. A pass
-// gives each row the same work whatever band it falls in, so the results do
-// not depend on the number of threads.
+// Lightweight work-stealing thread pool for parallel row-band passes over a single
+// frame (used by Butteraugli/SSIMULACRA2). Rows are split into bands claimed dynamically
+// by the caller and worker threads; each row's computation is independent of band
+// boundaries, keeping results bit-identical regardless of thread count.
 #pragma once
 
 #include <atomic>
@@ -18,7 +15,7 @@ namespace vml {
 
 class RowPool {
 public:
-    // `threads` counts the caller: 1 runs every pass on the caller alone.
+    // `threads` includes the calling thread (1 runs synchronously on the caller).
     explicit RowPool(std::size_t threads);
     ~RowPool();
     RowPool(const RowPool&) = delete;
@@ -26,10 +23,9 @@ public:
 
     std::size_t threads() const { return workers_.size() + 1; }
 
-    // Calls fn(y0, y1) for bands [y0, y1) that cover rows [0, rows), each
-    // band but the last a multiple of `align` rows (for passes that write
-    // the transposed picture: whole cache lines per thread), and waits for
-    // all of them.
+    // Invokes fn(y0, y1) across bands covering [0, rows) and waits for completion.
+    // Every band except possibly the last is a multiple of `align` rows (avoiding
+    // false sharing on transposed writes).
     template <class F>
     void run(std::size_t rows, F&& fn, std::size_t align = 1) {
         if (rows == 0) return;
@@ -43,8 +39,7 @@ public:
                  const_cast<void*>(static_cast<const void*>(&fn)));
     }
 
-    // Calls fn(i) for every i in [0, count), the threads taking them one at
-    // a time (or in runs, for counts over kMaxBands), and waits for all.
+    // Invokes fn(i) for every i in [0, count) across threads (chunked if count > kMaxBands).
     template <class F>
     void run_each(std::size_t count, F&& fn) {
         if (count == 0) return;
@@ -64,32 +59,29 @@ public:
 private:
     using Call = void (*)(void* fn, std::size_t y0, std::size_t y1);
 
-    static constexpr std::size_t kMaxBands = 0xFFFF;  // claim_'s band fields
+    static constexpr std::size_t kMaxBands = 0xFFFF;  // max value fitting in claim_'s 16-bit band fields
 
     std::size_t band_size(std::size_t rows, std::size_t align) const;
     void dispatch(std::size_t rows, std::size_t band_rows, Call call, void* fn);
-    void take_bands(std::uint32_t pass) noexcept;  // a pass's fn must not throw: others may be running it
+    void take_bands(std::uint32_t pass) noexcept;  // callbacks must not throw (shared across threads)
     void worker();
-    void stop_workers() noexcept;  // ends and joins the threads started
+    void stop_workers() noexcept;  // signals exit and joins all worker threads
 
     std::vector<std::thread> workers_;
 
-    // The current pass, written by the caller before it publishes the pass
-    // (claim_, then pass_); atomics so that a thread reading them while the
-    // next pass is being set up reads some value (its claim then fails).
+    // Current pass parameters published before updating claim_ and pass_; atomic so
+    // a straggling worker from a prior pass avoids data races before its CAS fails.
     std::atomic<Call> call_{nullptr};
     std::atomic<void*> fn_{nullptr};
     std::atomic<std::size_t> rows_{0};
     std::atomic<std::size_t> band_rows_{0};
 
-    // The pass number (top 32 bits), its number of bands (next 16) and its
-    // next unclaimed band (low 16) in one word: a thread claims a band only
-    // by moving this word on from its own pass's value, so one that wakes
-    // late can neither take a band of a later pass nor make one skip a band.
+    // Packed work-stealing word: [pass:32 | total_bands:16 | next_band:16].
+    // CAS checks the pass number so late-waking threads cannot claim from a newer pass.
     std::atomic<std::uint64_t> claim_{0};
-    std::atomic<std::uint32_t> pending_{0};  // bands of the current pass not finished
-    std::atomic<std::uint32_t> pass_{0};     // what idle threads wait on
-    std::atomic<std::uint32_t> sleepers_{0};  // threads asleep on pass_ (else no notify is needed)
+    std::atomic<std::uint32_t> pending_{0};   // unfinished bands in the current pass
+    std::atomic<std::uint32_t> pass_{0};      // incremented per pass; idle workers wait on this
+    std::atomic<std::uint32_t> sleepers_{0};  // workers currently sleeping on pass_ (skips notify when 0)
     std::atomic<bool> stop_{false};
 };
 

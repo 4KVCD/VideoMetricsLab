@@ -25,13 +25,10 @@ namespace vml {
 
 namespace {
 
-// The columns the export always had come first, in their old order, so a
-// new metric never moves them.
+// Legacy columns come first in their fixed historical order.
 constexpr std::array<std::string_view, 5> first_columns{"vmaf", "vmaf_neg", "psnr", "ssim", "xpsnr"};
-// Whether only exports that have its scores get the column, so that every
-// other export keeps the columns it always had: HDR VMAF scores PQ videos
-// only, and the app's own metrics (scored_in_app) and the planes are off
-// unless asked for.
+// Omit HDR VMAF, in-app metrics, and per-plane metrics from CSV headers unless scored,
+// so standard exports keep their historical columns.
 bool scored_only_column(const MetricDefinition& metric) {
     return metric.key == "vmaf_hdr" || scored_in_app(metric.key) || metric.is_plane();
 }
@@ -41,7 +38,7 @@ bool is_one_of(const std::array<std::string_view, N>& keys, std::string_view key
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
-// The frame metrics in the CSV's order, for an export of `scores`.
+// Returns frame metric keys in CSV column order for `scores`.
 std::vector<std::string> column_keys(const MetricResultSet& scores) {
     std::vector<std::string> keys;
     for (const std::string_view first : first_columns) {
@@ -56,19 +53,16 @@ std::vector<std::string> column_keys(const MetricResultSet& scores) {
     return keys;
 }
 
-// A result's metrics as they are exported: an old result's VMAF v1 scores in
-// the vmaf_v1 column.
+// Returns metric results with legacy VMAF v1 scores normalized into the vmaf_v1 column.
 MetricResultSet portable_metric_results(const ComparisonResult& result) {
     return with_v1_in_its_column(result).value_or(result.metric_results);
 }
 
-// A result's scores as export_csv lays them out: every frame any metric
-// scored, in order, with its time (the first column's that has the frame),
-// and each column's cell on each row (NaN: blank).
+// Tabular per-frame score layout for CSV/JSON export (NaN = blank cell).
 struct CsvTable {
     std::vector<int> frames;
     std::vector<double> times;
-    std::vector<std::string> names;  // the columns after frame and time_s
+    std::vector<std::string> names;  // metric column names after frame, time_s
     std::map<std::string, std::vector<double>> values;
 
     std::size_t row_of(int frame) const {
@@ -92,7 +86,7 @@ CsvTable csv_table(const MetricResultSet& metrics) {
     }
     std::sort(table.frames.begin(), table.frames.end());
     table.frames.erase(std::unique(table.frames.begin(), table.frames.end()), table.frames.end());
-    // A CVVDP score alone, with no per-second values: a row to hold it.
+    // Add a synthetic row 0 when only a whole-video CVVDP score is present.
     const bool score_alone = cvvdp != nullptr && table.frames.empty();
     if (score_alone) {
         table.frames.push_back(0);
@@ -120,8 +114,7 @@ CsvTable csv_table(const MetricResultSet& metrics) {
         }
     }
     if (cvvdp != nullptr) {
-        // The JOD of the second starting at each row's frame, and the whole
-        // video's JOD on the same rows.
+        // Populate per-second CVVDP JOD and whole-video JOD on each CVVDP row.
         std::vector<double>& second = table.values["cvvdp_second_jod"] =
             std::vector<double>(table.frames.size(), blank);
         std::vector<double>& video = table.values["cvvdp_video_jod"] = std::vector<double>(table.frames.size(), blank);
@@ -131,7 +124,7 @@ CsvTable csv_table(const MetricResultSet& metrics) {
                 video[table.row_of(frame)] = cvvdp->score;
             }
         } else {
-            video.front() = cvvdp->score;  // no seconds to put it on: the first row
+            video.front() = cvvdp->score;  // no timeline: place whole-video score on row 0
         }
         table.names.emplace_back("cvvdp_second_jod");
         table.names.emplace_back("cvvdp_video_jod");
@@ -139,7 +132,7 @@ CsvTable csv_table(const MetricResultSet& metrics) {
     return table;
 }
 
-// Comma-separated, rows ended with CR LF; none of these cells needs quotes.
+// Formats CsvTable as CRLF-terminated CSV (all cells are numeric/identifiers, no quoting needed).
 std::string csv_text(const CsvTable& table) {
     std::string text = "frame,time_s";
     for (const std::string& name : table.names) {
@@ -169,11 +162,7 @@ void export_csv(const ComparisonResult& result, const std::filesystem::path& pat
 
 namespace {
 
-// export_csv's table as JSON (per_frame_json): its head, the videos the
-// scores are of, the CSV's header as "columns", and each of its rows a list
-// in "rows", one a line, a blank cell null. Numbers as Python writes them
-// but an endless one, "inf" (json_number), the time rounded as the CSV
-// writes it.
+// Serializes CsvTable as per-frame JSON (one row array per line; NaN -> null, inf -> "inf").
 std::string json_text(const CsvTable& table, const ComparisonResult& result) {
     using Json = nlohmann::ordered_json;
     Json columns = Json::array({"frame", "time_s"});

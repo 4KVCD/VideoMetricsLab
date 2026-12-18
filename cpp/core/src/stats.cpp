@@ -17,12 +17,12 @@ double pairwise_sum(std::span<const double> values) {
     return detail::pairwise_sum(0, values.size(), [values](std::size_t i) { return values[i]; });
 }
 
-// np.mean.
+// Matches numpy.mean.
 double numpy_mean(std::span<const double> values) {
     return numpy_sum(values) / static_cast<double>(values.size());
 }
 
-// np.std: the population standard deviation, in numpy's two passes.
+// Matches numpy.std (two-pass population standard deviation).
 double numpy_std(std::span<const double> values) {
     const double mean = numpy_mean(values);
     std::vector<double> squares(values.size());
@@ -33,10 +33,8 @@ double numpy_std(std::span<const double> values) {
     return std::sqrt(numpy_mean(squares));
 }
 
-// Where the q-th percentile of `count` sorted values lies: its position, and
-// the ranks of the two values it falls between (one rank twice where it
-// lands on one). The ranks compute_stats puts in place and the ones
-// percentile reads, so one calculation.
+// Index range for linear interpolation of the q-th percentile over `count` sorted values
+// (lower == upper when position is an integer). Shared by compute_stats and percentile().
 struct PercentileRanks {
     double position;
     std::size_t lower;
@@ -48,8 +46,8 @@ PercentileRanks percentile_ranks(std::size_t count, double q) {
     return {position, static_cast<std::size_t>(std::floor(position)), static_cast<std::size_t>(std::ceil(position))};
 }
 
-// The q-th percentile of values, interpolated linearly as numpy does. Only
-// the two ranks percentile_ranks names need be where a sort would put them.
+// Linearly interpolated q-th percentile (matching numpy). Requires only the two ranks
+// from percentile_ranks() to be in sorted position.
 double percentile(std::span<const double> ordered, double q) {
     const PercentileRanks at = percentile_ranks(ordered.size(), q);
     const double a = ordered[at.lower];
@@ -57,8 +55,7 @@ double percentile(std::span<const double> ordered, double q) {
     if (at.lower == at.upper || a == b) {
         return a;
     }
-    // Between a finite value and an infinity, every point in between is
-    // infinite. Between opposite infinities, it is undefined.
+    // Interpolating between a finite value and +/-inf yields that infinity; between -inf and +inf is NaN.
     if (std::isinf(a) || std::isinf(b)) {
         if (a == -infinity && b == infinity) {
             return not_a_number;
@@ -68,12 +65,9 @@ double percentile(std::span<const double> ordered, double q) {
     return a + (b - a) * (at.position - std::floor(at.position));
 }
 
-// Puts the values at `ranks` (ascending, no repeats, each in [first, last))
-// of values[first, last) where a sort would put them; the rest stay in some
-// order. The middle rank's goes in place by nth_element, which leaves the
-// values not above it before it and those not below after it, then each
-// side's ranks within that side: O(n log k) for k ranks, where a sort is
-// O(n log n). The statistics read a dozen ranks of hours of frames.
+// Partitions `values[first, last)` so each index in `ranks` (strictly ascending, in bounds)
+// holds its sorted value. Recurses on the middle rank via std::nth_element in O(n log k)
+// instead of a full O(n log n) sort, since we only need ~12 order statistics over long videos.
 void place_ranks(std::vector<double>& values, std::size_t first, std::size_t last,
                  std::span<const std::size_t> ranks) {
     if (ranks.empty()) {
@@ -86,21 +80,20 @@ void place_ranks(std::vector<double>& values, std::size_t first, std::size_t las
     place_ranks(values, ranks[middle] + 1, last, ranks.subspan(middle + 1));
 }
 
-// The frames' errors averaged, in decibels: -scale * log10(mean(10^(-dB /
-// scale))). An identical frame (+inf) adds 0 to the sum and 1 to the count.
+// Averages per-frame error in dB: -scale * log10(mean(10^(-dB / scale))).
+// Identical frames (+inf) contribute 0 error and 1 to the frame count.
 double error_mean_db(std::span<const double> decibels, double scale) {
     std::vector<double> distortion(decibels.size());
     for (std::size_t i = 0; i < decibels.size(); ++i) {
         distortion[i] = std::pow(10.0, -decibels[i] / scale);
     }
     const double mean = numpy_mean(distortion);
-    // With every frame identical there is no error to average, and infinity
-    // is FFmpeg's answer too.
+    // If every frame is identical (zero error), return +inf to match FFmpeg.
     return mean <= 0.0 ? infinity : -scale * std::log10(mean);
 }
 
-// aggregate_scores of scores that have no NaN, at least one of them. XPSNR's is FFmpeg's own average written in the
-// per-frame values (MetricAggregation, metrics.h); PSNR-HVS-M's averages its error as Daala's tool does.
+// Aggregates non-empty, NaN-free scores according to `aggregation` (XPSNR matches FFmpeg's
+// per-frame average; PSNR-HVS-M averages error as in Daala's tool).
 double aggregate(std::span<const double> data, MetricAggregation aggregation) {
     switch (aggregation) {
     case MetricAggregation::square_mean_root_db:
@@ -120,7 +113,7 @@ std::vector<double> without_nan(std::span<const double> values) {
     return kept;
 }
 
-// A statistic's name, and the share of the frames a worst frames' tail is of.
+// Maps a CLI/API statistic name to its ScoreStats member and optional worst-tail percentage label.
 struct NamedStatistic {
     std::string_view name;
     double ScoreStats::*value;
@@ -160,7 +153,7 @@ double numpy_median(std::span<const double> ordered) {
 }
 
 double numpy_sum(std::span<const double> values) {
-    // numpy's reduction starts from addition's identity, 0.0.
+    // Start from +0.0 to match numpy's reduction identity (preserving +0.0 on empty/all -0.0).
     return 0.0 + pairwise_sum(values);
 }
 
@@ -183,19 +176,15 @@ ScoreStats compute_stats(std::span<const double> values, std::span<const Thresho
     }
     stats.count = n;
 
-    // A frame identical to the source scores +inf, which XPSNR reports as it
-    // is. Such frames are counted, the mean handles them by the metric's way
-    // of averaging, and the bands below include them: "better than 38 dB" is
-    // exactly what a perfect frame is.
+    // Identical frames score +inf (e.g., XPSNR). Count them separately, let aggregate()
+    // handle them per metric rules, and include them in threshold bands.
     stats.identical = static_cast<std::size_t>(std::count(data.begin(), data.end(), infinity));
     std::vector<double> finite;
     finite.reserve(n);
     std::copy_if(data.begin(), data.end(), std::back_inserter(finite), [](double v) { return std::isfinite(v); });
 
-    // The values every order statistic below reads, put where a sort would
-    // put them (place_ranks): the first, the last, the median's and each
-    // worst tail's two. Order statistics are well defined with infinities
-    // present.
+    // Partition only the ranks needed for min, max, median, and worst-tail percentiles
+    // (order statistics remain well-defined when infinities are present).
     const auto tail_percentile = [&stats](double percent_of_frames) {
         return stats.worst_is_high ? 100.0 - percent_of_frames : percent_of_frames;
     };
@@ -210,7 +199,7 @@ ScoreStats compute_stats(std::span<const double> values, std::span<const Thresho
     ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
     std::vector<double> ordered = data;
     place_ranks(ordered, 0, n, ranks);
-    // When every frame is +inf (or every one -inf), so is every percentile.
+    // If every frame is +inf (or every frame is -inf), every percentile equals that infinity.
     const bool all_one_infinity = std::isinf(ordered.front()) && ordered.front() == ordered.back();
     const auto worst_tail = [&](double percent_of_frames) {
         if (all_one_infinity) {
@@ -231,9 +220,7 @@ ScoreStats compute_stats(std::span<const double> values, std::span<const Thresho
     }
 
     stats.mean = aggregate(data, aggregation);
-    // The standard deviation is over the finite frames only: a spread of NaN
-    // whenever one frame happens to be identical says less than the spread
-    // of the frames that do differ.
+    // Compute stdev over finite frames only so a single identical (+inf) frame doesn't turn it into NaN.
     stats.stdev = finite.empty() ? not_a_number : numpy_std(finite);
     stats.median = numpy_median(ordered);
     stats.minimum = ordered.front();

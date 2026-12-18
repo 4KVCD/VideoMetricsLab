@@ -33,7 +33,7 @@ long long listed_count() {
                                   metrics_in(MetricSection::specialized).size());
 }
 
-// A muted line of text that wraps.
+// Create a word-wrapped muted label.
 QLabel* muted_line(const QString& text) {
     auto* label = new QLabel(text);
     label->setWordWrap(true);
@@ -75,8 +75,8 @@ std::set<std::string> section_ticks(const std::set<std::string>& ticked, MetricS
             result.erase(std::string(key));
         }
     }
-    // None: the section's first ticked metrics stay, as many as the other
-    // section leaves short of `keep`.
+    // On None, keep the earliest previously checked metrics in this section if
+    // the other section leaves fewer than `keep` total metrics checked.
     for (const std::string_view key : keys) {
         if (result.size() >= keep) {
             break;
@@ -88,7 +88,7 @@ std::set<std::string> section_ticks(const std::set<std::string>& ticked, MetricS
     return result;
 }
 
-// ------------------------------------------------------------------ the list
+// ------------------------------------------------------------------ MetricList
 
 MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(place) {
     auto* layout = new QVBoxLayout(this);
@@ -121,8 +121,7 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
         }
         layout->addLayout(columns);
     }
-    // The line on grain and clean content: one number does not mean the same
-    // quality in every video.
+    // Reminder that scores are content-dependent (not comparable across sources).
     auto* rule = new QFrame;
     rule->setFrameShape(QFrame::HLine);
     rule->setFrameShadow(QFrame::Sunken);
@@ -130,9 +129,9 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
     layout->addWidget(muted_line(app::tr("Scores depend on the content: grainy film scores lower than clean CGI or "
                                          "animation at the same visible quality. Compare encodes of the same video, "
                                          "not videos with each other.")));
-    // The two headings of one height, so that side by side they line up.
+    // Match header heights so both columns align side by side in Settings.
     general_head_->setMinimumHeight(fold_->sizeHint().height());
-    // In one column, the sections' few words line up.
+    // Align description columns across both sections in single-column panel mode.
     if (place_ == Place::panel) {
         int names = 0;
         for (const auto& [key, box] : boxes_) {
@@ -142,9 +141,7 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
             grid->setColumnMinimumWidth(0, names);
         }
     }
-    // Open in both places, so that every metric is in sight: folded, the
-    // specialized ones (MS-SSIM, PSNR-HVS-M, CAMBI, CIEDE2000...) were found
-    // only by those who knew to unfold them (#251). Folding still works.
+    // Start expanded in both places so specialized metrics are discoverable (#251).
     set_specialized_open(true);
     refresh();
 }
@@ -162,7 +159,7 @@ QWidget* MetricList::build_section(MetricSection section) {
     QFont bold = font();
     bold.setBold(true);
     if (specialized) {
-        // The heading folds and opens the section: its arrow and its text.
+        // Collapsible section header button.
         fold_ = new QToolButton;
         fold_->setAutoRaise(true);
         fold_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -178,7 +175,7 @@ QWidget* MetricList::build_section(MetricSection section) {
         head->addWidget(title);
     }
     head->addStretch(1);
-    // All · None, as links: they tick or untick the section's metrics.
+    // "All · None" links to batch-toggle this section.
     auto* links = new QLabel(QStringLiteral("<a href=\"all\">%1</a> · <a href=\"none\">%2</a>")
                                  .arg(app::tr("All").toHtmlEscaped(), app::tr("None").toHtmlEscaped()));
     links->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
@@ -204,8 +201,7 @@ QWidget* MetricList::build_section(MetricSection section) {
         const QString tip = metric_tip(name);
         auto* box = new QCheckBox(qt_text(metric_definition(key).label));
         box->setToolTip(tip);
-        // Toggled, not clicked: an accessibility press (VoiceOver, Narrator)
-        // toggles the box without a click. The code's own ticks block it.
+        // Use toggled (not clicked) so screen-reader toggle actions fire it.
         connect(box, &QCheckBox::toggled, this, [this] {
             refresh();
             emit ticks_changed();
@@ -224,8 +220,7 @@ QWidget* MetricList::build_section(MetricSection section) {
     if (specialized) {
         specialized_body_ = body;
         if (place_ == Place::panel) {
-            // The planes of the YUV metrics: shown with their metric, so
-            // under the five that have them, with no tick of their own.
+            // Toggle for showing individual Y/U/V plane columns alongside YUV metrics.
             planes_box_ = new QCheckBox(app::tr("Y, U and V of the YUV metrics"));
             planes_box_->setToolTip(app::tr(
                 "A column for each of the Y, U and V planes beside PSNR YUV avg. dB, SSIM YUV, MS-SSIM YUV, PSNR-HVS-M "
@@ -253,7 +248,7 @@ std::set<std::string> MetricList::ticked() const {
 
 void MetricList::set_ticked(const std::set<std::string>& keys) {
     for (const auto& [key, box] : boxes_) {
-        const QSignalBlocker quiet(box);  // without ticks_changed
+        const QSignalBlocker quiet(box);  // Suppress ticks_changed.
         box->setChecked(keys.contains(key));
     }
     refresh();
@@ -306,7 +301,7 @@ void MetricList::refresh() {
         const std::vector<std::string_view> specialized = metrics_in(MetricSection::specialized);
         QString head = app::tr("Specialized ({count})", {{"count", static_cast<long long>(specialized.size())}});
         if (!specialized_open()) {
-            // Folded: how many of them are ticked, which cannot be seen.
+            // When collapsed, show how many specialized metrics are checked.
             const long long ticked_here = std::count_if(specialized.begin(), specialized.end(), [&keys](auto key) {
                 return keys.contains(std::string(key));
             });
@@ -318,8 +313,7 @@ void MetricList::refresh() {
         fold_->setText(head);
     }
     if (place_ == Place::panel) {
-        // The last metric shown cannot be hidden: a table with no metrics
-        // could calculate nothing.
+        // Prevent unchecking the last visible metric in the table.
         for (const auto& [key, box] : boxes_) {
             const bool last = keys.size() == 1 && box->isChecked();
             box->setEnabled(!last);
@@ -328,13 +322,12 @@ void MetricList::refresh() {
     }
 }
 
-// ----------------------------------------------------------------- the panel
+// ---------------------------------------------------------------- MetricsPanel
 
 namespace {
 
-// The panel's scroll area: as large as the list, up to `room` high, then
-// scrolled. QScrollArea's own size hint is at most 24 lines of text high,
-// which would scroll a list that fits.
+// Scroll area that sizes to its full content up to `room()` pixels tall
+// (QScrollArea's default sizeHint caps at ~24 lines and scrolls unnecessarily).
 class FittingScroll : public QScrollArea {
 public:
     explicit FittingScroll(std::function<int()> room) : room_(std::move(room)) {}
@@ -342,24 +335,19 @@ public:
         QSize hint = list_size();
         if (scrolls(hint)) {
             hint.setHeight(room_());
-            hint.rwidth() += verticalScrollBar()->sizeHint().width();  // beside the list, not over it
+            hint.rwidth() += verticalScrollBar()->sizeHint().width();  // Reserve space so scrollbar doesn't overlap text.
         }
         return hint + QSize(2 * frameWidth(), 2 * frameWidth());
     }
-    // The scroll bar shown only while the list is taller than the room.
-    // Qt's "as needed" could keep it after the list came to fit (a size the
-    // panel passed through as it opened), and its width was then taken
-    // from the list: the longest line lost its end (PSNR YUV (6:1:1)'s
-    // words, in a longer language).
+    // Manage scrollbar visibility explicitly: Qt's ScrollBarAsNeeded can keep a
+    // transient scrollbar visible after opening, shrinking the list width and clipping text.
     void refresh_bar() {
         setVerticalScrollBarPolicy(scrolls(list_size()) ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
 private:
-    // The list's own size, its minimum width included (72 characters):
-    // narrower, the panel cut its right side off. As high as its wrapped
-    // lines are at that width.
+    // Content size respecting minimum width and height-for-width wrapping.
     QSize list_size() const {
         const QWidget* list = widget();
         if (list == nullptr) {
@@ -389,29 +377,23 @@ MetricsPanel::MetricsPanel(QWidget* parent) : PopupPanel(parent) {
     theme::set_role(this, "card");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 10, 12, 10);
-    // The popup is always its content's size: it grows as Specialized opens
-    // and shrinks back as it folds. (An adjustSize as it folded came before
-    // the layout had taken the change in, and kept the open height, the room
-    // spread as gaps between the lines.)
+    // SetFixedSize ensures the popup resizes cleanly when Specialized expands or collapses.
     layout->setSizeConstraint(QLayout::SetFixedSize);
     list_ = new MetricList(MetricList::Place::panel);
-    // Wide enough for each metric's few words on one line, and its lines of
-    // text on two or three.
+    // Wide enough to keep metric briefs on one line and notes to 2-3 lines.
     list_->setMinimumWidth(list_->fontMetrics().averageCharWidth() * 72);
-    // Scrolled where it is taller than its screen's room: with Specialized
-    // open (#251), the panel is about 610 pixels at 100 %.
+    // Scroll only when taller than the screen (~610 px at 100% with Specialized open).
     scroll_ = new FittingScroll([this] { return room_; });
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setWidgetResizable(true);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll_->setWidget(list_);
     static_cast<FittingScroll*>(scroll_)->refresh_bar();
-    scroll_->viewport()->setAutoFillBackground(false);  // the card's own background
+    scroll_->viewport()->setAutoFillBackground(false);  // Let card background show through.
     list_->setAutoFillBackground(false);
-    list_->installEventFilter(this);  // its layout changed (Specialized folded): the panel sized again
+    list_->installEventFilter(this);  // Resize popup when Specialized toggles.
     layout->addWidget(scroll_);
-    // The order every list shows the metrics in: changed by dragging a
-    // metric's heading in the Videos table, put back here.
+    // Hint and button to reset custom metric column order.
     order_row_ = new QWidget;
     auto* order = new QHBoxLayout(order_row_);
     order->setContentsMargins(0, 0, 0, 0);
@@ -426,9 +408,9 @@ MetricsPanel::MetricsPanel(QWidget* parent) : PopupPanel(parent) {
 }
 
 void MetricsPanel::fit_height(int height) {
-    // The list's room: the panel's less its margins and frame.
+    // Compute remaining height for the scrollable list after margins, frame, and order row.
     const QMargins margins = layout()->contentsMargins();
-    const int below = order_row_->sizeHint().height() + layout()->spacing();  // the order's row under the list
+    const int below = order_row_->sizeHint().height() + layout()->spacing();
     room_ = height > 0 ? std::max(1, height - margins.top() - margins.bottom() - 2 * frameWidth() - below) : 0;
     static_cast<FittingScroll*>(scroll_)->refresh_bar();
     scroll_->updateGeometry();
@@ -438,13 +420,13 @@ void MetricsPanel::fit_height(int height) {
 bool MetricsPanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == list_ && event->type() == QEvent::LayoutRequest) {
         static_cast<FittingScroll*>(scroll_)->refresh_bar();
-        scroll_->updateGeometry();  // the list's size changed: the scroll area's hint with it
+        scroll_->updateGeometry();  // Propagate list size changes to the scroll area.
     }
     return PopupPanel::eventFilter(watched, event);
 }
 
 void MetricsPanel::show_at(const QPoint& top_left, std::optional<QPoint> top_right) {
-    // The panel as high as the screen has room for.
+    // Cap popup height to the target screen's available height.
     if (const QScreen* screen = QGuiApplication::screenAt(top_right.value_or(top_left)); screen != nullptr) {
         fit_height(screen->availableGeometry().height());
     }

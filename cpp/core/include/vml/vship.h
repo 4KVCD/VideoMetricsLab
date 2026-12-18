@@ -1,13 +1,6 @@
-// SSIMULACRA2, Butteraugli and CVVDP on the GPU, through Vship's C API (Vship 5.1: Vship_InitHandler and
-// Vship_ComputeHandler): the library, the GPU it runs on, and how a video's frames are laid out and described for it.
-// The passes that score are vship_run.h's.
-//
-// One build is bundled, in tools/vship/vulkan, on Windows and macOS: the
-// Vulkan build of Vship-fast (github.com/4KVCD/Vship-fast), a faster fork of
-// Vship whose metrics compute as libjxl's and pycvvdp's do (its README's
-// measurements), on any GPU with a Vulkan driver. Vship converts each frame
-// from the colour space it is described in (vship_colorspace), and takes a
-// frame as three planes.
+// Vship 5.1 C API bindings, GPU probing/selection, and planar/colour-space
+// formatting for GPU SSIMULACRA2, Butteraugli, and CVVDP (execution passes live
+// in vship_run.h). Bundles Vship-fast (Vulkan) in tools/vship/vulkan.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -32,25 +25,20 @@
 
 namespace vml {
 
-// Vship could not be loaded or run, so the metrics can safely be calculated
-// on the CPU instead.
+// Thrown when Vship cannot be loaded or fails on GPU, allowing CPU fallback.
 class VshipUnavailableError : public PerceptualRunError {
 public:
     using PerceptualRunError::PerceptualRunError;
 };
 
-// A pass's FFmpeg failed to give it a video's frames: it could not start,
-// ended with an error, or stopped partway through a frame. The pass is made
-// once more the same way (remade_vship_pass) before another Vship is
-// tried, which would read the same frames.
+// Thrown when FFmpeg fails to deliver input frames to a Vship pass; retried
+// once via remade_vship_pass() before falling back to another Vship build.
 class VshipInputError : public VshipUnavailableError {
 public:
     using VshipUnavailableError::VshipUnavailableError;
 };
 
-// Every metric's GPU pass failed. The message is the first error's text, and
-// failures() holds each metric's own reason, so that no metric is reported
-// with another's (such as CVVDP given SSIMULACRA2's out-of-memory error).
+// Thrown when every metric's GPU pass fails, preserving per-metric error reasons.
 class VshipPassesFailedError : public VshipUnavailableError {
 public:
     VshipPassesFailedError(const std::string& message, PerceptualFailures failures)
@@ -61,7 +49,7 @@ private:
     PerceptualFailures failures_;
 };
 
-// Vship 5.1's C API's structures, as its VshipAPI.h lays them out.
+// Vship 5.1 C ABI structs mirroring VshipAPI.h.
 namespace vship_api {
 
 struct Subsampling {
@@ -76,8 +64,7 @@ struct Crop {
     int right = 0;
 };
 
-// Vship_ColorSpace_t: how Vship reads a frame's samples. The enums are
-// H.273's numbers; -1 targets keep the frame's size.
+// Mirrors Vship_ColorSpace_t (H.273 enum codes; target_width/height == -1 keeps input size).
 struct Colorspace {
     std::int64_t width = 0;
     std::int64_t height = 0;
@@ -101,8 +88,7 @@ struct Version {
     int backend = 0;
 };
 
-// What Vship reports about a GPU. GetDeviceInfo writes the trailing feature
-// matrix (added in Vship 5.0) even for backends that do not use it.
+// Mirrors Vship_DeviceInfo_t (GetDeviceInfo always writes the trailing feature matrix).
 struct DeviceInfo {
     char name[256] = {};
     std::uint64_t VRAMSize = 0;
@@ -112,7 +98,7 @@ struct DeviceInfo {
     bool vulkanFeatureMatrix[26] = {};
 };
 
-// Vship_StructType: which init or score structure a call's argument is.
+// Vship_StructType tags identifying init and score structs.
 inline constexpr int init_ssimulacra2 = 1, init_butteraugli = 2, init_cvvdp = 3;
 inline constexpr int score_ssimulacra2 = 4, score_butteraugli = 5, score_cvvdp = 6;
 
@@ -137,9 +123,7 @@ struct ScoreSsimulacra2 {
     double score = 0.0;
 };
 
-// The display is JSON text, with the key it is defined under (cvvdp.h's
-// vship_display_json); the frame rate is part of the score, as CVVDP models
-// how the eye integrates over time.
+// CVVDP init params: display model JSON (`vship_display_json`) and fps for temporal integration.
 struct InitCvvdp {
     int structType = init_cvvdp;
     Colorspace src_colorspace;
@@ -151,7 +135,7 @@ struct InitCvvdp {
     int gpu_id = 0;
 };
 
-// dstp nullptr: no distortion map.
+// Butteraugli output (`dstp == nullptr` skips writing a distortion map).
 struct ScoreButteraugli {
     int structType = score_butteraugli;
     double normQ = 0.0;
@@ -161,8 +145,7 @@ struct ScoreButteraugli {
     std::int64_t dststride = 0;
 };
 
-// The JOD of the frames since the handler's score was last reset. dstp
-// nullptr: no distortion map.
+// Cumulative JOD score since last reset_score() (`dstp == nullptr` skips distortion map).
 struct ScoreCvvdp {
     int structType = score_cvvdp;
     double score = 0.0;
@@ -172,45 +155,33 @@ struct ScoreCvvdp {
 
 }  // namespace vship_api
 
-// A loaded Vship build and the functions of it the app calls: Vship 5.1's
-// API. A library without it (4.x) is refused rather than used through old
-// entry points.
+// Dynamically loaded Vship 5.1+ library (older 4.x builds are rejected).
 struct VshipLibrary {
-    // Loads `build`'s library (vship_library_path). Throws VshipUnavailableError for one older than 5.1, and
-    // platform::LibraryError where it cannot be loaded.
+    // Loads `build` from vship_library_path(); throws VshipUnavailableError or platform::LibraryError.
     explicit VshipLibrary(VshipBuild build);
 
     platform::DynamicLibrary library;
     vship_api::Version (*get_version)();
-    std::string version_text() const;  // get_version's: "5.1.2"
+    std::string version_text() const;  // e.g. "5.1.2"
     int (*get_device_count)(int* count);
     int (*get_device_info)(vship_api::DeviceInfo* info, int gpu_id);
     int (*gpu_full_check)(int gpu_id);
     int (*get_error_message)(int code, char* out, int bytes);
     int (*get_detailed_last_error)(char* out, int bytes);
-    // Pinned (page-locked) memory, allocated per GPU (Vulkan allocates per
-    // device).
+    // Per-GPU page-locked host memory allocation.
     int (*pinned_malloc)(void** address, std::uint64_t bytes, int gpu_id);
     int (*pinned_free)(void* address, int gpu_id);
-    // One handler per metric, made from an init structure and scored into a
-    // score structure: both start with their Vship_StructType.
+    // Handler lifecycle and scoring (init/score structs start with Vship_StructType).
     int (*init_handler)(void** handler, void* init);
     int (*free_handler)(void* handler);
     int (*compute_handler)(void* handler, void* score, const std::uint8_t* const* source_planes,
                            const std::uint8_t* const* distorted_planes, const std::int64_t* source_strides,
                            const std::int64_t* distorted_strides);
     int (*get_detailed_last_error_handler)(void* handler, char* out, int bytes);
-    // Clears CVVDP's score accumulation only, not its temporal history.
+    // Resets CVVDP score accumulation while preserving temporal filter history.
     int (*reset_score)(void* handler);
-    // Frames in GPU memory, so that a decoder's pictures reach Vship without
-    // a trip through system memory: Vship-fast's Vulkan build on Windows has
-    // them, other builds not (nullptr). device_input_malloc gives GPU memory's
-    // address and an opaque Win32 handle of its dedicated allocation (for the
-    // decoder to import; the caller closes it), the allocation's size and its
-    // memory type; shared_device_info the GPU's and driver's UUIDs that an
-    // importing Vulkan device must match; compute_handler_from_device is
-    // compute_handler with `on_device` bit 0 (source) / bit 1 (distorted) set
-    // for planes given as device addresses in that memory.
+    // Optional Vship-fast Windows Vulkan zero-copy GPU input API (nullptr on other builds).
+    // `on_device` bit 0 = source on GPU, bit 1 = distorted on GPU.
     int (*device_input_malloc)(std::uint64_t* address, void** handle, std::uint64_t* allocation_bytes,
                                std::uint32_t* memory_type, std::uint64_t bytes, int gpu_id) = nullptr;
     int (*device_input_free)(std::uint64_t address, int gpu_id) = nullptr;
@@ -220,163 +191,111 @@ struct VshipLibrary {
                                        const std::int64_t* source_strides, const std::int64_t* distorted_strides,
                                        int on_device) = nullptr;
 
-    // Vship's text for the error `code`, or its last detailed error without
-    // one.
+    // Returns Vship's message for `code` (or last detailed error if nullopt).
     std::string message(std::optional<int> code) const;
 
-    // Why a call on `handler` failed: the handler's own last error, or else
-    // the text for `code`. The handler's own is used because other handlers,
-    // on other threads, may have failed since.
+    // Returns per-handler last error (falling back to `code`), avoiding cross-thread races.
     std::string handler_error(void* handler, int code) const;
 };
 
-// Where a Vship build is. Stock Vship 5.1.2's Vulkan build is also what
-// Vship-fast's metrics fall back to when Vship-fast fails (MetricRouting in
-// perceptual_routing.cpp). A package may bundle only Vship-fast, and HIP's
-// and CUDA's are Windows' alone.
+// Path to the library for `build` (HIP/CUDA are Windows-only; packages may bundle only Vship-fast).
 std::filesystem::path vship_library_path(VshipBuild build = VshipBuild::fast);
 
-// Whether a build is bundled, and those that are, in VshipBuild's order.
+// Checks which Vship builds are bundled in this installation.
 bool vship_build_bundled(VshipBuild build);
 std::vector<VshipBuild> bundled_vship_builds();
 
-// Whether a build runs on Vulkan, whose memory and device numbers the GPU
-// decoders share; HIP's and CUDA's have their own.
+// True for Vulkan-based Vship builds (which can share GPU memory/ordinals with Vulkan decoders).
 inline bool vship_build_on_vulkan(VshipBuild build) { return build == VshipBuild::fast || build == VshipBuild::stock; }
 
-// The API a build runs on, as messages name it: "Vulkan", "HIP" or "CUDA".
+// Display name of the compute API for `build` ("Vulkan", "HIP", or "CUDA").
 std::string vship_build_api(VshipBuild build);
 
-// The Vship build new videos use, by Settings' default_vship_build
-// (vship_build_from): Vship-fast where the one chosen is not bundled.
+// Resolves Settings::default_vship_build, falling back to Vship-fast if not bundled.
 VshipBuild default_vship_build(std::string_view setting);
 
-// The GPU Vship runs on.
+// Selected GPU and Vship build metadata.
 struct VshipDevice {
-    std::string backend;  // the API it runs on, "vulkan", "hip" or "cuda", as scores record it
+    std::string backend;  // "vulkan", "hip", or "cuda"
     std::string name;
     int gpu_id = 0;
-    std::string version;  // "5.1.2"
-    // Who made the GPU, as the Vulkan loader says (GpuVendor::none for
-    // another maker). Nothing when it could not be told.
+    std::string version;  // e.g. "5.1.2"
+    // GPU vendor from Vulkan loader (nullopt if unknown).
     std::optional<GpuVendor> vendor;
-    // The build whose probe found it: stock Vship 5.1.2 where Vship-fast could
-    // use no GPU, and the metrics then run on 5.1.2.
+    // Build that succeeded (may be stock Vship 5.1.2 if Vship-fast failed).
     VshipBuild build = VshipBuild::fast;
-    // Why Vship-fast could use no GPU, where 5.1.2 then found it: for the run's
-    // note that its metrics fell back to 5.1.2. Kept in the process that probed,
-    // not in vship_device_json.
+    // Reason Vship-fast failed when falling back to stock 5.1.2 (process-local; not serialized).
     std::string fast_failure{};
-    // Every GPU the Vulkan loader lists, as the probe found them (in its own
-    // process, where the drivers are loaded anyway).
+    // All Vulkan GPUs observed during the probe.
     std::vector<VulkanGpu> gpus{};
 };
 
-// A build by its library's version, as the app shows it and saved scores record
-// it: "Vship-fast 5.1.2", "Vship 5.1.2", "Vship 5.1.1 HIP" or "Vship 5.1.2 CUDA".
+// Formats provenance/display string (e.g. "Vship-fast 5.1.2", "Vship 5.1.2 CUDA").
 std::string vship_build_name(VshipBuild build, const std::string& version);
-// The build `device` was found by.
 std::string vship_build_name(const VshipDevice& device);
 
-// A build's library, loaded once in this process: a process loads only one
-// build (the fallback runs in a process of its own). Throws
-// VshipUnavailableError.
+// Process-wide singleton loader for one Vship build (fallback builds run in child processes).
 const VshipLibrary& vship_library(VshipBuild build = VshipBuild::fast);
 
-// Why `device` does not calculate `key` on frames of `size`, or nothing if
-// it does: Vship 5.1.2's Vulkan CVVDP hung Intel's GPU above 1920x1080, and
-// Vship-fast's has not been tried there (a hang resets the GPU).
-// `computed` is the size the metric is calculated at, where that differs
-// (CVVDP scaled to the display).
+// Returns an error if `device` refuses `key` at `size`/`computed` (e.g. Intel
+// Vulkan CVVDP above 1080p, which hangs/resets the GPU), or nullopt if allowed.
 std::optional<std::string> size_refusal(const VshipDevice& device, const std::string& key, std::pair<int, int> size,
                                         std::optional<std::pair<int, int>> computed = std::nullopt);
 
-// Loads a build in this process and returns the GPU it would use, or the
-// reasons none was found. The GPUs are checked one at a time, a discrete one
-// first, and the first that passes is used: a GPU after it is never touched,
-// so a driver that crashes on its check (AMD's on some integrated GPUs) takes
-// nothing away from a GPU before it. GPUs numbered in `skipped` (each with
-// why) are not checked; `checking`, when given, is told each GPU's number and
-// name before its check, so that a process that crashes on one has said which.
-// HIP's and CUDA's never touch the Vulkan driver, which they may be chosen to
-// stay clear of.
+// In-process GPU probe for `build`: checks GPUs one by one (discrete first) and
+// stops at the first passing GPU so later unstable drivers are not touched.
+// `skipped` lists GPUs to bypass; `checking` logs each GPU before probing.
 using SkippedGpu = std::pair<int, std::string>;
 using SkippedGpus = std::vector<SkippedGpu>;
 struct VshipProbe {
     std::optional<VshipDevice> device;
-    std::string reason;  // why there is none
-    // The GPU whose check failed, where the GPUs after it are left to another
-    // process, which skips this one: stock Vship 5.1.2's, whose next check in
-    // this process would never return had this GPU's Vulkan device not been
-    // made (it keeps the lock on its devices then, as Vship-fast did up to its
-    // commit 402a808; HIP's and CUDA's builds have none).
+    std::string reason;  // failure explanation when `device` is nullopt
+    // Set when stock Vship 5.1.2 failed to create a Vulkan device and left its
+    // internal lock held, requiring a fresh child process to probe remaining GPUs.
     std::optional<SkippedGpu> others_unchecked_after = std::nullopt;
 };
 VshipProbe probe_vship_device(VshipBuild build = VshipBuild::fast, const SkippedGpus& skipped = {},
                               const std::function<void(int gpu_id, const std::string& name)>& checking = {});
 
-// The probe's answer as the isolated "vship-probe" task sends it.
+// Serializes VshipProbe for the isolated "vship-probe" child task.
 nlohmann::json vship_probe_result(const VshipProbe& probed);
 
-// A device as text for a process of its own, and back (null is none).
+// Serializes/deserializes VshipDevice for child-process IPC (null for none).
 nlohmann::json vship_device_json(const VshipDevice& device);
 std::optional<VshipDevice> vship_device_from(const nlohmann::json& text);
 
-// The GPU for `build` of Vship, checked once in a process of its own where a
-// program to run it is set (loading Vship starts the GPU driver, and a crash
-// there would end the run), and kept; or a reason the user can read for why
-// there is none. Where Vship-fast can use none (it compiles every shader as
-// it starts on a GPU), stock Vship 5.1.2's answer is Vship-fast's, a device
-// of that build, if it finds one. The check runs under `cancel`: a run's own
-// token inside a run, gpu_probes_token() elsewhere; cancelled, it throws
-// Cancelled and keeps no answer.
+// Cached GPU probe for `build` (run in an isolated child process when configured,
+// falling back from Vship-fast to stock 5.1.2 if needed). Respects `cancel`.
 std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuild build, const CancelToken& cancel);
-// Whether detect_vship_device's answer of no GPU came from a check that
-// crashed or failed with an error, rather than one that found no GPU Vship
-// can use: the metrics then fall back to the CPU, and the run says so.
+// True if detect_vship_device() returned no GPU due to a probe crash/error (triggers CPU fallback note).
 bool vship_check_failed(VshipBuild build);
 
-// What the last probe of `build` to finish found, at once: never waiting for
-// a probe in progress, which takes seconds (one starts with the app, and a
-// run probes again after a failed one). Nothing before the first has
-// finished. For the window's thread, which must not stop for a probe.
+// Non-blocking snapshot of the latest completed probe for `build`, or nullopt if none finished yet.
 std::optional<std::pair<std::optional<VshipDevice>, std::string>> known_vship_device(VshipBuild build);
-// Whether detect_vship_device would answer now, without probing or waiting
-// for a probe.
+// True if detect_vship_device() can return immediately from cache.
 bool vship_probe_ready(VshipBuild build);
-// Calls `callback` each time a probe of either build finishes, on the thread
-// that ran it, with known_vship_device up to date; nothing for none. It is
-// not called once this returns, so that its owner can go: it must be quick.
+// Registers a quick callback invoked on the probe thread whenever a probe finishes.
 void on_vship_probe_finished(std::function<void()> callback);
 
-// Forgets a probe of either build that found no GPU a minute or more ago, so
-// that the next run probes again: the failure may have been temporary (a
-// driver being updated or restarted, a GPU briefly unavailable), and without
-// this every GPU metric of a long run would go to the CPU.
+// Clears failed Vship probe results older than ~1 minute so transient driver
+// issues can recover on subsequent runs.
 void forget_failed_vship_probe();
 
-// The build that calculates for a video set to `chosen`: stock Vship 5.1.2
-// for Vship-fast where Vship-fast's finished probe found only 5.1.2 a GPU
-// (its device has `vship51`), as its metrics then run on 5.1.2; else
-// `chosen`. Never waits for a probe: until Vship-fast's has finished,
-// `chosen`. It turns to 5.1.2 at most once in a process (a probe that found a
-// GPU is kept).
+// Returns the effective Vship build for `chosen` without blocking (switches
+// Vship-fast to stock 5.1.2 once a finished probe fell back to 5.1.2).
 VshipBuild vship_build_in_use(VshipBuild chosen);
 
-// The planar layout FFmpeg sends a video's frames in (`pixel_format`), and
-// how Vship reads it. `family` is 1 for RGB, whose planes are all full size
-// (Vship itself tells RGB from YUV by the matrix).
+// Planar pixel layout transferred from FFmpeg and its Vship format metadata.
 struct VshipImageFormat {
     std::string pixel_format;
-    int family = 0;
+    int family = 0;  // 1 for RGB, 0 for YUV
     int sample = 0;  // Vship_Sample_t
     int subw = 0;
     int subh = 0;
-    bool full_range = false;  // yuvj: full range when the stream has no range tag
-    // FFmpeg's planar RGB is ordered G, B, R; Vship reads R, G, B.
+    bool full_range = false;  // true for untagged yuvj* formats
+    // Plane permutation: FFmpeg planar RGB is G, B, R while Vship expects R, G, B.
     std::array<int, 3> plane_order{0, 1, 2};
 
-    // A frame's layout at this size.
     struct Layout {
         std::size_t frame_bytes = 0;
         std::array<std::size_t, 3> plane_bytes{};
@@ -384,64 +303,44 @@ struct VshipImageFormat {
     };
     Layout frame_layout(int width, int height) const;
 
-    // 2 bytes a sample above 8 bits.
+    // True for >8-bit formats (2 bytes per sample).
     bool wide() const;
 };
 
-// The layout FFmpeg sends a decoded video in, and how Vship reads it: a
-// semi-planar or big-endian layout as the planar little-endian one, with
-// alpha dropped and neutral chroma added to a monochrome video. Throws
-// VshipUnavailableError for a layout it cannot read.
+// Maps `info.pix_fmt` to a little-endian planar VshipImageFormat (stripping
+// alpha, adding neutral chroma for monochrome). Throws VshipUnavailableError if unsupported.
 VshipImageFormat vship_image_format(const VideoInfo& info);
 
-// The planar layout Vship is given and the layout FFmpeg sends, when a
-// hardware-decoded 4:2:0 frame can cross the pipe exactly as it is
-// downloaded (NV12, or limited-range P010 declared as 16-bit, which is the
-// same picture to Vship); otherwise nothing. Only the chroma is then split
-// into planes here.
+// Returns (Vship planar format, FFmpeg pipe format) when hardware-decoded 4:2:0
+// can pass through without swscale (NV12 or limited-range P010 as 16-bit), or nullopt.
 std::optional<std::pair<VshipImageFormat, std::string>> passthrough_format(const VideoInfo& info,
                                                                            const std::optional<std::string>& hwaccel);
 
-// The frame's colour space for Vship, from the stream's tags, read as
-// colour.h's video_colour reads them. Throws VshipUnavailableError for tags
-// Vship does not take.
+// Builds Vship Colorspace from `info` and `image`; throws VshipUnavailableError on unsupported tags.
 vship_api::Colorspace vship_colorspace(const VideoInfo& info, const VshipImageFormat& image, int width, int height);
 
-// The chroma siting each of two videos is read with: its own, except that a
-// video that gives none (no tag, "unspecified" or "unknown") takes the other
-// video's, so that two videos are not read half a pixel apart for want of a
-// tag. FFmpeg writes "center" into a y4m file made from a video that gives
-// no siting: such a reference, against a test video that gives none, scored
-// SSIMULACRA2 -44.09 where the video it was made from scored -42.62, and
-// Butteraugli 11.20 where it scored 10.48 (a 720p test clip, on Vulkan).
+// Resolves chroma siting for a pair: if one video is untagged, it inherits the
+// other's siting to avoid half-pixel chroma shifts (e.g. y4m "center" vs untagged).
 std::pair<std::string, std::string> shared_chroma_location(const std::string& source, const std::string& distorted);
 
-// Whether shared_chroma_location changes what Vship reads of a pair: one
-// video gives no siting, which Vship reads as left, and the other gives
-// another.
+// True if shared_chroma_location() changes Vship's reading (one side untagged, other non-left).
 bool chroma_location_shared(const std::string& source, const std::string& distorted);
 
-// The sizes the source's and the test video's frames are scaled to: both
-// the same, by the comparison's scaling direction.
+// Computes target (source, distorted) scaled sizes according to `direction` and crops.
 std::pair<std::pair<int, int>, std::pair<int, int>> vship_scaled_sizes(const VideoInfo& source,
                                                                        const VideoInfo& distorted,
                                                                        ScaleDirection direction,
                                                                        const std::optional<CropBox>& source_crop,
                                                                        const std::optional<CropBox>& distorted_crop);
 
-// The filters a video's frames go through on their way to Vship: numbered
-// at the test video's frame rate `numbered_at` (frame_sync.h), every
-// step-th kept, brought from the GPU (`hwaccel`), cropped, scaled and
-// converted to `pixel_format`, in the full range where Vship is told the
-// video is (`full_range`, vship_colorspace).
+// Builds the FFmpeg filter graph preparing a video for Vship (frame pacing,
+// subsampling, hwdownload, crop, scale, and pixel-format/range conversion).
 std::string vship_filter_chain(const VideoInfo& info, const std::optional<CropBox>& crop,
                                std::pair<int, int> target_size, const std::string& pixel_format, int step,
                                const std::string& algorithm, const std::optional<std::string>& hwaccel,
                                Rational numbered_at, bool full_range);
 
-// FFmpeg's output arguments for sending frames of `pixel_format` down its
-// standard output: YUV4MPEG where the muxer takes the layout (FFmpeg writes
-// it straight from its frames), else raw video.
+// FFmpeg stdout muxer args for `pixel_format` (yuv4mpegpipe when supported, else rawvideo).
 std::vector<std::string> vship_piped_as(const std::string& pixel_format);
 
 }  // namespace vml

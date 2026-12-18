@@ -1,13 +1,10 @@
-// Video Compare's playback view: the source against the test video shown, frame by frame in step.
+// Synchronized playback view for Video Compare (source vs. test video).
 //
-// Natively where it can (NativePool, Windows): FFmpeg's libraries decode on
-// the GPU and the app's presenter draws the pair, HDR included. Otherwise
-// FFmpeg itself decodes the source, the test video shown and its neighbours,
-// each in a worker of its own a few frames ahead (StreamDecodeWorker), so
-// that switching to a neighbour is instant; the view keeps the one playback
-// clock and shows a frame only when the source and the test video both have
-// that frame's number, the neighbours following the same clock without ever
-// holding up the pair shown. The source's soundtrack plays with ffplay.
+// Uses native GPU decoding and presentation (NativePool) where available,
+// including HDR. Otherwise falls back to a pool of FFmpeg decode workers
+// (StreamDecodeWorker) decoding the source, active test video, and neighbors
+// a few frames ahead for instant switching, with a single playback clock and
+// ffplay for source audio.
 #pragma once
 
 #include <QFutureWatcher>
@@ -45,20 +42,19 @@ namespace vml::app {
 
 class VideoCompareView;
 
-// Where FFmpeg's frames of one side are drawn: fitted to the view, or where
-// the zoom puts them, with dark bars around. A zoomed frame is dragged here.
+// Software-painted surface for one side of the FFmpeg fallback playback path,
+// with letterboxing and zoomed frame panning.
 class StreamSurface : public QWidget {
     Q_OBJECT
 
 public:
     explicit StreamSurface(VideoCompareView* view);
 
-    // The frame it shows (`size` its pixels); painted when shown.
+    // Stores the next frame's pixels (QImage is constructed lazily on paint).
     void set_frame(FramePixels pixels, Size size);
     void clear_frame();
     bool shows(const FramePixels& pixels) const { return pixels && pixels == pixels_; }
-    // Paints its new frame: only where the last was drawn, when drawn the
-    // same way (the bars beside it stay as painted).
+    // Repaints only the video rect when geometry/size are unchanged, skipping letterbox bars.
     void update_frame();
     void refresh_cursor() { drag_.refresh_cursor(); }
 
@@ -69,7 +65,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
-    friend class PlaybackTest;  // the view's tests (tests/app)
+    friend class PlaybackTest;
 
     using DrawnKey = std::tuple<int, int, double, int, int>;
     DrawnKey drawn_key() const;
@@ -78,8 +74,8 @@ private:
     VideoCompareView* view_;
     FramePixels pixels_;
     Size size_{0, 0};
-    std::optional<QImage> image_;  // made from the pixels when first painted
-    // Where the last paint drew a fitted frame, for what view and frame size.
+    std::optional<QImage> image_;  // lazily wrapped around `pixels_` on first paint
+    // Cached (key, aligned video rect) from the last fitted paint.
     std::optional<std::pair<DrawnKey, QRect>> drawn_;
     FrameDrag drag_;
 };
@@ -88,95 +84,78 @@ class VideoCompareView : public QWidget {
     Q_OBJECT
 
 public:
-    // A zoomed frame being dragged on the surface showing it.
+    // Zoomed-frame pan callbacks used by StreamSurface::drag_.
     bool can_drag_frame() const;
     void drag_frame(QPointF moved);
 
-    // Makes the decoder of one video: the view's tests make stand-ins.
+    // Factory for FFmpeg decode workers (overridable in unit tests).
     using DecoderFactory = std::function<PlaybackDecoder*(const FrameComparison& comparison, FrameSide side,
                                                           long long start_frame, const PreviewColorSettings& colors,
                                                           std::optional<Size> maximum, QObject* parent)>;
 
-    // `ffmpeg`: the FFmpeg to decode with, asked for each start. `zoom`: the
-    // tab's, shared with its still frames.
+    // `ffmpeg` returns the FFmpeg binary path; `zoom` is shared with still frames.
     VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zoom, QWidget* parent = nullptr);
     ~VideoCompareView() override;
 
-    // Whether a video file is there. By default asked of the disk at each
-    // call; the tab gives its FileChecks' (file_checks.h).
+    // File-existence predicate (defaults to filesystem check; tab injects FileChecks).
     using Found = std::function<bool(const std::filesystem::path& path)>;
     static bool found_on_disk(const std::filesystem::path& path);
     void set_found(Found found) { found_ = std::move(found); }
 
-    // Whether a pair can be played, and if not, why (in English, as the
-    // engine's messages are; tr_message translates it): a resolution test,
-    // a file missing (by `found`), or a raw stream whose guessed frame rate
-    // disagrees.
+    // Checks whether `comparison` is playable; on failure returns an English
+    // reason string (translated via tr_message at the UI layer).
     static std::pair<bool, std::string> can_play(const FrameComparison& comparison, const Found& found);
 
-    // Whether the black bars found for `pending` leave its pictures as they
-    // are: none on either side, the size compared at unchanged, and neither
-    // side boxed while they were looked for. Then the frames playing are
-    // the ones the crops give.
+    // True if newly detected black-bar crops leave both sides uncropped and
+    // output dimensions unchanged, so running decoders can keep going.
     static bool crops_change_nothing(const FrameComparison& pending, const FrameComparison& cropped);
-    // Whether `a` and `b` play alike: the same but for the files' facts
-    // nothing playing reads, which come in after the videos are opened:
-    // their bit rates, level, writing library and encoder, and a container
-    // that changes neither whether it is a raw stream nor rawvideo.
+    // True if `a` and `b` are equivalent for playback (ignoring metadata fields
+    // like bitrate, level, encoder tags, and compatible container names that
+    // may arrive after probing).
     static bool plays_alike(const FrameComparison& a, const FrameComparison& b);
-    // For each pair of `wanted`, its place in `playing` if it is there, the
-    // same but for its black bars' crops (found since, or other ones); each
-    // pair of `playing` counts once.
+    // Matches each pair in `wanted` to an index in `playing` ignoring crop
+    // differences (each `playing` entry matched at most once).
     static std::vector<std::optional<int>> matched_pairs(const std::vector<FrameComparison>& playing,
                                                          const std::vector<FrameComparison>& wanted);
 
-    // Shows `comparison` (one of `series`, the pairs that can play) at
-    // `position_ms`. Another test video of the same series keeps the
-    // decoders running; so does a series whose black bars, found since,
-    // change nothing (crops_change_nothing), and, played natively, one with
-    // `comparison` playing already, whose other test videos or crops changed
-    // (NativePool::set_series). False when it cannot be played.
+    // Loads `comparison` (within `series`) at `position_ms`. Reuses running
+    // decoders when switching within the same series, when newly detected crops
+    // are no-ops, or when NativePool can hot-swap the series. Returns false if unplayable.
     bool load(const FrameComparison& comparison, int position_ms, bool playing, const PreviewColorSettings& colors,
               const std::vector<FrameComparison>& series, bool source_native);
-    // Stops playback and shows nothing.
+    // Stops playback and clears the view.
     void clear();
     void set_position(int position_ms);
-    // Playing from the last frame starts again from the first.
+    // Starts/pauses playback (restarting from frame 0 if currently at the end).
     void set_playing(bool playing);
-    // Shows the source's frame (true) or the test video's.
+    // Switches displayed side: true = source, false = distorted test video.
     void show_source(bool showing);
     void set_audio_enabled(bool enabled);
-    // Decodes again if the colours shown change.
+    // Restarts decoding if preview color settings changed.
     void set_color_settings(const PreviewColorSettings& colors);
-    // How many test videos are kept decoding: extra neighbours are stopped,
-    // missing ones started; the pair shown is never touched.
+    // Updates the number of test videos kept decoded in parallel.
     void set_decoded_videos(int count);
-    // Shows the frame again after the zoom, or the part in view, changed.
+    // Updates presentation or decode resolution after zoom/pan changes.
     void zoom_changed();
 
     bool is_playing() const { return is_playing_; }
-    // Whether FFmpeg itself plays the pair (an SDR preview), not native
-    // playback.
+    // True when running on the FFmpeg SDR fallback pool rather than NativePool.
     bool plays_with_ffmpeg() const { return pool_active_; }
-    // Whether playing was asked for (it may still be buffering).
+    // True if playback was requested (even while still buffering).
     bool playback_requested() const { return wanted_playing_; }
-    // Whether a video shown has ended at the frame shown, whatever its
-    // stated length (an estimate where the file states no count): the end
-    // of playback, as the last frame of the shortest video is.
+    // True if either displayed stream reached EOF at the current frame (even
+    // if shorter than the estimated duration).
     bool shown_video_ended() const;
-    // The position shown, in ms from the first frame.
+    // Current playback position in milliseconds from frame 0.
     int position() const;
-    // The decoders still running, those stopping included.
+    // All currently running decode worker threads, including retiring ones.
     std::vector<QThread*> live_workers() const;
-    // Whether frames are fitted to the view, not zoomed.
+    // True when fit-to-view (no explicit zoom factor).
     bool fitted() const { return !zoom_.factor; }
-    // Where a `frame`-pixel picture of the pair is drawn: at the
-    // comparison's scale, so that a source decoded at its own size beside a
-    // smaller encode is drawn at the encode's size, and one of another shape
-    // keeps its shape. Nothing when nothing is loaded.
+    // Computes zoomed draw placement for `frame` scaled to the comparison's
+    // reference dimensions, or nullopt if nothing is loaded.
     std::optional<Placement> zoom_placement(Size frame) const;
-    // The zoom, the view's size, the frame's size and the ratio to use for a
-    // `frame`-pixel picture (by default the comparison's own size).
+    // View size, frame size, and pixel ratio used for zoom calculations.
     struct ZoomContext {
         Zoom::Extent view;
         Zoom::Extent frame;
@@ -186,18 +165,14 @@ public:
     Zoom& zoom() { return zoom_; }
 
     DecoderFactory make_decoder;
-    // Asks whether a video's packets repeat timestamps (gpu_frames.h's
-    // timestamps_repeat_early, given the FFmpeg), off the window's thread:
-    // the view's tests give a stand-in.
+    // Off-thread probe checking whether a file has repeated early timestamps (overridable in tests).
     std::function<bool(const std::string& ffmpeg, const std::filesystem::path& file)> ask_repeats;
-    // The playback clock, in seconds (a stand-in in the tests).
+    // Monotonic playback clock in seconds (overridable in tests).
     std::function<double()> clock;
 #ifdef VML_NATIVE_PLAYBACK
-    // What native playback plays with (decoders, presenter, soundtrack), or
-    // why it cannot run here: the tests give stand-ins.
+    // Factory for NativePool's decoders/presenter/audio (overridable in tests).
     std::function<std::optional<NativePool::Parts>(const PreviewColorSettings& colors, QString& why)> native_parts;
-    // Where a native frame of `comparison`'s `side` is drawn: the part of it
-    // shown and where in the view, in device pixels.
+    // Computes source crop and destination rect in device pixels for native presentation.
     NativeOutput::Placement native_placement(const NativeFrame& frame, const FrameComparison& comparison,
                                              FrameSide side) const;
 #endif
@@ -214,17 +189,17 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
-    friend class PlaybackTest;  // the view's tests (tests/app)
-    friend class NativePool;    // native playback, which plays on the view's clock and limits
-    friend class NativePoolTest;  // its tests (tests/app)
+    friend class PlaybackTest;
+    friend class NativePool;
+    friend class NativePoolTest;
 
-    // What is known of one video FFmpeg plays.
+    // Per-stream state for the FFmpeg fallback decoder pool.
     struct PlayedVideo {
         PlaybackDecoder* decoder = nullptr;
         std::map<long long, FramePixels> frames;
-        std::optional<playback::FfmpegDecoding> decoding;  // once a frame came
+        std::optional<playback::FfmpegDecoding> decoding;  // populated on first frame
         std::optional<QString> failure;
-        bool finished = false;  // its thread has ended: it is kept for its frames
+        bool finished = false;  // worker thread exited; retained for buffered frames
     };
 
     void wake();
@@ -236,18 +211,15 @@ private:
     void check_repeats();
     void restart_decoder(bool realtime);
     void start_ffmpeg(bool realtime, bool keep_frame = false);
-    // Native playback failed: FFmpeg plays on, saying why.
+    // Falls back to FFmpeg playback after a native playback error.
     void native_failed(const std::exception& error);
-    // Whether native playback plays.
+    // True while native playback is active or initializing.
     bool native_active() const;
-    // Advances native playback.
     void native_tick();
-    // Native playback's status, as each tick says it.
     void native_status();
-    // The status for playing or paused now, whichever way it plays: said
-    // before each playing_changed.
+    // Emits current playing/paused status before playing_changed.
     void playing_status();
-    // Sends `status`, where it is not the one sent last.
+    // Emits status_changed only when `status` differs from `last_status_`.
     void say(const PlaybackStatus& status);
     int decoder_limit() const { return 1 + decoded_videos_; }
     FrameComparison source_recipe() const;
@@ -255,13 +227,13 @@ private:
     void launch_missing();
     void stream_failed(const VideoKey& key, PlaybackDecoder* worker, const QString& error);
     void stream_finished(const VideoKey& key, PlaybackDecoder* worker);
-    // The video decoded by `worker`, unless it was stopped since.
+    // Looks up `key` in `pool_` only if still owned by `worker`.
     PlayedVideo* played_by(const VideoKey& key, const PlaybackDecoder* worker);
-    // Stops the decoder of a video taken out of pool_.
+    // Stops and tracks a decoder removed from `pool_`.
     void retire(const PlayedVideo& video);
     long long target_frame() const;
     void tick();
-    // tick's steps.
+    // Helper steps for tick().
     long long paired_target(long long target) const;
     void take_due_frames(long long target, long long paired);
     std::optional<long long> newest_common_frame() const;
@@ -269,20 +241,18 @@ private:
     void show_pair(long long frame, long long target);
     void pool_status();
     void check_end();
-    // Whether the frame shown is the last of the shortest video (check_end's end).
+    // True if the displayed frame is the last frame of the shortest video.
     bool at_end() const;
     void start_audio(long long frame);
     void fell_behind();
     void stop_audio(const char* why = "stopped");
-    // Each change of playback's state, and of the soundtrack's, said once in
-    // the log, as it happens (issues #204, #220): a silent or stuck play then
-    // shows where it stopped.
+    // Deduplicated diagnostic logging for playback and audio state transitions (#204, #220).
     void log_playback(const std::string& state);
     void log_sound(const std::string& state);
-    // The soundtrack's ffplay, ended by itself: said, with why.
+    // Checks if ffplay exited unexpectedly and logs the reason.
     void check_audio_ended();
     void stop_decoder(bool keep_frame = false);
-    // The two videos shown, the source first: nothing for one not decoded now.
+    // Returns [source, distorted] PlayedVideo pointers (nullptr if not in pool).
     std::array<const PlayedVideo*, 2> shown_videos() const;
 
     std::function<std::string()> ffmpeg_;
@@ -291,10 +261,9 @@ private:
     std::optional<FrameComparison> comparison_;
     PreviewColorSettings colors_;
     std::vector<FrameComparison> series_;
-    // The comparison's files being asked whether their packets repeat timestamps (check_repeats).
+    // Async probe checking whether loaded files have repeated early packet timestamps.
     QFutureWatcher<bool>* repeats_check_ = nullptr;
-    // The files asked so far for what is loaded: one ffprobe gave no answer for (it can't read it, or ran out
-    // of time) is not asked again until the next load (load, from a new series; clear).
+    // Files already probed for this series so unreadable/timed-out files are not retried.
     std::set<std::filesystem::path> repeats_asked_;
     int selected_ = 0;
     bool source_native_ = true;
@@ -304,40 +273,36 @@ private:
     bool showing_source_ = false;
     bool audio_enabled_ = true;
     std::optional<platform::ChildProcess> audio_;
-    // Why ffplay can't play the soundtrack was logged (start_audio): once.
+    // Prevents repeating the same ffplay startup failure log.
     bool no_sound_logged_ = false;
     std::string logged_playback_;
     std::string logged_sound_;
-    // The soundtrack held back while the frames are behind the clock
-    // (fell_behind): said in the status, as no sound and why (issue #204).
+    // Audio suppressed while playback is falling behind real time (#204).
     bool sound_held_back_ = false;
-    // The soundtrack is to start (again) with the frames, not before
-    // audio_resume_at_ (playback fell behind until then).
+    // Deferred audio restart once playback keeps up past `audio_resume_at_`.
     bool audio_due_ = false;
     double audio_resume_at_ = 0.0;
-    std::map<VideoKey, PlayedVideo> pool_;  // the videos decoded now
-    StoppingThreads stopping_{*this};  // both players': a decoder still stopping counts against the limit
+    std::map<VideoKey, PlayedVideo> pool_;  // active FFmpeg decoders
+    StoppingThreads stopping_{*this};  // retiring decoders from either path still count against limit
 #ifdef VML_NATIVE_PLAYBACK
     std::unique_ptr<NativePool> native_pool_;
-    // What native playback first needs being made (NativePool::load).
+    // Async initialization of NativePool parts.
     QFutureWatcher<void>* native_loading_ = nullptr;
 #endif
-    // Why FFmpeg plays and not the native player, for start_ffmpeg and the
-    // status; empty: there is none here.
+    // Error string explaining fallback from native playback to FFmpeg (empty if none).
     QString native_problem_;
-    std::vector<WantedVideo> desired_;  // in order: the source, then the test videos
+    std::vector<WantedVideo> desired_;  // source first, then selected and neighbor test videos
     long long clock_frame_ = 0;
     std::optional<double> clock_started_;
     long long presented_ = -1;
     bool buffering_ = true;
     bool pool_active_ = false;
     std::optional<Size> pool_maximum_;
-    std::optional<PlaybackStatus> last_status_;  // nothing said yet: none
+    std::optional<PlaybackStatus> last_status_;
     int decoded_videos_;
     bool on_screen_ = false;
-    // Shown: a pool's surface waits for the view's first paint
-    // (NativePool::reveal); `shows_` counts the shows, so that a reveal
-    // queued for one is not made for the next.
+    // Defers NativePool::reveal() until after this widget's first paint;
+    // `shows_` invalidates stale queued reveals across hide/show cycles.
     bool reveal_after_paint_ = false;
     unsigned shows_ = 0;
     QTimer* pool_timer_ = nullptr;

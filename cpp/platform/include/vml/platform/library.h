@@ -1,5 +1,5 @@
-// Loading a shared library (a DLL on Windows) while the app runs, and finding its functions: how the app uses the
-// libraries it ships beside itself (libvmaf-fast, its Vulkan engine, Vship, the GPU decoders).
+// Runtime dynamic library loading and symbol lookup (used for bundled engines
+// such as libvmaf-fast, vmaf_vulkan, Vship, and native GPU decoders).
 #pragma once
 
 #include <filesystem>
@@ -8,7 +8,7 @@
 
 namespace vml::platform {
 
-// A library could not be loaded, or has no function of a name.
+// Thrown when a dynamic library cannot be loaded or a required symbol is missing.
 class LibraryError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -16,18 +16,17 @@ public:
 
 class DynamicLibrary {
 public:
-    // Any function's address, before it is given its own type.
+    // Generic untyped function pointer returned by find().
     using Function = void (*)();
 
-    // Loads the library at `path`. On Windows the libraries it needs are looked for in its own folder, then in the
-    // system's; on Linux and macOS, the system's loader finds them by its usual rules. Throws LibraryError when it
-    // cannot be loaded, saying why.
+    // Loads the shared library at `path`. On Windows, searches the library's own
+    // directory followed by default system directories; on POSIX, uses dlopen().
+    // Throws LibraryError on failure.
     explicit DynamicLibrary(const std::filesystem::path& path);
 
-    // Loads a library the system has, by its file name: from Windows' system
-    // folder (System32), or wherever the system's loader finds it on Linux
-    // and macOS. For a driver's library, such as NVIDIA's CUDA driver
-    // (nvcuda.dll, libcuda.so.1). Throws LibraryError as the constructor does.
+    // Loads a system-installed library by filename (System32 only on Windows;
+    // standard loader search path on POSIX), e.g. nvcuda.dll or libcuda.so.1.
+    // Throws LibraryError on failure.
     static DynamicLibrary system(const std::string& name);
 
     ~DynamicLibrary();
@@ -36,11 +35,11 @@ public:
     DynamicLibrary(const DynamicLibrary&) = delete;
     DynamicLibrary& operator=(const DynamicLibrary&) = delete;
 
-    // The exported function `name`, or nullptr when the library has none.
+    // Looks up exported symbol `name`, returning nullptr if not found.
     Function find(const char* name) const;
 
-    // The exported function `name` as a pointer of type F, such as
-    // int (*)(int, int). Throws LibraryError when the library has none.
+    // Looks up exported symbol `name` and casts it to function pointer type `F`.
+    // Throws LibraryError if the symbol is missing.
     template <typename F>
     F function(const char* name) const {
         const Function found = find(name);
@@ -50,22 +49,21 @@ public:
         return reinterpret_cast<F>(found);
     }
 
-    // Keeps the library loaded until the process ends, whatever unloads it
-    // later (this object's end included): for a library a thread left
-    // running may still be in. Whether it could.
+    // Pins the library in memory for the lifetime of the process so unloading
+    // this object cannot unmap code still executing on a detached thread.
+    // Returns true if pinning succeeded.
     bool keep_loaded() const;
 
     const std::filesystem::path& path() const { return path_; }
 
-    // The system's own handle of the library (an HMODULE on Windows), for a
-    // library that is handed another one to use.
+    // Underlying OS handle (HMODULE on Windows, dlopen handle on POSIX).
     void* native_handle() const { return handle_; }
 
 private:
     DynamicLibrary() = default;
 
     std::filesystem::path path_;
-    std::string path_text_;  // for messages
+    std::string path_text_;  // Cached UTF-8 path for error messages.
     void* handle_ = nullptr;
 };
 

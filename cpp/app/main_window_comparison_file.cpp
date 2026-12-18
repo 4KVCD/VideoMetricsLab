@@ -1,8 +1,5 @@
-// The Videos list as a comparison file (.comparison.json,
-// docs/COMPARISON_LIST.md), the format of the command line's --save-list
-// and --list: Save comparison writes the reference and the rows, so that
-// `vml-cli compare --list` compares exactly them; Open comparison lists a
-// file's again, the command line's too.
+// Save/open comparison list files (.comparison.json, docs/COMPARISON_LIST.md),
+// interoperable with `vml-cli compare --save-list` and `--list`.
 #include "main_window.h"
 
 #include <QFileInfo>
@@ -21,13 +18,13 @@ namespace {
 
 QString comparison_file_filter() { return app::tr("Comparison files (*.comparison.json)"); }
 
-// Named as Save comparison names it: a file the command line's --save-list
-// wrote under another name opens through Open comparison only.
+// Matches the standard extension used by Save comparison (CLI --save-list
+// files with arbitrary names can still be opened via Open comparison).
 bool is_comparison_file(const std::filesystem::path& path) {
     return name_of(path).endsWith(QStringLiteral(".comparison.json"), Qt::CaseInsensitive);
 }
 
-// `paths`' file names, one a line, for a note of what was left out.
+// Joins basenames with newlines for summary notices.
 QString names_of(const std::vector<std::filesystem::path>& paths) {
     QStringList names;
     for (const std::filesystem::path& path : paths) {
@@ -36,8 +33,7 @@ QString names_of(const std::vector<std::filesystem::path>& paths) {
     return names.join('\n');
 }
 
-// What prepare_list_for_saving left out, said by why: nothing where it
-// left out nothing.
+// Formats reasons why entries were excluded by prepare_list_for_saving(), or empty if none.
 QString left_out_note(const LeftOutOfList& left_out) {
     QStringList parts;
     const auto add = [&parts](const QString& why, const std::vector<std::filesystem::path>& paths) {
@@ -52,8 +48,7 @@ QString left_out_note(const LeftOutOfList& left_out) {
     return parts.join("\n\n");
 }
 
-// Open's question before it replaces what the list holds, naming only what
-// is there: nothing where the list is empty.
+// Builds the confirmation prompt before replacing the current list, or empty if already empty.
 QString replace_question(bool has_reference, long long videos) {
     if (has_reference && videos == 0) {
         return app::tr("Replace the reference with the comparison's?");
@@ -69,8 +64,7 @@ QString replace_question(bool has_reference, long long videos) {
     return {};
 }
 
-// The metrics `list` asks for that `hidden` hides: a plane asks for its
-// metric.
+// Returns hidden parent metrics requested by `list` (mapping plane keys to their parent metric).
 std::set<std::string> asked_hidden(const ComparisonList& list, const std::set<std::string>& hidden) {
     std::set<std::string> asked;
     for (const ComparisonEntry& entry : list.entries) {
@@ -112,10 +106,8 @@ ComparisonList MainWindow::list_of_rows() const {
     list.reference_film_grain = rows_.reference()->with_film_grain;
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         ComparisonEntry entry = entry_of(*row_data);
-        // Not a hidden metric's tick, which the row keeps for when it is
-        // shown again: the command line would calculate it, though the
-        // window does not (the Specialized metrics are ticked and hidden at
-        // first).
+        // Exclude hidden metrics (even if ticked in RowData) so the CLI calculates
+        // the same set of metrics the GUI would.
         std::erase_if(entry.metrics, [this](const std::string& key) { return !metrics_.metric_shown(key); });
         list.entries.push_back(std::move(entry));
     }
@@ -129,8 +121,7 @@ void MainWindow::on_save_comparison() {
                         app::tr("A comparison needs a reference and at least one test video."));
         return;
     }
-    // A video not read yet has no film grain choice to save: the computer
-    // that opens the file would make it with its own Settings.
+    // Wait until probing finishes so each video's film-grain choice is known and saved.
     if (reading_reference() || reading_videos()) {
         dialogs_.inform(app::tr("Videos are still being read"),
                         app::tr("Save the comparison once they are read: each video's film grain choice is saved "
@@ -169,9 +160,8 @@ void MainWindow::on_save_comparison() {
 }
 
 std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList& paths) {
-    // A comparison file dropped alone is opened; dropped with other files
-    // it is left out of them with a note, as whether the drop meant to
-    // replace the list or add to it is unclear.
+    // Open a single dropped .comparison.json directly; reject comparison files
+    // mixed with videos (ambiguous whether to replace or append).
     std::vector<std::filesystem::path> videos;
     std::vector<std::filesystem::path> comparisons;
     for (const QString& path : paths) {
@@ -190,7 +180,7 @@ std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList&
 }
 
 void MainWindow::on_open_comparison() {
-    // All files too: the command line's --save-list writes any name.
+    // Allow "All files" since `vml-cli --save-list` can write arbitrary filenames.
     const QString chosen =
         dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter() + ";;" + app::tr("All files (*)"));
     if (!chosen.isEmpty() && !too_late_to_change()) {
@@ -199,8 +189,7 @@ void MainWindow::on_open_comparison() {
 }
 
 void MainWindow::open_comparison(const std::filesystem::path& file) {
-    // Read with what a new row starts with: where and with what it runs
-    // (threads, GPUs, decoders) is this computer's, not the file's.
+    // Inherit machine-local execution defaults (threads, GPUs, decoders) from default_options_.
     ComparisonList list;
     try {
         list = read_comparison_list(file, default_options_, automatic_perceptual_backends);
@@ -216,11 +205,9 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     }
     remove_all_rows();
     set_reference(std::nullopt, ReferenceFrom::start_over);
-    show_metrics_of(list);  // with no rows yet, so no row is redrawn or looked up again for it
+    show_metrics_of(list);  // Reveal hidden metrics before rows exist to avoid redundant redraws/lookups.
     choose_source(list.reference);
-    // The test videos are read as Add files reads them, each row given its
-    // entry's choices; the variants and resolution tests wait until the
-    // reference and their videos are read (add_listed_variants).
+    // Add primary video rows now; variants and resolution tests wait until probing finishes (add_listed_variants).
     std::vector<std::filesystem::path> videos;
     for (const ComparisonEntry& entry : list.entries) {
         if (!entry.media_path) {
@@ -236,31 +223,25 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
         }
         const std::optional<int> row = row_index_of_path(entry.path);
         if (!row || !taken.insert(entry.path).second) {
-            opening_list_->not_added.push_back(entry.path);  // one row per video
+            opening_list_->not_added.push_back(entry.path);  // Deduplicate: one primary row per video.
             continue;
         }
         RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
         take_entry(row_data, entry);
-        // The file's range and leads are its reference's: they go with it, also where another one is chosen
-        // before it is read.
+        // Bind the list's range and leads to its reference so switching references clears them.
         row_data.given_range = entry.options.compared_range();
         row_data.paired_with = {.path = opening_list_->list.reference, .fps = 0.0};
         row_data.film_grain_from_list = entry.with_film_grain;
         set_row_metrics(*row);
     }
-    // Again with the entries' choices: the lookup add_test_videos started
-    // asked with the defaults, and its answer is refused.
+    // Re-run cache lookup with the loaded entry options (superseding the default-options lookup from add_test_videos).
     start_cache_lookup(videos);
-    on_table_selection_changed();  // the Options panel shows the selected row's
+    on_table_selection_changed();  // Sync Options panel to the selected row.
 }
 
 void MainWindow::show_metrics_of(const ComparisonList& list) {
-    // A file the command line's --save-list wrote, or one saved where a
-    // metric was shown, can ask for a metric hidden here (the Specialized
-    // metrics are hidden at first). Left hidden, its tick would stay and the
-    // window would quietly not calculate it, where `vml-cli compare --list`
-    // does. Planes follow their metric and Settings' Y, U and V choice; a
-    // plane the file asks for asks for its metric.
+    // Unhide any hidden metrics (e.g. Specialized metrics) requested by the list
+    // so the GUI calculates the same metrics as `vml-cli compare --list`.
     const std::set<std::string> asked = asked_hidden(list, hidden_metrics_);
     std::set<std::string> shown;
     for (const MetricColumn& item : metric_columns()) {
@@ -269,7 +250,7 @@ void MainWindow::show_metrics_of(const ComparisonList& list) {
         }
     }
     QStringList names;
-    for (const MetricColumn& item : metric_columns()) {  // named in the window's order
+    for (const MetricColumn& item : metric_columns()) {  // Preserve UI display order.
         if (asked.contains(item.key)) {
             shown.insert(item.key);
             names << qt_text(metric_definition(item.key).label);
@@ -282,13 +263,8 @@ void MainWindow::show_metrics_of(const ComparisonList& list) {
 }
 
 void MainWindow::add_listed_variants() {
-    // The comparison being opened, once the reference and its videos are
-    // read: its variants (made from a read video) and resolution tests (of
-    // the read reference) added, and the rows put in the file's order, so
-    // that saving it again writes the same file. Videos added meanwhile
-    // come after them; they also make this wait for their reading, and a
-    // run started meanwhile (with them unticked) for its end, as rows are
-    // not added during a run.
+    // Deferred second stage of open_comparison(): once probing finishes (and no
+    // run is active), add variant/resample rows and reorder rows to match the file.
     if (!opening_list_ || !rows_.reference() || reading_reference() || reading_videos() || run_active_) {
         return;
     }
@@ -306,19 +282,18 @@ void MainWindow::add_listed_variants() {
             add_resample_row(entry, true);
             continue;
         }
-        // The row it is a variant of: the one it names, or for the other
-        // scale direction its video's.
+        // Locate the parent row this variant derives from (CVVDP display, film-grain twin, or opposite scale).
         const std::filesystem::path& of = entry.cvvdp_display_of     ? *entry.cvvdp_display_of
                                           : entry.film_grain_twin_of ? *entry.film_grain_twin_of
                                                                      : *entry.media_path;
         const std::optional<int> row = row_index_of_path(of);
         if (!row || !rows_[static_cast<std::size_t>(*row)]->video_info) {
-            opening.not_added.push_back(entry.path);  // its video could not be read, or was removed
+            opening.not_added.push_back(entry.path);  // Parent video failed to probe or was removed.
             continue;
         }
         const int added = add_companion_row(*row, entry);
         if (const ComparedRange range = entry.options.compared_range(); !range.whole()) {
-            rows_[static_cast<std::size_t>(added)]->given_range = range;  // the file's own, as its video's
+            rows_[static_cast<std::size_t>(added)]->given_range = range;
         }
     }
     videos_->reorder(listed_order(
@@ -327,10 +302,7 @@ void MainWindow::add_listed_variants() {
     if (opening.not_added.empty()) {
         return;
     }
-    // Said once what called this is done: as a run ends, the run let go and
-    // its end said, which waited for the answer. The frame rates are asked
-    // first: the read's end posts their question too (on_lane_probed), which
-    // would open over this.
+    // Defer the modal notice to the next tick (after any pending frame-rate prompts).
     QTimer::singleShot(0, this, [this, names = names_of(opening.not_added)] {
         ask_new_frame_rates();
         if (closing_) {

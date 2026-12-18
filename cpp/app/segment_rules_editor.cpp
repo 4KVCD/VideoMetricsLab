@@ -42,14 +42,13 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     none_ = new QLabel(app::tr("No condition yet: the Worst Frames tab starts from the metric shown."));
     theme::style(none_, "color: {muted};");
     layout->addWidget(none_);
-    // Shown or hidden once in the layout: shown with no parent, a label is a
-    // window of its own, which flashed on screen as Settings first opened.
+    // Set visibility only after parenting via addWidget() so Qt never flashes `none_` as a top-level window.
     none_->setVisible(!at_least_one_);
     auto* add_button = new QPushButton(app::tr("Add condition"));
     add_button_ = add_button;
     add_button->setEnabled(!keys_.empty());
     connect(add_button, &QPushButton::clicked, this, [this] {
-        // The first metric no condition names yet, or the first.
+        // Default to the first metric not already used in another condition, else the first metric.
         std::string key = keys_.front();
         for (const std::string& candidate : keys_) {
             if (std::none_of(conditions_.begin(), conditions_.end(), [&candidate](const ConditionRow& row) {
@@ -69,7 +68,7 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     auto* form = new QFormLayout;
     form_ = form;
     form->setContentsMargins(0, 0, 0, 0);
-    // The fields as wide as they need, not the window's width.
+    // Keep spin boxes and combos at their natural widths instead of stretching across the window.
     form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
     combine_combo_ = new QComboBox;
     combine_combo_->addItem(app::tr("any condition holds"));
@@ -169,9 +168,8 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
         entry.metric->addItem(qt_text(metric_definition(key).label), QString::fromStdString(key));
     }
     row_layout->addWidget(entry.metric);
-    // Below for most metrics; above for those whose worst are their highest
-    // (Butteraugli, CAMBI, CIEDE2000), or to find what is better than it
-    // need be (vmaf>98).
+    // Default is "<" for higher-is-better metrics and ">" for lower-is-better metrics
+    // (Butteraugli, CAMBI, CIEDE2000), but either direction can be chosen manually.
     entry.comparison = new QComboBox;
     entry.comparison->addItem(app::tr("is below"), QStringLiteral("<"));
     entry.comparison->addItem(app::tr("is above"), QStringLiteral(">"));
@@ -202,7 +200,7 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
     conditions_.push_back(entry);
     none_->setVisible(false);
     show_removable();
-    order_tabs();  // made after the options: Tab reaches it where it is shown
+    order_tabs();  // Insert the newly created row into visual tab order before the options form
 }
 
 void SegmentRulesEditor::set_condition_metric(ConditionRow& row, const WeakCondition& condition) {
@@ -211,19 +209,16 @@ void SegmentRulesEditor::set_condition_metric(ConditionRow& row, const WeakCondi
         const QSignalBlocker blocker(row.metric);
         row.metric->setCurrentIndex(row.metric->findData(QString::fromStdString(condition.key)));
     }
-    // As the condition says: a metric picked anew starts from its own
-    // direction (starting_condition), a saved text keeps its own.
+    // Apply the condition's direction (newly picked metrics use their default via starting_condition).
     {
         const QSignalBlocker blocker(row.comparison);
         row.comparison->setCurrentIndex(condition.comparison == '>' ? 1 : 0);
     }
     const QSignalBlocker blocker(row.threshold);
-    // The metric's usual decimals, or more where the value has them (one
-    // written by hand, vmaf<80.125), up to 6: a box rounds what it is given,
-    // and a value rounded would be saved so at the next edit.
+    // Expand spin-box precision up to 6 decimals when needed so hand-edited thresholds
+    // (e.g. vmaf<80.125) are not silently rounded on load.
     row.threshold->setDecimals(threshold_decimals(condition.threshold, definition.decimals));
-    // A step of about a hundredth of the scale: 1 for VMAF's 0-100, 0.01
-    // for SSIM's 0-1.
+    // Pick a step ~1% of the threshold scale (1 for 0-100 VMAF, 0.01 for 0-1 SSIM).
     const double magnitude = std::abs(condition.threshold);
     row.threshold->setSingleStep(magnitude >= 10.0 ? 1.0 : magnitude >= 1.0 ? 0.1 : 0.01);
     row.threshold->setValue(condition.threshold);
@@ -231,7 +226,7 @@ void SegmentRulesEditor::set_condition_metric(ConditionRow& row, const WeakCondi
 
 void SegmentRulesEditor::remove_condition(QWidget* row) {
     if (at_least_one_ && conditions_.size() <= 1) {
-        return;  // one condition at least: without, nothing is weak
+        return;  // Keep at least one condition when required
     }
     std::erase_if(conditions_, [row](const ConditionRow& entry) { return entry.row == row; });
     row->deleteLater();
@@ -244,8 +239,7 @@ void SegmentRulesEditor::show_removable() {
     if (!at_least_one_) {
         return;
     }
-    // Greyed rather than doing nothing on a click: without a condition
-    // nothing is weak.
+    // Disable Remove when only one condition remains so the user gets a tooltip instead of a silent no-op.
     const bool last = conditions_.size() <= 1;
     for (const ConditionRow& row : conditions_) {
         row.remove->setEnabled(!last);

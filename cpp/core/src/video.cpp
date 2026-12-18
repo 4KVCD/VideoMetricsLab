@@ -22,7 +22,7 @@
 namespace vml {
 
 const char* crop_mode_text(CropMode mode) {
-    // The words are string literals, so each view's data ends with its text.
+    // Choice words are string literals, so word.data() is null-terminated.
     const Choice<CropMode>* choice = choice_of(crop_mode_choices, mode);
     return choice == nullptr ? "none" : choice->word.data();
 }
@@ -68,7 +68,7 @@ long long VideoInfo::estimated_frame_count() const {
     if (nb_frames > 0) {
         return nb_frames;
     }
-    // Halves go to the even neighbour.
+    // Round half-to-even.
     return std::max(1LL, static_cast<long long>(std::nearbyint(length_seconds() * fps)));
 }
 
@@ -76,7 +76,7 @@ void VideoInfo::set_frame_rate(double frames_per_second) {
     timed_raw = true;
     fps = nominal_fps = average_fps = frames_per_second;
     duration = static_cast<double>(nb_frames) / frames_per_second;
-    // A raw stream's file is its video and nothing else.
+    // Raw streams have no container overhead, so file size equals stream size.
     std::error_code unknown;
     const std::uintmax_t bytes = std::filesystem::file_size(path, unknown);
     bit_rate = unknown || duration <= 0 ? 0 : std::llround(static_cast<double>(bytes) * 8 / duration);
@@ -108,9 +108,8 @@ void VideoInfo::take_current_reading(const VideoInfo& read) {
 }
 
 bool VideoInfo::is_raw_stream() const {
-    // FFmpeg's demuxers of bare elementary streams, which carry no timestamps
-    // (a .mjpeg file is read as jpeg_pipe, a run of JPEG pictures), and of
-    // raw pictures (rawvideo, a .yuv file).
+    // FFmpeg demuxers for bare elementary bitstreams (no timestamps; .mjpeg uses jpeg_pipe)
+    // and headerless raw YUV (rawvideo).
     constexpr std::array<std::string_view, 19> raw_stream_formats{
         "h264", "hevc", "vvc",   "evc",       "av1",  "obu",  "mpegvideo", "m4v", "h263",   "h261",
         "vc1",  "dirac", "cavsvideo", "avs2", "avs3", "mjpeg", "jpeg_pipe", "apv", "rawvideo"};
@@ -129,8 +128,7 @@ bool VideoInfo::full_range() const {
 std::vector<std::string> VideoInfo::input_options() const {
     std::vector<std::string> options;
     if (scaled_to) {
-        // Without it, FFmpeg would rebuild its filters at the size change,
-        // starting a metric's filter again, or its own scale.
+        // Prevent FFmpeg from reinitializing the filter graph mid-stream (which would reset metrics).
         options = {"-reinit_filter", "0"};
     }
     const std::vector<std::string> reading = probe_options();
@@ -144,13 +142,11 @@ std::vector<std::string> VideoInfo::probe_options() const {
         return options;
     }
     if (format_name == "rawvideo") {
-        // Pictures and nothing else, of the size and format the command line
-        // gave.
+        // Headerless raw video requires explicit dimensions and pixel format.
         options.insert(options.end(), {"-f", "rawvideo", "-video_size",
                                        std::to_string(width) + "x" + std::to_string(height), "-pixel_format", pix_fmt});
     }
-    // The rate as a double's shortest exact text: FFmpeg turns it back into
-    // the fraction it came from (24000/1001 for 23.976023976023978).
+    // Shortest exact float representation so FFmpeg recovers the rational rate (e.g., 24000/1001).
     options.insert(options.end(), {"-framerate", python_repr(fps)});
     return options;
 }

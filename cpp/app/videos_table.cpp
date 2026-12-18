@@ -33,8 +33,8 @@ namespace vml::app {
 
 namespace {
 
-// A file name split into its runs of digits and of other text, for sorting "clip 9" before "clip 10": the text
-// casefolded, the digits compared as numbers.
+// Splits a filename into alternating case-folded text runs (even indices) and
+// digit runs (odd indices) for natural sorting (e.g. "clip 9" < "clip 10").
 std::vector<QString> natural_parts(const QString& name) {
     std::vector<QString> parts{QString()};
     bool digits = false;
@@ -51,7 +51,7 @@ std::vector<QString> natural_parts(const QString& name) {
     return parts;
 }
 
-// The number a run of digits is, of any length and in any script's digits: its digits' values, without leading zeros.
+// Extracts Unicode digit values with leading zeros stripped for arbitrary-length comparison.
 std::vector<int> digit_values(const QString& digits) {
     std::vector<int> values;
     for (const QChar c : digits) {
@@ -62,7 +62,7 @@ std::vector<int> digit_values(const QString& digits) {
     return values;
 }
 
-// Compares the parts in turn: the text parts (even places) as text, the digit parts (odd places) as whole numbers.
+// Natural-order comparator over `natural_parts()` output.
 bool natural_less(const std::vector<QString>& a, const std::vector<QString>& b) {
     for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
         if (i % 2 == 0) {
@@ -83,7 +83,7 @@ bool natural_less(const std::vector<QString>& a, const std::vector<QString>& b) 
     return a.size() < b.size();
 }
 
-// What a column sorts a row by: one kind for every row of a column.
+// Per-column sort key variant (all rows in a given column use the same alternative).
 using SortKey = std::variant<std::vector<QString>, std::tuple<long long, double, double>, long long, int, QString,
                              double>;
 
@@ -97,10 +97,8 @@ bool sort_less(const SortKey& a, const SortKey& b) {
     return a < b;
 }
 
-// Each look (row_cells.h) written to its cell's item by apply(), with the
-// calls the window's writers made, in their order and no others: a role
-// written otherwise (a QColor for a QBrush, an empty icon) would change what
-// a theme switch or a screen reader reads.
+// Applies CellForeground to an item, preserving the exact QColor vs. QBrush
+// role representation expected by theme::recolour() and Qt item views.
 void write_foreground(QTableWidgetItem& item, const CellForeground& foreground) {
     switch (foreground.write) {
     case CellForeground::Write::keep:
@@ -117,15 +115,11 @@ void write_foreground(QTableWidgetItem& item, const CellForeground& foreground) 
     }
 }
 
-// A cell's text as a screen reader reads it where it warns: the warning
-// sign first, as the cell shows the app's warning glyph (warning_icon), not
-// the font's sign.
+// Prepends U+26A0 for screen readers when a cell displays our drawn warning_icon().
 QString warned_text(const QString& text) { return QString::fromUtf8("\xE2\x9A\xA0 ") + text; }
 
 void apply(QTableWidgetItem& item, const MetricCellLook& look) {
-    // Each kind's calls in the order its cell always had them. Taking the
-    // check state's value away is what removes the tick box: Qt draws one for
-    // any item that has the role set at all.
+    // Clearing CheckStateRole with an invalid QVariant removes Qt's checkbox.
     switch (look.kind) {
     case MetricCellLook::Kind::score: {
         item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
@@ -203,10 +197,8 @@ void apply(QTableWidgetItem& item, const InfoLook& look) {
     write_foreground(item, look.foreground);
 }
 
-// What sets the width of a column fitted to its contents: a cell's text, and
-// whether the warning glyph is beside it (its room comes and goes with it).
-// Whether the icon is null, not the icon itself: warning_icon() may make a
-// new QIcon each time, which would never compare equal.
+// Snapshot of width-affecting cell properties (text + icon presence; comparing
+// QIcon directly is unreliable since warning_icon() may return fresh instances).
 std::pair<QString, bool> fitted_content(const QTableWidgetItem& item) { return {item.text(), item.icon().isNull()}; }
 
 }  // namespace
@@ -218,15 +210,14 @@ VideosTable::VideosTable(Window window) : window_(std::move(window)) {
 }
 
 VideosTable::~VideosTable() {
-    // The delegate is the table's, which outlives this: its marks must not
-    // ask a table gone.
+    // Detach callbacks on `marks_` since `table_` outlives VideosTable.
     if (marks_ != nullptr) {
         marks_->tooltip = nullptr;
         marks_->off = nullptr;
     }
 }
 
-// --------------------------------------------------------------- building
+// --------------------------------------------------------------- Construction
 
 void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function<void()>& show_columns) {
     std::vector<int> other_columns{col_remove, col_check, col_info, col_black_bars, col_scaling, col_bitrate};
@@ -234,26 +225,24 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
         other_columns.push_back(item.column);
     }
     table_ = new FillColumnTable(0, column_count, col_path, other_columns);
-    table_->installEventFilter(this);  // its FontChange: the fitted columns fitted again
+    table_->installEventFilter(this);  // refits content columns on FontChange
     table_->setAccessibleName(app::tr("Test videos"));
-    table_->keep_a_row_selected();  // the Options panel always has a row to show
+    table_->keep_a_row_selected();  // keep Options panel populated
     build_header(header_ticks);
     build_marks();
-    // What each metric measures, as Add/remove metrics says (metric_tip): a
-    // plane's says whose plane it is. Wrapped here: WrapLongToolTips wraps
-    // an item's tooltip by the item under the mouse, which a header has none of.
+    // Pre-wrap header tooltips since WrapLongToolTips only handles item views, not headers.
     for (const MetricColumn& item : metric_columns()) {
         table_->horizontalHeaderItem(item.column)->setToolTip(wrapped_tool_tip(metric_tip(item.key)));
     }
     table_->verticalHeader()->setVisible(false);
-    // Kept as a column, but not shown: cropping is in the row's options.
+    // Black-bars column stays hidden; crop controls live in the row Options panel.
     table_->setColumnHidden(col_black_bars, true);
     header_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(header_, &QWidget::customContextMenuRequested, this,
             [this](const QPoint& position) { emit header_menu_requested(header_->mapToGlobal(position)); });
     show_columns();
 
-    // A selected row's best and worst scores keep their green and red (Highlight best/worst scores).
+    // Preserve best/worst cell highlights on selected rows.
     table_->setItemDelegate(new MarkedCellDelegate(table_));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -263,23 +252,19 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
             [this](const QPoint& position) { emit menu_requested(position); });
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { emit selection_changed(); });
     connect(table_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) { on_item_changed(item); });
-    // Files dropped from a file manager are added, and rows dragged within
-    // the table are reordered; a click on a heading (not on a metric's tick
-    // box) sorts by that column, and another click reverses the order.
+    // Enable external file drops, internal row drag-reordering, and header sorting.
     table_->setDragEnabled(true);
     table_->setDragDropMode(QAbstractItemView::DragDrop);
     table_->setDropIndicatorShown(false);
     connect(table_, &FillColumnTable::filesDropped, this, [this](const QStringList& paths) { emit files_dropped(paths); });
     connect(table_, &FillColumnTable::rowsMoved, this,
             [this](const QList<int>& rows, int target) { emit rows_dragged(rows, target); });
-    quick_clicks_count(header_);  // not on a tick box, which each click ticks (CheckableHeaderView)
+    quick_clicks_count(header_);  // treat rapid header double-clicks as sort clicks
     connect(header_, &QHeaderView::sectionClicked, this, [this](int column) { emit heading_clicked(column); });
 
-    // Every column can be resized by dragging, File name included, which
-    // also fills whatever space is left over (FillColumnTable).
+    // All columns are user-resizable; File name also expands to fill spare width.
     header_->setSectionResizeMode(QHeaderView::Interactive);
-    // File name and Media info grow with the window, so their headings stay
-    // above their content.
+    // Left-align File name and Media info headers to match their cell content.
     for (const int column : {static_cast<int>(col_path), static_cast<int>(col_info)}) {
         if (QTableWidgetItem* item = table_->horizontalHeaderItem(column)) {
             item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -288,11 +273,9 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
     header_->setStretchLastSection(false);
     table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     fit_to_headings();
-    // The remove mark, the tick box and File name stay in place while the
-    // metrics scroll sideways, so a row's scores are always beside its name.
+    // Pin remove icon, run checkbox, and File name while metric columns scroll horizontally.
     table_->freeze_leading_columns(3);
-    // After the frozen columns' view has its own hold on the model: rows
-    // removed are seen by it first.
+    // Connect after freeze_leading_columns() so the frozen view updates first on row removal.
     connect(table_->model(), &QAbstractItemModel::rowsRemoved, this, [this] { schedule_best_worst(); });
 }
 
@@ -300,23 +283,18 @@ void VideosTable::build_header(const QMap<int, bool>& header_ticks) {
     header_ = new CheckableHeaderView(header_ticks, table_);
     table_->setHorizontalHeader(header_);
     lay_out_metric_columns();
-    // A metric's heading dragged to another place moves the metric in every
-    // list; the marks, the tick box and File name are under the frozen
-    // columns' own heading (freeze_leading_columns), which does not move.
+    // Allow dragging metric columns to reorder them (frozen leading columns stay fixed).
     header_->setSectionsMovable(true);
     connect(header_, &QHeaderView::sectionMoved, this, [this](int column) { on_column_moved(column); });
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { lay_out_metric_columns(); });
     connect(header_, &CheckableHeaderView::sectionToggled, this,
             [this](int column, bool checked) { emit header_tick_toggled(column, checked); });
-    // The centred headings on two lines where that makes them narrower, so a
-    // long name takes less of the row's width (measured in the header's bold,
-    // as Qt measures a heading). The checkbox's room on both sides is in the
-    // header's size (CheckableHeaderView::sectionSizeFromContents).
+    // Wrap long centered headers onto two lines using bold metrics to keep columns compact.
     QFont heading_font = header_->font();
     heading_font.setBold(true);
     const QFontMetrics heading_metrics(heading_font);
     const auto two_lines = [&heading_metrics](const QString& text) { return two_line_heading(text, heading_metrics); };
-    QStringList headings(column_count);  // the tick box's and the remove mark's stay empty
+    QStringList headings(column_count);  // col_remove and col_check have empty headers
     headings[col_path] = app::tr("File name");
     headings[col_info] = app::tr("Media info");
     headings[col_black_bars] = two_lines(app::tr("Black bars"));
@@ -329,8 +307,7 @@ void VideosTable::build_header(const QMap<int, bool>& header_ticks) {
 }
 
 void VideosTable::build_marks() {
-    // A row's remove mark first, at the start of its row, as Metric Graphs'
-    // lines have it; frozen with the tick box and File name.
+    // Configure the leading remove-icon column (frozen with checkbox and File name).
     marks_ = new RemoveMarkDelegate(table_);
     marks_->tooltip = [this](const QModelIndex& index) {
         const QTableWidgetItem* name = table_->item(index.row(), col_path);
@@ -340,7 +317,7 @@ void VideosTable::build_marks() {
     };
     marks_->off = [this](const QModelIndex&) { return window_.removal_locked(); };
     table_->setItemDelegateForColumn(col_remove, marks_);
-    table_->unselecting_columns = {col_remove};  // a press on the mark leaves the selection
+    table_->unselecting_columns = {col_remove};  // clicking remove should not change selection
     RemoveMarkDelegate::track_hover(table_);
     connect(table_, &QAbstractItemView::clicked, this, [this](const QModelIndex& index) {
         if (index.row() >= static_cast<int>(window_.rows.size())) {
@@ -353,11 +330,8 @@ void VideosTable::build_marks() {
 }
 
 void VideosTable::fit_to_headings() {
-    // Never narrower than the heading needs: an empty table would clip its
-    // headings ("Video bitrate" at 65 px showed as "'ideo bitrat"). Measured
-    // for hidden columns too: Qt's size hint of a hidden section is 0, so the
-    // metrics hidden at first, shown later, kept a guessed width and their
-    // headings were cut at both ends.
+    // Size every column (including hidden ones, whose Qt sizeHint is 0) to at
+    // least its heading width so unhiding metrics later does not clip labels.
     std::map<int, int> starting_widths{
         {col_remove, 26}, {col_check, 28}, {col_info, 150}, {col_black_bars, 78}, {col_scaling, 90}, {col_bitrate, 65},
     };
@@ -367,9 +341,8 @@ void VideosTable::fit_to_headings() {
     for (const auto& [column, width] : starting_widths) {
         table_->setColumnWidth(column, std::max(width, header_->content_size(column).width()));
     }
-    // As tall as the tallest heading, hidden ones included: Qt's own height
-    // counts only the shown ones, so showing a two-line heading would make
-    // the header grow under the user.
+    // Fix minimum header height across all columns (including hidden ones) so
+    // unhiding a two-line header does not resize the header bar mid-session.
     int height = 0;
     for (int column = 0; column < table_->columnCount(); ++column) {
         height = std::max(height, header_->content_size(column).height());
@@ -402,11 +375,10 @@ void VideosTable::on_column_moved(int column) {
     }
     const MetricColumn* moved = metric_column_of(column);
     if (moved == nullptr || metric_definition(moved->key).is_plane()) {
-        lay_out_metric_columns();  // back to its place
+        lay_out_metric_columns();  // snap non-metric or plane columns back
         return;
     }
-    // The metrics as their headings now stand, hidden ones where they were;
-    // one dropped among the video's columns comes first.
+    // Collect primary metrics in their new visual order.
     std::vector<std::pair<int, std::string>> placed;
     for (const MetricColumn& item : metric_columns()) {
         if (!metric_definition(item.key).is_plane()) {
@@ -419,12 +391,11 @@ void VideosTable::on_column_moved(int column) {
         order.push_back(std::move(key));
     }
     emit metric_moved(order);
-    lay_out_metric_columns();  // its planes after it, the video's columns back in place
+    lay_out_metric_columns();  // restore fixed columns and group planes after parent metrics
 }
 
 void VideosTable::on_item_changed(QTableWidgetItem* item) {
-    // A metric tick box in the table was clicked, or not: itemChanged also
-    // comes for the table's own writes and for any other column.
+    // Filter itemChanged down to actual user clicks on per-row metric checkboxes.
     if (syncing_) {
         return;
     }
@@ -434,21 +405,20 @@ void VideosTable::on_item_changed(QTableWidgetItem* item) {
     }
     const int row = item->row();
     if (row >= static_cast<int>(window_.rows.size())) {
-        return;  // a row still being built: its boxes are filled in after
+        return;  // row is still being appended
     }
     if (!(item->flags() & Qt::ItemIsUserCheckable)) {
-        return;  // a cell showing a score or live progress, not a tick box
+        return;  // score or progress cell, not a checkbox
     }
     const bool ticked = item->checkState() == Qt::Checked;
     if (ticked == row_metric_enabled(*window_.rows[static_cast<std::size_t>(row)], column)) {
-        // itemChanged also fires for text, colour and font edits: only a box
-        // that now disagrees with the row it stands for is a click.
+        // Ignore non-checkbox edits (text, color, font) that also trigger itemChanged.
         return;
     }
     emit metric_ticked(row, column, ticked);
 }
 
-// --------------------------------------------------------------- the list
+// --------------------------------------------------------- Row list mutations
 
 int VideosTable::append(std::shared_ptr<RowData> row_data) {
     const int row = table_->rowCount();
@@ -458,11 +428,11 @@ int VideosTable::append(std::shared_ptr<RowData> row_data) {
     check_item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     check_item->setCheckState(Qt::Checked);
     table_->setItem(row, col_check, check_item);
-    // The remove mark's cell, for what a screen reader says of it (new_item).
+    // Screen-reader item backed by RemoveMarkDelegate::tooltip.
     table_->setItem(row, col_remove, marks_->new_item());
 
     auto* path_item = new QTableWidgetItem(name_of(row_data->path));
-    path_item->setToolTip(text_of(row_data->path));  // the full path on hover
+    path_item->setToolTip(text_of(row_data->path));  // full path on hover
     table_->setItem(row, col_path, path_item);
     table_->setItem(row, col_info, new QTableWidgetItem(app::tr("Probing...")));
     auto* bars_item = new QTableWidgetItem;
@@ -473,7 +443,7 @@ int VideosTable::append(std::shared_ptr<RowData> row_data) {
     for (const MetricColumn& item : metric_columns()) {
         auto* cell = new QTableWidgetItem(QString());
         cell->setTextAlignment(Qt::AlignCenter);
-        // Coloured by the best/worst highlighting alone from here on.
+        // Transparent baseline; only best/worst highlighting sets a background color.
         cell->setBackground(QColor(0, 0, 0, 0));
         table_->setItem(row, item.column, cell);
     }
@@ -502,9 +472,8 @@ void VideosTable::clear() {
 }
 
 bool VideosTable::reorder(const std::vector<int>& order) {
-    // The table's cells and the rows move together, and the same videos stay
-    // selected. Every other piece of state finds its row by identity or by
-    // path, never by position.
+    // Permute RowsModel and QTableWidget items together while preserving
+    // selection and current row by RowData identity.
     RowsModel& rows = window_.rows;
     std::set<const RowData*> selected;
     for (const QModelIndex& index : table_->selectionModel()->selectedRows()) {
@@ -513,7 +482,7 @@ bool VideosTable::reorder(const std::vector<int>& order) {
     const QModelIndex current = table_->currentIndex();
     const RowData* current_row = current.isValid() ? rows[static_cast<std::size_t>(current.row())].get() : nullptr;
     if (!rows.reorder(order)) {
-        return false;  // not a new order of every row
+        return false;  // invalid or no-op permutation
     }
     const int columns = table_->columnCount();
     table_->blockSignals(true);
@@ -602,7 +571,7 @@ bool VideosTable::sort_by(int column) {
                 key = scaling->toCaseFolded();
             }
         } else if (metric_column_of(column) != nullptr && row_data.completed_run) {
-            // NaN would scramble the sort.
+            // Skip NaN scores so strict weak ordering holds.
             if (const std::optional<double> score = score_of(*row_data.completed_run, column);
                 score && !std::isnan(*score)) {
                 key = *score;
@@ -616,7 +585,7 @@ bool VideosTable::sort_by(int column) {
         (keys[static_cast<std::size_t>(row)] ? present : missing).push_back(row);
     }
     if (present.empty()) {
-        return false;  // nothing in that column to sort by
+        return false;  // no row has a sortable value in this column
     }
     std::stable_sort(present.begin(), present.end(), [&keys, order](int a, int b) {
         const SortKey& x = *keys[static_cast<std::size_t>(a)];
@@ -639,12 +608,10 @@ void VideosTable::clear_sort() {
     header_->setSortIndicatorShown(false);
 }
 
-// -------------------------------------------------------------- the cells
+// -------------------------------------------------------------- Cell updates
 
 void VideosTable::show_metric_cells(int row, const std::function<MetricCellLook(const MetricColumn&)>& look_of) {
-    // setCheckState/setData below emit itemChanged, which is also how a real
-    // click arrives: without this the window would read its own repaint back
-    // as the user asking for a change.
+    // Suppress on_item_changed() so programmatic updates are not treated as clicks.
     syncing_ = true;
     for (const MetricColumn& metric : metric_columns()) {
         if (QTableWidgetItem* item = table_->item(row, metric.column)) {
@@ -699,7 +666,7 @@ std::optional<QString> VideosTable::text(int row, int column) const {
     return std::nullopt;
 }
 
-// -------------------------------------------------------------- the ticks
+// --------------------------------------------------------------- Checkboxes
 
 std::vector<int> VideosTable::checked_rows() const {
     std::vector<int> rows;
@@ -724,7 +691,7 @@ bool VideosTable::header_ticked(int column) const { return header_->is_checked(c
 
 void VideosTable::set_header_tick(int column, bool ticked) { header_->set_checked(column, ticked); }
 
-// ---------------------------------------------------------- the selection
+// ---------------------------------------------------------------- Selection
 
 std::set<int> VideosTable::selected_rows() const {
     std::set<int> rows;
@@ -736,7 +703,7 @@ std::set<int> VideosTable::selected_rows() const {
 
 void VideosTable::select_if_none(int row) { table_->select_row_if_none_is(row); }
 
-// ---------------------------------------------------- columns and looks
+// ------------------------------------------------------- Columns and styling
 
 void VideosTable::set_column_shown(int column, bool shown) { table_->setColumnHidden(column, !shown); }
 
@@ -756,9 +723,8 @@ bool VideosTable::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void VideosTable::fit_columns(std::initializer_list<int> columns) {
-    // Fitted once, when the window is next idle: fitting measures every
-    // row's cell, and fitting for each row as it is drawn would take 90,000
-    // measurements a column for 300 rows.
+    // Coalesce resizeColumnToContents() onto one idle pass (avoiding O(N^2)
+    // cell measurements when many rows update in a batch).
     if (columns_to_fit_.empty()) {
         QTimer::singleShot(0, this, [this] { fit_pending_columns(); });
     }
@@ -767,10 +733,8 @@ void VideosTable::fit_columns(std::initializer_list<int> columns) {
 
 void VideosTable::fit_pending_columns() {
     const std::set<int> columns = std::exchange(columns_to_fit_, {});
-    // Fitted as if no column were sorted: once one is, Qt makes room for the
-    // sort arrow in every heading, so a column fitted after sorting would
-    // come out wider (Video bitrate 112 px rather than 84), and File name
-    // narrower.
+    // Temporarily hide the sort indicator while measuring so Qt does not add
+    // extra sort-arrow width to every resized column.
     const bool sorted_shown = header_->isSortIndicatorShown();
     header_->setSortIndicatorShown(false);
     for (const int column : columns) {
@@ -782,16 +746,12 @@ void VideosTable::fit_pending_columns() {
 void VideosTable::schedule_best_worst() { best_worst_timer_.start(); }
 
 void VideosTable::apply_best_worst() {
-    // Run once whatever lands in the table has landed (schedule_best_worst):
-    // the test videos card's save button greyed or not for it too.
     window_.before_best_worst();
-    // A score from the other implementation than its row asks for, marked
-    // "(CPU)" or "(GPU)", is on another scale and is not compared
-    // (metric_cell_look gives it no score_role); only where two or more
-    // videos have a score to compare.
+    // Only compare scores carrying `score_role` (cross-backend "(CPU)"/"(GPU)"
+    // cells omit it because they are on a different scale).
     const bool on = window_.highlighted();
     const QColor none(0, 0, 0, 0);
-    // setData emits itemChanged, as a click's edit does.
+    // Suppress itemChanged while writing cell backgrounds.
     const bool syncing = std::exchange(syncing_, true);
     for (const MetricColumn& column : metric_columns()) {
         std::vector<QTableWidgetItem*> items;
@@ -815,7 +775,7 @@ void VideosTable::apply_best_worst() {
 }
 
 void VideosTable::recolour() {
-    // Only the cells with a colour of their own, each to its counterpart.
+    // Update custom-colored cells to their active-theme equivalents.
     for (int row = 0; row < table_->rowCount(); ++row) {
         for (int column = 0; column < table_->columnCount(); ++column) {
             if (QTableWidgetItem* item = table_->item(row, column)) {

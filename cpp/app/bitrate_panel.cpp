@@ -54,7 +54,7 @@ namespace {
 
 const app_log::Logger logger("vml.bitrate");
 
-// A file's name as the table, the graphs and their legends show it.
+// Display name for an entry in the table, graph, and legends.
 QString entry_name(const BitrateEntry& entry) {
     return entry.label.isEmpty() ? name_of(entry.path) : entry.label;
 }
@@ -66,21 +66,21 @@ const char* const hover_hint =
        "and double-click to reset.");
 const char* const calculate_tooltip = N_("Calculate bitrate for videos with the Use checkbox checked.");
 
-// The dots' colours, by FrameType (ChartSeries::mark_colors).
+// Marker colours indexed by FrameType (for ChartSeries::mark_colors).
 std::span<const QColor> frame_type_colors() {
     static const std::array<QColor, 4> colors{QColor(), QColor(0xE0, 0xA0, 0x00), QColor(0x3B, 0x82, 0xF6),
                                               QColor(0x22, 0xA3, 0x5A)};
     return colors;
 }
 
-// I, P and B in their dots' colours. Letters that are not translated.
+// Coloured I/P/B legend HTML (letters are standard codec terms and intentionally untranslated).
 QString frame_types_legend_text() {
     const std::span<const QColor> colors = frame_type_colors();
     return QStringLiteral("<b style='color:%1'>I</b> <b style='color:%2'>P</b> <b style='color:%3'>B</b>")
         .arg(colors[frame_type_i].name(), colors[frame_type_p].name(), colors[frame_type_b].name());
 }
 
-// A frame's type, as the readout adds it to the frame's line.
+// Frame-type suffix appended to hover readout lines.
 QString frame_type_suffix(std::uint8_t type) {
     switch (type) {
     case frame_type_i:
@@ -94,17 +94,15 @@ QString frame_type_suffix(std::uint8_t type) {
     }
 }
 
-// A file's key in the list: its full path, in one case.
+// Case-folded canonical path key for deduplicating entries.
 QString path_key(const std::filesystem::path& path) {
-    // Resolved once per path (resolved_paths.h): asked on the window's
-    // thread for every row a bitrate or a colour reaches.
+    // Cached per path (resolved_paths.h) because this is queried frequently on the GUI thread.
     return qt_text(platform::path_text(resolved_path(path))).toCaseFolded();
 }
 
-// The same for a path as a scan's calls name it.
 QString key_of_text(const QString& path) { return path_key(platform::path_from_text(path.toStdString())); }
 
-// A bitrate as shown: in kb/s, or Mb/s from 1000 kb/s.
+// Formats bitrate in kb/s, switching to Mb/s at 1000 kb/s.
 QString rate_text(double kbps) {
     if (kbps >= 10'000) {
         return app::tr("{rate:.2f} Mb/s", {{"rate", kbps / 1000}});
@@ -146,8 +144,7 @@ void forget_what_was_read(BitrateEntry& entry) {
     entry.range_summary.reset();
 }
 
-// The point of a line nearest `time`, the earlier one when they tie; none
-// for a line without points.
+// Index of the point in `times` nearest `time` (earlier on tie), or std::nullopt if empty.
 std::optional<std::size_t> nearest_point(const std::vector<double>& times, double time) {
     if (times.empty()) {
         return std::nullopt;
@@ -155,21 +152,18 @@ std::optional<std::size_t> nearest_point(const std::vector<double>& times, doubl
     return nearest_index(times, time);
 }
 
-// The frame on screen at `time`: the last to start by then, the first before
-// the video begins. `times` has at least one.
+// Index of the frame displayed at `time` (clamped to 0 before stream start). `times` must be non-empty.
 std::size_t frame_on_screen(const std::vector<double>& times, double time) {
     return last_at_or_before<double>(times, time).value_or(0);
 }
 
-// The frame a drawn line's point `index` shows at `time`: the frame graph's
-// points are its frames; on a stepped graph, the frame on screen then.
+// Maps a plot point index to its frame number (direct on frame view; time lookup on stepped views).
 std::size_t frame_shown(const std::vector<double>& packet_times, double start, bool frame_graph, std::size_t index,
                         double time) {
     return frame_graph ? index : frame_on_screen(packet_times, time + start);
 }
 
-// The readout's frame: one number while the lines agree, else each line's in
-// their order, as videos differ in frame rate and start. `frames` has at least one.
+// Collapses identical frame numbers across lines into one number; otherwise lists each line's frame.
 QString frames_text(const QStringList& frames) {
     return frames.count(frames.front()) == frames.size() ? frames.front() : frames.join(QStringLiteral(", "));
 }
@@ -191,18 +185,16 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
         const QString name = qt_text(platform::path_text(path));
         post([panel, name] { panel->on_file_started(name); });
         try {
-            // Taken first: a file written to during the read counts as changed.
+            // Snapshot file identity before reading so overwrites mid-scan are detected.
             std::string read_as = file_identity(path);
-            // Read before (bitrate_store.h), its frame types too: not read
-            // again. A raw stream's times are counted from the rate it is
-            // given, which can change: it is always read.
+            // Reuse cached bitrate + frame types if available; raw streams always re-read because
+            // their timestamps depend on user-supplied frame rate.
             const bool raw = known && known->is_raw_stream();
             const std::string content = store.empty() || raw ? std::string() : sampled_file_hash(path).value_or("");
             std::optional<SavedBitrate> saved = load_saved_bitrate(store, content, path, {read_as});
             if (saved && saved->info.is_raw_stream()) {
                 saved.reset();
             }
-            // Said in the log, by the file's name: whether the file was read.
             const std::string file_name = platform::path_text(path.filename());
             if (saved && saved->frame_types) {
                 logger.info("Bitrate of " + file_name + ": as saved, not read again");
@@ -213,9 +205,7 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
                                std::move(read_as)});
                 continue;
             }
-            // Saved without its frame types (their reading did not get to the
-            // file's end, or vml-cli saved it): its packets are taken, and
-            // only the types read.
+            // If cached without frame types (e.g. saved by vml-cli), reuse packets and read types only.
             VideoInfo info = known ? *known : saved ? saved->info : probe_video(path, ffprobe, cancel);
             info.path = path;
             if (!known && !saved && info.is_raw_stream()) {
@@ -224,7 +214,7 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
             if (cancel.cancelled()) {
                 return;
             }
-            // Its seconds and rates cannot be worked out until someone says its rate.
+            // Defer raw streams without a known frame rate until the user supplies one.
             if (info.frame_rate_unknown()) {
                 post([panel, wanted = BitrateAnalyzed{name, info, nullptr, nullptr, {}}] {
                     panel->on_frame_rate_wanted(wanted);
@@ -232,22 +222,19 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
                 continue;
             }
             FrameTypeReader type_reader(info, cancel);
-            // Here, off the window's thread: the summary walks every packet.
             auto data = saved ? std::make_shared<const BitrateData>(std::move(saved->data))
                               : std::make_shared<const BitrateData>(analyze_video_bitrate(
                                     ffprobe, info, cancel, [&post, panel, &name](long long done, long long total) {
                                         post([panel, name, done, total] { panel->on_progress(name, done, total); });
                                     }));
             std::optional<std::vector<std::uint8_t>> types = type_reader.types_of(*data);
-            // Saved as read: the types only where read to the file's end (a
-            // read cut short would leave them out for good), and nothing of a
-            // file replaced while it was read, whose hash is the old file's.
+            // Persist cache only if the file was not modified during the read (and types completed if updating).
             const bool unchanged = !cancel.cancelled() && file_identity(path) == read_as;
             if (!content.empty() && !info.is_raw_stream() && unchanged && (!saved || types)) {
                 try {
                     save_bitrate(store, content, {info, *data, types});
                 } catch (const std::exception&) {
-                    // Not saved: read again next time.
+                    // Cache write failed; file will simply be re-read next time.
                 }
             }
             if (!cancel.cancelled()) {
@@ -352,15 +339,10 @@ void BitratePanel::add_table(QBoxLayout* root) {
 
 // The plot's view, its start and Reset zoom.
 void BitratePanel::add_plot_controls(QBoxLayout* root) {
-    // The graph's choices go on to another line where the window is too
-    // narrow for them on one (a longer language, a larger text size): on
-    // one, they made the tab wider than the window at its least width,
-    // cutting off its right side. Reset zoom and Save graph stay at the
-    // right end, and Save graph gives up its words before anything wraps,
-    // as it did on one line.
+    // Allow plot controls to wrap on narrow windows while keeping Reset zoom and Save graph right-aligned.
     auto* row = new WrapRow;
     FlowLayout* choices = row->flow();
-    choices->setContentsMargins(0, 0, 0, 0);  // a row of the card's, as the box layout it was
+    choices->setContentsMargins(0, 0, 0, 0);
     auto* view_choice = new QHBoxLayout;
     view_choice->addWidget(new QLabel(app::tr("Plot view:")));
     auto* views = new QButtonGroup(this);
@@ -374,12 +356,8 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
         view_choice->addWidget(button);
     }
     choices->addLayout(view_choice);
-    // Another graph, or times shifted: all of it shown again. Chosen however
-    // it is chosen (toggled): a click, the arrows, or a screen reader's
-    // toggle action (VoiceOver's AXPress, Narrator's Toggle), which emits no
-    // clicked. A click on the view already shown changes nothing, and shows
-    // all of it again too: told apart by whether it was ticked as it was
-    // pressed (every click, the arrows' too, is pressed first).
+    // Reset zoom on view switch (via idToggled, which also covers screen-reader toggle actions)
+    // and on re-clicking the already-selected view radio (tracked via idPressed + idClicked).
     const auto show_view_again = [this] {
         refresh_plot();
         chart->reset_view();
@@ -425,10 +403,7 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     frame_types->addWidget(frame_types_box);
     frame_types->addWidget(frame_types_legend);
     choices->addLayout(frame_types);
-    // The groups as far apart as they were on one line: 18 pixels between
-    // the row's spacing on either side (the spacing it took from `root`). A
-    // group's own controls that spacing apart (a box layout in another
-    // would take the outer one's).
+    // Keep horizontal spacing consistent between control groups and within nested layouts.
     const int spacing = root->spacing() >= 0 ? root->spacing()
                                              : style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, this);
     choices->setSpacing(18 + 2 * spacing);
@@ -467,10 +442,7 @@ void BitratePanel::add_chart(QBoxLayout* root) {
             [this](double start, double now, bool finished) { on_range_dragged(start, now, finished); });
     root->addWidget(chart, 1);
 
-    // The readout, rewritten at each move of the pointer (ReadoutLabel),
-    // with room for every line's value (refresh_plot): sized to the hint,
-    // the graph would shrink as the pointer came over it and grow back as
-    // it left, drawn afresh each time.
+    // Reserve readout line height (updated in refresh_plot) so hovering doesn't resize the chart.
     hover_label = new ReadoutLabel(app::tr(hover_hint));
     root->addWidget(hover_label);
 }
@@ -513,9 +485,7 @@ void BitratePanel::add_status_row(QVBoxLayout* root) {
     progress->setRange(0, 100);
     progress->setValue(0);
     progress->setMaximumWidth(220);
-    // Shown only while files are read: left at 100% it would look as if
-    // something were still going on. Its room is kept, so that the plot
-    // does not move when it comes and goes.
+    // Hide when idle while retaining layout space so the chart doesn't jump.
     QSizePolicy keep_room = progress->sizePolicy();
     keep_room.setRetainSizeWhenHidden(true);
     progress->setSizePolicy(keep_room);
@@ -531,10 +501,7 @@ BitratePanel::~BitratePanel() = default;  // tasks_ goes first: a scan's calls a
 
 void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
                              const std::map<std::filesystem::path, VideoInfo>& infos, bool analyze) {
-    // Only what changes is drawn again, the rows and the lines: every
-    // saved-scores lookup hands each row's files over again (the window's
-    // on_saved_found), files the tab mostly lists already, and the lines of
-    // many long films take tens of milliseconds to draw again.
+    // Update only changed rows/plots: saved-score lookups frequently re-submit already-listed files.
     std::vector<QString> added;
     std::vector<int> changed_rows;
     bool lines_changed = false;
@@ -856,8 +823,7 @@ void BitratePanel::on_progress(const QString& path, long long done, long long to
     if (BitrateEntry* entry = listed(key)) {
         entry->state = BitrateState::packets_read;
         entry->packets_read = done;
-        // That cell alone: every row again for each 500 packets would cost
-        // the window's thread for nothing.
+        // Update only the status cell to avoid rebuilding the whole table every 500 packets.
         if (QTableWidgetItem* status = table->item(row_for_key(key), col_status)) {
             status->setText(status_text(*entry));
         }
@@ -917,9 +883,8 @@ void BitratePanel::on_frame_rate_wanted(const BitrateAnalyzed& wanted) {
 }
 
 void BitratePanel::ask_frame_rates(QString failed) {
-    // Once the scan has ended: a dialog's own event loop must not wait inside it.
-    // The answered files are read in the next one. Everything is found again
-    // after each answer, by its key: the list may have changed meanwhile.
+    // Prompt after the scan finishes so modal dialogs don't nest inside scan callbacks.
+    // Re-lookup each entry after every prompt in case the list changed meanwhile.
     const std::vector<QString> keys = std::exchange(frame_rates_wanted_, {});
     std::vector<QString> answered;
     std::optional<double> for_the_others;
@@ -1145,9 +1110,7 @@ void BitratePanel::refresh_plot() {
             plots.emplace_back(&entry, std::move(plot));
         }
     }
-    // In megabits once a line reaches 1000 kb/s, where the table also
-    // switches to Mb/s: in kb/s, a 4K film's busiest second puts 250000 on
-    // the axis.
+    // Switch y-axis to megabits once any series reaches 1000 kb/s (matching the table's unit switch).
     const bool mega = std::ranges::any_of(plots, [](const auto& item) {
         const std::vector<float>& values = item.second->values;
         return !values.empty() && *std::ranges::max_element(values) >= 1000;
@@ -1166,8 +1129,7 @@ void BitratePanel::refresh_plot() {
         value_unit_ = mega ? app::tr("Mb/s") : app::tr("kb/s");
     }
     for (const auto& [entry, plot] : plots) {
-        // What the line's spans point into, kept alive by the graph: the
-        // plot, the line in megabits, and the frames' types.
+        // Keep backing buffers alive for ChartSeries spans until replaced.
         struct DrawnLine {
             std::shared_ptr<const BitratePlot> plot;
             std::vector<float> mega_values;
@@ -1199,8 +1161,7 @@ void BitratePanel::refresh_plot() {
         frames = std::max(frames, drawn.data->frame_count());
     }
     frame_controls->set_bounds(0, static_cast<int>(std::max(0LL, frames - 1)));
-    // Videos of other frame rates: a frame number is a moment of its own in
-    // each, so the range is in seconds.
+    // Switch range controls to seconds when plotted videos have differing frame rates.
     bool other_rates = false;
     for (std::size_t i = 1; i < current_plots_.size(); ++i) {
         other_rates = other_rates || other_frame_rates(*current_plots_.front().data, *current_plots_[i].data);
@@ -1419,9 +1380,8 @@ void BitratePanel::update_range_summary(BitrateEntry& entry) const {
 void BitratePanel::refresh_highlight() {
     std::optional<std::pair<double, double>> seconds = frame_controls->selected_seconds();
     if (const std::optional<std::pair<int, int>> frames = frame_controls->selected_frames()) {
-        // Each end from the first line with that frame, as time_of_frame
-        // has it: a range past a shorter first video's end reaches the
-        // longer one's frames (it stopped at the shorter one's last frame).
+        // Resolve start/end timestamps from the first line containing each frame so ranges extending
+        // past a shorter video still highlight up to the longer video's end.
         const DrawnPlot* longest = nullptr;  // where no line has the last frame
         const DrawnPlot* at_first = nullptr;
         const DrawnPlot* at_last = nullptr;

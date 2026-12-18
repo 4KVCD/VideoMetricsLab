@@ -1,10 +1,5 @@
-// The Metric Graphs tab: each metric's score over time, for several runs at once.
-//
-// Several runs (encodes compared with the same or different references) are
-// drawn as lines of their own colours, with one readout for the same frame
-// in all of them, and a table comparing them. Each metric has a page of its
-// own, as their scales differ (0-100, decibels, 0-1); the table of lines and
-// statistics above them is shared, as it is the same set of runs.
+// Metric Graphs tab: plots per-metric scores over time for multiple runs,
+// with a shared series/statistics table above per-metric chart pages.
 #pragma once
 
 #include <QColor>
@@ -55,147 +50,116 @@ class FileWrites;
 class FrameControls;
 class VideoColors;
 
-// The line of a run file on Metric Graphs, by the file it was read from:
-// one line for it however it is imported, on Metric Graphs or the Videos
-// tab, and however often.
+// Canonical series identity for an imported run file, deduplicating across
+// imports from Metric Graphs and the Videos tab.
 std::string saved_run_identity(const std::filesystem::path& file);
 
-// The tab: one page per metric a line has, and the table of lines and
-// statistics.
+// Metric Graphs tab widget: shared statistics table and lazy per-metric pages.
 class GraphPanel : public QWidget {
     Q_OBJECT
 
 public:
-    // What the tab asks of the window besides its exports (PanelExports).
+    // Window-level queries needed by GraphPanel beyond PanelExports.
     class Host {
     public:
         virtual ~Host() = default;
-        // The statistics' right-click archive, as the Videos table's: what it
-        // includes (exported_items of the Settings), and whether a line's
-        // video (its identity) can be exported on its own, asked as the menu
-        // opens.
+        // Configured export items and whether a given series can be exported as a per-video ZIP.
         virtual std::vector<std::string> export_items() const = 0;
         virtual bool video_exportable(const std::string& identity) const = 0;
-        // The identities of the Videos tab's rows' lines. A line with a row
-        // is hidden with its tick box and goes with its row; only a line of
-        // none (Import run file... here, Saved Results' Open) has a remove
-        // mark in the statistics table (issue #257).
+        // Identities of rows currently in the Videos tab. Series matching a row
+        // are toggled via checkbox and removed with their row; standalone series
+        // (imported run files or opened saved results) get a remove button (issue #257).
         virtual std::vector<std::string> row_identities() const = 0;
     };
 
-    // `colors` are shared with the Bitrate tab, so a video has one colour.
-    // Its exports are written on `writes` (the Session's).
+    // `colors` is shared with BitratePanel; `writes` runs background file exports.
     GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& exports, Host& host, QWidget* parent = nullptr);
-    // Waits for the exports left: one cut short would leave half a file.
     ~GraphPanel() override;
 
-    // A run to show: its line is updated when one with `identity` is shown
-    // already.
+    // A run to display; updates in place if a series with `identity` already exists.
     struct Run {
         std::shared_ptr<const ComparisonResult> result;
-        QString label;  // empty: the test video's name
-        std::string identity;  // empty: the test video's path
-        // Given by runs() only: the line's name as the window shows it (the
-        // Video names setting: SeriesEntry::shown). add_run ignores it.
+        QString label;         // Empty -> test video stem.
+        std::string identity;  // Empty -> resolved test video path.
+        // Populated only by runs() (shortened display name per VideoNameRule); ignored by add_run().
         QString shown{};
     };
     void add_run(const Run& run);
-    // add_run for each, with the table and the frame range brought up to
-    // date once.
+    // Batch version of add_run() that refreshes the table and frame bounds once.
     void add_runs(const std::vector<Run>& runs);
 
-    // Removes the lines of rows, each by its identity or, for one not found,
-    // by its test video's path in `paths`: left, a line would show a
-    // comparison just discarded, with no row to remove it from.
+    // Removes series matching `identities` (or fallback `paths`) in a single batch refresh.
     void remove_by_identities(const std::vector<std::string>& identities,
                               const std::vector<std::filesystem::path>& paths = {});
-    // Removes lines by series.
+    // Removes series by internal ID.
     void remove_runs(const std::vector<int>& series_ids);
-    // Shows or hides a line on every page; its row stays, to show it again.
+    // Shows or hides a series on all pages while keeping its row in the statistics table.
     void set_series_visible(int series_id, bool visible);
 
-    // Lists the lines in the order of `identities`, the Videos table's; lines
-    // not among them (results added here) follow, in the order they came.
+    // Orders series to match `identities` (Videos table order); extra series follow in arrival order.
     void set_order(std::vector<std::string> identities);
-    // How the lines' names are shown (Settings > Window > Video names).
+    // Updates the video display-name shortening rule (Settings > Window > Video names).
     void set_video_name_rule(const VideoNameRule& rule);
-    // The lines' runs, in the table's order.
+    // Returns all loaded runs in table order.
     std::vector<Run> runs() const;
 
-    // The metric to show when a run has it (Settings.graph_metric).
+    // Sets the preferred metric tab (Settings.graph_metric).
     void set_preferred_metric(const std::string& key);
-    // A run's look on the graphs (its video's: VideoColors), for the other
-    // tabs that draw it (Worst Frames).
+    // Returns the shared color/dash look for a run (used by Worst Frames).
     VideoLook look_of(const ComparisonResult& result);
-    // The readout's mode and place, on every page (Settings > Appearance > Readout).
+    // Updates hover readout style across all metric pages.
     void set_readout_style(const ReadoutStyle& style);
-    // The frames whose statistics the table gives and the pages shade, the
-    // Worst Frames tab too: the range's two ends in order, or nothing for the
-    // whole video.
+    // Selected frame range [first, last] for table stats and chart shading, or nullopt for full video.
     std::optional<std::pair<int, int>> highlighted_frames() const;
-    // Whether any run is shown.
     bool empty() const { return entries_.empty(); }
 
-    // The window's theme changed: the table's colours are set per cell.
+    // Reapplies per-cell table colors after a theme change.
     void refresh_theme();
 
-    // The chart of the metric shown, with a title, a legend keyed by the
-    // lines' colours and the statistics: what an exported PNG holds.
+    // Renders the active metric chart with title, legend, and statistics table for PNG export.
     QPixmap render_export_image();
 
-    // The dialogs that wait for the user, which the tests answer.
+    // Injectable file/message dialog callbacks (overridden in tests).
     Dialogs dialogs;
-    // The identities of the lines selected in the statistics table, in its
-    // order (the tab bar's Export panel's "the selected videos").
+    // Returns identities of currently selected rows in the statistics table (in table order).
     std::vector<std::string> selected_identities();
 
 signals:
-    // The metric the user chose to look at.
     void metric_changed(const QString& key);
-    // The statistics' right-click menu, as the Videos table's: a line's
-    // video's export, of what Settings' Exports include.
     void video_export_requested(const std::string& identity);
-    // The graph's right-click: frame `frame` of a line's video in Video
-    // Compare.
     void video_compare_requested(const std::string& identity, int frame);
-    // A line added, given other scores or removed: runs() changed.
     void lines_changed();
 
 protected:
-    // Brings the view up to date with the lines changed while hidden.
+    // Flushes deferred view updates accumulated while hidden.
     void showEvent(QShowEvent* event) override;
 
 private:
-    friend class GraphPanelTest;  // the graph's tests (tests/app)
+    friend class GraphPanelTest;  // Unit tests in cpp/tests/app.
 
     PanelExports& exports_;
     Host& host_;
 
     MetricPage* build_page(const MetricDefinition& metric);
     void on_tab_changed(int index);
-    // The tab shown built, in place of its stand-in, when first shown.
+    // Lazily instantiates the active metric's MetricPage on first view.
     void build_current_page();
     void update_metric_hint();
-    // The metrics any line has scores of, in the app's order: those with a
-    // tab and a column in the table.
+    // Metrics present in at least one loaded run, in display order.
     std::vector<const MetricDefinition*> scored_metrics() const;
-    // The tabs (and the table's mean columns) brought up to date with the
-    // metrics the lines have, and the preferred metric shown if a line has
-    // it, else the first that one has; whether the tabs changed.
+    // Syncs metric tabs and table columns to scored_metrics() and selects the preferred
+    // (or first available) metric. Returns true if the tab set changed.
     bool select_available_metric();
-    // Whether the pills and the graphs' axes name the metrics: not while no
-    // line has a score (the tab then holds the preferred metric's page alone).
+    // Shows/hides metric pills and axis labels (hidden when no series has scores yet).
     void show_metric_names(bool named);
 
 public:
-    // A run started or ended (MainWindow::set_run_ui_active): with nothing
-    // scored, the hint says the graphs are on their way rather than asking
-    // for a run.
+    // Toggles whether a scoring run is active (affects empty-state hint text).
     void set_run_active(bool active);
 
 private:
     void set_metric_tabs(std::vector<const MetricDefinition*> shown, const MetricDefinition& current);
-    // The constructor's parts, in the order they are made.
+    // Sub-layout builders called from the constructor.
     QWidget* build_statistics_card();
     void build_metric_tabs();
     QWidget* build_metric_bar();
@@ -203,126 +167,85 @@ private:
     QWidget* build_action_bar();
     void on_frame_requested(int frame);
     void on_range_dragged(MetricPage* page, double start, double now, bool finished);
-    // The range changed (FrameControls::range_changed): every page shades it;
-    // once `finished`, the table gives its statistics.
+    // Updates range shading immediately and recomputes statistics when `finished` is true.
     void on_range_changed(bool finished);
     void refresh_page_controls();
     const MetricDefinition& current_metric() const;
-    // Its page; none while it is not built yet.
+    // Active MetricPage, or nullptr if not yet lazily built.
     MetricPage* current_page() const;
     StatisticsTable::Columns table_columns() const;
     void refresh_stats_hint();
     void choose_video_color(int line);
-    // Every line's look asked for again (VideoColors::looks_changed).
     void on_video_looks_changed();
-    // Whether the line of `identity` can be removed here: one of no Videos
-    // row (Host::row_identities).
+    // True if `identity` does not correspond to a Videos-tab row (can be removed here).
     bool removable(const std::string& identity) const;
     void show_metric_detail(int index);
     bool add_series(const Run& run);
     void series_changed();
-    // The lines changed in a way the view shows: brought up to date now if
-    // the tab is on screen, else when it is shown (showEvent) or read.
+    // Marks the view stale; refreshes immediately if visible, else on showEvent.
     void view_changed();
-    // The pages, the table and the readouts brought up to date with the
-    // lines, once for every change since the last time.
+    // Applies all pending curve, tab, table, and readout updates in one pass.
     void refresh_view();
     bool apply_order();
     void set_visible(int series_id, bool visible);
     void refresh_stats_table();
-    // Every line's SeriesEntry::shown, from the lines there now (the pages
-    // take it in refresh_view).
     void refresh_shown_names();
-    // The lines drawn on the page's chart, each with its statistics (of the
-    // frame range when one is chosen): what the statistics table shows and
-    // its exports hold.
+    // Statistics for all visible curves on the active page (over the selected frame range, if any).
     std::vector<LineStatistics> shown_stats();
-    // shown_stats as the table shows them: its headings, and (label, colour,
-    // cells) a line.
     ExportTable export_table();
     void on_add_saved_run();
     void on_export_png();
-    // Difference as CSV..., while the band shows one.
     void on_export_difference();
-    // Statistics as CSV... / as JSON...: the statistics table as shown (the
-    // page's metric, the lines drawn, the frame range); the CSV each cell's
-    // text, the JSON the numbers under the score summary's keys.
     void export_statistics(bool json);
-    // The name the page's exports suggest: the one test video shown, or the
-    // reference when the lines are of several.
+    // Suggested filename stem for exports (test video name, or reference name when multiple).
     QString export_stem() const;
-    // The page in view's difference pair (MetricPage::difference_pair).
     std::optional<std::pair<int, int>> shown_difference_pair() const;
     void show_stats_menu(const QPoint& position);
-    // The statistics' right-click menu: the archive of the table's `row`'s
-    // video (a line's, or none), then add_statistics_items.
     void fill_stats_menu(QMenu& menu, int row);
-    // The export items (docs/ARCHITECTURE.md, "Exports"), none while the page
-    // shows nothing: the statistics (their save button's), and the difference
-    // while the band shows one.
     void add_statistics_items(QMenu& menu);
     void add_difference_item(QMenu& menu);
-    // The graph's right-click at `position` on `page`'s chart: the frame
-    // there in Video Compare, inside the plotting area, then the graph and
-    // the difference.
     void fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& position);
     void show_graph_menu(MetricPage& page, const QPoint& position);
-    // The statistics' file name without extension, and their text as JSON
-    // or CSV (export_statistics' and the save button's).
     QString statistics_stem() const;
     std::string statistics_text(bool json);
-    // The graph as shown now with its statistics, under a title.
     std::function<QPixmap(const QString& title)> graph_picture();
-    // Whether the page shown draws a line (its graph and statistics have
-    // something to save), and its PNG's name.
     bool shown_graph() const;
     QString png_name() const;
-    // The exported image's own title: the metric shown, with its notes.
     QString export_title() const;
-    // The difference of two lines: its file's name, and its writing to
-    // `path`, said once written.
     QString difference_name(const std::pair<int, int>& pair) const;
     void write_difference(std::shared_ptr<const ComparisonResult> first, std::shared_ptr<const ComparisonResult> second,
                           const QString& path);
 
     VideoColors* colors_;
-    // By series: ids rise as runs are added, and are given again in the
-    // order wanted (apply_order).
+    // Series keyed by monotonically increasing ID; renumbered in apply_order() to match table order.
     std::map<int, SeriesEntry> entries_;
     VideoNameRule name_rule_;
-    // The lines' identities in the order wanted, the Videos table's.
     std::vector<std::string> order_;
     int next_id_ = 0;
     std::string preferred_metric_ = "vmaf";
     ReadoutStyle readout_style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
     bool selecting_available_metric_ = false;
-    // The pages, table and readouts are behind the lines (view_changed).
     bool view_stale_ = false;
     FileWrites* file_writes_ = nullptr;
-    // The save buttons of the statistics' card and the graph's (issue #224).
     SaveButton* stats_save_ = nullptr;
     SaveButton* graph_save_ = nullptr;
-    ElidedLabel* graph_hint_ = nullptr;  // how to read the graph, on the card's title line
+    ElidedLabel* graph_hint_ = nullptr;
 
     QLabel* stats_hint_ = nullptr;
     StatisticsTable* stats_table_ = nullptr;
     QTabWidget* tabs_ = nullptr;
-    TabPills* metric_pills_ = nullptr;  // tabs_' tabs, in rows that wrap (its own bar hidden)
-    QLabel* metric_label_ = nullptr;    // "Metric", before the pills, shown with them
-    bool metrics_named_ = false;  // show_metric_names: none named until a line has scores
-    bool run_active_ = false;     // set_run_active
+    TabPills* metric_pills_ = nullptr;  // Wrapping pill selector synced with hidden tabs_->tabBar().
+    QLabel* metric_label_ = nullptr;
+    bool metrics_named_ = false;
+    bool run_active_ = false;
     std::map<std::string, MetricPage*> pages_;
-    // The metrics with a tab and a mean column, in the app's order: those
-    // some line has scores of (scored_metrics), or while none has any, the
-    // preferred one alone. Never empty.
+    // Active metric tabs in display order (scored_metrics(), or {preferred} when empty). Never empty.
     std::vector<const MetricDefinition*> shown_metrics_;
-    // Go to frame and the frame range (issue #17), shared with the Bitrate tab.
     FrameControls* frame_controls_ = nullptr;
-    // The Difference box: on for every page (not saved), drawn where a page
-    // shows exactly two lines.
+    // Difference band toggle (session-only, shown on pages with exactly two visible series).
     bool difference_on_ = false;
     QCheckBox* difference_box_ = nullptr;
-    ElidedLabel* metric_hint_ = nullptr;  // the note under the graph: one line, whole in its tooltip
+    ElidedLabel* metric_hint_ = nullptr;  // Single-line metric description below the graph (full text in tooltip).
 };
 
 }  // namespace vml::app

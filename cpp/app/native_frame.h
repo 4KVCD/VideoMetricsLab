@@ -1,6 +1,4 @@
-// A frame of Video Compare's native playback, as its decoders
-// (native_decoder.h) give it to the playback pool (native_pool.h) and the pool
-// to the presenter (native_presentation.h).
+// Decoded GPU frame passed from native_decoder -> native_pool -> native_presentation.
 #pragma once
 
 #include <cstddef>
@@ -16,43 +14,35 @@ struct __CVBuffer;
 
 namespace vml::app {
 
-// The decoded frames of one video each holder keeps at most, which size the
-// GPU decoders' surface pools (native_decoder.cpp): ready in the decoder to
-// be taken; kept by the playback pool (two frames before the one shown, that
-// one and two after it); waiting for the presenter to draw them.
+// Per-stage frame queue limits used to size hardware decoder surface pools
+// (pool keeps 2 frames before + current + 2 frames after).
 constexpr std::size_t decoder_ready_frames = 1;
 constexpr std::size_t pool_kept_frames = 5;
 constexpr std::size_t presenter_waiting_frames = 2;
 
-// A decoded frame on the GPU: a slice of a decoder's texture array, or the
-// upload of a picture decoded in software, in NV12 or P010 (on macOS a
-// VideoToolbox pixel buffer, or one a software picture is written to, in
-// their layouts). It stays valid while anything holds it.
+// GPU-resident NV12 or P010 frame (D3D11 texture slice on Windows, CVPixelBuffer
+// on macOS), kept alive by `keep`.
 struct NativeFrame {
-    // From the video's first frame.
+    // Timestamp relative to the video's first frame.
     std::int64_t time_ns = 0;
 #ifdef _WIN32
     ID3D11Texture2D* texture = nullptr;
     unsigned subresource = 0;
 #else
-    // A CVPixelBufferRef.
-    __CVBuffer* picture = nullptr;
+    __CVBuffer* picture = nullptr;  // CVPixelBufferRef
 #endif
-    // The picture's size; its texture can be larger (a decoder pads it).
+    // Visible picture dimensions (backing texture may be padded larger).
     int width = 0;
     int height = 0;
     bool ten_bit = false;
-    // The name of its YUV matrix (yuv_matrix_name), and its range.
+    // YUV matrix name (yuv_matrix_name) and range flag.
     std::string matrix = "bt709";
     bool full_range = false;
-    // PQ video shown as it comes, in BT.2020 (on an HDR display): the
-    // swapchain then takes HDR10.
+    // True when presenting PQ/BT.2020 directly to an HDR10 swapchain.
     bool hdr10 = false;
-    // Already cropped and scaled to the size it is shown at (the source
-    // scaled down to the test video's size): drawn whole.
+    // True if already cropped and downscaled to target display size.
     bool prepared = false;
-    // What keeps the texture (the picture): the decoder's frame, or the
-    // uploaded texture.
+    // Owns the underlying decoder frame or uploaded texture.
     std::shared_ptr<void> keep;
 };
 using NativeFramePtr = std::shared_ptr<const NativeFrame>;

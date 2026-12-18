@@ -1,9 +1,7 @@
-// Reading the bytes of a video's stream: H.264's, HEVC's and VVC's NAL units after their start codes (Annex B), SEI
-// messages, and the numbers of their headers and AV1's and AV2's. Private to vml_core. A damaged or cut stream ends a
-// reading early; nothing here reads past the bytes it is given.
-//
-// Not here: NAL units after length fields (RawKeyframes::add_packet, native_decoder.cpp), and the OBUs of AV1
-// (film_grain_detect.cpp) and AV2 (av2_stream.cpp), whose sizes stand in different places.
+// Bounds-checked Annex B NAL unit, SEI message, Exp-Golomb, and LEB128 readers
+// for H.264, HEVC, VVC, AV1, and AV2. Private to vml_core.
+// (Length-prefixed NALs live in native_decoder.cpp; AV1/AV2 OBU framing lives
+// in film_grain_detect.cpp and av2_stream.cpp.)
 #pragma once
 
 #include <cstddef>
@@ -28,7 +26,7 @@ inline Bytes bytes_of(std::string_view text) {
 
 enum class NalCodec { h264, hevc, vvc };
 
-// The codec by FFmpeg's name for it; nothing for one whose stream has no NAL units.
+// Maps FFmpeg codec name to NalCodec, or nullopt for non-NAL codecs.
 inline std::optional<NalCodec> nal_codec(std::string_view name) {
     return name == "h264"   ? std::optional(NalCodec::h264)
            : name == "hevc" ? std::optional(NalCodec::hevc)
@@ -36,24 +34,24 @@ inline std::optional<NalCodec> nal_codec(std::string_view name) {
                             : std::nullopt;
 }
 
-// Whether a unit of this type holds a slice of a picture.
+// True if `type` is a VCL picture slice NAL unit for `codec`.
 constexpr bool is_slice(NalCodec codec, int type) {
     return codec == NalCodec::h264   ? type == h264_unit::slice || type == h264_unit::idr_slice
            : codec == NalCodec::hevc ? type <= hevc_unit::last_picture
                                      : type <= vvc_unit::last_picture;
 }
 
-// Where a search for a start code ended: at one, or, with none found, where to go on once more bytes follow.
+// Result of searching for an Annex B start code (`at` = position found or resume offset).
 struct StartCode {
     std::size_t at = 0;
     bool found = false;
 };
 
-// The next start code (00 00 01) from `at` on that has `after` more bytes behind it.
+// Finds the next 3-byte Annex B start code (00 00 01) at or after `at` with at
+// least `after` trailing bytes available.
 inline StartCode find_start_code(Bytes bytes, std::size_t at, std::size_t after) {
     const std::size_t needed = 3 + after;
-    // A byte in three is looked at where none is near: a third byte above 1 rules out a start code at any of the
-    // three places that would need it to be 00 or 01; a nonzero second byte, at the first two.
+    // Boyer-Moore-style 3-byte stride: byte[at+2] > 1 skips 3, byte[at+1] != 0 skips 2.
     while (at + needed <= bytes.size()) {
         if (bytes[at + 2] > 1) {
             at += 3;
@@ -68,15 +66,15 @@ inline StartCode find_start_code(Bytes bytes, std::size_t at, std::size_t after)
     return {at, false};
 }
 
-// One NAL unit of a packet.
+// Parsed Annex B NAL unit location and header fields.
 struct NalUnit {
-    std::size_t at = 0;  // its header's first byte, after its start code
+    std::size_t at = 0;  // offset of first header byte (immediately after 00 00 01)
     int type = 0;
-    int layer = 0;  // always 0 in H.264
+    int layer = 0;       // always 0 for H.264
 };
 
-// Whether the unit at `at` has two bytes left before the zeros that end it. A start code right after another, or after
-// one byte, leaves no unit: read as a header, the next start code's zeros would be a slice (VVC's type 0).
+// True if at least 2 non-padding header bytes exist at `at` before the next start
+// code (prevents reading trailing zero bytes as a VVC type-0 slice header).
 inline bool holds_two_bytes(Bytes packet, std::size_t at) {
     const std::size_t zeros = at + (packet[at] != 0 ? 1 : 0);
     std::size_t next = zeros;
@@ -87,9 +85,8 @@ inline bool holds_two_bytes(Bytes packet, std::size_t at) {
     return next < packet.size() && !starts_the_next;
 }
 
-// Calls `visit(unit)` for each NAL unit of two bytes or more in `packet`, in order, until it returns false. Where a
-// unit ends is not looked for (unit_bytes does), so stopping at a picture's first slice leaves the rest of a large
-// packet unread.
+// Iterates Annex B NAL units (>=2 bytes) in `packet` until `visit(unit)` returns
+// false. Does not scan for unit ends unless unit_bytes() is called.
 template <typename Visit>
 void for_each_nal_unit(Bytes packet, NalCodec codec, Visit&& visit) {
     for (StartCode code = find_start_code(packet, 0, 2); code.found; code = find_start_code(packet, code.at + 3, 2)) {
@@ -111,7 +108,7 @@ void for_each_nal_unit(Bytes packet, NalCodec codec, Visit&& visit) {
     }
 }
 
-// `unit`'s bytes, its header included, without the zeros before the next start code or the packet's end.
+// Returns `unit`'s full bytes (header + payload), trimming trailing zeros before the next start code or EOF.
 inline Bytes unit_bytes(Bytes packet, const NalUnit& unit) {
     const StartCode next = find_start_code(packet, unit.at, 0);
     std::size_t end = next.found ? next.at : packet.size();
@@ -121,7 +118,7 @@ inline Bytes unit_bytes(Bytes packet, const NalUnit& unit) {
     return packet.subspan(unit.at, end - unit.at);
 }
 
-// The type of a packet's picture: its first slice on the base layer.
+// Returns the NAL type of the first base-layer (layer 0) picture slice in `packet`, or nullopt.
 inline std::optional<int> base_layer_picture(Bytes packet, NalCodec codec) {
     std::optional<int> picture;
     for_each_nal_unit(packet, codec, [&](const NalUnit& unit) {
@@ -133,7 +130,7 @@ inline std::optional<int> base_layer_picture(Bytes packet, NalCodec codec) {
     return picture;
 }
 
-// A NAL unit's payload without its emulation prevention bytes (the 3 in each 00 00 03).
+// Removes emulation-prevention bytes (0x03 after 0x00 0x00) to produce RBSP bytes.
 inline std::vector<std::uint8_t> without_emulation_prevention(Bytes payload) {
     std::vector<std::uint8_t> rbsp;
     rbsp.reserve(payload.size());
@@ -149,12 +146,12 @@ inline std::vector<std::uint8_t> without_emulation_prevention(Bytes payload) {
     return rbsp;
 }
 
-// Calls `visit(type, payload)` for each message of an SEI NAL unit (`rbsp`: its payload without emulation prevention
-// bytes) until it returns false. A message whose size runs past the end ends the reading: the rest cannot be trusted.
+// Iterates SEI messages in an RBSP payload until `visit(type, payload)` returns
+// false or a truncated message is encountered.
 template <typename Visit>
 void for_each_sei_message(Bytes rbsp, Visit&& visit) {
     std::size_t at = 0;
-    // A value coded as 255s and a last byte (payloadType, payloadSize); nothing where it is cut short.
+    // Reads ff_byte-summed SEI payloadType / payloadSize, or nullopt on truncation.
     const auto coded = [&]() -> std::optional<std::size_t> {
         std::size_t value = 0;
         while (at < rbsp.size() && rbsp[at] == 0xFF) {
@@ -163,7 +160,7 @@ void for_each_sei_message(Bytes rbsp, Visit&& visit) {
         }
         return at < rbsp.size() ? std::optional(value + rbsp[at++]) : std::nullopt;
     };
-    // Messages until only rbsp_trailing_bits (0x80) are left.
+    // Stop at rbsp_trailing_bits (0x80).
     while (at < rbsp.size() && !(at + 1 == rbsp.size() && rbsp[at] == 0x80)) {
         const std::optional<std::size_t> type = coded();
         const std::optional<std::size_t> size = type ? coded() : std::nullopt;
@@ -174,7 +171,7 @@ void for_each_sei_message(Bytes rbsp, Visit&& visit) {
     }
 }
 
-// The bits of a header, most significant first. Reading past its end sets `overrun` and gives zeros.
+// MSB-first bit reader; reading past EOF sets `overrun` and returns 0.
 class BitReader {
 public:
     explicit BitReader(Bytes bytes) : bytes_(bytes) {}
@@ -193,7 +190,7 @@ public:
         return value;
     }
     void skip(unsigned count) { position_ += count; }
-    // Whether every bit left is a zero.
+    // True if all remaining bits in the buffer are zero.
     bool rest_is_zero() {
         while (position_ < bytes_.size() * 8) {
             if (read(1) != 0) {
@@ -202,8 +199,7 @@ public:
         }
         return !overrun;
     }
-    // AV1's uvlc(): leading zeros, a one, then that many bits (none from 32
-    // zeros on).
+    // Skips an AV1 uvlc() value (leading zeros, 1 bit, then `zeros` value bits).
     void skip_uvlc() {
         unsigned zeros = 0;
         while (!overrun && read(1) == 0) {
@@ -213,8 +209,7 @@ public:
             skip(zeros);
         }
     }
-    // H.264's ue(v), the same code: 2^zeros - 1 plus the bits after the one
-    // (32 zeros or more, which no valid stream has, read as an overrun).
+    // Reads an unsigned Exp-Golomb ue(v) value (flags overrun for >=32 leading zeros).
     std::uint32_t read_ue() {
         unsigned zeros = 0;
         while (!overrun && read(1) == 0) {
@@ -233,8 +228,8 @@ private:
     std::size_t position_ = 0;
 };
 
-// A LEB128 number at the start of `bytes` (at most 8 of them, as AV1 and AV2 allow): its value and its length, or
-// nothing where it runs past the end or is too long.
+// Decodes an unsigned LEB128 integer (up to 8 bytes per AV1/AV2), returning
+// (value, bytes_consumed) or nullopt on truncation/overflow.
 inline std::optional<std::pair<std::uint64_t, std::size_t>> leb128(Bytes bytes) {
     std::uint64_t value = 0;
     for (std::size_t i = 0; i < bytes.size() && i < 8; i++) {

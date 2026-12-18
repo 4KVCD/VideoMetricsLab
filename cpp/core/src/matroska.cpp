@@ -18,9 +18,7 @@ std::optional<std::string> matroska_writing_app(std::istream& in) {
     if (!segment || segment->id != mkv::segment) {
         return std::nullopt;
     }
-    // The segment's elements up to its first cluster: a SeekHead, a Void,
-    // the Info, the Tracks... A file whose Info comes later, found only
-    // through its SeekHead, is not read here.
+    // Scan top-level segment elements before the first cluster (files with Info placed after clusters via SeekHead are skipped).
     constexpr int most_elements = 64;
     for (int count = 0; count < most_elements; ++count) {
         const std::optional<Element> element = read_element(in);
@@ -35,7 +33,7 @@ std::optional<std::string> matroska_writing_app(std::istream& in) {
                 if (field.id == mkv::writing_app && field.size <= longest) {
                     std::string text(static_cast<std::size_t>(field.size), '\0');
                     in.read(text.data(), static_cast<std::streamsize>(field.size));
-                    text.erase(std::find(text.begin(), text.end(), '\0'), text.end());  // padding
+                    text.erase(std::find(text.begin(), text.end(), '\0'), text.end());  // Strip null padding.
                     if (in && !text.empty()) {
                         app = std::move(text);
                     }

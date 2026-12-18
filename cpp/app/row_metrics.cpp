@@ -23,9 +23,7 @@ namespace vml::app {
 // ------------------------------------------------------------- the metrics
 
 bool default_metric_ticked(const VmafOptions& defaults, const std::set<std::string>& extras, int column) {
-    // SSIMULACRA2, Butteraugli and CVVDP are not in VmafOptions: reading only
-    // the options, their headings would show unticked even when the metric
-    // is on.
+    // SSIMULACRA2, Butteraugli, and CVVDP live in `extras` rather than VmafOptions.
     const char* key = metric_column_of(column)->key;
     return defaults.metric_enabled(key) || extras.contains(key);
 }
@@ -35,21 +33,19 @@ std::vector<std::string> selected_metrics(const RowData& row_data) {
 }
 
 std::vector<std::string> RowMetrics::requested_metrics(const RowData& row_data) const {
-    // Hiding a metric leaves the row's tick untouched, so showing it again
-    // restores it.
+    // Hidden metrics keep their stored tick state so re-showing them restores selection.
     std::vector<std::string> requested;
     for (const std::string& key : selected_metrics(row_data)) {
         if (metric_shown(key) && !metric_unavailable_reason(row_data, key)) {
             requested.push_back(key);
         }
     }
-    return with_metric_inputs(std::move(requested));  // VMAF with VMAF YUV, which is made from its score
+    return with_metric_inputs(std::move(requested));  // Include VMAF when VMAF YUV is requested
 }
 
 std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_data, const std::string& key) const {
-    // The command line's rule (metric_unavailable), in the window's words. A
-    // GPU not checked yet counts as there (vship_available): the window never
-    // waits for the check.
+    // Reuse core's metric_unavailable() rule and translate to UI text. An unprobed GPU
+    // is treated as available so the UI thread never blocks on GPU probing.
     const std::optional<MetricUnavailable> unavailable =
         metric_unavailable(key, row_data.options, rows_.reference() ? &*rows_.reference() : nullptr,
                            row_data.video_info ? &*row_data.video_info : nullptr, vship_available);
@@ -68,7 +64,7 @@ std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_
         }
         return app::tr("CVVDP is calculated on the GPU only, and no GPU that Vship can use was found.");
     case MetricUnavailable::Why::not_pq:
-        return QString::fromStdString(unavailable->detail);  // core's sentence, as the run's failure said it
+        return QString::fromStdString(unavailable->detail);  // Reuse core's explanation verbatim
     case MetricUnavailable::Why::resolution_test:
         return app::tr("HDR VMAF is not calculated in resolution tests.");
     }
@@ -85,8 +81,7 @@ bool RowMetrics::metric_shown(std::string_view key) const {
 }
 
 RowState RowMetrics::row_state(const RowData& row_data) const {
-    // Above all what the metric cells cannot say: which stage a live job is
-    // at, and why a finished job is not shown.
+    // Prefer explicit lifecycle states (reading, running, failed, stale) over derived score state.
     if (row_data.analysis_status) {
         return *row_data.analysis_status;
     }
@@ -113,10 +108,9 @@ void RowMetrics::drop_hidden_planes(MetricResultSet& scores) const {
 
 namespace {
 
-// What the window reads a row's saved scores by (reusable_keys, kept_scores:
-// the command line's rule too): the request the row makes now, a GPU answer
-// for its Vship build as far as it is known (never probed: the window asks
-// at each paint) and the two videos' colour tags.
+// Inputs for checking saved-score compatibility (matching CLI rules): the current
+// metric request specs, non-blocking GPU availability for the row's Vship build,
+// and both videos' color tags.
 struct SavedScoreRule {
     std::vector<MetricRequestSpec> specs;
     std::function<bool(const std::string&)> gpu_can_score;
@@ -158,7 +152,7 @@ std::vector<std::string> RowMetrics::reusable_metric_keys(const RowData& row_dat
 }
 
 MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
-    // With PSNR YUV's and SSIM YUV's exact Y (keep_exact_lumas).
+    // Preserves exact luma scores for PSNR YUV and SSIM YUV via kept_scores().
     if (!row_data.completed_run) {
         return {};
     }
@@ -180,9 +174,8 @@ bool RowMetrics::has_requested_results(const RowData& row_data) const {
 }
 
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance) {
-    // As metric_cache.h's made_as_chosen says: SSIMULACRA2 and Butteraugli
-    // on the GPU where the row's Vship build can use one. The other metrics'
-    // always are.
+    // Matches metric_cache.h's made_as_chosen(): perceptual metrics expect GPU when the
+    // row's Vship build has one available; all other metrics always match.
     const auto choice = automatic_perceptual_backends.find(key);
     const VshipBuild build = row_data.options.vship_build;
     return made_as_chosen(key,
@@ -191,9 +184,8 @@ bool backend_matches(const RowData& row_data, const std::string& key, const Metr
 }
 
 std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance) {
-    // Not those of the one that calculates for the row (vship_build_in_use):
-    // Vship 5.1.2's after Vship-fast failed. Their scores differ slightly;
-    // stock Vship's Vulkan, HIP and CUDA share theirs.
+    // Flag when a score came from a different Vship build than the row's active build
+    // (e.g. stock Vship 5.1.2 fallback after Vship-fast failed). Stock Vulkan/HIP/CUDA share one ID.
     const std::string& id = provenance.implementation_compatibility_id;
     const std::optional<VshipBuild> made = score_identity::is_vship51_id(id)      ? std::optional(VshipBuild::stock)
                                            : score_identity::is_vship_fast_id(id) ? std::optional(VshipBuild::fast)
@@ -203,16 +195,14 @@ std::optional<VshipBuild> other_vship_build(const RowData& row_data, const Metri
 }
 
 QString other_scale_note() {
-    // A SSIMULACRA2 or Butteraugli score calculated on the CPU where the GPU
-    // can calculate it (before a GPU was found, or after it failed).
+    // Shown for CPU-computed SSIMULACRA2/Butteraugli scores when a GPU is available.
     return app::tr("\n\nCalculated on the CPU, which gives different numbers from the GPU, so the next run calculates "
                    "it again on this PC's GPU.");
 }
 
 std::optional<double> score_of(CompletedRun& run, int column) {
-    // CVVDP's one for the whole video, the others' mean of their frames.
-    // Worked out once a run, not at each refresh of its row: for a two-hour
-    // video that takes 0.6 ms a metric each time.
+    // Return sequence score (CVVDP) or frame mean, cached per CompletedRun so table
+    // repaints do not re-aggregate long frame vectors (~0.6 ms per metric for 2-hour videos).
     if (const auto known = run.scores.find(column); known != run.scores.end()) {
         return known->second;
     }
@@ -228,8 +218,7 @@ std::optional<double> score_of(CompletedRun& run, int column) {
 }
 
 QString identical_frames_note(CompletedRun& run, int column) {
-    // Without it, the mean silently describes fewer frames than the run
-    // measured. Counted once a run.
+    // Count +inf (identical) frames once per run so tooltips disclose frames excluded from the mean.
     auto counted = run.identical.find(column);
     if (counted == run.identical.end()) {
         std::pair<long long, long long> found{0, 0};

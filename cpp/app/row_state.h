@@ -1,6 +1,5 @@
-// How a test-video row's analysis stands: the phrase shown on its file name. Each state is a member here, rather than
-// an English string set in one place and compared in others; its text is the English, marked for translation and shown
-// with tr().
+// Typed analysis states for test-video rows (replacing raw English status strings).
+// Each enumerator maps to a translatable label via row_state_text() / row_state_shown().
 #pragma once
 
 #include <QString>
@@ -8,34 +7,32 @@
 namespace vml::app {
 
 enum class RowState {
-    // Set while something happens to the row.
+    // Active or terminal run states.
     reading,
     queued,
     calculating,
     failed,
-    // Some metrics finished and others failed.
+    // Some metrics succeeded while others failed.
     partly_failed,
     cancelled,
     cached,
-    // Finished, and not shown: the run was for another source or other
-    // settings than the row's now.
+    // Completed, but hidden because the row's reference or settings changed afterward.
     for_previous_source,
     for_previous_settings,
-    // Otherwise, what the row's metric cells add up to.
+    // Derived from the row's metric cells when no explicit status is set.
     no_metrics,
     complete,
     partial,
     not_calculated,
 };
 
-// The state's English text.
+// Returns the untranslated (N_) English label for `state`.
 const char* row_state_text(RowState state);
 
-// The state's text in the window's language.
+// Returns the localized label for `state`.
 QString row_state_shown(RowState state);
 
-// Whether the run finished but its result is not shown, because the row's
-// source or settings have changed since.
+// True if the row finished for a different reference or settings than currently active.
 bool finished_not_shown(RowState state);
 
 }  // namespace vml::app

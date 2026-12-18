@@ -15,7 +15,7 @@
 namespace vml::app {
 
 namespace {
-constexpr int copied_ms = 1500;  // how long Copy says "Copied"
+constexpr int copied_ms = 1500;  // duration the Copy button displays "Copied"
 }  // namespace
 
 TextPanel::TextPanel(const QString& title, QWidget* parent) : PopupPanel(parent) {
@@ -34,9 +34,9 @@ TextPanel::TextPanel(const QString& title, QWidget* parent) : PopupPanel(parent)
     text_->setTextFormat(Qt::PlainText);
     text_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     text_->setWordWrap(true);
-    text_->setFocusPolicy(Qt::StrongFocus);  // Tab reaches it, for keyboard selection
+    text_->setFocusPolicy(Qt::StrongFocus);  // reachable via Tab for keyboard text selection
     layout->addWidget(text_);
-    setMaximumWidth(fontMetrics().averageCharWidth() * 90);  // long lines wrapped, not one wide row
+    setMaximumWidth(fontMetrics().averageCharWidth() * 90);  // wrap long lines instead of expanding wide
     copied_ = new QTimer(this);
     copied_->setSingleShot(true);
     connect(copied_, &QTimer::timeout, this, [this] { copy_->setText(app::tr("Copy")); });
@@ -49,7 +49,7 @@ TextPanel::TextPanel(const QString& title, QWidget* parent) : PopupPanel(parent)
 
 void TextPanel::set_text(const QString& text) {
     if (text_->text() == text) {
-        return;  // a selection kept while nothing changed
+        return;  // preserve existing text selection when unchanged
     }
     text_->setText(text);
     if (isVisible()) {

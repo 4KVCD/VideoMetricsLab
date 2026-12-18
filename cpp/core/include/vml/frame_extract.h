@@ -1,5 +1,5 @@
-// One frame of a video as a PNG, for Video Compare's still frames: cropped and scaled as a metric run would compare it,
-// and converted for the display (PreviewColorSettings).
+// Still-frame PNG extraction for Video Compare: applies the same crop and
+// scaling as metric scoring, plus display color conversion (PreviewColorSettings).
 #pragma once
 
 #include <filesystem>
@@ -19,44 +19,42 @@
 
 namespace vml {
 
-// The two sides of a comparison.
+// Which video in a comparison pair to extract from.
 enum class FrameSide { source, distorted };
 
-// How HDR video is converted for the window, which shows 8-bit SDR
-// pictures: by the display's own HDR state, always to SDR at 100 nits
-// (assuming PQ when the file has no tags), or not at all.
+// HDR-to-SDR conversion mode for 8-bit SDR preview rendering: follow the OS
+// display HDR state, always tone-map to 100-nit SDR (assuming PQ if untagged),
+// or pass through unmanaged.
 enum class PreviewColorMode { display_aware, hdr_to_sdr, unmanaged };
 
-// The settings' text for a mode ("display_aware", "hdr_to_sdr",
-// "unmanaged"), and the mode for a text (Display-aware for any other).
+// Converts between PreviewColorMode and settings strings ("display_aware",
+// "hdr_to_sdr", "unmanaged"; unknown strings default to display_aware).
 std::string_view preview_color_mode_value(PreviewColorMode mode);
 PreviewColorMode preview_color_mode_from(std::string_view value);
 
-// How Video Compare converts HDR frames for the display: the mode, and the
-// display's HDR state where Windows says it (nothing where not).
+// Preview color settings combining the user's mode with Windows display HDR
+// state when available.
 struct PreviewColorSettings {
     PreviewColorMode mode = PreviewColorMode::display_aware;
     std::optional<bool> display_hdr_enabled;
     std::optional<double> display_sdr_white_nits;
 
-    // The SDR white level, in nits, that HDR is mapped to: Windows' SDR
-    // content brightness while its HDR is on (Display-aware), within 40 to
-    // 1000 nits; otherwise 100.
+    // Target SDR white level in nits: Windows SDR content brightness (clamped
+    // to 40..1000 nits) when display-aware and HDR is enabled; otherwise 100.
     double target_nits() const;
-    // What the converted picture depends on, for keeping it: the mode, Windows' HDR state and the target.
+    // Cache key capturing all color settings that affect rendered pixels.
     std::string cache_token() const;
     bool operator==(const PreviewColorSettings&) const = default;
 };
 
-// A frame could not be extracted; the message says why.
+// Thrown when still-frame extraction fails; what() explains why.
 class FrameExtractError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// Everything needed to show one pair of comparable frames: the files, how
-// each is cropped, and which is scaled to the other. Not the scores, on
-// purpose: frames are worth comparing before anything has been measured.
+// Geometry and stream metadata for comparing frames side by side (independent
+// of whether scores have been computed yet).
 struct FrameComparison {
     VideoInfo source_info;
     VideoInfo distorted_info;
@@ -66,100 +64,79 @@ struct FrameComparison {
     std::string scale_algorithm = std::string(default_scaler);
     std::optional<ResampleTarget> resample_target;
     double fps = 0.0;
-    // The frames shown, [0, frame_count) of the reference's (a reference lead's
-    // frames included, before the pairs start).
+    // Total reference frames [0, frame_count), including any reference lead.
     long long frame_count = 0;
-    // Auto black bars are chosen but not yet detected: the frames are shown
-    // uncropped, and the window says so.
+    // True when Auto black-bar detection has not finished yet (frames shown uncropped).
     bool auto_crop_pending = false;
-    // Black bars detected in the source only (CropMode::source_only): the
-    // test video's full frame is compared, its own bars not looked for.
+    // True in CropMode::source_only (test video is compared uncropped).
     bool test_full_frame = false;
-    // Each video's lead (VmafOptions::leads): frames are the reference's
-    // (frame_range.h), its frame N shown with the test video's
-    // N + leads.shift() (video_frame). Frames asked for (stills, playback,
-    // seeks) are the reference's.
+    // Per-video leads (VmafOptions::leads). Requested frame indices are in
+    // reference coordinates; test video uses `frame + leads.shift()`.
     Leads leads{};
 
-    // The geometry a finished run used, its videos read as it read them
-    // (read_with_shared_colours).
+    // Builds a FrameComparison matching a completed run's geometry and shared colors.
     static FrameComparison from_result(const ComparisonResult& result);
     bool operator==(const FrameComparison&) const = default;
 };
 
-// Reads `comparison`'s videos as the metrics read them (with_shared_colours):
-// one without colour tags with the other's, both with one colour matrix. Every
-// view of the pair (Video Compare's playback and still frames, their export,
-// the command line's stills) then shows an untagged PQ encode of a PQ
-// source tone-mapped as its source, not as SDR. A video's own tags stay in
-// its scores' records.
+// Applies with_shared_colours() to `comparison` so untagged encodes inherit
+// their source's HDR/color metadata in previews, playback, and exported stills.
 void read_with_shared_colours(FrameComparison& comparison);
 
-// The size of the pictures the metrics would compare.
+// Output dimensions at which metrics compare the two videos.
 Size comparison_dimensions(const FrameComparison& comparison);
-// The file decoded for `side`: the source for both sides of a resolution
-// test.
+// Input file path for `side` (source path for both sides of a resolution test).
 const std::filesystem::path& frame_input_path(const FrameComparison& comparison, FrameSide side);
-// The details of the video shown on `side`.
+// VideoInfo for `side`.
 const VideoInfo& frame_video_info(const FrameComparison& comparison, FrameSide side);
-// How far the frame numbers of the video shown on `side` are from the
-// reference's: 0 for the reference (and a resolution test), the leads'
-// difference for the test video; and the reference's frame `frame` as that
-// video's own number (below 0: before the test video's first frame).
+// Offset from reference frame index to `side`'s own frame index (0 for source
+// or resolution tests, leads.shift() for distorted). video_frame() applies it.
 long long side_lead(const FrameComparison& comparison, FrameSide side);
 inline long long video_frame(const FrameComparison& comparison, FrameSide side, long long frame) {
     return frame + side_lead(comparison, side);
 }
 
-// Whether scaling `info` (cropped by `crop`) to the output size would change
-// its shape: only while its black bars are still to be detected.
+// Returns true if scaling `info` (with `crop`) to output dimensions would
+// distort its aspect ratio (only possible while auto black-bar crop is pending).
 bool would_distort(const FrameComparison& comparison, const VideoInfo& info, const std::optional<CropBox>& crop,
                    int output_width, int output_height);
 
-// The filter chain for one side: crop, the metrics' pixel format, scaling,
-// square pixels, and the conversion for the display.
+// Builds the FFmpeg filter chain for one side: crop, metric pixel format,
+// scaling, square-pixel SAR, and display color conversion.
 std::string frame_filter(const FrameComparison& comparison, FrameSide side, const PreviewColorSettings& colors = {},
                          std::optional<Size> output_size = std::nullopt);
 
-// How a still's PNG is written; the pixels are the same either way: stored
-// for the tab's own pictures, written and read sooner (24 MB for 4K), or
-// compressed for a file the user keeps (9 MB for 4K, about 80 ms more).
+// PNG compression trade-off (identical pixels): uncompressed `stored` for fast
+// in-app preview caching (~24 MB at 4K), or `compressed` for user exports (~9 MB).
 enum class PngEncoding { stored, compressed };
 
-// A still's size: as the metrics compare it (the default: both sides on one
-// canvas, to flip between), or each video's own picture, its black bars
-// cropped as compared but not scaled to the other's (still_output_size).
+// Still-frame resolution: `compared` (common comparison canvas) or `native`
+// (each video's own cropped resolution without scaling to the other).
 enum class StillSize { compared, native };
 
-// The size `side`'s still is made at for `size`: nothing for the compared
-// size (frame_filter's own), its own cropped picture's for native.
+// Returns the explicit output size for `size` (std::nullopt for `compared`,
+// cropped native dimensions for `native`).
 std::optional<Size> still_output_size(const FrameComparison& comparison, FrameSide side, StillSize size);
 
-// The FFmpeg command that writes frame `frame` of `side` (that video's own
-// number: video_frame) as a PNG to its standard output, sought by the video's `timing` (seek_timing). Throws
-// FrameExtractError when the video has no usable frame rate, std::invalid_argument for a negative frame.
+// Builds the FFmpeg command to extract `side`'s own `frame` index as PNG to
+// stdout using `timing`. Throws FrameExtractError if fps is invalid, or
+// std::invalid_argument if `frame < 0`.
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
                                              FrameSide side, long long frame,
                                              const PreviewColorSettings& colors = {}, const SeekTiming& timing = {},
                                              PngEncoding png = PngEncoding::stored,
                                              StillSize size = StillSize::compared);
 
-// Whether a still of `info` is made from the app's decoder's pictures
-// (grain_feed.h's windows_from_the_app, where the app can decode it here),
-// with its grain as it is scored, rather than by FFmpeg from the file.
+// Returns true if still frames for `info` should be decoded by the app's own
+// decoder (preserving film grain) rather than FFmpeg.
 bool still_from_the_app(const VideoInfo& info);
 
-// What a still of `info`'s film grain depends on, for keeping the still:
-// the decoder that makes it and how it is told the grain.
+// Cache-key token capturing decoder and film-grain state for a still of `info`.
 std::string still_grain(const VideoInfo& info);
 
-// The reference's frame `frame` of `side` (the test video's own by the
-// leads: video_frame; its first where that is before it) as PNG bytes: from the app's decoder's pictures
-// (still_from_the_app), else from FFmpeg's decoding of the file
-// (build_frame_command; logged for a codec the app decodes elsewhere).
-// Throws FrameExtractError (a missing file, FFmpeg's error, no frame there,
-// the app's decoder failing on it, a codec only the app decodes that it
-// cannot here), and Cancelled once `cancel` ends it.
+// Extracts reference frame `frame` (mapped via video_frame(), clamped to >= 0)
+// of `side` as PNG bytes, using the app's decoder when still_from_the_app()
+// holds or FFmpeg otherwise. Throws FrameExtractError or Cancelled.
 std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side,
                               long long frame, const CancelToken& cancel, const PreviewColorSettings& colors = {},
                               PngEncoding png = PngEncoding::stored, StillSize size = StillSize::compared);

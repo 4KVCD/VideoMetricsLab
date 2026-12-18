@@ -1,18 +1,10 @@
-// The window's colours, for a light or a dark theme.
+// Window theming, named color palettes, looks, contrast-theme support, and
+// OS text-size scaling for the VML Modern interface (Qt Fusion + custom
+// palette and stylesheet).
 //
-// VML Modern draws the window in light or dark colours (Windows', or the
-// ones Settings > Window > Theme asks for: apply_theme) in Fusion with the
-// app's own palette (apply_appearance), and every widget that takes its
-// colours from the palette follows. What the app
-// colours itself (a muted hint, a failed score, a chart) is named here once,
-// with a value for each theme.
-//
-// color(name) is the colour for the theme in use. A widget styled with
-// style(widget, "color: {muted};") is styled again when the theme changes
-// (refresh), as the palette's own colours are. Painted things (the charts,
-// the table's cells) ask for their colours when they draw. An exported
-// graph is drawn in the colours Settings' Exported graphs asks for
-// (export_chart_colours): light unless the user chose otherwise.
+// color(name) resolves theme-aware semantic colors; style(widget, template)
+// substitutes `{name}` placeholders and re-applies on theme changes via
+// refresh(). Exported charts use export_chart_colours() (light by default).
 #pragma once
 
 #include <QColor>
@@ -33,135 +25,100 @@ class QWidget;
 
 namespace vml::app::theme {
 
-// The colours a chart is drawn in.
+// Colors used to render a metric chart.
 struct ChartColours {
     QColor background;
     QColor text;
     QColor axis;
     QColor grid;
     QColor crosshair;
-    QColor difference;  // Metric Graphs' difference of two lines (ChartWidget::set_band)
-    QColor highlight;   // Metric Graphs' frame range, shaded under the lines (ChartWidget::set_highlight)
+    QColor difference;  // shaded difference band between two series (ChartWidget::set_band)
+    QColor highlight;   // shaded frame range under the lines (ChartWidget::set_highlight)
 };
 
-// Whether the window is drawn in dark colours now (Mocha's too).
+// Returns true if the active theme/contrast theme is dark.
 bool is_dark();
 
-// The look the window is drawn in now: Settings' light_look or dark_look
-// ("light", "dim", "paper" or "desert"; "dark", "mocha", "joker", "nitrate" or
-// "phosphor"), whichever its
-// light or dark asks for; "contrast" in a contrast theme (in_contrast_theme).
+// Active look ID: light_look ("light", "dim", "paper", "desert") or dark_look
+// ("dark", "mocha", "joker", "nitrate", "phosphor"), or "contrast" when an OS
+// contrast theme is active.
 QString look();
 
-// A look's own accent, used while no accent is chosen (Mocha's amber,
-// Joker's green, Nitrate's and Phosphor's gold, Desert's burnt orange); none
-// for a look that takes the
-// system's.
+// Built-in accent color for looks that define one (e.g. Mocha amber, Joker
+// green, Nitrate/Phosphor gold, Desert burnt orange), or nullopt if the look
+// uses the OS accent.
 std::optional<QColor> look_accent(const QString& look);
-// What the look is like, and whose its own accent is: its button's tooltip
-// and the first accent's in Settings (translated). Empty where nothing is
-// said: for Light and Dark themselves, and without an accent of its own.
+// Translated tooltip describing a look or its built-in accent (empty if none).
 QString look_tip(const QString& look);
 QString look_accent_tip(const QString& look);
 
-// The accent the window shows for the theme and looks asked for now: the
-// one chosen, else the look's own, else the system's. Right at once after
-// apply_theme, before the palette catches up with a change between light and
-// dark (it follows the window's change event).
+// Effective accent color for the current theme/look: user-chosen accent, else
+// look's built-in accent, else OS accent (or contrast highlight). Reflects
+// apply_theme() immediately before the Qt palette finishes updating.
 QColor accent_shown();
 
-// A small picture of a look for Settings' look buttons: a card of its,
-// `size` pixels square, with a line of its text and one of its accent (or
-// muted text), and a gap after it for the button's text.
+// Renders a `size`x`size` preview swatch (plus trailing gap) for Settings look buttons.
 QPixmap look_swatch(const QString& look, int size);
 
-// A named colour for the theme in use (or for dark or light, if given).
+// Resolves a named semantic color for the active theme (or forced `dark` mode).
 QColor color(const char* name, std::optional<bool> dark = std::nullopt);
 
-// A series' colour as text: lighter on a dark window, where the palette's
-// darker blues and reds read poorly; as it is on a light one.
+// Adjusts a series color for text readability: lightens on dark themes and
+// darkens pale colors (high luma) on light themes.
 QColor readable(const QColor& series_colour);
-// Metric Graphs' selected statistics column: the accent's tint on the
-// table's mean-column colour, opaque, as every selection is the accent's; a
-// contrast theme's own colour in one.
+// Opaque background color for the selected statistics column in Metric Graphs
+// (accent blended over `mean_tint`, or contrast highlight color).
 QColor selected_column();
 
-// The chart colours for the theme in use (or for dark or light, if given).
+// Resolves chart colors for the active theme (or forced `dark` mode).
 ChartColours chart_colours(std::optional<bool> dark = std::nullopt);
 
-// The colours an exported graph is drawn in (Settings' Exported graphs):
-// `palette` "dark" or "window" (the theme in use) for those charts' colours,
-// anything else the light ones; then `background` and `text` ("#rrggbb"),
-// where given, in place of the palette's. With either given, the axes and
-// the grid are worked out from the two, so that they read on any
-// background; the lines, the difference and the frame range keep theirs.
+// Resolves chart colors for graph export: `palette` is "dark", "window"
+// (current theme), or light (default), with optional `#rrggbb` overrides for
+// `background` and `text` (deriving matching axis and grid colors when overridden).
 ChartColours export_chart_colours(const std::string& palette, const std::string& background, const std::string& text);
 
-// widget->setStyleSheet(template) with {name}s filled in from this theme's
-// colours, done again by refresh() when the theme changes.
+// Applies `template_text` as `widget`'s stylesheet after expanding `{name}`
+// color tokens, and registers `widget` for re-application on refresh().
 void style(QWidget* widget, const QString& template_text);
 
-// A table cell's text colour; none for the table's own, which follows the
-// palette as the theme changes.
+// Sets a table cell's foreground color, or clears it to inherit the palette.
 void foreground(QTableWidgetItem* item, std::optional<QColor> colour);
 
-// A table cell coloured from this module, in its colour's value for the
-// theme now in use; a cell without a colour of its own is left alone.
+// Updates a table cell's foreground color to match the active theme if it uses
+// a known color from this module.
 void recolour(QTableWidgetItem* item);
 
-// Restyles every widget style() styled, for the theme now in use, and
-// applies every other style sheet again: Qt resolves a sheet's palette()
-// colours when the sheet is applied.
+// Re-applies the VML Modern palette/stylesheet, resets stale widget palettes,
+// and re-expands all registered style() templates for the current theme.
 void refresh();
 
-// Asks Qt for Settings.theme's colours, "light", "dark" or "" for Windows'
-// own, and, in VML Modern, draws light in `light_look`'s and dark in
-// `dark_look`'s (look()); an unknown look is Light's or Dark's own. "mocha"
-// (a theme before there were looks) is dark in Mocha's look.
+// Applies Settings.theme ("light", "dark", or "" for OS default) with the
+// chosen light/dark looks. Legacy "mocha" maps to dark mode with the Mocha look.
 void apply_theme(const QString& theme, const QString& light_look = QStringLiteral("light"),
                  const QString& dark_look = QStringLiteral("dark"));
 
-// The themes to choose from, in order, each as its name (translated) and its
-// Settings.theme value: the system's (""), "light", "dark" and "mocha".
-// Settings > Appearance and the title bar's theme menu both offer these.
+// Ordered list of (translated label, Settings.theme value) choices: OS default
+// (""), "light", and "dark".
 std::vector<std::pair<QString, QString>> theme_choices();
 
-// The looks for light (`dark` false) or for dark, as Settings > Appearance
-// and the title bar's theme menu offer them: each one's name and its value
-// in Settings' light_look or dark_look.
+// Ordered list of (translated label, look ID) choices for light or dark mode.
 std::vector<std::pair<QString, QString>> look_choices(bool dark);
 
-// The window's interface, VML Modern: Qt's Fusion style, which draws every
-// control from the palette and takes a style sheet as written, with the
-// palette and one application style sheet made from modern_colours: cards
-// for group boxes, a strip for a toolbar, and buttons by their role
-// (set_role). It follows light and dark (refresh applies it again) and the
-// accent chosen. (VML Classic, the system's own style, was retired in #249:
-// a setting saved as Classic opens in Modern.)
-
-// The accent colour: Settings.accent_colour ("#rrggbb"), or none for the
-// system's, as the palette has it.
+// Parses a `#rrggbb` accent color string, or returns nullopt for OS default.
 std::optional<QColor> accent_of(const std::string& colour);
 
-// Applies VML Modern with `accent` (none: the system's) to the
-// application, at once: the style, the palette and the style sheet.
+// Installs VML Modern (Fusion proxy style, custom palette, and application
+// stylesheet) with `accent` (or OS accent if nullopt).
 void apply_appearance(std::optional<QColor> accent);
 
-// Whether apply_appearance has been called: before it (the tests that build
-// a widget alone), the application has the system's style.
+// Returns true after apply_appearance() has run (false in standalone widget tests).
 bool appearance_applied();
 
-// While one is alive, VML Modern's style sheet is not set on the
-// application (one set already is taken off); when the last goes, the sheet
-// of the colours applied meanwhile is. Not for while a window
-// is shown, which would be drawn without it meanwhile.
-//
-// main holds it while the window is built. With the sheet set, Qt matched
-// each of the window's ~1100 widgets against it about four times as they
-// were built and added to their parents (a new parent polishes a polished
-// widget's subtree again); set once the window is built, it matches each
-// once. Sizes taken from size hints while the window is built are taken
-// again then (MainWindow::fit_to_style).
+// RAII guard that temporarily suppresses applying the application stylesheet
+// while building the main window. Without it, Qt re-matches ~1100 widgets
+// roughly four times each as subtrees are reparented; deferring until the
+// window is built matches each widget once (followed by MainWindow::fit_to_style).
 class SheetHeld {
 public:
     SheetHeld();
@@ -170,118 +127,88 @@ public:
     SheetHeld& operator=(const SheetHeld&) = delete;
 };
 
-// A widget's role in the Modern interface's style sheet: "primary" (the
-// one action a tab is for, in the accent), "danger" (one that removes
-// something), "quiet" (a lesser one, as text), "card" (a box of its own),
-// "tile" (a figure in a card, such as a saved score) or "toolbar" (a strip
-// of controls). On a tab bar, "segmented": its tabs a row of pills, the
-// current one in the accent (and its QTabWidget's too: no frame). On a
-// label, "notice": a note set apart, a tinted strip.
+// Assigns the `vmlRole` stylesheet property (e.g. "primary", "danger", "quiet",
+// "card", "tile", "toolbar", "segmented", "notice") and re-polishes `widget`.
 void set_role(QWidget* widget, const char* role);
 
-// The text a drop-down's field shows (its choice's, or its placeholder),
-// cut with "…" where the field is too narrow for it, as every drop-down in
-// the app draws it once the appearance is applied (apply_appearance): the
-// whole text is then in its tooltip, above the tooltip it has. An editable
-// one's whole text.
+// Returns the displayed text of a combo box (elided with "…" when narrower than
+// the field, or full text if editable).
 QString combo_field_text(const QComboBox& combo);
 
-// A gap between a toolbar's groups of controls: a thin upright line of the
-// border colour (the "separator" role).
+// Creates a thin vertical toolbar separator styled with the "separator" role.
 QFrame* separator();
 
-// A widget shown only while a contrast theme is on (in_contrast_theme).
+// Registers `widget` to be visible only while an OS contrast theme is active.
 void contrast_only(QWidget* widget);
 
-// `widget`'s layout has `margins` (at 100 % text size), at the text size
-// now in use and again whenever it changes (text_scale).
+// Applies `margins` (at 100% text scale) to `widget`'s layout and updates them
+// automatically when `text_scale()` changes.
 void modern_margins(QWidget* widget, const QMargins& margins);
-// A widget for a role (a "card", a "toolbar", a "footer", or "padding": room
-// alone) that groups controls: its layout's margins are the room inside
-// the role (modern_margins'). Its layout runs across (horizontal) or down.
+// Creates a container widget with `role` ("card", "toolbar", "footer", or
+// "padding"), a horizontal or vertical box layout, and role-scaled margins.
 QWidget* container(const char* role, bool horizontal, QBoxLayout** layout = nullptr);
 
-// Black or white, whichever reads better on `colour` (text on an accent
-// button).
+// Returns near-black or white, whichever gives higher WCAG contrast on `colour`.
 QColor text_on(const QColor& colour);
 
-// Windows' Text size (Settings > Accessibility > Text size) as a factor: 1
-// at 100 %, up to 2.25; 1 on macOS. Windows does not enlarge the system font
-// Qt gives the application with it (only WinUI apps follow it), so the app
-// reads it itself.
+// OS text-size scale factor (Windows Accessibility > Text size: 1.0–2.25; 1.0
+// on macOS/Linux). Qt does not apply Windows' Text size setting automatically.
 double system_text_scale();
 
-// The application font at system_text_scale(): the font Qt gave the app,
-// its point size multiplied. Before the window is built (main), and again
-// when Windows says its settings changed (apply_appearance watches), so
-// every widget's text, Qt's own too, follows Windows' Text size.
+// Scales QApplication's default and per-class fonts by system_text_scale().
 void apply_text_size();
 
-// How much larger the window's text is than the system's own font, as Qt
-// gave it to the app at the start (apply_text_size), never less than 1.
-// VML Modern's own sizes, which Qt's widgets would not otherwise take from
-// the font, are multiplied by it: the style sheet's, a container's room,
-// the tick boxes, the title bar, a row's mark. The display's scale is
-// Qt's own (device pixels) and is not in it.
+// Ratio of the current application font size to the initial OS font (>= 1.0),
+// used to scale stylesheet dimensions, margins, icons, and custom-painted controls.
 double text_scale();
 
-// `pixels` at text_scale(), rounded; `margins` likewise.
+// Scales `pixels` or `margins` by text_scale(), rounded to nearest int.
 int scaled(int pixels);
 QMargins scaled(const QMargins& margins);
 
-// `sheet` with each size of 3 pixels or more multiplied by `scale`, rounded:
-// paddings, margins, radii, minimum sizes. 1 and 2 pixels (edges, a tab's
-// underline) are kept, as Windows keeps its own lines thin at any text size.
+// Scales `Npx` values >= 3px in `sheet` by `scale`, leaving 1px and 2px lines
+// (borders, underlines) unscaled.
 QString scaled_sheet(const QString& sheet, double scale);
 
-// The Modern interface's colours by name, for dark or light: the palette's
-// and the style sheet's. In a contrast theme, the system's (contrast_colour),
-// whatever `dark`.
+// Resolves a named VML Modern palette/stylesheet color for light or dark mode
+// (or the OS contrast theme when active).
 QColor modern_colour(const char* name, bool dark);
 
-// The Modern interface's style sheet for dark or light and `accent`; in a
-// contrast theme, the system's colours alone (contrast_style_sheet).
+// Builds the VML Modern application stylesheet (or contrast_style_sheet when a
+// contrast theme is active).
 QString modern_style_sheet(bool dark, const QColor& accent);
 
-// A contrast theme's colours (Windows' Aquatic, Desert, Dusk, Night Sky or
-// one of the user's own), as Windows has them: the ones its contrast
-// themes' editor sets.
+// Windows high-contrast theme system colors (GetSysColor).
 struct SystemColours {
-    QColor window;          // COLOR_WINDOW: the background
-    QColor window_text;     // COLOR_WINDOWTEXT: text, and edges
-    QColor gray_text;       // COLOR_GRAYTEXT: what is disabled
-    QColor highlight;       // COLOR_HIGHLIGHT: what is selected or pointed at
-    QColor highlight_text;  // COLOR_HIGHLIGHTTEXT: text on it
-    QColor link;            // COLOR_HOTLIGHT: a link
-    QColor button;          // COLOR_BTNFACE: a button
-    QColor button_text;     // COLOR_BTNTEXT: its text
+    QColor window;          // COLOR_WINDOW
+    QColor window_text;     // COLOR_WINDOWTEXT
+    QColor gray_text;       // COLOR_GRAYTEXT (disabled)
+    QColor highlight;       // COLOR_HIGHLIGHT
+    QColor highlight_text;  // COLOR_HIGHLIGHTTEXT
+    QColor link;            // COLOR_HOTLIGHT
+    QColor button;          // COLOR_BTNFACE
+    QColor button_text;     // COLOR_BTNTEXT
     bool operator==(const SystemColours&) const = default;
 };
 
-// The contrast theme's colours while one is on (Windows' Settings >
-// Accessibility > Contrast themes); none while none is, and on macOS, whose
-// "Increase contrast" keeps an app's colours.
+// Reads active Windows contrast-theme colors, or nullopt if none is active
+// (always nullopt on macOS/Linux).
 std::optional<SystemColours> system_contrast();
 
-// While a contrast theme is on (as system_contrast found it when the window
-// was last styled), VML Modern draws in its colours alone: every name of
-// modern_colour, color and chart_colours is one of `system`'s, and
-// Settings' theme, looks and accent do not apply.
+// Returns true if an OS contrast theme was active when the window was last styled.
 bool in_contrast_theme();
 
-// The system colour Modern's colour `name` is drawn in, in a contrast
-// theme: `name` one of modern_colour's, color's or the sheet's own
-// ("accent", "accent_text"). Throws for an unknown name.
+// Maps a named VML Modern, semantic, or stylesheet color to its contrast-theme
+// system color. Throws std::out_of_range for unknown names.
 QColor contrast_colour(const char* name, const SystemColours& system);
 
-// The names contrast_colour knows: every modern_colour and color name, and
-// the sheet's own.
+// Returns all color names recognized by contrast_colour().
 std::vector<QString> contrast_names();
 
-// The chart's colours in a contrast theme.
+// Builds contrast-theme chart colors from `system`.
 ChartColours contrast_chart_colours(const SystemColours& system);
 
-// Modern's style sheet in `system`'s colours.
+// Builds the VML Modern stylesheet using only `system` contrast-theme colors.
 QString contrast_style_sheet(const SystemColours& system);
 
 }  // namespace vml::app::theme

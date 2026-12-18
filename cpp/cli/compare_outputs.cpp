@@ -41,8 +41,8 @@
 #include "vml/time_format.h"
 namespace vml::cli {
 
-// The files compare writes that its options name (each video's files go in
-// folders, under names of their own).
+// Returns explicit single-file output options for collision checking
+// (per-video directory outputs generate unique filenames on their own).
 std::vector<OutputFile> output_files(const CompareArguments& arguments) {
     return {{"--json", arguments.json_path},
             {"--scores-csv", arguments.scores_csv},
@@ -51,7 +51,7 @@ std::vector<OutputFile> output_files(const CompareArguments& arguments) {
             {"--save-list", arguments.save_list}};
 }
 
-// The files compare reads but its videos: --list, --batch, --model's file and --settings.
+// Returns non-video input files read by `compare` (--list, --batch, custom --model, settings).
 std::vector<InputFile> files_read(const CompareArguments& arguments) {
     std::vector<InputFile> inputs;
     if (arguments.list) {
@@ -67,8 +67,7 @@ std::vector<InputFile> files_read(const CompareArguments& arguments) {
     return inputs;
 }
 
-// Why an output file the command names would replace one of the files it
-// reads, the videos compared among them, or another output; or nothing.
+// Checks whether any output file collides with an input file, video, or another output.
 std::optional<std::string> compare_outputs_refusal(const CompareArguments& arguments,
                                                     const Comparisons& comparisons) {
     std::vector<InputFile> inputs = files_read(arguments);
@@ -81,8 +80,7 @@ std::optional<std::string> compare_outputs_refusal(const CompareArguments& argum
     return output_files_refusal(output_files(arguments), inputs);
 }
 
-// What the command asked for that no comparison used (unused_argument_notes),
-// of those that read a test video.
+// Intersects unused-argument notes across all comparisons that read at least one test video.
 std::vector<std::string> unused_argument_notes(const Comparisons& comparisons) {
     std::optional<std::vector<std::string>> unused;
     for (const std::unique_ptr<Comparison>& comparison : comparisons) {
@@ -118,16 +116,12 @@ std::optional<std::string> another_take_left_out(const TestVideo& video) {
 
 namespace {
 
-// --scores-csv: a row for each test video with a result, in the columns
-// bdrate reads (rate_encode: its sequence, its rate in kb/s and each metric's
-// score), then the test video, its reference and its --batch row's other
-// cells; the row's sequence is its list's where the list gives one. A video
-// whose scores have no rate is left out, with its reason (rate_refusal, as
-// the BD-rate tab says it), and so is a file's second take
-// (another_take_left_out). False, said, when the file cannot be written.
+// Writes `--scores-csv` (sequence, kbps, per-metric scores, test, reference,
+// and extra batch columns) for input to `bdrate`. Skips secondary variants and
+// videos without valid bitrates (logging reasons). Returns false on write error.
 bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comparisons, Progress& progress) {
     RateTable table;
-    std::vector<std::string> list_columns;  // the --batch list's other columns, in the order first met
+    std::vector<std::string> list_columns;  // Extra --batch columns in first-seen order.
     const auto is_scores_column = [](const std::string& column) {
         return column == "kbps" || find_metric(column) != nullptr;
     };
@@ -137,7 +131,7 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
         }
         for (const TestVideo& video : comparison->planner->videos) {
             if (!video.result) {
-                continue;  // the tables say why
+                continue;  // Error already shown in tables.
             }
             if (const std::optional<std::string> left_out = another_take_left_out(video)) {
                 progress.problem(*left_out);
@@ -147,7 +141,7 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
                 progress.problem(*left_out);
                 continue;
             }
-            std::optional<RateTable::Encode> encode = rate_encode(*video.result);  // one, as nothing refuses it
+            std::optional<RateTable::Encode> encode = rate_encode(*video.result);  // Guaranteed present after check above.
             std::erase_if(encode->scores,
                           [&video](const auto& score) { return std::ranges::count(video.metrics, score.first) == 0; });
             encode->text["test"] = platform::path_text(video.path);
@@ -158,7 +152,7 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
                 }
                 for (const auto& [column, cell] : row->text) {
                     if (is_scores_column(column)) {
-                        continue;  // the scores' own
+                        continue;  // Do not overwrite computed kbps/metric columns.
                     }
                     encode->text[column] = cell;
                     if (std::ranges::count(list_columns, column) == 0) {
@@ -190,11 +184,8 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
 
 }  // namespace
 
-// --name: each test video's files named after `name`, its fields those of
-// the run (`fields`), the video, its reference and its --batch row (whose
-// sequence, where the list gives none, is the reference's name, as
-// --scores-csv's is; a resolution test, which no row lists, has the
-// reference's name too).
+// Expands `--name` for each video in `videos` (`{sequence}` defaults to the
+// reference stem when not supplied by a `--batch` row).
 void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& reference, const std::string& name,
                 NameFields fields) {
     fields.reference = platform::path_text(reference.stem());
@@ -208,9 +199,8 @@ void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& ref
 
 namespace {
 
-// One comparison's results: its run, CSV and segment files written
-// (`written` false where one could not be), its tables added to `tables`
-// and its JSON returned.
+// Exports all per-comparison files (run files, CSVs, segments, stills),
+// evaluates quality gates, appends text tables, and returns the comparison JSON.
 nlohmann::ordered_json comparison_results(const CompareArguments& arguments, const Settings& settings,
                                           Comparison& comparison, bool cancelled, const RunRecord& record,
                                           const NameFields& fields, StillsFfmpeg& stills_ffmpeg, std::string& tables,
@@ -249,8 +239,7 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, con
     if (!rules.conditions.empty() && arguments.segments_dir) {
         written = write_segment_files(videos, rules, python_path(*arguments.segments_dir), reporter) && written;
     }
-    // The quality gate (--require, --fail-on-segments): each video's checks,
-    // which its JSON and the text after the tables give.
+    // Evaluate `--require` and `--fail-on-segments` quality gates for JSON and text output.
     if (!arguments.require.empty() || arguments.fail_on_segments) {
         const bool on_segments = arguments.fail_on_segments && !rules.conditions.empty();
         for (std::size_t v = 0; v < videos.size(); ++v) {
@@ -274,7 +263,7 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, con
                                python_path(*arguments.stills), reporter) &&
                   written;
     }
-    // After the CSV files: it says where each one went.
+    // Build JSON after CSV/stills exports so output paths are recorded on each video.
     nlohmann::ordered_json document =
         results_document(comparison.source, videos, summaries, cancelled, difference, &record);
     add_segments_json(document, videos, rules);
@@ -291,11 +280,8 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, con
 
 }  // namespace
 
-// Gives the results: printed as tables, or as JSON alone for "--json -",
-// which is for a program to read; and written to the CSV files, the scores
-// file and the JSON file asked for (the tables are printed as well then).
-// With --batch, each reference's in turn, and the JSON a list of them. False
-// when a file could not be written.
+// Emits all comparison outputs (tables or `--json -`, JSON file, `--scores-csv`,
+// `--segments-report`). Wraps `--batch` runs in a `"batch"` array. Returns false on any write error.
 bool write_results(const CompareArguments& arguments, const Settings& settings, const Comparisons& comparisons,
                    bool cancelled, const std::optional<bool>& timed_out, const RunRecord& record,
                    const nlohmann::ordered_json& profile, const NameFields& fields,
@@ -322,7 +308,7 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
                                       tables, written, reporter);
         document["profile"] = profile;
         if (timed_out) {
-            document["timed_out"] = *timed_out;  // --timeout or --video-timeout given
+            document["timed_out"] = *timed_out;  // Present when --timeout or --video-timeout was set.
         }
         batch.push_back(document);
     }
@@ -333,7 +319,7 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
         written = write_scores_csv(python_path(*arguments.scores_csv), comparisons, progress) && written;
     }
     if (arguments.segments_report) {
-        // Every reference's test videos, in one report.
+        // Combine all test videos from all references into one segments report.
         std::vector<std::pair<const TestVideo*, std::filesystem::path>> videos;
         for (const std::unique_ptr<Comparison>& comparison : comparisons) {
             if (comparison->error.empty() && comparison->planner) {
@@ -349,10 +335,8 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
     return give_results(arguments, document, tables, reporter) && written;
 }
 
-// --notify: the run as its notification tells it (notify.h): how it ended
-// (cancelled; with failures where a video or a metric failed; else
-// finished), how long the command took, the references, and each test video
-// compared; sent as Settings > Notifications say, and said on `progress`.
+// Sends run-end notifications (`--notify`) configured in Settings > Notifications
+// and logs delivery status on `progress`.
 void notify_of_run(const Settings& settings, const Comparisons& comparisons, bool cancelled, bool every_ok,
                    double seconds, Progress& progress) {
     NotifiedRun run;
@@ -384,10 +368,9 @@ void notify_of_run(const Settings& settings, const Comparisons& comparisons, boo
     }
 }
 
-// The fields of --json's, --scores-csv's and --log-file's paths replaced
-// (file_names.h): the run's, and with one test video its own and its
-// reference's. Why one cannot be (a video's field with several test videos,
-// or {sequence}), or nothing.
+// Expands template placeholders in `--json`, `--scores-csv`, `--segments-report`,
+// and `--log-file`. Rejects `{sequence}` and rejects `{test}`/`{reference}` when
+// comparing multiple videos.
 std::optional<std::string> name_paths(CompareArguments& arguments, const Comparisons& comparisons,
                                       NameFields fields) {
     const bool one_video = comparisons.size() == 1 && comparisons.front()->tests.size() == 1;
@@ -419,9 +402,8 @@ std::optional<std::string> name_paths(CompareArguments& arguments, const Compari
     return std::nullopt;
 }
 
-// --log-file: the app's log written to `file` as the window writes its own,
-// headed as each of its sessions is, with the command line, and where it
-// goes said. False, said, when the file cannot be opened.
+// Opens `--log-file` and writes the standard session header and command line.
+// Prints error and returns false if the file cannot be opened.
 bool start_log_file(const std::filesystem::path& file, const std::vector<std::string>& command_line,
                     Progress& progress) {
     if (!app_log::start_logging_to(file)) {
@@ -443,10 +425,8 @@ bool start_log_file(const std::filesystem::path& file, const std::vector<std::st
     return true;
 }
 
-// --save-list: what `comparison` planned, written to `file` before it runs
-// (a run cancelled still leaves it); its videos' paths absolute, so that it
-// can be run from any folder. False, said, where it was not written: the
-// run goes on, as for every file the command writes.
+// Writes `--save-list` with absolute paths before scoring starts so cancellation
+// still leaves a reusable list. Prints error and returns false on failure.
 bool save_list(const std::filesystem::path& file, const Comparison& comparison) {
     if (!comparison.planner) {
         print_error("--save-list: no list was written: " + comparison.error);
@@ -465,9 +445,9 @@ bool save_list(const std::filesystem::path& file, const Comparison& comparison) 
 
 namespace {
 
-// Whether the file already looks like a JSON document: after a UTF-8 byte
-// order mark and white space, its first byte is `{`. A video never does; a
-// file that cannot be read does not. One small read.
+// Heuristic check: returns true if the first non-whitespace byte (after optional
+// UTF-8 BOM) is `{`. Used to avoid overwriting a video file with an error JSON
+// when the input list could not be parsed.
 bool looks_like_a_json_document(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     std::array<char, 4096> bytes{};
@@ -488,18 +468,15 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     if (!arguments.json_path || name_paths(arguments, {}, fields)) {
         return;
     }
-    // Not over a file the command reads: the --settings file that could not be read, say, or one of the
-    // videos (an error before the videos are checked): those on the command line, or those the --list file or
-    // the --batch list names, found as the run finds them. A --json file not there (or -) is none of them, so
-    // the videos are not looked for. Where they cannot be found (a list that cannot be read), an existing
-    // file is written over only if it already looks like a JSON document: it may be any of them otherwise.
-    // Held back, the document is said not to be written, so that a script does not read an earlier run's.
+    // Guard against overwriting any input file (settings, batch/list, or video).
+    // If `--json` points to an existing file and the batch/list could not be read
+    // to enumerate videos, refuse to overwrite unless the file already looks like JSON.
     std::vector<InputFile> inputs = files_read(arguments);
     std::error_code missing;
     const bool there = *arguments.json_path != "-" &&
                        std::filesystem::status(python_path(*arguments.json_path), missing).type() !=
                            std::filesystem::file_type::not_found;
-    std::optional<std::string> unchecked;  // why the videos could not be found
+    std::optional<std::string> unchecked;  // Reason input videos could not be enumerated.
     if (there && (arguments.batch || arguments.list || arguments.reference)) {
         try {
             std::vector<BatchGroup> groups;
@@ -533,19 +510,15 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     write_json_answer(*arguments.json_path, document);
 }
 
-// The bitrate statistics of each test video compared and of its reference
-// (bitrate_stats.h), for the reports that write them (--json,
-// --score-summary, --run-dir): set on each result, as a saved run keeps
-// them. Read as the Bitrate Viewer reads a file, its packets as saved
-// with the saved scores first, and saved there once read
-// (saved_or_read_bitrate); each file once. A resolution test has no test
-// file of its own. One that cannot be read is null, with a note; Ctrl+C
-// stops the reading, and what is left is null.
+// Populates `source_bitrate` and `distorted_bitrate` (bitrate_stats.h) on each
+// scored video for JSON/summary/run-dir reports, deduplicating reads per file
+// and reusing cached bitrate data. Skips raw YUV and resolution-test synthetic
+// paths; Ctrl+C stops remaining reads cleanly.
 void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparisons, const std::string& ffprobe,
                         const SavedScoresUse& saved, Progress& progress, const CancelToken& cancel) {
     struct Read {
         std::optional<BitrateStats> stats;
-        std::string why;  // why not, where it could not be read
+        std::string why;  // Failure message if unreadable.
     };
     std::map<std::filesystem::path, Read> read;
     const Read none;
@@ -557,7 +530,7 @@ void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparis
         }
         Read file;
         if (cancel.cancelled()) {
-            return read.emplace(info.path, file).first->second;  // not read, nor said to have failed
+            return read.emplace(info.path, file).first->second;  // Cancelled; omit without recording a failure.
         }
         if (!said) {
             progress.message(
@@ -591,7 +564,7 @@ void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparis
         if (!reference.why.empty()) {
             video.note(codes::bitrate_unreadable, "The reference's bitrate could not be read: " + reference.why);
         }
-        // A raw YUV file has pictures and no encoded packets, so no bitrate: null, as nothing failed.
+        // Raw YUV and resolution tests have no encoded test stream; leave distorted_bitrate unset.
         if (video.resample_test || !video.info || is_raw_yuv(video.path)) {
             return;
         }
@@ -616,13 +589,9 @@ void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparis
     }
 }
 
-// With --test-remuxes on (or Settings'), each test video calculated and
-// saved, its stream and its reference's read once more after the results are
-// written, for a remux of either to keep its scores and a reference to be
-// told from another with the same pictures (record_streams): said first, as
-// it takes as long as reading the files (each once), and stopped by Ctrl+C.
-// So is each one whose saved scores were found without those streams
-// recorded (saved by an older version: streams_wanted).
+// Records stream hashes (record_streams) after results are emitted when
+// `--test-remuxes` is enabled, so remuxed copies reuse cached scores. Covers
+// newly scored videos and legacy cache entries missing stream hashes (streams_wanted).
 void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& comparisons,
                          const std::filesystem::path& cache_folder, Progress& progress, const CancelToken& cancel) {
     std::vector<const TestVideo*> recorded;
@@ -654,7 +623,7 @@ void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& compari
         try {
             read = record_streams(cache_folder, video->saved_path(), cancel);
         } catch (const std::exception&) {
-            // a record only: the scores are saved
+            // Best-effort metadata recording; scores are already saved.
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         progress.message("  " + platform::path_text(video->saved_path().filename()) + ": " +

@@ -11,17 +11,14 @@ namespace vml {
 
 namespace {
 
-// FFmpeg's tag names (as ffprobe prints them, with their aliases), mapped to
-// the values of Vship's enums in VshipColor.h, which are the H.273 numbers.
-// The mapping is FFVship's (src/ffvship_utility/ffmpegToVshipColorFormat.hpp
-// in Vship 5.1.1). A tag missing here has no Vship value.
+// Maps FFmpeg/ffprobe color tag names (and aliases) to H.273 / VshipColor.h
+// enum values, matching FFVship 5.1.1. Missing tags are unsupported by Vship.
 const std::map<std::string, int, std::less<>> matrices{
     {"gbr", 0},      {"rgb", 0},       {"bt709", 1},      {"bt470bg", 5},   {"smpte170m", 6},
     {"ycgco", 8},    {"ycocg", 8},     {"bt2020nc", 9},   {"bt2020ncl", 9}, {"bt2020c", 10},
     {"bt2020cl", 10}, {"ictcp", 14},   {"ycgco-re", 16},  {"ycgco-ro", 17},
 };
-// BT.2020's 10- and 12-bit curves are BT.709's curve (H.273), and FFVship
-// maps them that way.
+// H.273 defines BT.2020 10/12-bit transfer curves identically to BT.709.
 const std::map<std::string, int, std::less<>> transfers{
     {"bt709", 1},         {"bt470m", 4},         {"gamma22", 4},      {"bt470bg", 5},
     {"gamma28", 5},       {"smpte170m", 6},      {"smpte240m", 7},    {"linear", 8},
@@ -33,11 +30,10 @@ const std::map<std::string, int, std::less<>> primaries_codes{
     {"bt709", 1}, {"bt470m", 4}, {"bt470bg", 5}, {"smpte170m", 6}, {"smpte240m", 7}, {"bt2020", 9}, {"smpte432", 12},
 };
 
-// The transfers whose light is relative to the display's white (SDR). The
-// others (PQ, ST 428 and HLG) are HDR.
+// Display-referred SDR transfer codes; all others (PQ, ST 428, HLG) are HDR.
 const std::set<int> sdr_transfers{1, 4, 5, 6, 7, 8, 13};
 
-// FFmpeg's names of the matrices it can convert with, by H.273 number.
+// H.273 matrix codes mapped to FFmpeg's matrix option names.
 const std::map<int, std::string_view> ffmpeg_matrices{
     {1, "bt709"}, {5, "bt470bg"}, {6, "smpte170m"}, {8, "ycgco"},     {9, "bt2020nc"},
     {10, "bt2020c"}, {14, "ictcp"}, {16, "ycgco-re"}, {17, "ycgco-ro"},
@@ -61,9 +57,8 @@ VideoColour video_colour(const VideoInfo& info, bool rgb, bool full_range_untagg
     if (rgb) {
         colour.matrix = 0;
     } else if (is_untagged_tag(matrix_name)) {
-        // The video's own height, not the size it is compared at: otherwise
-        // an untagged 1080p source scaled to a 640x360 encode would be read
-        // as BT.470BG.
+        // Use the video's native height rather than comparison height so an
+        // untagged 1080p source scaled to 360p isn't misread as BT.470BG.
         colour.matrix = info.height > 650 ? 1 : 5;
     } else if (const auto found = matrices.find(matrix_name); found != matrices.end()) {
         colour.matrix = found->second;
@@ -159,7 +154,7 @@ bool take_colour_tags(VideoInfo& to, const VideoInfo& from) {
     }
     to.color_transfer = from.color_transfer;
     to.color_primaries = from.color_primaries;
-    // RGB's "matrix" is no way of reading YUV (with_shared_matrix leaves such a pair too).
+    // Don't copy an RGB matrix onto a YUV stream (with_shared_matrix also skips mixed RGB/YUV pairs).
     if (is_untagged_tag(to.color_space) && !is_rgb_format(to.pix_fmt) && !is_rgb_format(from.pix_fmt)) {
         to.color_space = from.color_space;
     }

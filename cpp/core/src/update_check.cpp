@@ -15,8 +15,7 @@ namespace vml {
 
 namespace {
 
-// The address of this system's package among a release's files: the file of
-// that name, uploaded whole (an upload still under way is "open"), over https.
+// Finds the HTTPS download URL for this platform's release asset, ignoring in-progress ("open") uploads.
 std::optional<std::string> package_url(const nlohmann::json& assets) {
     const std::optional<std::string_view> wanted = package_name_here();
     if (!wanted || !assets.is_array()) {
@@ -37,13 +36,12 @@ std::optional<std::string> package_url(const nlohmann::json& assets) {
     return std::nullopt;
 }
 
-// A release of GitHub's list; nothing for a draft, a pre-release, or an entry
-// whose tag is no version.
+// Parses one GitHub release JSON object; returns nullopt for drafts, prereleases, or non-version tags.
 std::optional<Release> release_of(const nlohmann::json& entry) {
     if (!entry.is_object()) {
         return std::nullopt;
     }
-    // Whether `entry` has the field, not empty (nor null, 0 or false).
+    // True if `entry` contains a truthy field (non-empty, non-null, non-zero, not false).
     const auto has = [&entry](const char* name) { return entry.contains(name) && python_truthy(entry.at(name)); };
     const auto field = [&entry, &has](const char* name, const std::string& otherwise) {
         return has(name) ? python_str(entry.at(name)) : otherwise;
@@ -60,11 +58,11 @@ std::optional<Release> release_of(const nlohmann::json& entry) {
                    field("body", ""), package_url(entry.value("assets", nlohmann::json()))};
 }
 
-// Whether both are releases of one X.Y: 3.1 and 3.1.1, or 3.0 and 3.0.1.
+// Returns true if `a` and `b` share the same major.minor version (e.g., 3.1 and 3.1.1).
 bool same_major_and_minor(std::string_view a, std::string_view b) {
     const auto major_and_minor = [](std::string_view version) {
         std::vector<long long> parts = version_tuple(version).value_or(std::vector<long long>{});
-        parts.resize(2);  // 3.0 is {3}: its zero back
+        parts.resize(2);  // Restore trailing 0 stripped by version_tuple (e.g., 3.0 -> {3, 0}).
         return parts;
     };
     return major_and_minor(a) == major_and_minor(b);
@@ -73,7 +71,7 @@ bool same_major_and_minor(std::string_view a, std::string_view b) {
 }  // namespace
 
 std::optional<std::vector<long long>> version_tuple(std::string_view text) {
-    // "v2.1" or "2.1", with nothing else but spaces around it.
+    // Accepts "v2.1" or "2.1" with optional surrounding whitespace.
     text = python_strip(text);
     if (text.starts_with('v')) {
         text.remove_prefix(1);
@@ -83,7 +81,7 @@ std::optional<std::vector<long long>> version_tuple(std::string_view text) {
         long long part = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), part);
         if (error != std::errc() || end == text.data() || *text.data() == '-' || *text.data() == '+') {
-            return std::nullopt;  // no digits here (or more than a version holds)
+            return std::nullopt;  // Invalid or overflowing numeric component.
         }
         parts.push_back(part);
         text.remove_prefix(static_cast<std::size_t>(end - text.data()));
@@ -104,7 +102,7 @@ std::optional<std::vector<long long>> version_tuple(std::string_view text) {
 bool is_newer(std::string_view candidate, std::string_view current) {
     const std::optional<std::vector<long long>> newer = version_tuple(candidate);
     const std::optional<std::vector<long long>> older = version_tuple(current);
-    return newer && older && *newer > *older;  // part by part
+    return newer && older && *newer > *older;  // Lexicographical component comparison.
 }
 
 std::vector<Release> releases_from_answer(std::string_view body) {
@@ -123,7 +121,7 @@ std::vector<Release> releases_from_answer(std::string_view body) {
     if (releases.empty()) {
         throw UpdateCheckError("GitHub named no release version");
     }
-    // GitHub lists them by date: a 3.1.2 made after 3.2 comes before it.
+    // GitHub orders releases by publish date (e.g., a 3.1.2 patch after 3.2); sort by version descending.
     std::stable_sort(releases.begin(), releases.end(),
                      [](const Release& a, const Release& b) { return is_newer(a.version, b.version); });
     return releases;
@@ -133,7 +131,7 @@ std::vector<Release> ask_for_releases(const std::function<bool()>& stop, const U
     platform::HttpRequest request;
     request.url = releases_url;
     request.headers = {{"Accept", "application/vnd.github+json"}};
-    request.user_agent = "VideoMetricsLab/" VML_VERSION;  // GitHub refuses requests without one
+    request.user_agent = "VideoMetricsLab/" VML_VERSION;  // Required by the GitHub API.
     request.get = true;
     const platform::HttpResponse response =
         send ? send(request, stop)
@@ -154,7 +152,7 @@ std::optional<UpdateAdvice> update_advice(const std::vector<Release>& releases, 
         if (offers_package_here(release) && is_newer(release.version, current)) {
             advice.missed.push_back(release);
             if (same_major_and_minor(release.version, current)) {
-                advice.fixed_in = release.version;  // the last found is the oldest
+                advice.fixed_in = release.version;  // Releases are sorted newest-first, so last match is oldest patch.
             }
         }
     }
@@ -170,8 +168,7 @@ std::optional<UpdateAdvice> update_advice(const std::vector<Release>& releases, 
 }
 
 std::string first_paragraph(std::string_view notes) {
-    // The start of a line that is no text: a list's item, a rule, code, a
-    // quote, a table or HTML.
+    // Matches non-prose Markdown line starts (lists, rules, code fences, blockquotes, tables, HTML).
     static const std::regex no_text(R"((?:[-*+]|\d+[.)])\s|---|===|```|[>|<])");
     std::string paragraph;
     for (const std::string_view line : python_splitlines(notes)) {
@@ -185,7 +182,7 @@ std::string first_paragraph(std::string_view notes) {
         }
         paragraph += (paragraph.empty() ? "" : " ") + words;
     }
-    // Once the lines are joined: a link's words may run over two.
+    // Strip Markdown links and emphasis after joining lines, since links can wrap across lines.
     static const std::regex link(R"(!?\[([^\]]*)\]\([^)]*\))");
     static const std::regex mark(R"(\*\*|`)");
     return std::regex_replace(std::regex_replace(paragraph, link, "$1"), mark, "");

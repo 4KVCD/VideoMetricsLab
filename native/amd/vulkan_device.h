@@ -1,10 +1,9 @@
-// The Vulkan device AMD's two decoder libraries hand their pictures over on (slots.h): one in each library (a process
-// that has loaded both has two, with nothing in common), made on first use on the decoder's GPU (shared()), with its
-// queues, its shaders' pipelines and the timeline semaphore that copies not waited for signal. It is never freed: every
-// decoder of the library uses it, in every run of the process. software_frames.dll puts the Vulkan device FFmpeg makes
-// in its place (software/vulkan_pictures.h), and uses only the imports, the pins and the timeline semaphore.
+// Library-wide Vulkan device for AMD GPU hand-over (`slots.h`): lazily created once per DLL on the
+// decoder's GPU (`shared()`), owning its queues, compute pipelines, and exportable timeline semaphore.
+// Never destroyed so every decoder in the process can reuse it. `software_frames.dll` substitutes FFmpeg's
+// Vulkan device (`software/vulkan_pictures.h`) and only uses imports, pins, and the timeline semaphore.
 //
-// Vulkan is loaded at run time (vulkan-1.dll, with the graphics driver).
+// Loaded dynamically from `vulkan-1.dll`.
 
 #pragma once
 
@@ -21,7 +20,7 @@
 
 #include "amf_handover_spv.h"
 
-// Vulkan's structures are made as {sType}, the rest zero.
+// Vulkan structs are zero-initialized using `{VK_STRUCTURE_TYPE_...}`.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
@@ -44,11 +43,11 @@ namespace handover {
     X(vkGetMemoryHostPointerPropertiesEXT) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements)      \
     X(vkBindImageMemory) X(vkGetMemoryWin32HandlePropertiesKHR) X(vkCreateImageView) X(vkDestroyImageView)
 
-// This library's Vulkan device, made once (shared()).
+// Per-DLL Vulkan device singleton, initialized once by `shared()`.
 struct Device {
-    std::mutex mutex;  // making it; and every vkQueueSubmit on `queue`
-    bool tried = false, ready = false;  // ready: made whole
-    std::string error;  // why there is none
+    std::mutex mutex;  // Guards initialization, timeline handle export, and `vkQueueSubmit` ordering.
+    bool tried = false, ready = false;  // `ready` is true once initialization fully succeeded.
+    std::string error;  // Initialization error reason if `!ready`.
     HMODULE library = nullptr;
     PFN_vkGetInstanceProcAddr getInstanceProc = nullptr;
     VkInstance instance = VK_NULL_HANDLE;
@@ -56,37 +55,30 @@ struct Device {
     VkDevice device = VK_NULL_HANDLE;
     uint32_t family = 0;
     VkQueue queue = VK_NULL_HANDLE;
-    // The copies into other memory (nvf_copy_luma, nvf_download_planes): on
-    // a transfer-only queue (the GPU's copy engine) where there is one, which
-    // works beside the compute queues. Don't put them on the compute queue:
-    // they wait there behind Vulkan VMAF's frame, as long as it takes (10 ms
-    // a 4K copy).
+    // Prefer a dedicated transfer-only queue (DMA copy engine) for external copies (`nvf_copy_luma`,
+    // `nvf_download_planes`) so they run concurrently with Vulkan VMAF instead of stalling ~10 ms/4K frame behind compute.
     uint32_t copy_family = 0;
     VkQueue copy_queue = VK_NULL_HANDLE;
-    bool copy_compute = true;  // whether the copy queue also computes (the stages it may wait on)
+    bool copy_compute = true;  // Whether `copy_queue` also supports compute stages.
     VkPhysicalDeviceMemoryProperties memory{};
-    uint8_t luid[VK_LUID_SIZE] = {};  // the GPU's: Direct3D 11's adapter
-    uint8_t device_uuid[VK_UUID_SIZE] = {}, driver_uuid[VK_UUID_SIZE] = {};  // what an exporter must match
+    uint8_t luid[VK_LUID_SIZE] = {};  // DXGI adapter LUID of the D3D11 decode GPU.
+    uint8_t device_uuid[VK_UUID_SIZE] = {}, driver_uuid[VK_UUID_SIZE] = {};  // Must match external Vulkan exporters.
     VkDeviceSize host_alignment = 4096;
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
-    VkPipeline pipelines[2] = {};  // 8-bit, 16-bit samples
-    // amf_direct.slang (Slots::direct_plane): set 0 a picture's two plane
-    // views, set 1 the buffer it writes; no pipelines if they could not be made.
+    VkPipeline pipelines[2] = {};  // 8-bit and 16-bit fallback handover pipelines.
+    // `amf_direct.slang` (`Slots::direct_plane`): set 0 = plane image views, set 1 = output buffer.
     VkDescriptorSetLayout direct_layouts[2] = {};
     VkPipelineLayout direct_layout = VK_NULL_HANDLE;
-    VkPipeline direct_pipelines[2] = {};  // 8-bit, 16-bit samples
-    // A timeline semaphore the copies into other APIs' memory signal when
-    // they are not waited for (Slots::copy_luma's `signal`), which Vulkan
-    // VMAF imports (nvf_timeline) and waits for on the GPU; none if the GPU
-    // cannot share one. `timeline_value`: the last value signalled (under `mutex`).
+    VkPipeline direct_pipelines[2] = {};  // 8-bit and 16-bit direct-copy pipelines.
+    // Exportable timeline semaphore signalled by async copies (`Slots::copy_luma`) so Vulkan VMAF can
+    // synchronize on the GPU (`nvf_timeline`). Null if unsupported. `timeline_value` is guarded by `mutex`.
     VkSemaphore timeline = VK_NULL_HANDLE;
     uint64_t timeline_value = 0;
-    // A batch did not end in the time it was given: the GPU may still run it.
+    // Set if a GPU batch ever timed out, meaning the GPU may still be accessing submitted resources.
     std::atomic<bool> stuck{false};
-    // The timeline's Win32 handle, exported once (under `mutex`): Vulkan lets
-    // a semaphore be exported as an NT handle only once, so every caller of
-    // nvf_timeline, in every run of the process, gets a duplicate of this one.
+    // Cached Win32 NT handle for `timeline` (guarded by `mutex`): Vulkan only allows one NT export per
+    // semaphore, so each `nvf_timeline` call duplicates this handle.
     HANDLE timeline_handle = nullptr;
     PFN_vkGetSemaphoreWin32HandleKHR vkGetSemaphoreWin32HandleKHR = nullptr;
     PFN_vkGetSemaphoreCounterValue vkGetSemaphoreCounterValue = nullptr;
@@ -112,8 +104,8 @@ inline bool has_extension(const std::vector<VkExtensionProperties> &listed, cons
     return false;
 }
 
-// amf_direct.slang's pipelines, for Slots::direct_plane; none if any part
-// cannot be made (the hand-over then copies by Direct3D 11, as before).
+// Builds the `amf_direct.slang` compute pipelines for `Slots::direct_plane`; leaves them null on failure
+// (falling back to D3D11 intermediate copies).
 inline void make_direct(Device &g) {
     VkDescriptorSetLayoutBinding views[2] = {};
     for (uint32_t i = 0; i < 2; ++i) {
@@ -122,7 +114,7 @@ inline void make_direct(Device &g) {
         views[i].descriptorCount = 1;
         views[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
-    VkDescriptorSetLayoutBinding outputs[2] = {};  // the buffer, as samples and as 16 bytes at a time
+    VkDescriptorSetLayoutBinding outputs[2] = {};  // Output buffer bound as scalar samples and as 16-byte vectors.
     for (uint32_t i = 0; i < 2; ++i) {
         outputs[i].binding = i;
         outputs[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -166,8 +158,7 @@ inline void make_direct(Device &g) {
     g.direct_pipelines[1] = made[1];
 }
 
-// The device's timeline semaphore, exportable as an opaque Win32 handle; none
-// if it cannot be made (every copy is then waited for).
+// Creates the exportable Win32 timeline semaphore, leaving `g.timeline` null if unavailable (synchronous fallback).
 inline void make_timeline(Device &g) {
     g.vkCreateSemaphore = reinterpret_cast<PFN_vkCreateSemaphore>(g.vkGetDeviceProcAddr(g.device, "vkCreateSemaphore"));
     g.vkDestroySemaphore = reinterpret_cast<PFN_vkDestroySemaphore>(g.vkGetDeviceProcAddr(g.device, "vkDestroySemaphore"));
@@ -186,20 +177,20 @@ inline void make_timeline(Device &g) {
     if (g.vkCreateSemaphore(g.device, &info, nullptr, &g.timeline) != VK_SUCCESS) g.timeline = VK_NULL_HANDLE;
 }
 
-// Whether the timeline semaphore has reached `value` (0: nothing to wait for).
+// Returns true if the timeline semaphore has reached `value` (0 is always reached).
 inline bool timeline_reached(uint64_t value) {
     if (!value) return true;
     uint64_t now = 0;
     return g_device.vkGetSemaphoreCounterValue(g_device.device, g_device.timeline, &now) == VK_SUCCESS && now >= value;
 }
 
-// `failed`: the semaphore cannot be waited for any more (a lost device), which is answered at once and every time.
+// `failed` indicates the semaphore can no longer be waited on (e.g. device lost).
 enum class TimelineWait { reached, timed_out, failed };
 
-// Waits until the timeline semaphore reaches `value`, `ns` nanoseconds at most (blocked, not spinning).
+// Blocks up to `ns` nanoseconds waiting for the timeline semaphore to reach `value`.
 inline TimelineWait timeline_wait(uint64_t value, uint64_t ns) {
     Device &g = g_device;
-    static PFN_vkWaitSemaphores wait =  // (every Vulkan 1.3 device has it, and shared() takes no older one)
+    static PFN_vkWaitSemaphores wait =  // Guaranteed present on Vulkan 1.3+ (`shared()` requires 1.3).
         reinterpret_cast<PFN_vkWaitSemaphores>(g.vkGetDeviceProcAddr(g.device, "vkWaitSemaphores"));
     if (!value || timeline_reached(value)) return TimelineWait::reached;
     VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
@@ -213,9 +204,8 @@ inline TimelineWait timeline_wait(uint64_t value, uint64_t ns) {
     }
 }
 
-// Waits for every copy submitted so far that was not waited for, 10 s at most. False if one may still run after that,
-// or if any batch ever went unfinished (`stuck`): what the copies write into must then not be freed. A lost device
-// runs nothing any more.
+// Waits up to 10 s for all submitted async copies to finish. Returns false if any wait timed out (`stuck`),
+// signalling callers not to free destination buffers that the GPU may still access. A lost device is treated as stopped.
 inline bool copies_ended() {
     Device &g = g_device;
     if (g.stuck) return false;
@@ -228,11 +218,8 @@ inline bool copies_ended() {
     return !g.stuck;
 }
 
-// The timeline semaphore as a new opaque Win32 handle the caller imports and
-// closes: a duplicate of one export, made by the first call (Vulkan lets a
-// semaphore be exported as an NT handle only once). Every caller (VMAF's and
-// VMAF v1's Vulkan contexts, in every run) gets its own. 0, or -1 if it
-// cannot be exported.
+// Returns a duplicated opaque Win32 handle for the timeline semaphore (exporting once on first call, since
+// Vulkan only allows one NT export per semaphore). Caller owns and closes `*win32`. Returns 0 or -1 on error.
 inline int export_timeline(void **win32) {
     Device &g = g_device;
     *win32 = nullptr;
@@ -254,9 +241,8 @@ inline int export_timeline(void **win32) {
     return 0;
 }
 
-// The device, made on first use on the GPU whose LUID (DXGI's adapter LUID)
-// is `luid` (the GPU of the Direct3D 11 device AMF decodes on), or null with
-// g_device.error saying why.
+// Returns the shared Vulkan device matching DXGI adapter `luid`, creating it on first call,
+// or nullptr with a reason in `g_device.error`.
 inline Device *shared(const uint8_t *luid) {
     Device &g = g_device;
     std::lock_guard<std::mutex> lock(g.mutex);
@@ -265,7 +251,7 @@ inline Device *shared(const uint8_t *luid) {
         g.error = "the hand-over's Vulkan device is on another GPU";
         return nullptr;
     }
-    if (g.tried) return nullptr;  // and failed: g.error says why
+    if (g.tried) return nullptr;  // Previous initialization failed; `g.error` explains why.
     g.tried = true;
     g.library = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!g.library) {
@@ -332,7 +318,7 @@ inline Device *shared(const uint8_t *luid) {
         }
     }
     const bool share_semaphores = has_extension(listed, extensions[2]);
-    // The shader's 8- and 16-bit buffers.
+    // Require 8-bit and 16-bit storage buffer support for the unpack shaders.
     VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceVulkan11Features have11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     have11.pNext = &have12;
@@ -349,13 +335,13 @@ inline Device *shared(const uint8_t *luid) {
     VkPhysicalDeviceVulkan11Features want11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     want11.pNext = &want12;
     want11.storageBuffer16BitAccess = want11.uniformAndStorageBuffer16BitAccess = VK_TRUE;
-    const bool timelines = share_semaphores && have12.timelineSemaphore;  // (else every copy is waited for)
+    const bool timelines = share_semaphores && have12.timelineSemaphore;  // Without this, copies run synchronously.
     want12.timelineSemaphore = timelines ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceFeatures2 want{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     want.pNext = &want11;
     want.features.shaderInt16 = VK_TRUE;
 
-    // One queue, of the first family that computes.
+    // Pick the first compute-capable queue family, plus a dedicated transfer-only family if available.
     uint32_t families_count = 0;
     g.vkGetPhysicalDeviceQueueFamilyProperties(g.physical, &families_count, nullptr);
     std::vector<VkQueueFamilyProperties> families(families_count);
@@ -451,7 +437,7 @@ inline Device *shared(const uint8_t *luid) {
             return nullptr;
         }
     }
-    make_direct(g);  // (without it, the pictures go through Direct3D 11's copies)
+    make_direct(g);  // Optional: falls back to D3D11 intermediate copies if unavailable.
     g.ready = true;
     return &g;
 }

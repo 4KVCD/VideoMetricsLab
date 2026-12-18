@@ -18,19 +18,12 @@ namespace vml::app {
 
 namespace {
 
-// Buffers of frames the view is done with, kept to read the next frames
-// into: a worker's frames are at most three queued, three in the view's
-// history and one being read, so a few spares keep them all in use.
+// Maximum recycled RGBA buffers kept per worker (covers queued + history + in-flight).
 constexpr std::size_t spare_frames = 4;
 
-// The ways of decoding that failed for a file without giving a frame, with
-// their error: not tried again for it while the app runs. Each start of
-// playback (a seek, a loop played again, another test video) started every
-// way again, so a way that can't work here (CUDA's interop, on some cards)
-// cost each start its failure before the frames came.
-// A failure is forgotten after failed_way_seconds: one that passes (NVDEC's
-// session limit, the GPU's memory full while a run uses it, a busy device)
-// does not keep the faster way from the file for the rest of the session.
+// Short-lived cache of playback modes that failed with 0 frames so seeks/loops
+// don't repeatedly retry broken GPU paths; expires after `failed_way_seconds`
+// in case the failure was transient (e.g. NVDEC session limit or VRAM pressure).
 struct FailedWays {
     struct Failure {
         QString error;
@@ -47,9 +40,8 @@ FailedWays& failed_ways() {
     return ways;
 }
 
-// The way's key: its FFmpeg command, from the file's start, so that all
-// that shapes it (the file, its side, the colours, the size it is played at,
-// the decoders and the processing) is in it, but where it starts.
+// Build a cache key from the frame-0 FFmpeg command (captures file, side,
+// colours, size, decoder, and mode while ignoring seek position).
 std::string way_key(const std::vector<std::string>& command) {
     std::string key;
     for (const std::string& word : command) {
@@ -59,8 +51,7 @@ std::string way_key(const std::vector<std::string>& command) {
     return key;
 }
 
-// The last lines a process wrote to its error output, kept as its reader
-// thread hands them over.
+// Thread-safe ring buffer of the last `most` stderr lines from a child process.
 class LineTail {
 public:
     explicit LineTail(std::size_t most) : most_(most) {}
@@ -72,7 +63,6 @@ public:
             lines_.pop_front();
         }
     }
-    // The lines, each ended by a newline.
     std::string text() const {
         const std::lock_guard lock(mutex_);
         std::string said;
@@ -114,7 +104,7 @@ void StreamDecodeWorker::cancel() {
         cancelled_ = true;
     }
     changed_.notify_all();
-    cancel_.cancel();  // ends FFmpeg
+    cancel_.cancel();  // Terminate FFmpeg subprocess.
 }
 
 std::vector<PlaybackFrame> StreamDecodeWorker::drain_through(long long frame) {
@@ -127,8 +117,7 @@ std::vector<PlaybackFrame> StreamDecodeWorker::drain_through(long long frame) {
         }
     }
     if (!due.empty()) {
-        // Room for the decoder only now: woken at every look, a paused one
-        // would wake 100 times a second for nothing.
+        // Notify only when space actually opened (avoids waking a paused worker every tick).
         changed_.notify_all();
     }
     return due;
@@ -171,7 +160,7 @@ FramePixels StreamDecodeWorker::buffer() {
 }
 
 bool StreamDecodeWorker::put(long long frame, FramePixels pixels) {
-    // Waits while three are queued; false once cancelled.
+    // Block while 3 frames are queued; returns false if cancelled.
     std::unique_lock lock(mutex_);
     changed_.wait(lock, [this] { return frames_.size() < 3 || cancelled_; });
     if (cancelled_) {
@@ -200,11 +189,7 @@ void StreamDecodeWorker::run() {
         if (cancelled()) {
             return;
         }
-        // A way that failed for this file before (lately: failed_way_seconds)
-        // is passed over, but for the last there is: its error still said, as
-        // when it was tried.
-        // No key where the command cannot be made (a frame rate not valid):
-        // the attempt says why, and nothing is remembered.
+        // Skip modes that recently failed with 0 frames (always try the last fallback).
         std::string key;
         try {
             key = way_key(build_playback_command(ffmpeg_, comparison_, side_, 0, colors_, plan, maximum_, processing));
@@ -217,7 +202,7 @@ void StreamDecodeWorker::run() {
                     errors.push_back(found->second.error);
                     continue;
                 }
-                failed_ways().errors.erase(found);  // tried again
+                failed_ways().errors.erase(found);  // Cache entry expired; retry.
             }
         }
         const std::optional<Attempt> attempt = try_decoding(processing, plan, next_frame, errors);
@@ -229,17 +214,13 @@ void StreamDecodeWorker::run() {
             ended_ = true;
             return;
         }
-        // The frames queued are kept, and the next way starts at the first
-        // frame not decoded: after a device lost mid-video too, without
-        // replaying frames or retrying for ever.
+        // Continue from `next_frame` on the next fallback mode (preserving queued frames).
         const QString detail = QString::fromStdString(
             explain_ffmpeg_error(std::string(python_strip(replace_invalid_utf8(attempt->error_output)))));
         errors.push_back(!detail.isEmpty()          ? detail
                          : !attempt->error.isEmpty() ? attempt->error
                                                      : QStringLiteral("Decoder produced no frames."));
-        // Remembered only where it failed: an error, or FFmpeg's exit code.
-        // An end with no frames and no error (a start at the stream's end)
-        // is no failure of the way.
+        // Cache only real failures (not a clean EOF with 0 frames at stream end).
         if (!key.empty() && !attempt->gave_frames && (!attempt->error.isEmpty() || attempt->exit_code != 0)) {
             const std::lock_guard lock(failed_ways().mutex);
             failed_ways().errors[key] = {errors.back(), std::chrono::steady_clock::now()};
@@ -258,15 +239,11 @@ bool StreamDecodeWorker::cancelled() const {
     return cancelled_;
 }
 
-// Decodes with FFmpeg the way `processing` says (`plan` its decoders), from
-// `next_frame` on, which it moves on with the frames queued. `errors` are
-// the ways tried before. Nothing when the worker is to stop: cancelled, or
-// its frames no longer wanted.
+// Run FFmpeg in `processing` mode starting at `next_frame`; returns nullopt if cancelled.
 std::optional<StreamDecodeWorker::Attempt> StreamDecodeWorker::try_decoding(PlaybackProcessing processing,
                                                                             const HardwareDecoding& plan,
                                                                             long long& next_frame,
                                                                             const std::vector<QString>& errors) {
-    // The end of FFmpeg's error output, its last 30 lines.
     const auto tail = std::make_shared<LineTail>(30);
     platform::ProcessOptions options;
     options.output_pipe_bytes = platform::frame_pipe_bytes;
@@ -296,14 +273,10 @@ std::optional<StreamDecodeWorker::Attempt> StreamDecodeWorker::try_decoding(Play
     return attempt;
 }
 
-// Reads `process`'s frames into the queue until it ends or the worker is
-// cancelled, saying the way of decoding once the first comes (with the
-// error of the way before, if any). False when the queue no longer wants
-// them.
+// Read raw RGBA frames from `process` stdout into the queue, emitting ready() on frame 1.
 bool StreamDecodeWorker::read_frames(platform::ChildProcess& process, PlaybackProcessing processing,
                                      long long& next_frame, const std::vector<QString>& errors, Attempt& attempt) {
     while (!cancelled()) {
-        // Read straight into the frame's pixels (read_full).
         FramePixels pixels = buffer();
         const std::size_t read = process.read_full(pixels->data(), frame_bytes_);
         if (read != frame_bytes_) {

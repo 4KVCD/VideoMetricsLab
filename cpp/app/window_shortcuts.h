@@ -1,6 +1,6 @@
-// The window's keyboard shortcuts (shortcuts.h): each main action's key,
-// window-wide or in the Videos table, that key in its button's tooltip, and
-// the list of the keys (F1), which follows the tab open while it is shown.
+// Manages main-window keyboard shortcuts (window-wide and Videos-table-scoped
+// QActions), appends active shortcut hints to button tooltips, and drives the
+// F1 ShortcutsDialog (which tracks the active tab).
 #pragma once
 
 #include <QObject>
@@ -25,7 +25,7 @@ class SettingsPanel;
 
 class WindowShortcuts : public QObject {
 public:
-    // The buttons whose clicks the actions make, and whose tooltips name their keys.
+    // Buttons triggered by shortcuts and annotated with shortcut tooltips.
     struct Buttons {
         QPushButton& add_files;
         QPushButton& choose_reference;
@@ -33,44 +33,41 @@ public:
         QPushButton& calculate;
         QPushButton& pause;
         QPushButton& cancel;
-        QPushButton& export_all;  // the tab bar's Export
+        QPushButton& export_all;  // tab-bar Export button
         QPushButton& remove_selected;
     };
-    // What the shortcuts need of their window.
+    // Dependencies injected by MainWindow.
     struct Window {
-        QMainWindow& window;  // the window-wide actions' parent, and the list's
+        QMainWindow& window;       // parent for window-wide actions and ShortcutsDialog
         QTabWidget& tabs;
-        QWidget& table;  // the Videos table: its own keys (Delete) act there only
+        QWidget& table;            // Videos table (scopes table-only actions like Delete)
         const Settings& settings;  // keyboard_shortcuts, key_bindings_json, mouse_bindings_json
         Buttons buttons;
-        // The Settings tab's panel, or nullptr until it is first built: its
-        // list button's tooltip names F1.
+        // Returns SettingsPanel once lazily constructed (for its F1 button tooltip).
         std::function<SettingsPanel*()> built_settings_panel;
-        // Settings > Shortcuts shown (the list's Change shortcuts...).
+        // Navigates to Settings > Shortcuts when requested from ShortcutsDialog.
         std::function<void()> open_shortcut_settings;
     };
 
-    // Adds the actions, with the keys Settings give (Settings > Shortcuts,
-    // else key_bindings.h's defaults), on or off as Settings say.
+    // Registers actions from Settings bindings (or key_bindings.h defaults).
     explicit WindowShortcuts(Window window);
 
-    // The shortcuts on or off as Settings say (Settings.keyboard_shortcuts):
-    // their actions, and the buttons' tooltip lines.
+    // Syncs action enablement, key sequences, and button tooltips from Settings.
     void use_settings();
-    // The list of keys (F1), for the tab open.
+    // Opens or focuses the F1 keyboard-shortcuts dialog for the active tab.
     void show_list();
-    // The tab `index` opened: the list, while shown, lists its keys.
+    // Updates the open ShortcutsDialog when the user switches to tab `index`.
     void follow_tab(int index);
 
 private:
-    // Runs a window-wide action of key_bindings.h by its id.
+    // Dispatches a window-wide action ID from key_bindings.h.
     void run_action(const std::string& id);
     TabKeys tab_keys(int index) const;
 
     Window window_;
-    std::map<std::string, QAction*> actions_;  // by action id (key_bindings.h)
-    QPointer<ShortcutsDialog> list_;            // the list of keys while open (F1), deleted when closed
-    bool list_shows_all_ = false;               // its Show all tabs, for the session
+    std::map<std::string, QAction*> actions_;  // keyed by key_bindings.h action ID
+    QPointer<ShortcutsDialog> list_;           // open F1 dialog (delete-on-close)
+    bool list_shows_all_ = false;              // remembers "Show all tabs" for this session
 };
 
 }  // namespace vml::app

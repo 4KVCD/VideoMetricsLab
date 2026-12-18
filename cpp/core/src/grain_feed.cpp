@@ -36,19 +36,17 @@ namespace {
 
 const app_log::Logger logger("vml.grain_feed");
 
-// VML_FEED=all: every video the app's software decoder takes is fed.
+// VML_FEED=all forces every video supported by the software decoder through the feed path.
 bool feeding_all() { return platform::environment_variable("VML_FEED").value_or("") == "all"; }
 
-// The pictures fed: the whole picture at its own size, every plane of its own
-// chroma layout, 10-bit samples in the low bits of 16 (yuv420p10le's layout); a resolution test's
-// scaling is left to FFmpeg's filters, after the feed. Throws
-// GpuDecodeUnavailableError where the software decoder takes no such plan.
+// Builds a native-resolution, native-chroma DecodePlan for piping rawvideo to FFmpeg.
+// Throws GpuDecodeUnavailableError if the software decoder cannot decode the stream.
 DecodePlan feed_plan(VideoInfo info) {
     info.resample_via.reset();
     return plan_decode(info, std::nullopt, 6, false, std::nullopt, std::string(default_scaler), true);
 }
 
-// SmallLuma as picture_feed_task's request carries it.
+// Serializes SmallLuma for picture_feed_task requests.
 nlohmann::json small_luma_json(const SmallLuma& luma) {
     return {{"crop", crop_json(luma.crop)},
             {"width", luma.width},
@@ -62,9 +60,7 @@ SmallLuma small_luma_from(const nlohmann::json& text) {
             text.at("runs").get<std::vector<std::pair<long long, long long>>>(), text.at("from_seeks").get<bool>()};
 }
 
-// rawvideo's name for the plan's pictures, as the decoder gives them (any
-// other format would be converted on the way, which FFmpeg's own decoding of
-// the file does not do).
+// Returns the rawvideo pixel format name matching the decoder's output, or nullopt if unsupported.
 std::optional<std::string> raw_format(const VideoInfo& info) {
     static const std::set<std::string, std::less<>> fed{"yuv420p",     "yuv422p",     "yuv444p",
                                                         "yuv420p10le", "yuv422p10le", "yuv444p10le"};
@@ -72,9 +68,7 @@ std::optional<std::string> raw_format(const VideoInfo& info) {
     return fed.contains(format) ? std::optional(format) : std::nullopt;
 }
 
-// A colour tag as a decoder option: ffprobe's name of it, renamed where the
-// option's differs, and the names the option takes (libavcodec's
-// options_table.h, FFmpeg 9).
+// Maps a VideoInfo color tag to its FFmpeg rawvideo input option and valid values (FFmpeg 9).
 struct DecoderTag {
     std::string option;
     std::string VideoInfo::* field;
@@ -99,10 +93,7 @@ const std::array<DecoderTag, 5>& decoder_tags() {
     return tags;
 }
 
-// A feeding's failure as the caller is to see it: Cancelled and refusals as
-// they are, anything else final (FilmGrainRefusal), since the app's decoder
-// is the only one for the video's pictures and no other route would do
-// better.
+// Rethrows Cancelled and FilmGrainRefusal as-is; wraps other feed errors as final FilmGrainRefusal.
 [[noreturn]] void throw_final(const std::exception_ptr& failure) {
     try {
         std::rethrow_exception(failure);
@@ -111,17 +102,12 @@ const std::array<DecoderTag, 5>& decoder_tags() {
     } catch (const FilmGrainRefusal&) {
         throw;
     } catch (const std::exception& error) {
-        // Not a failure of the decoding itself (that is a FilmGrainRefusal with decode_failed() from the
-        // feeding: picture_feed_task): its process crashed or did not start, say.
+        // Process crash or startup error rather than an in-stream decode failure.
         throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what());
     }
 }
 
-// The frame rate FFmpeg gives the file's stream, which xpsnr's temporal mode
-// goes by (libavformat's av_guess_frame_rate): its nominal rate
-// (r_frame_rate), but the average where that is below 70 and the nominal
-// above 210. (A codec coded in fields may get its own rate there too; VVC is
-// not one.) A raw stream's is the one it is read at.
+// Approximates FFmpeg's av_guess_frame_rate() so rawvideo input matches what FFmpeg's xpsnr filter expects.
 double fed_rate(const VideoInfo& info) {
     if (info.timed_raw || info.nominal_fps <= 0) {
         return info.fps;
@@ -150,13 +136,13 @@ std::optional<RangeSeek> small_luma_seek(const VideoInfo& info, const SmallLuma&
 
 bool fed_to_ffmpeg(const VideoInfo& info) {
     if (only_the_app_decodes(info)) {
-        return true;  // refused where it cannot be fed: FFmpeg would score it wrongly, or not at all
+        return true;  // Always feed (or refuse); FFmpeg cannot decode this stream accurately.
     }
     return (decoded_by_the_app(info) || feeding_all()) && !feed_refusal(info);
 }
 
 std::optional<std::string> feed_refusal(const VideoInfo& info) {
-    if (!info.scaled_to && !software_decoder_bundled()) {  // a change partway is the reason to give first
+    if (!info.scaled_to && !software_decoder_bundled()) {  // Report mid-stream format changes first.
         return "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)";
     }
     return feed_format_refusal(info);
@@ -203,12 +189,10 @@ std::optional<std::string> unfed_failure(const VideoInfo& info, const FilmGrainR
 
 namespace {
 
-// `seconds` (0 or more) as FFmpeg reads the text seek_timing.cpp's trim_filter
-// gives it: microseconds.
+// Parses `seconds` to microseconds the same way FFmpeg parses seek_timing.cpp's trim filter.
 long long trim_microseconds(double seconds) { return microseconds_of(format_fixed(seconds, 9)).value(); }
 
-// `microseconds` in ticks of `time_base`, to the nearest, halves away from 0,
-// as av_rescale_q gives trim's start.
+// Converts microseconds to `time_base` ticks (nearest, halves away from zero), matching av_rescale_q.
 long long ticks_of(long long microseconds, Rational time_base) {
     const long long scaled = microseconds * time_base.denominator;
     const long long per_tick = 1'000'000LL * time_base.numerator;
@@ -226,15 +210,13 @@ WindowCut::Take WindowCut::take(long long pts) const {
     if (pts < 0 || pts < skip_pts_) {
         return Take::skip;
     }
-    // pts * numerator / denominator seconds against length_ms_ / 1000, in
-    // whole numbers.
+    // Exact integer comparison of (pts * num / den) >= (length_ms_ / 1000).
     const bool past_the_end = pts * time_base_.numerator * 1000 >= length_ms_ * time_base_.denominator;
     return past_the_end ? Take::feed_and_end : Take::feed;
 }
 
 std::optional<long long> ticks_between_starts(Rational time_base, double from, double to) {
-    // (to - from) microseconds * denominator / (numerator * 10^6) ticks: a
-    // gap of 3 hours in a 1/1200000 time base is under 2^54.
+    // Exact integer conversion of (to - from) microseconds to ticks; 3 h at 1/1200000 fits in < 2^54.
     const long long scaled = (trim_microseconds(to) - trim_microseconds(from)) * time_base.denominator;
     const long long per_tick = 1'000'000LL * time_base.numerator;
     if (per_tick <= 0 || scaled % per_tick != 0) {
@@ -255,10 +237,10 @@ std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info
     for (const DecoderTag& tag : decoder_tags()) {
         std::string name = ascii_lower(info.*tag.field);
         if (name.empty() || name == "unknown" || name == "unspecified") {
-            continue;  // untagged, as the file's frames are
+            continue;  // Leave untagged, matching the source file.
         }
         if (name == "gbr") {
-            name = "rgb";  // ffprobe's name of RGB's matrix, not the option's
+            name = "rgb";  // ffprobe calls the RGB matrix "gbr", while FFmpeg's option expects "rgb".
         }
         if (!tag.names.contains(name)) {
             return std::nullopt;
@@ -270,34 +252,32 @@ std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info
 
 namespace {
 
-// The feeding process's message that its decoding failed over repeated timestamps (DecodeFailure), sent before
-// its refusal, which says it in words only.
+// Child-to-parent JSON keys for structured decode/seek failure reporting.
 constexpr const char* timestamps_repeat_message = "timestamps_repeat";
-// The same of a seek refused (SeekRefused): why.
 constexpr const char* seek_refused_message = "seek_refused";
 
 }  // namespace
 
 struct PictureFeed::State {
-    std::string file_name;          // for the log
-    bool for_lining_up = false;     // SmallLuma's, read by this process; else fed to a run's FFmpeg
+    std::string file_name;          // Basename for log messages.
+    bool for_lining_up = false;     // True for SmallLuma alignment feeds; false for FFmpeg rawvideo feeds.
     std::string pipe_path = platform::OutboundPipe::unique_path("feed");
     std::vector<std::string> arguments;
     std::thread feeding;
     std::mutex mutex;
     std::condition_variable changed;
-    bool ready = false;  // the pipe is there to open
-    bool ended = false;  // the feeding is over
+    bool ready = false;  // Pipe is created and ready to open.
+    bool ended = false;  // Feeding thread has finished.
     nlohmann::json result;
     std::exception_ptr failure;
     StatusCallback on_status;
-    bool vvdec_used = false;  // the feeding process opened vvdec-vulkan (its vvdec_used status)
-    std::string gpu_decoder;  // the GPU's decoder the video is decoded by, or nothing for the app's own
-    bool gpu_wrong = false;   // that decoder failed (its gpu_decoder_failed status): the GPU is not to be trusted
-    DecodeFailure failure_kind = DecodeFailure::other;  // what the feeding process said of its decoding's failure
-    std::optional<std::string> seek_refused;            // and of its seek, where that was refused
+    bool vvdec_used = false;  // Child opened vvdec-vulkan.
+    std::string gpu_decoder;  // GPU decoder name, or empty for the software decoder.
+    bool gpu_wrong = false;   // Child reported gpu_decoder_failed.
+    DecodeFailure failure_kind = DecodeFailure::other;
+    std::optional<std::string> seek_refused;
 
-    // A message of the feeding process's: its pipe is there, why its decoding failed, or a status.
+    // Handles a status or control message sent from the feeding child process.
     void take(const nlohmann::json& message) {
         if (message.value("ready", false)) {
             const std::lock_guard lock(mutex);
@@ -315,16 +295,14 @@ struct PictureFeed::State {
                 const std::lock_guard lock(mutex);
                 gpu_wrong = true;
                 if (for_lining_up) {
-                    return;  // its reader's to judge (VideoReads): a run's trust is its own (distrust_gpu_decoding)
+                    return;  // Alignment feeds let VideoReads decide GPU trust locally.
                 }
             }
             take_child_status(taken, on_status, vvdec_used);
         }
     }
 
-    // The feeding's failure as the caller is to see it: GpuFeedFailed where a GPU's decoder decoded the video,
-    // VvdecFeedFailed where vvdec-vulkan did and is still on (it is turned off here), otherwise as throw_final has
-    // it.
+    // Translates `failure` into SeekRefused, GpuFeedFailed, VvdecFeedFailed, or final FilmGrainRefusal.
     [[noreturn]] void throw_failure() {
         if (seek_refused) {
             throw SeekRefused(*seek_refused);
@@ -335,18 +313,16 @@ struct PictureFeed::State {
             } catch (const Cancelled&) {
                 throw;
             } catch (const IsolatedCrashError& error) {
-                // Taken as the decoder's failure, so that no later pass tries it again
+                // Treat child crash as a GPU decoder failure so later passes do not retry it.
                 throw GpuFeedFailed(std::string("the feeding process crashed: ") + error.what(), gpu_decoder, true);
             } catch (const FilmGrainRefusal& error) {
-                // The feeding's own failure (picture_feed_task's), final only for the app's own decoder: refused,
-                // or failed decoding, the GPU wrong where it said so (gpu_wrong and failure_kind, read after the
-                // feeding has ended)
+                // Convert child decode/refusal error into GpuFeedFailed with its recorded trust and failure kind.
                 throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong, failure_kind);
             } catch (const std::exception& error) {
                 if (ends_the_run(error)) {
-                    throw;  // no other decoding would go on
+                    throw;  // Fatal run error; do not fall back.
                 }
-                // It failed to start, say
+                // Startup or transport failure.
                 throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong, failure_kind);
             }
         }
@@ -389,7 +365,7 @@ PictureFeed::PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const
         }
         request["windows"] = std::move(listed);
     }
-    // On a GPU's decoder, its process is asked to stop by a Cancel (ChildGpu).
+    // Mark GPU-decoding children as ChildGpu::decoder so cancellation stops them gracefully.
     start(std::move(request), decoder,
           on_gpu || (vvdec && info.codec_name == "vvc") ? ChildGpu::decoder : ChildGpu::none, cancel);
 }
@@ -404,7 +380,7 @@ PictureFeed::PictureFeed(const VideoInfo& info, const SmallLuma& luma, const std
     }
     nlohmann::json request = {
         {"video", video_json(info)}, {"ffmpeg", ffmpeg}, {"ffprobe", ffprobe}, {"small_luma", small_luma_json(luma)}};
-    // What this process has found out of the file and of FFmpeg, not to be found again by each feeding
+    // Forward cached range proofs and FFmpeg scaler rounding so the child does not re-probe.
     request["range_proofs"] = isolated_parts::range_proofs_json(range_proofs_of({info.path}));
     if (plan.scaled()) {
         request["column_rounding"] = frames_parts::ffmpeg_column_rounding(ffmpeg, plan.scaler).value();
@@ -428,7 +404,7 @@ void PictureFeed::start(nlohmann::json request, const std::string& decoder, Chil
             if (isolation_program()) {
                 result = run_isolated("grain-feed", "The app's decoder", request, take, cancel, {}, gpu);
             } else {
-                result = picture_feed_task(request, take);  // the tests: no program to run it in
+                result = picture_feed_task(request, take);  // In-process fallback for unit tests.
             }
         } catch (...) {
             failure = std::current_exception();
@@ -453,8 +429,7 @@ void PictureFeed::start(nlohmann::json request, const std::string& decoder, Chil
 
 PictureFeed::~PictureFeed() {
     if (state_->feeding.joinable()) {
-        // A feeding still waiting for FFmpeg to open its pipe goes on, finds
-        // no reader and ends.
+        // Unblock a feeding child still waiting for a reader to connect to the pipe.
         platform::OutboundPipe::touch(state_->pipe_path);
         state_->feeding.join();
     }
@@ -466,12 +441,10 @@ const std::string& PictureFeed::pipe_path() const { return state_->pipe_path; }
 
 void PictureFeed::finish() {
     State& state = *state_;
-    platform::OutboundPipe::touch(state.pipe_path);  // FFmpeg may have ended before opening it
+    platform::OutboundPipe::touch(state.pipe_path);  // Unblock if FFmpeg exited before opening the pipe.
     state.feeding.join();
     if (!state.failure) {
-        // Fed to the video's end, or FFmpeg stopped reading first: where its
-        // run was to end (a range's end), or failing, which its caller
-        // reports.
+        // Completed normally (either EOF or reader closed early at range end / error).
         logger.info(state.file_name + ": " + std::to_string(state.result.value("frames", 0LL)) +
                     " pictures decoded by the app for " + (state.for_lining_up ? "lining up" : "FFmpeg") +
                     (state.gpu_decoder.empty() ? std::string() : " (by the GPU's decoder, " + state.gpu_decoder + ")") +
@@ -495,9 +468,7 @@ void report_vvdec_feed_failed(const VvdecFeedFailed& error, const StatusCallback
 PairFeeds::PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const std::string& ffmpeg,
                      const std::string& ffprobe, const CancelToken& cancel, bool vvdec,
                      const StatusCallback& on_status, const HardwareDecoding& gpu) {
-    // Both refusals before either feeding starts; a video the app decodes that
-    // cannot be fed is decoded by FFmpeg where FFmpeg can (app_decoders.h),
-    // and the log says why.
+    // Validate both streams before starting either feed; fall back to FFmpeg when allowed.
     for (const VideoInfo* info : {distorted, source}) {
         if (info == nullptr || !(decoded_by_the_app(*info) || fed_to_ffmpeg(*info))) {
             continue;
@@ -511,7 +482,7 @@ PairFeeds::PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const 
                         *refusal);
         }
     }
-    // The app's own feeding where fed_to_ffmpeg says, else the GPU's decoder where `gpu` names one.
+    // Start an app feed when required, or a GPU feed when `gpu` specifies one.
     const auto feed = [&](const VideoInfo* info, const std::optional<std::string>& hwaccel,
                           std::optional<PictureFeed>& into) {
         if (info == nullptr) {
@@ -548,27 +519,18 @@ void PairFeeds::finish() {
 
 namespace {
 
-// Where one decoding may go on from a window to the next
-// (FeedingStream::decode_on_to): a file in a container with an index of its
-// keyframes' times (Matroska, MP4), on which a seek lands as -ss does. Not a
-// raw stream (its timestamps made up as it is read), MPEG-TS (FFmpeg corrects
-// its timestamp jumps by what it read since the seek), a video read with
-// -copyts (DecodePlan::seek), or AV2 (read by the app itself).
+// True if we can decode continuously across nearby windows instead of reopening at each -ss seek
+// (indexed Matroska/MP4 containers only; excludes raw, MPEG-TS, -copyts seeks, and AV2).
 bool decodes_on_from_a_seek(const VideoInfo& info, const DecodePlan& plan) {
     const std::string format = ascii_lower(info.format_name);
     return !plan.untimed && !plan.seek && plan.codec != "av2" &&
            (format.find("matroska") != std::string::npos || format.starts_with("mov,"));
 }
 
-// A gap between windows decoded on rather than sought, at most: a seek
-// starts a new reader and decoder, and decodes from the keyframe before its
-// start all the same (the longest such pre-roll seen counts too).
+// Maximum gap (seconds) between windows to decode through rather than reopening and seeking.
 constexpr double decode_on_seconds = 2;
 
-// The decoding picture_feed_task feeds from: the app's decoder reading the
-// video from a seek (or its start), and opened again at a later window's
-// start where decoding on to it would not give the pictures that seek gives,
-// or would take longer.
+// Manages a GpuFrameStream for picture_feed_task, reusing the open stream across close windows when safe.
 class FeedingStream {
 public:
     FeedingStream(const VideoInfo& info, const DecodePlan& plan, const nlohmann::json& request,
@@ -582,18 +544,14 @@ public:
           decodes_on_(decodes_on_from_a_seek(info, plan)),
           send_(send) {}
 
-    // Opens the decoding at `start` (-ss), or the video's start, by the
-    // request's decoder (the app's software one, or a GPU's). VVC on the
-    // GPU where asked for, on the GPU vvdec-vulkan picks; where it cannot
-    // start, VVdeC on the CPU, the same pictures, and vvdec-vulkan off for
-    // the run (the parent takes the vvdec_off status in).
+    // Opens the decoder at `start` (or frame 0), trying vvdec-vulkan first when requested and falling back to CPU.
     void open(std::optional<double> start) {
         stream_.reset();
         opened_at_ = start;
         last_pts_.reset();
         ended_ = false;
         if (vvdec_) {
-            if (!said_vvdec_) {  // before it opens: a crash counts
+            if (!said_vvdec_) {  // Report before opening so an open-time crash is attributed to vvdec-vulkan.
                 say({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
                 said_vvdec_ = true;
             }
@@ -616,10 +574,8 @@ public:
         stream_->start();
     }
 
-    // For the next window, from `start`: how many ticks below the open
-    // decoding's stamps its pictures are stamped (ticks_between_starts)
-    // where the decoding goes on to it: none of the window's pictures taken
-    // yet, and the gap short. Otherwise 0, the decoding opened at `start`.
+    // Advances to the next window at `start`: returns the PTS tick offset if continuing the current stream,
+    // or reopens at `start` and returns 0.
     long long decode_on_to(double start) {
         if (decodes_on_ && opened_at_) {
             const Rational base = time_base();
@@ -637,7 +593,7 @@ public:
 
     Rational time_base() { return stream_->time_base(stop_); }
 
-    // The next picture, in order, or nothing at the video's end.
+    // Returns the next decoded picture, or nullopt at EOF.
     std::optional<GpuFrameStream::Picture> next() {
         std::optional<GpuFrameStream::Picture> picture;
         if (!ended_) {
@@ -645,7 +601,7 @@ public:
         }
         ended_ = !picture;
         if (picture) {
-            if (!last_pts_ && opened_at_) {  // the first since a seek: stamped below 0 by its pre-roll
+            if (!last_pts_ && opened_at_) {  // First frame after seek: negative PTS reflects pre-roll duration.
                 longest_preroll_ = std::max(longest_preroll_, seconds(-picture->pts, time_base()));
             }
             last_pts_ = picture->pts;
@@ -655,8 +611,7 @@ public:
 
     void release(const GpuFrameStream::Picture& picture) { stream_->release(picture.slot); }
 
-    // Writes `picture` to `pipe` (and releases it); false where the reader
-    // has gone.
+    // Downloads `picture`, releases its slot, and writes it to `pipe`; returns false if the reader closed.
     bool write(const GpuFrameStream::Picture& picture, platform::OutboundPipe& pipe) {
         stream_->download(picture.slot, {picture_, plan_.frame_bytes()});
         stream_->release(picture.slot);
@@ -677,19 +632,19 @@ private:
     bool vvdec_;
     const bool decodes_on_;
     const std::function<void(const nlohmann::json&)>& send_;
-    // The parent's Cancel: asked where it decodes on a GPU, else this process is ended (ChildGpu).
+    // Parent's cancel token (polled for GPU decoders; non-GPU children are terminated directly).
     const CancelToken& stop_ = isolated_stop_token();
     std::optional<GpuFrameStream> stream_;
-    std::uint8_t* picture_ = nullptr;  // where each picture is downloaded
+    std::uint8_t* picture_ = nullptr;  // Download target buffer.
     std::vector<std::uint8_t> own_picture_;
-    std::optional<double> opened_at_;   // the open decoding's seek
-    std::optional<long long> last_pts_;  // the last picture taken from it
+    std::optional<double> opened_at_;   // Seek timestamp of the current stream.
+    std::optional<long long> last_pts_; // PTS of the last returned picture.
     bool ended_ = false;
-    double longest_preroll_ = 0;  // seconds, of any seek's decoding
+    double longest_preroll_ = 0;  // Longest observed seek pre-roll in seconds.
     bool said_vvdec_ = false;
 };
 
-// picture_feed_task for lining up: SmallLuma's frames, run after run.
+// Streams SmallLuma alignment runs over the pipe for picture_feed_task.
 nlohmann::json feed_small_luma(const VideoInfo& info, const SmallLuma& luma, DecodePlan plan,
                                const std::string& decoder, const nlohmann::json& request,
                                const std::function<void(const nlohmann::json&)>& send) {
@@ -708,8 +663,8 @@ nlohmann::json feed_small_luma(const VideoInfo& info, const SmallLuma& luma, Dec
         stream.emplace(info, plan, 0, 4, decoder, ffmpeg, ffprobe);
         stream->start();
     };
-    // Before the pipe is said to be there: a decoder that does not open has not failed in its decoding. The pipe,
-    // made after the decoder, goes before it: after a Cancel its reader does not wait for a decoder's slow close.
+    // Open the decoder before signaling "ready" so open errors are distinct from decode errors.
+    // Declare `pipe` after `stream` so it closes first on cancel and unblocks the reader immediately.
     open_for(luma.runs.front().first);
     platform::OutboundPipe pipe(request.at("pipe").get<std::string>(), platform::frame_pipe_bytes);
     send({{"ready", true}});
@@ -717,16 +672,16 @@ nlohmann::json feed_small_luma(const VideoInfo& info, const SmallLuma& luma, Dec
     std::vector<std::uint8_t> picture(plan.frame_bytes());
     std::vector<long long> fed;
     bool reader_gone = false;
-    long long at = 0;  // the frames gone, from the video's start
+    long long at = 0;  // Current frame index from start of video.
     const auto skip_to = [&](long long first) {
         try {
             return first == at || stream->skip(first - at, stop);
         } catch (const SeekRefused& refused) {
-            std::rethrow_if_nested(refused);  // the decoder's failure, on the way there
+            std::rethrow_if_nested(refused);  // Propagate underlying decoder failure if present.
             throw;
         }
     };
-    // Whether another run may follow: not past the video's end, nor with no one reading.
+    // Feeds [first, end); returns false on EOF or closed reader.
     const auto feed_run = [&](long long first, long long end) {
         if (!skip_to(first)) {
             return false;
@@ -771,7 +726,7 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
         small != request.end() ? std::optional(small_luma_from(*small)) : std::nullopt;
     const DecodePlan plan = luma ? small_luma_plan(info, *luma) : feed_plan(info);
     const std::string decoder = request.value("decoder", std::string(software_decoder));
-    // VideoToolbox's set-up while the decoder is asked and opened, where it is the apple one.
+    // Warm up VideoToolbox concurrently while probing and opening the Apple decoder.
     const std::future<void> apple_warmup = warm_apple_decoder(decoder);
     if (const auto [supported, refusal] = decoder_supports(0, plan, decoder); !supported) {
         throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: " + refusal);
@@ -788,8 +743,7 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
         platform::OutboundPipe pipe(request.at("pipe").get<std::string>(), platform::frame_pipe_bytes);
         send({{"ready", true}});
         FeedingStream stream(info, plan, request, send);
-        // Decoding starts while FFmpeg starts and opens its inputs; a window's
-        // packets are read from its start, as FFmpeg's -ss reads them.
+        // Start decoding while FFmpeg initializes; windowed feeds start at the first window's -ss.
         stream.open(windows.empty() ? std::nullopt : std::optional(windows.front().start));
         pipe.connect();
         long long frames = 0;
@@ -807,7 +761,7 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
         }
         for (std::size_t at = 0; at < windows.size(); ++at) {
             const FeedWindow& window = windows[at];
-            const long long shift = at == 0 ? 0 : stream.decode_on_to(window.start);  // reopened there where not
+            const long long shift = at == 0 ? 0 : stream.decode_on_to(window.start);  // 0 if reopened at window.start.
             const WindowCut cut(stream.time_base(), window.length, window.skip);
             long long fed_here = 0;
             while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
@@ -837,12 +791,10 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
             send({{timestamps_repeat_message, true}});
         }
         if (decoder != software_decoder && error.gpu_decoder()) {
-            // The GPU's decoder fed (not vvdec-vulkan, which has its own fallback) was found wrong, not the file's
-            // reading: the parent distrusts it (take_child_status)
+            // Notify parent to distrust this GPU decoder (vvdec-vulkan has its own fallback).
             send({{"status", status_json({error.what(), StatusKind::gpu_decoder_failed})}});
         }
-        // Its decoding began and failed: final, as throw_final has it, and a decode failure
-        // (FailureCause::decode_failed) across the process.
+        // Propagate as a final decode failure across the child process boundary.
         throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what(), true);
     }
 }

@@ -27,21 +27,19 @@ namespace vml {
 
 namespace cache_parts {
 
-// This process wrote the identity.json or context.json of the comparison in
-// `folder`, made it or deleted it: it is read again (or dropped) at the next
-// lookup (recorded_comparisons), whatever the file system did to the times.
+// Marks `folder` dirty in the process-wide listing so the next lookup reloads or
+// drops it regardless of filesystem timestamp granularity.
 void recorded_changed(const std::filesystem::path& folder) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
     ++known.changes;
     for (auto& [base, listing] : known.recorded) {
-        // A listing being made has it read again too, after.
+        // Also mark any in-progress listing so it reloads this folder afterward.
         listing.changed[base / format_folder / folder.filename()] = known.changes;
     }
 }
 
-// This process deleted comparisons under `base` (Settings' Clear): its
-// folder is listed again at the next lookup.
+// Marks `base` as cleared (e.g. Settings -> Clear) so the next lookup rescans it.
 void recorded_forgotten(const std::filesystem::path& base) {
     KnownFiles& known = known_files();
     const std::lock_guard lock(known.mutex);
@@ -53,12 +51,9 @@ void recorded_forgotten(const std::filesystem::path& base) {
 
 namespace {
 
-// What the comparison in `folder` (whose time is `folder_time`) recorded in
-// its identity.json and context.json. Saved before identity.json was
-// recorded, only its recipe and the paths its context.json saved
-// (`saved_source`, `saved_distorted`), to know it by its folder's name
-// (folder_named_by_saved_paths). Nothing where context.json has no recipe or
-// cannot be read.
+// Builds a ReadComparison from a folder's recipe and optional SavedIdentity.
+// Pre-identity.json entries only record recipe + saved paths (folder_named_by_saved_paths).
+// Returns an empty ReadComparison if `recipe` is missing or null.
 ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
                            const std::optional<SavedIdentity>& identity, const std::optional<nlohmann::json>& recipe,
                            const std::string& saved_source, const std::string& saved_distorted) {
@@ -68,8 +63,7 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
     }
     if (!identity) {
         if (!saved_source.empty() && !saved_distorted.empty()) {
-            // Field by field: clang's -Wmissing-field-initializers (an error on the Mac) refuses a brace list that
-            // leaves fields out.
+            // Assign field by field to satisfy Clang's -Wmissing-field-initializers on macOS.
             RecordedComparison recorded;
             recorded.folder = folder;
             recorded.recipe = *recipe;
@@ -96,11 +90,9 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
 
 }  // namespace
 
-// `recorded` without the streams that may be a cover's (forget_cover_streams);
-// nothing where its files can no longer be read. They are read once (again
-// where one could not be read for the moment), and only for a comparison about
-// to be matched or looked into: a listing holds thousands, and reads none of
-// their files where the index has them.
+// Lazily strips suspected cover-art streams from `recorded` once (retried if a file
+// was temporarily unreadable), avoiding disk reads for thousands of indexed entries
+// that are never matched.
 std::shared_ptr<const RecordedComparison> checked_for_covers(
     const std::shared_ptr<const RecordedComparison>& recorded) {
     const std::shared_ptr<CoverCheck>& check = recorded->cover_check;
@@ -123,14 +115,12 @@ std::shared_ptr<const RecordedComparison> checked_for_covers(
 
 namespace {
 
-// Its folder's files read.
+// Reads context.json and identity.json directly from disk for one comparison folder.
 ReadComparison read_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time) {
     const std::optional<nlohmann::json> context = read_json(folder / "context.json");
     const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder);
-    // The saved paths as the index takes them (saved_index.cpp), only where
-    // they are needed: reading the whole comparison takes longer. Not for an
-    // identity.json there and unreadable (held open by another program): a
-    // save may be changing it.
+    // Only parse saved paths from context.json when identity.json genuinely doesn't exist
+    // (skip if identity.json exists but was temporarily unreadable/locked).
     std::string saved_source, saved_distorted;
     std::error_code error;
     if (!identity && context && context->is_object() &&
@@ -147,8 +137,7 @@ ReadComparison read_comparison(const std::filesystem::path& folder, std::filesys
                        saved_source, saved_distorted);
 }
 
-// As the index (saved_index.h) recorded them: the same, without reading the
-// folder's files. Its texts are empty where the folder had no such file.
+// Reconstructs a ReadComparison from a saved_index record without reading folder files.
 ReadComparison indexed_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
                                   const IndexedRecord& record) {
     nlohmann::json recipe = nlohmann::json::parse(record.recipe, nullptr, false);
@@ -159,39 +148,18 @@ ReadComparison indexed_comparison(const std::filesystem::path& folder, std::file
 
 }  // namespace
 
-// Every comparison under `base` with an identity.json, or with a recipe and
-// the paths its context.json saved (one saved before identity.json was
-// recorded: recorded_as). Issue #136: the
-// whole folder was listed at every lookup or save whose own folder is
-// missing, which with thousands of comparisons, or a cache on a network
-// share, held up every new row and every first save.
+// Returns all recorded comparisons under `base` (with identity.json, or legacy
+// recipe + saved paths), cached for the process lifetime (issue #136).
 //
-// What each folder recorded comes from the saved results' index where there
-// is one (saved_index::records): reading both files of 20,000 folders, the
-// first time in each session, took 3-6 min on a VM runner's disk after its
-// file cache was emptied and 6 s warm; the index, 2.7 s and 0.55 s. A
-// folder the index cannot vouch for (a change begun and not yet told) is
-// read from its files. A change another program makes inside a folder
-// without telling the index (an older version, an edit by hand) is seen once
-// the index is made again, as the Saved Results tab sees it.
-//
-// The listing is kept for the process. The folder is listed again (a
-// comparison read again only where its folder's time changed) where its own
-// time changed since: comparisons saved or deleted by another process (the
-// command line, another window), on a file system that changes it (NTFS,
-// network shares); and after Settings' Clear. What this process saves or
-// deletes is read again on its own (recorded_changed). A comparison another
-// process deleted or saved again is read again when a lookup would take it
-// (as_read), whatever the file system did to the folder's time; one it
-// saved, on a file system that leaves the folder's time (FAT, a RAM drive),
-// is found once that time changes, or in the next session.
-//
-// Stopped by `cancel`, it gives what it has read; the next lookup lists the
-// rest.
+// Populates entries from saved_index::records() where available (20k folders: ~2.7 s
+// cold / 0.55 s warm vs 3-6 min cold / 6 s warm reading individual JSON files), falling
+// back to disk reads for unindexed or locally modified folders. Rescans automatically
+// when the root directory mtime changes (external writes) or after recorded_forgotten().
+// Returns partial results if cancelled; the next lookup completes the scan.
 std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::path& base,
                                                          const CancelToken& cancel) {
     KnownFiles& known = known_files();
-    const std::lock_guard one_listing(known.listing);  // one lists, the others take what it found
+    const std::lock_guard one_listing(known.listing);  // serialize scans so peers reuse the result
     const std::filesystem::path root = base / format_folder;
     std::optional<std::filesystem::file_time_type> folder_time;
     std::error_code error;
@@ -214,9 +182,9 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
             changed.insert(folder);
         }
     }
-    // Read without `mutex`: only this thread changes the listing's folders.
+    // Scan disk outside known.mutex (known.listing already serializes directory scans).
     std::map<std::filesystem::path, ReadComparison> now;
-    bool listed_whole = false;  // the folder listed to its end
+    bool listed_whole = false;  // true only if full directory traversal completed without error/cancel
     std::vector<std::pair<std::filesystem::path, std::optional<ReadComparison>>> updates;
     if (whole) {
         std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> to_read;
@@ -236,9 +204,8 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
             }
             to_read.emplace_back(folder->path(), time);
         }
-        // From the index where there is one: one read of it, not two files
-        // a folder (each listed again in its folder). Those this process
-        // changed are read from their files: the index may not have them yet.
+        // Batch-read from saved_index when available; folders modified by this process
+        // are read directly from disk since the index may not reflect them yet.
         std::vector<std::string> names;
         for (const auto& [path, time] : to_read) {
             if (!changed.contains(path)) {
@@ -269,7 +236,7 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
             std::error_code unread;
             const std::filesystem::file_time_type time = std::filesystem::last_write_time(folder, unread);
             if (unread || !std::filesystem::is_directory(folder, unread)) {
-                updates.emplace_back(folder, std::nullopt);  // deleted
+                updates.emplace_back(folder, std::nullopt);  // folder was deleted
             } else {
                 updates.emplace_back(folder, read_comparison(folder, time));
             }
@@ -278,13 +245,11 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
     const std::lock_guard lock(known.mutex);
     if (whole) {
         listing->folders = std::move(now);
-        // A listing that could not be made, or stopped part-way (a share
-        // gone, access refused), serves this lookup only: kept, it would
-        // stand for the rest of the session while the folder's time stays.
+        // Do not mark the cache valid if the scan failed or was cancelled partway through.
         listing->listed = listed_whole;
         listing->folder_time = folder_time;
         if (listing->forgotten <= changes) {
-            listing->forgotten = 0;  // else cleared meanwhile: listed again next time
+            listing->forgotten = 0;  // keep nonzero if cleared again during this scan
         }
     } else {
         for (auto& [folder, read] : updates) {
@@ -295,7 +260,7 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
             }
         }
     }
-    // A folder changed again while it was being read is read again next time.
+    // Retain dirty markers for folders modified again while this scan was running.
     std::erase_if(listing->changed, [changes](const auto& folder) { return folder.second <= changes; });
     auto list = std::make_shared<RecordedList>();
     list->reserve(listing->folders.size());
@@ -308,11 +273,8 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
     return listing->list;
 }
 
-// Whether the comparison `recorded`, of a kept listing, is still as it was
-// read: its identity.json there (one named by its paths: its context.json
-// there, still without identity.json), its folder's time the same. Where it
-// is not (deleted or saved again by another process), it is read again at
-// the next lookup (recorded_comparisons).
+// Verifies that a cached RecordedComparison's folder mtime and expected JSON file
+// still match disk; if not (modified/deleted externally), marks it dirty and returns false.
 bool as_read(const RecordedComparison& recorded) {
     std::error_code error;
     const std::filesystem::file_time_type time = std::filesystem::last_write_time(recorded.folder, error);

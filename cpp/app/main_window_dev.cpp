@@ -1,5 +1,4 @@
-// The window's side of the developers' tools (dev_tools.h): what each of
-// their keys does here. Nothing in this file runs unless VML_DEV=1.
+// MainWindow integration for developer tools (dev_tools.h); inactive unless VML_DEV=1.
 #include <QApplication>
 #include <QFile>
 #include <QPushButton>
@@ -22,7 +21,7 @@ namespace {
 
 const app_log::Logger dev_logger("vml.dev");
 
-// The steps the faked states key goes through, in order.
+// Sequence of simulated UI states cycled by dev::Command::forced_state.
 enum class FakeStep { running, paused, cancelled, failed, cannot_start, count };
 
 }  // namespace
@@ -48,8 +47,7 @@ void MainWindow::run_dev_command(dev::Command command) {
         break;
     }
     case dev::Command::save_picture: {
-        // The window in front: a dialog or popup over the main window is
-        // the one pictured.
+        // Capture the frontmost popup, modal dialog, or active window.
         QWidget* shown = QApplication::activePopupWidget();
         if (shown == nullptr) {
             shown = QApplication::activeModalWidget();
@@ -63,7 +61,7 @@ void MainWindow::run_dev_command(dev::Command command) {
         break;
     }
     case dev::Command::next_look: {
-        // The looks in Settings > Appearance's order, light then dark.
+        // Cycle through all light then dark looks in Settings > Appearance order.
         std::vector<std::pair<bool, QString>> looks;
         for (const bool dark : {false, true}) {
             for (const auto& [name, value] : theme::look_choices(dark)) {
@@ -86,10 +84,8 @@ void MainWindow::run_dev_command(dev::Command command) {
         break;
     }
     case dev::Command::next_language: {
-        // English, each translation in the Settings list's order, then the
-        // long-text language, then English again. The long-text one is
-        // asked for by VML_DEV_LANGUAGE (main.cpp), never saved: Settings'
-        // language list has no entry for it.
+        // Cycle through all supported locales, then the en-XL pseudo-locale (via
+        // VML_DEV_LANGUAGE, never persisted to settings), then wrap back to English.
         if (run_active_) {
             dev_logger.info("Not restarted: a run is under way");
             break;
@@ -122,17 +118,13 @@ void MainWindow::restart_for_dev() {
     restart_on_close_ = true;
     close();
     if (!closing_) {
-        restart_on_close_ = false;  // the close was refused
+        restart_on_close_ = false;  // Close was cancelled.
     }
 }
 
 void MainWindow::next_fake_state() {
-    // A run in progress, paused, cancelled, failed, then FFmpeg not usable
-    // (the start's "can't start" message), each faked: nothing is read or
-    // scored (FakeRun). A step that cannot be taken now (a run
-    // of the user's own going, nothing to run) starts the cycle over.
-    // The faked setup goes as the cycle moves on, so at most one is shown:
-    // each is window-modal, and a stack of them took the window's clicks.
+    // Cycles simulated states (running -> paused -> cancelled -> failed -> missing FFmpeg)
+    // without running real decoders or scorers. Close any prior fake setup dialog first.
     if (dev_fake_setup_ != nullptr) {
         dev_fake_setup_->close();
     }
@@ -174,11 +166,8 @@ void MainWindow::next_fake_state() {
         (step == FakeStep::paused ? pause_button_ : cancel_button_)->click();
         return;
     case FakeStep::cannot_start: {
-        // The setup the start opens when FFmpeg cannot be run, with what it
-        // would say. A setup of its own, whose buttons do nothing but close
-        // it: the window's record of the tools is left as it is.
-        // Fields by name: a positional list put this text in `build` once
-        // #428 added that field, and Apple clang refused it.
+        // Show a standalone fake FFmpeg setup dialog without altering real tool state.
+        // Assign fields by name to stay resilient to ToolStatus field additions.
         ToolStatus missing;
         missing.name = "ffmpeg";
         missing.path = "C:\\vml-dev\\missing\\ffmpeg.exe";

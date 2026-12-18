@@ -1,6 +1,6 @@
-// Whether a range late in a video may be read from a seek (range_seek_proof.h,
-// range_seek.h): the proofs that a file's pictures have the numbers their
-// timestamps give, where a seek lands, and the proofs started ahead.
+// Range-seek verification and caching (range_seek_proof.h, range_seek.h): proves
+// that packet timestamps map cleanly to frame indices, verifies seek landing keyframes,
+// and precomputes proofs ahead of scoring passes.
 
 #include "vml/range_seek_proof.h"
 
@@ -37,23 +37,20 @@ using namespace frames_parts;
 
 namespace {
 
-// How many packets to read for a video's first shown picture: past its leading
-// pictures and its reordering.
+// Packets to scan from the start to find the earliest displayed PTS (past leading
+// pictures and B-frame reordering).
 constexpr int packets_for_first_picture = 64;
-constexpr const char* tail_seconds = "-10";  // back from the video's end, for its last picture
+constexpr const char* tail_seconds = "-10";  // -sseof window for locating the last picture
 
-// A file's pictures, as proved to lie on its frame rate's grid.
+// Verified constant-FPS timestamp grid for a video file.
 struct PictureGrid {
     long long first_pts = 0;
     Rational time_base;
 };
 
-// The lowest shown timestamp among the packets `reader` gives, up to `limit`, as
-// the reader gives them: its packets come in decode order. Nothing without one,
-// and nothing for a file whose packets are marked to be discarded (an MP4 cut
-// mid-GOP by stream copy, whose edit list hides the pictures before the cut): a
-// run from the start never hands them out, so counting from them would number
-// every picture after a seek too high.
+// Returns the minimum displayed PTS among the first `limit` packets, or nullopt if
+// none exist or any packet has discard_flag (e.g. MP4 edit-list pre-roll, which a
+// linear decode drops and would shift frame numbering after a seek).
 std::optional<long long> lowest_pts(PacketReader& reader, int limit) {
     std::optional<long long> lowest;
     std::vector<std::uint8_t> data;
@@ -83,7 +80,7 @@ std::optional<long long> highest_pts_to_the_end(PacketReader& reader) {
     return highest;
 }
 
-// The packets of the file's video: stated, or counted where `may_count` and that pays.
+// Returns container-stated frame count, or counts packets when `may_count` is true and worthwhile.
 std::optional<long long> packets_in_file(const VideoInfo& info, long long decode_start, bool may_count,
                                          const std::string& ffprobe, const CancelToken& cancel) {
     if (const std::optional<long long> stated = stated_frame_count(info.path, ffprobe, cancel)) {
@@ -98,7 +95,7 @@ std::optional<long long> packets_in_file(const VideoInfo& info, long long decode
     return counted > 0 ? std::optional(counted) : std::nullopt;
 }
 
-// Reads the file's first and last pictures and compares them with its count.
+// Proves the timestamp grid by checking first PTS, last PTS, and total frame count.
 std::optional<PictureGrid> prove_whole_file(const VideoInfo& info, std::string_view codec, long long decode_start,
                                             bool may_count, const std::string& ffmpeg, const std::string& ffprobe,
                                             const CancelToken& cancel) {
@@ -120,10 +117,9 @@ std::optional<PictureGrid> prove_whole_file(const VideoInfo& info, std::string_v
     return PictureGrid{*first, *time_base};
 }
 
-// Reads the file from its start only as far as PicturesBeforeRange needs (range_seek.h), with the reader the
-// decoding uses: the same packets, the same leading pictures passed over. Reading packets costs a fraction of
-// decoding them, in every pass of a run (an FFmpeg-made Matroska film's default metric set, 1440 pictures in:
-// started 1.5 s sooner, RTX 5090).
+// Proves the timestamp grid up to `decode_start` by scanning packet headers from the
+// start with PacketReader (much faster than decoding frames; saved ~1.5 s on an MKV
+// film at frame 1440 on RTX 5090).
 std::optional<PictureGrid> prove_to_the_range(const VideoInfo& info, std::string_view codec, long long decode_start,
                                               const std::string& ffmpeg, const CancelToken& cancel) {
     PacketReader reader(ffmpeg, info.path, codec, {"-copyts"});
@@ -141,7 +137,7 @@ std::optional<PictureGrid> prove_to_the_range(const VideoInfo& info, std::string
         if (!reader.next(data, pts, flags)) {
             verdict = proof.end();
         } else if (flags & discard_flag) {
-            return std::nullopt;  // pictures a run from the start never hands out (lowest_pts)
+            return std::nullopt;  // edit-list discarded packet: linear decode skips these (see lowest_pts)
         } else {
             verdict = proof.add(pts, !(flags & no_picture_flag));
         }
@@ -152,8 +148,8 @@ std::optional<PictureGrid> prove_to_the_range(const VideoInfo& info, std::string
     return PictureGrid{proof.origin(), *time_base};
 }
 
-// The proof `reach` asks for. To the range: the whole-file proof where the file states its count (two short
-// reads), else, or where that fails, the read to the range.
+// Runs the requested grid proof: tries the fast whole-file metadata check first,
+// then falls back to scanning packets up to `decode_start` for to_the_range.
 std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
                                               GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                               const CancelToken& cancel) {
@@ -166,7 +162,7 @@ std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string
     return prove_to_the_range(info, codec, decode_start, ffmpeg, cancel);
 }
 
-// A file as its proofs read it (RangeProofFile), ordered for the maps below.
+// Map key identifying a file version, codec, and frame rate (RangeProofFile).
 using FileKey = std::tuple<std::filesystem::path, platform::FileStamp, std::string, long long, long long>;
 
 FileKey key_of(const RangeProofFile& file) {
@@ -178,31 +174,30 @@ RangeProofFile file_of(const FileKey& key) {
     return {path, stamp, codec, Rational{numerator, denominator}};
 }
 
-// `info`'s file as it is now, read by `codec`. A file that cannot be read has no size or time, and fails to prove.
+// Builds a FileKey for `info` using its current file stamp (empty stamp if unreadable).
 FileKey file_as_it_is(const VideoInfo& info, std::string_view codec) {
     const Rational rate = frame_rate(info);
     return {info.path, platform::file_stamp(info.path).value_or(platform::FileStamp{}), std::string(codec),
             rate.numerator, rate.denominator};
 }
 
-// Where a seek lands (landing_of): why it is not used, as the log says it, or the film grain messages (kinds) of
-// the access unit it lands on.
+// Result of probing where a seek lands: either a refusal reason, or the landed frame
+// number, seek timestamp, and film-grain SEI/OBU kinds present in that access unit.
 struct Landing {
     std::optional<std::string> refusal;
     unsigned grain = 0;
-    double seconds = 0;    // the aim that landed (seek_aims)
-    long long landed = 0;  // the number of the picture it landed on
+    double seconds = 0;    // seek target timestamp that succeeded
+    long long landed = 0;  // frame index of the landed keyframe
 };
 
-// A process's proofs: its own, and those another process of the run handed it (note_range_proofs). A pass of each
-// metric's task asks for the same files. The whole-file proofs are kept apart by whether counting the packets pays,
-// which depends on the range: a range near the start gets none for a file without a stated count, and a range
-// further in still gets its own. A proof to the range is kept by the picture it reached.
+// Process-wide cache of grid and landing proofs (shared across passes and populated
+// from child/parent via note_range_proofs()). Whole-file proofs are keyed by whether
+// packet counting paid off; to_the_range proofs are keyed by target decode_start.
 struct Proofs {
-    using GridAsked = std::tuple<FileKey, GridReach, long long>;  // the file, the reach, proof_of
+    using GridAsked = std::tuple<FileKey, GridReach, long long>;  // (file, reach, proof_of)
     std::mutex mutex;
     std::map<GridAsked, std::optional<PictureGrid>> grids;
-    std::map<std::pair<FileKey, long long>, Landing> landings;  // by decode start
+    std::map<std::pair<FileKey, long long>, Landing> landings;  // keyed by (file, decode_start)
 };
 
 Proofs& proofs() {
@@ -210,9 +205,8 @@ Proofs& proofs() {
     return kept;
 }
 
-// The grid known for `asked` (under the lock): its own answer, or to the range, a proof to a later picture: proved
-// to D, the pictures are numbered up to any picture before D too (PicturesBeforeRange reads the same packets and
-// checks more). A file not proved to D says nothing of a picture before D.
+// Looks up a cached grid proof under `kept.mutex`. For to_the_range, a positive proof
+// to any later frame D also proves all earlier frames (a failed proof to D does not).
 std::optional<std::optional<PictureGrid>> known_grid(const Proofs& kept, const Proofs::GridAsked& asked) {
     if (const auto found = kept.grids.find(asked); found != kept.grids.end()) {
         return found->second;
@@ -232,8 +226,7 @@ std::optional<std::optional<PictureGrid>> known_grid(const Proofs& kept, const P
     return std::nullopt;
 }
 
-// The proof `reach` asks for, once a process for each file (as it is), codec, rate and reach (`known`: whether it
-// was known already, made here before or handed to this process).
+// Returns a cached or newly computed PictureGrid proof; sets `known` if served from cache.
 std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
                                         GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                         const CancelToken& cancel, bool& known) {
@@ -251,7 +244,7 @@ std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view 
         }
     }
     known = false;
-    // Not under the lock: it reads the file, and two videos are asked at once.
+    // Run I/O outside the mutex so both videos of a pair can be proved concurrently.
     std::optional<PictureGrid> grid;
     try {
         grid = prove_picture_grid(info, codec, decode_start, reach, ffmpeg, ffprobe, cancel);
@@ -261,21 +254,19 @@ std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view 
         cancel.throw_if_cancelled();
         logger.info(platform::path_text(info.path.filename()) + ": no seek to the range: " + error.what());
     }
-    // A Cancel ended the reading: that says nothing about the file, so it is not kept.
+    // Do not cache an incomplete result if cancelled mid-read.
     cancel.throw_if_cancelled();
     const std::lock_guard lock(kept.mutex);
     return kept.grids.try_emplace(asked, grid).first->second;
 }
 
-// Whether a packet's picture needs none before it, for the pictures from it on in display order. H.264's: an
-// IDR picture, or an I picture with a recovery point that says the pictures from it on in output order decode
-// exactly (h264_opens_cleanly: a Blu-ray's keyframes, which are not IDR pictures). The pictures fed after such
-// an I picture but shown before it may refer to pictures before it, as an HEVC CRA's RASL pictures do: FFmpeg's
-// decoder and the GPU's drop them, and the checks let them (PictureChecks' optional); any that come out are
-// before the range, and passed over (skip_after_seek, FFmpeg's trim). HEVC's and VVC's random access pictures
-// need none; the leading pictures that follow them come before them, so before the range, and LeadingPictures
-// passes them over. AV1's: a shown key frame (a packet is a temporal unit, its pictures in output order).
-// ProRes's: every picture.
+// Returns true if a seek landing on `packet` decodes cleanly from that picture onward
+// without referencing earlier pictures:
+// - ProRes: all intra frames.
+// - H.264: IDR or recovery-point I-frame (Blu-ray open-GOP keyframes; pre-point frames
+//   are dropped/skipped before the range).
+// - HEVC/VVC: IRAP (IDR/BLA/CRA; leading RASL pictures are skipped by LeadingPictures).
+// - AV1: shown keyframe.
 bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
     if (codec == "prores") {
         return true;
@@ -297,11 +288,8 @@ bool opens_without_earlier_pictures(std::string_view codec, const std::vector<st
                : *picture >= hevc_unit::first_random_access && *picture <= hevc_unit::cra;
 }
 
-// Where a seek aimed at `seconds` lands, if at or before the range on a picture that needs none before it: the
-// picture's number and the film grain messages its access unit carries (film_grain_detect.h's kinds), which restart
-// the grain from there (find_range_seek's grain_to_restart). Nothing where it lands past the range, where the
-// pictures would be numbered wrongly where nothing checks them one by one (FFmpeg's graph), or on a picture that
-// needs earlier ones.
+// Probes where `-ss <seconds>` lands; returns a Landing if it hits a clean random-access
+// picture at or before `decode_start` on the verified grid, along with its film-grain flags.
 std::optional<Landing> landing_at(const VideoInfo& info, std::string_view codec, double seconds,
                                   long long decode_start, const PictureGrid& grid, const std::string& ffmpeg,
                                   const CancelToken& cancel) {
@@ -322,8 +310,7 @@ std::optional<Landing> landing_at(const VideoInfo& info, std::string_view codec,
     return Landing{std::nullopt, grain, seconds, landed};
 }
 
-// Where a seek for a range from `decode_start` lands: the first of seek_aims' aims whose landing is used
-// (landing_at), once a process for each file, codec, rate and range. `known` as picture_grid's.
+// Finds and caches the first valid seek landing from seek_aims(); sets `known` if cached.
 Landing landing_of(const VideoInfo& info, std::string_view codec, long long decode_start, const PictureGrid& grid,
                    const std::string& ffmpeg, const CancelToken& cancel, bool& known) {
     const std::pair asked{file_as_it_is(info, codec), decode_start};
@@ -348,21 +335,20 @@ Landing landing_of(const VideoInfo& info, std::string_view codec, long long deco
     } catch (const GpuDecodeFailedError& error) {
         landing.refusal = std::string("no seek to the range: ") + error.what();
     }
-    cancel.throw_if_cancelled();  // a read Cancel ended says nothing about the file: not kept
+    cancel.throw_if_cancelled();  // do not cache a cancelled probe
     const std::lock_guard lock(kept.mutex);
     return kept.landings.try_emplace(asked, landing).first->second;
 }
 
-// The codecs whose seeks are checked (opens_without_earlier_pictures).
+// Codecs with verified random-access landing checks (opens_without_earlier_pictures).
 bool codec_seeks(std::string_view codec) {
     return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1" || codec == "prores";
 }
 
-// What decodes a seeked video: the app's decoders (GpuFrameStream), or FFmpeg (ffmpeg_range_seek).
+// Decoder consuming the seeked stream: in-app GpuFrameStream or FFmpeg.
 enum class SeekReader { app, ffmpeg };
 
-// Why `info`'s video is decoded from its start to any range whatever its file holds, as the log says it; nothing
-// where a seek may be proved (picture_grid, landing_of). One rule for every pass and the proofs made ahead.
+// Returns a refusal reason if `info` cannot use range seeking regardless of timestamps.
 std::optional<std::string> seek_refusal(const VideoInfo& info, std::string_view codec, SeekReader reader) {
     if (info.is_raw_stream()) {
         return "a raw stream's pictures have no timestamps to number them by";
@@ -376,17 +362,14 @@ std::optional<std::string> seek_refusal(const VideoInfo& info, std::string_view 
     return std::nullopt;
 }
 
-// The film grain kinds a seek must land on a message of, so that the grain from there is a decode from the start's
-// (none where the grain is not applied). An H.274 or AFGS1 message's grain carries over to the pictures after it
-// until another replaces it; a message in the access unit a seek lands on replaces it there, in the decode from the
-// start too, and each picture's seed is its own (order count, slice data). AV1's own grain is sent anew by the shown
-// key frame a seek lands on and seeded per frame (av1_opens_with_shown_key_frame).
+// Bitmask of film-grain types that must be refreshed at the seek keyframe so grain
+// matches a linear decode. H.274 and AFGS1 persist across frames until replaced;
+// AV1 film grain is always re-sent on shown keyframes and seeded per frame.
 unsigned grain_a_landing_must_restart(bool grain_applied, unsigned kinds) {
     return grain_applied ? kinds & ~static_cast<unsigned>(film_grain_av1) : 0;
 }
 
-// The seek for a range starting at `decode_start`, where the codec and the file allow one. `grain_to_restart`:
-// grain_a_landing_must_restart's.
+// Verifies and returns a RangeSeek for `decode_start`, or nullopt if seeking is unsafe.
 std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view codec, long long decode_start,
                                          GridReach reach, unsigned grain_to_restart, SeekReader reader,
                                          const std::string& ffmpeg, const std::string& ffprobe,
@@ -430,7 +413,7 @@ std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view
     return RangeSeek{landing.seconds, grid->first_pts, grid->time_base, rate, landing.landed};
 }
 
-// The proofs started ahead (prove_range_seeks_ahead), by file, until a pass waited for them.
+// In-flight background proof tasks launched by prove_range_seeks_ahead(), keyed by path.
 struct ProvingAhead {
     std::mutex mutex;
     std::map<std::filesystem::path, std::shared_future<void>> files;
@@ -469,8 +452,8 @@ std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long deco
 void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const VideoInfo& source,
                     const FrameRange& range, const std::string& ffmpeg, const std::string& ffprobe,
                     const CancelToken& cancel) {
-    // The two at once: a proof not made already is a few short reads by FFmpeg, mostly spent waiting for them.
-    // (Where the source's throws, the test video's is waited for as its future ends.)
+    // Probe both videos concurrently (each runs a few short FFmpeg reads).
+    // If the source probe throws, test_seek's destructor still joins the async task.
     std::future<void> test_seek = std::async(std::launch::async, [&] {
         plan_range_seek(plans[0], test, test_frames(range).decode_start, ffmpeg, ffprobe, cancel);
     });
@@ -521,7 +504,7 @@ void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted
     for (const auto& [info, is_test] : {std::pair{&source, false}, std::pair{&distorted, true}}) {
         const std::string codec = ascii_lower(info->codec_name);
         const Rational rate = frame_rate(*info);
-        long long last_first = 0;  // the latest first frame compared: its proof answers every decode start
+        long long last_first = 0;  // latest range start: proving up to here covers all earlier starts
         std::set<long long> starts;
         for (const FrameRange& range : ranges) {
             const FrameRange own = is_test ? test_frames(range) : source_frames(range);
@@ -536,7 +519,7 @@ void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted
         ProvingAhead& ahead = proving_ahead();
         const std::lock_guard lock(ahead.mutex);
         if (const auto found = ahead.files.find(info->path); found != ahead.files.end() && !done(found->second)) {
-            continue;  // the run's other job of the same video proves it already
+            continue;  // another job already has an in-flight proof for this file
         }
         ahead.files[info->path] = std::async(std::launch::async, [video = *info, codec, last_first, starts, ffmpeg,
                                                                   ffprobe, token = cancel.child()] {
@@ -550,7 +533,7 @@ void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted
                 for (const long long start : starts) {
                     static_cast<void>(landing_of(video, codec, start, *grid, ffmpeg, token, known));
                 }
-            } catch (const std::exception&) {  // Cancelled too: a pass then proves it itself
+            } catch (const std::exception&) {  // including Cancelled; the pass will prove on demand if needed
             }
         }).share();
     }

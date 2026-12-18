@@ -10,7 +10,7 @@ void DecoderMailbox::seek(int position_ms) {
         const std::lock_guard lock(mutex_);
         wanted_ms_ = std::max(0, position_ms);
         ++seeks_asked_;
-        ended_ = false;  // one reached before it and not yet polled (say_ended)
+        ended_ = false;  // Clear any unpolled EOF from before this seek
     }
     changed_.notify_all();
 }

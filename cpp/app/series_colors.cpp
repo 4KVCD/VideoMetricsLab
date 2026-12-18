@@ -46,8 +46,7 @@ std::optional<LineDash> dash_named(const std::string& name) {
 }
 
 std::vector<double> dash_pattern(LineDash dash) {
-    // On and off in widths of the line, at least a few pixels of the mouse
-    // each, so that a thin line's dashes still read as dashes.
+    // Alternating dash/gap lengths in multiples of line width, kept wide enough to remain legible on thin lines.
     switch (dash) {
         case LineDash::solid:
             return {};
@@ -71,7 +70,7 @@ VideoLook slot_look(GraphPalette palette, std::size_t slot) {
     const std::size_t count = palette == GraphPalette::colorblind ? colorblind_palette.size() : series_palette.size();
     const char* color =
         palette == GraphPalette::colorblind ? colorblind_palette[slot % count] : series_palette[slot % count];
-    // Solid, then the same colours dashed, dotted and dash-dotted.
+    // Cycle through solid, dashed, dotted, and dash-dot as slots wrap around the palette.
     constexpr std::array<LineDash, 4> turns{LineDash::solid, LineDash::dashed, LineDash::dotted, LineDash::dash_dot};
     return {.color = QColor(color), .dash = turns[(slot / count) % turns.size()]};
 }
@@ -81,13 +80,11 @@ void paint_look_swatch(QPainter& painter, const QRectF& square, const VideoLook&
     if (look.dash == LineDash::solid) {
         painter.fillRect(square, look.color);
     } else {
-        // The line's own dashes, in a band across the square's middle: as
-        // wide as a third of it, so that a dot reads as one.
+        // Draw a horizontal dashed band (1/3 of swatch height) centered in the square.
         const double band = std::max(2.0, square.height() / 3.0);
         const double y = square.center().y() - band / 2.0;
         const std::vector<double> pattern = dash_pattern(look.dash);
-        // The pattern scaled so that a period and a bit fit across: each
-        // style's dashes and gaps in proportion, a gap always shown.
+        // Scale pattern so ~1.2 periods fit across the swatch, ensuring at least one gap is visible.
         double period = 0;
         for (const double length : pattern) {
             period += length;
@@ -119,11 +116,10 @@ QPixmap look_swatch(const VideoLook& look, int size, qreal ratio) {
 VideoColors::VideoColors(QObject* parent) : QObject(parent) {}
 
 QString VideoColors::path_key(const std::filesystem::path& path) {
-    // Resolved once per path (resolved_paths.h): asked on the window's thread
-    // as each metric's scores arrive.
+    // Uses cached path canonicalization (resolved_paths.h) to avoid blocking the UI thread.
     QString key = QString::fromStdString(platform::path_text(resolved_path(path)));
 #ifdef _WIN32
-    // As os.path.normcase: one case and one kind of slash.
+    // Match os.path.normcase: backslashes and lowercase on Windows.
     key = key.replace('/', '\\').toLower();
 #endif
     return key;
@@ -165,18 +161,18 @@ VideoLook VideoColors::look_for(const std::filesystem::path& path) {
 void VideoColors::set_list(const std::optional<std::filesystem::path>& reference,
                            const std::vector<std::filesystem::path>& tests) {
     const QString reference_key = reference ? path_key(*reference) : QString();
-    std::vector<QString> keys;  // in the list's order
-    std::set<QString> in_list;  // the same, to look up: the list is handed over at every change to its rows
+    std::vector<QString> keys;  // Deduplicated keys in list order
+    std::set<QString> in_list;
     for (const std::filesystem::path& test : tests) {
         const QString key = path_key(test);
         if (key != reference_key && in_list.insert(key).second) {
-            keys.push_back(key);  // a pair's two directions: one video, one look
+            keys.push_back(key);  // Companion rows for the same video share one color
         }
     }
     bool changed = reference_key != reference_;
     reference_ = reference_key;
-    slots_.erase(reference_key);  // the reference is gray, not a slot's
-    // The list's videos gone from it free their slots.
+    slots_.erase(reference_key);  // Reference uses fixed gray rather than a palette slot
+    // Release slots held by videos removed from the Videos list.
     for (auto listed = listed_.begin(); listed != listed_.end();) {
         if (!in_list.contains(*listed)) {
             changed = slots_.erase(*listed) > 0 || changed;
@@ -185,10 +181,8 @@ void VideoColors::set_list(const std::optional<std::filesystem::path>& reference
             ++listed;
         }
     }
-    // Those new to it take the lowest slots no listed video holds, in its
-    // order: one met before elsewhere (asked for before the list had it, or
-    // an outsider's) is given one as the list's, so that who asked first
-    // decides nothing.
+    // Assign newly listed videos the lowest slots not held by other listed videos,
+    // overriding any prior unlisted assignment so list order stays deterministic.
     for (const QString& key : keys) {
         if (listed_.insert(key).second) {
             slots_.erase(key);
@@ -196,9 +190,8 @@ void VideoColors::set_list(const std::optional<std::filesystem::path>& reference
             changed = true;
         }
     }
-    // Outsiders on a slot a listed video now holds give it up (they take
-    // another when next asked): a bundle's or an import's videos never push
-    // the list's off its first colours.
+    // Evict any unlisted video whose slot was claimed by a listed video (it will get
+    // a new free slot on next look_for() call).
     std::set<std::size_t> listed_slots;
     for (const QString& key : listed_) {
         listed_slots.insert(slots_.at(key));
@@ -244,7 +237,7 @@ void VideoColors::load_picked(const std::string& json) {
             }
             if (picked.color || picked.dash) {
                 picked.order = next_order_++;
-                // Kept as written: the key it was saved under (path_key).
+                // Stored as already-normalized path_key().
                 picked_[QString::fromStdString(item["path"].get<std::string>())] = picked;
             }
         }
@@ -254,7 +247,7 @@ void VideoColors::load_picked(const std::string& json) {
 }
 
 void VideoColors::trim_picked() {
-    // The oldest picks go past the most kept.
+    // Evict oldest picks once the cap is exceeded.
     while (picked_.size() > most_picked) {
         const auto oldest = std::min_element(picked_.begin(), picked_.end(), [](const auto& a, const auto& b) {
             return a.second.order < b.second.order;
@@ -285,7 +278,7 @@ void VideoColors::pick(const std::filesystem::path& path, std::optional<QColor> 
     const QString key = path_key(path);
     Picked& picked = picked_[key];
     if (color && color->isValid()) {
-        picked.color = QColor(color->name());  // opaque, as the name has it
+        picked.color = QColor(color->name());  // Strip alpha to store opaque #RRGGBB
     }
     if (dash) {
         picked.dash = dash;
@@ -307,7 +300,7 @@ void VideoColors::forget_pick(const std::filesystem::path& path) {
 }
 
 void VideoColors::fill_menu(QMenu& menu, const std::filesystem::path& path, QWidget* parent) {
-    menu.setToolTipsVisible(true);  // Back to its own says what its own is
+    menu.setToolTipsVisible(true);  // Show tooltip explaining "Back to its own"
     const VideoLook look = look_for(path);
     const qreal ratio = parent != nullptr ? parent->devicePixelRatioF() : 1.0;
     QAction* color = menu.addAction(QIcon(look_swatch({.color = look.color, .dash = LineDash::solid}, 12, ratio)),
@@ -317,11 +310,11 @@ void VideoColors::fill_menu(QMenu& menu, const std::filesystem::path& path, QWid
         const ColorChoice choice =
             choose_color(parent, app::tr("Choose video color"), look_for(path).color, app::tr("Reset color"));
         if (choice.outcome == ColorChoice::Outcome::chosen) {
-            if (choice.color.name() != look_for(path).color.name()) {  // the same: nothing to keep
+            if (choice.color.name() != look_for(path).color.name()) {  // No-op if unchanged
                 pick(path, choice.color, std::nullopt);
             }
         } else if (choice.outcome == ColorChoice::Outcome::reset) {
-            // Its own colour again, any line picked kept.
+            // Reset color to slot default while preserving any custom dash override.
             const QString key = path_key(path);
             if (const auto found = picked_.find(key); found != picked_.end() && found->second.color) {
                 const std::optional<LineDash> dash = found->second.dash;
@@ -346,8 +339,7 @@ void VideoColors::fill_menu(QMenu& menu, const std::filesystem::path& path, QWid
         action->setCheckable(true);
         action->setChecked(dash == look.dash);
         if (dash == look.dash) {
-            // In bold too: a style draws an action's icon, not its tick,
-            // where it has one.
+            // Bold the active dash style because styles hide the checkmark when an icon is set.
             QFont bold = action->font();
             bold.setBold(true);
             action->setFont(bold);
@@ -355,7 +347,7 @@ void VideoColors::fill_menu(QMenu& menu, const std::filesystem::path& path, QWid
         action->setObjectName(QString::fromLatin1(dash_name(dash)));
         lines->addAction(action);
         connect(action, &QAction::triggered, this, [this, path, dash] {
-            if (dash != look_for(path).dash) {  // its own already: nothing to keep
+            if (dash != look_for(path).dash) {  // No-op if unchanged
                 pick(path, std::nullopt, dash);
             }
         });

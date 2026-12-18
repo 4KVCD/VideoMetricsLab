@@ -48,11 +48,10 @@ std::optional<std::filesystem::path>& program() {
 
 namespace {
 
-// How long a child's folder is tried while a program the child started
-// (FFmpeg) is still ending with a file in it open.
+// Maximum time ~ChildFolder() retries deletion while a child's subprocess (e.g. FFmpeg) releases files.
 constexpr std::chrono::seconds folder_wait{5};
 
-// The waits for a child's end (set_child_end_waits).
+// Configured shutdown wait durations (set_child_end_waits).
 struct EndWaits {
     std::mutex mutex;
     ChildEndWaits waits;
@@ -66,29 +65,27 @@ ChildEndWaits child_end_waits() {
     return end_waits().waits;
 }
 
-// The children asked to stop that the run left to end on their own and that are still ending (asked_children_ending).
-// Never destroyed: the threads waiting for those children count them off, and may still wait while this process
-// exits.
+// Tracks GPU children asked to stop that are shutting down asynchronously.
+// Intentionally leaked so detached wait threads can decrement safely during process exit.
 struct AskedChildren {
     std::mutex mutex;
     std::condition_variable changed;
     int count = 0;
-    bool quiet = false;  // wait_for_asked_children gave up: this process is ending, and its log with it
+    bool quiet = false;  // Set when wait_for_asked_children() times out during shutdown (suppresses logging).
 };
 AskedChildren& asked_children() {
     static AskedChildren* const children = new AskedChildren;
     return *children;
 }
 
-// How long from `from` to `to`, for the log ("0.62 s").
+// Formats elapsed seconds between `from` and `to` for log messages (e.g. "0.62 s").
 std::string seconds_between(std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
     char text[32];
     std::snprintf(text, sizeof text, "%.2f s", std::chrono::duration<double>(to - from).count());
     return text;
 }
 
-// How a child asked to stop (at `asked`) ended: on its own (`answered` when it did, if it did), or ended by force
-// (`forced`) for taking too long.
+// Formats a log line describing how a gracefully-stopped child exited (on its own or force-terminated).
 std::string asked_end_text(std::string_view what, std::chrono::steady_clock::time_point asked,
                            std::optional<std::chrono::steady_clock::time_point> answered, bool forced) {
     const auto now = std::chrono::steady_clock::now();
@@ -105,13 +102,13 @@ std::string asked_end_text(std::string_view what, std::chrono::steady_clock::tim
                     : name + " ended " + seconds_between(asked, now) + " after it was asked to stop, without answering";
 }
 
-// Whether a child's message is its answer: its result or its error.
+// True if a child message JSON contains a final "result" or "error".
 bool is_answer(const std::string& text) {
     const nlohmann::json message = nlohmann::json::parse(text, nullptr, false);
     return message.is_object() && (message.contains("result") || message.contains("error"));
 }
 
-// A folder of its own for a child's request and files, deleted with it.
+// RAII temporary directory for a child's request and output files.
 class ChildFolder {
 public:
     ChildFolder() {
@@ -121,10 +118,7 @@ public:
         }
         path_ = std::move(*made);
     }
-    // A program the child started can still have a file here open for a
-    // moment after the child has ended: FFmpeg, ended with it by a Cancel.
-    // Ending a program does not wait for it to end, so the folder is tried
-    // again until that program has ended too.
+    // Retry removal briefly in case a cancelled child's subprocess (e.g. FFmpeg) still holds a file handle.
     ~ChildFolder() {
         const auto deadline = std::chrono::steady_clock::now() + folder_wait;
         while (true) {
@@ -152,7 +146,7 @@ IsolatedCrashError::IsolatedCrashError(const std::string& what, int exit_code)
 std::string describe_exit_code(int exit_code) {
 #ifndef _WIN32
     if (exit_code < 0) {
-        return "signal " + std::to_string(-exit_code);  // as ChildProcess::wait says a killed process
+        return "signal " + std::to_string(-exit_code);  // Negative exit_code encodes a POSIX signal (ChildProcess::wait).
     }
 #endif
     const auto code = static_cast<std::uint32_t>(exit_code);
@@ -169,8 +163,7 @@ std::string describe_exit_code(int exit_code) {
 
 namespace {
 
-// Writes `request`, for the child running `what`, into `folder`; returns
-// its file.
+// Serializes `request` to request.json inside `folder` and returns its path.
 std::filesystem::path write_request(const std::filesystem::path& folder, const nlohmann::json& request,
                                     std::string_view what) {
     const std::filesystem::path request_file = folder / request_name;
@@ -182,10 +175,8 @@ std::filesystem::path write_request(const std::filesystem::path& folder, const n
     return request_file;
 }
 
-// A child's process and what its output brings, shared by the run's conversation with it (ChildConversation) and,
-// once the run has stopped waiting for the process to end, by the thread left to wait for that (end_on_its_own),
-// which lets them go once the process is gone. A thread reads the output; it holds no share of this, which outlives
-// it (the destructor waits for it), so it never reads from a process that has been let go.
+// Shared child process handle and stdout message queue owned by ChildConversation and, if detached
+// for slow GPU teardown, by end_on_its_own(). The destructor joins `reader` before destroying `child`.
 struct ChildState {
     explicit ChildState(platform::ChildProcess process) : child(std::move(process)) {}
     ~ChildState() {
@@ -196,11 +187,11 @@ struct ChildState {
     ChildState(const ChildState&) = delete;
     ChildState& operator=(const ChildState&) = delete;
 
-    // Starts reading the output: each message line, until it ends.
+    // Spawns the stdout reader thread to extract protocol-marked message lines until EOF.
     void start_reading() {
         reader = std::thread([this] {
             while (const std::optional<std::string> line = child.read_line()) {
-                // Looked for anywhere in the line: a library may have written text without ending its line.
+                // Search anywhere in the line in case a library printed without a trailing newline.
                 const std::size_t mark = line->find(message_mark);
                 if (mark != std::string::npos) {
                     const std::lock_guard lock(mutex);
@@ -218,23 +209,21 @@ struct ChildState {
     std::mutex mutex;
     std::condition_variable arrived;
     std::deque<std::string> messages;
-    // The child's output has ended: its process is gone, or all but (the system closes a process's handles last).
+    // Set when child stdout reaches EOF (process has exited or is finalizing handle teardown).
     bool output_ended = false;
     std::thread reader;
 };
 
-// The parent's side of a child's run: the output's thread (ChildState) reads the child's messages as they come, and
-// this one hands them on and watches for Cancel, which the child cannot see.
+// Parent-side message pump and cancellation monitor for a running child process.
 class ChildConversation {
 public:
-    // `ask`: a Cancel asks the child to stop (it holds GPU state: ChildGpu) rather than ending it.
+    // `ask`: when true, ask the child to stop gracefully on cancel (for GPU state) instead of terminating immediately.
     ChildConversation(std::shared_ptr<ChildState> state,
                       const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
                       std::chrono::milliseconds end_wait, bool ask)
         : state_(std::move(state)), on_message_(on_message), cancel_(cancel), end_wait_(end_wait), ask_(ask) {}
 
-    // Hands on the child's messages until its output ends, or until end_wait after it answered or was ended by
-    // Cancel (output_ended() then says whether it did). Throws what on_message throws.
+    // Dispatches child messages until stdout closes, or until `end_wait_` elapses after an answer or cancel.
     void run();
 
     bool output_ended() const {
@@ -242,20 +231,19 @@ public:
         return state_->output_ended;
     }
 
-    // Its result, or its error's message (child_error_json), once it said either, and when.
+    // Final result or error payload from the child, and when it arrived.
     std::optional<nlohmann::json> result;
     std::optional<nlohmann::json> error;
     std::optional<std::chrono::steady_clock::time_point> answered;
-    // Whether Cancel stopped it: ended it, or asked it to stop (`asked`: when it was asked).
+    // Set when cancellation stopped the child; `asked` records when a graceful stop was requested.
     bool stopped = false;
     std::optional<std::chrono::steady_clock::time_point> asked;
-    // Whether a child started ahead said it took its task (run_waiting_task): one that ended before is no
-    // answer, and its pass starts a child of its own.
+    // True once a pre-warmed child confirms it accepted the task (distinguishes warm-up crashes).
     bool started = false;
 
 private:
     void take(const std::string& text);
-    // Once Cancel is set: asks the child to stop (`ask_`), else ends it; `stopped` from then.
+    // Requests graceful stop (if `ask_`) or terminates the child once `cancel_` is set.
     void stop_if_cancelled();
 
     std::shared_ptr<ChildState> state_;
@@ -267,7 +255,7 @@ private:
 
 void ChildConversation::run() {
     ChildState& state = *state_;
-    // When it answered or was ended: from then on its end is waited for end_wait_ only.
+    // Timestamp when the child answered or was stopped; bounds how long run() waits for exit.
     std::optional<std::chrono::steady_clock::time_point> done_at;
     std::unique_lock lock(state.mutex);
     while (true) {
@@ -281,7 +269,7 @@ void ChildConversation::run() {
             take(text);
             lock.lock();
         }
-        stop_if_cancelled();  // a Cancel that came meanwhile (on_message's own too): seen now, not in 100 ms
+        stop_if_cancelled();  // Check immediately in case on_message triggered cancellation.
         if (state.output_ended) {
             return;
         }
@@ -289,7 +277,7 @@ void ChildConversation::run() {
             const auto now = std::chrono::steady_clock::now();
             done_at = done_at.value_or(now);
             if (now - *done_at >= end_wait_) {
-                return;  // left to end on its own (end_on_its_own)
+                return;  // Hand off slow process teardown to end_on_its_own().
             }
         }
     }
@@ -299,12 +287,11 @@ void ChildConversation::stop_if_cancelled() {
     if (!cancel_.cancelled() || stopped) {
         return;
     }
-    // Asked to stop where it holds GPU state (the Cancel asked it already, through its attachment), which it does by
-    // closing its GPU work: ended in the middle of that, an NVIDIA GPU logs an error. Else ended, with every program
-    // it started (they are in its job). One that has answered has closed its work already: not counted as asked.
+    // Ask GPU children to close cleanly (hard termination mid-GPU-work causes NVIDIA driver errors);
+    // terminate non-GPU children immediately. Children that already answered have closed their GPU work.
     if (ask_ && state_->child.ask_to_stop()) {
         if (!answered) {
-            asked = state_->child.asked_at();  // by the Cancel itself, through its attachment, as a rule
+            asked = state_->child.asked_at();  // Usually already stamped by CancelToken's attachment.
         }
     } else {
         state_->child.terminate();
@@ -312,15 +299,12 @@ void ChildConversation::stop_if_cancelled() {
     stopped = true;
 }
 
-// One message of the child's: its result or its error kept, a line of its
-// log written to this app's under its own name, anything else handed to
-// on_message (not once Cancel stopped it).
+// Parses and dispatches one JSON message line from the child process.
 void ChildConversation::take(const std::string& text) {
     const nlohmann::json message = nlohmann::json::parse(text, nullptr, false);
     const bool answer = message.is_object() && (message.contains("result") || message.contains("error"));
     if (answer) {
-        // Its work is done: an Idle run's child (the command line's, under nice) would otherwise end behind every
-        // busier program, 2.5 to 19 s a child on a loaded PC, holding what it holds.
+        // Raise priority to Normal for exit so an Idle-priority CLI child does not stall teardown for seconds.
         state_->child.end_at_normal_priority();
         answered = std::chrono::steady_clock::now();
     }
@@ -335,15 +319,13 @@ void ChildConversation::take(const std::string& text) {
         app_log::write(line.value("level", static_cast<int>(app_log::Level::info)),
                        line.value("name", std::string("vml")), line.value("text", std::string()));
     } else if (message.is_object() && message.contains("range_proofs")) {
-        take_range_proofs(message["range_proofs"]);  // for the run's later passes
+        take_range_proofs(message["range_proofs"]);  // Cache for subsequent passes.
     } else if (!message.is_discarded() && !stopped && on_message_) {
         on_message_(message);
     }
 }
 
-// Counts off a child asked to stop that has ended or been ended, saying how (`line`) unless this process is ending.
-// The log is written with the count's lock held: wait_for_asked_children, which the process's end waits on, cannot
-// give up in the middle of it.
+// Logs how a gracefully-stopped child exited (unless shutting down) and decrements the active count.
 void asked_child_done(const std::string& line) {
     AskedChildren& children = asked_children();
     const std::lock_guard lock(children.mutex);
@@ -354,17 +336,9 @@ void asked_child_done(const std::string& line) {
     children.changed.notify_all();
 }
 
-// Leaves a child that answered, was ended or was asked to stop, and has not ended within end_wait, to end on its own:
-// a process that held a GPU can take seconds to go (2.4-14 s, once 30 s, ended mid-pass on an RTX 5090; 1-3 s for
-// some that had answered; 0.4-3 s for one asked to stop), which the run does not wait for. A thread of its own waits
-// for it, and ends it if it is still running `waits.answered` after its answer (`answered_at`, or the answer it
-// sends meanwhile), or if it was asked to stop (`asked_at`) and has not answered `waits.grace` later; then it lets
-// its process and its folder go. A GPU pass's child, and any child asked to stop, is counted as ended GPU work until
-// it is gone, which the next GPU pass waits for (gpu_share.h); a child asked to stop is also counted in
-// asked_children_ending until it has ended or been ended. Both counts are raised here, before the run goes on. That
-// thread touches nothing that is destroyed as this process exits (the counts are never destroyed, and it says
-// nothing once wait_for_asked_children has given up), so it may still wait then. Where no thread can be started, the
-// run waits here instead, as long.
+// Hands off a slow-exiting child process to a detached cleanup thread so the run does not block on GPU driver
+// teardown. Enforces `waits.answered` / `waits.grace` deadlines, tracks ending GPU work for gpu_share.h, and
+// cleans up orphan pipes and the temporary folder once the process exits.
 void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const ChildFolder> folder, ChildGpu gpu,
                     std::string what, std::optional<std::chrono::steady_clock::time_point> answered_at,
                     std::optional<std::chrono::steady_clock::time_point> asked_at, ChildEndWaits waits) {
@@ -380,12 +354,12 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
     auto wait_for_end = [state = std::move(state), folder = std::move(folder), counted, what = std::move(what),
                          answered_at, asked_at, waits]() mutable {
         std::optional<std::chrono::steady_clock::time_point> answered = answered_at;
-        bool asked_open = asked_at.has_value();  // counted in asked_children until it has ended or been ended
+        bool asked_open = asked_at.has_value();  // True while counted in asked_children().
         bool forced = false;
         {
             std::unique_lock lock(state->mutex);
             while (true) {
-                // Its messages, which the run no longer takes: only its answer matters now.
+                // Drain remaining messages solely to detect when an answer arrives.
                 while (!state->messages.empty()) {
                     const std::string text = std::move(state->messages.front());
                     state->messages.pop_front();
@@ -396,7 +370,7 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
                 if (state->output_ended) {
                     break;
                 }
-                // When it is ended if it has not ended by then; once ended, its end is waited for.
+                // Force-terminate deadline; once terminated, wait unconditionally for exit.
                 std::optional<std::chrono::steady_clock::time_point> end_by;
                 if (!forced && answered) {
                     end_by = *answered + waits.answered;
@@ -407,7 +381,7 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
                 if (!end_by) {
                     state->arrived.wait(lock, woken);
                 } else if (!state->arrived.wait_until(lock, *end_by, woken)) {
-                    state->child.terminate();  // it and what it started go
+                    state->child.terminate();  // Kill the child and its job group.
                     forced = true;
                     if (asked_open) {
                         lock.unlock();
@@ -422,22 +396,21 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
             asked_child_done(asked_end_text(what, *asked_at, answered, false));
         }
         state->child.wait_untold();
-        platform::OutboundPipe::remove_left_by(state->child.process_id());  // a Cancel's kill left them
+        platform::OutboundPipe::remove_left_by(state->child.process_id());  // Clean up pipes left by a killed child.
         state.reset();
         if (counted) {
             gpu_work_ending_done();
         }
-        folder.reset();  // its files are let go with the process
+        folder.reset();  // Remove temp folder now that the process has exited.
     };
     try {
         std::thread(wait_for_end).detach();
     } catch (const std::exception&) {
-        wait_for_end();  // no thread to be had: never counted off, every later GPU pass would wait for it
+        wait_for_end();  // Fall back to synchronous wait so GPU-ending counts are always decremented.
     }
 }
 
-// The tasks a run's passes are scored in, which take a child started ahead; the probes and the picture feed start
-// their own.
+// Scoring pass tasks that can reuse a pre-warmed child (probes and picture feeds spawn their own).
 bool is_pass_task(std::string_view task) {
     return task == "gpu-run" || task == "cpu-metrics" || task == "vship-pass" || task == "cpu-perceptual";
 }
@@ -446,8 +419,7 @@ bool is_pass_task(std::string_view task) {
 
 namespace isolated_parts {
 
-// How every child starts: with an input it can be asked to stop by (ChildGpu), whatever its task, as a child
-// started ahead does not know its task yet.
+// Process options for every isolated child (always enables stdin stop signal since pre-warmed children do not know their task yet).
 platform::ProcessOptions child_options() {
     platform::ProcessOptions options;
     options.stop_by_input = true;
@@ -475,12 +447,8 @@ void stop_gpu_probes() { gpu_probes().cancel(); }
 
 namespace {
 
-// Talks with `child`, which works in `folder`, until it ends, or until it answered or was ended and has not ended
-// within end_wait (it is then left to end on its own, end_on_its_own): its result (`on_files` given its files first;
-// the child has closed them before answering), or what it threw. Nothing where it was started ahead (`ahead`) and
-// ended before it took its task (its warm-up crashed): its pass then starts one of its own. A pass's first progress
-// starts the next pass's child (ChildrenAhead): while this one scores, so that two never load the GPU's drivers at
-// once.
+// Runs the parent-child conversation for `child` in `folder`. Returns the result JSON, or nullopt if a pre-warmed
+// child (`ahead`) died before accepting its task. Pre-warms the next pass's child on the first progress message.
 std::optional<nlohmann::json> converse(platform::ChildProcess child, const std::shared_ptr<const ChildFolder>& folder,
                                        std::string_view task, std::string_view what,
                                        const std::function<void(const nlohmann::json&)>& on_message,
@@ -501,12 +469,11 @@ std::optional<nlohmann::json> converse(platform::ChildProcess child, const std::
     const auto state = std::make_shared<ChildState>(std::move(child));
     state->start_reading();
     ChildConversation conversation(state, is_pass_task(task) ? on_pass_message : on_message, cancel, waits.end, ask);
-    // The child's process is waited for once it has ended its output, the rest of its end being short; else (it
-    // answered, was ended or was asked to stop, and is still going) it is left to end on its own.
+    // Reap immediately if stdout already closed; otherwise hand off slow teardown to end_on_its_own().
     const auto let_go = [&] {
         if (conversation.output_ended()) {
             state->child.wait_untold();
-            platform::OutboundPipe::remove_left_by(state->child.process_id());  // a Cancel's kill left them
+            platform::OutboundPipe::remove_left_by(state->child.process_id());  // Clean up pipes left by a killed child.
             if (conversation.asked) {
                 app_log::write(app_log::Level::info, "vml.isolated",
                                asked_end_text(what, *conversation.asked, conversation.answered, false));
@@ -521,18 +488,17 @@ std::optional<nlohmann::json> converse(platform::ChildProcess child, const std::
                            " ms; it is left to end on its own");
         end_on_its_own(state, folder, gpu, std::string(what), conversation.answered, conversation.asked, waits);
     };
-    std::exception_ptr thrown;  // on_message's
+    std::exception_ptr thrown;  // Exception thrown by on_message.
     {
-        // Pause holds the child and every program it started (they are in its job), so the work in it waits
-        // whatever it is doing. Let go before the child is left to end on its own. A Cancel asks a child holding
-        // GPU state to stop (ChildGpu), and ends the others.
+        // Attach to `cancel` so Pause suspends the child's job group and Cancel stops/terminates it.
+        // Detached before end_on_its_own() takes ownership.
         const CancelToken::Attached attached =
             cancel.attach(state->child, ask ? CancelToken::OnCancel::ask : CancelToken::OnCancel::end);
         try {
             conversation.run();
         } catch (...) {
             thrown = std::current_exception();
-            state->child.terminate();  // the child must not outlive the run
+            state->child.terminate();  // Ensure the child does not outlive the run.
             conversation.stopped = true;
         }
     }
@@ -547,7 +513,7 @@ std::optional<nlohmann::json> converse(platform::ChildProcess child, const std::
         throw_child_error(*conversation.error);
     }
     if (!conversation.result) {
-        // No answer: its output ended (a crash, or a child started ahead that never took its task), so it has.
+        // No result or error: child crashed, or a pre-warmed child exited before accepting its task.
         const int exit_code = state->child.wait_untold();
         if (ahead && !conversation.started) {
             app_log::write(app_log::Level::warning, "vml.isolated",
@@ -578,31 +544,30 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
     if (!program()) {
         throw std::logic_error("no program to run " + std::string(what) + " in");
     }
-    // A process has its own run-wide state: seeks this run turned off stay off in it.
+    // Propagate run-wide range-seek disablement to the child process.
     nlohmann::json sent = request;
     if (range_seek_turned_off()) {
         sent["range_seek_off"] = true;
     }
-    // The seeks of its two videos as the run proved them already, ahead or in an earlier pass: not proved again.
+    // Forward cached range-seek proofs so the child does not re-probe the videos.
     if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
         wait_range_proofs_ahead(videos, cancel);
         sent["range_proofs"] = range_proofs_json(range_proofs_of(videos));
     }
-    // A GPU pass, or a GPU's decoder, does not start beside an ended one's process that is still going: on a GPU of
-    // 8 GB with one decoder its memory and decoder could send this pass to another route, whose scores differ.
+    // Wait for any recently ended GPU child to finish releasing VRAM and hardware decoder slots.
     if (gpu != ChildGpu::none && !wait_for_ended_gpu_work(cancel, ended_gpu_work_wait)) {
         app_log::write(app_log::Level::warning, "vml.isolated",
                        "An ended GPU pass's process is still going after " +
                            std::to_string(ended_gpu_work_wait.count()) + " s; " + std::string(what) +
                            " starts beside it");
-        gpu_note_beside_ended_work();  // a failure runs again alone before any fallback
+        gpu_note_beside_ended_work();  // Allow retrying alone if this pass fails.
     }
-    // Outlives a child started ahead that failed (its files may be here), and a child left to end on its own.
+    // Shared ownership so the folder outlives a failed pre-warmed child or detached end_on_its_own() thread.
     const auto folder = std::make_shared<const ChildFolder>();
     const std::filesystem::path request_file = write_request(folder->path(), sent, what);
     if (is_pass_task(task)) {
         if (const std::unique_ptr<WaitingChild> waiting = take_child_ahead()) {
-            waiting->run_hold.reset();  // the pass's own hold follows
+            waiting->run_hold.reset();  // Replaced by converse()'s cancel attachment.
             if (hand_over(*waiting, task, folder->path(), cancel)) {
                 if (std::optional<nlohmann::json> result = converse(std::move(waiting->child), folder, task, what,
                                                                     on_message, cancel, on_files, true, gpu)) {
@@ -610,13 +575,12 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
                 }
             }
             cancel.throw_if_cancelled();
-            // Its crash report, if it left one, is not the next child's.
+            // Clear any crash report left by the failed pre-warmed child.
             std::error_code ignored;
             std::filesystem::remove(folder->path() / crash_report_name, ignored);
         }
     }
-    // In this process's working folder: a video named by a relative path is found there (the child finds its own files
-    // by the request's path).
+    // Inherit this process's working directory so relative video paths resolve identically.
     platform::ChildProcess child = platform::ChildProcess::start(
         {platform::path_text(*program()), std::string(isolated_argument), std::string(task),
          platform::path_text(request_file)},

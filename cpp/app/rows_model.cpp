@@ -127,8 +127,7 @@ std::vector<VideoInfo> RowsModel::scored_files(const RowData& row) const {
     files.push_back(*reference_);
     if (!row.options.resample_test && row.video_info) {
         VideoInfo test = *row.video_info;
-        // Saved scores found before the row was read give it their details,
-        // with the name the file had when they were saved.
+        // Replace cached VideoInfo's original path with the row's current file path.
         test.path = row.identity_path();
         files.push_back(std::move(test));
     }

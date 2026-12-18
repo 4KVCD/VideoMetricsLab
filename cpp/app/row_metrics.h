@@ -1,7 +1,6 @@
-// The rules of a test video's metrics: which a run of its row asks for,
-// which its kind of comparison cannot have and why, which are shown, and
-// which saved scores the row can keep, with the notes its score cells carry.
-// The window's one copy of them, read by its rows, cells, run and exports.
+// Read-only metric rules for test-video rows: requested metrics, availability checks,
+// column visibility, reusable saved scores, and score cell notes. Shared across the
+// UI thread by rows, cells, run dispatch, and exports.
 #pragma once
 
 #include <QString>
@@ -20,43 +19,35 @@
 
 namespace vml::app {
 
-// Reads the window's rows (for the reference), the metrics hidden with
-// Add/remove metrics and the settings (the planes shown, the CVVDP
-// presets), each held by reference: the window reassigns them, never
-// rebinds them. Changes nothing. On the UI thread, as the window.
+// Holds const references to MainWindow's rows, hidden-metric set, and settings
+// (which are mutated in place, never rebound). UI-thread only.
 class RowMetrics {
 public:
     RowMetrics(const RowsModel& rows, const std::set<std::string>& hidden, const Settings& settings)
         : rows_(rows), hidden_(hidden), settings_(settings) {}
 
-    // What a run of the row calculates: its ticks, less hidden metrics and
-    // metrics the row's kind of comparison cannot produce.
+    // Returns the metric keys a run will compute for `row_data` (ticked, visible, and available,
+    // plus any required input metrics such as VMAF for VMAF YUV).
     std::vector<std::string> requested_metrics(const RowData& row_data) const;
-    // Why the row cannot have `key`, in the window's words; nothing when it
-    // can.
+    // Returns a localized explanation if `row_data` cannot compute `key`, or nullopt if available.
     std::optional<QString> metric_unavailable_reason(const RowData& row_data, const std::string& key) const;
-    // Whether `key`'s column is shown: not hidden with Add/remove metrics,
-    // and for a plane, the planes shown and its metric too.
+    // True if `key`'s column is visible (not hidden, and for planes, YUV planes and parent are shown).
     bool metric_shown(std::string_view key) const;
-    // The requested metrics the row already has and a run can keep.
+    // Returns requested metric keys that `row_data` already has valid, reusable scores for.
     std::vector<std::string> reusable_metric_keys(const RowData& row_data) const;
-    // Those metrics' scores, for a run to keep.
+    // Extracts the reusable saved scores from `row_data` to carry into a new run.
     MetricResultSet kept_saved_scores(const RowData& row_data) const;
-    // Whether the row already has a result for every metric it asks for.
+    // True if `row_data` already has reusable results for every requested metric.
     bool has_requested_results(const RowData& row_data) const;
-    // How the row's analysis stands, in one phrase.
+    // Derives the display RowState for `row_data`.
     RowState row_state(const RowData& row_data) const;
-    // Takes out of `scores` the planes whose columns are not shown (the
-    // planes are saved with their metrics), as a row shows them: a run's
-    // result, and saved scores found for a row.
+    // Strips plane metrics whose columns are currently hidden from `scores`.
     void drop_hidden_planes(MetricResultSet& scores) const;
-    // A CVVDP score's tooltip: what the number means, and which display it
-    // is for.
+    // Builds the tooltip describing a CVVDP score and its target display preset.
     QString cvvdp_note(const RowData& row_data) const;
 
 private:
-    // reusable_metric_keys for the metrics `requested` (requested_metrics,
-    // worked out by the caller already).
+    // Overload taking a precomputed requested_metrics() list.
     std::vector<std::string> reusable_metric_keys(const RowData& row_data,
                                                   const std::vector<std::string>& requested) const;
 
@@ -65,25 +56,22 @@ private:
     const Settings& settings_;
 };
 
-// Whether new rows start with the metric of `column` ticked: in `defaults`,
-// or among `extras`, the metrics VmafOptions does not hold (SSIMULACRA2,
-// Butteraugli, CVVDP).
+// True if `column`'s metric is ticked by default (either in VmafOptions or in `extras`
+// for non-libvmaf metrics: SSIMULACRA2, Butteraugli, CVVDP).
 bool default_metric_ticked(const VmafOptions& defaults, const std::set<std::string>& extras, int column);
-// The row's tick boxes, metrics whose column is hidden included.
+// Returns all metric keys ticked on `row_data`, including hidden columns.
 std::vector<std::string> selected_metrics(const RowData& row_data);
-// Whether the row's tick box of `column`'s metric is ticked.
+// True if `column`'s metric is ticked on `row_data`.
 bool row_metric_enabled(const RowData& row_data, int column);
-// Whether a score was made where its metric is calculated now.
+// True if `provenance` matches the compute backend currently expected for `key` on `row_data`.
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance);
-// The Vship build that made a GPU score, where it is not the one that
-// calculates for the row; nothing otherwise.
+// Returns the Vship build that produced `provenance` if it differs from the row's active build.
 std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance);
-// The tooltip's word on a score calculated on the CPU where the GPU can
-// calculate it, marked "(CPU)" in the cell.
+// Tooltip note explaining why a CPU perceptual score is tagged "(CPU)" when GPU is available.
 QString other_scale_note();
-// A metric column's score, worked out once a run.
+// Returns the cached aggregate score for `column` on `run`, computing it on first access.
 std::optional<double> score_of(CompletedRun& run, int column);
-// Says when frames scored infinity, after a blank line (infinite_frames_text); empty where none did.
+// Returns a tooltip note if any frames scored +infinity (identical frames), cached per run.
 QString identical_frames_note(CompletedRun& run, int column);
 
 }  // namespace vml::app

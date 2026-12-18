@@ -16,9 +16,9 @@ void BlackBarsAhead::detect(const std::string& ffmpeg, const std::vector<VideoIn
         tasks_.run(pool_, TaskPool::When::later,
                    [ffmpeg, info, scale_algorithm](const BackgroundTasks::Post&, const CancelToken& cancel) {
                        try {
-                           detect_crop(ffmpeg, info, cancel, std::nullopt, scale_algorithm);  // kept for the run
+                           detect_crop(ffmpeg, info, cancel, std::nullopt, scale_algorithm);  // Result cached for the run
                        } catch (const std::exception&) {
-                           // (logged by detect_crop; the run detects it again and says why it failed)
+                           // Logged by detect_crop; the scoring run will retry and report any failure.
                        }
                    });
     }

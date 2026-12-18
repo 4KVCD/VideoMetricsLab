@@ -1,5 +1,4 @@
-// A comparison's context.json (what its saved scores are of) written and read back,
-// and the saved scores' JSON files. Private to vml_core.
+// Helpers for reading and writing a saved comparison's context.json. Private to vml_core.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -18,65 +17,45 @@
 
 namespace vml::cache_parts {
 
-// A JSON file's data, or nothing for a file that is missing or not JSON.
+// Reads and parses a JSON file; returns nullopt if missing or invalid JSON.
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path);
-// The same, and `unread` set where the file is there but could not be read
-// (held open by another program: a scan, a backup), or whether it is there
-// could not be told: worth reading again later, unlike one missing or not
-// JSON.
+// Same as above, setting `unread` to true if the file exists (or cannot be stat'd)
+// but could not be opened (e.g. locked by antivirus/backup) so callers can retry later.
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread);
 
-// A saved file's member `name` of `object`, or null where `object` is not an
-// object or has none (a file damaged, or edited by hand), never a throw: the one
-// guarded read of the saved files' JSON.
+// Safely looks up `name` on `object`; returns a static null JSON if `object` is not an
+// object or lacks the key (never throws on malformed or hand-edited files).
 const nlohmann::json& field_of(const nlohmann::json& object, const char* name);
 
-// Writes a saved comparison's file (write_file_durably): neither a crash nor a
-// power cut leaves half a file, or none, in place of the one before.
+// Durably writes `bytes` to `path` via write_file_durably() so crashes never leave partial files.
 void write_atomically(const std::filesystem::path& path, const std::string& bytes);
 
-// The comparison's context.json: its files, crops, frame rate and recipe.
+// Serializes a comparison's context.json (paths, crops, video info, models, and recipe).
 nlohmann::json context_json(const ComparisonResult& result, const std::string& label, const ComparisonRecipe& recipe);
 
-// The scale direction a comparison's context.json saved:
-// its own "scale_direction", else its recipe's (every save writes both, from
-// one value: a damaged one reads as the other). A context with neither
-// (saved before either was) takes `unsaved` where given. Throws
-// std::invalid_argument where none of these gives one: the comparison is
-// then not read, rather than read with a direction it was not made with.
+// Reads ScaleDirection from context["scale_direction"], falling back to recipe["scale_direction"],
+// or `unsaved` if neither key exists (legacy saves). Throws std::invalid_argument if present but invalid.
 ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved);
 
-// What the rules on its scores ask of a comparison's pair, from its context.json
-// (anything but an object: none is known). H.264 of no known profile counts as
-// maybe lossless: a lookup, which has the videos read, fills in the profiles a
-// comparison saved before 2.3 lacks first (with_profiles_read_now); Saved
-// Results and its reports have context.json alone.
+// Extracts PairFacts (color metadata, decoding marks, resolution-test flag) from context.json.
+// Call with_profiles_read_now() first during lookups so pre-v2.3 H.264 entries don't lack profiles.
 PairFacts pair_facts(const nlohmann::json& context);
 
-// The size a comparison's frames are compared at, from its context.json.
+// Computes the compared frame dimensions from context.json.
 std::optional<Size> compared_size(const nlohmann::json& context);
 
-// Fills in a context.json's missing video profiles from `recipe`'s, as the
-// videos are read now (in memory only). A comparison saved before 2.3 has
-// none, and its H.264 scores would otherwise count as made from a maybe
-// lossless 4:4:4 video (decoding_marks). Its folder is the same files' (by
-// their identity in recipe_hash), so the profiles read now are theirs.
+// Backfills missing video profiles in pre-v2.3 context.json (in memory only) from `recipe`
+// so H.264 entries aren't treated as potentially lossless 4:4:4 by decoding_marks().
 void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& recipe);
 
-// A result's FramesShort as context.json kept it, read back (nothing from null,
-// a missing key or anything malformed): a run that loads the scores then need
-// not count the frames again. A verdict saved under an earlier "counts_rule" (frame_counts_rule_version), or
-// none, loses its counts or refusal unless `source` and `test` (its videos'
-// saved paths) are both MP4s: counted again, or "may be out of sync" until
-// then.
+// Parses context.json's "frames_short" object. Discards cached frame counts from older
+// counts_rule versions unless both `source` and `test` are MP4/MOV files.
 std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, const std::filesystem::path& source,
                                                   const std::filesystem::path& test);
 
-// The rule a saved verdict's frame counts were made by ("counts_rule" in
-// context.json's "frames_short"; none before 3). 3: an AVI counted by its
-// packets, a packet without a presentation time left out only in Matroska
-// and only where it has no decoding time either, and a count of 0 not
-// taken as one.
+// Schema version for context.json's frames_short.counts_rule.
+// Version 3: counts AVI packets directly, ignores missing-PTS packets only in MKV when
+// DTS is also absent, and rejects zero counts.
 inline constexpr int frame_counts_rule_version = 3;
 
 }  // namespace vml::cache_parts

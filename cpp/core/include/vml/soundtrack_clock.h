@@ -1,5 +1,6 @@
-// The clock native playback times its frames by: the soundtrack's position, read from the sound device's clock, which
-// moves in steps of its period (10 ms), carried on between steps so that 120 fps video skips no frame.
+// Interpolated audio playback clock for native video playback. Smooths the
+// audio device's coarse ~10 ms steps between polls so high-refresh (120 fps)
+// video does not skip frames.
 #pragma once
 
 #include <optional>
@@ -9,21 +10,20 @@ namespace vml {
 
 class SoundtrackClock {
 public:
-    // The position (ms from the video's first frame) for the device clock's
-    // `reading` (ms on the file's timeline, or nothing while it has none) at
-    // `now` (seconds, a steady clock). While playing, it is carried on from
-    // the last one given by the time that has passed, kept between the
-    // reading and one step past it, and never goes back.
+    // Returns the smoothed playback position (ms from the first video frame)
+    // given the raw audio device `reading` (ms on file timeline) at steady-clock
+    // time `now` (s). While playing, extrapolates monotonically from the last
+    // position, clamped within [reading, reading + step].
     std::optional<double> poll(std::optional<double> reading, double now);
-    // The clock's own last reading (ms from the video's first frame), not
-    // carried on: what falling behind is judged by.
+    // Uninterpolated last device clock reading (ms from first video frame),
+    // used to detect playback lag.
     std::optional<double> reading_ms() const { return reading_ms_; }
-    // Playing or paused; a change starts the carrying on again from now.
+    // Sets playback state; toggling resets interpolation from now.
     void set_playing(bool playing);
     bool playing() const { return playing_; }
-    // After a seek: nothing carried on from before it.
+    // Clears interpolation state after a seek.
     void restart();
-    // Where the video's first frame is on the file's timeline (ms).
+    // Timestamp (ms) of the video's first frame on the file timeline.
     void set_offset(int offset_ms) { offset_ms_ = offset_ms; }
     int offset_ms() const { return offset_ms_; }
 
@@ -33,7 +33,7 @@ private:
     std::optional<double> reading_ms_;
     std::optional<double> last_reading_;
     double step_ms_ = 10.0;
-    std::optional<std::pair<double, double>> given_;  // (ms given, when: s)
+    std::optional<std::pair<double, double>> given_;  // (returned ms, steady time s)
 };
 
 }  // namespace vml

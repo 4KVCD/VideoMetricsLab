@@ -1,7 +1,7 @@
-// Paths and files on Windows.
+// Windows path conversion, PATH lookup, file metadata, and disk flush helpers.
 #include "vml/platform/paths.h"
 
-#include "text_windows.h"  // before the system's headers: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <algorithm>
 #include <cwctype>
@@ -24,7 +24,7 @@ std::string executable_name(std::string_view name) { return std::string(name) + 
 std::string shared_library_name(std::string_view name) { return std::string(name) + ".dll"; }
 
 std::optional<std::filesystem::path> find_on_path(std::string_view name) {
-    // The extensions to try, from PATHEXT; none when the name has one of them.
+    // Build extension list from PATHEXT unless `name` already ends with a PATHEXT extension.
     std::vector<std::wstring> extensions;
     std::wstring wanted = widen(name);
     std::wstring lowered = wanted;
@@ -47,8 +47,7 @@ std::optional<std::filesystem::path> find_on_path(std::string_view name) {
     if (has_extension) {
         extensions.assign(1, L"");
     }
-    // Only PATH: an ffmpeg.exe in a downloads folder the app was started from
-    // would otherwise make the scores.
+    // Search PATH only (never cwd) so an untrusted ffmpeg.exe in a Downloads folder is not picked up.
     std::vector<std::filesystem::path> folders;
     const std::wstring path = widen(environment_variable("PATH").value_or(""));
     for (std::size_t start = 0; start <= path.size();) {
@@ -79,8 +78,8 @@ std::optional<long long> modified_ns(const std::filesystem::path& file) {
     }
     long long since_1601 = (static_cast<long long>(attributes.ftLastWriteTime.dwHighDateTime) << 32) |
                            attributes.ftLastWriteTime.dwLowDateTime;
-    // GetFileAttributesExW gives a symbolic link's own time. The file's it
-    // leads to is wanted, as stat gives it elsewhere.
+    // GetFileAttributesExW returns a symlink's own timestamp; follow symlinks to
+    // match POSIX stat() behavior.
     std::error_code error;
     if ((attributes.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && std::filesystem::is_symlink(file, error)) {
         since_1601 = std::filesystem::last_write_time(file, error).time_since_epoch().count();
@@ -88,8 +87,7 @@ std::optional<long long> modified_ns(const std::filesystem::path& file) {
             return std::nullopt;
         }
     }
-    // A FILETIME counts 100 ns since 1601, as last_write_time does here;
-    // 116444736000000000 of them come before 1970.
+    // Convert 100 ns ticks since 1601-01-01 (FILETIME epoch) to nanoseconds since 1970-01-01.
     return (since_1601 - 116444736000000000LL) * 100;
 }
 
@@ -112,8 +110,8 @@ bool open_elsewhere(const std::filesystem::path& path) {
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_READONLY) != 0) {
         return false;
     }
-    // Opened for deleting, letting others do all: only a handle open
-    // elsewhere without leave to delete refuses that, as a sharing violation.
+    // Probe DELETE access while allowing all sharing modes: fails with
+    // ERROR_SHARING_VIOLATION only if another handle is open without FILE_SHARE_DELETE.
     const HANDLE probe = CreateFileW(path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (probe != INVALID_HANDLE_VALUE) {
@@ -131,7 +129,7 @@ std::error_code flush_to_disk(const std::filesystem::path& file) {
     if (handle == INVALID_HANDLE_VALUE) {
         error = GetLastError();
     } else {
-        // All the file's bytes, whichever handle wrote them, and the drive's own cache.
+        // Flush all buffered writes for this file across all handles and the drive cache.
         error = FlushFileBuffers(handle) ? ERROR_SUCCESS : GetLastError();
         CloseHandle(handle);
     }
@@ -196,13 +194,13 @@ std::FILE* open_for_reading(const std::filesystem::path& path, std::int64_t offs
 }
 
 std::optional<std::string> fopen_path(const std::filesystem::path& path) {
-    // The ANSI code page's bytes for the name, when it has every letter.
+    // Encodes `name` in the active ANSI code page if lossless.
     const auto in_code_page = [](const std::wstring& name) -> std::optional<std::string> {
         if (name.empty()) {
             return std::string();
         }
-        // Windows' "Use Unicode UTF-8" setting: every name fits, and the call
-        // fails if given this flag or asked what was lost.
+        // When Windows' UTF-8 system locale is enabled (CP_UTF8), WideCharToMultiByte
+        // rejects WC_NO_BEST_FIT_CHARS and non-null lpUsedDefaultChar.
         const bool utf8 = GetACP() == CP_UTF8;
         const DWORD flags = utf8 ? 0 : WC_NO_BEST_FIT_CHARS;
         BOOL lost = FALSE;

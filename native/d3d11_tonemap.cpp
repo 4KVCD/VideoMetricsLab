@@ -1,23 +1,10 @@
-// Native playback's frames, presented: a waitable flip-model swapchain on the decoders' D3D11 device, in a child window
-// of the view, two frames deep. Its shader turns each frame into the display's colours as it draws it at the view's
-// size: NV12/P010 into RGB, and HDR video mapped to SDR or, for an HDR display, converted to PQ in BT.2020. No pixel
-// readback or CPU frame allocation.
+// Native D3D11 video presenter: a waitable flip-model swapchain (2 frames deep) in a child HWND on the
+// decoders' D3D11 device. Converts NV12/P010 to RGB and applies HDR-to-SDR tone mapping or HDR PQ BT.2020
+// conversion directly during draw at the view's resolution, with no CPU readback or extra full-size passes.
 //
-// The caller waits for the swapchain (vmaf_present_wait) holding nothing, then
-// draws and presents with the device lock held (vmaf_present_frame): Present
-// then has no frame before it to wait for. GStreamer's d3d11videosink presented
-// at the display's refresh waiting for it with the device lock held, and the
-// decoders, which need that lock for each frame, stalled up to 40 ms. One frame
-// deep, the swapchain lost a refresh to each repaint of a window on the desktop
-// (the app's own position display among them, 21 a second): 120 fps video
-// showed 98 frames a second.
-//
-// The shading was a pass of its own in each decoder's pipeline, on every frame
-// of every video decoded, at full size, after a conversion to 16-bit RGBA and a
-// copy (a texture cannot be read and written in one pass): by the sizes of the
-// textures read and written, some 340 MB of GPU memory traffic a 4K frame, 120
-// GB/s for three 4K videos at 120 fps. Here it is done for the frame shown
-// only, at the size it is shown, on the YUV frames as they come.
+// Callers wait on `vmaf_present_wait` without holding the D3D11 device lock, then draw and present under
+// the lock (`vmaf_present_frame`) so `Present` never stalls decoders. Latency 2 avoids losing refreshes
+// to desktop repaints (latency 1 dropped 120 fps playback to 98 fps).
 #include <d3d11.h>
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
@@ -109,7 +96,7 @@ float4 ps(Vertex v) : SV_Target {
 }
 )";
 
-// The shader's constants, in floats.
+// Number of floats in the `Draw` constant buffer.
 constexpr int kConstants = 40;
 
 struct PresenterViews {
@@ -128,17 +115,13 @@ struct Presenter {
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11Buffer> constants;
     UINT width=0, height=0;
-    int asked=DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;  // the colour space last asked for, given or not
-    // Frames a shader cannot read, copied (present_source).
+    int asked=DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;  // Last requested DXGI color space.
+    // Staging copy texture for decoder arrays or non-SRV textures (`present_source`).
     ComPtr<ID3D11Texture2D> copy;
 };
 
-// The window paints itself black (the views' surround, video_surround.h)
-// whenever Windows asks: made, shown again, uncovered. Its swapchain's frames
-// are drawn above that, but whenever none shows (a new swapchain before its
-// first frame; a presenter going and the next not yet there, as when Video
-// Compare's Reference playback is switched), the screen shows these pixels.
-// Left unpainted, they kept whatever was drawn there last: the Videos tab.
+// Paints the child HWND black on erase/paint so uncovered areas (e.g. before the first swapchain present
+// or while switching presenters) never show stale content from behind the view.
 static LRESULT CALLBACK present_window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message==WM_ERASEBKGND) {
         RECT all={}; GetClientRect(window,&all);
@@ -162,12 +145,9 @@ static HRESULT present_target(Presenter* p) {
     return hr;
 }
 
-// The presenter's shaders, compiled once a process: the bytecode serves
-// every presenter, on any device. Compiled for each presenter (10 ms here,
-// 8 of them the pixel shader), they held the window each time Video Compare
-// opened a pair; the window's startup compiles them in the background
-// (vmaf_present_prepare). Never released: at the process's exit the
-// compiler's DLL may be gone before ours.
+// Process-wide cached HLSL shader bytecode, compiled once (or pre-warmed by `vmaf_present_prepare`)
+// to avoid ~10 ms stalls when opening Video Compare pairs. Intentionally leaked at exit so teardown
+// never calls into an unloaded `d3dcompiler` DLL.
 static std::mutex shader_lock;
 static ID3DBlob* shader_vs=nullptr;
 static ID3DBlob* shader_ps=nullptr;
@@ -183,13 +163,13 @@ static HRESULT present_shaders(ID3DBlob** vs, ID3DBlob** ps) {
     return S_OK;
 }
 
-// Any thread, any time: the shaders compiled ahead of the first presenter.
+// Pre-compiles presenter shaders on any thread ahead of creating the first presenter.
 extern "C" __declspec(dllexport) int vmaf_present_prepare() {
     ID3DBlob *vs=nullptr, *ps=nullptr;
     return present_shaders(&vs,&ps);
 }
 
-// What drawing needs but a window: its context, shaders, sampler, constants.
+// Creates the deferred context, shaders, linear sampler, and dynamic constant buffer.
 static HRESULT present_resources(Presenter* p) {
     ID3DBlob *vs=nullptr, *ps=nullptr;
     HRESULT hr=p->device->CreateDeferredContext(0,&p->deferred);
@@ -205,8 +185,8 @@ static HRESULT present_resources(Presenter* p) {
     return hr;
 }
 
-// On the thread the window `parent` belongs to, with the device lock held.
-// `hdr_display`: 10-bit buffers, for PQ BT.2020 frames as well as SDR ones.
+// Creates a presenter on `parent`'s UI thread with the D3D11 device lock held.
+// `hdr_display`: use 10-bit R10G10B10A2 swapchain buffers for PQ BT.2020 HDR output.
 extern "C" __declspec(dllexport) void* vmaf_present_create(ID3D11Device* device, HWND parent, int hdr_display) {
     static ATOM window_class=0;
     HINSTANCE module=GetModuleHandleW(nullptr);
@@ -222,10 +202,10 @@ extern "C" __declspec(dllexport) void* vmaf_present_create(ID3D11Device* device,
     device->GetImmediateContext(&p->immediate);
     RECT client={}; GetClientRect(parent,&client);
     p->width=client.right>1?client.right:1; p->height=client.bottom>1?client.bottom:1;
-    // Disabled: the mouse is the view's (Windows' hit testing skips it).
+    // `WS_DISABLED` lets mouse hit-testing pass through to the parent Qt view.
     p->window=CreateWindowExW(0,L"VideoMetricsLabNativeVideo",L"",WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_CLIPSIBLINGS,
                               0,0,p->width,p->height,parent,nullptr,module,nullptr);
-    if (p->window) UpdateWindow(p->window);  // black under it at once (present_window_proc), shown or not yet
+    if (p->window) UpdateWindow(p->window);  // Paint black immediately via `present_window_proc`.
     ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> adapter; ComPtr<IDXGIFactory2> factory;
     HRESULT hr=p->window?device->QueryInterface(IID_PPV_ARGS(&dxgi)):E_FAIL;
     if (SUCCEEDED(hr)) hr=dxgi->GetAdapter(&adapter);
@@ -253,23 +233,17 @@ extern "C" __declspec(dllexport) void* vmaf_present_create(ID3D11Device* device,
     return p;
 }
 
-// The window filled with `clear` (RGBA) and presented, as vmaf_present_create
-// left it: on its thread, with the device lock held. Its window shows at
-// once, and until its first frame it would show whatever was drawn last at
-// those pixels (nothing can paint under it), such as another tab of the app.
-// Like every frame's, the present waits for the swapchain to take it (at
-// once, for a new swapchain), so that its frame count stays as the present
-// thread's waits expect.
+// Clears the swapchain to `clear` (RGBA) and presents once (on UI thread, device lock held) so a new
+// swapchain shows a solid background before the first video frame arrives, consuming one waitable token.
 extern "C" __declspec(dllexport) int vmaf_present_clear(void* opaque, const float* clear) {
     auto p=static_cast<Presenter*>(opaque);
     if (!p || !clear) return E_INVALIDARG;
-    if (WaitForSingleObjectEx(p->waitable,0,TRUE)!=WAIT_OBJECT_0) return S_FALSE;  // left as it was
+    if (WaitForSingleObjectEx(p->waitable,0,TRUE)!=WAIT_OBJECT_0) return S_FALSE;  // Not ready; leave as-is.
     p->immediate->ClearRenderTargetView(p->target.Get(),clear);
     return p->swapchain->Present(1,0);
 }
 
-// The window follows the view's size (on its thread); the buffers follow the
-// window at the next frame drawn.
+// Resizes the child HWND to match `parent` (on UI thread); swapchain buffers resize on the next draw.
 extern "C" __declspec(dllexport) void vmaf_present_follow(void* opaque, HWND parent) {
     auto p=static_cast<Presenter*>(opaque);
     if (!p || !p->window) return;
@@ -279,17 +253,15 @@ extern "C" __declspec(dllexport) void vmaf_present_follow(void* opaque, HWND par
         SetWindowPos(p->window,nullptr,0,0,client.right,client.bottom,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE);
 }
 
-// Until the swapchain takes a frame without waiting: 0, or 1 at `timeout_ms`.
-// Holding no lock.
+// Waits up to `timeout_ms` for the swapchain waitable handle (called without holding the device lock).
+// Returns 0 when ready, 1 on timeout, or -1 on invalid presenter.
 extern "C" __declspec(dllexport) int vmaf_present_wait(void* opaque, unsigned timeout_ms) {
     auto p=static_cast<Presenter*>(opaque);
     if (!p || !p->waitable) return -1;
     return WaitForSingleObjectEx(p->waitable,timeout_ms,TRUE)==WAIT_OBJECT_0?0:1;
 }
 
-// The views the shader reads `texture` through, made for each frame drawn
-// (2.5 us on an RTX 5090). Kept, they would keep their textures alive, and
-// with them the GPU memory of every texture the decoders have let go.
+// Creates per-frame SRVs (~2.5 us on RTX 5090); intentionally not cached so released decoder textures can be freed.
 static HRESULT present_views(Presenter* p, ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& desc,
                              PresenterViews& v) {
     D3D11_SHADER_RESOURCE_VIEW_DESC d={}; d.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; d.Texture2D.MipLevels=1;
@@ -305,13 +277,8 @@ static HRESULT present_views(Presenter* p, ID3D11Texture2D* texture, const D3D11
     return p->device->CreateShaderResourceView(texture,&d,&v.rgb);
 }
 
-// The texture a shader reads `frame`'s `subresource` from, and its
-// description (`desc`). It is the frame's own texture, or a copy in a
-// texture of the presenter's for a slice of a decoder's texture array or a
-// texture bound for decoding only, as d3d11h264dec's are. Don't draw such
-// frames from the decoder's own texture: that fails (E_FAIL), and playback
-// falls back to FFmpeg. Called with the device lock held; null if the copy
-// could not be made.
+// Returns a shader-readable single-slice texture for `frame`/`subresource` (copying to `p->copy` when `frame`
+// is a texture array or lacks `D3D11_BIND_SHADER_RESOURCE`). Called with the device lock held; nullptr on error.
 static ID3D11Texture2D* present_source(Presenter* p, ID3D11Texture2D* frame, UINT subresource,
                                        D3D11_TEXTURE2D_DESC& desc) {
     frame->GetDesc(&desc);
@@ -330,31 +297,21 @@ static ID3D11Texture2D* present_source(Presenter* p, ID3D11Texture2D* frame, UIN
     return p->copy.Get();
 }
 
-// The picture's size in `desc`'s texture: `picture` (width, height from the
-// top left), or the whole texture when it is null or empty.
+// Computes the active picture bounds within `desc` (clamped to texture size, or full texture if `picture` is null).
 static void picture_size(const D3D11_TEXTURE2D_DESC& desc, const int* picture, UINT& w, UINT& h) {
     w=desc.Width; h=desc.Height;
     if (picture && picture[0]>0 && picture[1]>0) { w=std::min<UINT>(w,UINT(picture[0])); h=std::min<UINT>(h,UINT(picture[1])); }
 }
 
-// The shader's constants (kConstants floats). `picture`: as picture_size
-// takes it. `source`: the part drawn, in the frame's pixels (x, y, width,
-// height). `to_rgb`: 12 floats for a YUV frame (rows of Y, U, V
-// coefficients and an offset), null for RGB.
-// `shading`: null for the frame as it comes, or 16 floats: 1 to map HDR to
-// SDR or 2 to keep it HDR (PQ in BT.2020); the transfer, 1 PQ or 2 HLG; the
-// source primaries' luminance weights (3); linear source RGB to linear
-// BT.709 or BT.2020 by rows (9); the light mapped to SDR white and HLG's
-// display peak (nits); SDR white (nits).
+// Packs `kConstants` shader floats: normalized source rect, YUV->RGB matrix (`to_rgb`, 12 floats or null for RGB),
+// active picture sample-center clamp coords, and optional HDR shading params (`shading`, 16 floats).
 static void present_constants(float* k, const D3D11_TEXTURE2D_DESC& desc, const int* picture, const float* source,
                               const float* to_rgb, const float* shading) {
     std::fill(k,k+kConstants,0.f);
     k[0]=source[0]/desc.Width; k[1]=source[1]/desc.Height; k[2]=source[2]/desc.Width; k[3]=source[3]/desc.Height;
     for (int i=0;i<12;i++) k[4+i]=to_rgb?to_rgb[i]:0;
     k[16]=to_rgb?1.f:0.f;
-    // The picture's last samples' centres. Its chroma (4:2:0) has half its
-    // size, rounded up, in a plane half the texture's (NV12's and P010's
-    // sizes are even).
+    // Compute UV coordinates of the last valid luma and 4:2:0 chroma sample centers to prevent sampling padding.
     UINT w, h;
     picture_size(desc,picture,w,h);
     k[36]=(w-.5f)/desc.Width; k[37]=(h-.5f)/desc.Height;
@@ -365,8 +322,7 @@ static void present_constants(float* k, const D3D11_TEXTURE2D_DESC& desc, const 
     for (int row=0;row<3;row++) for (int i=0;i<3;i++) k[24+4*row+i]=shading[5+3*row+i];
 }
 
-// Records the frame's draw into `rtv`, in `viewport`, the rest cleared to
-// `clear`, and runs it on the immediate context. With the device lock held.
+// Records the draw on the deferred context and executes it on the immediate context (device lock held).
 static HRESULT present_draw(Presenter* p, ID3D11RenderTargetView* rtv, const D3D11_VIEWPORT& viewport,
                             const PresenterViews& views, const float* constants, const float* clear) {
     auto c=p->deferred.Get();
@@ -393,15 +349,9 @@ static HRESULT present_draw(Presenter* p, ID3D11RenderTargetView* rtv, const D3D
     return S_OK;
 }
 
-// With the device lock held. `frame`: the texture, `subresource` the frame's
-// in it. `picture`: the picture's width and height in it, from its top left
-// (a decoder's texture can be larger), or null for all of it. `source`: the
-// frame's part shown (x, y, width, height in its pixels), or null for all of
-// the picture; `target`: where in the window (device pixels), or null to fit
-// it, letterboxed. `to_rgb` and `shading`: as present_constants takes them.
-// `space`: the swapchain's DXGI colour space for what is drawn; `clear`: the
-// colour beside the frame. (vmaf_present_texture, before it, had no
-// `picture`.)
+// Draws and presents `frame`/`subresource` (device lock held). `picture` gives active (w, h), `source` the
+// pixel crop rect (null = full picture), `target` the viewport rect (null = letterboxed fit), `to_rgb`/`shading`
+// match `present_constants`, `space` is the DXGI color space, and `clear` is the RGBA surround color.
 extern "C" __declspec(dllexport) int vmaf_present_frame(void* opaque, ID3D11Resource* frame, unsigned subresource,
                                                         const int* picture, const int* source, const int* target,
                                                         const float* to_rgb, const float* shading, int space,
@@ -420,7 +370,7 @@ extern "C" __declspec(dllexport) int vmaf_present_frame(void* opaque, ID3D11Reso
         if (FAILED(hr)) return hr;
         p->width=width; p->height=height;
     }
-    if (space!=p->asked) {  // asked once: a display without HDR refuses it at every frame
+    if (space!=p->asked) {  // Only probe/set on change; SDR displays reject HDR space on every call.
         p->asked=space;
         UINT support=0;
         if (SUCCEEDED(p->swapchain->CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE(space),&support))
@@ -442,7 +392,7 @@ extern "C" __declspec(dllexport) int vmaf_present_frame(void* opaque, ID3D11Reso
     if (source) for (int i=0;i<4;i++) s[i]=float(source[i]);
     float t[4];
     if (target) { for (int i=0;i<4;i++) t[i]=float(target[i]); }
-    else {  // fitted, on whole pixels
+    else {  // Letterbox-fit to whole pixels.
         float scale=std::min(width/s[2],height/s[3]);
         t[2]=std::round(s[2]*scale); t[3]=std::round(s[3]*scale);
         t[0]=std::floor((width-t[2])/2); t[1]=std::floor((height-t[3])/2);
@@ -455,7 +405,7 @@ extern "C" __declspec(dllexport) int vmaf_present_frame(void* opaque, ID3D11Reso
     return p->swapchain->Present(1,0);
 }
 
-// With the device lock held, on any thread: the window goes with the view.
+// Destroys the presenter (device lock held, any thread); the child HWND is destroyed with its parent view.
 extern "C" __declspec(dllexport) void vmaf_present_destroy(void* opaque) {
     auto p=static_cast<Presenter*>(opaque);
     if (!p) return;

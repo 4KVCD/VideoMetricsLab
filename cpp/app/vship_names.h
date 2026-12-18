@@ -1,7 +1,6 @@
-// How the window names the Vship builds: "GPU", the app's own build
-// (Vship-fast), and "Vship Vulkan", "Vship HIP" and "Vship CUDA", stock Vship's.
-// Logs, the self-test and the command line's `devices` name the library builds
-// (vship_build_label).
+// UI display names, combo-box helpers, and cell mismatch markers for Vship
+// builds ("GPU" for Vship-fast vs. stock "Vship Vulkan/HIP/CUDA"). Logs,
+// self-tests, and CLI `devices` use vship_build_label() instead.
 #pragma once
 
 #include <QAbstractItemView>
@@ -16,7 +15,7 @@
 
 namespace vml::app {
 
-// A Vship build's name in the window's sentences.
+// Short UI name for `build` used inline in prose.
 inline QString vship_short_name(VshipBuild build) {
     switch (build) {
     case VshipBuild::stock:
@@ -30,7 +29,7 @@ inline QString vship_short_name(VshipBuild build) {
     }
 }
 
-// A Vship build as the window's choices name it.
+// Descriptive combo-box label for `build`.
 inline QString vship_choice_label(VshipBuild build) {
     switch (build) {
     case VshipBuild::stock:
@@ -44,9 +43,8 @@ inline QString vship_choice_label(VshipBuild build) {
     }
 }
 
-// A choice of `builds`, each entry's data its value (vship_build_value). Its text
-// is long for the panels it sits in: the closed box takes the width it is given,
-// and the list that opens shows the whole text.
+// Populates `combo` with `builds`, sizing the dropdown popup wide enough for
+// full labels while keeping the closed box compact.
 inline void add_vship_choices(QComboBox& combo, const std::vector<VshipBuild>& builds) {
     for (const VshipBuild build : builds) {
         combo.addItem(vship_choice_label(build), QString::fromUtf8(vship_build_value(build)));
@@ -56,27 +54,25 @@ inline void add_vship_choices(QComboBox& combo, const std::vector<VshipBuild>& b
     combo.view()->setMinimumWidth(combo.view()->sizeHintForColumn(0) + 16);
 }
 
-// Shows `build` in such a choice, or its first entry where it is not listed.
+// Selects `build` in `combo`, falling back to index 0 if absent.
 inline void show_vship_choice(QComboBox& combo, VshipBuild build) {
     combo.setCurrentIndex(std::max(0, combo.findData(QString::fromUtf8(vship_build_value(build)))));
 }
 
-// The build such a choice shows.
+// Reads the currently selected VshipBuild from `combo`.
 inline VshipBuild shown_vship_choice(const QComboBox& combo) {
     return vship_build_from(combo.currentData().toString().toStdString());
 }
 
-// The mark in a cell whose score `made` calculated, not the row's build:
-// square brackets, as parentheses already say where a score was calculated
-// ("(GPU)", "(CPU)"). Stock Vship's builds share their scores, so a score says
-// only that it is stock Vship's.
+// Bracketed tag shown on cells scored by a different Vship build than the
+// row's active build (distinguished from parenthesized "(GPU)"/"(CPU)" tags).
+// All stock Vship builds produce identical scores and share "[Vship]".
 inline QString vship_build_mark(VshipBuild made) {
     return made == VshipBuild::fast ? QStringLiteral(" [GPU]") : QStringLiteral(" [Vship]");
 }
 
-// The tooltip's word on such a score: made by `made`, where the row's video
-// now calculates with `in_use` (vship_build_in_use: its choice, or the other
-// build where the chosen one cannot use this GPU).
+// Tooltip suffix explaining that a cached score from `made` differs slightly
+// from the row's active build `in_use` and will be recalculated on the next run.
 inline QString other_vship_build_note(VshipBuild made, VshipBuild in_use) {
     return app::tr("\n\nCalculated with {build}, not with this video's {chosen}; their scores differ slightly, so the "
                    "next run calculates it again with {chosen}.",

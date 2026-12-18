@@ -1,4 +1,4 @@
-// The console on Linux and macOS.
+// POSIX console I/O and signal/stdin interrupt handling (Linux and macOS).
 #include "vml/platform/console.h"
 
 #include <fcntl.h>
@@ -19,8 +19,8 @@ std::function<void()>& interrupt_handler() {
     return handler;
 }
 
-// A signal handler may do almost nothing, so it writes a byte to this pipe,
-// and a thread of ours, waiting on it, calls the handler.
+// Self-pipe for async-signal-safe interrupt delivery: the signal handler writes
+// a byte here, and a dedicated thread reads it and invokes interrupt_handler().
 int interrupt_pipe[2] = {-1, -1};
 
 extern "C" void on_signal(int) {
@@ -51,12 +51,12 @@ std::vector<std::string> utf8_arguments(int argc, char** argv) {
 }
 
 void on_standard_input(std::function<void()> handler) {
-    // Detached: it may still wait as the process exits, which ends it.
+    // Detached so process exit does not block waiting on stdin.
     std::thread([handler = std::move(handler)] {
         char byte = 0;
         ssize_t count = 0;
         do {
-            count = read(STDIN_FILENO, &byte, 1);  // a byte, the end, or no input at all
+            count = read(STDIN_FILENO, &byte, 1);  // Returns on first byte, EOF, or closed stdin.
         } while (count < 0 && errno == EINTR);
         handler();
     }).detach();
@@ -66,9 +66,9 @@ void on_interrupt(std::function<void()> handler) {
     interrupt_handler() = std::move(handler);
     if (interrupt_pipe[0] < 0) {
         if (pipe(interrupt_pipe) != 0) {
-            return;  // Ctrl+C keeps its default: it ends the program
+            return;  // Keep default Ctrl+C termination if pipe creation fails.
         }
-        // Neither end goes into a program started later.
+        // Prevent child processes from inheriting either end of the self-pipe.
         for (const int end : interrupt_pipe) {
             fcntl(end, F_SETFD, FD_CLOEXEC);
         }
@@ -87,13 +87,10 @@ void on_interrupt(std::function<void()> handler) {
     struct sigaction action {};
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
-    action.sa_flags = SA_RESTART;  // calls a signal interrupts carry on
-    // Ctrl+C, and, as Windows' handler takes a closed console window, the
-    // terminal's going (SIGHUP) and an ending asked for (SIGTERM: `timeout`,
-    // a job's cancel): the run is cancelled and its programs ended, not left
-    // running with no one to read them.
-    // A signal ignored as the program started stays ignored: `nohup` ignores
-    // SIGHUP, and a shell its background jobs' SIGINT.
+    action.sa_flags = SA_RESTART;  // Restart interrupted syscalls automatically.
+    // Intercept SIGINT (Ctrl+C), SIGHUP (closed terminal), and SIGTERM (timeout/cancel)
+    // so the run cancels cleanly and terminates child processes. Preserve any
+    // signal that was already SIG_IGN at startup (e.g. under nohup or background shells).
     constexpr int signals[] = {SIGINT, SIGHUP, SIGTERM};
     static const bool ignored_at_start[] = {is_ignored(signals[0]), is_ignored(signals[1]), is_ignored(signals[2])};
     for (int i = 0; i < 3; ++i) {

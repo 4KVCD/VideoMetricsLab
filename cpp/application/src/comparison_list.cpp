@@ -13,8 +13,8 @@ namespace vml {
 
 namespace {
 
-// A variant of `entry`: a copy under the made-up `path` that decodes the same
-// file, and so has the same saved scores but for what the variant changes.
+// Clones `entry` under synthetic `path` while keeping the same underlying media
+// file so cache identity stays tied to the real file.
 ComparisonEntry variant_of(const ComparisonEntry& entry, std::filesystem::path path) {
     ComparisonEntry variant = entry;
     variant.media_path = entry.identity_path();
@@ -44,8 +44,8 @@ std::optional<ComparisonEntry> film_grain_twin_entry(ComparisonEntry& entry, con
         !film_grain_choosable(info)) {
         return std::nullopt;
     }
-    // "With" and no choice are the same scores: the entry holds the one it
-    // has now.
+    // Pin `entry` to its current effective grain choice so default changes
+    // cannot collapse the pair into duplicate comparisons.
     const bool with = effective_film_grain(info).scoring == GrainScoring::with;
     entry.with_film_grain = with;
     ComparisonEntry twin = variant_of(entry, synthetic_film_grain_variant_path(entry.path, !with));
@@ -87,7 +87,6 @@ ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInf
     ComparisonEntry& entry = test.entry;
     entry.path = synthetic_resample_distorted_path(reference.path, target);
     entry.media_path = reference.path;
-    // Scaled by its own algorithm, as the window's row says.
     entry.options.scale_algorithm = scaler;
     entry.options.resample_test = std::move(target);
     return test;
@@ -95,11 +94,11 @@ ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInf
 
 LeftOutOfList place_variants_after_entries(ComparisonList& list) {
     LeftOutOfList left_out;
-    std::vector<ComparisonEntry> waiting;  // variants whose entry is not placed yet
+    std::vector<ComparisonEntry> waiting;  // Variants waiting for their primary entry to be placed.
     std::vector<ComparisonEntry> placed;
     std::set<std::filesystem::path> placed_paths;
-    // Every entry a variant is of placed: a CVVDP display entry of a film
-    // grain twin names both the twin and the twin's video.
+    // All parent links must be placed first (e.g., an extra CVVDP display on a
+    // film grain twin depends on both the twin and its primary video).
     const auto ready = [&placed_paths](const ComparisonEntry& entry) {
         for (const std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
             if (*link && !placed_paths.contains(**link)) {
@@ -122,7 +121,7 @@ LeftOutOfList place_variants_after_entries(ComparisonList& list) {
             continue;
         }
         place(std::move(entry));
-        // The variants it was waiting for, and theirs, in the list's order.
+        // Drain any waiting variants whose dependencies are now satisfied.
         for (auto found = std::find_if(waiting.begin(), waiting.end(), ready); found != waiting.end();
              found = std::find_if(waiting.begin(), waiting.end(), ready)) {
             ComparisonEntry variant = std::move(*found);

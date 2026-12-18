@@ -1,6 +1,6 @@
-// A Vship pass's lanes (vship_pass.cpp): each metric's handlers, which
-// score the pairs handed to them, and the scores they give, by frame.
-// Private to vml_core, its bodies inline: they run for every frame.
+// Per-metric Vship worker lanes (vship_pass.cpp): each lane wraps a Vship handler on its
+// own thread and writes frame scores into a shared ScoreArray. Private to vml_core; inline
+// for hot-path execution.
 #pragma once
 
 #include <array>
@@ -26,12 +26,10 @@
 
 namespace vml::vship_parts {
 
-// ------------------------------------------------------------------- lanes
+// ------------------------------------------------------------------- Lanes
 
-// Each frame's score, by frame index, as the lanes finish them out of
-// order. Kept in chunks, so that a long video's scores never move under a
-// lane writing one; the feeding thread adds a chunk before any lane is given
-// an index in it.
+// Thread-safe chunked array storing out-of-order per-frame scores. Fixed-size chunks never
+// reallocate existing elements; the producer calls reserve() before dispatching an index.
 class ScoreArray {
 public:
     void reserve(long long index) {
@@ -47,7 +45,7 @@ public:
         (*chunks_[static_cast<std::size_t>(index) / chunk])[static_cast<std::size_t>(index) % chunk] = value;
     }
 
-    // The first `count` scores, as 32-bit floats.
+    // Returns the first `count` scores converted to 32-bit float.
     std::vector<float> values(long long count) const {
         const std::lock_guard lock(mutex_);
         std::vector<float> found;
@@ -64,16 +62,14 @@ private:
     std::vector<std::unique_ptr<std::array<double, chunk>>> chunks_;
 };
 
-// A frame pair handed to a lane: its index, and the two streams' slots.
+// Frame pair dispatched to a lane: pair index and source/distorted ring slot indices.
 struct LaneJob {
     long long index = 0;
     int source_slot = 0;
     int distorted_slot = 0;
 };
 
-// What a lane scores with: Vship's library and GPU, each video's colour
-// space, the planes and strides of the streams' ring slots, whom to tell
-// once it is done with a pair, and the pass's abort flag.
+// Shared configuration passed to each Vship worker lane.
 struct LaneSetup {
     const VshipLibrary& library;
     const VshipDevice& device;
@@ -83,19 +79,17 @@ struct LaneSetup {
     const Planes& distorted_planes;
     std::array<std::int64_t, 3> source_strides;
     std::array<std::int64_t, 3> distorted_strides;
-    int on_device;  // bit 0 / bit 1: the source's / the test video's planes are in Vship's GPU memory
-    std::function<void(long long)> finished;  // given a pair's index
+    int on_device;  // Bit 0: source in GPU memory; bit 1: distorted in GPU memory
+    std::function<void(long long)> finished;  // Called with pair index when done
     const std::atomic<bool>& abort;
 };
 
-// One Vship handler on a thread of its own, scoring the pairs it is given.
-// A lane whose handler fails keeps handing its pairs back unscored, so that
-// the other metrics can finish.
+// Base worker running one Vship handler on a dedicated thread. On handler failure, continues
+// draining jobs (calling `finished` without scoring) so other metrics in the pass can finish.
 class Lane {
 public:
     explicit Lane(LaneSetup setup) : setup_(std::move(setup)) {}
-    // Each kind of lane stops and joins its thread as it is destroyed: the
-    // thread runs that kind's run().
+    // Subclasses must stop and join `thread_` in their destructors before member teardown.
     virtual ~Lane() = default;
     Lane(const Lane&) = delete;
     Lane& operator=(const Lane&) = delete;
@@ -104,10 +98,10 @@ public:
         thread_ = std::thread([this] { run(); });
     }
 
-    // Hands the lane a pair to score.
+    // Enqueues a frame pair for scoring.
     void give(const LaneJob& job) { jobs_.put(job); }
 
-    // Tells the lane to stop after the pairs already given.
+    // Signals the lane to exit after draining queued pairs.
     void stop() { jobs_.put(std::nullopt); }
 
     void join() {
@@ -116,7 +110,7 @@ public:
         }
     }
 
-    // The handler's failure, if it failed.
+    // Returns the first exception thrown by this lane, if any.
     std::exception_ptr error() const {
         const std::lock_guard lock(error_mutex_);
         return error_;
@@ -128,7 +122,7 @@ protected:
         error_ = std::move(error);
     }
 
-    // The pair's planes, in the order Vship reads them.
+    // Returns plane pointer arrays in Vship's channel order for `job`.
     const std::uint8_t* const* source_planes(const LaneJob& job) const {
         return setup_.source_planes[static_cast<std::size_t>(job.source_slot)].data();
     }
@@ -136,7 +130,7 @@ protected:
         return setup_.distorted_planes[static_cast<std::size_t>(job.distorted_slot)].data();
     }
 
-    // Scores the pair into `score` with the handler: Vship's error code.
+    // Invokes Vship compute on `job`, returning Vship's status code.
     int compute_pair(void* handler, void* score, const LaneJob& job) const {
         const VshipLibrary& library = setup_.library;
         if (setup_.on_device != 0) {
@@ -159,8 +153,8 @@ private:
     std::thread thread_;
 };
 
-// One of SSIMULACRA2's or Butteraugli's handlers. Frame pairs are dealt to a metric's lanes in turn; each lane writes
-// its score by frame index, so the order they finish in does not matter.
+// Worker lane for stateless per-frame metrics (SSIMULACRA2, Butteraugli). Pairs are
+// round-robined across lanes and written by frame index, so completion order doesn't matter.
 class MetricLane : public Lane {
 public:
     MetricLane(LaneSetup setup, std::string key, ScoreArray& scores)
@@ -200,7 +194,7 @@ private:
         }
     }
 
-    // A Vship handler for SSIMULACRA2 or Butteraugli.
+    // Creates a Vship handler for SSIMULACRA2 or Butteraugli.
     void* make_handler() {
         void* handler = nullptr;
         int error = 0;
@@ -211,8 +205,7 @@ private:
             init.gpu_id = setup_.device.gpu_id;
             error = setup_.library.init_handler(&handler, &init);
         } else if (key_ == "butteraugli") {
-            // Vship's defaults (doc/BUTTERAUGLI.md): the 2-norm, reported
-            // beside the 3-norm the app shows, for a 203-nit display.
+            // Vship defaults (doc/BUTTERAUGLI.md): 2-norm alongside the 3-norm we display, 203-nit target.
             vship_api::InitButteraugli init;
             init.src_colorspace = setup_.source;
             init.dis_colorspace = setup_.distorted;
@@ -221,7 +214,7 @@ private:
             init.gpu_id = setup_.device.gpu_id;
             error = setup_.library.init_handler(&handler, &init);
         } else {
-            throw std::logic_error("no Vship handler for " + key_);  // a metric new to Vship: one here, and in compute
+            throw std::logic_error("no Vship handler for " + key_);  // Add new Vship metrics here and in compute().
         }
         if (error != 0) {
             throw VshipUnavailableError("Could not initialize Vship " + key_ + ": " +
@@ -241,7 +234,7 @@ private:
             error = compute_pair(handler, &score, job);
             value = score.score;
         } else if (key_ == "butteraugli") {
-            vship_api::ScoreButteraugli score;  // dstp nullptr: no distortion map
+            vship_api::ScoreButteraugli score;  // dstp == nullptr: omit distortion map.
             error = compute_pair(handler, &score, job);
             value = score.norm3;
         } else {
@@ -260,13 +253,12 @@ private:
     ScoreArray& scores_;
 };
 
-// CVVDP's one handler, fed every frame pair in order. CVVDP judges each frame together with the ones before it, so its
-// pairs cannot be dealt in turn to two handlers. Its score is reset at each new second of video, which gives each
-// second's JOD (the timeline), and the whole video's JOD is pooled from those seconds (pool_cvvdp_windows).
+// Single sequential lane for CVVDP (temporal pooling requires strictly ordered frames).
+// Resets the score accumulator each video second to record per-second JOD windows, which
+// are later pooled into the overall video JOD via pool_cvvdp_windows().
 class CvvdpLane : public Lane {
 public:
-    // `first_frame`: the first pair's frame in the whole video (a ranged
-    // run's decode_start): its seconds are the whole video's.
+    // `first_frame`: absolute frame index of pair 0 (range decode_start) so second boundaries align.
     CvvdpLane(LaneSetup setup, CvvdpSettings settings, double fps, long long first_frame)
         : Lane(std::move(setup)), settings_(std::move(settings)), fps_(fps), first_frame_(first_frame) {}
 
@@ -275,7 +267,7 @@ public:
         join();
     }
 
-    // Each second scored, once the lane has stopped.
+    // Per-second JOD windows collected once the lane has stopped.
     const std::vector<CvvdpWindow>& windows() const { return windows_; }
 
 private:
@@ -324,18 +316,15 @@ private:
         }
     }
 
-    // A Vship handler for CVVDP, with the display model and the frame rate.
+    // Creates a Vship CVVDP handler configured with the display model and frame rate.
     void* make_handler() {
         if (!(std::isfinite(fps_) && fps_ > 0)) {
-            // CVVDP models how the eye integrates over time, so the frame
-            // rate is part of the score, and must not be quietly replaced by
-            // a guess.
+            // CVVDP's temporal model depends directly on frame rate; never guess a missing FPS.
             throw VshipUnavailableError("CVVDP needs the video's frame rate, and none was found (it was read as " +
                                         format_general(fps_) + " fps).");
         }
-        // The display as JSON text, which Vship reads itself when it starts
-        // with "{". Not a file: Vship opens one with a narrow-character path,
-        // which fails for a Windows user name outside the ANSI code page.
+        // Pass display config as inline JSON (leading '{') rather than a file path, because
+        // Vship opens paths with narrow strings that break on non-ANSI Windows usernames.
         const std::string config = vship_display_json(settings_.display);
         vship_api::InitCvvdp init;
         init.src_colorspace = setup_.source;
@@ -352,10 +341,10 @@ private:
         return handler;
     }
 
-    // Scores the next frame pair: the JOD of the frames since the last reset.
+    // Scores the next frame pair, returning cumulative JOD since the last reset.
     double compute(void* handler, const LaneJob& job) {
         const VshipLibrary& library = setup_.library;
-        vship_api::ScoreCvvdp score;  // dstp nullptr: no distortion map
+        vship_api::ScoreCvvdp score;  // dstp == nullptr: omit distortion map.
         const int error = compute_pair(handler, &score, job);
         if (error != 0) {
             throw VshipUnavailableError("Vship CVVDP failed: " + library.handler_error(handler, error));
@@ -366,7 +355,7 @@ private:
         return score.score;
     }
 
-    // Starts a new second: clears the score's sum, not the handler's history.
+    // Resets the per-second JOD accumulator while preserving temporal filter history.
     void reset(void* handler) {
         if (const int error = setup_.library.reset_score(handler); error != 0) {
             throw VshipUnavailableError("Vship CVVDP failed: " + setup_.library.handler_error(handler, error));
@@ -379,11 +368,8 @@ private:
     std::vector<CvvdpWindow> windows_;
 };
 
-// A pass's frame rate for its progress reports, timed from its first frame
-// pair rather than from the pass's start (FFmpeg opening both videos, the
-// first 4K frames, Vship's handlers set up), which says nothing about its
-// speed. The rate is in the video's frames, as the progress is: with frame
-// subsampling, each pair covers `step` frames.
+// Measures effective video FPS from the first frame pair onward (excluding startup/open
+// overhead), scaled by subsampling `step` to match reported frame counts.
 class PassRate {
 public:
     explicit PassRate(int step) : step_(step) {}

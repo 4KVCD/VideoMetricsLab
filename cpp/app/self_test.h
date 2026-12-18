@@ -1,7 +1,6 @@
-// The window's self-test: checks the tools and libraries the app finds at run time, not at build time, and reports what
-// it found. It exists for the packaged build, which has no console: when the build fails to start, or quietly falls
-// back to something slower, the report is the only thing to look at; and the release script runs it
-// (VideoMetricsLab.exe --self-test --quiet).
+// Runtime self-test (`VideoMetricsLab --self-test [--quiet]`): verifies bundled tools,
+// Qt plugins, frame decoders, isolated subprocesses, and GPU metric backends.
+// Used both by release packaging checks and for diagnosing packaged builds with no console.
 #pragma once
 
 #include <QApplication>
@@ -13,9 +12,8 @@
 
 namespace vml::app {
 
-// The self-test's lines, and whether any check failed. Each check records
-// its failure as it is made: reading "FAIL" back from the text would wrongly
-// fail a run whose paths or messages contain that word.
+// Accumulates formatted self-test output lines and tracks failure explicitly via a boolean
+// (avoiding fragile string searches for "FAIL" in paths or error messages).
 class SelfTestReport {
 public:
     explicit SelfTestReport(std::string title) { lines_.push_back(std::move(title)); }
@@ -36,9 +34,8 @@ private:
 
 SelfTestReport self_test(const QApplication& app, const Settings& settings);
 
-// Runs the self-test for main(): prints and saves its report (the user's
-// .videometricslab/self-test.txt), shows it unless `quiet`, and returns the
-// program's exit code (1 when a check failed).
+// Runs the self-test for main(): prints to stdout, writes `.videometricslab/self-test.txt`,
+// displays a dialog unless `quiet`, and returns 1 if any check failed (0 otherwise).
 int run_self_test(const QApplication& app, const Settings& settings, bool quiet);
 
 }  // namespace vml::app

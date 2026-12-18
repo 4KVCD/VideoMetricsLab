@@ -19,12 +19,12 @@ namespace vml {
 
 namespace {
 
-// The run files' format.
+// Run file schema version.
 constexpr int format_version = 2;
 
 using Json = nlohmann::ordered_json;
 
-// A score as JSON allows it: NaN as null, the infinities as text.
+// Encodes a floating-point score for JSON: NaN -> null, +/-Inf -> "Infinity"/"-Infinity".
 Json json_float(double value) {
     if (std::isnan(value)) {
         return nullptr;
@@ -35,7 +35,7 @@ Json json_float(double value) {
     return value;
 }
 
-// Python's float() of a text, which raises on anything but a number.
+// Parses a float string (matching Python's float()), throwing std::invalid_argument on failure.
 double float_or_throw(const std::string& text) {
     if (const std::optional<double> number = python_float(text)) {
         return *number;
@@ -43,7 +43,7 @@ double float_or_throw(const std::string& text) {
     throw std::invalid_argument("could not convert string to float: " + python_string_repr(text));
 }
 
-// A score read back from json_float's form.
+// Decodes a JSON score written by json_float().
 double float_from_json(const nlohmann::json& value) {
     if (value.is_null()) {
         return std::numeric_limits<double>::quiet_NaN();
@@ -59,7 +59,7 @@ double float_from_json(const nlohmann::json& value) {
 
 Json optional_text(const std::optional<std::string>& text) { return text ? Json(*text) : Json(nullptr); }
 
-// The frame numbers, times and scores of a metric or of its timeline.
+// Serializes parallel frame, time, and score arrays for a metric or sequence timeline.
 Json timeline_arrays(const std::vector<int>& frame, const std::vector<double>& time, const std::vector<float>& values) {
     Json frames = Json::array();
     for (const int number : frame) {
@@ -93,7 +93,7 @@ Json metric_to_dict(const SequenceMetricResult& metric) {
     return data;
 }
 
-// The frame numbers, times and scores read back, which must be as many each.
+// Parallel frame, time, and value arrays parsed from JSON (all guaranteed equal length).
 struct Timeline {
     std::vector<int> frame;
     std::vector<double> time;
@@ -118,7 +118,7 @@ Timeline timeline_from(const nlohmann::json& frames, const nlohmann::json& times
     return timeline;
 }
 
-// A metric's result read back from metric_to_dict's form.
+// Deserializes a frame or sequence metric result written by metric_to_dict().
 std::variant<FrameMetricResult, SequenceMetricResult> metric_from_dict(const nlohmann::json& data) {
     if (!data.is_object()) {
         throw std::invalid_argument("metric result must be an object");
@@ -161,7 +161,7 @@ std::variant<FrameMetricResult, SequenceMetricResult> metric_from_dict(const nlo
     throw std::invalid_argument("Unsupported metric result kind: " + python_repr_of(kind));
 }
 
-// A resolution test's target read back: ResampleTarget(**data).
+// Deserializes an optional ResampleTarget (null -> nullopt).
 std::optional<ResampleTarget> resample_target_from(const nlohmann::json& data) {
     if (data.is_null()) {
         return std::nullopt;
@@ -169,8 +169,7 @@ std::optional<ResampleTarget> resample_target_from(const nlohmann::json& data) {
     return resample_target_from_dict(data);
 }
 
-// Python's name of a JSON value's type, for the error it gives when a file
-// holds something other than an object.
+// Returns Python's type name for `value` (used in error messages for non-object roots).
 std::string python_type_name(const nlohmann::json& value) {
     switch (value.type()) {
         case nlohmann::json::value_t::null:
@@ -191,8 +190,7 @@ std::string python_type_name(const nlohmann::json& value) {
     }
 }
 
-// An old file's VMAF v1 scores become VMAF v1's, so that they show in the VMAF v1 column and are never taken for
-// VMAF v0.6.1's.
+// Migrates legacy VMAF v1 scores stored under the "vmaf" key to the "vmaf_v1" key.
 void v1_from_old_vmaf_column(ComparisonResult& result) {
     std::optional<MetricResultSet> scores = with_v1_in_its_column(result);
     if (!scores) {
@@ -205,12 +203,9 @@ void v1_from_old_vmaf_column(ComparisonResult& result) {
     result.model_choice = std::string(auto_model_choice);
 }
 
-// The details' paths are the run's files. A run file of v2.6 or older, made
-// from saved scores whose videos had been moved since, names the places they
-// were scored at. The run's path of a variant is made up, beside its video:
-// where the old file's name, in the run's folder, is the video that path is a
-// variant of, that is the video. A variant of a video renamed too keeps the
-// old place: nothing says what it is called now.
+// Syncs source_info/distorted_info paths to the run's current paths. Legacy <= v2.6
+// run files from moved cached videos kept old locations; for variant rows whose synthetic
+// path sits beside the video, preserve the real video filename in the current folder.
 void name_the_runs_files(ComparisonResult& result) {
     result.source_info.path = result.source;
     std::filesystem::path& decoded = result.distorted_info.path;
@@ -227,8 +222,7 @@ void name_the_runs_files(ComparisonResult& result) {
 }  // namespace
 
 std::string run_file_text(const ComparisonResult& result, const std::string& label) {
-    // In the app's order: a result keeps its metrics as they came in, which a run's passes and its saved scores give
-    // differently, and the same scores would be different files.
+    // Serialize in canonical metric order so identical scores produce deterministic files.
     Json metrics = Json::array();
     for (const std::string& key : in_metric_order(result.metric_results.keys())) {
         if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
@@ -247,7 +241,7 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
                  {"model_v1", result.model_v1},
                  {"model_choice_v1", optional_text(result.model_choice_v1)}};
     if (result.model_choice_hdr) {
-        // Only with HDR VMAF, so every other run file stays as it was.
+        // Omit HDR model fields unless HDR VMAF was configured (preserves legacy format).
         payload["model_hdr"] = result.model_hdr;
         payload["model_choice_hdr"] = *result.model_choice_hdr;
     }
@@ -260,20 +254,20 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
     payload["resample_target"] = resample_target_to_dict(result.resample_target);
     payload["compared_frame_count"] = result.compared_frame_count;
     if (result.scored_bit_rate) {
-        // Only for scores of a part of the test video whose packets were read (KI-31).
+        // Present only for partial-video runs whose video packets were measured (KI-31).
         payload["scored_bit_rate"] = *result.scored_bit_rate;
     }
     if (result.source_bitrate || result.distorted_bitrate) {
-        // Only where read for a report, so every other run file stays as it was.
+        // Omit bitrate stats unless measured for a report (preserves legacy format).
         payload["bitrate"] = {{"source", bitrate_stats_json(result.source_bitrate)},
                               {"distorted", bitrate_stats_json(result.distorted_bitrate)}};
     }
     if (result.leads.any()) {
-        // Only with a lead, so every other run file stays as it was.
+        // Omit lead_frames when zero (preserves legacy format).
         payload["lead_frames"] = {{"source", result.leads.source}, {"distorted", result.leads.test}};
     }
     payload["metric_results"] = std::move(metrics);
-    // The build that saved the file (its scores say which made them)
+    // Build stamp of the app that wrote this run file.
     payload["saved_by"] = build_stamp();
     return python_json_line(payload);
 }
@@ -304,16 +298,14 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         if (!version.is_number() || version.get<double>() != format_version) {
             throw std::invalid_argument("Unsupported analysis result format version: " + python_repr_of(version));
         }
-        // Read where it is: a run of a film holds hundreds of thousands of
-        // scores, not to be copied.
+        // Access in place without copying: a full film can have hundreds of thousands of scores.
         const auto metric_data = data.find("metric_results");
         if (metric_data == data.end() || !metric_data->is_array()) {
             throw std::invalid_argument("metric_results must be a list");
         }
         ComparisonResult result;
         for (const nlohmann::json& item : *metric_data) {
-            // A run file records no decoding marks (score_validity.h): its
-            // scores say nothing of how their pair's AV1 film grain was added.
+            // Run files do not store decoding marks (score_validity.h), so clear av1_grain_dav1d.
             std::visit(
                 [&result](auto&& metric) {
                     metric.av1_grain_dav1d = false;
@@ -321,7 +313,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
                 },
                 metric_from_dict(item));
         }
-        // Always in this order, so that a file missing several gives the same first complaint.
+        // Read required fields in fixed order so missing-field errors stay deterministic.
         result.source = platform::path_from_text(python_item(data, "source").get<std::string>());
         result.distorted = platform::path_from_text(python_item(data, "distorted").get<std::string>());
         result.fps = python_item(data, "fps").get<double>();
@@ -335,15 +327,14 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         result.resample_target = resample_target_from(python_item(data, "resample_target"));
         if (result.resample_target && result.resample_target->scaler == default_resample_scaler &&
             result.scale_algorithm != default_resample_scaler && is_scaler(result.scale_algorithm)) {
-            // A test saved before tests had a scaling algorithm of their own
-            // was made with the run's: the test and its path say so now, as
-            // one added with it would.
+            // Migrate legacy resolution tests (saved before per-test scalers existed) to use
+            // the run's scale_algorithm and update the synthetic distorted path to match.
             result.resample_target->scaler = result.scale_algorithm;
             result.distorted = synthetic_resample_distorted_path(result.source, *result.resample_target);
         }
         name_the_runs_files(result);
         result.compared_frame_count = python_item(data, "compared_frame_count").get<long long>();
-        // 0 too: the part's packets were read and gave it no rate.
+        // 0 is valid: packets were read but yielded no bitrate.
         if (const nlohmann::json rate = data.value("scored_bit_rate", nlohmann::json());
             rate.is_number_integer() && rate.get<long long>() >= 0) {
             result.scored_bit_rate = rate.get<long long>();
@@ -352,7 +343,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
             result.source_bitrate = bitrate_stats_from_json(bitrate.value("source", nlohmann::json()));
             result.distorted_bitrate = bitrate_stats_from_json(bitrate.value("distorted", nlohmann::json()));
         }
-        read_lead_frames(data, result);  // a damaged one: the file is refused (RunFileError, below)
+        read_lead_frames(data, result);  // throws std::invalid_argument -> wrapped as RunFileError below
         const nlohmann::json& choice = python_item(data, "model_choice");
         result.model_choice = choice.is_null() ? std::nullopt : std::optional(choice.get<std::string>());
         const nlohmann::json model_v1 = data.value("model_v1", nlohmann::json());
@@ -365,7 +356,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         if (const nlohmann::json choice_hdr = data.value("model_choice_hdr", nlohmann::json()); choice_hdr.is_string()) {
             result.model_choice_hdr = choice_hdr.get<std::string>();
         }
-        // A file that does not count its frames counts those its scores have.
+        // Fall back to inferring frame count from the highest scored frame index if missing.
         if (result.compared_frame_count <= 0) {
             if (const FrameScores frames = frame_scores_from_results(result.metric_results); !frames.frame.empty()) {
                 result.compared_frame_count = frames.frame.back() + 1LL;
@@ -381,7 +372,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
 }
 
 std::pair<ComparisonResult, std::string> load_run(const std::filesystem::path& path) {
-    std::optional<std::string> text = platform::read_file(path);  // (not const: moved out below)
+    std::optional<std::string> text = platform::read_file(path);  // non-const so it can be moved below
     if (!text) {
         throw RunFileError("Could not read " + platform::path_text(path));
     }

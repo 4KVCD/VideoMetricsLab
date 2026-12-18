@@ -1,6 +1,5 @@
-// A stream's packets as FFmpeg copies them out of the file:
-// the stream's configuration and its parameter sets, which the reader
-// (PacketReader, packet_reader.h) gives the decoder.
+// Stream configuration and parameter-set helpers for PacketReader (packet_reader.h),
+// which copies elementary stream packets out of a container via FFmpeg.
 
 #include "packet_reader.h"
 
@@ -29,15 +28,14 @@ using namespace frames_parts;
 
 namespace frames_parts {
 
-// Whether a stream's configuration (extradata) is Annex B units, as a raw or
-// MPEG-TS stream's is, rather than a configuration record (avcC, hvcC, vvcC).
+// Returns true if extradata is already Annex B (start-code delimited, as in raw
+// or MPEG-TS streams) rather than an MP4/MKV config record (avcC, hvcC, vvcC).
 bool is_annex_b(const std::vector<unsigned char>& extradata) {
     return extradata.size() >= 4 && extradata[0] == 0 && extradata[1] == 0 &&
            (extradata[2] == 1 || (extradata[2] == 0 && extradata[3] == 1));
 }
 
-// Whether an H.264, HEVC or VVC packet in Annex B form holds both an SPS and
-// a PPS.
+// Returns true if an Annex B H.264, HEVC, or VVC packet contains both an SPS and a PPS.
 bool has_parameter_sets(std::string_view codec, const std::vector<std::uint8_t>& packet) {
     using namespace bitstream;
     const std::optional<NalCodec> units = nal_codec(codec);
@@ -57,12 +55,9 @@ bool has_parameter_sets(std::string_view codec, const std::vector<std::uint8_t>&
     return sps && pps;
 }
 
-// The parameter sets of a stream's configuration (`extradata`) as Annex B
-// units, for a first packet without them: H.264's (h264_parameter_sets),
-// or HEVC's and VVC's when they are Annex B already (from a raw or MPEG-TS
-// stream). A configuration record of HEVC or VVC gives nothing: from one,
-// mp4toannexb puts the configuration before the first random access picture
-// itself.
+// Extracts Annex B parameter sets from extradata for a first packet that lacks them:
+// converts avcC for H.264, or returns Annex B extradata as-is for HEVC/VVC (raw/MPEG-TS).
+// Returns empty for hvcC/vvcC because mp4toannexb already prepends them before the first IRAP.
 std::vector<unsigned char> annex_b_parameter_sets(std::string_view codec, const std::vector<unsigned char>& extradata) {
     if (codec == "h264") {
         return h264_parameter_sets(extradata);
@@ -70,8 +65,7 @@ std::vector<unsigned char> annex_b_parameter_sets(std::string_view codec, const 
     return is_annex_b(extradata) ? extradata : std::vector<unsigned char>();
 }
 
-// The video stream's configuration (FFmpeg's extradata), as ffprobe shows
-// it; empty when there is none or it cannot be read.
+// Reads the video stream's extradata bytes via ffprobe's hex dump; returns empty if unavailable.
 std::vector<unsigned char> extradata(const std::string& ffprobe, const std::filesystem::path& video) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     command.insert(command.end(), {"-select_streams", std::string(video_stream), "-show_entries", "stream=extradata",
@@ -85,7 +79,7 @@ std::vector<unsigned char> extradata(const std::string& ffprobe, const std::file
     const auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
     std::vector<unsigned char> data;
     for (const std::string_view listed : python_splitlines(output->standard_output)) {
-        // A line of the dump: "00000010: 0160 0000 0300 0000  .`......".
+        // Hex dump line format: "00000010: 0160 0000 0300 0000  .`......"
         const std::string_view line = python_strip(listed);
         if (line.size() < 10 || !std::all_of(line.begin(), line.begin() + 8, is_hex) || line.substr(8, 2) != ": ") {
             continue;
@@ -112,11 +106,9 @@ std::vector<unsigned char> extradata(const std::string& ffprobe, const std::file
     return data;
 }
 
-// The part of the stream's configuration a decoder is given besides the
-// packets: AV1's sequence header OBUs (its av1C box without the box's own
-// 4-byte header, as FFmpeg's NVDEC decoder gives them to NVIDIA's parser),
-// or FFV1's configuration record (which a version 3 stream needs to read its
-// frames).
+// Returns out-of-band codec configuration passed alongside packets: AV1 sequence header
+// OBUs (av1C payload after its 4-byte header, matching FFmpeg's NVDEC parser) or FFV1
+// v3 configuration record.
 std::vector<unsigned char> configuration(const std::string& ffprobe, const std::filesystem::path& video,
                                          std::string_view codec) {
     if (codec == "av1") {
@@ -129,13 +121,10 @@ std::vector<unsigned char> configuration(const std::string& ffprobe, const std::
     return codec == "ffv1" ? extradata(ffprobe, video) : std::vector<unsigned char>();
 }
 
-// The last closed-loop keyframe of AV2 video `video` at or before picture
-// `picture` (a unit's number, av2_stream.h): where a decoding that must give
-// that picture starts. No form indexes its keyframes: av2::closed_keyframes
-// scans for them. The units come in decoding order, but a closed-loop
-// keyframe's picture is shown before any later unit's, so its number is its
-// picture's. Nothing where none is; throws GpuDecodeFailedError where the
-// video cannot be read.
+// Finds the last closed-loop AV2 keyframe at or before `picture` (temporal unit index).
+// No container indexes AV2 keyframes, so av2::closed_keyframes scans for them; a closed-loop
+// keyframe is displayed before any later unit, so its unit number equals its display index.
+// Returns nullopt if none exists; throws GpuDecodeFailedError if the file cannot be read.
 std::optional<av2::TemporalUnit> av2_keyframe_at_or_before(const std::filesystem::path& video, long long picture) {
     std::shared_ptr<const std::vector<av2::TemporalUnit>> keyframes;
     try {
@@ -166,9 +155,8 @@ std::vector<std::string> packet_reader_command(const std::string& ffmpeg, const 
         filters = {"-bsf:v", std::string(found->filters)};
     }
     const std::string stream = "0:" + std::string(video_stream);
-    // -y: the listing's pipe already exists (this process serves it).
-    // -copyinkf copies every packet, as a decoder would be given them (the
-    // reader checks that the first is a keyframe).
+    // -y overwrites the existing named pipe served by this process.
+    // -copyinkf forwards all packets from the start (PacketReader verifies the first is a keyframe).
     std::vector<std::string> command{ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "warning"};
     append(command, input_options);
     command.insert(command.end(), {"-i", input_path(video), "-map", stream, "-c:v", "copy", "-copyinkf"});

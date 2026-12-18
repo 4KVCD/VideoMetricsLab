@@ -26,21 +26,16 @@ namespace vml::app {
 
 namespace {
 
-// How long playback may run behind its soundtrack, catching up while the
-// sound plays on, before it stops the sound to wait for the decoders. The
-// window's thread can be held up now and then (55-60 ms every 15 s on one
-// PC), leaving the decoders waiting with full queues: stopping and seeking
-// the sound each time would make it break off.
+// Grace period to catch up with the soundtrack before pausing audio to
+// rebuffer (absorbs transient 55-60 ms UI-thread hiccups without audio glitches).
 constexpr double catch_up_seconds = 0.2;
-// How long the soundtrack may take to be ready to play.
+// Maximum time to wait for audio preroll before falling back to wall-clock playback.
 constexpr double audio_preroll_seconds = 15.0;
 
-// The nearest whole number; a half goes to the even one.
+// Round to nearest integer (ties to even).
 long long round_even(double value) { return static_cast<long long>(std::nearbyint(value)); }
 
-// Ends something of native playback's (the presenter, the sound) on a thread
-// of its own, so that the window does not wait for its teardown; then
-// `finished` on the window's thread.
+// Helper thread that runs blocking teardown (presenter/audio) off the UI thread.
 class Ender : public QThread {
 public:
     Ender(std::function<void()> end, QObject* parent) : QThread(parent), end_(std::move(end)) {}
@@ -54,7 +49,7 @@ private:
 
 }  // namespace
 
-// ---------------------------------------------------------- the paired frame
+// --------------------------------------------------------- PairedFrameWidget
 
 QRect place_in_native_parent(const QWidget& widget) {
     const QWidget* parent = widget.nativeParentWidget();
@@ -71,11 +66,8 @@ PairedFrameWidget::PairedFrameWidget(VideoCompareView* view)
 }
 
 void PairedFrameWidget::paintEvent(QPaintEvent* /*event*/) {
-    // Painted black, as the frame's surround (video_surround.h). Little of it
-    // shows: under its presenter's window nothing painted here does (the
-    // presenter fills its window black itself until its first frame), so
-    // only before that window is made, and in a strip the view grows by until
-    // the window follows at the next frame.
+    // Fill with the dark surround colour for the brief moment before the
+    // presenter window covers it or during resize strips.
     QPainter(this).fillRect(rect(), video_surround());
 }
 
@@ -98,7 +90,7 @@ void PairedFrameWidget::mouseReleaseEvent(QMouseEvent* event) {
     }
 }
 
-// ------------------------------------------------------------------ the pool
+// ---------------------------------------------------------------- NativePool
 
 namespace {
 
@@ -107,7 +99,7 @@ std::atomic<bool>& native_loaded() {
     return loaded;
 }
 
-// The loading started (NativePool::load), until unload.
+// Shared state for async NativePool::load() until unload().
 struct Loading {
     std::mutex mutex;
     std::optional<QFuture<void>> future;
@@ -131,7 +123,7 @@ QFuture<void> NativePool::load() {
                     (void)NativeDevice::shared();
                     NativePresentation::prepare();
                 } catch (const std::exception&) {
-                    // Said when playback starts, which makes them again.
+                    // Errors will be reported when playback actually starts.
                 }
             }
             native_loaded() = true;
@@ -160,8 +152,8 @@ bool NativePool::loaded() {
 
 std::optional<QString> NativePool::unavailable() {
     if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
-        // Native windows: none offscreen, which also keeps headless tests from
-        // starting the graphics drivers.
+        // Disable native windows on the offscreen platform (also keeps headless
+        // tests from initializing GPU drivers).
         return QStringLiteral("native video output is disabled by the offscreen Qt platform");
     }
     if (const std::optional<std::string> problem = load_ffmpeg_libraries()) {
@@ -235,9 +227,7 @@ void NativePool::conceal() {
 void NativePool::reveal() {
     if (surface_ != nullptr && !surface_->isVisible()) {
         surface_->show();
-        // The frame again, in the presenter's window now at the surface's
-        // size: a frame given while it was hidden went to the window's old
-        // size (the window resized while away), or, on macOS, was held.
+        // Redraw at the revealed surface's current size (it may have resized while hidden).
         place();
     }
 }
@@ -250,9 +240,7 @@ void NativePool::retire_video(NativeVideo* video) {
 void NativePool::sync(int selected) {
     selected_ = selected;
     source_recipe_ = source_playback_comparison(series_[static_cast<std::size_t>(selected)], source_native_);
-    // One source decoder for every pair whose frames it makes alike: at their
-    // own size (each pair's crop is the presenter's), or scaled down, cropped
-    // first, which only pairs with that crop and size share.
+    // Share one source decoder across pairs with identical crop and scaled size.
     source_key_ = source_key(source_recipe_, source_scaled_size(source_recipe_));
     desired_.clear();
     desired_.push_back({source_key_, source_recipe_, FrameSide::source});
@@ -267,18 +255,13 @@ void NativePool::sync(int selected) {
     for (const WantedVideo& wanted : desired_) {
         videos_.try_emplace(wanted.key);
     }
-    // A test video decoded beside the one shown, chosen now, can be far
-    // behind it: a decoder slower than playback (4K VVC on the CPU) stops
-    // once it falls behind, the few frames it holds kept as ones still to
-    // come. Decoded on from there, it would hold playback up for as long as
-    // it had been away; sought to the frame shown, it starts as a new
-    // decoder does.
+    // If the newly selected video was held back or fell >0.5 s behind (e.g.
+    // slow CPU 4K VVC decode), seek it directly to `frame_` instead of waiting.
     PlayedVideo& chosen = shown_test();
     const auto far_behind = [&] {
         return !chosen.decoder->seeking() && !chosen.frames.empty() &&
                chosen.frames.rbegin()->first < frame_ - static_cast<long long>(fps_ / 2);
     };
-    // Held back: chosen before its seek was made, so made now.
     if (chosen.decoder != nullptr && (chosen.held_back || far_behind())) {
         seek_to_position(chosen);
     }
@@ -293,22 +276,20 @@ void NativePool::set_series(std::vector<FrameComparison> series, int selected,
     series_ = std::move(series);
     sync(selected);
     if (source_key_ != source_before) {
-        // The source is decoded again at another size: the pair on screen
-        // waits for its frames (the frame drawn last stays until then).
+        // Source decode geometry changed; wait for new source frames.
         pair_.reset();
         pair_index_.reset();
         shown_ = false;
         return;
     }
-    // choose_pair draws only a frame that changed: paused, the new crops
-    // would not show until playing on.
+    // Redraw immediately when paused so updated crop rects become visible.
     if (pair_ && pair_index_ == selected_) {
         present(showing_source_);
     }
 }
 
 void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& previous) {
-    // Into a new map, as a video can move to a place another one still holds.
+    // Rebuild into a new map since keys can shift to indices still occupied.
     std::map<VideoKey, PlayedVideo> kept;
     for (std::size_t index = 0; index < previous.size(); ++index) {
         if (!previous[index]) {
@@ -321,14 +302,13 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
     }
     for (auto& [key, video] : videos_) {
         if (std::holds_alternative<std::string>(key)) {
-            kept.emplace(key, std::move(video));  // the source's
+            kept.emplace(key, std::move(video));  // Preserve source entry.
         } else if (video.decoder != nullptr) {
             retire_video(video.decoder);
         }
     }
     videos_ = std::move(kept);
-    // The pair on screen, at its new place; gone with its test video, the
-    // pair wanted is waited for (the frame drawn last stays until then).
+    // Remap the currently displayed pair index, or clear if its test video was removed.
     if (pair_index_) {
         const auto place = std::find(previous.begin(), previous.end(), std::optional<int>(*pair_index_));
         if (place != previous.end()) {
@@ -342,12 +322,10 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
 }
 
 void NativePool::launch_missing() {
-    // Decoders still stopping count too.
+    // Count retiring decoders toward the active limit.
     int occupied = decoders() + view_.stopping_.decoders();
-    // Until a pair has been shown, only the two videos shown are started.
-    // Started with them, the others take the disk and the GPU from them, and
-    // the first pair comes later (132 ms against 120-124 ms, for a 4K source
-    // and three test videos). They start once it is shown (poll).
+    // Launch only the visible pair first so neighbor decoders don't compete for
+    // disk/GPU before the first frame appears; neighbors launch once pair_ is shown.
     const bool pair_shown = pair_.has_value();
     for (const auto& [key, comparison, side] : desired_) {
         PlayedVideo& video = videos_.at(key);
@@ -382,7 +360,7 @@ bool NativePool::choose_pair(long long target) {
     std::optional<long long> frame;
     for (const auto& [number, picture] : reference) {
         if (number <= target && distorted.contains(number)) {
-            frame = number;  // the newest, the map being in order
+            frame = number;  // Map is ordered, so the last match is the newest <= target.
         }
     }
     if (!frame || *frame < frame_) {
@@ -424,7 +402,7 @@ void NativePool::show_source(bool showing) {
 void NativePool::set_audio_enabled(bool enabled) { audio_->set_enabled(enabled); }
 
 void NativePool::seek(int position_ms) {
-    // A decoder that already holds the frame wanted is not sought.
+    // Skip seeking any decoder that already buffers `target`.
     const long long target = std::max(0LL, round_even(position_ms * fps_ / 1000));
     if (target == frame_) {
         return;
@@ -432,7 +410,7 @@ void NativePool::seek(int position_ms) {
     audio_->set_playing(false);
     audio_running_ = false;
     if (audio_timed_out()) {
-        audio_->clear_failed();  // tried again from here
+        audio_->clear_failed();  // Retry audio after a previous preroll timeout.
     }
     audio_->seek(static_cast<int>(round_even(static_cast<double>(target) * 1000 / fps_)));
     log_sound("sought: prerolling", true);
@@ -445,11 +423,8 @@ void NativePool::seek(int position_ms) {
     late_since_.reset();
     pair_.reset();
     pair_index_.reset();
-    // The pair to be shown first: the other test videos are sought once it
-    // is (seek_held_back). Sought at once, they shared the GPU's decoder with
-    // it: with three 30 s HEVC clips and their reference, a jump to a worst
-    // frame took nearly twice as long. Their frames are not taken
-    // meanwhile, so their decoders stop once their queues are full.
+    // Seek the visible pair first and defer neighbor seeks until it arrives
+    // (seek_held_back), avoiding GPU decoder contention during jumps.
     for (auto& [key, video] : videos_) {
         if (video.decoder == nullptr) {
             continue;
@@ -474,8 +449,7 @@ void NativePool::seek(int position_ms) {
 void NativePool::seek_to_position(PlayedVideo& video) {
     video.frames.clear();
     video.ended = video.held_back = false;
-    // One frame early: rounding a fractional frame time to milliseconds must
-    // not seek just beyond the frame wanted.
+    // Seek one frame early so ms rounding never overshoots the target frame.
     video.decoder->seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
 }
 
@@ -494,7 +468,7 @@ bool NativePool::audio_timed_out() const {
 
 void NativePool::set_playing(bool playing) {
     if (playing && audio_timed_out()) {
-        // Sought again where playback is, given the preroll's time again.
+        // Retry audio from current position after a previous preroll timeout.
         audio_->clear_failed();
         audio_->seek(position_);
         audio_deadline_ = view_.clock() + audio_preroll_seconds;
@@ -536,12 +510,11 @@ int NativePool::poll() {
     }
     const long long reach = shown_reach();
     for (auto& [key, video] : videos_) {
-        if (video.decoder != nullptr && !video.held_back) {  // held back: its frames are from before the seek
+        if (video.decoder != nullptr && !video.held_back) {  // Skip held-back neighbors (frames are pre-seek).
             take_frames(video, key == source_key_, target, reach);
         }
     }
-    // The work above can take time with a newly selected decoder, so the
-    // soundtrack's clock is read again before the pair is chosen.
+    // Re-read audio clock if draining decoders took >2 ms.
     if (playing_ && !buffering_ && audio_running_ && view_.clock() - polled_at > 0.002) {
         audio_ms = audio_->poll();
         if (audio_ms) {
@@ -561,8 +534,7 @@ int NativePool::poll() {
     return position_;
 }
 
-// The newest frame both videos shown have, which limits the queues' floor
-// (take_frames).
+// Minimum newest frame across both visible videos (bounds queue eviction in take_frames).
 long long NativePool::shown_reach() const {
     long long reach = std::numeric_limits<long long>::max();
     for (const PlayedVideo* video : shown_videos()) {
@@ -571,9 +543,8 @@ long long NativePool::shown_reach() const {
     return reach;
 }
 
-// Takes `video`'s news (an error, how it decodes, its end) and its frames, as
-// far as they are kept, while the frame due is `target` and both videos
-// shown have come to `reach`.
+// Poll status/metadata and pull available frames from `video`'s decoder up to
+// `pool_kept_frames`, evicting frames older than 2 before `min(max(frame_, target), newest, reach)`.
 void NativePool::take_frames(PlayedVideo& video, bool is_source, long long target, long long reach) {
     NativeVideo& player = *video.decoder;
     const NativeUpdate update = player.poll();
@@ -581,8 +552,7 @@ void NativePool::take_frames(PlayedVideo& video, bool is_source, long long targe
         throw std::runtime_error(update.error->toStdString());
     }
     if (is_source) {
-        // The soundtrack's clock counts from the source's first frame
-        // too, known from its first frame, before the sound starts.
+        // Sync soundtrack clock offset once the source's first-frame timestamp is known.
         if (const std::optional<int> first_ms = player.first_frame_ms();
             first_ms && *first_ms != audio_->offset_ms() && !audio_running_) {
             audio_->set_offset(*first_ms, position_);
@@ -593,22 +563,13 @@ void NativePool::take_frames(PlayedVideo& video, bool is_source, long long targe
     }
     video.ended = video.ended || update.ended;
     std::map<long long, NativeFramePtr>& queue = video.frames;
-    // Keep two frames before the one shown (while playing, before the one
-    // about to be shown), for instant S and arrow-key swaps; the pair
-    // shown holds its own. While playing, the floor counts from the
-    // target: counted from the frame shown, the queue would still be full
-    // of past frames when the clock moved two frames on, and one frame in
-    // five would be skipped at 120 fps. The floor also stops at how far
-    // both videos shown have come: counted from this queue alone, a video
-    // decoded ahead of the other would drop frames the other has yet to
-    // reach, so the pair waited for would never come.
+    // Keep 2 frames behind the active/target frame for instant step-back and S
+    // swaps, bounded by `reach` so a faster decoder never evicts frames the
+    // slower side hasn't reached yet.
     const long long newest = queue.empty() ? frame_ : queue.rbegin()->first;
     const long long floor = std::min({std::max(frame_, target), newest, reach}) - 2;
     std::erase_if(queue, [floor](const auto& item) { return item.first < floor; });
-    // Two previous frames, the current one and two upcoming ones: a limit
-    // on the GPU surfaces held, while a step back or forward stays
-    // instant. Nothing is taken while the decoder's seek is still to be
-    // made: until then it can still give frames from before the seek.
+    // Cap buffered frames at pool_kept_frames; skip pulling while a seek is pending.
     while (queue.size() < pool_kept_frames && !player.seeking()) {
         NativeFramePtr sample = player.try_pull();
         if (!sample) {
@@ -621,19 +582,15 @@ void NativePool::take_frames(PlayedVideo& video, bool is_source, long long targe
     }
 }
 
-// Plays on, or buffers: when the pair due is not there (`matched`), or
-// playback fell behind its soundtrack and could not catch up, the sound
-// stops and is sought again; once the pair is there and the sound ready,
-// both go on.
+// Transition between playing and buffering based on pair availability and audio lag.
 void NativePool::keep_up(bool matched, long long target) {
-    // Falling behind is judged by the soundtrack clock's own reading, not the
-    // value carried on between its steps, which picks the frame.
+    // Measure lag against the raw audio clock reading (not the interpolated value).
     const std::optional<double> reading = audio_running_ ? audio_->reading_ms() : std::nullopt;
     const long long due = reading ? round_even(*reading * fps_ / 1000) : target;
     bool behind = due - frame_ > 1 || (reading && *reading - position_ > 1000 / fps_);
     if (!behind) {
         late_since_.reset();
-    } else if (matched && !buffering_) {  // a moment to catch up, with the sound playing on
+    } else if (matched && !buffering_) {  // Allow brief catch-up while audio keeps playing.
         const double now = view_.clock();
         if (!late_since_) {
             late_since_ = now;
@@ -690,9 +647,7 @@ void NativePool::stop_sound_at_end() {
 }
 
 std::optional<int> NativePool::next_tick_ms() const {
-    // 1 ms after the next frame becomes due, which is half a frame before its
-    // time, because poll rounds the clock. Ticking every half frame instead,
-    // most ticks would find nothing to do (250 a second at 120 fps).
+    // Wake 1 ms after the next frame crosses the midpoint rounding boundary.
     const double frame_ms = 1000 / fps_;
     double wait = 0;
     if (clock_ms_) {
@@ -709,7 +664,7 @@ std::optional<int> NativePool::next_tick_ms() const {
 playback::Native NativePool::status() const {
     const auto [reference, test] = shown_videos();
     playback::Native status;
-    // Paused on the pair on screen is not buffering, even after a seek.
+    // Paused with a displayed pair is not buffering, even right after a seek.
     status.locked = shown_ && !(buffering_ && playing_);
     status.presenter = NativePresentation::name();
     status.no_sound = audio_->failed();
@@ -721,8 +676,7 @@ playback::Native NativePool::status() const {
 void NativePool::resize() {
     surface_->setGeometry(view_.rect());
     if (QWindow* window = surface_->windowHandle()) {
-        // Its window too: on a screen of another scaling the widget keeps its
-        // size, and Qt its window's pixels, smaller or larger than the view.
+        // Also update the native QWindow geometry for DPI scaling changes.
         window->setGeometry(place_in_native_parent(*surface_));
     }
     place();
@@ -748,9 +702,7 @@ void NativePool::stop() {
         surface->hide();
     }
     if (output_ || audio_) {
-        // The presenter and the sound end on a thread of their own, each
-        // waiting for its thread; the presenter's window sits in the surface,
-        // which goes once the presenter has.
+        // Destroy presenter and audio on a helper thread; delete `surface` once done.
         auto* ender = new Ender([output = std::shared_ptr<NativeOutput>(std::move(output_)),
                                  audio = std::shared_ptr<Soundtrack>(std::move(audio_))]() mutable {
             audio.reset();

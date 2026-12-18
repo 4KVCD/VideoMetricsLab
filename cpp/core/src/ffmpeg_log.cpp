@@ -6,7 +6,7 @@ namespace vml {
 
 namespace {
 
-// A context's address: hexadecimal digits, after "0x" or not.
+// Returns true if `text` is a hexadecimal pointer address (with optional 0x prefix).
 bool is_address(std::string_view text) {
     if (text.starts_with("0x") || text.starts_with("0X")) {
         text.remove_prefix(2);
@@ -14,7 +14,7 @@ bool is_address(std::string_view text) {
     return !text.empty() && text.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
 }
 
-// FFmpeg's last progress line, written even with -nostats: its figures (fps, speed, elapsed) are the run's.
+// Matches FFmpeg's final progress summary line (printed even with -nostats).
 bool is_progress_line(std::string_view line) {
     return (line.starts_with("frame=") || line.starts_with("size=")) && line.find(" speed=") != std::string_view::npos;
 }
@@ -22,8 +22,7 @@ bool is_progress_line(std::string_view line) {
 }  // namespace
 
 std::string without_log_addresses(std::string_view line) {
-    // Only brackets that open the line, one after another, each a context ("name @ address") closed by "] "
-    // or by the line's end; any other bracket ends them and is the text's own.
+    // Strip leading "[name @ 0xADDR]" context prefixes; stop at any other bracket.
     std::string kept;
     while (line.starts_with('[')) {
         const std::size_t end = line.find(']');

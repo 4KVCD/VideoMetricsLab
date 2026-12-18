@@ -31,11 +31,10 @@ namespace cache_parts {
 
 namespace {
 
-// The id of a score saved before scores recorded their provenance.
+// Compatibility ID assigned to legacy scores saved before provenance existed.
 constexpr const char* unversioned_compatibility = "unversioned";
 
-// The two rules of the av1_grain_dav1d mark, for a video as a run reads it
-// and as a saved comparison's context.json gives it (grain_facts).
+// Helpers for the av1_grain_dav1d mark on live VideoInfo and context.json entries.
 bool adds_av1_grain(const VideoInfo& info) {
     const FilmGrainScoring grain = effective_film_grain(info);
     return grain.scoring == GrainScoring::with && (grain.kinds & film_grain_av1) != 0;
@@ -52,9 +51,8 @@ void add_grain_marks(DecodingMarks& marks, const VideoInfo& source, const VideoI
 
 namespace {
 
-// What the mark's rules read of a video in a context.json: its codec and its
-// film grain, as video_info_to_dict wrote them. Grain in another shape is not
-// known; a video with no codec named may be an AV1 one.
+// Extracts codec and film-grain fields from a context.json video object
+// (defaults codec to "av1" when missing so unknown codecs are treated conservatively).
 VideoInfo grain_facts(const nlohmann::json& info) {
     VideoInfo video;
     video.codec_name = "av1";
@@ -90,15 +88,14 @@ DecodingMarks decoding_marks(const std::string& source_codec, const std::string&
 
 namespace {
 
-// The RGB pixel formats Vship scored wrongly without a transfer tag before
-// app version 1.2.2, and the transfer tags that count as none.
+// RGB pixel formats that Vship mis-scored when transfer was untagged prior to v1.2.2.
 const std::regex& old_vship_rgb() {
     static const std::regex pattern(
         "gbrp(?:(?:9|10|12|14|16)(?:le|be)?)?|rgb24|bgr24|rgba|bgra|argb|abgr|rgb0|bgr0|rgb48(?:le|be)|rgba64(?:le|be)");
     return pattern;
 }
 
-// A video as the rules read it from its tags.
+// Constructs a minimal VideoInfo populated with `tags` for color-rule helpers.
 VideoInfo tagged_video(const ColourTags& tags) {
     VideoInfo info;
     info.pix_fmt = tags.pix_fmt;
@@ -109,15 +106,12 @@ VideoInfo tagged_video(const ColourTags& tags) {
     return info;
 }
 
-// Whether a pair's video is now read with the other's colours, as a score of
-// the mapping before colours_lent was not; not where the tags are not known.
+// Returns true if one video now borrows color tags from the other (post-colours_lent).
 bool colours_read_otherwise(const std::vector<ColourTags>& infos) {
     return infos.size() == 2 && colours_lent(tagged_video(infos[0]), tagged_video(infos[1]));
 }
 
-// Whether the pair's videos are read with another colour matrix now than
-// each video's own tag or guess gave (matrix_shared in colour.h); not where
-// the two videos' tags are not known.
+// Returns true if the pair now shares a common color matrix (matrix_shared in colour.h).
 bool matrix_read_otherwise(const std::vector<ColourTags>& infos) {
     if (infos.size() != 2) {
         return false;
@@ -129,12 +123,8 @@ bool matrix_read_otherwise(const std::vector<ColourTags>& infos) {
     }
 }
 
-// Whether a CPU SSIMULACRA2 or Butteraugli score predates the colour
-// handling the CPU's tools have now: one made before 8-bit videos were
-// converted to RGB precisely, for a pair with an 8-bit video (or a format
-// not known: FFmpeg's 8-bit 4:2:0 and 4:2:2 ones changed); one made before
-// the pair was read with one colour matrix only where that changes what is
-// read.
+// Returns true if a CPU SSIMULACRA2/Butteraugli score predates accurate 8-bit RGB
+// conversion, shared color-tag lending, or shared matrix handling where relevant.
 bool stale_cpu_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos) {
     if (!made_on_cpu(provenance) ||
         (provenance.implementation != "ssimulacra2" && provenance.implementation != "butteraugli")) {
@@ -162,8 +152,7 @@ bool stale_cpu_score(const MetricProvenance& provenance, const std::vector<Colou
     return mapping != nlohmann::json(score_identity::cpu_colour_tags_unshared_matrix) || matrix_read_otherwise(infos);
 }
 
-// Whether a video is gray tagged full range, which Vship 5.1 was sent
-// squeezed into the limited range.
+// Returns true for full-range grayscale videos (which Vship 5.1 previously squeezed to limited range).
 bool full_range_gray(const ColourTags& info) {
     static const std::regex gray("gray(?:(?:9|10|12|14|16)(?:le|be)?)?");
     const std::string range = ascii_lower(python_strip(info.color_range));
@@ -171,10 +160,7 @@ bool full_range_gray(const ColourTags& info) {
            is_full_range_name(range);
 }
 
-// Whether a saved XPSNR is FFmpeg's xpsnr filter's of a pair compared at more
-// than 8 bits, which it scores wrongly where FFmpeg pads a picture's rows
-// (ffmpeg_scores_xpsnr in ffmpeg_run.cpp); which of them it padded is not
-// known, so none is used.
+// Returns true for FFmpeg xpsnr scores above 8-bit, which FFmpeg mis-scored when rows were padded.
 bool unsure_ffmpeg_xpsnr(const MetricProvenance& provenance, const std::vector<ColourTags>& infos) {
     if (provenance.implementation != "ffmpeg/xpsnr" || infos.empty()) {
         return false;
@@ -186,12 +172,9 @@ bool unsure_ffmpeg_xpsnr(const MetricProvenance& provenance, const std::vector<C
     return bit_depth(analysis_pix_fmt(pix_fmts)) > 8;
 }
 
-// Whether a saved score of a resolution test (`resolution_test`) is a CPU
-// SSIMULACRA2 or Butteraugli score of the app's own engines without the size
-// its test picture was scaled down to (score_identity::cpu_resample_via): one
-// made in their process before it was told of the test, which scored the
-// source against itself (100 and 0 on every frame). libjxl's tools' scores
-// (before the engines) were made in the app's own process, scaled: kept.
+// Returns true for in-app CPU perceptual resolution-test scores saved before the child
+// process received resample_via (which scored the source against itself). Legacy libjxl CLI
+// scores ran in-process with scaling and remain valid.
 bool unscaled_resolution_test_score(const MetricProvenance& provenance, bool resolution_test) {
     return resolution_test && made_on_cpu(provenance) &&
            (provenance.implementation == "ssimulacra2" || provenance.implementation == "butteraugli") &&
@@ -201,20 +184,8 @@ bool unscaled_resolution_test_score(const MetricProvenance& provenance, bool res
 
 }  // namespace
 
-// Whether a saved score is known to be wrong and must be calculated again:
-// FFmpeg's XPSNR above 8 bits (unsure_ffmpeg_xpsnr), a stale CPU score, or a
-// Vship 5.1 GPU score of a pair a later fix reads otherwise, for a score
-// that predates the fix. That is a pair with a full-range gray video
-// (full_range_gray) for a score of a mapping before "/4", which came after
-// that fix (the mappings before cannot tell); one whose videos are read with
-// one colour matrix where that changes what Vship reads
-// (matrix_read_otherwise), one with a video without chroma siting read with
-// the other's where that changes what it reads (chroma_location_shared), or,
-// from app version 1.2 or 1.2.1, one with an RGB video without a transfer
-// tag. Vship-fast's scores are stale only for a pair with a video now read
-// with the other's colours. For a resolution test (`resolution_test`), also
-// a CPU score made before its process scaled the test picture
-// (unscaled_resolution_test_score).
+// Returns true if a saved score is known to be invalid under current scoring rules
+// (FFmpeg >8-bit XPSNR, stale CPU color/resolution-test scores, or Vship color/siting/RGB fixes).
 bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos, bool resolution_test) {
     if (unsure_ffmpeg_xpsnr(provenance, infos) || stale_cpu_score(provenance, infos) ||
         unscaled_resolution_test_score(provenance, resolution_test)) {
@@ -259,9 +230,8 @@ bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTag
     });
 }
 
-// Whether a saved perceptual score's compatibility id answers such a
-// request: the request's Vship build's on the GPU, or libjxl's on the CPU,
-// whose id may have a version inside.
+// Returns true if `value` satisfies an automatic GPU/CPU perceptual request (matching
+// the requested Vship build on GPU or any versioned/unversioned libjxl CPU ID).
 bool auto_perceptual_compatible(const MetricRequestSpec& spec, const std::string& value) {
     const std::string& key = spec.key;
     const bool vship51 = spec.implementation_compatibility_id.ends_with(score_identity::vship51_gpu_or_cpu_suffix);
@@ -281,13 +251,12 @@ bool compatible(const MetricRequestSpec& spec, const MetricProvenance& provenanc
     return compatibility == spec.implementation_compatibility_id;
 }
 
-// The decoding marks of the pair a comparison's context.json gives, whose
-// saved scores count only with them. A context saved before 2.3 has no
-// profile: its H.264 videos count as maybe lossless.
+// Computes required DecodingMarks from a comparison's context.json (pre-v2.3 entries
+// lack profile, so H.264 entries are conservatively treated as potentially lossless).
 DecodingMarks decoding_marks(const nlohmann::json& context) {
     if (!context.is_object()) {
         DecodingMarks marks;
-        marks.av1_grain_unknown = true;  // nothing says the videos are not AV1 ones
+        marks.av1_grain_unknown = true;  // non-object context: cannot rule out AV1 grain
         return marks;
     }
     const auto field = [&context](const char* video, const char* name) {
@@ -299,7 +268,7 @@ DecodingMarks decoding_marks(const nlohmann::json& context) {
     const std::string distorted_codec = field("distorted_info", "codec_name");
     DecodingMarks marks = decoding_marks(source_codec, field("source_info", "profile"), distorted_codec,
                                          field("distorted_info", "profile"));
-    // A video with no codec named is no video of either kind (as before).
+    // Treat missing codec names as not requiring exact_decoding (matching legacy behavior).
     marks.inexact_codec = (!source_codec.empty() && !gpu_decodes_exactly(source_codec)) ||
                           (!distorted_codec.empty() && !gpu_decodes_exactly(distorted_codec));
     add_grain_marks(marks, grain_facts(context.value("source_info", nlohmann::json())),
@@ -307,8 +276,7 @@ DecodingMarks decoding_marks(const nlohmann::json& context) {
     return marks;
 }
 
-// Whether a saved score was made from the pictures its pair is decoded to
-// now: one with each of the pair's decoding marks.
+// Returns true if `metadata` carries all decoding marks required by `marks`.
 bool decoded_as_now(const nlohmann::json& metadata, const DecodingMarks& marks) {
 #ifndef _WIN32
     if ((marks.av1_grain || marks.av1_grain_unknown) &&
@@ -373,8 +341,8 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
     std::vector<std::string> kept;
     const bool resolution_test = result.resample_target.has_value();
 #ifndef _WIN32
-    // A score loaded without the av1_grain_dav1d mark (a run file's) of a pair
-    // that must have it: its AV1 grain may be VideoToolbox's.
+    // Outside Windows, reject scores without av1_grain_dav1d (e.g. run files) when AV1
+    // grain is present/unknown, since macOS VideoToolbox grain differs from dav1d.
     DecodingMarks marks;
     add_grain_marks(marks, result.source_info, result.distorted_info);
     const auto unmarked = [&marks](const std::optional<bool>& mark) {
@@ -385,7 +353,7 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
 #endif
     for (const MetricRequestSpec& spec : specs) {
         if (const SequenceMetricResult* sequence = result.metric_results.sequence(spec.key)) {
-            // One score for the video (CVVDP).
+            // Sequence metric (CVVDP): single whole-video score.
             if (std::isfinite(sequence->score) && !unmarked(sequence->av1_grain_dav1d) &&
                 answers(spec, sequence->provenance, infos, resolution_test)) {
                 kept.push_back(spec.key);

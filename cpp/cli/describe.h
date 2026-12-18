@@ -1,9 +1,6 @@
-// The describe command: what the command line takes and gives, as JSON
-// (docs/schemas/describe.schema.json), for a program that builds its
-// commands or reads its results without parsing help text: each command
-// with its arguments as its parser reads them, the metrics, the codes of
-// the JSON's errors, failures, notes and reasons, and the formats of the
-// JSON documents with their schemas.
+// The `describe` subcommand: emits machine-readable JSON describing all CLI
+// commands, arguments, metrics, error/note codes, and JSON document schemas
+// (docs/schemas/describe.schema.json) so tools do not need to parse --help.
 #pragma once
 
 #include <span>
@@ -17,28 +14,23 @@
 
 namespace vml::cli {
 
-// A code as docs/RESULTS_JSON.md's codes table lists it, its cells as
-// there: its kind ("input", "not applicable, note", ...; empty for a
-// target sequence's why_code, which has none), where it is given (the
-// JSON keys, in backticks) and its meaning.
+// Metadata for one machine-readable code matching docs/RESULTS_JSON.md
+// (verified by unit tests). `kind` is empty for `target` sequence why_codes.
 struct CodeFact {
     std::string_view code;
     std::string_view kind;
     std::string_view where;
     std::string_view meaning;
-    std::string_view in;  // the document formats it is given in: "2, bitrate-1" (2: the results')
+    std::string_view in;  // Document formats that emit this code (e.g. "2, bitrate-1").
 };
 
-// Every code, the table's rows first, in its order (a test holds them to
-// it), then the other commands' (bitrate, bdrate, target, diff), each with
-// the document formats it is given in.
+// Returns all codes: docs/RESULTS_JSON.md table rows first (in table order),
+// followed by subcommand-specific codes (bitrate, bdrate, target, diff).
 std::span<const CodeFact> code_facts();
-// How many of code_facts are the table's rows.
+// Number of leading entries in code_facts() that correspond to the RESULTS_JSON.md table.
 std::size_t code_table_rows();
 
-// A JSON document as docs/RESULTS_JSON.md's table of them lists it, its
-// cells as there: its format (`2`, `"bitrate-1"`), what writes it, and its
-// schema (or "none").
+// Metadata for one CLI JSON document format (matching docs/RESULTS_JSON.md).
 struct DocumentFact {
     std::string_view format;
     std::string_view written_by;
@@ -46,14 +38,11 @@ struct DocumentFact {
 };
 std::span<const DocumentFact> document_facts();
 
-// A command's help as argparse lays it out, read back: its usage lines,
-// its description (the paragraph after the usage), each argument's entry
-// under "positional arguments:" and "options:" (its option strings or
-// name, the value it takes as shown, and its text: one entry may list
-// several options alike, "--cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}").
+// Parsed sections of a subcommand's `--help` text (usage, description, and
+// per-argument entries; one entry may document several related options together).
 struct HelpEntry {
     std::vector<std::string> names;
-    std::string value;  // "FILE", "{on,off}"; empty for a flag or a positional
+    std::string value;  // Metavar such as "FILE" or "{on,off}"; empty for flags/positionals.
     std::string text;
 };
 struct HelpFacts {
@@ -63,17 +52,14 @@ struct HelpFacts {
 };
 HelpFacts read_help(std::string_view help);
 
-// describe's format.
+// JSON format version tag for `describe`.
 inline constexpr const char* describe_format = "describe-1";
 
-// The command's document: document_head (describe-1), then "commands",
-// "metrics", "codes" and "documents". A command's whole help is not in it
-// (`<command> --help` prints it): its parts are.
+// Builds the `describe` JSON document (document_head + commands, metrics,
+// codes, documents). Omits raw full help strings in favor of structured parts.
 nlohmann::ordered_json describe_json();
 
-// Runs the describe command: prints describe_json, or with `json_path`
-// writes it there. Returns the exit code: 0, or 1 when the file could not
-// be written.
+// Runs `describe`: prints or writes describe_json(). Returns 0 on success, 1 on write error.
 int describe(const DescribeArguments& arguments);
 
 }  // namespace vml::cli

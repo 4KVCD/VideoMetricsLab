@@ -1,6 +1,5 @@
-// The settings command (PF-18): the settings exported to a file, scrubbed
-// of this PC's folders, GPU and window or complete; the weak segment
-// profiles alone; or a file of either imported (settings_transfer.h).
+// The `settings` subcommand (PF-18): exports full or machine-scrubbed settings,
+// exports weak-segment profiles, or imports either (settings_transfer.h).
 #pragma once
 
 #include "arguments.h"
@@ -8,10 +7,9 @@
 
 namespace vml::cli {
 
-// Runs it; returns the exit code: 0; 1 when a file could not be written; 2
-// when an import finds a profile name taken with other rules and
-// --on-conflict does not say what to do (UsageError: nothing imported); 4
-// when FILE can't be imported, or names a profile there is none of.
+// Runs `settings`; returns 0 on success, 1 on write failure, 2 on unresolved
+// profile name conflict without `--on-conflict`, or 4 if the input file is
+// unreadable or names a nonexistent profile.
 int settings_command(const SettingsArguments& arguments, const ChosenSettings& chosen);
 
 }  // namespace vml::cli

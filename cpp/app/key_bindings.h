@@ -1,10 +1,7 @@
-// The window's key and mouse bindings: one table of every action that has a
-// key (its id, where it works, its default keys), and the user's changes to
-// them from Settings > Shortcuts (Settings.key_bindings_json and
-// mouse_bindings_json). The window's shortcuts, the buttons' tooltips, the
-// list of keys (F1), Video Compare's keys and mouse, its key guide and the
-// Settings page all read them here, so none can say a key another doesn't
-// have.
+// Central registry of keyboard shortcuts and Video Compare mouse bindings
+// (persisted in Settings.key_bindings_json / mouse_bindings_json). Shared by
+// window shortcuts, tooltips, F1 help, Video Compare, KeyGuide, and Settings >
+// Shortcuts so all UI surfaces stay consistent.
 #pragma once
 
 #include <QKeySequence>
@@ -29,110 +26,96 @@ signals:
     void changed();
 };
 
-// Where an action's keys work.
+// Scope where an action's shortcuts are active.
 enum class KeyGroup {
-    window,         // anywhere in the window (its shortcuts)
-    tabs,           // anywhere: go to a tab
-    videos,         // the Videos table
-    graphs,         // the graphs of Metric Graphs, Worst Frames and the Bitrate Viewer, once one has the focus
-    video_compare,  // the Video Compare tab, unless a text box has the focus
-    // Worst Frames' lists: a key the tab keeps (fixed_keys), no action of the
-    // table's. Last, so the others' numbers (the Settings cards' object
-    // names) stay as they were; listed in key_groups()' order.
+    window,         // Global across the main window.
+    tabs,           // Global tab switching (Ctrl+1..8).
+    videos,         // Videos table.
+    graphs,         // Metric Graphs, Worst Frames, and Bitrate charts when focused.
+    video_compare,  // Video Compare tab (yields to focused text inputs).
+    // Worst Frames lists (fixed keys only, no customizable actions). Kept last
+    // to preserve existing Settings card object-name numbering; display order is
+    // defined by key_groups().
     worst_frames,
 };
 
-// Every group, in the order F1's list and Settings > Shortcuts show them:
-// the key table's, with Worst Frames after the graphs.
+// Display order of groups in the F1 shortcut list and Settings > Shortcuts.
 const std::vector<KeyGroup>& key_groups();
 
 struct KeyAction {
-    const char* id;  // stable: what settings.json names it by
+    const char* id;                      // Stable settings.json key.
     KeyGroup group;
-    const char* text;  // what it does (N_); none for a tab and 100%, which action_text names
-    std::vector<QKeySequence> defaults;  // at most two
+    const char* text;                    // Translatable label (N_), or nullptr when synthesized by action_text().
+    std::vector<QKeySequence> defaults;  // At most two default bindings.
 };
 
-// Every action that has a key, in the list's order. Video Compare's are also
-// the ones a mouse gesture can be given (mouse_actions).
+// All customizable key actions in display order (Video Compare actions are also assignable to mouse gestures).
 const std::vector<KeyAction>& key_actions();
 const KeyAction* key_action(std::string_view id);
 
-// What an action does, as the list says it (translated).
+// Localized label for `id`.
 QString action_text(std::string_view id);
-// The window's tabs, whose titles name the Go to a tab actions (tab_1 is
-// the first). Without, those are named by their ids.
+// Registers the main QTabWidget so `tab_1`..`tab_8` derive their labels from live tab titles.
 void name_tabs_by(QTabWidget* tabs);
-// A group's heading (translated).
+// Localized group heading.
 QString group_text(KeyGroup group);
-// Where a group's keys work, where its heading alone doesn't say
-// (translated); empty where it does.
+// Optional localized scope subtitle for groups whose heading is not self-explanatory.
 QString group_where(KeyGroup group);
 
-// A key the window keeps for itself, which can't be changed: Qt's own tab
-// keys, the keys that step the tabs inside a tab, the metric pills' arrows,
-// the graphs' menu keys, Worst Frames' Enter. F1's list and Settings > Shortcuts show them under
-// their group, after the actions.
+// Non-rebindable built-in shortcuts displayed alongside customizable actions
+// in F1 help and Settings > Shortcuts.
 struct FixedKey {
     KeyGroup group;
-    QString keys;    // as the system names them ("Ctrl+PgDown, Ctrl+PgUp")
-    QString action;  // translated
+    QString keys;    // Platform-formatted key text (e.g. "Ctrl+PgDown, Ctrl+PgUp").
+    QString action;  // Localized description.
 };
 std::vector<FixedKey> fixed_keys();
 
-// The keys an action has with `bindings`: the user's there, else its
-// defaults. Empty when unbound there.
+// Returns the active key sequences for `id` under `bindings` (user override or defaults; empty if unbound).
 using KeyBindings = std::map<std::string, std::vector<QKeySequence>>;
 std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bindings);
-// The keys an action has now (keys_with the bindings in use).
+// Returns the currently active key sequences for `id`.
 std::vector<QKeySequence> keys_for(std::string_view id);
-// Whether a key press is one of an action's keys (modifiers as pressed; the
-// keypad's left out; a symbol typed with Shift, as + is on many layouts, also
-// as the symbol alone).
+// Returns true if `event` matches any active binding for `id` (ignores KeypadModifier;
+// treats Shift+symbol like '+' as matching the bare symbol too).
 bool matches(const QKeyEvent& event, std::string_view id);
 
-// The user's changes (KeyBindings): changed actions only, each with its
-// keys (empty: unbound).
-// From and to settings.json's text. Unknown actions and keys Qt can't read
-// are left out, and so are keys refused and keys two actions would share
-// where both work: the user's are kept first, and a default an action loses
-// so leaves it changed. Each is logged.
+// Serializes/deserializes user overrides (changed actions only; empty vector = unbound).
+// parse_key_bindings() drops unknown/invalid/refused/clashing keys (user overrides
+// take precedence over defaults) and logs each dropped entry.
 KeyBindings parse_key_bindings(const std::string& json);
 std::string key_bindings_json(const KeyBindings& bindings);
 
-// The mouse in Video Compare: what each gesture does. Gestures by id, each to
-// an action id ("" for nothing).
+// Video Compare mouse gesture definitions (gesture ID -> default action ID, "" = none).
 struct MouseGesture {
     const char* id;
     const char* default_action;
 };
 const std::vector<MouseGesture>& mouse_gestures();
 QString gesture_text(std::string_view id);
-// The actions a gesture can be given, "" (nothing) first.
+// Action IDs assignable to mouse gestures, starting with "" (Nothing).
 const std::vector<std::string>& mouse_actions();
-using MouseBindings = std::map<std::string, std::string>;  // changed gestures only
+using MouseBindings = std::map<std::string, std::string>;  // Changed gestures only.
 MouseBindings parse_mouse_bindings(const std::string& json);
 std::string mouse_bindings_json(const MouseBindings& bindings);
-// The action a gesture does now ("" for nothing).
+// Returns the active action ID for `gesture` ("" if unbound).
 std::string action_for_gesture(std::string_view gesture);
 
-// The bindings in use from now on; key_bindings_signal() says so.
+// Activates new key/mouse bindings and emits key_bindings_signal()->changed().
 void use_bindings(KeyBindings keys, MouseBindings mouse);
 const KeyBindings& key_bindings();
 const MouseBindings& mouse_bindings();
-KeyBindingsSignal* key_bindings_signal();  // emits changed()
+KeyBindingsSignal* key_bindings_signal();  // Emits changed().
 
-// Why `keys` can't be given to an action of `group` ("" when it can): a key
-// the window keeps for itself (Tab, Esc, Copy and Paste, the developers'
-// keys), or, outside Video Compare, one that would stop typing in text boxes.
+// Returns a localized reason why `keys` cannot be bound in `group`, or empty if allowed
+// (rejects reserved window/system/editing/dev keys and plain typing keys outside Video Compare/Graphs).
 QString refused_key(const QKeySequence& keys, KeyGroup group);
-// The other action that has `keys` where `id`'s would work too: the same
-// group, or any group against a window-wide one. Nothing if none.
+// Returns the ID of another action whose active binding in an overlapping scope
+// already uses `keys`, or nullopt if there is no clash.
 std::optional<std::string> clashing_action(std::string_view id, const QKeySequence& keys,
                                            const KeyBindings& bindings);
 
-// The window's next-tab key, Ctrl+Tab (Control+Tab on macOS, where Command+Tab
-// is the system's app switcher: QuietTabWidget); `back`: with Shift.
+// Tab-cycling shortcut: Ctrl+Tab (Control+Tab via MetaModifier on macOS to avoid Command+Tab).
 inline QKeySequence next_tab_keys(bool back) {
 #ifdef Q_OS_MACOS
     const Qt::KeyboardModifiers held = back ? Qt::MetaModifier | Qt::ShiftModifier : Qt::MetaModifier;
@@ -142,13 +125,11 @@ inline QKeySequence next_tab_keys(bool back) {
     return QKeySequence(QKeyCombination(held, Qt::Key_Tab));
 }
 
-// Keys as the system names them ("Ctrl+O, Ctrl+P", in the window's language).
+// Formats key sequences in native text joined by ", ".
 QString keys_text(const std::vector<QKeySequence>& keys);
-// A key as Video Compare shows it on screen: the arrows as arrows, Space by
-// its name (translated), any other as the system names it.
+// Formats a single key for Video Compare keycaps (arrow glyphs, localized "Space", else native text).
 QString key_cap_text(const QKeySequence& keys);
-// Video Compare's line of its main keys ("S: Hold to see the source · ←/→:
-// Switch test video · Space: Play / pause"), from the keys in use.
+// One-line summary of primary Video Compare shortcuts for the bottom hint label.
 QString video_compare_hint();
 
 }  // namespace vml::app

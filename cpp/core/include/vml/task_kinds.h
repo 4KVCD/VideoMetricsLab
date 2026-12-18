@@ -1,17 +1,16 @@
-// What a video's task is (MetricTask, PassTiming). A kind is written as text only at its boundary, in the words it has
-// always been written in: the run record's "task".
+// Task categories for MetricTask and PassTiming, serialized as the "task" field
+// in run records.
 #pragma once
 
 #include <string_view>
 
 namespace vml {
 
-// What calculates a task's metrics: FFmpeg (the Vulkan engine's CPU-route
-// lane too, MetricTask::engine_lane), VMAF on the GPU, Vship's perceptual
-// metrics on the GPU, or SSIMULACRA2 and Butteraugli on the CPU.
+// Execution backend for a task: FFmpeg (including Vulkan engine CPU-route lane),
+// GPU VMAF, GPU Vship perceptual metrics, or CPU SSIMULACRA2/Butteraugli.
 enum class TaskKind { ffmpeg, gpu_vmaf, perceptual, perceptual_cpu };
 
-// As the run record writes it (PassTiming's "task").
+// Serializes TaskKind for run records (PassTiming "task" field).
 constexpr std::string_view task_kind_text(TaskKind kind) {
     switch (kind) {
     case TaskKind::gpu_vmaf:

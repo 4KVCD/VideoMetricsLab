@@ -1,12 +1,6 @@
-// The frame controls under a graph of frames, shared by Metric Graphs and the
-// Bitrate Viewer: Go to frame, and a frame range (issue #17) in two boxes of
-// its own, "Highlight range from frame: [ ] to frame: [ ]", with Clear range.
-// Where the tab gives its timeline (set_timeline: Metric Graphs), the same
-// in times under them, to the millisecond: "Go to time: [ ]" and "Highlight
-// range from time: [ ] to time: [ ]", kept in step with the frames.
-//
-// The widget keeps the range and its boxes; the tab it is in turns frames
-// into times on its own graph, shades the range and gives its statistics.
+// Frame and time navigation/range controls shared by Metric Graphs and Bitrate Viewer.
+// Manages "Go to frame" / "Highlight range from frame ... to frame ..." spinboxes, and optional
+// millisecond time boxes (enabled via set_timeline) kept in sync with frame numbers.
 #pragma once
 
 #include <QString>
@@ -29,49 +23,29 @@ class FrameControls : public QWidget {
 public:
     explicit FrameControls(QWidget* parent = nullptr);
 
-    // A graph's frames in time, for the time boxes: a frame's time, and the
-    // frame at a time, the first at it or after (`at_or_after`) or the last
-    // at it or before. A time typed to the millisecond is a frame's when it
-    // is within half a millisecond of it, as its time is shown.
+    // Bidirectional frame <-> time mapping provided by the host graph tab.
     struct Timeline {
         std::function<std::optional<double>(int frame)> time_of;
         std::function<std::optional<int>(double seconds, bool at_or_after)> frame_at;
     };
-    // Shows the time boxes, using `timeline` from then on.
     void set_timeline(Timeline timeline);
 
-    // A time typed in a time box, in seconds: [[h:]m:]s[.fff] ("1:02.5",
-    // "0:01:02.500", "62.5"; a comma for the point too); nothing for other
-    // text, or none typed.
+    // Parses [[h:]m:]s[.fff] (dot or comma decimal) into seconds, or std::nullopt on invalid input.
     static std::optional<double> parse_time(const QString& text);
-    // A time as the boxes show it, to the millisecond: 0:01:02.500.
+    // Formats seconds as h:mm:ss.mmm.
     static QString time_text(double seconds);
 
-    // The frames chosen, in order (the boxes' two ends either way round), or
-    // nothing until both boxes hold a frame: the whole video. Nothing while
-    // the range is in seconds.
+    // Ordered [start, end] frame range, or std::nullopt if incomplete or in seconds mode.
     std::optional<std::pair<int, int>> selected_frames() const;
-    // The range in seconds instead of frames, for lines whose frames are not
-    // the same times (videos of different frame rates, where frame 1000 is a
-    // moment of its own in each): the frame range boxes greyed with `why` as
-    // their tooltip, the time boxes and a drag (set_dragged_seconds) giving
-    // the range. A change of mode clears the range.
+    // Switches range selection to seconds (disabling frame range boxes with tooltip `why`) for
+    // multi-fps comparisons. Clears any active range on mode switch.
     void set_range_in_seconds(bool on, const QString& why = {});
     bool range_in_seconds() const { return in_seconds_; }
-    // The range in seconds chosen, in order, while range_in_seconds; nothing
-    // until both time boxes hold a time.
     std::optional<std::pair<double, double>> selected_seconds() const;
-    // A range dragged across the graph, in seconds (range_in_seconds).
     void set_dragged_seconds(double first, double last, bool finished);
-    // The frames the graph shows, lowest and highest: Go to frame cannot ask
-    // for one outside them, and the range boxes go as far, or to their own
-    // ends where those lie further out.
     void set_bounds(int lo, int hi);
-    // A range dragged across the graph, from frame `first` to `last`;
-    // `finished` once the drag ends (range_changed).
     void set_dragged_range(int first, int last, bool finished);
-    // No range, the boxes back to "—": clear() says so (range_changed),
-    // forget_range() does not (the tab has no videos left).
+    // Clears range (`clear()` emits range_changed(true); `forget_range()` stays silent).
     void clear();
     void forget_range();
 

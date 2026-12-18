@@ -10,24 +10,23 @@ namespace {
 
 const QChar ellipsis(0x2026);
 
-// Where a name's words meet: what a name is cut at, so a word is left out
-// whole or not at all.
+// Word-boundary delimiters so elision only drops whole words.
 bool separates(QChar c) { return c.isSpace() || QStringLiteral("-_.,+()[]{}").contains(c); }
 
-// Fewer characters than this left out is not worth the "…".
+// Minimum omitted characters to justify inserting "…".
 constexpr qsizetype least_left_out = 4;
 
 std::vector<QString> differing(const std::vector<QString>& names) {
     const QString& first = names.empty() ? QString() : names.front();
     if (std::all_of(names.begin(), names.end(), [&first](const QString& name) { return name == first; })) {
-        return names;  // one video, or nothing tells them apart
+        return names;  // single item or all identical
     }
     qsizetype shortest = first.size();
     for (const QString& name : names) {
         shortest = std::min(shortest, name.size());
     }
-    qsizetype start = shortest;  // the start they share
-    qsizetype end = shortest;    // the end they share
+    qsizetype start = shortest;  // length of common prefix
+    qsizetype end = shortest;    // length of common suffix
     for (const QString& name : names) {
         qsizetype same = 0;
         while (same < start && name[same] == first[same]) {
@@ -41,8 +40,8 @@ std::vector<QString> differing(const std::vector<QString>& names) {
         end = same;
     }
     end = std::min(end, shortest - start);
-    // Back to the start of the word the first difference is in, then one
-    // word more: "…CRF 20", not "…20".
+    // Step back to the start of the differing word, plus one preceding word
+    // for context (e.g. "…CRF 20" rather than "…20").
     while (start > 0 && !separates(first[start - 1])) {
         --start;
     }
@@ -52,7 +51,7 @@ std::vector<QString> differing(const std::vector<QString>& names) {
     while (start > 0 && !separates(first[start - 1])) {
         --start;
     }
-    // The shared end from a word's edge.
+    // Trim common suffix back to a word boundary.
     while (end > 0 && !separates(first[first.size() - end])) {
         --end;
     }
@@ -70,7 +69,7 @@ std::vector<QString> differing(const std::vector<QString>& names) {
     for (const QString& name : names) {
         const QString middle = name.mid(start, name.size() - start - end).trimmed();
         if (middle.isEmpty()) {
-            return names;  // a name of only separators past the start shared
+            return names;  // fallback if a name has only separators left
         }
         shown.push_back((start > 0 ? QString(ellipsis) : QString()) + middle +
                         (end > 0 ? QString(ellipsis) : QString()));
@@ -84,7 +83,7 @@ QString ends(const QString& name, int start, int end) {
     }
     qsizetype head = start;
     if (head > 0 && name[head - 1].isHighSurrogate()) {
-        ++head;  // the whole character
+        ++head;  // avoid splitting a UTF-16 surrogate pair
     }
     qsizetype tail = name.size() - end;
     if (tail < name.size() && name[tail].isLowSurrogate()) {

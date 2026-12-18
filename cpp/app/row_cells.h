@@ -1,9 +1,6 @@
-// What the Videos table's cells show (the window's test videos): its
-// columns, and each kind of cell's look as a value, built from a row by the
-// functions here and shown by VideosTable (videos_table.h), which writes it
-// to the cell's item with the same calls in the same order the window made
-// them before: a theme switch (theme::recolour) and a screen reader read the
-// roles exactly as written.
+// Column indices and cell presentation models for the Videos table.
+// Pure functions here compute cell looks from RowData; VideosTable applies them to
+// QTableWidgetItems using the exact Qt roles expected by theme::recolour and screen readers.
 #pragma once
 
 #include <QColor>
@@ -19,9 +16,8 @@ namespace vml::app {
 
 class RowMetrics;
 
-// The test-video table's columns, by their stable physical index: a new column goes last, so that every other keeps its
-// index. The order they are shown in comes from metric_columns(), the order every list of metrics is in (shown_metrics,
-// metric_order.h).
+// Stable physical column indices for the Videos table (append new columns at the end).
+// Visual display order of metric columns comes from metric_columns() / shown_metrics().
 enum Column : int {
     col_check,
     col_path,
@@ -48,9 +44,8 @@ enum Column : int {
     col_cambi,
     col_ciede2000,
     col_vmaf_yuv,
-    // The planes of the metrics of the three planes (MetricDefinition::
-    // plane_of), shown beside their metric with Add/remove metrics' "Y, U
-    // and V of the YUV metrics".
+    // Per-plane columns (Y, U, V) for YUV metrics (MetricDefinition::plane_of),
+    // toggled via Add/remove metrics > "Y, U and V of the YUV metrics".
     col_psnr_yuv_y,
     col_psnr_yuv_u,
     col_psnr_yuv_v,
@@ -66,65 +61,62 @@ enum Column : int {
     col_vmaf_yuv_y,
     col_vmaf_yuv_u,
     col_vmaf_yuv_v,
-    // A row's remove mark (RemoveMarkDelegate), shown first.
+    // Row remove button (RemoveMarkDelegate), visually moved to the first column.
     col_remove,
     column_count,
 };
 
-// A table column bound to one metric.
+// Maps a table column index to its metric key.
 struct MetricColumn {
     int column;
     const char* key;
 };
 
-// The metric columns, in the order the table shows them.
+// Returns metric columns in their current display order.
 const std::vector<MetricColumn>& metric_columns();
 
-// The metric column at `column`, or nothing for another column.
+// Returns the MetricColumn for `column`, or nullptr for non-metric columns.
 const MetricColumn* metric_column_of(int column);
 
-// A metric cell's score, as compared by Highlight best/worst scores:
-// nothing where it shows none to compare.
+// Item data role storing a cell's numeric score for best/worst score highlighting
+// (unset when the cell has no comparable score).
 constexpr int score_role = Qt::UserRole;
 
-// "1920x1080".
+// Formats dimensions as "WIDTHxHEIGHT" (e.g. "1920x1080").
 QString size_text(int width, int height);
 
-// How a look sets a cell's text colour. theme::foreground stores a QColor
-// (or clears the role), an item's setForeground a QBrush; recolour
-// reads both, and the cells keep the kind each one had.
+// Describes how a cell's foreground color should be written.
+// theme::foreground stores a QColor (or clears the role) while setForeground stores a QBrush;
+// theme::recolour inspects both, so each cell preserves the write mode it expects.
 struct CellForeground {
     enum class Write {
-        keep,    // left as it is
-        clear,   // theme::foreground(nullopt): the text's own colour
-        colour,  // theme::foreground(colour)
-        brush,   // setForeground(colour)
+        keep,    // Leave unchanged
+        clear,   // Clear via theme::foreground(std::nullopt) to use default text color
+        colour,  // Set QColor via theme::foreground(colour)
+        brush,   // Set QBrush via item->setForeground(colour)
     };
     Write write = Write::keep;
     QColor colour;
 };
 
-// A metric cell: its score (bold, with the other implementation's or build's
-// mark where it is on another scale), a plane's empty cell, "n/a" for a
-// metric the row cannot have, or a tick box ("Failed" where it failed).
+// Presentation model for a metric cell: numeric score (with backend/build tag when on a
+// different scale), empty plane cell, "n/a" when unavailable, or a checkbox ("Failed" on error).
 struct MetricCellLook {
     enum class Kind { score, plane, unavailable, tick };
     Kind kind = Kind::tick;
     QString text;
     QString tooltip;
-    bool ticked = false;          // tick: the box's state
-    std::optional<double> score;  // score: compared by best/worst (score_role); none on another scale
+    bool ticked = false;          // Checkbox state when kind == Kind::tick
+    std::optional<double> score;  // Comparable score for score_role (nullopt if on another scale/build)
     CellForeground foreground;
 };
-// The cell of `metric` for `row_data`. `cvvdp_elsewhere`: the CVVDP scores
-// saved for other displays (MainWindow::cvvdp_elsewhere_note), said in an
-// empty CVVDP cell's tooltip.
+// Computes the presentation model for `metric` on `row_data`.
+// `cvvdp_elsewhere` is appended to empty CVVDP tooltips to list scores saved for other displays.
 MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& metric, const RowMetrics& metrics,
                                 const QString& cvvdp_elsewhere);
 
-// The File name cell: the name, the full path then the row's state and any
-// detail in the tooltip, the warning glyph where frames may be compared out
-// of step, and a colour for the two states nothing else on the row shows.
+// Presentation model for the File name cell: basename, full path + status/warnings tooltip,
+// out-of-sync warning glyph, and foreground color for failed or stale-result rows.
 struct NameLook {
     QString text;
     QString tooltip;
@@ -133,36 +125,30 @@ struct NameLook {
 };
 NameLook name_look(const RowData& row_data, RowState state);
 
-// The Black bars cell: whether the test video has black bars, with the
-// crops in the tooltip; muted while it is not known yet or not checked.
+// Presentation model for the Black bars cell (status text, crop details tooltip, muted color when pending/off).
 struct BarsLook {
     QString text;
     QString tooltip;
     CellForeground foreground;
 };
-// `probe_failed`: the video could not be read.
+// Computes the Black bars cell look (`probe_failed` is true if probing the video failed).
 BarsLook black_bars_look(const RowData& row_data, bool probe_failed);
 
-// The Scaling cell: its short tag, the full explanation for its tooltip, and
-// whether it warns (the app's warning glyph beside it).
+// Presentation model for the Scaling cell: short tag, tooltip explanation, and warning glyph flag.
 struct ScalingNote {
     QString tag;
     QString explanation;
     bool warns = false;
 };
-// Which of the two videos is resized to match the other, when their sizes
-// differ: before a run against `read_reference` (the reference as the
-// window read it), after one as the run compared them; nothing before both
-// are read.
+// Determines which video is scaled to match the other (using actual run crops after a run,
+// or row options against `read_reference` before a run). Empty if either video is not yet probed.
 ScalingNote resize_mismatch(const RowData& row_data, const std::optional<VideoInfo>& read_reference);
 
-// The Media info cell, as the window composes it (with the alignment and
-// film grain notes): what is set, the rest left as it is.
+// Partial update model for the Media info cell (only populated optional fields are written).
 struct InfoLook {
     std::optional<QString> text;
     std::optional<QString> tooltip;
-    // The warning glyph, and the sign a screen reader reads before the
-    // cell's text; none: left as they are.
+    // Warning glyph and screen-reader prefix flag; nullopt leaves unchanged.
     std::optional<bool> warns;
     CellForeground foreground;
 };

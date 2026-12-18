@@ -1,5 +1,5 @@
-// numpy's .npy arrays and .npz files (zip archives of them), which the saved scores are kept in (metric_cache.h). Only
-// what those files hold: one-dimensional and scalar arrays of little-endian integers and floats, and Unicode text.
+// Minimal NumPy `.npy` / `.npz` reader and writer for metric_cache.h
+// (supports 1D/scalar little-endian ints/floats and `<U` Unicode scalars).
 #pragma once
 
 #include <cstddef>
@@ -13,38 +13,32 @@
 
 namespace vml {
 
-// One array: numpy's type of its items ("<i4", "<f8", "<U400"), its shape
-// (empty for a scalar) and its bytes, in C order.
+// In-memory representation of a NumPy array (`descr` e.g. "<i4", "<f8", "<U400",
+// empty `shape` for scalars, C-order raw `data`).
 struct NpyArray {
     std::string descr;
     std::vector<std::size_t> shape;
     std::string data;
 };
 
-// Arrays of the types that scores are saved in: frame numbers as 32-bit integers, times as 64-bit floats, scores as
-// 32-bit floats, a whole-video score as a 64-bit float scalar, and text as a Unicode scalar (numpy's '<U', 4 bytes a
-// character).
+// Constructors for the array types stored in cached score `.npz` files.
 NpyArray npy_int32(const std::vector<int>& values);
 NpyArray npy_float64(const std::vector<double>& values);
 NpyArray npy_float32(const std::vector<float>& values);
 NpyArray npy_float64_scalar(double value);
 NpyArray npy_text(std::string_view utf8);
 
-// An array's items as numbers, whatever integer or float type it was saved
-// in (numpy converts them the same way); nothing for another type.
+// Converts any numeric `.npy` array to doubles, or std::nullopt for non-numeric types.
 std::optional<std::vector<double>> npy_numbers(const NpyArray& array);
 
-// A Unicode scalar's text as UTF-8, as numpy's item() gives it (the padding
-// of NUL characters at its end dropped); nothing for another kind of array.
+// Decodes a `<U` Unicode scalar to UTF-8 (trimming trailing NULs), or std::nullopt.
 std::optional<std::string> npy_text_value(const NpyArray& array);
 
-// Every array of an .npz file, by name ("frame" for frame.npy), as np.load
-// reads it; nothing if the file cannot be read or holds anything else.
+// Reads all `.npy` members of an `.npz` archive keyed by stem name, or std::nullopt on error.
 std::optional<std::map<std::string, NpyArray>> read_npz(const std::filesystem::path& path);
 
-// The bytes of an .npz file of `arrays`, in their order, as
-// np.savez_compressed writes one: a zip archive of deflated .npy files.
-// Throws std::runtime_error if miniz cannot build the archive.
+// Serializes `arrays` into a deflated `.npz` zip archive (compatible with
+// `np.savez_compressed`). Throws std::runtime_error on compression failure.
 std::string npz_bytes(const std::vector<std::pair<std::string, NpyArray>>& arrays);
 
 }  // namespace vml

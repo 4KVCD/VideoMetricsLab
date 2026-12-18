@@ -1,5 +1,4 @@
-// The words the window says of a run beside its counts (window_run.h) and the progress button (run_badge.h): a running
-// video's (video_words.h) in the window's language, and what was done instead where a GPU or a decoder failed.
+// Localization bridge for core run-progress wording (video_words.h) and backup-method notes.
 #pragma once
 
 #include <QString>
@@ -11,11 +10,10 @@
 
 namespace vml::app {
 
-// The English of video_words.h in the window's language.
+// Returns a Wording adapter that translates video_words.h templates via app::tr.
 const Wording& window_wording();
 
-// What was done instead for a video, under its row's scores: "Backup method
-// used:", and a line for each.
+// Formats a bulleted "Backup method used:" block for a video's row tooltip.
 QString backup_lines(const std::vector<BackupUsed>& backups);
 
 }  // namespace vml::app

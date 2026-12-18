@@ -34,9 +34,8 @@ bool ticked(const std::vector<std::string>& items, const char* item) {
     return std::find(items.begin(), items.end(), item) != items.end();
 }
 
-// A value made once, by the first that asks for it, on its thread: a quick
-// save's JSON and CSV files of one document or summary, made on the write
-// queue's thread as the first of them is written.
+// Thread-safe lazy memoizer: computes a shared document/summary once on the write thread when
+// quick-saving both JSON and CSV formats, then releases the generator closure.
 template <typename T>
 class MadeOnce {
 public:
@@ -567,10 +566,8 @@ void Exports::when_ready(Plan plan, bool automatic, std::function<void(MakeFiles
 SavedBitrates Exports::saved_bitrates(std::vector<BundleVideo>& videos,
                                       const std::vector<std::filesystem::path>& folders,
                                       const std::filesystem::path& reference) const {
-    // The file at a path is read by the Bitrate tab, which knows files by
-    // their path, only where it is the one the scores were saved for. Issue
-    // #134: a newer encode under the same name had its bitrate drawn beside
-    // the older one's scores.
+    // Use saved bitrates whenever the file on disk no longer matches the scored comparison's hash
+    // (prevents plotting a newer overwrite's bitrate against older saved scores).
     return vml::app::saved_bitrates(
         videos, folders, reference, saved_file_at,
         [base = cache_folder_of(settings_)](const std::filesystem::path& folder, bool is_reference,

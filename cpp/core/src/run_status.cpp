@@ -1,6 +1,5 @@
-// What a run says of itself (run_status.h): its status texts, kept as JSON
-// across a child process, the notes on what fell back, and the black bars'
-// detection progress.
+// Run status formatting, JSON IPC serialization, fallback notes, and black-bar
+// detection progress reporting (run_status.h).
 #include "vml/run_status.h"
 
 #include <nlohmann/json.hpp>
@@ -25,7 +24,7 @@ namespace vml {
 
 namespace {
 
-// The log of the runs, as ffmpeg_run.cpp's (its name a constant: no state).
+// Shares the "vml.vmaf_runner" logger name with ffmpeg_run.cpp.
 const app_log::Logger logger("vml.vmaf_runner");
 
 }  // namespace
@@ -96,7 +95,7 @@ RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& sou
 
 void distrust_failed_decoder(const GpuDecodeFailedError& error, const StatusCallback& on_status) {
     if (!error.gpu_decoder()) {
-        return;  // the file's reading failed, or the app's own software decoder: nothing says the GPU is wrong
+        return;  // container/file read or software decode error: do not blame GPU decoding
     }
     distrust_gpu_decoding(error.what());
     if (on_status) {
@@ -267,15 +266,14 @@ struct DetectionStatus::Ticker {
     StatusCallback on_status;
     std::string step;
     std::vector<std::filesystem::path> videos;
-    std::vector<std::optional<DetectionProgress>> seen;  // each video's last progress seen
-    std::optional<std::pair<long long, long long>> said;  // the previews done and whole seconds left last said
+    std::vector<std::optional<DetectionProgress>> seen;   // last progress observed per video
+    std::optional<std::pair<long long, long long>> said;  // last emitted (previews_done, whole_seconds_left)
     std::mutex mutex;
     std::condition_variable woken;
     bool stopping = false;
     std::thread thread;
 
-    // Says the videos' progress where it changed since it was last said; the first time, that the check goes on,
-    // even where no progress can be told.
+    // Polls per-video detection progress and emits a status update whenever counts or ETA change.
     void tick() {
         long long done = 0;
         long long total = 0;
@@ -284,7 +282,7 @@ struct DetectionStatus::Ticker {
             if (const std::optional<DetectionProgress> now = detection_progress(videos[at])) {
                 seen[at] = now;
             } else if (seen[at]) {
-                seen[at]->done = seen[at]->total;  // seen, and over
+                seen[at]->done = seen[at]->total;  // detection for this video finished
             }
             if (const std::optional<DetectionProgress>& progress = seen[at]) {
                 done += progress->done;
@@ -312,7 +310,7 @@ struct DetectionStatus::Ticker {
             lock.unlock();
             try {
                 tick();
-            } catch (const std::exception& error) {  // on a thread of its own: it would end the process
+            } catch (const std::exception& error) {  // catch on worker thread to avoid std::terminate
                 logger.warning("Black-bar detection's progress is no longer said: " + std::string(error.what()));
                 return;
             }
@@ -347,13 +345,13 @@ DetectionStatus::~DetectionStatus() {
         ticker_->stopping = true;
     }
     ticker_->woken.notify_all();
-    ticker_->thread.join();  // its last status said before the caller's next
+    ticker_->thread.join();  // ensure final progress tick finishes before caller emits next status
     if (!ticker_->said) {
         return;
     }
-    try {  // else the line would go on saying it while the pass starts
+    try {  // clear the black-bar status line while the scoring pass starts
         ticker_->on_status({"The check for black bars has ended"});
-    } catch (const std::exception& error) {  // the run goes on, or fails, as it was
+    } catch (const std::exception& error) {  // never throw from destructor
         logger.warning("The end of the check for black bars was not said: " + std::string(error.what()));
     }
 }

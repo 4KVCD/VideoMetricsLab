@@ -1,13 +1,8 @@
-// How Video Compare's native playback shows its frames: the app's own Direct3D 11 presenter
-// (resources/native/d3d11_tonemap.dll, native/d3d11_tonemap.cpp) draws them into a swapchain in a window of its own
-// over the view, on the decoders' device, taking one frame per display refresh. On macOS, Metal draws them into a
-// CAMetalLayer in a view of its own over the view (native_presentation_mac.mm), with the same shading.
+// Paced GPU presenter for Video Compare's native playback: D3D11 swapchain via
+// d3d11_tonemap.dll on Windows, CAMetalLayer on macOS (native_presentation_mac.mm).
 //
-// A thread waits, holding no lock, until the swapchain can take a frame, and
-// only then takes the device's lock to draw the frame that is due. The
-// decoders need the same lock for each frame. Don't hold it while waiting
-// for the display: the decoders then stall (by up to 40 ms), and 120 fps
-// video shows about 100 frames a second.
+// A dedicated presenter thread waits lock-free for the next swapchain/drawable
+// slot and acquires the device lock only while drawing, preventing decoder stalls.
 #pragma once
 
 #include <QString>
@@ -32,20 +27,17 @@ namespace vml::app {
 
 class NativeDevice;
 
-// The native window drawn into: an HWND on Windows, an NSView on macOS (a
-// widget's winId()).
+// Native host handle: HWND on Windows, NSView* on macOS (from QWidget::winId()).
 #ifdef _WIN32
 using NativeWindowHandle = HWND__*;
 #else
 using NativeWindowHandle = void*;
 #endif
 
-// What native playback shows its frames with: the presenter (or the tests'
-// stand-in).
+// Abstract frame output interface implemented by NativePresentation (and test fakes).
 class NativeOutput {
 public:
-    // The part of a frame drawn (x, y, width, height in its pixels), and where
-    // in the window (device pixels).
+    // Source crop rect (frame pixels) and destination rect (device pixels), as {x, y, w, h}.
     struct Placement {
         std::array<int, 4> source{};
         std::array<int, 4> target{};
@@ -53,24 +45,22 @@ public:
     };
 
     virtual ~NativeOutput() = default;
-    // Shows `frame` at the next display refresh, as `placement` says, shaded
-    // as `shading` says (shading_parameters) or as it comes.
+    // Queue `frame` for the next display refresh with optional HDR/tonemap `shading`.
     virtual void present(NativeFramePtr frame, const Placement& placement,
                          const std::optional<std::array<float, 16>>& shading) = 0;
-    // Why drawing stopped, if it did.
+    // Non-empty if presentation stopped due to an error.
     virtual std::optional<QString> error() const = 0;
 };
 
 class NativePresentation : public NativeOutput {
 public:
-    // Whether the presenter is bundled; why not, when it is not.
+    // Returns an error message if the presenter is unavailable, or nullopt if usable.
     static std::optional<QString> unavailable();
-    // Compiles the presenter's shaders ahead of the first presenter, once per
-    // process: otherwise the first opening of a pair takes 10 ms longer.
+    // Pre-compile presenter shaders once per process (~10 ms saved on first open).
     static void prepare();
 
-    // Draws on `device` over `window`, into a 10-bit swapchain for an HDR
-    // display. Throws std::runtime_error when the presenter cannot start.
+    // Create a presenter over `window` on `device` (10-bit swapchain if `hdr_display`).
+    // Throws std::runtime_error on failure.
     NativePresentation(std::shared_ptr<NativeDevice> device, NativeWindowHandle window, bool hdr_display);
     ~NativePresentation() override;
     NativePresentation(const NativePresentation&) = delete;
@@ -79,7 +69,7 @@ public:
     void present(NativeFramePtr frame, const Placement& placement,
                  const std::optional<std::array<float, 16>>& shading) override;
     std::optional<QString> error() const override;
-    // The presenter drawing, for the status line.
+    // Presenter display name for the status line.
 #ifdef _WIN32
     static QString name() { return QStringLiteral("Direct3D 11"); }
 #else
@@ -91,12 +81,10 @@ private:
         NativeFramePtr frame;
         Placement placement;
         std::optional<std::array<float, 16>> shading;
-        // Its time in its video after that of the frame handed over before it
-        // (dropped or drawn).
+        // PTS delta from the previous handed-over frame (dropped or drawn).
         std::int64_t step_ns;
-        std::chrono::steady_clock::time_point handed;  // when it was handed over
+        std::chrono::steady_clock::time_point handed;
     };
-    // The presenter takes the window's present size.
     void follow_window();
     void present_paced();
     void draw(const Due& due);
@@ -107,13 +95,11 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable due_ready_;
     std::deque<Due> due_;
-    // The time in its video of the frame handed over last.
-    std::int64_t handed_ns_ = 0;
+    std::int64_t handed_ns_ = 0;  // PTS of last handed-over frame.
     bool stopping_ = false;
     std::optional<QString> error_;
 #ifndef _WIN32
-    // The layer's drawable being drawn (an id<CAMetalDrawable>), on the
-    // presenting thread.
+    // Active id<CAMetalDrawable> during draw() on the presenter thread.
     void* current_drawable_ = nullptr;
 #endif
     std::thread thread_;

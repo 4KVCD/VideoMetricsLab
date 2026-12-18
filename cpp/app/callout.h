@@ -1,16 +1,9 @@
-// The answer to a click that can't do what it asks yet, where the click was
-// (issue #239's "Can't start yet", pattern 1): a small popup over the control
-// clicked, with an arrow to it, saying why in a bold line and a line of
-// text, and offering the fix as a button where there is one (Browse...,
-// Check all). The controls that need attention are edged in the accent while
-// it is open. It replaces a dialog: as visible, but nothing waits on it.
+// Non-blocking popup callout anchored to a control (see docs/ARCHITECTURE.md, "Asking and telling
+// the user"). Displays a bold title, explanation, and optional one-click fix button, while
+// outlining the anchor and any related controls in the theme accent colour.
 //
-// A popup (PopupPanel, Qt::Popup), so it closes on a press anywhere else,
-// which still lands where it was made, on Esc, and on its button, which
-// then does its fix. The keys go to it while it is open, as to Add/remove
-// metrics' panel: its button has the focus (Space or Enter presses it), and
-// a screen reader is told its two lines as it opens. Once closed, the focus
-// is where it was before. One at a time: a new one closes the last.
+// Built on PopupPanel (Qt::Popup): dismisses on outside click, Esc, or action click, restores
+// focus on close, announces itself to screen readers, and allows at most one open callout at a time.
 #pragma once
 
 #include <QPointer>
@@ -31,35 +24,29 @@ class Callout : public PopupPanel {
     Q_OBJECT
 
 public:
-    // Its button: the text, and what it does, once the callout has closed.
+    // Optional fix button shown in the callout; `run` executes after the callout closes.
     struct Action {
         QString label;
         std::function<void()> run;
     };
 
-    // A control to edge in the accent while the callout is open: the whole
-    // control, edged just outside it; or `area` of it (in its coordinates:
-    // a table's row, a column of tick boxes), edged just inside that.
+    // Control (or sub-rect in widget coordinates via `area`) to outline in the accent colour.
     struct Outlined {
         QWidget* widget = nullptr;
         std::function<QRect()> area = {};
     };
 
-    // Opens a callout over `anchor` (under it where there is no room above),
-    // its arrow pointing at it; the anchor is edged too, as the control the
-    // answer is to. `outlined` are edged with it. Returns it: it deletes
-    // itself once closed.
+    // Opens a self-deleting callout above `anchor` (or below if insufficient room), outlining
+    // `anchor` and `outlined`. Closes any previously open callout.
     static Callout* open(QWidget* anchor, const QString& title, const QString& text,
                          std::optional<Action> action = std::nullopt, std::vector<Outlined> outlined = {});
 
-    // The one open, if any.
     static Callout* current();
 
     QString title() const;
     QString text() const;
     QPushButton* action_button() const { return button_; }
-    // The widgets drawing the accent edges, one per control (the anchor's
-    // first): for the tests.
+    // Active accent-outline overlay widgets (anchor's first); exposed for tests.
     std::vector<QWidget*> outlines() const;
 
 protected:
@@ -71,12 +58,9 @@ protected:
 private:
     Callout(QWidget* anchor, const QString& title, const QString& text, std::optional<Action> action);
 
-    // Its labels' colours, from the theme in use (as it opens, and on a
-    // change of theme while it is open).
     void apply_colours();
-    // Placed over the anchor (or under it), on its screen.
     void place();
-    // The card's outline with its arrow, in the callout's coordinates.
+    // Rounded card path united with its pointer arrow, in local widget coordinates.
     QPainterPath shape() const;
 
     QPointer<QWidget> anchor_;
@@ -85,8 +69,8 @@ private:
     QPushButton* button_ = nullptr;
     std::function<void()> run_;
     std::vector<QPointer<QWidget>> outlines_;
-    bool below_ = false;  // under the anchor, its arrow pointing up
-    int arrow_x_ = 0;     // where the arrow's tip is, from the callout's left
+    bool below_ = false;  // True when placed below the anchor (arrow points up)
+    int arrow_x_ = 0;     // Arrow tip X offset from the callout's left edge
 };
 
 }  // namespace vml::app

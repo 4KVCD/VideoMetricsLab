@@ -12,8 +12,7 @@ namespace vml {
 
 namespace {
 
-// \uXXXX for a code point up to U+FFFF, in lower-case hex as Python writes
-// it.
+// Appends a lowercase \uXXXX escape (matching Python's json.dumps).
 void append_escape(std::string& out, unsigned code) {
     constexpr char digits[] = "0123456789abcdef";
     out += "\\u";
@@ -22,9 +21,8 @@ void append_escape(std::string& out, unsigned code) {
     }
 }
 
-// The length of the well-formed UTF-8 sequence at `at`, or 0 if there is
-// none there: Python's decoder rejects the same (overlong forms,
-// surrogates, past U+10FFFF).
+// Returns the byte length of a valid UTF-8 sequence at `at`, or 0 if invalid
+// (rejecting overlong encodings, surrogates, and code points > U+10FFFF).
 std::size_t sequence_length(const std::string& text, std::size_t at) {
     const auto byte_at = [&text](std::size_t i) { return static_cast<unsigned char>(text[i]); };
     const unsigned char lead = byte_at(at);
@@ -39,7 +37,7 @@ std::size_t sequence_length(const std::string& text, std::size_t at) {
             return 0;
         }
     }
-    // The second byte's range after these leads.
+    // Validate constrained second-byte ranges for boundary lead bytes.
     const unsigned char second = byte_at(at + 1);
     if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) || (lead == 0xF0 && second < 0x90) ||
         (lead == 0xF4 && second > 0x8F)) {
@@ -48,8 +46,8 @@ std::size_t sequence_length(const std::string& text, std::size_t at) {
     return length;
 }
 
-// A string in quotes, escaped as Python's ensure_ascii does: every character
-// outside the printable ASCII ones as \uXXXX.
+// Writes a JSON string matching Python's ensure_ascii=True (non-printable ASCII
+// and non-ASCII characters encoded as \uXXXX).
 void write_string(std::string& out, const std::string& text) {
     out += '"';
     for (std::size_t i = 0; i < text.size();) {
@@ -89,14 +87,13 @@ void write_string(std::string& out, const std::string& text) {
         }
         const std::size_t length = sequence_length(text, i);
         if (length == 0) {
-            // A byte that is not UTF-8 (a POSIX file name can hold any): as
-            // Python shows a byte it could not decode, \udcXX.
+            // Encode invalid UTF-8 bytes as lone surrogate escapes (\udcXX), matching
+            // Python's surrogateescape error handler for raw POSIX filenames.
             append_escape(out, 0xDC00 + byte);
             ++i;
             continue;
         }
-        // A character past ASCII: its code point, as \uXXXX or a surrogate
-        // pair.
+        // Decode non-ASCII UTF-8 code point and emit \uXXXX (or a UTF-16 surrogate pair).
         unsigned code = byte & (length == 4 ? 0x07 : length == 3 ? 0x0F : 0x1F);
         for (std::size_t k = 1; k < length; ++k) {
             code = (code << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
@@ -179,10 +176,9 @@ void write_value(std::string& out, const nlohmann::ordered_json& value, int inde
     }
 }
 
-// `value` on one line, with `item_separator` between items and
-// `key_separator` after keys, refusing NaN and infinities (allow_nan=False).
-// A sorted json's keys come in the order Python's sort_keys gives (UTF-8's
-// byte order is the code points' order); an ordered one's in their order.
+// Serializes `value` on one line using `item_separator` and `key_separator`,
+// rejecting NaN/Infinity (matching Python's allow_nan=False). Sorted nlohmann::json
+// orders keys by UTF-8 byte order (identical to Python's sort_keys=True).
 template <typename Json>
 void write_flat(std::string& out, const Json& value, std::string_view item_separator, std::string_view key_separator) {
     switch (value.type()) {
@@ -239,7 +235,7 @@ void write_flat(std::string& out, const Json& value, std::string_view item_separ
 
 std::string python_json_readable(std::string text) {
     if (text.find("\\udc") == std::string::npos) {
-        return text;  // nearly always
+        return text;  // fast path: almost all JSON has no surrogateescape sequences
     }
     std::string readable;
     readable.reserve(text.size());
@@ -250,7 +246,7 @@ std::string python_json_readable(std::string text) {
             continue;
         }
         if (text[at + 1] != 'u' || at + 6 > text.size()) {
-            readable.append(text, at, 2);  // another escape, whose second character is not one to read as a start
+            readable.append(text, at, 2);  // non-\u escape: copy both chars so the second isn't re-parsed
             at += 2;
             after_first_of_a_pair = false;
             continue;

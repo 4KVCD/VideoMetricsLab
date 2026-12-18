@@ -1,5 +1,4 @@
-// A program's standard error handed on a line at a time
-// (ProcessOptions::on_error_line), from the pieces the pipe gives it in.
+// Line-buffered splitter for streaming child stderr chunks to ProcessOptions::on_error_line.
 #pragma once
 
 #include <functional>
@@ -13,7 +12,7 @@ class ErrorLines {
 public:
     explicit ErrorLines(std::function<void(std::string_view)> on_line) : on_line_(std::move(on_line)) {}
 
-    // Hands on each line `written` completes, without its line ending.
+    // Appends `written` and invokes `on_line_` for each complete line (without trailing \r\n or \n).
     void add(std::string_view written) {
         if (!on_line_) {
             return;
@@ -27,7 +26,7 @@ public:
         partial_.erase(0, start);
     }
 
-    // Hands on the last line, when the program ended it without a line ending.
+    // Flushes any remaining partial line at EOF when the stream lacked a trailing newline.
     void finish() {
         if (on_line_ && !partial_.empty()) {
             hand_on(partial_);

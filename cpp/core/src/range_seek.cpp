@@ -10,24 +10,22 @@ namespace vml {
 
 namespace {
 
-constexpr double shortest_seek_seconds = 30;  // nearer the start, decoding the pictures costs less than the checks
-// Where a seek aims, in pictures past the range's first: under half a picture, so that a keyframe at the range is
-// reached through a container's millisecond timestamps, and the picture after it is not.
+constexpr double shortest_seek_seconds = 30;  // below 30 s, linear decode is cheaper than seek verification
+// Aim slightly past the target frame (< 0.5 frame) so millisecond container timestamps
+// still hit a keyframe right at `decode_start` without overshooting to the next frame.
 constexpr double aim_past_picture = 0.4;
-// The second aim, where the first's landing is refused (seek_aims).
+// Backoff offset for the second seek attempt if the first lands past the range.
 constexpr double early_seconds = 2;
-// How far from a whole number a picture's position on the grid may be: a
-// container's millisecond timestamps are at most half a millisecond off, 0.06 of
-// a picture at 120 fps.
+// Tolerance (in frames) for matching a PTS to the constant-FPS grid; millisecond
+// timestamps deviate by at most 0.5 ms (0.06 frames at 120 fps).
 constexpr double grid_tolerance = 0.25;
-// Reading a file through against decoding pictures: a 1.6 GB film was read in 7.3 s
-// (220 MB/s, a hard disk); NVIDIA's decoder decodes about 300 pictures of 4K a
-// second alone. Above this many pictures per MB, decoding them costs more.
+// Break-even ratio for scanning packet headers vs decoding (~220 MB/s disk read vs
+// ~300 fps 4K hardware decode); above 1.5 frames/MB, packet counting is faster.
 constexpr double pictures_per_megabyte_to_count = 1.5;
 
 double as_number(Rational rational) { return static_cast<double>(rational.numerator) / rational.denominator; }
 
-// The timestamp's position on the grid, in pictures.
+// Converts a PTS offset from `first_pts` into a fractional frame index.
 double grid_position(long long pts, long long first_pts, Rational time_base, Rational frame_rate) {
     return static_cast<double>(pts - first_pts) * as_number(time_base) * as_number(frame_rate);
 }
@@ -111,8 +109,8 @@ void PicturesBeforeRange::take_origin() {
 PicturesBeforeRange::Verdict PicturesBeforeRange::number(long long pts) {
     const long long at = picture_number_at(pts, origin_, time_base_, frame_rate_);
     const bool all_came = complete_to_ > last_;
-    // Off the grid, a second picture of a number, or one so far past a missing number that no reordering
-    // brings that one later: the timestamps do not number the pictures.
+    // Reject if off-grid, duplicate frame index, or too far past a missing index for
+    // frame reordering to fill the gap.
     if (at < 0 || (at <= last_ && seen_[static_cast<std::size_t>(at)]) ||
         (!all_came && at > complete_to_ + reorder_pictures)) {
         return verdict_ = Verdict::refuted;

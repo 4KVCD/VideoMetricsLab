@@ -43,12 +43,9 @@ const std::string* failure_of(const PerceptualFailures& failures, const std::str
 
 namespace {
 
-// The seconds per megapixel of a compared frame pair for SSIMULACRA2, with
-// Butteraugli or without, on the CPU, measured with the app's engines on a
-// 24-core CPU (Core Ultra 9 285K), 48 pairs of a 3840x2160 (8.29 MP) video:
-// 0.34 s a pair with Butteraugli (16.2 s alone, 16.4 s with SSIMULACRA2
-// beside it), 0.17 s for SSIMULACRA2 alone (8.2 s). A rough guide, as CPUs
-// differ.
+// Rough CPU scoring time per megapixel for SSIMULACRA2 (with or without Butteraugli),
+// calibrated on a 24-core Core Ultra 9 285K at 4K (8.29 MP): ~0.34 s/pair with Butteraugli,
+// ~0.17 s/pair for SSIMULACRA2 alone. Used only for long-run duration warnings.
 double cpu_seconds_per_megapixel(bool butteraugli) { return (butteraugli ? 0.34 : 0.17) / 8.29; }
 
 }  // namespace
@@ -64,7 +61,7 @@ std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, con
     if (run.keys.empty()) {
         return std::nullopt;
     }
-    // The frames the run decodes: the range's, from the reference's lead on.
+    // Count frames decoded across the selected range (including lead offsets).
     const int step = std::max(1, options.n_subsample);
     const auto frames = static_cast<double>(expected_frames(source, test, cpu_range(options, source, step)));
     const double seconds = source.fps > 0 ? frames / source.fps : std::min(test.duration, source.duration);
@@ -96,10 +93,8 @@ void validate_pair(const VideoInfo& source, const VideoInfo& distorted, const Vm
 CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& distorted,
                        const CropChoice& crop, const std::string& scale_algorithm, const CancelToken& cancel,
                        const StatusCallback& on_status) {
-    // Worded as for FFmpeg's metrics, because a video's tasks share one
-    // detection (crop_detect waits for the other task's answer), and
-    // their parts of the run line sit side by side; said with its
-    // progress (DetectionStatus), the other task's when it is detecting.
+    // Match the wording used by FFmpeg metrics because concurrent tasks share one
+    // cached black-bar detection (DetectionStatus relays progress from whichever task runs it).
     std::optional<DetectionStatus> detecting;
     if (detects_black_bars(crop.mode)) {
         const bool source_only = crop.mode == CropMode::source_only;
@@ -108,16 +103,16 @@ CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const
                                       : "Detecting black bars in source and distorted\xE2\x80\xA6",
                           source_only ? std::vector{source.path} : std::vector{source.path, distorted.path});
     }
-    // Black bars are detected from samples across the whole file, not only the part compared, decoded in software (no
-    // -hwaccel given): a short range may fall entirely in a dark intro, which must not decide the crop.
+    // Always detect black bars across the full video in software so a dark intro
+    // inside a short comparison range cannot skew the crop box.
     CropPair crops{std::nullopt, std::nullopt};
     try {
         crops = crops_for(crop, ffmpeg, source, distorted, cancel, std::nullopt, std::nullopt, scale_algorithm);
     } catch (const CropEntryError& error) {
         throw PerceptualRunError(error.what());
     }
-    detecting.reset();  // its last status before any of the run's
-    // As FFmpeg's metrics refuse them (validate_display_geometry).
+    detecting.reset();  // flush final detection status before scoring status begins
+    // Reject mismatched display aspect ratios, matching validate_display_geometry().
     if (const std::optional<std::string> problem = shape_problem(source, distorted, crops.first, crops.second)) {
         throw PerceptualRunError(*problem);
     }
@@ -131,7 +126,7 @@ CropPair perceptual_crops(const PerceptualRequest& request, const StatusCallback
         return resolve_crops(request.environment.ffmpeg, request.source, request.distorted, options.crop_choice(),
                              options.scale_algorithm, cancel, on_status);
     }
-    // The source's own crop, as VMAF's part of the test (resample_test_run)
+    // Resolution test uses the source's own crop for both sides (matching resample_test_run).
     std::optional<CropBox> crop;
     try {
         std::optional<DetectionStatus> detecting;

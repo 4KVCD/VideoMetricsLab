@@ -1,10 +1,6 @@
-// The U and V planes of a hardware-decoded frame that FFmpeg sends as it was
-// downloaded (NV12, P010): its chroma comes as U and V samples in turn
-// (u0 v0 u1 v1 ...), which Vship takes as two planes. Private to vml_core,
-// its bodies inline: they run for every frame (vship_frames.h's
-// FrameStream::fill). SSE2 on x86-64 and NEON on 64-bit Arm take 16 or 32
-// samples a step; the plain loop does the rest, and everything on other CPUs.
-// Each writes exactly the bytes of the plain loop.
+// De-interleaves semi-planar chroma (NV12, P010: u0 v0 u1 v1 ...) into separate
+// U and V planes for Vship (vship_frames.h). Uses SSE2 on x86-64 and NEON on
+// arm64, with a scalar tail for remaining samples and other architectures.
 #pragma once
 
 #include <cstddef>
@@ -20,15 +16,12 @@
 
 namespace vml {
 
-// NV12's chroma: `samples` pairs of 8-bit samples at `pairs` (2 x samples
-// bytes) into `samples` bytes of U and of V.
+// Splits `samples` interleaved 8-bit NV12 UV pairs into separate U and V planes.
 inline void split_nv12_chroma(const std::uint8_t* pairs, std::uint8_t* u, std::uint8_t* v, std::size_t samples) {
     std::size_t at = 0;
 #if defined(VML_CHROMA_SPLIT_SSE2)
-    // 32 bytes (16 pairs) a step, read as 16-bit words that each hold one
-    // pair, U in the low byte and V in the high one. Masking keeps U and
-    // shifting right by 8 brings V down; both are then 0-255 in a word, so
-    // packus (16-bit to 8-bit with unsigned saturation) packs them unchanged.
+    // Process 16 pairs (32 bytes) per step: mask low byte for U, shift right 8
+    // for V, then pack 16-bit lanes to 8-bit without saturation (values <= 255).
     const __m128i low_bytes = _mm_set1_epi16(0x00ff);
     for (; at + 16 <= samples; at += 16, pairs += 32) {
         const __m128i first = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pairs));
@@ -39,8 +32,7 @@ inline void split_nv12_chroma(const std::uint8_t* pairs, std::uint8_t* u, std::u
                          _mm_packus_epi16(_mm_srli_epi16(first, 8), _mm_srli_epi16(second, 8)));
     }
 #elif defined(VML_CHROMA_SPLIT_NEON)
-    // 32 bytes (16 pairs) a step: vld2q_u8 loads them de-interleaved, every
-    // even byte (U) into val[0] and every odd byte (V) into val[1].
+    // Process 16 pairs (32 bytes) per step via de-interleaving load.
     for (; at + 16 <= samples; at += 16, pairs += 32) {
         const uint8x16x2_t split = vld2q_u8(pairs);
         vst1q_u8(u + at, split.val[0]);
@@ -53,19 +45,14 @@ inline void split_nv12_chroma(const std::uint8_t* pairs, std::uint8_t* u, std::u
     }
 }
 
-// P010's chroma: `samples` pairs of 16-bit samples at `pairs` (4 x samples
-// bytes) into 2 x `samples` bytes of U and of V. The bytes are moved as they
-// are, so the samples keep their byte order.
+// Splits `samples` interleaved 16-bit P010 UV pairs into separate U and V planes,
+// preserving byte order.
 inline void split_p010_chroma(const std::uint8_t* pairs, std::uint8_t* u, std::uint8_t* v, std::size_t samples) {
     std::size_t at = 0;
 #if defined(VML_CHROMA_SPLIT_SSE2)
-    // 32 bytes (8 pairs) a step, read as 32-bit lanes that each hold one
-    // pair, U in the low 16 bits and V in the high 16. SSE2 has no unsigned
-    // 32-to-16-bit pack, so each sample is sign-extended to 32 bits (U:
-    // shifted up 16, then arithmetic-shifted down 16; V: arithmetic-shifted
-    // down 16) and packed with packs, the signed saturating pack: a
-    // sign-extended 16-bit value is always in range, so it comes back with
-    // its 16 bits unchanged.
+    // Process 8 pairs (32 bytes) per step. SSE2 lacks unsigned 32->16 pack, so
+    // sign-extend each 16-bit sample to 32 bits and use signed saturating pack
+    // (values already fit in int16_t, so bits are preserved).
     for (; at + 8 <= samples; at += 8, pairs += 32) {
         const __m128i first = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pairs));
         const __m128i second = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pairs + 16));
@@ -76,11 +63,9 @@ inline void split_p010_chroma(const std::uint8_t* pairs, std::uint8_t* u, std::u
                          _mm_packs_epi32(_mm_srai_epi32(first, 16), _mm_srai_epi32(second, 16)));
     }
 #elif defined(VML_CHROMA_SPLIT_NEON)
-    // 64 bytes (16 pairs) a step: vld4q_u8 loads every 4th byte into each of
-    // its 4 vectors, so val[0] and val[1] hold U's low and high bytes and
-    // val[2] and val[3] V's; vst2q_u8 interleaves each pair of vectors back
-    // into 16-bit samples. (The pairs are named first: vst2q_u8 is a macro in
-    // clang's arm_neon.h, and a braced list's comma would split its arguments.)
+    // Process 16 pairs (64 bytes) per step: vld4q_u8 separates U low/high and V
+    // low/high bytes; vst2q_u8 re-interleaves each plane's 16-bit samples.
+    // Named locals avoid macro argument splitting in clang's arm_neon.h vst2q_u8.
     for (; at + 16 <= samples; at += 16, pairs += 64) {
         const uint8x16x4_t bytes = vld4q_u8(pairs);
         const uint8x16x2_t u_bytes = {{bytes.val[0], bytes.val[1]}};

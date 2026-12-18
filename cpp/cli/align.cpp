@@ -55,7 +55,7 @@ nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInf
 
 namespace {
 
-// The options that give compare found.common: "--frames A-B" and the lead.
+// Formats the `--frames` and lead CLI flags needed to score `found.common` in `compare`.
 std::string range_options(const PairAlignment& found) {
     std::string options =
         "--frames " + std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1);
@@ -104,8 +104,8 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
     lines.push_back("Outcome: " + std::string(outcome_word(alignment.outcome)));
     lines.push_back(alignment_message(alignment) + lead_hint(alignment));
     if (unchecked) {
-        // Lengths within durations_match's tolerance: compare (and the window) pair them from their first
-        // frames, with no check, whatever this one found.
+        // Durations match within durations_match() tolerance, so `compare` and
+        // the GUI pair from frame 0 without running content alignment.
         std::string said = "Their lengths match within 2 frames, so compare compares them from their first frames, "
                            "unchecked";
         if (!unchecked->empty()) {
@@ -114,9 +114,7 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
         lines.push_back(said + ".");
     }
     if (found.common) {
-        // What compare --align on would do with the pair, as options a script can give: the frames are the
-        // reference's (frame_range.h).
-        // The test video's frame beside the range's first: past its lead, and past any opening left out.
+        // Show the reference-relative frame range and equivalent CLI flags for `compare --align on`.
         const long long test_first = found.common->start + found.leads.shift();
         std::string applied = "compare --align on compares the reference's frames " +
                               std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1) +
@@ -153,7 +151,7 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
                     (alignment.reference_counted ? " (counted)" : " (estimated)") + ", test " +
                     with_thousands(alignment.test_frames) + (alignment.test_counted ? " (counted)" : " (estimated)"));
     if (alignment.head_frames > 0 || alignment.tail_frames > 0) {
-        // A part of the test video left out: its pictures are not the reference's (another opening or ending).
+        // Part of the test video was excluded because its frames do not match the reference (different intro/outro).
         lines.push_back("Left out of the test: " +
                         (alignment.head_frames > 0 ? "its first " + with_thousands(alignment.head_frames) + " frames" : std::string()) +
                         (alignment.head_frames > 0 && alignment.tail_frames > 0 ? ", " : "") +
@@ -167,7 +165,7 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
 }
 
 int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
-    // Ctrl+C ends it at once, FFmpeg with it (this process's job): nothing is saved.
+    // Exit immediately on Ctrl+C (Job Object / reaper terminates FFmpeg); nothing needs saving.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
     std::vector<InputFile> inputs{{python_path(arguments.reference), "REFERENCE"}, {python_path(arguments.test), "TEST"}};
     add_settings_input(inputs, arguments.profile);
@@ -195,7 +193,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
         print_error(std::string("A video could not be read: ") + error.what());
         return exit_input;
     }
-    // As compare refuses such a pair, before any alignment: frames cannot be paired by number.
+    // Reject pairs with non-duration incompatibilities before running alignment (matching `compare`).
     if (const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
         problem && !problem->lengths_alone) {
         print_error("Not lined up: " + problem->text);
@@ -219,7 +217,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     request.whole_reads = arguments.whole_video.value_or(settings.align_whole_video);
     request.gpu_decode = settings.default_gpu_decode;
     const double fps = reference.fps > 0 ? reference.fps : test.fps;
-    // A lead of 0 frames is no place: the search near the start, as without one.
+    // Treat a 0-frame lead as unset (search near the start of the video).
     if (arguments.source_lead.value_or(0) > 0 || arguments.source_lead_near) {
         request.center = -(arguments.source_lead ? *arguments.source_lead
                                                  : std::llround(*arguments.source_lead_near * fps));
@@ -247,15 +245,15 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     if (found.from_saved) {
         progress.message("Read from the saved results: checked before.");
     }
-    // What compare --align on does with the pair: it checks only a pair whose lengths differ
-    // (needs_alignment_check); one within the tolerance is compared from the start whatever was found here.
+    // Reflect what `compare --align on` would do: pairs within duration tolerance
+    // are compared from frame 0 without alignment checking.
     std::optional<std::string> unchecked;
     if (!needs_alignment_check(reference, test, ComparedRange{}, false)) {
         unchecked = unchecked_options(found);
     }
     const Json document = align_document(reference, test, arguments.black_bars, found);
     const bool ok = write_answer(arguments.json_path, document, alignment_text(found, unchecked));
-    // 0 where compare --align on compares the pair: lined up from the start or at an offset.
+    // Exit 0 if `compare --align on` can compare the pair (aligned from start or offset).
     return found.common && ok ? exit_ok : exit_failed;
 }
 

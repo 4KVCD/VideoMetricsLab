@@ -51,22 +51,22 @@ namespace vml::app {
 
 namespace {
 
-// Points on a drawn curve: enough for it to look smooth at any width.
+// Sample count for smooth rendered PCHIP rate-distortion curves.
 constexpr int curve_samples = 96;
-// The results table shows this many rows before it scrolls.
+// Max visible rows in the results table before vertical scrolling.
 constexpr int visible_result_rows = 20;
 
 const char* const add_videos_tooltip =
     N_("Add videos scored in this session. Each one's sequence is its reference's file name, and its bitrate is "
        "the video's own.");
-// Add videos' tooltip while it is greyed: nothing is scored in the session.
+// Tooltip when Add videos is disabled because no videos are scored yet.
 const char* const nothing_scored_tooltip = N_("Score videos on the Videos tab first.");
 const char* const import_tooltip =
     N_("Add encodes from a CSV file with a row per encode (columns sequence, kbps, and a column per metric key: "
        "vmaf, psnr, ssim...), or from a JSON file: results as Export results or the command line's --json write "
        "them, or a run file (.metrics.json). The command line's bdrate reads the same files.");
 
-// The metric keys, in the order shown (shown_metrics): the results' columns.
+// Metric keys in display order (shown_metrics), matching the results table columns.
 std::vector<std::string> all_metric_keys() {
     std::vector<std::string> keys;
     for (const MetricDefinition* metric : shown_metrics()) {
@@ -75,27 +75,26 @@ std::vector<std::string> all_metric_keys() {
     return keys;
 }
 
-// A BD-rate as a cell shows it: "−26.6%", "+0.4%", "n/a".
+// Formats a BD-rate value for display: "−26.6%", "+0.4%", or "n/a".
 QString percent_cell_text(const std::optional<double>& value) {
     if (!value) {
         return app::tr("n/a");
     }
     QString text = qt_text(bd_rate_percent_text(value));
     if (text.startsWith(QLatin1Char('-'))) {
-        text[0] = QChar(0x2212);  // the minus sign, as the window shows negatives
+        text[0] = QChar(0x2212);  // Unicode minus sign for display consistency
     }
     return text;
 }
 
-// A results cell: its text, its colour (green for bitrate saved, red for
-// bitrate lost, faint for none) and why it has none.
+// Builds a results cell colored green for bitrate savings, red for bitrate cost, or faint for n/a.
 QTableWidgetItem* percent_item(const std::optional<double>& value, const QString& why) {
     auto* item = new QTableWidgetItem(percent_cell_text(value));
     item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     if (!value) {
         theme::foreground(item, theme::color("faint"));
         item->setToolTip(why);
-    } else if (*value <= -0.05) {  // shown as -0.1% or less
+    } else if (*value <= -0.05) {  // Rounds to -0.1% or better
         theme::foreground(item, theme::color("good"));
     } else if (*value >= 0.05) {
         theme::foreground(item, theme::color("failed"));
@@ -109,9 +108,8 @@ QTableWidgetItem* text_item(const QString& text) {
     return item;
 }
 
-// The real chooser for BdRatePanel::choose_videos: a tick list in a panel
-// under the button (issue #239), Add adding the videos ticked. Esc or a
-// click outside closes it, adding none.
+// Default popup checklist for BdRatePanel::choose_videos anchored under `anchor`.
+// Clicking Add passes checked row indices to `add`; Esc or clicking outside cancels.
 void choose_in_panel(QWidget* anchor, const QStringList& items,
                      const std::function<void(const std::vector<int>&)>& add) {
     auto* panel = new PopupPanel(anchor->window());
@@ -128,11 +126,9 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
         auto* item = new QListWidgetItem(text, list);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Unchecked);
-        item->setToolTip(text);  // the whole line where it is cut short
+        item->setToolTip(text);  // Full text when elided
     }
-    // As wide as its longest line, within the window; a longer line is cut
-    // in its middle, not scrolled: a scroll bar under a list sized to its
-    // rows covered the last row (with one video, the only one).
+    // Elide long lines instead of showing a horizontal scrollbar, which would cover the bottom row.
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setTextElideMode(Qt::ElideMiddle);
     const int rows = std::clamp(static_cast<int>(items.size()), 1, 12);
@@ -140,14 +136,14 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
     const int widest = list->sizeHintForColumn(0) + 2 * list->frameWidth() + bar + 4;
     const int room = anchor->window()->width() - theme::scaled(48);
     list->setFixedWidth(std::clamp(widest, std::min(theme::scaled(560), room), std::max(room, 1)));
-    // As tall as its videos, up to a dozen: no empty rows below a few.
+    // Size height to fit up to 12 rows without empty trailing space.
     list->setFixedHeight(list->sizeHintForRow(0) * rows + 2 * list->frameWidth() + 4);
     layout->addWidget(list);
     auto* buttons = new QHBoxLayout;
     buttons->addStretch(1);
     auto* add_button = new QPushButton(app::tr("Add"));
     theme::set_role(add_button, "primary");
-    add_button->setEnabled(false);  // until one is ticked
+    add_button->setEnabled(false);  // Enabled once at least one item is checked
     buttons->addWidget(add_button);
     layout->addLayout(buttons);
     const auto ticked = [list] {
@@ -166,11 +162,11 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
         panel->close();
         add(chosen);
     });
-    panel->open_under(anchor, true);  // the button is at its card's left
+    panel->open_under(anchor, true);  // Left-aligned with the button
     list->setFocus();
 }
 
-// A side's one-encode table for a scored video.
+// Wraps a single scored video encode into a RateTable.
 RateTable table_of(RateTable::Encode encode) {
     RateTable table;
     table.columns = {"sequence", "kbps"};
@@ -185,20 +181,19 @@ RateTable table_of(RateTable::Encode encode) {
     return table;
 }
 
-// A scored video as a side keeps it. The file it decodes is, for a row
-// standing in for another's file (its path made up), that file.
+// Extracts the row path, decoded file path (for synthetic companion rows), and reference path.
 BdRatePanel::Side::ScoredVideo scored_video(const ComparisonResult& result) {
     return {result.distorted, result.distorted_info.path.empty() ? result.distorted : result.distorted_info.path,
             result.source};
 }
 
-// A scored video's BdRatePanel::Side::Source::key.
+// Builds a stable source key for a session run.
 QString video_source_key(const GraphPanel::Run& run) {
     return QStringLiteral("video:") +
            (run.identity.empty() ? qt_text(platform::path_text(run.result->distorted)) : qt_text(run.identity));
 }
 
-// Adds `source` to `side`, in place of one it has of that key.
+// Inserts `source` into `side`, replacing any existing entry with the same key.
 void put_source(BdRatePanel::Side& side, BdRatePanel::Side::Source source) {
     std::erase_if(side.sources, [&source](const auto& other) { return other.key == source.key; });
     side.sources.push_back(std::move(source));
@@ -222,8 +217,7 @@ BdRatePanel::BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, Pan
     add_chart(root);
     root->addStretch(1);
     refresh_add_videos(runs_());
-    // The columns, the chart's metric list and the results in the metrics'
-    // new order, the chart keeping its metric.
+    // Rebuild columns, chart metric list, and results when metric display order changes.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] {
         label_metric_columns();
         fill_metric_combo();
@@ -247,9 +241,9 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     layout->addLayout(name_row);
 
     side.sequences = new QTableWidget(0, 3);
-    // Tab leaves the table for the next control; the arrows move between its cells.
+    // Let Tab move focus out of the table; arrow keys navigate cells.
     side.sequences->setTabKeyNavigation(false);
-    not_exported(side.sequences);  // the encodes compared, not data to save: the table's is the BD-rates
+    not_exported(side.sequences);  // Input summary only; BD-rate results are exported from `results`
     side.sequences->setHorizontalHeaderLabels({app::tr("Sequence"), app::tr("Encodes"), app::tr("Metrics scored")});
     side.sequences->setEditTriggers(QAbstractItemView::NoEditTriggers);
     side.sequences->setSelectionMode(QAbstractItemView::NoSelection);
@@ -259,9 +253,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     side.sequences->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     side.sequences->setMaximumHeight(160);
     layout->addWidget(side.sequences);
-    // While it has no sequences, the table says why and how to fill it
-    // (issue #239's "Can't start yet": in place of a dialog at Add videos),
-    // centred in its rows' room, under its heading.
+    // Empty-state overlay centred inside the sequences table viewport.
     side.empty_note = new QWidget;
     side.empty_note->setObjectName("bdRateNothingScored");
     side.empty_note->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -274,9 +266,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
                                           "CSV or JSON file."));
     empty_text->setWordWrap(true);
     empty_text->setAlignment(Qt::AlignCenter);
-    // A few short lines, not one across the card: centred between stretches,
-    // as wide as the room up to this (an alignment would give it its size
-    // hint's width, and its lines no room below).
+    // Cap width so the hint wraps cleanly instead of stretching across the entire card.
     empty_text->setMaximumWidth(theme::scaled(420));
     theme::set_role(empty_text, "hint");
     auto* text_row = new QHBoxLayout;
@@ -286,17 +276,17 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     note_layout->addLayout(text_row);
     note_layout->addStretch(1);
     auto* viewport_layout = new QVBoxLayout(side.sequences->viewport());
-    viewport_layout->setSizeConstraint(QLayout::SetNoConstraint);  // never sizes the table
+    viewport_layout->setSizeConstraint(QLayout::SetNoConstraint);  // Don't influence table size hint
     viewport_layout->setContentsMargins(0, 0, 0, 0);
     viewport_layout->addWidget(side.empty_note);
 
     auto* buttons = new QHBoxLayout;
-    side.add_videos_button = new QPushButton(app::tr("Add videos\xE2\x80\xA6"));  // its tooltip: refresh_add_videos
+    side.add_videos_button = new QPushButton(app::tr("Add videos\xE2\x80\xA6"));  // Tooltip set in refresh_add_videos
     side.import_button = new QPushButton(app::tr("Import CSV/JSON\xE2\x80\xA6"));
     side.import_button->setToolTip(app::tr(import_tooltip));
     side.clear_button = new QPushButton(app::tr("Clear"));
-    theme::set_role(side.clear_button, "quiet");  // VML Modern: read as text, a line apart
-    // A panel under the button, opened on its press as a menu is.
+    theme::set_role(side.clear_button, "quiet");
+    // Open popup on press (menu-like behaviour).
     PopupPanel::open_on_press(side.add_videos_button, [this, &side] { on_add_videos(side); });
     connect(side.import_button, &QPushButton::clicked, this, [this, &side] { on_import(side); });
     connect(side.clear_button, &QPushButton::clicked, this, [this, &side] { on_clear(side); });
@@ -306,12 +296,11 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     buttons->addWidget(side.clear_button);
     buttons->addStretch(1);
     layout->addLayout(buttons);
-    // Under the buttons, a line of its own (the card is half the tab wide),
-    // kept from the start so the card doesn't grow as it comes.
+    // Reserve a single line for exclusion notes so the card height stays stable.
     side.note = new QLabel;
     side.note->setObjectName("bdRateSideNote");
     side.note->setTextFormat(Qt::PlainText);
-    side.note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the card
+    side.note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Prevent widening the card
     side.note->setMinimumHeight(side.note->fontMetrics().height());
     theme::set_role(side.note, "hint");
     layout->addWidget(side.note);
@@ -319,27 +308,21 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     return side.box;
 }
 
-// Group by, the warnings, Copy as markdown and Export.
 void BdRatePanel::add_options_row(QVBoxLayout* root) {
-    // A toolbar of its own.
     QBoxLayout* row = nullptr;
     QWidget* bar = theme::container("toolbar", true, &row);
     bar->setObjectName("options_bar");
     auto* group_label = new QLabel(app::tr("Group by:"));
     row->addWidget(group_label);
     group_combo = new QComboBox;
-    group_label->setBuddy(group_combo);  // its name, to a screen reader
+    group_label->setBuddy(group_combo);  // Accessible label for screen readers
     group_combo->setToolTip(app::tr("A mean and median for each value of this column of the anchor's CSV files."));
     connect(group_combo, &QComboBox::currentIndexChanged, this, [this] { recalculate(); });
     row->addWidget(group_combo);
     warnings_button = new QPushButton;
-    // A panel under the button, as Add/remove metrics': the warnings to read
-    // and copy, gone at a click outside.
     PopupPanel::open_on_press(warnings_button, [this] { on_show_warnings(); });
     row->addWidget(warnings_button);
     row->addStretch(1);
-    // Copy as markdown is the clipboard's, not an export: the table's and
-    // the chart's saves are their cards' save buttons (add_results, add_chart).
     copy_button = new QPushButton(app::tr("Copy as markdown"));
     connect(copy_button, &QPushButton::clicked, this, [this] { on_copy(); });
     row->addWidget(copy_button);
@@ -347,18 +330,13 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
     refresh_group_choices();
 }
 
-// The heading and the table: a column per metric, a row per summary and
-// sequence.
 void BdRatePanel::add_results(QVBoxLayout* root) {
-    // The heading over its table, one card, the heading its title.
     QBoxLayout* layout = nullptr;
     QWidget* card = theme::container("card", false, &layout);
     card->setObjectName("results_card");
     heading_label = new QLabel;
     heading_label->setWordWrap(true);
     theme::set_role(heading_label, "title");
-    // The table's save button in the card's top-right corner (issue #224): the
-    // table as shown, in Settings' Quick saves formats.
     table_save = new SaveButton(app::tr("Save table"), SaveKind::data);
     exports_.describe_data_save(*table_save, app::tr("the BD-rate table"), [this] { return report_.has_value(); });
     table_save->save = [this] {
@@ -370,7 +348,6 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     head->addWidget(table_save, 0, Qt::AlignTop);
     layout->addLayout(head);
     results = new QTableWidget(0, 1 + static_cast<int>(metrics().size()));
-    // Tab leaves the table for the next control; the arrows move between its cells.
     results->setTabKeyNavigation(false);
     results->setAccessibleName(app::tr("Results"));
     table_save->offer_on(results);
@@ -379,7 +356,7 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     results->setSelectionBehavior(QAbstractItemView::SelectRows);
     results->setSelectionMode(QAbstractItemView::SingleSelection);
     results->verticalHeader()->setVisible(false);
-    results->horizontalHeader()->setHighlightSections(false);  // a selected row would turn every heading bold
+    results->horizontalHeader()->setHighlightSections(false);  // Avoid bolding all headers on row select
     results->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < results->columnCount(); ++column) {
         results->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
@@ -389,9 +366,7 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     root->addWidget(card);
 }
 
-// The chosen sequence's name, the metric to draw, and the chart.
 void BdRatePanel::add_chart(QVBoxLayout* root) {
-    // The chosen sequence, its metric and the chart, one card in VML Modern.
     QBoxLayout* layout = nullptr;
     QWidget* card = theme::container("card", false, &layout);
     card->setObjectName("chart_card");
@@ -407,11 +382,9 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
     connect(metric_combo, &QComboBox::currentIndexChanged, this, [this] { refresh_chart(); });
     row->addWidget(metric_combo);
     row->addStretch(1);
-    // The chart's save button: the chart shown, as PNG.
     chart_save = new SaveButton(app::tr("Save chart"), SaveKind::picture);
     chart_save->why_not = [this] { return chart->plot() ? QString() : nothing_shown_text(); };
     chart_save->describe = [] { return quick_save_tooltip(app::tr("the chart as PNG"), {}); };
-    // In Settings' Exported graphs colours, as the other tabs' graphs.
     chart_save->save = [this] { exports_.save_picture(chart_name(), chart->render(exports_.export_colours())); };
     chart_save->save_as = [this](QMenu& menu) { fill_chart_menu(menu); };
     row->addWidget(chart_save);
@@ -424,7 +397,7 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
 }
 
 void BdRatePanel::refresh_theme() {
-    fill_results();  // its cells' colours are set one by one
+    fill_results();  // Cell foreground/background colours are assigned per item
     chart->update();
 }
 
@@ -432,7 +405,7 @@ void BdRatePanel::refresh_theme() {
 
 void BdRatePanel::on_add_videos(Side& side) {
     const std::vector<GraphPanel::Run> runs = runs_();
-    if (runs.empty()) {  // gone since the button was enabled: greyed now, saying why
+    if (runs.empty()) {  // Runs disappeared since button was enabled; disable and update tooltip.
         refresh_add_videos(runs);
         return;
     }
@@ -479,9 +452,8 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
             continue;
         }
         const QString key = video_source_key(run);
-        // Its file scored another way (a film grain twin, a "Test both" companion, another display's CVVDP)
-        // already here: refused, said, rather than a second point at the same bitrate (the command line's
-        // bdrate leaves such takes out too). The user picks which take the side has.
+        // Reject adding a second take of the same decoded+reference file (e.g. film-grain twin or
+        // alternate display CVVDP) to avoid duplicate points at the same bitrate.
         const Side::ScoredVideo video = scored_video(*run.result);
         if (std::ranges::any_of(side.sources, [&key, &video](const Side::Source& source) {
                 return source.key != key && source.video && source.video->decoded == video.decoded &&
@@ -535,11 +507,10 @@ void BdRatePanel::bring_videos_up_to_date() {
 }
 
 QString BdRatePanel::left_out_text(RateRefusal reason, long long count, bool taken_out) {
-    // Each one's literal text, for the catalogs; the singular "not added" is
-    // rate_refusal_reason's words in a sentence (the tests hold them to it).
+    // Keep literal strings for i18n catalog extraction; singular "not added" mirrors rate_refusal_reason.
     switch (reason) {
         case RateRefusal::range:
-            // A part is rated by its own bitrate (KI-31): left out only where its packets could not be read.
+            // Partial runs are accepted when their segment bitrate was measured; refused only if unreadable.
             return taken_out ? ntr("{count} video taken out: it is now scored over part of its length, and that "
                                    "part's bitrate has not been read.",
                                    "{count} videos taken out: they are now scored over part of their length, and "
@@ -577,11 +548,8 @@ QString BdRatePanel::another_take_text(long long count) {
 }
 
 void BdRatePanel::show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out) {
-    // Grouped by reason, in RateRefusal's order: the note says the reason
-    // where there is one, and the tooltip each reason with its videos'
-    // names (the card's one line cuts a long sentence off in a narrow
-    // window: half of 1050 px holds about 70 characters).
-    // Another take of a file already here (LeftOut::another_take) comes last.
+    // Group exclusions by (another_take, reason) so single-reason summaries fit on one line,
+    // while the tooltip lists every reason and its affected filenames.
     std::map<std::pair<bool, RateRefusal>, QStringList> groups;
     for (const LeftOut& video : videos) {
         groups[{video.another_take, video.reason}].append(video.video);
@@ -610,10 +578,9 @@ void BdRatePanel::show_bitrate_note(Side& side, const std::vector<LeftOut>& vide
 bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs,
                                    std::vector<LeftOut>& without_rate) {
     bool changed = false;
-    // A video scored again: its line has another identity. Where its old one
-    // is no longer listed and one line alone, not added, is of its file and
-    // reference, the video follows that line; otherwise it stays as it was
-    // (a video taken out of the session keeps its scores here).
+    // Follow re-scored videos whose run identity changed: if the old key is gone and exactly one
+    // unlisted run matches the same distorted+reference pair, rebind to it. Removed videos keep
+    // their previously captured scores.
     const auto listed = [&runs](const QString& key) {
         return std::ranges::any_of(runs, [&key](const GraphPanel::Run& run) { return video_source_key(run) == key; });
     };
@@ -781,8 +748,8 @@ void BdRatePanel::recalculate() {
     } else {
         BdRateOptions options;
         options.metrics = all_metric_keys();
-        options.warn_of_metrics_neither_has = false;  // their columns' n/a says it
-        options.copies_once = true;                   // one encode's run file added twice: one point
+        options.warn_of_metrics_neither_has = false;  // Unscored columns already show n/a
+        options.copies_once = true;                   // Deduplicate identical encodes added twice
         if (const QString column = group_combo->currentData().toString(); !column.isEmpty()) {
             options.group_by = column.toStdString();
         }
@@ -809,7 +776,7 @@ void BdRatePanel::recalculate() {
             }
         }
         if (report_) {
-            // In the JSON as the command line writes it: in English.
+            // Append English warnings for JSON export (matching CLI bdrate output).
             std::ranges::move(whole_file_rate_warnings(*table), std::back_inserter(report_->warnings));
         }
     }
@@ -882,7 +849,7 @@ void BdRatePanel::fill_results() {
                                            {"test", static_cast<long long>(sequence->test_encodes)}}));
             return;
         }
-        // A summary row: bold, on the tint Metric Graphs gives its means
+        // Style summary rows bold with the shared mean_tint background.
         for (int column = 0; column < results->columnCount(); ++column) {
             QTableWidgetItem* item = results->item(index, column);
             QFont font = item->font();
@@ -949,11 +916,8 @@ bool BdRatePanel::leaves_out_unscored() const {
 }
 
 bool BdRatePanel::hides_column(const MetricDefinition& metric, bool leave_out) const {
-    // A column only where a sequence has its BD-rate: encodes are scored for
-    // a few metrics, and a column of n/a for each of the others crowds them.
-    // Before a report, or with no BD-rate at all, the main metrics' columns
-    // stay (their n/a saying why) and only the planes'
-    // (MetricDefinition::plane_of) go.
+    // Hide unscored metric columns once any metric has a BD-rate so n/a columns don't crowd the
+    // table. Before a report (or when all are n/a), keep main metrics visible and hide only planes.
     return (leave_out || metric.is_plane()) && !has_bd_rate(metric.key);
 }
 
@@ -995,17 +959,16 @@ void BdRatePanel::refresh_chart() {
                 continue;
             }
             ++encodes;
-            // A dot where the encode has a score, and a rate and score that
-            // can be drawn (a CSV file may say 0 or inf)
+            // Only plot finite positive bitrates and finite scores (CSV inputs may contain 0 or inf).
             const auto score = encode.scores.find(key);
             if (score != encode.scores.end() && score->second && std::isfinite(*score->second) &&
                 std::isfinite(encode.kbps) && encode.kbps > 0) {
                 curve.points.push_back({encode.kbps, *score->second});
             }
         }
-        // The curve the BD-rate integrates, only where it took every encode
+        // Draw the PCHIP curve only when every encode in the sequence had a valid point.
         if (curve.points.size() == encodes) {
-            curve.line = pchip_curve(curve.points, lower_is_better, curve_samples, true);  // as its BD-rate counts them
+            curve.line = pchip_curve(curve.points, lower_is_better, curve_samples, true);
         }
         return curve;
     };
@@ -1075,8 +1038,7 @@ void BdRatePanel::on_copy() {
     if (!report_) {
         return;
     }
-    // The columns the table shows (hide_unscored_columns); the saved CSV and
-    // JSON keep every metric, as the command line's bdrate writes them.
+    // Copy only visible columns; exported CSV/JSON retain all metrics to match CLI bdrate.
     BdRateReport shown = *report_;
     const bool leave_out = leaves_out_unscored();
     std::erase_if(shown.metrics,
@@ -1092,8 +1054,7 @@ void BdRatePanel::on_show_warnings() {
     }
     warnings_panel_->set_text(warnings_.join(QLatin1Char('\n')));
     warnings_panel_->open_under(warnings_button);
-    // Its left edge on the button's: the button is at the tab's left, and
-    // lined up by their right edges the panel hung off the window's.
+    // Left-align with the warnings button so the popup stays inside the window.
     warnings_panel_->move(warnings_button->mapToGlobal(QPoint(0, 0)).x(), warnings_panel_->y());
 }
 

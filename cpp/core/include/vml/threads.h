@@ -1,4 +1,5 @@
-// Passing work and failures between threads.
+// Thread communication utilities: blocking queue, reusable worker thread, and
+// exception message extraction.
 #pragma once
 
 #include <chrono>
@@ -15,8 +16,7 @@
 
 namespace vml {
 
-// A queue between threads: put() from one, get() in another, which waits
-// until there is an item.
+// Thread-safe blocking FIFO queue.
 template <typename T>
 class Channel {
 public:
@@ -36,7 +36,7 @@ public:
         return item;
     }
 
-    // The next item, or nothing after `timeout`.
+    // Pops the next item, or returns nullopt if `timeout` elapses.
     std::optional<T> get_for(std::chrono::milliseconds timeout) {
         std::unique_lock lock(mutex_);
         if (!ready_.wait_for(lock, timeout, [this] { return !items_.empty(); })) {
@@ -53,10 +53,9 @@ private:
     std::deque<T> items_;
 };
 
-// A thread of its own that runs one job at a time beside its caller's: a
-// step of a frame's work made at the same time as another (a decoder's
-// download beside the other video's), without starting a thread per frame.
-// Every job run() starts must be waited for (wait) before what it uses goes.
+// Persistent single-job worker thread for overlapping a per-frame step with the
+// caller's work without spawning a thread per frame. Every run() must be paired
+// with wait() before referenced objects go out of scope.
 class SideThread {
 public:
     SideThread() : thread_([this] { serve(); }) {}
@@ -69,7 +68,7 @@ public:
 
     void run(std::function<void()> job) { jobs_.put(std::move(job)); }
 
-    // Waits for the job run() started, and throws what it threw.
+    // Waits for the pending job to finish and rethrows any exception it threw.
     void wait() {
         platform::blocking_call("frame step's side thread");
         if (const std::exception_ptr error = done_.get()) {
@@ -77,19 +76,17 @@ public:
         }
     }
 
-    // wait(), for a caller unwinding from a failure of its own: the job's is
-    // dropped.
+    // Waits for the pending job while suppressing its exception (used during stack unwinding).
     void wait_quietly() noexcept {
         try {
             wait();
         } catch (...) {
-            // The caller's failure is the one to report.
+            // Caller's exception takes precedence.
         }
     }
 
-    // Runs `there` on this thread and `here` on the caller's at the same
-    // time, and returns once both are done. Throws `here`'s failure, else
-    // `there`'s.
+    // Runs `there` on the side thread concurrently with `here` on the calling thread.
+    // Rethrows `here`'s exception first if both fail, otherwise `there`'s.
     void both(const std::function<void()>& there, const std::function<void()>& here) {
         run(there);
         try {
@@ -116,11 +113,10 @@ private:
 
     Channel<std::function<void()>> jobs_;
     Channel<std::exception_ptr> done_;
-    std::thread thread_;  // last: it starts once the channels are made
+    std::thread thread_;  // declared last so channels are initialized before thread starts
 };
 
-// The message of the exception `error` holds, as a thread that caught it
-// passes it on.
+// Extracts the message string from an exception_ptr.
 inline std::string message_of(const std::exception_ptr& error) {
     try {
         std::rethrow_exception(error);

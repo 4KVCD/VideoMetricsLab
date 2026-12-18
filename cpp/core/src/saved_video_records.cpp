@@ -1,6 +1,6 @@
-// What a saved comparison's identity.json records of its videos, written: as its
-// scores are saved (record_identity), and their streams and the files confirmed
-// by them after it (record_streams, record_confirmed).
+// Writing and updating a saved comparison's identity.json: initial record on save
+// (record_identity), background stream fingerprinting (record_streams), and persisting
+// stream-confirmed alternate paths (record_confirmed).
 
 #include <algorithm>
 #include <chrono>
@@ -35,32 +35,25 @@ using namespace cache_parts;
 
 namespace {
 
-// A comparison saved for a test video, and which of its videos' streams it
-// has not recorded (record_streams): its test video's, and its reference's
-// where that file is still as saved (its path, size and time; a reference
-// moved since is not known for sure to be the one scored). Neither where a
-// read of it failed in this process (not tried again until the next).
+// Comparison folder needing stream fingerprints recorded for its test video and/or
+// still-present reference file (skipping files whose stream read already failed this session).
 struct StreamsWanted {
     std::filesystem::path folder;
     bool test = false;
-    std::filesystem::path reference;  // none: its stream recorded, or the file not there as saved
+    std::filesystem::path reference;  // empty if already recorded or reference no longer matches saved identity
 };
 
-// The comparisons saved for the test video `distorted` (of identity `path`)
-// that have not recorded a stream of their videos.
+// Finds comparisons for `distorted` (`path`) that are missing stream fingerprints.
 std::vector<StreamsWanted> streams_wanted_for(const std::filesystem::path& base, const std::filesystem::path& distorted,
                                               const std::string& path) {
     const bool test_failed = stream_failed(distorted, head_packets) || stream_failed(distorted, 0);
-    // Those saved for it, as they are now (as_read): a few times at most,
-    // should another process change them as fast.
+    // Retry up to 4 times if another process modifies a folder while we scan.
     for (int tries = 0; tries < 4; ++tries) {
         std::vector<StreamsWanted> wanted;
         bool changed = false;
-        // Held while it is looked through: in a range-for, the temporary
-        // shared_ptr would be gone before the loop's body (C++20), and
-        // another thread's listing would free the list under it.
+        // Keep a local shared_ptr alive across the loop so concurrent listing refreshes don't free it.
         const std::shared_ptr<const RecordedList> listed = recorded_comparisons(base);
-        // Each reference's file looked at once.
+        // Cache per-reference file existence/identity checks across comparisons.
         std::map<std::string, std::filesystem::path> references;
         for (const std::shared_ptr<const RecordedComparison>& one : *listed) {
             if (one->test.path != path) {
@@ -96,17 +89,15 @@ std::vector<StreamsWanted> streams_wanted_for(const std::filesystem::path& base,
     return {};
 }
 
-// The streams record_streams read for the comparisons that want them.
+// Stream fingerprints read during one record_streams() call.
 struct VideoStreams {
-    std::optional<std::string> head, stream;  // the test video's first packets and whole stream
-    std::map<std::filesystem::path, std::optional<std::string>> references;  // each reference's, read once
-    std::vector<std::string> read_names, failed_names;                       // the files read and not, for the log
+    std::optional<std::string> head, stream;                                 // test video head and full stream
+    std::map<std::filesystem::path, std::optional<std::string>> references;  // per-reference full stream (read once)
+    std::vector<std::string> read_names, failed_names;                       // filenames for summary logging
 };
 
-// Reads the streams the comparisons `wanted` lack: the test video's
-// `distorted` where one wants it, and each reference once. Each file's
-// stream as read (or recorded with another comparison of the same file: not
-// read again); `reading` told of each whole stream read.
+// Reads any missing stream fingerprints for `distorted` and its references (reusing
+// process-cached fingerprints when available); invokes `reading` before each full-stream read.
 VideoStreams read_streams(const std::filesystem::path& distorted, const std::vector<StreamsWanted>& wanted,
                           const CancelToken& cancel, const std::function<void(const std::filesystem::path&)>& reading) {
     VideoStreams streams;
@@ -141,8 +132,7 @@ VideoStreams read_streams(const std::filesystem::path& distorted, const std::vec
     return streams;
 }
 
-// Logs what read_streams read for the test video `distorted` (begun at
-// `started`), if it read anything or was stopped.
+// Logs timing and outcomes of read_streams() if anything was read or cancelled.
 void log_stream_reads(const std::filesystem::path& distorted, const VideoStreams& streams,
                       std::chrono::steady_clock::time_point started, const CancelToken& cancel) {
     if (streams.read_names.empty() && streams.failed_names.empty() && !cancel.cancelled()) {
@@ -158,26 +148,23 @@ void log_stream_reads(const std::filesystem::path& distorted, const VideoStreams
             (cancel.cancelled() ? ", stopped" : ""));
 }
 
-// The identity.json of the comparison `folder` with the streams it wants
-// recorded; nothing where it gets none, or was saved again for another
-// test video than the one of identity `path` meanwhile. `reference_identities`:
-// each reference read, as it was before its read.
+// Prepares an updated SavedIdentity for `folder` with newly read stream fingerprints,
+// or nullopt if locked, modified for a different file, or unchanged.
 std::optional<SavedIdentity> identity_with_streams(
     const StreamsWanted& folder, const std::string& path, const VideoStreams& streams,
     const std::map<std::filesystem::path, std::string>& reference_identities) {
     bool unread = false;
     std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(folder.folder, unread);
     if (unread || !identity || identity->video(VideoSide::test).path != path) {
-        return std::nullopt;  // held by another program, or saved again for another file meanwhile
+        return std::nullopt;  // locked by another process, or overwritten for a different test video
     }
     bool changed = false;
     if (folder.test && streams.head && streams.stream) {
-        // Files confirmed against no stream: not vouched for by this one.
+        // Clear any previously confirmed paths since they weren't verified against this stream.
         identity->replace_stream(VideoSide::test, *streams.stream, &*streams.head);
         changed = true;
     }
-    // A reference with no coded stream to read (raw pictures) is recorded
-    // with an empty one: no other process wants it again.
+    // Raw-picture references record an empty stream string so future passes don't retry them.
     const auto read = streams.references.find(folder.reference);
     if (!folder.reference.empty() && read != streams.references.end() && read->second &&
         reference_identities.at(folder.reference) == identity->video(VideoSide::reference).path) {
@@ -187,10 +174,9 @@ std::optional<SavedIdentity> identity_with_streams(
     return changed ? identity : std::nullopt;
 }
 
-// Records `streams` in the identity.json of each comparison `wanted` of the
-// test video of identity `path`: whether one was written.
+// Persists newly read stream fingerprints into each matching comparison's identity.json.
 bool write_streams(const std::vector<StreamsWanted>& wanted, const std::string& path, const VideoStreams& streams) {
-    // Each reference as it was before its read: one changed meanwhile is not recorded.
+    // Snapshot current reference identities to reject any file modified during reading.
     std::map<std::filesystem::path, std::string> reference_identities;
     for (const auto& [reference, reference_stream] : streams.references) {
         if (reference_stream) {
@@ -216,7 +202,7 @@ bool write_streams(const std::vector<StreamsWanted>& wanted, const std::string& 
             edit.write_identity(folders[i], identities[i]);
             recorded_any = true;
         } catch (const std::exception&) {
-            // a record only: the scores stay found by the files' paths and sampled hashes
+            // Non-fatal: scores remain findable via path and sampled hash.
         }
     }
     return recorded_any;
@@ -233,13 +219,13 @@ bool record_streams(const std::filesystem::path& base, const std::filesystem::pa
     const std::string path = file_identity(distorted);
     const std::vector<StreamsWanted> wanted = streams_wanted_for(base, distorted, path);
     if (wanted.empty()) {
-        return false;  // nothing saved for it, or its streams recorded already: nothing read
+        return false;  // nothing saved for this file, or streams already recorded
     }
     const auto started = std::chrono::steady_clock::now();
     const VideoStreams streams = read_streams(distorted, wanted, cancel, reading);
     log_stream_reads(distorted, streams, started, cancel);
     if (cancel.cancelled() || file_identity(distorted) != path) {
-        return false;  // stopped, or the file changed meanwhile
+        return false;  // cancelled, or distorted file changed during reading
     }
     return write_streams(wanted, path, streams);
 }
@@ -266,7 +252,7 @@ bool cache_parts::record_confirmed(const std::filesystem::path& directory) {
         edit.write_identity(directory, *identity);
         return true;
     } catch (const std::exception&) {
-        return false;  // a record only: the file is read again by the next process
+        return false;  // non-fatal: next session can re-verify via stream fingerprint
     }
 }
 
@@ -277,11 +263,8 @@ void cache_parts::record_identity(FolderEdit& edit, const std::filesystem::path&
     if (only_if_missing && std::filesystem::exists(directory / "identity.json", error)) {
         return;
     }
-    // What this folder recorded before (a metric added since): the
-    // reference's picture fingerprint is taken from it where it is of this
-    // same file, rather than decoded again by each process's first save. Where
-    // it cannot be read for the moment it stays as it is: written anew, it
-    // would lose a stream no file may be left to read again.
+    // Load existing identity.json so we can preserve its visual/stream fingerprints for
+    // unchanged files. Bail out if locked so we don't overwrite a stream we can't re-read.
     bool unread = false;
     const std::optional<SavedIdentity> saved = SavedIdentity::read_without_covers(directory, unread);
     if (unread) {
@@ -289,7 +272,7 @@ void cache_parts::record_identity(FolderEdit& edit, const std::filesystem::path&
     }
     const SavedVideo reference_before = saved ? saved->video(VideoSide::reference) : SavedVideo();
     const SavedVideo test_before = saved ? saved->video(VideoSide::test) : SavedVideo();
-    // Whether `before` has the stream of this same file.
+    // True if `before` already holds a stream fingerprint for the exact same file.
     const auto has_stream_of = [](const SavedVideo& before, const SavedVideo& now) {
         return before.path == now.path && !before.stream_text().empty();
     };
@@ -301,9 +284,8 @@ void cache_parts::record_identity(FolderEdit& edit, const std::filesystem::path&
     } else {
         reference.video = video_of(source).value_or("");
     }
-    // Its stream, for a remux of it to be known by (reference_remuxed),
-    // where it has been read, else as recorded before for this same file:
-    // record_streams reads it apart from the saving.
+    // Attach reference stream fingerprint if already cached or previously recorded
+    // (record_streams() computes it asynchronously outside the save path).
     reference.stream = known_stream_of(source, 0);
     if (!reference.stream && has_stream_of(reference_before, reference)) {
         reference.stream = reference_before.stream;
@@ -312,16 +294,14 @@ void cache_parts::record_identity(FolderEdit& edit, const std::filesystem::path&
     test.path = file_identity(distorted);
     test.sampled = sampled_of(distorted).value_or("");
     test.rate = rate_text(recipe.test_rate);
-    // The test stream, for a remux of it to be known by, where it has been
-    // read (a lookup that matched it): reading it takes as long as reading
-    // the file, which record_streams does apart from the saving.
+    // Attach test stream fingerprints if already cached or previously recorded.
     const std::optional<std::string> head = known_stream_of(distorted, head_packets);
     const std::optional<std::string> stream = known_stream_of(distorted, 0);
     if (head && stream) {
         test.stream_head = *head;
         test.stream = stream;
     } else if (has_stream_of(test_before, test)) {
-        // Or as recorded before for this same file (a metric added since).
+        // Reuse previously recorded test stream fingerprints for the same file.
         test.stream_head = test_before.stream_head;
         test.stream = test_before.stream;
     }
@@ -329,11 +309,7 @@ void cache_parts::record_identity(FolderEdit& edit, const std::filesystem::path&
     for (const auto& [side, now, before] : {std::tuple(VideoSide::reference, &reference, &reference_before),
                                             std::tuple(VideoSide::test, &test, &test_before)}) {
         identity.set_video(side, *now);
-        // The files confirmed by their streams to be these (note_confirmed), as
-        // recorded before and noted since: confirmed against the stream recorded
-        // before, so dropped where the side now records another (or one where
-        // there was none), else a stale confirmation would give old files the
-        // new stream.
+        // Carry over confirmed alternate paths only if the stream fingerprint didn't change.
         const std::vector<std::string> noted = take_confirmed(directory, side);
         if (!now->stream || now->stream == before->stream) {
             identity.confirm(side, before->confirmed, noted);
@@ -342,7 +318,7 @@ void cache_parts::record_identity(FolderEdit& edit, const std::filesystem::path&
     try {
         edit.write_identity(directory, identity);
     } catch (const std::exception&) {
-        return;  // a record only: the scores are saved without it
+        return;  // non-fatal: scores are already saved without identity.json
     }
 }
 

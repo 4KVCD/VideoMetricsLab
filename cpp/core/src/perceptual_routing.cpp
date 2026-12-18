@@ -1,7 +1,5 @@
-// Where each of a task's SSIMULACRA2, Butteraugli and CVVDP is calculated
-// (vship_run.h): Vship-fast on the GPU, stock Vship 5.1.2 for what it
-// fails, the CPU for what that fails too; the passes made again where
-// decoding failed.
+// Routing and fallback orchestration for SSIMULACRA2, Butteraugli, and CVVDP (vship_run.h):
+// Vship-fast on GPU -> stock Vship 5.1.2 -> CPU, plus decoder/input retries.
 
 #include "vml/vship_run.h"
 
@@ -37,7 +35,7 @@ namespace {
 
 std::string label_of(const std::string& key) { return std::string(metric_definition(key).label); }
 
-// Why `keys` failed, each reason once: "out of memory; the device was lost".
+// Joins unique failure reasons for `keys` with "; ".
 std::string reasons_of(const PerceptualFailures& failures, const std::vector<std::string>& keys) {
     std::vector<std::string> reasons;
     for (const std::string& key : keys) {
@@ -50,7 +48,7 @@ std::string reasons_of(const PerceptualFailures& failures, const std::vector<std
     return join(reasons, "; ");
 }
 
-// Takes into `output` what `again`, a second run of its failed metrics `keys`, gave: each one's scores or new reason.
+// Merges scores and updated failure reasons from a retry pass into `output`.
 void take_second_run(PerceptualTaskOutput& output, const PerceptualTaskOutput& again,
                      const std::vector<std::string>& keys) {
     for (const std::string& key : keys) {
@@ -64,9 +62,7 @@ void take_second_run(PerceptualTaskOutput& output, const PerceptualTaskOutput& a
     output.compared_frame_count = std::max(output.compared_frame_count, again.compared_frame_count);
 }
 
-// Calculates a task's SSIMULACRA2, Butteraugli and CVVDP each where it is set to run. What Vship-fast fails on the GPU
-// is calculated again with stock Vship 5.1.2 where it is bundled, and what that fails too moves to the CPU, whatever
-// the video's length.
+// Orchestrates perceptual metrics across Vship-fast, stock Vship 5.1.2, and CPU fallback.
 class MetricRouting {
 public:
     MetricRouting(const PerceptualRequest& request, const std::vector<std::string>& keys, bool together,
@@ -77,28 +73,25 @@ public:
             if (is_vship_only(key)) {
                 gpu_only_.push_back(key);
             } else {
-                retryable_.push_back(key);  // what may be calculated on the CPU
+                retryable_.push_back(key);  // metrics that can fall back to CPU
             }
         }
     }
 
     PerceptualTaskOutput run() {
-        // A choice of the CPU alone does not probe Vship or touch a GPU.
+        // CPU-only tasks skip Vship probing and avoid touching the GPU.
         if (gpu_.empty()) {
             return on_cpu(cpu_, {}, std::nullopt);
         }
-        // The video's Vship build: stock Vship 5.1.2's device runs every
-        // metric on 5.1.2, as one only 5.1.2 found for Vship-fast does, and
-        // has nothing to fall back to but the CPU.
+        // Select GPU device; stock Vship 5.1.2 only falls back to CPU if it fails.
         const auto [device, reason] = routes_.find_gpu(request_.options.vship_build, cancel_);
         if (!device) {
             return without_gpu(reason);
         }
         device_ = *device;
         if (device_->build == VshipBuild::stock && !device_->fast_failure.empty() && hooks_.on_status) {
-            // Vship-fast failed its check on this GPU, where stock Vship
-            // 5.1.2 passed: a fallback, slower, said as the GPU's failures are.
-            // The window names the builds "GPU" and "Vship Vulkan" (stock).
+            // Vship-fast failed its probe on this GPU while stock Vship 5.1.2 passed;
+            // notify the UI that the slower stock fallback is being used.
             hooks_.on_status({.text = "VideoMetricsLab's own Vship could not use the GPU (" + device_->fast_failure +
                                       "); calculating " + metric_labels(gpu_, " and ") +
                                       " with stock Vship\xE2\x80\xA6",
@@ -107,14 +100,14 @@ public:
                                                    std::string(without_full_stop(device_->fast_failure))}});
         }
         const CropPair crops = routes_.find_crops(request_, hooks_.on_status, cancel_);
-        refuse_too_small(request_, keys_, crops);  // before any GPU work; CPU metrics too
+        refuse_too_small(request_, keys_, crops);  // reject undersized frames before any GPU/CPU work
         PerceptualTaskOutput gpu_output;
         try {
             gpu_output = run_gpu_alone_if_shared(crops);
         } catch (const std::exception& error) {
             if (ends_the_run(error)) {
-                // Not retried with stock Vship or on the CPU: a video that ends early would stop as short there,
-                // after hours instead of the GPU's minutes.
+                // Do not fall back on run-ending errors (e.g. truncated video would fail
+                // on CPU too, after wasting much more time).
                 throw;
             }
             if (cancel_.cancelled()) {
@@ -126,12 +119,11 @@ public:
     }
 
 private:
-    // Vship-fast's run of the GPU's metrics. What fails while other GPU tasks run beside it (gpu_share.h) runs
-    // once more on the GPU alone (gpu_retry_alone) before stock Vship or the CPU, whose scores differ: running side
-    // by side must never change a score.
+    // Runs GPU metrics; if any fail while sharing the GPU with other tasks, retries them
+    // alone on the GPU first before falling back to stock Vship or CPU (so concurrency
+    // never silently alters scores).
     PerceptualTaskOutput run_gpu_alone_if_shared(const CropPair& crops) {
-        // The passes it reported (its last count): a retry of only the failed metrics is numbered after them, so that
-        // the video's state keeps those done.
+        // Track reported pass count so any solo retry numbers its passes after completed ones.
         int passes_reported = 0;
         PerceptualHooks counted = hooks_;
         counted.on_pass = [&passes_reported, report = hooks_.on_pass](int number, int count,
@@ -177,20 +169,17 @@ private:
             if (ends_the_run(error) || cancel_.cancelled()) {
                 throw;
             }
-            return output;  // the first failures stand, for the fallbacks (after_gpu)
+            return output;  // keep original failures for downstream fallbacks in after_gpu()
         }
         take_second_run(output, again, failed);
         return output;
     }
 
-    // ------------------------------------------------------------ the CPU
+    // ------------------------------------------------------------ CPU execution
 
-    // Calculates `keys` on the CPU, each in a pass of its own: there SSIMULACRA2 and Butteraugli are each heavy in
-    // CPU time and memory (2,345 and 2,478 MB at 4K on the Core Ultra 9 285K), and PCs without a GPU tend to have
-    // little memory (plan_tasks keeps such metrics apart for the same reason). The task's progress runs over the
-    // passes, the window is told of each, and each pass's scores are shown as soon as they are done.
-    // One that fails leaves the others theirs, and is in the output's failures. Throws the first error where no pass
-    // gives a score.
+    // Runs CPU perceptual metrics one pass per metric to limit peak RAM (~2.4 GB each at 4K)
+    // and surface each metric's scores as soon as it finishes. Retains partial results if
+    // one metric fails; throws the first error only if no metric succeeds.
     PerceptualTaskOutput run_on_cpu(const std::vector<std::string>& keys, const std::optional<CropPair>& crops) {
         PerceptualTaskOutput all;
         std::exception_ptr first_error;
@@ -204,14 +193,14 @@ private:
                 }
                 output = routes_.run_cpu(request_, pass, crops, passes.next(), hooks_.on_status, cancel_);
             } catch (const VideoSizeChanged&) {
-                throw;  // the whole task is made again, the video scaled first
+                throw;  // retry whole task with uniform scaling applied
             } catch (const std::exception& error) {
                 if (cancel_.cancelled()) {
                     throw Cancelled();
                 }
                 logger.error(label_of(keys[number]) + " on the CPU failed: " + error.what());
                 first_error = first_error ? first_error : std::current_exception();
-                // What no other route mends is the same in every pass after it
+                // Run-ending errors apply to all remaining metrics in this task.
                 const std::size_t failed = ends_the_run(error) ? keys.size() : number + 1;
                 for (std::size_t key = number; key < failed; ++key) {
                     set_failure(all.failures, keys[key], error.what());
@@ -238,14 +227,14 @@ private:
         return all;
     }
 
-    // Reports the metrics the CPU is about to calculate (on_cpu).
+    // Notifies hooks_.on_cpu before starting CPU scoring.
     void announce_cpu(const std::vector<std::string>& handed) {
         if (hooks_.on_cpu && !handed.empty()) {
             hooks_.on_cpu(handed);
         }
     }
 
-    // Calculates `keys` on the CPU, with `failures` added to the output.
+    // Runs `keys` on the CPU and merges any pre-existing `failures` into the output.
     PerceptualTaskOutput on_cpu(const std::vector<std::string>& keys, const PerceptualFailures& failures,
                                 const std::optional<CropPair>& crops) {
         announce_cpu(keys);
@@ -256,15 +245,11 @@ private:
         return output;
     }
 
-    // ------------------------------------------------------------ when the GPU cannot
+    // ------------------------------------------------------------ GPU unavailable / failure
 
-    // The failures of the GPU-only metrics (CVVDP), or, when nothing else
-    // was asked for, the PerceptualRunError with them. `no_gpu` means no
-    // usable GPU was found. Otherwise the GPU pass itself failed, possibly
-    // for a reason that has nothing to do with the GPU (the two videos'
-    // frame rates differing, say), so the message does not blame the GPU,
-    // which would send people looking for the wrong problem. `reasons` are
-    // each metric's own, where the passes gave them.
+    // Builds failure entries for GPU-only metrics (CVVDP), or throws PerceptualRunError if
+    // no CPU-retryable metrics remain. Only blames the GPU when `no_gpu` is true, since a
+    // failed GPU pass may be caused by an unrelated input issue (e.g. mismatched frame rates).
     PerceptualFailures gpu_only_failed(const std::string& reason, bool no_gpu,
                                        const PerceptualFailures* reasons = nullptr) {
         PerceptualFailures messages;
@@ -283,9 +268,7 @@ private:
         return messages;
     }
 
-    // Calculates on the CPU what can be, when no usable GPU was found: a
-    // fallback, said as the GPU's failures are, where a check of the GPU
-    // failed rather than finding none.
+    // Falls back to CPU when no usable GPU is found, marking BackupUsed if a GPU probe failed.
     PerceptualTaskOutput without_gpu(const std::string& reason) {
         const PerceptualFailures failures = gpu_only_.empty() ? PerceptualFailures{} : gpu_only_failed(reason, true);
         if (hooks_.on_status) {
@@ -304,12 +287,10 @@ private:
         return on_cpu(retryable_, failures, std::nullopt);
     }
 
-    // ------------------------------------------------------------ stock Vship 5.1.2
+    // ------------------------------------------------------------ Stock Vship 5.1.2 fallback
 
-    // The metrics of `keys` that stock Vship 5.1.2 calculates again after
-    // Vship-fast failed them: none where it is not bundled or is what failed
-    // them (on a GPU only 5.1.2 found), and none refused for the size
-    // compared at, which hung the GPU with it (size_refusal).
+    // Filters `keys` to metrics eligible for stock Vship 5.1.2 retry (bundled, not already
+    // running on 5.1.2, and not refused at this resolution by size_refusals()).
     std::vector<std::string> for_vship51(const std::vector<std::string>& keys, const CropPair& crops) const {
         if (!routes_.run_vship51 || keys.empty() || device_->build != VshipBuild::fast) {
             return {};
@@ -317,7 +298,7 @@ private:
         return taken_at_the_size(keys, crops);
     }
 
-    // Those of `keys` that the GPU is given at the size compared at (size_refusal).
+    // Returns the subset of `keys` accepted by the GPU at the compared resolution.
     std::vector<std::string> taken_at_the_size(const std::vector<std::string>& keys, const CropPair& crops) const {
         const PerceptualFailures refused = size_refusals(request_, keys, *device_, crops.first, crops.second);
         std::vector<std::string> taken;
@@ -326,11 +307,10 @@ private:
         return taken;
     }
 
-    // After Vship-fast's task failed: its metrics again with stock Vship
-    // 5.1.2, then on the CPU what that fails too (after_gpu); or, where Vship
-    // 5.1.2 cannot take them or fails them all, on the CPU.
+    // Handles a whole-task Vship-fast failure: retries with stock Vship 5.1.2 if available,
+    // otherwise falls back to CPU.
     PerceptualTaskOutput after_vship_fast_failure(const std::exception& error, const CropPair& crops) {
-        forget_gpu_checks();  // the saved check said this GPU works: check it again next start
+        forget_gpu_checks();  // invalidate cached GPU probe so it re-checks next launch
         const std::vector<std::string> keys = for_vship51(gpu_, crops);
         if (keys.empty()) {
             return after_gpu_failure(error, crops);
@@ -358,7 +338,7 @@ private:
             }
             return after_gpu_failure(again, crops);
         }
-        // A metric not retried keeps Vship-fast's reason.
+        // Preserve Vship-fast's failure reason for any metric not retried on 5.1.2.
         const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
         for (const std::string& key : gpu_) {
             if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
@@ -369,12 +349,11 @@ private:
         return after_gpu(std::move(output), crops, false);
     }
 
-    // ------------------------------------------------------------ the CPU after the GPU
+    // ------------------------------------------------------------ CPU fallback after GPU failure
 
-    // Calculates every metric that can be on the CPU after the GPU task
-    // failed.
+    // Falls back all retryable metrics to CPU after the GPU task fails.
     PerceptualTaskOutput after_gpu_failure(const std::exception& error, const CropPair& crops) {
-        forget_gpu_checks();  // the saved check said this GPU works: check it again next start
+        forget_gpu_checks();  // invalidate cached GPU probe so it re-checks next launch
         const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
         const PerceptualFailures failures =
             gpu_only_.empty() ? PerceptualFailures{}
@@ -388,16 +367,14 @@ private:
                               .to_cpu = retryable_,
                               .backup = BackupUsed{Backup::cpu_after_gpu_error, retryable_, why}});
         }
-        // After a GPU failure, all metrics run together on the CPU, so that
-        // the frames are extracted only once and the result stays whole.
+        // Run all retryable metrics on CPU using the already-detected crops.
         return on_cpu(retryable_, failures, crops);
     }
 
-    // ------------------------------------------------------------ after the GPU task
+    // ------------------------------------------------------------ Post-GPU retries and merge
 
-    // A metric of Vship-fast's `gpu_output` that failed while the others
-    // finished, calculated again with stock Vship 5.1.2, CVVDP too: its
-    // scores join the output's, or its new reason replaces Vship-fast's.
+    // Retries individual metrics that failed under Vship-fast using stock Vship 5.1.2
+    // (including CVVDP) and merges their results into `gpu_output`.
     void retry_with_vship51(PerceptualTaskOutput& gpu_output, const CropPair& crops) {
         std::vector<std::string> failed;
         for (const std::string& key : gpu_) {
@@ -428,8 +405,7 @@ private:
         } catch (const VideoSizeChanged&) {
             throw;
         } catch (const FilmGrainRefusal& refusal) {
-            // Final for these metrics, which the CPU is not asked for
-            // either (after_gpu); what Vship-fast scored stays.
+            // Film-grain refusal is final; do not retry on CPU, keep any Vship-fast scores.
             for (const std::string& key : keys) {
                 set_failure(gpu_output.failures, key, refusal.what());
                 refused_.insert(key);
@@ -450,20 +426,18 @@ private:
         take_second_run(gpu_output, again, keys);
     }
 
-    // Calculates the CPU's metrics once the GPU task is done, with any metric
-    // that failed on the GPU (after Vship 5.1.2 too, with `vship51_next`),
-    // and combines the two.
+    // Retries any failed GPU metrics (via 5.1.2 if requested, then CPU), runs any
+    // CPU-assigned metrics, and merges GPU and CPU outputs.
     PerceptualTaskOutput after_gpu(PerceptualTaskOutput gpu_output, const CropPair& crops, bool vship51_next) {
         if (std::any_of(gpu_.begin(), gpu_.end(), [&](const std::string& key) {
                 return failure_of(gpu_output.failures, key) != nullptr && !refused_.contains(key);
             })) {
-            forget_gpu_checks();  // a metric failed on the GPU: check it again next start
+            forget_gpu_checks();  // invalidate cached GPU probe after a non-refusal GPU failure
         }
         if (vship51_next) {
             retry_with_vship51(gpu_output, crops);
         }
-        // A metric that failed on the GPU while the others finished is
-        // retried on the CPU, as a failed pass is, whatever the video's length.
+        // Queue non-CVVDP GPU failures for CPU retry regardless of video length.
         PerceptualFailures failures = gpu_output.failures;
         std::vector<std::string> gpu_failed;
         for (const std::string& key : gpu_) {
@@ -471,9 +445,7 @@ private:
                 gpu_failed.push_back(key);
             }
         }
-        // Kept for the message if the CPU retry fails too: the GPU failure is
-        // the first cause, and without it a GPU user would be sent to fix a
-        // CPU tool.
+        // Keep GPU failure reasons so a subsequent CPU failure still reports the original GPU error.
         PerceptualFailures gpu_reasons;
         for (const std::string& key : gpu_failed) {
             gpu_reasons.emplace_back(key, *failure_of(failures, key));
@@ -497,7 +469,7 @@ private:
                               .to_cpu = gpu_failed,
                               .backup = BackupUsed{Backup::cpu_after_gpu_error, gpu_failed, reasons_of(gpu_reasons, gpu_failed)}});
         }
-        // A CPU failure's message, with the GPU failure first if there was one.
+        // Prepends the original GPU failure reason if this metric fell back from GPU.
         const auto failed_on_cpu = [&gpu_reasons](const std::string& key, const std::string& reason) {
             const std::string* gpu_reason = failure_of(gpu_reasons, key);
             return gpu_reason != nullptr
@@ -505,19 +477,16 @@ private:
                              "); the CPU retry failed too: " + reason
                        : reason;
         };
-        // The GPU pass has finished, so a CPU failure from here on fails only
-        // the CPU metrics, and does not throw away what the GPU scored (a
-        // finished CVVDP pass lost to a missing libjxl tool, say). The
-        // progress from here is a stage of its own, from 0 (on_cpu).
+        // Preserve completed GPU scores if the CPU stage fails (e.g. keep CVVDP if CPU errors).
         PerceptualTaskOutput cpu_output;
         try {
             cpu_output = run_on_cpu(cpu_keys, crops);
         } catch (const Cancelled&) {
             throw;
         } catch (const VideoSizeChanged&) {
-            throw;  // the whole task is made again, the video scaled first
+            throw;  // retry whole task with uniform scaling applied
         } catch (const FilmGrainRefusal& refusal) {
-            // Final for the CPU's metrics, as any failure from here is.
+            // Film-grain refusal is final for CPU metrics; keep any GPU scores.
             if (gpu_output.metrics.empty()) {
                 throw;
             }
@@ -532,7 +501,7 @@ private:
             }
             if (gpu_output.metrics.empty()) {
                 if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {
-                    throw;  // the video's fault, which no route mends: said as it is
+                    throw;  // video truncation is an input error: report directly
                 }
                 if (!gpu_reasons.empty()) {
                     throw PerceptualRunError(failed_on_cpu(cpu_keys.back(), error.what()));
@@ -551,10 +520,8 @@ private:
         return combined(gpu_output, cpu_output, failures);
     }
 
-    // The GPU's and the CPU's scores as one output. Each metric keeps its own
-    // frames: Vship and the CPU tools can end a frame apart (each stops where
-    // the shorter video's pictures do), so a difference must not throw the
-    // CPU's finished scores away.
+    // Merges GPU and CPU results, keeping each metric's own frame list (GPU and CPU
+    // pipelines can stop 1 frame apart on slightly mismatched video lengths).
     PerceptualTaskOutput combined(const PerceptualTaskOutput& gpu_output, const PerceptualTaskOutput& cpu_output,
                                   const PerceptualFailures& failures) const {
         PerceptualTaskOutput output{{}, gpu_output.source_crop, gpu_output.distorted_crop,
@@ -582,23 +549,23 @@ private:
     const PerceptualHooks& hooks_;
     const CancelToken& cancel_;
     const PerceptualRoutes& routes_;
-    std::optional<VshipDevice> device_;   // the GPU Vship runs on, once found
-    std::vector<std::string> gpu_;        // the metrics set to run on the GPU
-    std::vector<std::string> cpu_;        // the metrics set to run on the CPU
-    std::vector<std::string> gpu_only_;   // the GPU's metrics that run on no CPU (CVVDP)
-    std::vector<std::string> retryable_;  // the metrics the CPU can take over
-    std::set<std::string> refused_;       // refused for the film grain: tried nowhere else
+    std::optional<VshipDevice> device_;   // selected Vship GPU device
+    std::vector<std::string> gpu_;        // metrics assigned to GPU
+    std::vector<std::string> cpu_;        // metrics assigned to CPU
+    std::vector<std::string> gpu_only_;   // GPU-only metrics (CVVDP)
+    std::vector<std::string> retryable_;  // metrics eligible for CPU fallback
+    std::set<std::string> refused_;       // metrics refused due to film grain (no further retries)
 };
 
-// Where a task's scores so far come from, for the case that the GPU's video decoding is found wrong as it runs. The
-// app's own decoders check each picture: a pass of theirs that came to its end is right. FFmpeg's decoding on the GPU
-// checks nothing, neither for a pass nor for the black bars' previews (another task's: one answer serves them all).
+// Tracks whether a task's scores may have been affected by an untrusted GPU decoder.
+// In-app decoders validate every frame, whereas FFmpeg GPU decoding and shared black-bar
+// previews do not.
 class ScoresOrigin {
 public:
     ScoresOrigin(const PerceptualRequest& request, const PerceptualRoutes& routes, const StatusCallback& on_status)
         : request_(request), routes_(routes), on_status_(on_status) {}
 
-    // `hooks`, with what they are told noted.
+    // Wraps `hooks` to record FFmpeg GPU decode usage and completed pass crops.
     PerceptualHooks watching(const PerceptualHooks& hooks) {
         PerceptualHooks watched = hooks;
         watched.on_status = [this, tell = hooks.on_status](const RunStatus& status) {
@@ -620,35 +587,35 @@ public:
 
     void take(const PerceptualTaskOutput& output) { crops_ = CropPair{output.source_crop, output.distorted_crop}; }
 
-    // The task begins again.
+    // Resets tracked state when the task restarts.
     void forget() {
         ffmpeg_on_gpu_ = false;
         crops_.reset();
     }
 
-    // Whether the scores may come from wrong pictures. With none yet, what stopped the task may.
+    // Returns true if existing scores (or crops) may have come from a faulty GPU decoder.
     bool may_be_wrong() const {
         return ffmpeg_on_gpu_ || !crops_ || (detects_black_bars(request_.options.crop_mode) && !crops_found_again());
     }
 
 private:
-    // Whether the black bars are the same found from pictures decoded on the CPU. Some seconds, also after a Cancel:
-    // the scores they decide about can be hours of work.
+    // Re-runs black-bar detection on CPU to check whether the cached crop still matches
+    // (runs without cancellation because discarding hours of valid scores is costly).
     bool crops_found_again() const {
         forget_crop_answer(request_.source);
         forget_crop_answer(request_.distorted);
         try {
             return routes_.find_crops(request_, on_status_, CancelToken()) == crops_;
         } catch (const std::exception&) {
-            return false;  // said when the task, made again, looks for them
+            return false;  // let the restarted task report the crop-detection error
         }
     }
 
     const PerceptualRequest& request_;
     const PerceptualRoutes& routes_;
     const StatusCallback& on_status_;
-    bool ffmpeg_on_gpu_ = false;     // it decoded a video on the GPU for a pass that gave scores
-    std::optional<CropPair> crops_;  // of the scores so far
+    bool ffmpeg_on_gpu_ = false;     // true if any scoring pass used FFmpeg GPU decoding
+    std::optional<CropPair> crops_;  // crops used by completed passes so far
 };
 
 }  // namespace
@@ -658,15 +625,14 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
                                          const PerceptualRoutes& routes) {
     PerceptualRequest scored = request;
     if (scored.options.resample_test) {
-        // Every scaling of the test with its own scaling algorithm, as resample_test_run's
+        // Use the resolution test's configured scaler (matching resample_test_run).
         scored.options.scale_algorithm = scored.options.resample_test->scaler;
         if (scored.source.scaled_to) {
             throw PerceptualRunError(size_change_in_resample_test);
         }
     }
     SizeChangeMarks marks(scored.source, scored.distorted);
-    // The task's scores may come from the GPU's pictures: its Vship passes decode where run_pass plans it, and its
-    // black bars may be a box found from them (another task's)
+    // True if this task's passes or black-bar detection may rely on GPU decoding.
     const auto from_gpu = [&scored] {
         return scored.options.gpu_decode &&
                (detects_black_bars(scored.options.crop_mode) ||
@@ -678,8 +644,7 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
     const PerceptualHooks watched = origin.watching(hooks);
     const DistrustedDecoding task{
         .from_gpu = from_gpu,
-        // Where the GPU's video decoding was found wrong (as ffmpeg_run.cpp's run_vmaf): the task decodes on the CPU,
-        // its black-bar answers found again, and the video is noted
+        // If GPU decoding becomes distrusted mid-run, switch to CPU decoding and clear cached crops.
         .to_cpu =
             [&scored, &hooks](const std::string& reason, Restart restart) {
                 scored.options.gpu_decode = false;
@@ -691,7 +656,7 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
             },
         .on_size_change =
             [&](const VideoSizeChanged& changed) {
-                cancel.throw_if_cancelled();  // not made again after a Cancel
+                cancel.throw_if_cancelled();  // do not restart after cancellation
                 if (scored.options.resample_test) {
                     throw PerceptualRunError(size_change_in_resample_test);
                 }
@@ -723,14 +688,13 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                                        const std::function<bool(bool gpu_wrong)>& to_the_cpu) {
     bool native = native_first;
     bool input_retried = false;
-    std::set<std::string> retried_without;  // the Vulkan decoders the pass was made again without
+    std::set<std::string> retried_without;  // Vulkan decoders already disabled for retry
     while (true) {
         try {
             return attempt(native);
         } catch (const VshipInputError& error) {
-            // A failure of the input alone, such as an FFmpeg that ended
-            // partway through a frame, may not come again; stock Vship 5.1.2
-            // would read the same frames, and score them otherwise.
+            // Retry transient input errors once before falling back to stock Vship 5.1.2
+            // (which produces different scores).
             if (input_retried || cancel.cancelled()) {
                 throw;
             }
@@ -748,8 +712,8 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                 throw VshipUnavailableError(error.what());
             }
             if (decodes_with_vulkan(error.backend())) {
-                // Off for the run, and the pass made again with its video decoded by the app's decoder on the CPU
-                // and the other video by the decoder it had (the other GPU decoders stay trusted)
+                // Disable this Vulkan decoder for the run and retry on CPU while keeping
+                // the peer video's decoder unchanged.
                 fall_back_to_the_cpu(error, "the Vship pass", logger, on_status);
                 retried_without.insert(error.backend());
                 continue;
@@ -759,9 +723,9 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                 distrust_failed_decoder(error, on_status);
                 continue;
             }
-            // The pass made again decodes the videos through FFmpeg (VVC with the app's VVdeC, open_stream). Unlike
-            // the other passes, a decoder saying the packets repeat timestamps does not send the pair's later
-            // passes to FFmpeg here (a later Vship pass still checks timestamps_repeat_early before it opens).
+            // Retry via FFmpeg decoding (VVC still uses in-app VVdeC). Repeated-timestamp
+            // errors do not globally disable app decoding here; later Vship passes still
+            // check timestamps_repeat_early() before opening.
             fall_back_to_ffmpeg(error, "Decoding in the Vship pass failed", logger, on_status);
             distrust_failed_decoder(error, on_status);
             native = false;

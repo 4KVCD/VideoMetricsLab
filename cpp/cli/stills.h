@@ -1,5 +1,4 @@
-// --stills: the stills (vml/stills.h) of each test video, written after the
-// run, and the FFmpeg they are made with.
+// Worst-frame still export (`--stills`, vml/stills.h) and lazy FFmpeg lookup.
 #pragma once
 
 #include <cstddef>
@@ -18,30 +17,24 @@
 
 namespace vml::cli {
 
-// FFmpeg for the stills: the one the command already found (compare's), or
-// the one the command's settings name (--settings, --no-settings, else the
-// profile's), found as the first still is made, so that a report with no
-// stills to make needs none. Found once for the whole command.
+// Lazily resolves FFmpeg for still extraction (reusing `compare`'s probed tool
+// or locating it once from `settings` on first use so runs without stills skip probing).
 class StillsFfmpeg {
 public:
     explicit StillsFfmpeg(ToolStatus found) : tool_(std::move(found)) {}
     explicit StillsFfmpeg(const Settings& settings) : settings_(&settings) {}
 
-    // Its path; throws std::runtime_error, with FFmpeg's problem, when it
-    // cannot run.
+    // Returns the FFmpeg executable path; throws std::runtime_error if FFmpeg cannot run.
     const std::string& path();
 
 private:
-    const Settings* settings_ = nullptr;  // the settings to find it with, until it is found
+    const Settings* settings_ = nullptr;  // Settings used for lazy lookup until `tool_` is populated.
     std::optional<ToolStatus> tool_;
 };
 
-// The stills of each video with a result, written to `folder` as
-// <video>.frame<NNNNNN>.reference.png, .test.png and .side-by-side.png; the
-// frames and files kept in each video's `stills` for the JSON, made with
-// `stills_ffmpeg`'s FFmpeg. `message` and
-// `failed` as write_run_files'. False when a video's stills could not all be
-// made or written (its video gone, FFmpeg's error); the others are made.
+// Extracts reference, test, and side-by-side PNG stills into `folder` for each
+// video with results, storing output metadata in `video.stills` for JSON output.
+// Continues across per-video errors and returns false if any video failed.
 bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, const std::string& from,
                   std::size_t count, const SegmentRules& rules, const std::filesystem::path& folder,
                   const Reporter& reporter);

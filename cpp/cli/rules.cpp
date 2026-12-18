@@ -30,10 +30,9 @@ ArgumentRule count(std::string_view argument, Names actions, int min, int max, s
     return {RuleKind::count, {argument}, {}, std::move(actions), {}, min, max, message, {}};
 }
 
-// The options --segments shapes, each only with it: the first four, and with `written` the files of them;
-// compare's --fail-on-segments too.
+// Registers options that require `--segments` (the four filter options, optional export paths, and `--fail-on-segments`).
 void add_segment_rules(std::vector<ArgumentRule>& rules, bool written, bool fail_on_segments) {
-    // Each option with its message (the table's string_views point at these literals).
+    // Option/message pairs (ArgumentRule::message string_views reference these static literals).
     static constexpr std::pair<std::string_view, std::string_view> shaped[] = {
         {"--segments-all", "argument --segments-all: only with --segments, whose segments it shapes"},
         {"--segments-any", "argument --segments-any: only with --segments, whose segments it shapes"},
@@ -52,7 +51,7 @@ void add_segment_rules(std::vector<ArgumentRule>& rules, bool written, bool fail
     }
 }
 
-// The stills' options: only with --stills, and the segments' stills only with --segments.
+// Registers `--stills-*` dependency rules (require `--stills`, and `--stills-from segments` requires `--segments`).
 void add_stills_rules(std::vector<ArgumentRule>& rules) {
     rules.push_back(only_with_options({"--stills-from"}, {"--stills"},
                                       "argument --stills-from: only with --stills, whose stills it picks"));
@@ -65,7 +64,7 @@ void add_stills_rules(std::vector<ArgumentRule>& rules) {
     rules.push_back(std::move(segments));
 }
 
-// A lead given as a time (lead_value: one with ':', '.' or ','), lined up by content around it.
+// Builds a `not_with` rule triggered when a lead value is given as a timestamp (contains `:`, `.`, or `,`).
 ArgumentRule lead_as_time(Names arguments, Names options, std::string_view message) {
     ArgumentRule rule = not_with_options(std::move(arguments), std::move(options), message);
     rule.value_pattern = "[:.,]";
@@ -77,7 +76,7 @@ std::vector<ArgumentRule> compare_rules() {
         not_with_options({"--list"}, {"REFERENCE"},
                          "argument --list: not allowed with REFERENCE and TEST: its list gives the videos"),
         required_unless("REFERENCE", {"--batch", "--list"}, "the following arguments are required: REFERENCE"),
-        // --resolution-test compares the reference with itself: no TEST needed.
+        // `--resolution-test` compares the reference against itself, so TEST is optional.
         required_unless("TEST", {"--batch", "--list", "--resolution-test"},
                         "the following arguments are required: TEST"),
         not_with_options({"--batch"}, {"REFERENCE"},
@@ -111,7 +110,7 @@ std::vector<ArgumentRule> align_rules() {
 }
 
 std::vector<ArgumentRule> saved_rules() {
-    // The scores' options, which only show writes (audit takes --csv too).
+    // Score-export options valid only for `saved show` (`saved audit` also accepts `--csv`).
     const Names scores{"--frames-json", "--score-summary",   "--run-dir",      "--worst",
                        "--segments",    "--segments-report", "--segments-dir", "--stills"};
     std::vector<ArgumentRule> rules{
@@ -186,14 +185,14 @@ bool action_in(std::string_view action, const Names& actions) {
     return std::find(actions.begin(), actions.end(), action) != actions.end();
 }
 
-// Whether `rule`'s arguments are given: any of them, or with its value (or one its pattern matches) last.
+// Returns true if any argument in `rule.arguments` was provided (matching `value` / `value_pattern` on its last occurrence).
 bool subject_given(const ArgumentRule& rule, const GivenArguments& given) {
     for (const std::string_view name : rule.arguments) {
         const auto found = given.find(name);
         if (found == given.end()) {
             continue;
         }
-        // An option given more than once keeps its last value.
+        // Repeated options use their last provided value.
         const std::string* last = found->second.empty() ? nullptr : &found->second.back();
         const bool value = rule.value.empty() || (last != nullptr && *last == rule.value);
         const bool pattern = rule.value_pattern.empty() ||

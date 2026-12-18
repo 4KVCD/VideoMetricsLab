@@ -1,14 +1,11 @@
-// ColorVideoVDP (CVVDP) settings: the display it models, the presets, and how a display is described to Vship.
+// ColorVideoVDP (CVVDP) display models, presets, and Vship serialization.
 //
-// CVVDP predicts how visible the differences between two videos are to a
-// person watching a particular display from a particular distance in a
-// particular room, so its score depends on that display as much as on the
-// videos. A display is described by its physical properties, never by a
-// name, so that renaming a preset changes nothing. The built-in presets are
-// the official ColorVideoVDP display models that fit comparing video
-// encodes (pycvvdp's display_models.json, v0.5.7), with the official tool's
-// own values where a model leaves a property out (contrast 1000:1,
-// reflectivity 0.005, exposure 1).
+// CVVDP predicts perceived difference for a specific display, viewing distance,
+// and ambient light, so scores depend on the display model. Displays are
+// identified by their physical parameters rather than preset names so renaming
+// a preset does not invalidate saved scores. Built-in presets match official
+// pycvvdp v0.5.7 display_models.json (using official defaults where omitted:
+// contrast 1000:1, reflectivity 0.005, exposure 1).
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -23,146 +20,128 @@
 
 namespace vml {
 
-// A display as CVVDP models it. The resolution is kept with its fraction, as settings.json can hold a hand-edited one
-// ("width": 3840.5), and made whole where it is used.
+// Physical display model for CVVDP. Width/height are stored as doubles to
+// preserve hand-edited JSON values and rounded to integers at point of use.
 struct CvvdpDisplay {
     double width = 3840;
     double height = 2160;
     double diagonal_inches = 30.0;
     double viewing_distance_m = 0.7472;
     double peak_luminance = 200.0;  // cd/m^2 (nits)
-    double contrast = 1000.0;       // peak : black, 1000 for 1000:1
-    double ambient_lux = 250.0;     // light falling on the screen
-    double reflectivity = 0.005;    // the share of ambient light the screen reflects
+    double contrast = 1000.0;       // peak:black ratio (1000 = 1000:1)
+    double ambient_lux = 250.0;     // ambient light falling on the screen
+    double reflectivity = 0.005;    // fraction of ambient light reflected
     double exposure = 1.0;
     bool hdr = false;
 
     bool operator==(const CvvdpDisplay&) const = default;
 
-    // Throws std::invalid_argument for a display CVVDP cannot model.
+    // Throws std::invalid_argument if any parameter is out of CVVDP's valid range.
     void validate() const;
 
-    // What a score depends on: the physical properties, rounded so that a
-    // value typed or read back as 0.7472 is the same display.
+    // Canonical rounded physical parameters used for score identity matching.
     nlohmann::ordered_json identity() const;
 
-    // The viewing distance as a multiple of the screen's height, which the
-    // diagonal and the aspect ratio give.
+    // Viewing distance expressed as a multiple of screen height.
     double distance_in_heights() const;
 
-    // The display in one line, for tooltips and the log: '30" 3840x2160 SDR, 200 nits, 250 lux, 0.75 m (2.0 x screen
-    // height)'.
+    // One-line summary for tooltips and logs, e.g.:
+    // '30" 3840x2160 SDR, 200 nits, 250 lux, 0.75 m (2.0 x screen height)'.
     std::string describe() const;
 };
 
-// Everything that changes a CVVDP score besides the two videos.
+// Complete CVVDP configuration affecting a score (beyond the video pair).
 struct CvvdpSettings {
     CvvdpDisplay display;
-    // Whether the compared frames are scaled up to fill the display, aspect
-    // kept (Vship's resizeToDisplay). Off is the official tool's default:
-    // frames are shown pixel for pixel, so a 1080p picture covers a quarter
-    // of a 4K display.
+    // Scale frames up to fill the display preserving aspect ratio (Vship's
+    // resizeToDisplay). False matches the official default (1:1 pixel mapping).
     bool resize_to_display = false;
 
-    // The settings as a request holds them: the display's identity, and whether frames fill it.
+    // Serialized request parameters (display identity + resize_to_display).
     nlohmann::ordered_json parameters() const;
 
-    // The settings a request's parameters say (from_spec_parameters): the
-    // identity's rounded values, so that what is scored is exactly what a
-    // saved score says it was scored with. Throws std::invalid_argument for
-    // a display CVVDP cannot model, and nlohmann's errors for parameters of
-    // another shape.
+    // Deserializes request parameters using canonical rounded identity values
+    // so scoring matches saved-score identity exactly. Throws
+    // std::invalid_argument on invalid display parameters or nlohmann errors on
+    // malformed JSON.
     static CvvdpSettings from_parameters(const nlohmann::json& parameters);
 
-    // Whether two settings give the same scores.
+    // Returns true if both settings produce identical scores (canonical equality).
     bool same_as(const CvvdpSettings& other) const { return parameters() == other.parameters(); }
-    // Whether they are the same value by value (same_as: the same scores).
+    // Exact field-by-field equality (use same_as() for score equivalence).
     bool operator==(const CvvdpSettings&) const = default;
 };
 
-// The settings as the user's presets keep them (Settings' cvvdp_presets) and
-// a comparison list does: every value as it is, not rounded as parameters()
-// rounds them, so that what is read back models exactly the display written.
+// Serializes settings without rounding (used in user presets and comparison
+// lists so round-tripping preserves exact entered values).
 nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings);
-// The settings cvvdp_settings_json wrote: the display properties it names, the defaults for the rest. Throws
-// std::invalid_argument for a display CVVDP cannot model, or one written in a form the app does not write.
+// Deserializes settings written by cvvdp_settings_json(), applying defaults for
+// omitted fields. Throws std::invalid_argument if invalid or malformed.
 CvvdpSettings cvvdp_settings_from(const nlohmann::json& data);
 
-// The display as Vship 5.1 reads it: the JSON text of a display_models.json
-// entry under vship_model_key (Vship takes text that starts with "{" as the
-// config itself), with every property given, so that none falls back to a
-// Vship default.
+// Formats a display as inline Vship 5.1 display_models.json under
+// vship_model_key, specifying every field explicitly to avoid Vship defaults.
 inline constexpr const char* vship_model_key = "videometricslab_display";
 std::string vship_display_json(const CvvdpDisplay& display);
 
-// A named display. Only its display is the preset: whether a video is scaled
-// to fill the display is each video's own setting.
+// Named display preset. Only the display is part of the preset;
+// resize_to_display is configured per video.
 struct CvvdpPreset {
     std::string name;
     CvvdpSettings settings;
     bool builtin = false;
-    // Which official display a built-in preset is, for its tooltip; the
-    // window shows it translated. Empty for the user's own.
+    // Official model tooltip text for built-in presets (translated in UI); empty for user presets.
     std::string description;
 };
 
-// The built-in presets, the first of them the official tool's default
-// display (standard_4k).
+// Built-in display presets; the first entry is the official default (standard_4k).
 const std::vector<CvvdpPreset>& builtin_cvvdp_presets();
 
-// The built-in SDR and HDR displays the Automatic default chooses between.
+// Built-in SDR and HDR presets selected by Automatic mode.
 inline constexpr std::string_view sdr_cvvdp_preset = "30-inch 4K monitor, office";
 inline constexpr std::string_view hdr_cvvdp_preset = "30-inch 4K HDR monitor, dim room";
 
-// The display the Automatic default gives a comparison with `reference`: the
-// HDR one (official standard_hdr_pq, which HLG uses too) when the reference
-// is HDR as Vship reads it (colour_of: PQ, HLG or ST 428, an untagged
-// transfer guessed from the matrix), the SDR one (standard_4k) otherwise or
-// without a reference.
+// Picks the Automatic preset for `reference`: HDR (standard_hdr_pq, also used
+// for HLG) if `reference` resolves as HDR via colour_of(), else SDR (standard_4k).
 const CvvdpPreset& automatic_cvvdp_preset(const VideoInfo* reference);
 
-// The built-in presets, then the user's, from Settings' cvvdp_presets (the
-// JSON text of its list). A saved preset CVVDP cannot model, or written in a
-// form the app does not write, is skipped rather than stopping the run.
+// Returns built-in presets followed by valid user presets parsed from
+// Settings::cvvdp_presets JSON (invalid entries are skipped).
 std::vector<CvvdpPreset> cvvdp_presets(const std::string& user_presets_json);
 
-// The preset with this name, built-in or the user's, or nothing.
+// Finds a built-in or user preset by name, or std::nullopt.
 std::optional<CvvdpPreset> cvvdp_preset_named(const std::string& name, const std::string& user_presets_json);
 
-// The user's presets (Settings' cvvdp_presets, the JSON text of its list) with `name` added, or put in place of the
-// preset so named; the name without the spaces around it. Only the display is saved: whether videos fill it is each
-// video's own setting. Throws std::invalid_argument for no name, a built-in preset's name, or a display CVVDP cannot
-// model.
+// Adds or replaces user preset `name` (trimmed) in `user_presets_json`.
+// Throws std::invalid_argument if `name` is empty, collides with a built-in
+// preset, or `display` is invalid.
 std::string with_user_preset(const std::string& user_presets_json, const std::string& name,
                              const CvvdpDisplay& display);
 
-// The user's presets without the one called `name` (without_user_preset).
+// Removes user preset `name` from `user_presets_json`.
 std::string without_user_preset(const std::string& user_presets_json, const std::string& name);
 
-// The preset whose display `settings` model, or nothing: `preferred`, the preset the video was given, while its display
-// still matches, so that of two presets with the same display the one chosen is named; else the last with that display,
-// so that a user's preset saved from a built-in one is named as the user named it.
+// Finds a preset matching `settings.display`, preferring `preferred` if it still
+// matches, otherwise the last matching preset (so user presets cloned from a
+// built-in keep the user's name).
 std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::string& user_presets_json,
                                                  const std::string& preferred = "");
 
-// The size Vship calculates CVVDP at for frames of `size`: their own size,
-// or with resize_to_display, the larger of their own size and their size
-// fitted to the display, aspect kept. The larger, because it is not known
-// whether Vship shrinks a frame larger than the display, and the size
-// decides whether Intel's GPU hangs (vship.h's size_refusal).
+// Returns the working resolution Vship uses for CVVDP on frames of `size`:
+// `size` itself, or max(size, fitted_to_display) when resize_to_display is set.
+// Taking the max is conservative for Intel GPU hang checks (vship.h size_refusal).
 std::pair<int, int> cvvdp_computed_size(std::pair<int, int> size, const CvvdpSettings& settings);
 
-// One second of video as CVVDP scored it: its first frame, how many frames
-// it has, and their JOD.
+// Score for a single 1-second CVVDP window.
 struct CvvdpWindow {
     long long first = 0;
     long long frames = 0;
     double jod = 0.0;
 };
 
-// The whole video's JOD from its seconds'. Vship pools a second's per-frame quality q as ColorVideoVDP does,
-// JOD(sqrt(sum of q^2 / n)), except that a single frame is JOD(q * IMAGE_INT); turning each second's JOD back into its
-// sum rebuilds the whole video's.
+// Pools per-second CVVDP window JODs into a single whole-video JOD by inverting
+// Vship's per-window RMS quality pooling (and single-frame IMAGE_INT scaling)
+// and re-pooling across all frames.
 double pool_cvvdp_windows(const std::vector<CvvdpWindow>& windows);
 
 }  // namespace vml

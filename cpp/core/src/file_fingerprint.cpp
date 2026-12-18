@@ -23,9 +23,8 @@ namespace vml {
 
 namespace {
 
-// What sampled_file_hash reads: the first and last megabyte, and 64 KiB at
-// each of 14 points between. A version in the digest, so that another
-// choice makes other hashes, never the same ones.
+// Sampled file hash parameters: first 1 MiB, last 1 MiB, and 14 x 64 KiB
+// interior slices (version tag is hashed first so future changes don't collide).
 constexpr std::uintmax_t edge_bytes = 1 << 20;
 constexpr std::uintmax_t sample_bytes = 1 << 16;
 constexpr int middle_samples = 14;
@@ -92,8 +91,7 @@ std::vector<double> fingerprint_times(double duration, double fps) {
         return times;
     }
     const double whole = std::max(1.0, std::round(duration));
-    // The rate to a hundredth: an MP4's average rate is its duration's,
-    // which a remux rounds (24.003 for an MKV's 24).
+    // Round fps to 2 decimals so remuxed MP4/MKV duration rounding (e.g. 24.003 vs 24) matches.
     fps = std::round(fps * 100.0) / 100.0;
     for (int k = 1; k <= 5; ++k) {
         const double frame = std::floor(whole * k / 6.0 * fps);
@@ -104,10 +102,8 @@ std::vector<double> fingerprint_times(double duration, double fps) {
 
 namespace {
 
-// The video's colour as the app reads it (colour_tags_of): its transfer,
-// matrix, range, primaries and chroma siting. A range not stated is limited
-// ("tv") for YUV, as it is read: an MKV states the range its stream leaves
-// out, and a remux to MP4 can drop it.
+// Hashes normalized color tags; unspecified YUV range defaults to "tv" so
+// MKV/MP4 remuxes that drop the range tag produce the same fingerprint.
 void add_colour(Sha256& hash, const VideoInfo& info) {
     ColourTags colour = colour_tags_of(info);
     if ((colour.color_range.empty() || colour.color_range == "unknown") && !info.pix_fmt.starts_with("yuvj")) {
@@ -119,20 +115,12 @@ void add_colour(Sha256& hash, const VideoInfo& info) {
     }
 }
 
-// The decoder threads of each of a fingerprint's pictures, which are decoded
-// at once, beside a run's start. On as many as the PC has (FFmpeg's default,
-// "auto") the five take more CPU and end hardly sooner, and each keeps so
-// many pictures that a 4K HEVC film's took 5 GB on a PC of 24 threads. Not
-// VVC's: FFmpeg's decoder of it keeps as many on 4, and only ends later.
+// Cap decoder threads to 4 per concurrent fingerprint worker to avoid ~5 GB
+// frame-buffer spikes at 4K (VVC uses "auto" since 4 threads saves no RAM there).
 const char* decoder_threads(const std::string& codec) { return codec == "vvc" ? "auto" : "4"; }
 
-// The SHA-256 (lower-case hex) of the picture shown at `time` seconds in
-// `file`'s video, decoded as stored (no scaling or conversion):
-// -ss before -i seeks and then decodes up to that time exactly. The raw
-// bytes are hashed here, as every fingerprint saved before was made (FFmpeg's
-// hash muxer, which would spare the pipe, gives another digest when run from
-// here). Nothing when it cannot be decoded, there is no picture there, or
-// `stop` ends it.
+// Computes SHA-256 of the raw decoded frame at `time` seconds (-ss before -i
+// for exact seek). Hashes raw bytes in-process to match legacy saved fingerprints.
 std::optional<std::string> picture_digest(const std::string& ffmpeg, const std::filesystem::path& file,
                                           const std::string& codec, double time, const std::function<bool()>& stop) {
     const std::string stream = "0:" + std::string(video_stream);
@@ -170,9 +158,7 @@ std::optional<std::string> video_fingerprint(const std::filesystem::path& file, 
     add_text(hash, python_repr(std::round(info.fps * 100.0) / 100.0));
     add_text(hash, std::to_string(static_cast<long long>(std::round(info.duration))));
     add_colour(hash, info);
-    // The pictures are decoded at once, one FFmpeg each, rather than one
-    // after another (a 4K film's five: 1.2 s instead of 4.6 s), and their
-    // digests added in their order. One that fails stops the others.
+    // Decode all 5 sample frames in parallel (~4x faster at 4K) and hash in order.
     std::atomic<bool> failed = false;
     const auto stop = [&cancel, &failed] { return cancel.cancelled() || failed.load(); };
     std::vector<std::future<std::optional<std::string>>> pictures;
@@ -202,9 +188,7 @@ std::optional<std::string> video_fingerprint(const std::filesystem::path& file, 
 
 namespace {
 
-// How each codec's stream is made the same whatever held it: to Annex B
-// (from MKV's and MP4's length-prefixed units), then only the units that
-// carry pictures.
+// Bitstream filters normalizing coded picture units across containers (MKV/MP4/raw).
 struct StreamFilter {
     const char* codec;
     const char* filters;
@@ -218,10 +202,7 @@ constexpr StreamFilter stream_filters[] = {
     {"av1", "filter_units=pass_types=3|4|6"},
 };
 
-// The packets an MP4's edit list leaves out, before the first picture
-// shown: FFmpeg's MP4 reader gives them times before 0 (and marks them to be
-// discarded), and copies them; MKV and raw streams have none. A packet with
-// no time (a raw stream's) is kept.
+// Drop negative-PTS pre-roll packets from MP4 edit lists (keeping untimed raw packets).
 constexpr const char* not_shown_dropped = "noise=drop=lt(pts\\,0)*gt(pts\\,nopts)";
 
 }  // namespace
@@ -283,14 +264,9 @@ std::string stream_fingerprint_of(const std::string& digest, const VideoInfo& in
     add_text(hash, ascii_lower(info.codec_name));
     add_text(hash, std::to_string(packets));
     add_text(hash, digest);
-    // The colour it is read with: a stream re-tagged (h264_metadata, or
-    // muxed into a container that states other tags) is read with another
-    // YUV->RGB matrix, which SSIMULACRA2, Butteraugli and CVVDP score.
+    // Include color tags, coded dimensions, and SAR (parameter sets aren't hashed,
+    // so re-tagging or cropping metadata changes perceptual scores).
     add_colour(hash, info);
-    // The picture as read: its parameter sets are not hashed (only the coded
-    // pictures are), and a remux that changes their crop (h264_metadata's
-    // crop_right) or its pixel aspect ratio is decoded to another size, or
-    // compared with another shape: another video, scored otherwise.
     add_text(hash, std::to_string(info.width) + "x" + std::to_string(info.height));
     const bool square = info.sar.empty() || info.sar == "1:1" || info.sar == "0:1" || info.sar == "N/A";
     add_text(hash, square ? std::string("1:1") : info.sar);

@@ -1,9 +1,6 @@
-// Saved Results' details panel (its ⓘ button): every saved score of the
-// comparison selected, a row a score file, with the statistics and the facts
-// of how it was made that Settings > Saved Results chooses
-// (Settings::saved_details_columns). Where a metric has several saved scores,
-// a click on one of its rows makes it the one used. A PopupPanel: it closes on
-// Esc, on a press outside it, or on a second click of its button.
+// Saved Results details popup (opened by the ⓘ button): lists every saved score file
+// for the selected comparison with configurable statistics and provenance columns
+// (Settings::saved_details_columns), allowing the user to pick which version is active.
 #pragma once
 
 #include <QString>
@@ -26,57 +23,52 @@ class QTableWidget;
 
 namespace vml::app {
 
-// The columns the panel can show after the metric and its score, as
-// Settings keeps them, in the order shown: the statistics of the frames'
-// scores, as Metric Graphs' table has them ("median", "stdev", "min", "max",
-// "worst_10", "worst_5", "worst_1", "worst_0_1", and "bands": the share in
-// each of the metric's score bands, in one column as each metric has its
-// own), then how the score was made ("model", "made", "device"), then when
-// it was saved ("saved").
+// Returns the canonical list of optional column keys shown after Metric and Score
+// (statistics, score bands, provenance, and save time).
 const std::vector<std::string>& saved_details_column_keys();
-// A column's heading and its tooltip, translated.
+// Localized header label and tooltip for a details column key.
 QString saved_details_heading(const std::string& key);
 QString saved_details_tip(const std::string& key);
 
-// A saved score as the panel shows it: one score file of a metric.
+// One saved score file row displayed in SavedScoresPanel.
 struct SavedScoreRow {
     std::string key;
     std::filesystem::path file;
-    QString score;                     // its one number, as Metric Graphs shows it
-    std::optional<ScoreStats> stats;   // its frames' (or seconds'); none where it can't be read
-    QString saved;                     // when it was saved
+    QString score;                     // Aggregate score formatted like Metric Graphs
+    std::optional<ScoreStats> stats;   // Per-frame/per-second stats (nullopt if unreadable)
+    QString saved;                     // Formatted save timestamp
     QString device;                    // "GPU" or "CPU"
-    QString made;                      // the implementation and its version
-    QString model;                     // VMAF's model, CVVDP's display; empty for none
-    QString note;                      // why it isn't used ("out of date..."); empty where usable
-    bool used = false;                 // the one Open and the exports take
-    int versions = 1;                  // how many of its metric are saved
+    QString made;                      // Implementation name and version
+    QString model;                     // VMAF model or CVVDP display preset; empty if none
+    QString note;                      // Reason unusable (e.g. "out of date..."); empty if usable
+    bool used = false;                 // True for the version used by Open and exports
+    int versions = 1;                  // Total saved score files for this metric key
 };
 
 class SavedScoresPanel : public PopupPanel {
     Q_OBJECT
 
 public:
-    // `title` names the comparison; `columns` are Settings' keys, shown in
-    // saved_details_column_keys()'s order, unknown ones left out.
+    // `title` is the comparison label; `columns` are Settings keys filtered and ordered
+    // by saved_details_column_keys().
     SavedScoresPanel(const QString& title, std::vector<SavedScoreRow> rows, const std::vector<std::string>& columns,
                      QWidget* parent = nullptr);
 
-    // A metric's other score clicked: it is to be the one used.
+    // Callback invoked when the user clicks an alternate saved version to make it active.
     std::function<void(const std::string& key, const std::filesystem::path& file)> picked;
 
-    // The save button at its top right: the window sets what it saves.
+    // Top-right SaveButton configured by the host (SavedResultsPanel::open_details).
     SaveButton* save_button() const { return save_button_; }
 
-    // Opens under `anchor`, its left edge on the anchor's, kept on screen.
+    // Positions the popup below `anchor`, clamped to the available screen geometry, and shows it.
     void show_under(QWidget* anchor);
 
-    // For the tests.
+    // Test accessors.
     QTableWidget* table() const { return table_; }
     const std::vector<SavedScoreRow>& rows() const { return rows_; }
 
 signals:
-    // The line under the table: Settings > Saved Results to be shown.
+    // Emitted when the user clicks the "Choose columns..." link to open Settings > Saved Results.
     void settings_requested();
 
 private:
@@ -85,8 +77,8 @@ private:
 
     std::vector<SavedScoreRow> rows_;
     QTableWidget* table_ = nullptr;
-    int used_column_ = -1;
-    SaveButton* save_button_ = nullptr;  // the column marking the score used, where a metric has several; else -1
+    int used_column_ = -1;  // Index of the "Used" indicator column when any metric has >1 version, else -1
+    SaveButton* save_button_ = nullptr;
 };
 
 }  // namespace vml::app

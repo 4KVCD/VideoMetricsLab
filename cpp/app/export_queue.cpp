@@ -100,12 +100,7 @@ void ExportQueue::queue(PendingBundle bundle) {
     if (!bundle.automatic) {
         window_.show_saving({});
     }
-    // What the Bitrate tab has not read, nor is reading, is read now: a
-    // video loaded with saved scores, say, or one encoded again under its
-    // name since the tab read it (add_files reads that again). A file it
-    // could not read is not tried again. They are read where they are now,
-    // the paths the export looks their bitrate up by, not where saved scores
-    // say they were.
+    // Trigger BitratePanel analysis for any unread or modified files needed by this bundle.
     const std::vector<VideoInfo> files = bitrate_files(bundle.reference, bundle.videos, bundle.saved_bitrate);
     const bool unread = std::any_of(files.begin(), files.end(), [this](const VideoInfo& file) {
         return window_.bitrate.wants_reading(file.path);
@@ -258,10 +253,7 @@ void ExportQueue::write(Drawing drawing) {
             return QStringList{text_of(written)};
         };
     }
-    // What the graphs lack is said with the outcome once they are
-    // written: beside "Saved", or after a run's export alone and kept
-    // until clicked. Said apart, before the write, "Saved" took its place
-    // at once.
+    // Append missing-bitrate notice to the final save outcome so "Saved" doesn't immediately overwrite it.
     const QString names = QStringList(drawing.missing.begin(), drawing.missing.end()).join(", ");
     const QString lacking = drawing.missing.empty()
                                 ? QString()

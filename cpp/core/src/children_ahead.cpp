@@ -1,5 +1,4 @@
-// The children a run starts ahead of its passes (ChildrenAhead, isolated.h): started,
-// taken by a pass, and given their task.
+// Pre-spawned worker processes (ChildrenAhead, isolated.h): spawning, claiming, and task handoff.
 
 #include "isolated_parts.h"
 
@@ -26,7 +25,7 @@ using namespace isolated_parts;
 
 namespace isolated_parts {
 
-// A child started ahead's argument for what it warms up, and back.
+// Converts ChildWarmUp to/from its CLI argument token.
 std::string warm_up_word(ChildWarmUp warm_up) { return warm_up.vulkan ? "vulkan" : "none"; }
 
 ChildWarmUp warm_up_from(std::string_view word) { return {word == "vulkan"}; }
@@ -35,7 +34,7 @@ ChildWarmUp warm_up_from(std::string_view word) { return {word == "vulkan"}; }
 
 namespace {
 
-// The run's child started ahead, while a ChildrenAhead is in force.
+// Global state for the currently active pre-spawned worker, if any.
 struct ChildrenAheadState {
     std::mutex mutex;
     bool in_force = false;
@@ -53,7 +52,7 @@ ChildrenAheadState& children_ahead() {
 
 namespace isolated_parts {
 
-// Starts a child ahead, where a ChildrenAhead is in force and none waits.
+// Pre-spawns a waiting worker if ChildrenAhead is active and none is queued.
 void start_child_ahead() {
     ChildrenAheadState& state = children_ahead();
     const std::lock_guard lock(state.mutex);
@@ -68,7 +67,7 @@ void start_child_ahead() {
     }
 }
 
-// The child started ahead, for a pass, where one waits and has not ended.
+// Claims the pre-spawned worker if one is waiting and still alive.
 std::unique_ptr<WaitingChild> take_child_ahead() {
     ChildrenAheadState& state = children_ahead();
     std::unique_ptr<WaitingChild> taken;
@@ -85,9 +84,9 @@ std::unique_ptr<WaitingChild> take_child_ahead() {
     return taken;
 }
 
-// Gives `waiting` its task's name and its folder: true once written (on Windows, once read), false where the child
-// ended first. A pipe's writer waits for its reader, so a thread of its own writes while this one watches the
-// child: one that ended, or a Cancel, is answered by touching the pipe, which ends the wait.
+// Sends the task name and working folder to a waiting worker over its pipe.
+// Writes on a background thread while polling for cancellation or early child
+// exit; touching the pipe unblocks connect() if either occurs.
 bool hand_over(WaitingChild& waiting, std::string_view task, const std::filesystem::path& folder,
                const CancelToken& cancel) {
     std::future<bool> handing = std::async(std::launch::async, [&waiting, line = std::string(task) + "\n" +
@@ -113,7 +112,7 @@ bool hand_over(WaitingChild& waiting, std::string_view task, const std::filesyst
 
 ChildrenAhead::ChildrenAhead(const CancelToken& run, ChildWarmUp warm_up) {
     if (!program()) {
-        return;  // the tests: work is done in this process
+        return;  // in-process test mode: no child binary configured
     }
     ChildrenAheadState& state = children_ahead();
     {
@@ -141,7 +140,7 @@ ChildrenAhead::~ChildrenAhead() {
         unused = std::move(state.waiting);
         state.run.reset();
     }
-    // `unused` goes here, outside the lock: its pipe closed, which ends its child.
+    // Destroy `unused` outside the lock; closing its pipe signals the child to exit.
 }
 
 }  // namespace vml

@@ -13,14 +13,14 @@ namespace {
 
 using Whole = unsigned long long;
 
-// Whether a * b <= limit, without forming a * b (a > 0).
+// Overflow-safe check for a * b <= limit (requires a > 0).
 bool product_at_most(Whole a, Whole b, Whole limit) { return b <= limit / a; }
 
 }  // namespace
 
 unsigned long long multiply_add_divide(unsigned long long a, unsigned long long b, unsigned long long add,
                                        unsigned long long c) {
-    // The 128-bit product, from the four 32-bit partial products.
+    // Compute 128-bit product (a * b + add) from four 32-bit partial products.
     const Whole a_low = a & 0xFFFFFFFFULL;
     const Whole a_high = a >> 32;
     const Whole b_low = b & 0xFFFFFFFFULL;
@@ -77,8 +77,7 @@ std::optional<long long> microseconds_of(std::string_view seconds) {
 std::vector<std::string> framesync_opts() { return {"shortest=1", "repeatlast=0"}; }
 
 Rational limit_denominator(double value, long long max_denominator) {
-    // The double's exact value as a fraction: its 53-bit mantissa over a
-    // power of two, reduced.
+    // Exact dyadic rational representation of `value`: 53-bit mantissa / 2^shift, reduced.
     int exponent = 0;
     const double mantissa = std::frexp(value, &exponent);
     Whole numerator = static_cast<Whole>(std::ldexp(std::abs(mantissa), 53));
@@ -101,8 +100,7 @@ Rational limit_denominator(double value, long long max_denominator) {
     if (denominator <= limit) {
         return Rational{static_cast<long long>(numerator), static_cast<long long>(denominator)};
     }
-    // The continued-fraction search of Python's limit_denominator, step for step: each step's fraction is nearer to the
-    // value, until a denominator is over the limit.
+    // Continued-fraction convergents matching Python's Fraction.limit_denominator().
     Whole p0 = 0, q0 = 1, p1 = 1, q1 = 0;
     Whole n = numerator, d = denominator;
     while (true) {
@@ -145,8 +143,7 @@ std::optional<long long> frames_within(const std::optional<std::string>& duratio
     if (!duration_limit || duration_limit->empty()) {
         return std::nullopt;
     }
-    // Frame N is kept while N * 1000000 / rate < the limit, to the
-    // microsecond: the count is limit * rate / 1000000, rounded up.
+    // Keep frame N while N / rate < limit_us / 1e6 -> ceil(limit_us * rate / 1e6).
     const std::optional<long long> limit_us = microseconds_of(*duration_limit);
     if (!limit_us) {
         throw std::invalid_argument("not a duration: " + *duration_limit);

@@ -1,6 +1,5 @@
-// Video Compare's tools for looking at a dip (issue #24): stepping through
-// the Worst Frames tab's Worst frames list, looping playback around a frame, and
-// saving a frame's stills.
+// Video Compare dip-inspection tools: stepping through worst frames / weak segments,
+// looping playback around a frame, and saving frame-pair stills as PNGs.
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -38,10 +37,8 @@ constexpr double default_loop_seconds = 1.0;
 constexpr int loop_seconds_decimals = 3;
 constexpr double loop_seconds_step = 0.1;
 
-// `text` with each digit replaced by its script's widest digit in `metrics`:
-// as wide as any number with as many digits is drawn. In a font whose digits
-// differ in width (macOS's system font), the largest number is not always the
-// widest: "119" is narrower than "108".
+// Replaces each digit in `text` with the widest digit in `metrics` so proportional-digit fonts
+// (e.g. macOS system font) reserve stable label widths without jitter across frame numbers.
 QString widest_digits(QString text, const QFontMetrics& metrics) {
     for (QChar& character : text) {
         const int value = character.digitValue();
@@ -536,12 +533,8 @@ void FrameComparePanel::refresh_loop_text() {
     loop_before_frames_spin->setEnabled(usable && fps > 0);
     loop_after_frames_spin->setEnabled(usable && fps > 0);
     const QString centre = app::tr("Loop around frame {frame:,}:", {{"frame", loop_centre_}});
-    // As wide as any frame of the video would make it: the row stays put as
-    // the frame changes (it is centred). The box's own size with the widest
-    // text, one measurement rather than a sum: a sum of separately rounded
-    // widths, two of them of the frame shown, came out a pixel apart from
-    // frame to frame where digits' advances are fractions of a pixel (macOS,
-    // #242).
+    // Measure the checkbox's full sizeHint with widest_digits once so fractional font metrics
+    // don't cause 1 px horizontal jitter as frame numbers change.
     const QString widest = widest_digits(
         app::tr("Loop around frame {frame:,}:", {{"frame", std::max(loop_centre_, last_frame())}}),
         loop_checkbox->fontMetrics());
@@ -621,9 +614,8 @@ void FrameComparePanel::follow_loop(long long frame) {
 // Playback stopped at the last frame while looping, on its own: plays the
 // loop again.
 void FrameComparePanel::restart_loop_at_end() {
-    // Not again from inside: the jump back, played with FFmpeg, says at once
-    // that playback is stopped, which called this again, and again, until the
-    // stack ran out (the frame shown is still the last until the jump lands).
+    // Guard against re-entry: seeking back under FFmpeg playback can synchronously emit stopped
+    // while `frame_` is still at the end, which would otherwise recurse infinitely.
     if (restarting_loop_ || !loop_checkbox->isChecked() || user_paused_ || !on_screen_ || video_view == nullptr ||
         current_entry() == nullptr) {
         return;

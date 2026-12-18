@@ -14,17 +14,16 @@ namespace vml::cli::argparse {
 
 namespace {
 
-// One reading of an option string (argparse's option tuple): its action
-// (nullptr: no such option), the option string it was read as, and an
-// argument given in the same string.
+// Candidate interpretation of an option token (Python argparse option tuple).
+// `action` is nullptr for unrecognized options.
 struct OptionTuple {
     const Action* action;
     std::string option_string;
-    std::optional<std::string> separator;  // "=", "" or none
+    std::optional<std::string> separator;  // "=", "", or std::nullopt.
     std::optional<std::string> explicit_argument;
 };
 
-using OptionStrings = std::vector<std::pair<std::string, const Action*>>;  // in the order they were added
+using OptionStrings = std::vector<std::pair<std::string, const Action*>>;  // Registration order.
 
 const Action* exact_option(const OptionStrings& options, const std::string& text) {
     for (const auto& [option, action] : options) {
@@ -35,8 +34,8 @@ const Action* exact_option(const OptionStrings& options, const std::string& text
     return nullptr;
 }
 
-// argparse's _get_option_tuples: the options a string can be an
-// abbreviation of, or a short option with its argument attached.
+// Mirrors Python argparse._get_option_tuples: matches unambiguous prefixes or
+// short options with attached arguments (e.g. `-mvmaf`).
 std::vector<OptionTuple> option_tuples(const OptionStrings& options, const std::string& text) {
     std::vector<OptionTuple> found;
     const std::size_t equals = text.find('=');
@@ -46,7 +45,7 @@ std::vector<OptionTuple> option_tuples(const OptionStrings& options, const std::
     const std::optional<std::string> explicit_argument =
         equals == std::string::npos ? std::nullopt : std::optional(text.substr(equals + 1));
     if (text[1] == '-') {
-        // A long option is only split at the "=".
+        // Long options only split at '='.
         for (const auto& [option, action] : options) {
             if (option.starts_with(prefix)) {
                 found.push_back({action, option, separator, explicit_argument});
@@ -54,7 +53,7 @@ std::vector<OptionTuple> option_tuples(const OptionStrings& options, const std::
         }
         return found;
     }
-    // A short option can have its argument attached: -mvmaf.
+    // Short options may attach their value directly (e.g. `-mvmaf`).
     const std::string short_prefix = text.substr(0, 2);
     for (const auto& [option, action] : options) {
         if (option == short_prefix) {
@@ -66,8 +65,8 @@ std::vector<OptionTuple> option_tuples(const OptionStrings& options, const std::
     return found;
 }
 
-// argparse's _parse_optional: how a string is read, as one or more options,
-// or nothing for an argument.
+// Mirrors Python argparse._parse_optional: classifies `text` as candidate
+// option tuple(s), or std::nullopt if it is a positional argument value.
 std::optional<std::vector<OptionTuple>> parse_optional(const OptionStrings& options, const std::string& text) {
     if (text.empty() || text[0] != '-') {
         return std::nullopt;
@@ -76,7 +75,7 @@ std::optional<std::vector<OptionTuple>> parse_optional(const OptionStrings& opti
         return std::vector<OptionTuple>{{action, text, std::nullopt, std::nullopt}};
     }
     if (text.size() == 1) {
-        return std::nullopt;  // "-" is an argument
+        return std::nullopt;  // Lone "-" is a positional value (e.g. stdout).
     }
     if (const std::size_t equals = text.find('='); equals != std::string::npos) {
         if (const Action* action = exact_option(options, text.substr(0, equals))) {
@@ -86,7 +85,7 @@ std::optional<std::vector<OptionTuple>> parse_optional(const OptionStrings& opti
     if (std::vector<OptionTuple> found = option_tuples(options, text); !found.empty()) {
         return found;
     }
-    // A negative number is an argument (no option here looks like one).
+    // Treat negative numbers as positional arguments (no option starts with a digit).
     if (text.size() >= 2 && (std::isdigit(static_cast<unsigned char>(text[1])) ||
                              (text[1] == '.' && text.size() >= 3 && std::isdigit(static_cast<unsigned char>(text[2]))))) {
         return std::nullopt;
@@ -97,9 +96,9 @@ std::optional<std::vector<OptionTuple>> parse_optional(const OptionStrings& opti
     return std::vector<OptionTuple>{{nullptr, text, std::nullopt, std::nullopt}};
 }
 
-// How many of the pattern's strings, from `at`, each positional takes, as
-// argparse's regular expressions match them: -*A-* for one, -*A[A-]* for one
-// or more, -*A[-AO]* for a command. Nothing if they cannot all match.
+// Greedily assigns token counts from `pattern` starting at `at` to `positionals`
+// (matching argparse regexes: `-*A-*` for one, `-*A[A-]*` for one_or_more,
+// `-*A[-AO]*` for command). Returns std::nullopt if no full match exists.
 std::optional<std::vector<std::size_t>> match_positionals(const std::vector<const Action*>& positionals,
                                                           std::size_t first, const std::string& pattern,
                                                           std::size_t at) {
@@ -122,7 +121,7 @@ std::optional<std::vector<std::size_t>> match_positionals(const std::vector<cons
     while (longest < pattern.size() && in_tail(pattern[longest])) {
         ++longest;
     }
-    // Greedy: the longest tail the rest can follow.
+    // Greedy backtracking: take the longest prefix that lets remaining positionals match.
     for (std::size_t stop = longest + 1; stop-- > end;) {
         if (auto rest = match_positionals(positionals, first + 1, pattern, stop)) {
             rest->insert(rest->begin(), stop - at);
@@ -132,18 +131,15 @@ std::optional<std::vector<std::size_t>> match_positionals(const std::vector<cons
     return std::nullopt;
 }
 
-// Reads command-line strings with a Parser, as argparse's parse_known_args
-// reads them: its _parse_known_args, whose consume_optional and
-// consume_positionals are the methods of the same names.
+// Stateful parser implementing Python argparse._parse_known_args.
 class ArgumentReader {
 public:
     ArgumentReader(const Parser& parser, const std::vector<std::string>& strings, GivenArguments* given);
 
-    // The strings that are none of the parser's. Throws ArgumentError, and
-    // Printed (from a help or version action).
+    // Parses known arguments and returns unrecognized tokens. Throws ArgumentError or Printed.
     std::vector<std::string> read();
 
-    // last_value (argument_parser.h).
+    // Implements last_value() (argument_parser.h).
     std::optional<std::string> last_value(const std::string& option) const;
 
 private:
@@ -155,14 +151,13 @@ private:
     const Parser& parser_;
     const std::vector<std::string>& strings_;
     OptionStrings options_;
-    std::vector<const Action*> positionals_;  // those not taken yet
-    // Each string as an option (O), an argument (A), or the "--" (-) after
-    // which every string is an argument; and how each option is read.
+    std::vector<const Action*> positionals_;  // Remaining unconsumed positionals.
+    // Token classification string: 'O' = option, 'A' = argument, '-' = "--" separator.
     std::string pattern_;
     std::map<std::size_t, std::vector<OptionTuple>> option_at_;
     std::set<const Action*> seen_;
     std::vector<std::string> extras_;
-    GivenArguments* given_;  // where what is taken is kept, by its first name; or nowhere
+    GivenArguments* given_;  // Optional map recording parsed values by first flag/positional name.
 };
 
 ArgumentReader::ArgumentReader(const Parser& parser, const std::vector<std::string>& strings, GivenArguments* given)
@@ -196,7 +191,7 @@ std::optional<std::string> ArgumentReader::last_value(const std::string& option)
     std::optional<std::string> value;
     for (const auto& [at, tuples] : option_at_) {
         if (tuples.size() != 1 || tuples.front().action != asked) {
-            continue;  // another option, or an abbreviation of more than one
+            continue;  // Unrelated option or ambiguous prefix.
         }
         value = tuples.front().explicit_argument;
         if (!value && at + 1 < pattern_.size() && pattern_[at + 1] == 'A') {
@@ -207,7 +202,7 @@ std::optional<std::string> ArgumentReader::last_value(const std::string& option)
 }
 
 std::vector<std::string> ArgumentReader::read() {
-    // Positionals and options in turn, to the last option.
+    // Alternate consuming positionals and options until past the last option.
     std::size_t start = 0;
     if (!option_at_.empty()) {
         const std::size_t last_option = option_at_.rbegin()->first;
@@ -237,19 +232,18 @@ std::vector<std::string> ArgumentReader::read() {
     return std::move(extras_);
 }
 
-// Takes `values` for `action`; not with an option already given that
-// excludes it.
+// Invokes `action` with `values` and enforces mutually exclusive option pairs.
 void ArgumentReader::take_action(const Action& action, const std::vector<std::string>& values) {
     seen_.insert(&action);
     action.take(values);
-    // What is given, by its first name; a positional read with no value was not given.
+    // Record parsed values under the first name; skip empty positionals.
     if (given_ != nullptr && (!action.positional || !values.empty())) {
         append((*given_)[action.names.front()], values);
     }
     for (const auto& [a, b] : parser_.exclusive) {
         const Action* first = parser_.option(a);
         const Action* second = parser_.option(b);
-        if (first == nullptr || second == nullptr) {  // a pair that would never be refused
+        if (first == nullptr || second == nullptr) {  // Programming error: invalid exclusive pair.
             throw std::logic_error("exclusive options not by their first spelling: " + a + ", " + b);
         }
         const Action* other = &action == first ? second : &action == second ? first : nullptr;
@@ -259,8 +253,8 @@ void ArgumentReader::take_action(const Action& action, const std::vector<std::st
     }
 }
 
-// Takes the option at `start`, its value, and the flags run together with
-// it (-qv); returns where the next string to read is.
+// Consumes the option at `start` (including bundled short flags like `-qv`)
+// and returns the index of the next unconsumed token.
 std::size_t ArgumentReader::consume_optional(std::size_t start) {
     const std::vector<OptionTuple>& tuples = option_at_.at(start);
     if (tuples.size() > 1) {
@@ -280,7 +274,7 @@ std::size_t ArgumentReader::consume_optional(std::size_t start) {
         }
         const Action& action = *tuple.action;
         if (!tuple.explicit_argument) {
-            // The option's value is the next string, if it is an argument.
+            // Consume the next token as the option's value if it is an argument.
             std::vector<std::string> values;
             if (action.nargs == Nargs::one) {
                 if (start + 1 >= pattern_.size() || pattern_[start + 1] != 'A') {
@@ -297,7 +291,7 @@ std::size_t ArgumentReader::consume_optional(std::size_t start) {
             taken.emplace_back(&action, std::vector<std::string>{argument});
             break;
         }
-        // A flag with more after it: -qv is -q -v.
+        // Unpack bundled short flags (e.g. `-qv` -> `-q -v`).
         if (tuple.option_string[1] == '-' || argument.empty() || (tuple.separator && !tuple.separator->empty()) ||
             argument[0] == '-') {
             throw ArgumentError{"argument " + action.name() + ": ignored explicit argument " + python_string_repr(argument)};
@@ -322,8 +316,8 @@ std::size_t ArgumentReader::consume_optional(std::size_t start) {
     return stop;
 }
 
-// Takes as many of the positionals left as can match the strings from
-// `start`, from the first; returns where the next string to read is.
+// Consumes the longest leading prefix of remaining positionals that matches
+// `pattern_` starting at `start`, returning the next token index.
 std::size_t ArgumentReader::consume_positionals(std::size_t start) {
     std::vector<std::size_t> counts;
     for (std::size_t matched = positionals_.size(); matched > 0; --matched) {
@@ -335,7 +329,7 @@ std::size_t ArgumentReader::consume_positionals(std::size_t start) {
     }
     for (std::size_t i = 0; i < counts.size(); ++i) {
         std::vector<std::string> values(strings_.begin() + start, strings_.begin() + start + counts[i]);
-        // The "--" is not a value.
+        // Strip the "--" separator token itself from positional values.
         const std::size_t dash = pattern_.find('-', start);
         if (positionals_[i]->nargs == Nargs::command ? pattern_[start] == '-' : dash < start + counts[i]) {
             values.erase(std::find(values.begin(), values.end(), "--"));
@@ -347,7 +341,7 @@ std::size_t ArgumentReader::consume_positionals(std::size_t start) {
     return start;
 }
 
-// Throws for the required arguments not given, naming them all.
+// Validates all required arguments and one_required option groups.
 void ArgumentReader::check_required() const {
     std::string missing;
     for (const Action& action : parser_.actions) {
@@ -371,9 +365,6 @@ void ArgumentReader::check_required() const {
 
 }  // namespace
 
-// Reads `strings` with `parser`, as argparse's parse_known_args does, and
-// returns the strings that are none of its. Throws ArgumentError, and
-// Printed (from a help or version action).
 std::vector<std::string> parse_known(const Parser& parser, const std::vector<std::string>& strings,
                                      GivenArguments* given) {
     return ArgumentReader(parser, strings, given).read();

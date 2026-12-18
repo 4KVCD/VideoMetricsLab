@@ -1,7 +1,6 @@
-// The frames Video Compare steps through with Previous / Next worst (issue
-// #24): the worst frames of a metric's dips, or the weak segments, each by
-// its worst frame. The Worst Frames tab's list as handed over, or made in
-// Video Compare itself for the metric chosen there.
+// Ordered list of worst-frame or weak-segment stops that Video Compare steps
+// through with Previous / Next worst (#24), either handed over from Worst
+// Frames or computed locally for the active metric.
 #pragma once
 
 #include <QString>
@@ -20,19 +19,15 @@ struct ComparisonResult;
 
 namespace vml::app {
 
-// Whose frames they are (a graph line's identity, Video Compare's pair), the
-// metric (its key, and its label as the lists show it), how they were found
-// (the dips asked for, and the frames looked in: none for all), and each
-// frame with its score as the list shows it. No stops: none to step through.
-// Weak segments' (kind segments): each segment's worst frame by the metric,
-// with the segment's first and last frames, in time order, found by `rules`.
+// Snapshot of worst-frame dips (worst first) or weak segments (time order)
+// for a single video (`identity`) and metric (`key`).
 struct WorstFrameList {
     enum class Kind { worst, segments };
     struct Stop {
         long long frame = 0;
         QString score;
-        long long first = 0;  // a segment's
-        long long last = 0;
+        long long first = 0;  // segment start frame (Kind::segments)
+        long long last = 0;   // segment end frame (Kind::segments)
     };
     std::string identity;
     std::string key;
@@ -44,26 +39,23 @@ struct WorstFrameList {
     SegmentRules rules{};
 };
 
-// The metrics `result` has scores of that worst frames can be found by, in
-// the order shown (shown_metrics): Worst Frames' and Video Compare's pills.
+// Returns scored metric keys in `result` in the app's display order (shown_metrics).
 std::vector<std::string> metric_keys(const ComparisonResult& result);
 
-// `result`'s worst frames by the metric `key`, as Worst Frames finds them:
-// the worst frame of each of `count` dips inside `range`, worst first, each
-// score written as its list writes it. No stops where `key` has no scores.
+// Finds up to `count` worst-frame dips for metric `key` inside optional `range`,
+// ordered worst first with formatted score strings.
 WorstFrameList worst_frame_list(const std::string& identity, const ComparisonResult& result, const std::string& key,
                                 std::size_t count, std::optional<std::pair<int, int>> range);
 
-// `result`'s weak segments by `rules`, in time order, each stopped at by its
-// worst frame by the metric `key` (its first frame, with no score, where `key`
-// has none in it).
+// Finds weak segments by `rules` in chronological order, stopping at each
+// segment's worst frame for metric `key` (or its first frame if `key` has no
+// samples in the segment).
 WorstFrameList segment_list(const std::string& identity, const ComparisonResult& result, const SegmentRules& rules,
                             const std::string& key);
 
-// The rules weak segments are found by on `result` from a profile's: its own,
-// or, where none of its conditions is on a metric `result` has, the starting
-// condition on `preferred` (or its first metric), as the Worst Frames tab
-// starts.
+// Adapts `profile` rules for `result`: if none of its conditions match a metric
+// present in `result`, substitutes a starting condition on `preferred` (or the
+// first available metric).
 SegmentRules segment_rules_for(const ComparisonResult& result, SegmentRules profile, const std::string& preferred);
 
 }  // namespace vml::app

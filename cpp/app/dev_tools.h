@@ -1,9 +1,6 @@
-// Tools for the app's developers and for AI sessions testing it, never for
-// its users: keys that show the window's state as text, save a picture of
-// it, switch its looks and languages, draw its Tab order and its controls'
-// names, and fake a run's states. Off unless the environment variable
-// VML_DEV is 1 as the app starts; not in the shortcut list (F1), not a
-// setting, not translated. tools\vm\README.md says how sessions use them.
+// Developer-only inspection and test utilities, gated behind VML_DEV=1 at startup.
+// Provides shortcuts to dump UI state JSON, capture window PNGs, cycle themes/languages, overlay
+// tab order or widget object names, and simulate run states. See tools/vm/README.md.
 #pragma once
 
 #include <QKeySequence>
@@ -19,56 +16,45 @@
 
 namespace vml::app::dev {
 
-// Whether the developers' tools are on: VML_DEV=1.
+// True when VML_DEV=1.
 bool enabled();
 
 enum class Command {
-    dump_state,      // the window's state as JSON (describe), to ui-state.json
-    save_picture,    // the window alone as window.png
-    next_look,       // the next of the nine looks, light and dark
-    tab_order,       // numbers on every control Tab stops at, on and off
-    names,           // each control outlined with its object name, on and off
-    next_language,   // the next language, then the long-text one: restarts
-    forced_state,    // the next of a run's hard-to-reach states, faked
+    dump_state,      // Write visible UI tree JSON to ui-state.json
+    save_picture,    // Save main window screenshot to window.png
+    next_look,       // Cycle through themes (light and dark)
+    tab_order,       // Toggle numbered Tab-order overlay
+    names,           // Toggle widget object-name outline overlay
+    next_language,   // Cycle languages including pseudo-long-text (restarts)
+    forced_state,    // Cycle simulated run states
 };
 
 struct Key {
     Command command;
     QKeySequence keys;
-    const char* what;  // for tools\vm\README.md and the log, in English
+    const char* what;  // Untranslated description for logs and docs
 };
 
-// Ctrl+Alt+Shift+F1 to F7: no published shortcut uses Ctrl+Alt+Shift, and
-// no text box takes a function key.
+// Ctrl+Alt+Shift+F1..F7 (disjoint from user shortcuts and text inputs).
 const std::vector<Key>& keys();
 
-// The language the app starts in: the developers' long-text one
-// (long_text_language) only with the tools on (`enabled`), asked for by
-// VML_DEV_LANGUAGE (`asked`); `saved` (the settings' language) otherwise,
-// but never the long-text one, which a settings file edited by hand could
-// name: the system's language then ("").
+// Resolves startup language: honours VML_DEV_LANGUAGE=long_text only when `enabled`,
+// and strips `long_text` if persisted in settings when dev tools are off.
 QString startup_language(const QString& saved, const QString& asked, bool enabled);
 
-// The folder the files go in: the profile's log folder.
+// Output directory for developer dumps (the profile's log directory).
 std::filesystem::path output_folder();
 
-// The application's state for someone who cannot see it: every window shown
-// (the main one first, then dialogs and popups), each with its visible
-// controls as a tree: class, object name, geometry in the window, enabled,
-// focus, text, the current tab of each tab bar, a table's headings and
-// first rows. Plus the look, the language and the device pixel ratio
-// (geometry is in logical pixels).
+// Serializes all visible windows (main first, then dialogs/popups) and their visible widget trees,
+// plus theme, language, focus path, and device pixel ratio, to JSON.
 nlohmann::json describe(QWidget* main_window);
 
-// One control and the visible ones inside it, as describe() lists them.
 nlohmann::json describe_widget(const QWidget* widget, const QWidget* window);
 
-// The controls Tab stops at in `window`, in order, as Qt's Tab moves
-// through them: visible, enabled, taking Tab focus.
+// Returns visible, enabled Tab-focusable widgets in `window` in Qt's focus-chain order.
 std::vector<QWidget*> tab_stops(QWidget* window);
 
-// Drawn over a window, taking no clicks: the Tab order's numbers, or each
-// named control's outline and name. Redrawn a few times a second while on.
+// Click-through overlay painting either numbered Tab stops or widget object-name outlines.
 class Overlay : public QWidget {
     Q_OBJECT
 
@@ -76,7 +62,6 @@ public:
     enum class Mode { none, tab_order, names };
     explicit Overlay(QWidget* window);
     Mode mode() const { return mode_; }
-    // Shows `mode`, or hides the overlay with none.
     void set_mode(Mode mode);
 
 protected:
@@ -88,9 +73,7 @@ private:
     QTimer refresh_;
 };
 
-// Calls `run` for each of keys()' key presses anywhere in the application,
-// dialogs and popups included (outside the event filter, a moment later).
-// Once; nothing unless enabled().
+// Installs the global dev-shortcut event filter once when enabled(). Invokes `run` asynchronously.
 void install(QObject* owner, std::function<void(Command)> run);
 
 }  // namespace vml::app::dev

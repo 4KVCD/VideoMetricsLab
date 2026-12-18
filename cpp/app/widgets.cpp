@@ -57,7 +57,7 @@ QString two_line_heading(const QString& text, const QFontMetrics& metrics) {
     return best;
 }
 
-// ------------------------------------------------------------------ -BandSlider
+// ------------------------------------------------------------------ BandSlider
 
 BandSlider::BandSlider(Qt::Orientation orientation, QWidget* parent) : QSlider(orientation, parent) {}
 
@@ -78,7 +78,7 @@ void BandSlider::set_marks(std::vector<int> marks) {
 }
 
 int BandSlider::x_of(int value) const {
-    // The handle's centre at a value, as the style places it.
+    // Compute the handle center X position matching the active QStyle.
     QStyleOptionSlider option;
     initStyleOption(&option);
     const QRect groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
@@ -114,8 +114,7 @@ void BandSlider::paintEvent(QPaintEvent* event) {
         QSlider::paintEvent(event);
         return;
     }
-    // The groove, the marks and the band over it, then the handle over all,
-    // pressed or hovered as QSlider draws it.
+    // Paint groove, tick marks, loop band, and handle in back-to-front order.
     QPainter painter(this);
     QStyleOptionSlider option;
     initStyleOption(&option);
@@ -124,9 +123,7 @@ void BandSlider::paintEvent(QPaintEvent* event) {
     const QRect groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
     const QRect handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
     if (marked) {
-        // A tick across the groove at each, in the theme's colour for what is
-        // wrong: as tall as the handle, so a mark stands out beside it. One
-        // per pixel column: a long video's thousands of segments share them.
+        // Draw at most one tick per pixel column to avoid overdraw on dense mark sets.
         const int height = std::max(handle.height() - 4, 6);
         const int top = rect().center().y() - height / 2;
         const int span = groove.width() - handle.width();
@@ -171,8 +168,7 @@ void BandSlider::paintEvent(QPaintEvent* event) {
 }
 
 namespace {
-// set_accessible_role's widgets read as their role; Qt's own reading for
-// every other.
+// QAccessible factory honoring `vmlAccessibleRole` on custom-painted widgets.
 QAccessibleInterface* role_factory(const QString& /*class_name*/, QObject* object) {
     auto* widget = qobject_cast<QWidget*>(object);
     const QVariant role = widget != nullptr ? widget->property("vmlAccessibleRole") : QVariant();
@@ -181,7 +177,7 @@ QAccessibleInterface* role_factory(const QString& /*class_name*/, QObject* objec
 }  // namespace
 
 void set_accessible_role(QWidget* widget, QAccessible::Role role) {
-    // Installed once, after the application's own factories: read first.
+    // Register once; Qt queries factories in reverse installation order.
     static const bool installed = [] {
         QAccessible::installFactory(role_factory);
         return true;
@@ -192,8 +188,7 @@ void set_accessible_role(QWidget* widget, QAccessible::Role role) {
 
 namespace {
 
-// The play triangle or the pause bars, `size` pixels square, in `colour`, at
-// the screen's pixel ratio.
+// Renders a play triangle or pause bars as a `size`x`size` pixmap at `ratio`.
 QPixmap media_symbol(bool pause, int size, qreal ratio, const QColor& colour) {
     QPixmap pixmap(QSize(size, size) * ratio);
     pixmap.setDevicePixelRatio(ratio);
@@ -204,7 +199,7 @@ QPixmap media_symbol(bool pause, int size, qreal ratio, const QColor& colour) {
     painter.setBrush(colour);
     const qreal s = size;
     if (pause) {
-        const qreal bar = s * 0.3;  // two bars, a bar's width apart, as the glyph is drawn
+        const qreal bar = s * 0.3;  // two vertical bars separated by one bar width
         painter.drawRoundedRect(QRectF(s * 0.12, 0, bar, s), s * 0.06, s * 0.06);
         painter.drawRoundedRect(QRectF(s * 0.88 - bar, 0, bar, s), s * 0.06, s * 0.06);
     } else {
@@ -229,8 +224,7 @@ void PlayPauseButton::set_playing(bool playing) {
 
 void PlayPauseButton::changeEvent(QEvent* event) {
     QPushButton::changeEvent(event);
-    // The colours come from the palette, which the theme and a style sheet
-    // (a role's text colour) set; and the font sets the size.
+    // Repaint icon when palette, style, or font metrics change.
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange ||
         event->type() == QEvent::FontChange) {
         refresh();
@@ -238,9 +232,7 @@ void PlayPauseButton::changeEvent(QEvent* event) {
 }
 
 bool PlayPauseButton::event(QEvent* event) {
-    // The symbol is drawn for one screen's scale: drawn again for a screen
-    // of another (the window moved to it, or its scaling changed), else it
-    // is blurred there.
+    // Re-render icon pixmaps when moving to a monitor with a different DPR.
     if (event->type() == QEvent::DevicePixelRatioChange) {
         refresh();
     }
@@ -249,7 +241,7 @@ bool PlayPauseButton::event(QEvent* event) {
 
 void PlayPauseButton::refresh() {
     setText(playing_ ? app::tr("Pause") : app::tr("Play"));
-    // As tall as a capital letter of the text beside it, filled top to bottom.
+    // Match icon height to the font's capital letter height.
     const int size = std::max(8, fontMetrics().capHeight() + 1);
     const qreal ratio = devicePixelRatioF();
     QIcon icon;
@@ -271,10 +263,8 @@ bool is_value_box(const QObject* object) {
 
 namespace {
 
-// The wheel passing over a box does not give it the focus either
-// (Qt::WheelFocus, theirs and their line edits' by default), where the arrow
-// keys pressed next would change it. Qt gives that focus before any event
-// filter sees the wheel event, so it is taken off beforehand.
+// Downgrades Qt::WheelFocus to Qt::StrongFocus so wheel-scrolling over a box
+// does not focus it (Qt grants wheel focus before event filters run).
 void no_wheel_focus(QWidget* widget) {
     if (widget->focusPolicy() == Qt::WheelFocus &&
         (is_value_box(widget) || is_value_box(widget->parentWidget()))) {
@@ -285,21 +275,21 @@ void no_wheel_focus(QWidget* widget) {
 }  // namespace
 
 WheelPastValueBoxes::WheelPastValueBoxes(QWidget* page) : QObject(page), page_(page) {
-    for (QWidget* widget : page->findChildren<QWidget*>()) {  // the boxes already made
+    for (QWidget* widget : page->findChildren<QWidget*>()) {
         no_wheel_focus(widget);
     }
-    QCoreApplication::instance()->installEventFilter(this);  // Qt takes it off when it is deleted
+    QCoreApplication::instance()->installEventFilter(this);
 }
 
 bool WheelPastValueBoxes::eventFilter(QObject* watched, QEvent* event) {
-    // The page's ancestry is looked up only for boxes.
+    // Only check ancestry for spin/combo boxes to keep the filter cheap.
     if (event->type() == QEvent::Wheel && is_value_box(watched) &&
         page_->isAncestorOf(static_cast<QWidget*>(watched))) {
         event->ignore();
         return true;
     }
-    if (event->type() == QEvent::Polish) {  // a box added later, before it is first shown
-        auto* widget = static_cast<QWidget*>(watched);  // only widgets are polished
+    if (event->type() == QEvent::Polish) {  // catch boxes added dynamically before first show
+        auto* widget = static_cast<QWidget*>(watched);
         if (page_->isAncestorOf(widget)) {
             no_wheel_focus(widget);
         }
@@ -307,7 +297,7 @@ bool WheelPastValueBoxes::eventFilter(QObject* watched, QEvent* event) {
     return false;
 }
 
-// A plain line of a tooltip longer than this many characters is wrapped.
+// Plain-text tooltips longer than this character count are wrapped as rich text.
 constexpr int tool_tip_line = 70;
 
 QIcon info_icon(const QColor& colour, qreal ratio) {
@@ -338,13 +328,12 @@ QString wrapped_tool_tip(const QString& text) {
 }
 
 WrapLongToolTips::WrapLongToolTips(QObject* parent) : QObject(parent) {
-    QCoreApplication::instance()->installEventFilter(this);  // Qt takes it off when it is deleted
+    QCoreApplication::instance()->installEventFilter(this);
 }
 
 bool WrapLongToolTips::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::ToolTipChange) {
-        // A widget's tooltip, as it is set: set again wrapped (which comes
-        // back here as rich text, and is left).
+        // Rewrite long plain widget tooltips as rich text (skipped once already rich).
         if (auto* widget = qobject_cast<QWidget*>(watched)) {
             const QString tip = widget->toolTip();
             const QString wrapped = wrapped_tool_tip(tip);
@@ -355,7 +344,7 @@ bool WrapLongToolTips::eventFilter(QObject* watched, QEvent* event) {
         return false;
     }
     if (event->type() == QEvent::ToolTip) {
-        // An item's, as it is shown: the view's own showing of it, wrapped.
+        // Intercept item-view tooltips to wrap long plain-text ToolTipRole entries.
         auto* viewport = qobject_cast<QWidget*>(watched);
         auto* view = viewport == nullptr ? nullptr : qobject_cast<QAbstractItemView*>(viewport->parentWidget());
         if (view == nullptr || view->viewport() != viewport) {
@@ -366,7 +355,7 @@ bool WrapLongToolTips::eventFilter(QObject* watched, QEvent* event) {
         const QString tip = index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
         const QString wrapped = wrapped_tool_tip(tip);
         if (wrapped == tip) {
-            return false;  // the view shows it as it would
+            return false;  // let the view show it normally
         }
         QToolTip::showText(help->globalPos(), wrapped, viewport, view->visualRect(index));
         return true;
@@ -374,12 +363,11 @@ bool WrapLongToolTips::eventFilter(QObject* watched, QEvent* event) {
     return false;
 }
 
-// ------------------------------------------------- entries that would do nothing
+// ------------------------------------------------------------ Refused entries
 
 namespace {
 
-// A reason's font: a size smaller than the entry's, as #239's mockups draw
-// it (12 px beside 13).
+// Slightly smaller font (12/13) for refusal notes beside disabled entries (#239).
 QFont note_font(QFont font) {
     if (font.pointSizeF() > 0) {
         font.setPointSizeF(font.pointSizeF() * 12.0 / 13.0);
@@ -389,20 +377,16 @@ QFont note_font(QFont font) {
     return font;
 }
 
-// The room between an entry's text and its reason, at 100 % text size.
+// Spacing and padding constants matching style_sheet.cpp (at 100% text scale).
 constexpr int note_gap = 12;
-// A drop-down entry's room at each side: the style sheet's
-// "QComboBox QAbstractItemView::item" padding (style_sheet.cpp).
-constexpr int list_item_padding = 6;
-// A menu entry's room at the left and right: the sheet's QMenu::item
-// padding, 5px 24px 5px 20px.
-constexpr int menu_item_left = 20;
+constexpr int list_item_padding = 6;     // QComboBox QAbstractItemView::item
+constexpr int menu_item_left = 20;       // QMenu::item padding: 5px 24px 5px 20px
 constexpr int menu_item_right = 24;
 constexpr int menu_item_height_padding = 10;
 
 QColor note_colour() { return theme::modern_colour("text_muted", theme::is_dark()); }
 
-// A menu entry that cannot be chosen, drawn with its reason (add_refused_action).
+// Custom widget for disabled QMenu entries with a right-aligned refusal note.
 class RefusedEntry : public QWidget {
 public:
     RefusedEntry(const QString& text, const QString& note) : text_(text), note_(note) {
@@ -477,7 +461,7 @@ void set_choice_refused(QComboBox* combo, int index, const QString& note) {
     }
     item->setEnabled(note.isEmpty());
     item->setData(note.isEmpty() ? QVariant() : QVariant(note), choice_note_role);
-    // What a screen reader says after the entry's name.
+    // Expose the refusal reason to screen readers alongside the item label.
     item->setData(note.isEmpty() ? QVariant() : QVariant(note), Qt::AccessibleDescriptionRole);
 }
 

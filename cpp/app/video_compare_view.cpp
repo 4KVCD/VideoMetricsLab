@@ -31,38 +31,33 @@ namespace vml::app {
 
 namespace {
 
-// How often playback is looked after while frames are due (playing, a
-// seek, another test video, decoders starting), and once paused on the
-// frame wanted: at 10 ms throughout, a paused view would cost 2-4% of a core.
+// Tick intervals: fast while playing/seeking/buffering, slower once paused
+// and settled (running at 10 ms while idle would burn 2–4% of a core).
 constexpr int busy_tick_ms_default = 10;
 constexpr int settled_tick_ms = 100;
-// How long playback must keep up before its soundtrack, stopped when the
-// frames fell behind, starts again: restarted at the next frame, decoders
-// slower than real time would restart it at every frame, breaking the sound
-// into pieces.
+// Cooldown before restarting audio after playback falls behind, preventing
+// constant audio restarts on slower-than-realtime decoding.
 constexpr double audio_resume_seconds = 1.0;
-const QColor background = video_surround();  // black (video_surround.h)
+const QColor background = video_surround();  // black surround (video_surround.h)
 
 }  // namespace
 
-// --------------------------------------------------------------- the surfaces
+// --------------------------------------------------------------- StreamSurface
 
 StreamSurface::StreamSurface(VideoCompareView* view)
     : QWidget(view),
       view_(view),
       drag_(
           *this, [view] { return view->can_drag_frame(); }, [view](QPointF moved) { view->drag_frame(moved); }) {
-    // A click gives the view the focus, as the native surface does
-    // (native_pool.cpp): one Tab stop for the video, not one per surface.
+    // Route clicks/focus to VideoCompareView so the video area is one Tab stop.
     setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(view);
-    // It paints all of itself: nothing behind it is painted first.
+    // Fully opaque paint; skip Qt's background erase.
     setAttribute(Qt::WA_OpaquePaintEvent);
 }
 
 void StreamSurface::set_frame(FramePixels pixels, Size size) {
-    // The view repaints only the surface on top (the other is covered), and
-    // the image is made when it is painted, so the covered one makes none.
+    // Defer QImage construction until paintEvent so covered surfaces pay nothing.
     pixels_ = std::move(pixels);
     size_ = size;
     image_.reset();
@@ -89,8 +84,7 @@ StreamSurface::DrawnKey StreamSurface::drawn_key() const {
 
 QImage& StreamSurface::frame_image() {
     if (!image_) {
-        // RGBX, not RGBA: FFmpeg's alpha is always opaque, and a frame that
-        // may be translucent is blended into the window, not copied.
+        // Use RGBX8888 (opaque) instead of RGBA8888 so QPainter blits without alpha blending.
         image_ = pixels_ ? QImage(pixels_->data(), size_.first, size_.second, size_.first * 4, QImage::Format_RGBX8888)
                          : QImage();
     }
@@ -111,10 +105,9 @@ void StreamSurface::paintEvent(QPaintEvent* event) {
         }
         return;
     }
-    // Fitted, on whole device pixels. A frame decoded at the view's size is
-    // copied as it is, not scaled by the pixel or two its even size leaves,
-    // and only the bars beside it are filled. Each bar reaches a pixel into
-    // the frame, which then covers it, so that rounding leaves no gap.
+    // Fit on whole device pixels. If the decoded frame is already within 2 px
+    // (even-dimension rounding), blit 1:1 without rescaling. Overlap letterbox
+    // bars by 1 px under the frame so fractional DPR rounding leaves no seam.
     const double ratio = devicePixelRatioF();
     const auto view_w = static_cast<int>(std::nearbyint(width() * ratio));
     const auto view_h = static_cast<int>(std::nearbyint(height() * ratio));
@@ -128,7 +121,7 @@ void StreamSurface::paintEvent(QPaintEvent* event) {
     const int x = (view_w - w) / 2;
     const int y = (view_h - h) / 2;
     drawn_ = std::pair(drawn_key(), QRectF(x / ratio, y / ratio, w / ratio, h / ratio).toAlignedRect());
-    if (!drawn_->second.contains(event->rect())) {  // not just the frame (update_frame)
+    if (!drawn_->second.contains(event->rect())) {  // skip bars when update_frame() only dirtied the image rect
         std::vector<QRect> bars;
         if (x > 0) {
             bars.emplace_back(0, 0, x + 1, view_h);
@@ -150,7 +143,7 @@ void StreamSurface::paintEvent(QPaintEvent* event) {
     if (w == size_.first && h == size_.second) {
         image.setDevicePixelRatio(ratio);
         painter.drawImage(QPointF(x / ratio, y / ratio), image);
-    } else {  // decoded for another size, until the view's settles
+    } else {  // decoded at previous size while resize debounce is pending
         image.setDevicePixelRatio(1.0);
         painter.drawImage(QRectF(x / ratio, y / ratio, w / ratio, h / ratio), image);
     }
@@ -175,7 +168,7 @@ void StreamSurface::mouseReleaseEvent(QMouseEvent* event) {
     }
 }
 
-// ------------------------------------------------------------------- the view
+// ----------------------------------------------------------- VideoCompareView
 
 bool VideoCompareView::can_drag_frame() const {
     const std::optional<ZoomContext> context = zoom_context();
@@ -196,7 +189,7 @@ VideoCompareView::VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zo
     QPalette palette = this->palette();
     palette.setColor(QPalette::Window, background);
     setPalette(palette);
-    setProperty("keeps_its_palette", true);  // the video's surround, whatever the theme (theme.cpp)
+    setProperty("keeps_its_palette", true);  // preserve black surround across theme changes (theme.cpp)
     make_decoder = [this](const FrameComparison& comparison, FrameSide side, long long start_frame,
                           const PreviewColorSettings& colors, std::optional<Size> maximum, QObject* owner) {
         return new StreamDecodeWorker(ffmpeg_(), comparison, side, start_frame, colors, std::nullopt, maximum, owner);
@@ -219,12 +212,12 @@ VideoCompareView::VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zo
         }
     };
 #endif
-    // Once a resize has settled, FFmpeg's frames are decoded at the new size.
+    // Debounce resize events before restarting FFmpeg decoders at the new size.
     resize_timer_ = new QTimer(this);
     resize_timer_->setSingleShot(true);
     resize_timer_->setInterval(300);
     connect(resize_timer_, &QTimer::timeout, this, [this] { follow_decode_size(); });
-    // Precise: while playing it ticks every half frame.
+    // Precise timer for half-frame playback ticks.
     pool_timer_ = new QTimer(this);
     pool_timer_->setTimerType(Qt::PreciseTimer);
     pool_timer_->setInterval(busy_tick_ms_default);
@@ -258,7 +251,7 @@ void VideoCompareView::resizeEvent(QResizeEvent* event) {
 }
 
 bool VideoCompareView::event(QEvent* event) {
-    // Moved to a screen of another scaling: other device pixels, as a resize.
+    // Moving to a monitor with a different DPR changes device-pixel dimensions.
     if (event->type() == QEvent::DevicePixelRatioChange) {
         if (pool_active_) {
             resize_timer_->start();
@@ -271,12 +264,9 @@ bool VideoCompareView::event(QEvent* event) {
     }
 #ifdef VML_NATIVE_PLAYBACK
     if (event->type() == QEvent::Paint && reveal_after_paint_) {
-        // Shown again: the pool's surface once this paint is on screen. It
-        // is flushed after this event, before the timer's turn; on Windows
-        // the compositor takes the window's drawing a pass later than a child
-        // window's being shown, so its next pass is waited for first (as the
-        // title bar's uncloak does): measured at 120 fps, the video showed
-        // over the Videos tab for 2 frames without it.
+        // Reveal the native child surface after this paint reaches DWM; without
+        // DwmFlush(), Windows shows the child surface 2 frames early over the
+        // previous tab at 120 fps.
         reveal_after_paint_ = false;
         QTimer::singleShot(0, this, [this, show = shows_] {
             if (native_pool_ && on_screen_ && show == shows_) {
@@ -295,7 +285,7 @@ void VideoCompareView::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     on_screen_ = true;
 #ifdef VML_NATIVE_PLAYBACK
-    // Any pool's surface, kept or made now, once this view is drawn.
+    // Defer revealing the native surface until after the first paint.
     ++shows_;
     reveal_after_paint_ = true;
     update();
@@ -306,8 +296,7 @@ void VideoCompareView::showEvent(QShowEvent* event) {
 }
 
 void VideoCompareView::hideEvent(QHideEvent* event) {
-    // Off screen nothing is drawn, and the decoders wait with full queues:
-    // ticking on would cost 2-4% of a core for the rest of the session.
+    // Pause the tick timer while hidden so idle polling doesn't burn 2–4% CPU.
     on_screen_ = false;
     pool_timer_->stop();
 #ifdef VML_NATIVE_PLAYBACK
@@ -320,9 +309,8 @@ void VideoCompareView::hideEvent(QHideEvent* event) {
 }
 
 void VideoCompareView::wake() {
-    // Ticks often from now, as something is due; only on screen. Not
-    // restarted when already ticking that fast: a slider dragged seeks more
-    // often than it ticks, and each restart would put the next tick off.
+    // Switch to busy tick rate if on screen, without resetting an already-active
+    // busy timer (dragging the scrubber would otherwise starve ticks).
     const int busy = busy_tick_ms();
     if (on_screen_ && !(pool_timer_->isActive() && pool_timer_->interval() == busy)) {
         pool_timer_->start(busy);
@@ -337,13 +325,12 @@ void VideoCompareView::pace(bool settled) {
 }
 
 int VideoCompareView::busy_tick_ms() const {
-    // Half a frame's time while playing (4 ms at 120 fps), 10 ms otherwise:
-    // at 10 ms throughout, a 120 fps video would show only 83 frames a second.
+    // Tick at half a frame interval while playing (e.g. 4 ms at 120 fps), capped at 10 ms.
     const double fps = wanted_playing_ && !series_.empty() ? series_.front().fps : 0;
     return fps > 0 ? std::max(2, std::min(busy_tick_ms_default, static_cast<int>(500 / fps))) : busy_tick_ms_default;
 }
 
-// ------------------------------------------------------------------- the zoom
+// ----------------------------------------------------------------------- Zoom
 
 std::optional<VideoCompareView::ZoomContext> VideoCompareView::zoom_context(std::optional<Size> frame) const {
     if (!comparison_) {
@@ -375,8 +362,7 @@ void VideoCompareView::zoom_changed() {
         return;
     }
 #endif
-    // When zoomed, FFmpeg's frames are decoded at the comparison's own size,
-    // not the view's.
+    // When zoomed in, decode FFmpeg streams at full comparison resolution.
     follow_decode_size();
     for (StreamSurface* surface : {source_surface_, distorted_surface_}) {
         surface->refresh_cursor();
@@ -385,9 +371,8 @@ void VideoCompareView::zoom_changed() {
 }
 
 std::optional<Size> VideoCompareView::wanted_maximum() const {
-    // When fitted, the view's size: no more of a frame is ever shown, and
-    // FFmpeg scales better than painting does. Zoomed, the comparison's own.
-    // Decoded at the screen's size, 4K HDR played at 22-26 frames a second.
+    // When fit-to-view, cap FFmpeg decode size to the viewport's device pixels
+    // (faster and cleaner scaling than QPainter); when zoomed, decode full size.
     if (zoom_.factor) {
         return std::nullopt;
     }
@@ -405,19 +390,18 @@ void VideoCompareView::follow_decode_size() {
         return;
     }
     if (decode_size_changes(wanted)) {
-        // The frame on screen stays until the new ones come, which can take
-        // a second or two at 4K; cleared, the view would be dark that long.
+        // Keep the current frame visible while new decoders warm up (avoids a
+        // 1–2 s black flash at 4K).
         stop_decoder(true);
         stop_audio();
         start_ffmpeg(wanted_playing_, true);
     } else {
-        pool_maximum_ = wanted;  // the same frames: they go on decoding
+        pool_maximum_ = wanted;  // output dimensions unchanged; keep decoding
     }
 }
 
 bool VideoCompareView::decode_size_changes(std::optional<Size> maximum) const {
-    // Whether any decoded video (the source, the test video shown, its
-    // neighbours) would get another frame size.
+    // True if changing the max cap alters the decoded dimensions of any active stream.
     if (!comparison_ || maximum == pool_maximum_) {
         return false;
     }
@@ -433,7 +417,7 @@ bool VideoCompareView::decode_size_changes(std::optional<Size> maximum) const {
     });
 }
 
-// --------------------------------------------------------------- playing
+// ------------------------------------------------------------------- Playback
 
 bool VideoCompareView::found_on_disk(const std::filesystem::path& path) {
     std::error_code error;
@@ -477,17 +461,15 @@ bool VideoCompareView::crops_change_nothing(const FrameComparison& pending, cons
 }
 
 bool VideoCompareView::plays_alike(const FrameComparison& a, const FrameComparison& b) {
-    // `b` with `a`'s facts that nothing playing reads: compared, the rest.
+    // Copy non-playback metadata from `a` onto a copy of `b`, then compare.
     const auto as_a = [](VideoInfo& info, const VideoInfo& from) {
         info.take_bit_rate(from);
         info.level = from.level;
         info.writing_library = from.writing_library;
         info.encoder = from.encoder;
         info.encoder_settings = from.encoder_settings;
-        // The container is read only as a raw stream or not, rawvideo or
-        // not (is_raw_stream, the input and probe options), and as seeking
-        // to any packet or to keyframes (seeks_to_any_packet: an MPEG-TS's
-        // seeks): one known since ("matroska,webm" for none) plays alike.
+        // Container name only affects playback via raw-stream, rawvideo, and
+        // packet-seeking behavior; ignore cosmetic container differences.
         if (info.is_raw_stream() == from.is_raw_stream() &&
             (info.format_name == "rawvideo") == (from.format_name == "rawvideo") &&
             seeks_to_any_packet(info) == seeks_to_any_packet(from)) {
@@ -509,8 +491,7 @@ std::vector<std::optional<int>> VideoCompareView::matched_pairs(const std::vecto
             if (taken[place]) {
                 continue;
             }
-            // The pair wanted with the crops playing: every other field
-            // compared, those added later too.
+            // Compare all fields except crops and auto_crop_pending.
             FrameComparison uncropped = wanted[index];
             uncropped.source_crop = playing[place].source_crop;
             uncropped.distorted_crop = playing[place].distorted_crop;
@@ -557,11 +538,8 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
     } else {
         played = {comparison};
     }
-    // The pairs playing, each as it is (plays_alike: facts nothing playing reads aside) or with
-    // black bars found since that change nothing: then they play as they
-    // are. Loaded afresh instead,
-    // every decoder would start again (seconds at 4K), and so would the
-    // first switch to another test video after a pair's bars were found.
+    // Reuse running decoders if the series is playback-equivalent or if newly
+    // detected black-bar crops are no-ops (avoids multi-second 4K restarts).
     const auto plays_as_is = [this, &played] {
         if (series_.size() != played.size()) {
             return false;
@@ -577,11 +555,11 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         return true;
     };
     if (colors_ == colors && comparison_ && source_native_ == source_native && plays_as_is()) {
-        // Another test video of the same series: the decoders go on.
+        // Switching test videos within the same series: keep decoders running.
         const int timestamp = position();
         const bool changed = selected_ != selected;
         selected_ = selected;
-        comparison_ = series_[static_cast<std::size_t>(selected)];  // what plays, as it plays it
+        comparison_ = series_[static_cast<std::size_t>(selected)];
         frame_ = static_cast<long long>(std::nearbyint(timestamp / 1000.0 * comparison.fps));
 #ifdef VML_NATIVE_PLAYBACK
         if (native_pool_) {
@@ -602,7 +580,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
                 distorted_surface_->clear_frame();
                 sync_pool();
                 presented_ = -1;
-                audio_resume_at_ = 0.0;  // a start: the soundtrack with the first frame
+                audio_resume_at_ = 0.0;  // allow audio immediately with the first frame
                 tick();
                 wake();
             }
@@ -622,11 +600,9 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         previous = matched_pairs(series_, played);
     }
     if (!previous.empty() && previous[static_cast<std::size_t>(selected)]) {
-        // The pair to show playing already, natively: test videos removed or
-        // added, or black bars found (or others; the crops are drawn), keep
-        // the decoders of the pairs still played going. Loaded afresh, the
-        // view would stay black while every decoder started again. The view
-        // first: the pool's drawing and the zoom read what it plays.
+        // Hot-swap the native series when the selected pair is already decoding
+        // (e.g. test videos added/removed or crops updated) without blacking out.
+        // Update view state first since NativePool reads it for layout/zoom.
         const int timestamp = position();
         series_ = played;
         selected_ = selected;
@@ -643,7 +619,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
     }
 #endif
     series_ = played;
-    repeats_asked_.clear();  // a load afresh: a file with no answer before is asked once more
+    repeats_asked_.clear();  // fresh load: allow re-probing previously failed files
     source_native_ = source_native;
     selected_ = selected;
     comparison_ = comparison;
@@ -685,9 +661,8 @@ void VideoCompareView::set_position(int position_ms) {
 
 void VideoCompareView::set_playing(bool playing) {
     if (playing && !wanted_playing_ && (at_end() || shown_video_ended())) {
-        // Played to the end: again from the start, not stuck on the last frame. The end is also where a video
-        // shown ended short of its stated length (an estimated count): Play there was undone at every tick
-        // (native), or waited for frames that never came (FFmpeg).
+        // Restart from frame 0 if Play is pressed at the end (including when a
+        // stream ended earlier than its estimated frame count).
         set_position(0);
     }
 #ifdef VML_NATIVE_PLAYBACK
@@ -702,7 +677,7 @@ void VideoCompareView::set_playing(bool playing) {
     }
 #endif
     if (!pool_active_) {
-        // Nothing decoding: playing starts the decoders.
+        // Decoders not running yet: start them if playing was requested.
         wanted_playing_ = playing;
         log_playback(playing ? "playing (starting the decoders)" : "paused");
         if (playing) {
@@ -719,17 +694,14 @@ void VideoCompareView::set_playing(bool playing) {
     clock_frame_ = !playing && presented_ >= 0 ? presented_ : target_frame();
     wanted_playing_ = is_playing_ = playing;
     log_playback(playing ? (buffering_ && presented_ < 0 ? "playing, waiting for the first pair" : "playing") : "paused");
-    sound_held_back_ = false;  // paused, or playing again: the sound starts with the frames
-    // Said at once: said only as a frame is shown, it would go on saying
-    // "Playing" when paused (by minimizing the window, say).
+    sound_held_back_ = false;
+    // Emit status immediately so pausing (e.g. on minimize) doesn't leave "Playing" stale.
     pool_status();
     audio_due_ = false;
     audio_resume_at_ = 0.0;
-    // The clock starts from the pair on screen, if there is one, buffering or
-    // not: paused while playback was behind (buffering_ left set), it waited
-    // for a pair to come, and none came, as only pairs due by the clock are
-    // taken: Play did nothing until a seek (issue #220). With none on screen
-    // yet (a start, a seek), the first pair to come starts it (show_pair).
+    // Start the playback clock from the currently presented frame even if
+    // `buffering_` was set when paused, so Play resumes immediately instead of
+    // stalling until a seek (#220). If nothing is presented yet, show_pair() starts it.
     clock_started_ = playing && (!buffering_ || presented_ >= 0) ? std::optional(clock()) : std::nullopt;
     if (!playing) {
         stop_audio();
@@ -750,7 +722,7 @@ void VideoCompareView::show_source(bool showing) {
     if (pool_active_) {
         StreamSurface* surface = showing ? source_surface_ : distorted_surface_;
         surface->raise();
-        surface->update();  // its frame is current, but it was not repainted while covered
+        surface->update();  // repaint newly raised surface (skipped while covered)
     }
 }
 
@@ -765,7 +737,7 @@ void VideoCompareView::set_audio_enabled(bool enabled) {
     if (!enabled) {
         stop_audio();
         if (std::exchange(sound_held_back_, false) && pool_active_) {
-            pool_status();  // no longer said: no sound is wanted
+            pool_status();  // clear the audio-held-back status note
         }
     } else if (is_playing_) {
         start_audio(frame_);
@@ -804,11 +776,10 @@ void VideoCompareView::set_decoded_videos(int count) {
 }
 
 void VideoCompareView::check_repeats() {
-    // Each file of the comparison not yet asked whether its packets repeat timestamps, asked off this thread;
-    // playing natively, one that does is played again by FFmpeg (restart_decoder), from the frame shown.
-    // A raw stream has no packet times to ask (counted from its start anyway, as the rows and stills skip
-    // it), and a file asked already for this load is not asked again: one ffprobe gave no answer for (a
-    // file it can't read, or a share too slow for its time limit) was asked again at once, without end.
+    // Probe unqueried non-raw files off-thread for repeated early packet
+    // timestamps; if found while native playback is active, restart so the
+    // native player switches to frame-counted seeking. Track queried paths in
+    // `repeats_asked_` so unreadable or slow files are not re-probed endlessly.
     std::vector<std::filesystem::path> unknown;
     const auto ask = [this, &unknown](const VideoInfo& info) {
         if (!info.is_raw_stream() && !repeats_asked_.contains(info.path) && !timestamps_repeat_known(info.path) &&
@@ -824,7 +795,7 @@ void VideoCompareView::check_repeats() {
         ask(each.distorted_info);
     }
     if (unknown.empty() || repeats_check_ != nullptr) {
-        return;  // known, or being asked (asked again when that ends, for any added since)
+        return;  // all known or probe already in flight
     }
     repeats_asked_.insert(unknown.begin(), unknown.end());
     repeats_check_ = new QFutureWatcher<bool>(this);
@@ -832,13 +803,12 @@ void VideoCompareView::check_repeats() {
         const bool found = repeats_check_->result();
         repeats_check_->deleteLater();
         repeats_check_ = nullptr;
-        // FFmpeg's player asked each file itself before it started (counted_from_start): started again, it would
-        // only run the same commands from the file's start. Native playback still loading starts with the answer.
+        // Only restart native playback; the FFmpeg path checks timestamps itself.
         if (found && native_active()) {
             log_playback("a video's packets repeat timestamps: played again, its frames counted");
             restart_decoder(is_playing_);
         } else {
-            check_repeats();  // any added meanwhile
+            check_repeats();  // probe any files added while this check ran
         }
     });
     repeats_check_->setFuture(QtConcurrent::run([asks = ask_repeats, ffmpeg = ffmpeg_(), unknown] {
@@ -851,24 +821,19 @@ void VideoCompareView::check_repeats() {
 }
 
 void VideoCompareView::restart_decoder(bool realtime) {
-    // Starts playback again from the frame shown: natively where it can,
-    // else with FFmpeg.
+    // Restart playback from the current frame using NativePool if possible, else FFmpeg.
     if (!comparison_) {
         return;
     }
     QString reason;
 #ifdef VML_NATIVE_PLAYBACK
     std::optional<NativePool::Parts> parts;
-    // A video whose packets repeat timestamps: the native player counts its frames from its start, where
-    // their times would place two pictures on one time (FfmpegNativeVideo's always_counted_). Known here only
-    // once asked: the files are asked off this thread (check_repeats, and as each video is read), which starts
-    // playback again where one does.
+    // Kick off async repeated-timestamp probing for native frame-counted seeking.
     check_repeats();
     if (const std::optional<std::string> problem = native_playback_problem(*comparison_, colors_)) {
         reason = QString::fromStdString(*problem);
     } else if (!NativePool::loaded()) {
-        // The first start: what native playback needs is made off the
-        // window's thread, and playback starts once it is.
+        // Initialize native playback libraries off the UI thread on first use.
         wanted_playing_ = realtime;
         if (native_loading_ == nullptr) {
             native_loading_ = new QFutureWatcher<void>(this);
@@ -892,7 +857,7 @@ void VideoCompareView::restart_decoder(bool realtime) {
             native_pool_ = std::make_unique<NativePool>(*this, series_, selected_, position(), colors_, realtime,
                                                         source_native_, std::move(*parts));
             if (!on_screen_ || reveal_after_paint_) {
-                native_pool_->conceal();  // shown once this view is drawn (showEvent)
+                native_pool_->conceal();  // revealed after first paint (showEvent)
             }
             is_playing_ = wanted_playing_ = realtime;
             native_pool_->show_source(showing_source_);
@@ -916,9 +881,7 @@ void VideoCompareView::native_status() {
 #ifdef VML_NATIVE_PLAYBACK
     const NativePool& pool = *native_pool_;
     if ((pool.ended() || at_end()) && !wanted_playing_) {
-        // Stopped at the end, said as the FFmpeg path says it (check_end):
-        // rebuilt here at every tick, it read "Paused" instead. So wherever
-        // Play starts again from the first frame (set_playing), until a seek.
+        // Report Ended (matching the FFmpeg path) rather than Paused while stopped at EOF.
         say(playback::Ended{});
     } else {
         playback::Native status = pool.status();
@@ -935,10 +898,8 @@ void VideoCompareView::native_status() {
 }
 
 void VideoCompareView::playing_status() {
-    // Said before each playing_changed: FrameComparePanel's frame line takes
-    // Playing or Paused and its details from it. Once the panel put a bare
-    // "Playing" in its place there, and the details came back only when they
-    // changed.
+    // Emit full playback status before playing_changed so FrameComparePanel
+    // keeps its detailed status line instead of flashing a bare "Playing".
 #ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_status();
@@ -968,7 +929,7 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame) {
     clock_frame_ = static_cast<long long>(std::nearbyint(position() / 1000.0 * series_.front().fps));
     clock_started_.reset();
     buffering_ = true;
-    sound_held_back_ = false;  // a start: the sound comes with the first pair
+    sound_held_back_ = false;  // fresh start: audio starts with the first pair
     audio_due_ = false;
     audio_resume_at_ = 0.0;
     presented_ = -1;
@@ -1008,7 +969,7 @@ std::array<const VideoCompareView::PlayedVideo*, 2> VideoCompareView::shown_vide
 }
 
 void VideoCompareView::sync_pool() {
-    // Keeps the decoders still wanted, stops the others, starts the missing.
+    // Reconcile running FFmpeg decoders with `desired_`: retire unneeded, launch missing.
     if (!pool_active_) {
         return;
     }
@@ -1034,12 +995,11 @@ void VideoCompareView::launch_missing() {
     if (!pool_active_) {
         return;
     }
-    // Decoders still stopping count too, so that quick switching never runs
-    // one more than allowed while an old process exits.
+    // Count retiring decoders against `decoder_limit()` so rapid switching
+    // cannot temporarily exceed the concurrency cap.
     int occupied = static_cast<int>(pool_.size()) + stopping_.decoders();
-    // The pair on screen first: the test videos beside it start once it has
-    // shown a frame. Started with it, they slow its first frame (two 4K ones
-    // took the tab's first opening from 1.1-1.3 s to 1.5-1.6 s).
+    // Prioritize the visible pair; hold off starting neighbor pre-decoders
+    // until the first frame is presented (cuts initial 4K tab-open latency).
     bool launched = false;
     for (const auto& [key, comparison, side] : desired_) {
         if (pool_.contains(key) || occupied >= decoder_limit()) {
@@ -1049,7 +1009,7 @@ void VideoCompareView::launch_missing() {
             continue;
         }
         PlaybackDecoder* worker = make_decoder(comparison, side, target_frame(), colors_, pool_maximum_, this);
-        // Nothing once it is gone: another decoder can have its address by then.
+        // Guard against stale signals reusing a freed worker's address.
         const QPointer<PlaybackDecoder> alive(worker);
         connect(worker, &PlaybackDecoder::ready, this, [this, key, alive](const playback::FfmpegDecoding& decoding) {
             if (PlayedVideo* video = played_by(key, alive)) {
@@ -1065,7 +1025,7 @@ void VideoCompareView::launch_missing() {
         launched = true;
     }
     if (launched && presented_ >= 0) {
-        pool_status();  // its count of streams
+        pool_status();  // update active stream count
     }
 }
 
@@ -1080,16 +1040,15 @@ void VideoCompareView::stream_failed(const VideoKey& key, PlaybackDecoder* worke
         return;
     }
     video->failure = error;
-    // The source is always part of the pair shown; a test video is named by
-    // its number in the list. Sent past say(): another video's failure stays
-    // shown until what is said of the pair shown changes.
+    // Emit directly (bypassing say()) so a neighbor failure stays visible
+    // until the active pair's status changes.
     const int* place = std::get_if<int>(&key);
     emit status_changed(playback::Failed{place != nullptr ? std::optional(*place + 1) : std::nullopt, error});
 }
 
 void VideoCompareView::stream_finished(const VideoKey& key, PlaybackDecoder* worker) {
-    // A worker at the end of a short clip keeps its frames until they are
-    // shown; one stopped leaves its place to another.
+    // Keep finished workers in `pool_` for their buffered frames; free slots
+    // trigger launching any pending neighbors.
     if (PlayedVideo* video = played_by(key, worker)) {
         video->finished = true;
     }
@@ -1102,7 +1061,7 @@ void VideoCompareView::retire(const PlayedVideo& video) {
 }
 
 long long VideoCompareView::target_frame() const {
-    // The frame due now by the playback clock.
+    // Frame index due now according to the monotonic playback clock.
     if (!clock_started_ || !wanted_playing_) {
         return clock_frame_;
     }
@@ -1110,8 +1069,7 @@ long long VideoCompareView::target_frame() const {
 }
 
 void VideoCompareView::tick() {
-    // Advances playback: natively, or by taking each worker's frames due and
-    // showing the newest pair both videos have.
+    // Advance playback (native or FFmpeg pool) and present the newest common frame pair.
 #ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_tick();
@@ -1133,15 +1091,14 @@ void VideoCompareView::tick() {
     const long long frame = *common;
     if (frame == presented_) {
         if (wanted_playing_ && shown_video_ended()) {
-            // A video ended short of its stated length: the end, not falling behind ("Playing" and "slower than
-            // real time" for good, the button left on Pause).
+            // Stream hit EOF earlier than its estimated frame count; end cleanly
+            // instead of treating it as falling behind.
             check_end();
-            pace(!wanted_playing_);  // Loop can have started it again
+            pace(!wanted_playing_);  // loop mode may have restarted playback
             return;
         }
         if (wanted_playing_ && target - frame > 2) {
-            // The sound must not run far ahead while frames fail to come;
-            // it starts again with them, once they keep up.
+            // Pause audio when video falls >2 frames behind so sound doesn't run ahead.
             fell_behind();
             buffering_ = true;
         }
@@ -1151,20 +1108,19 @@ void VideoCompareView::tick() {
     show_pair(frame, target);
 }
 
-// A faster video's frames are not dropped while the other is still
-// decoding them: its queue holds it at three frames ahead.
+// Caps draining of the faster visible stream to the slower stream's latest
+// available frame so frames are not dropped before they can be paired.
 long long VideoCompareView::paired_target(long long target) const {
     long long paired = target;
     for (const PlayedVideo* video : shown_videos()) {
-        // Nothing queued: the newest frame already taken, else the clock's.
         const long long taken = video == nullptr || video->frames.empty() ? clock_frame_ : video->frames.rbegin()->first;
         paired = std::min(paired, video == nullptr ? taken : video->decoder->latest_frame_number().value_or(taken));
     }
     return paired;
 }
 
-// Takes each worker's frames due (the pair shown, as far as `paired`), each
-// keeping its newest few.
+// Drains due frames from every decoder (capped at `paired` for the visible pair)
+// and bounds per-stream history to 3 frames, recycling evicted pixel buffers.
 void VideoCompareView::take_due_frames(long long target, long long paired) {
     const auto [source, distorted] = shown_videos();
     for (auto& [key, video] : pool_) {
@@ -1173,8 +1129,7 @@ void VideoCompareView::take_due_frames(long long target, long long paired) {
         for (PlaybackFrame& frame : video.decoder->drain_through(due)) {
             history[frame.number] = std::move(frame.pixels);
         }
-        // Three past frames, with the worker's three ahead, bound the memory
-        // used, whatever the video's length or the number of files.
+        // Retain at most 3 recent frames (+ 3 queued in the worker) to bound RAM.
         while (history.size() > 3) {
             FramePixels pixels = std::move(history.begin()->second);
             history.erase(history.begin());
@@ -1185,7 +1140,7 @@ void VideoCompareView::take_due_frames(long long target, long long paired) {
     }
 }
 
-// The newest frame both videos shown have, if they have one.
+// Returns the highest frame number buffered by both visible streams, if any.
 std::optional<long long> VideoCompareView::newest_common_frame() const {
     const auto [source, distorted] = shown_videos();
     std::optional<long long> newest;
@@ -1194,22 +1149,20 @@ std::optional<long long> VideoCompareView::newest_common_frame() const {
     }
     for (const auto& [number, pixels] : source->frames) {
         if (distorted->frames.contains(number)) {
-            newest = number;  // the newest, the map being in order
+            newest = number;  // map is ordered, so the last match is newest
         }
     }
     return newest;
 }
 
-// No pair to show: buffering, the sound stopped where playback fell
-// behind, and the status says why.
+// Handles buffering when no common frame pair is ready yet.
 void VideoCompareView::wait_for_pair(long long target) {
     buffering_ = true;
     if (wanted_playing_) {
         log_playback("buffering: no pair of frames to show");
     }
     if (wanted_playing_ && target - std::max(0LL, presented_) > 2) {
-        // Starting (a seek, another test video) is not falling behind:
-        // the soundtrack starts with the first frame.
+        // Distinguish mid-playback underrun from initial start/seek buffering.
         if (presented_ >= 0 && clock_started_) {
             fell_behind();
         } else {
@@ -1227,15 +1180,13 @@ void VideoCompareView::wait_for_pair(long long target) {
     pace(false);
 }
 
-// Shows pair `frame` (`target` due), the clock and the sound started or
-// caught up with it.
+// Presents common pair `frame`, synchronizing clock and audio state.
 void VideoCompareView::show_pair(long long frame, long long target) {
     const auto [source, distorted] = shown_videos();
     presented_ = frame;
     const double fps = series_.front().fps;
     if (wanted_playing_ && target - frame > 2) {
-        // A decoder slower than real time must not build a queue without
-        // end, or let the pictures drift away from the sound.
+        // Re-anchor the clock when decoding lags >2 frames behind real time.
         clock_frame_ = frame;
         clock_started_ = clock();
         fell_behind();
@@ -1261,11 +1212,10 @@ void VideoCompareView::show_pair(long long frame, long long target) {
         start_audio(frame_);
     }
     emit position_changed(static_cast<int>(std::nearbyint(frame / fps * 1000)));
-    // Whichever player is there now: told of the position, Loop's jump back
-    // can have brought the native one back.
+    // Update status for whichever backend is active (Loop may have re-entered native).
     playing_status();
     check_end();
-    pace(false);  // the next tick starts the test videos decoded beside it
+    pace(false);  // next tick launches neighbor pre-decoders
 }
 
 bool VideoCompareView::native_active() const {
@@ -1292,8 +1242,8 @@ void VideoCompareView::native_tick() {
         native_status();
         check_end();
         if (wanted_playing_ && !pool.buffering() && !pool.ended()) {
-            // The next tick when the next frame is due, if ticking at all:
-            // it is never started here, while off screen (hideEvent).
+            // Schedule the next tick for when the next frame is due (only if
+            // timer is active, i.e. view is on screen).
             if (pool_timer_->isActive()) {
                 const std::optional<int> due = pool.next_tick_ms();
                 pool_timer_->start(due ? *due : busy_tick_ms());
@@ -1311,11 +1261,10 @@ void VideoCompareView::native_tick() {
 NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& frame,
                                                                  const FrameComparison& comparison,
                                                                  FrameSide side) const {
-    // Where the presenter draws the frame: its crop stretched to the
-    // comparison's size (`size`), or boxed in black keeping its own shape
-    // while black bars are still to be detected.
+    // Compute source crop and destination rect in device pixels (letterboxed
+    // when auto-crop is pending, otherwise scaled to comparison dimensions).
     const Size size = comparison_dimensions(comparison);
-    // A frame already cropped and scaled (the source scaled down) is drawn whole.
+    // Prepared frames (e.g. pre-scaled source) are already cropped; draw whole.
     const std::optional<CropBox> crop =
         frame.prepared ? std::nullopt : side == FrameSide::source ? comparison.source_crop : comparison.distorted_crop;
     const int crop_x = crop ? crop->x : 0;
@@ -1325,7 +1274,7 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
     const double ratio = devicePixelRatioF();
     NativeOutput::Placement placement;
     if (!zoom_.factor) {
-        // Fitted on whole pixels, as the presenter fits a frame (in floats).
+        // Fit to viewport on whole device pixels.
         const auto window_w = static_cast<float>(std::max(1L, std::lround(width() * ratio)));
         const auto window_h = static_cast<float>(std::max(1L, std::lround(height() * ratio)));
         const auto frame_w = static_cast<float>(size.first);
@@ -1349,7 +1298,7 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
                             static_cast<int>(target_h)};
         return placement;
     }
-    // Zoomed: the part of the comparison-sized frame in view, then that part in the decoded picture's pixels.
+    // Zoomed: map visible comparison-space viewport back to decoded source pixels.
     const std::optional<ZoomContext> context = zoom_context(size);
     if (!context) {
         placement.source = {crop_x, crop_y, crop_w, crop_h};
@@ -1361,8 +1310,8 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
     const auto even = [](double value) { return static_cast<int>(std::nearbyint(value)); };
     placement.target = {even(visible.drawn.x * ratio), even(visible.drawn.y * ratio),
                         std::max(1, even(visible.drawn.width * ratio)), std::max(1, even(visible.drawn.height * ratio))};
-    // Sized from the part in view, then placed: rounding each edge on its own
-    // can give 4 rows where 5 are in view.
+    // Round width/height before clamping origin so independent edge rounding
+    // does not drop a visible row/column.
     const int part_w = std::max(1, std::min(size.first, even((right - left) * size.first)));
     const int part_h = std::max(1, std::min(size.second, even((bottom - top) * size.second)));
     const int part_x = std::min(even(left * size.first), size.first - part_w);
@@ -1383,19 +1332,14 @@ void VideoCompareView::pool_status() {
         status.test = test->decoding;
     }
     status.instead_of_native = !native_problem_.isEmpty();
-    // FFmpeg's pictures leave out H.274's grain where the scores have it, as
-    // only the native player adds it (picture_grain_options).
+    // FFmpeg fallback does not synthesize H.274 film grain (native playback only).
     status.grain_not_shown =
         comparison_ && (only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::source))) ||
                         only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::distorted))));
     if (!series_.empty() && series_.front().source_info.has_audio == false) {
-        // No soundtrack to play (start_audio), in native playback's words
-        // (native_soundtrack.cpp); the frame line says it while Audio is
-        // ticked.
         status.no_sound = playback::no_audio_track();
     } else if (sound_held_back_ && wanted_playing_) {
-        // The frames come slower than real time: the sound would run ahead
-        // of them, so it waits until they keep up (fell_behind).
+        // Audio paused while decoding is slower than real time (fell_behind()).
         status.no_sound = playback::NoSound{playback::NoSound::Kind::other, QStringLiteral("the video plays slower than real time")};
     }
     say(status);
@@ -1409,8 +1353,7 @@ bool VideoCompareView::at_end() const {
             shortest = shortest ? std::min(*shortest, seconds) : seconds;
         }
     }
-    // position() is in whole milliseconds, up to half of one short of the last
-    // frame's time.
+    // Account for up to 0.5 ms rounding in integer millisecond position().
     return shortest && (position() + 0.5) / 1000.0 >= *shortest - 1 / series_.front().fps;
 }
 
@@ -1420,8 +1363,8 @@ bool VideoCompareView::shown_video_ended() const {
         return native_pool_->ended();
     }
 #endif
-    // Played with FFmpeg: the source's or the shown test video's decoder has finished (not failed) after a pair
-    // was shown, with no frame newer than it queued or taken.
+    // FFmpeg path: true if either visible worker exited cleanly with no newer
+    // frames left queued or buffered past `presented_`.
     if (!pool_active_ || presented_ < 0) {
         return false;
     }
@@ -1436,13 +1379,11 @@ bool VideoCompareView::shown_video_ended() const {
 }
 
 void VideoCompareView::check_end() {
-    // Stops playing at the end of the shortest video, or where a video shown
-    // ended before it (this runs only when a frame is shown, and when no new
-    // pair comes while playing with FFmpeg).
+    // Stop playback when reaching the shortest stream's end (or early EOF).
     if (wanted_playing_ && (at_end() || shown_video_ended())) {
         set_playing(false);
         if (wanted_playing_) {
-            return;  // told of it, Loop started playback again
+            return;  // loop handler restarted playback
         }
         log_playback("ended");
         say(playback::Ended{});
@@ -1450,8 +1391,7 @@ void VideoCompareView::check_end() {
 }
 
 void VideoCompareView::start_audio(long long frame) {
-    // The source's soundtrack, from the frame on screen: one soundtrack
-    // across switches between test videos (several at once would mix).
+    // Play only the source's audio track across test-video switches.
     if (!audio_enabled_ || !comparison_ || series_.empty()) {
         return;
     }
@@ -1461,15 +1401,13 @@ void VideoCompareView::start_audio(long long frame) {
     }
     stop_audio();
     if (source.source_info.has_audio == false) {
-        // Nothing to play: ffplay would only fail ("Failed to open file ... or
-        // configure filtergraph"). The status says why (pool_status).
+        // Skip launching ffplay when the source has no audio stream.
         log_sound("not started: the reference has no audio track");
         return;
     }
     const std::optional<std::filesystem::path> ffplay = ffplay_beside(ffmpeg_());
     if (!ffplay) {
-        // Said once: without it, a silent Video Compare left nothing in the
-        // log to say why (issue #204).
+        // Log missing ffplay once to explain silent fallback playback (#204).
         if (!no_sound_logged_) {
             no_sound_logged_ = true;
             app_log::write(app_log::Level::info, "vml.playback",
@@ -1478,9 +1416,7 @@ void VideoCompareView::start_audio(long long frame) {
         }
         return;
     }
-    // An MPEG-TS's or MPEG-PS's pictures count from its first decoded one,
-    // found by the pictures' decoders (seek_timing); not read here, on the
-    // window's thread: until found, from the container's start.
+    // Use cached first-picture offset for MPEG-TS/PS containers if already probed.
     const std::optional<SeekTiming> timing = seeks_to_any_packet(source.source_info)
                                                  ? known_seek_timing(source.source_info)
                                                  : std::nullopt;
@@ -1495,8 +1431,7 @@ void VideoCompareView::start_audio(long long frame) {
         log_sound("started, with ffplay, at " + format_fixed(static_cast<double>(frame) / source.fps, 3) + " s");
     } catch (const platform::ProcessError&) {
         log_sound("could not start ffplay");
-        // No soundtrack: the pictures play on. (Its message, which may name
-        // the program's path, is left out.)
+        // Continue silent video playback; omit exception text to avoid logging paths.
         if (!no_sound_logged_) {
             no_sound_logged_ = true;
             app_log::write(app_log::Level::info, "vml.playback",
@@ -1507,8 +1442,7 @@ void VideoCompareView::start_audio(long long frame) {
 }
 
 void VideoCompareView::fell_behind() {
-    // The soundtrack stops while the frames are behind the clock, and starts
-    // again only once they have kept up for a while.
+    // Stop audio while video lags and set a cooldown before resuming.
     stop_audio("stopped: the frames fell behind the clock");
     audio_resume_at_ = clock() + audio_resume_seconds;
     if (!sound_held_back_ && audio_enabled_) {
@@ -1521,14 +1455,14 @@ void VideoCompareView::stop_audio(const char* why) {
     if (audio_) {
         log_sound(why);
     }
-    audio_.reset();  // ends ffplay
+    audio_.reset();  // terminates ffplay
 }
 
 void VideoCompareView::check_audio_ended() {
     if (!audio_ || !audio_->wait_for(std::chrono::milliseconds(0))) {
         return;
     }
-    // Its last line of errors (loglevel error: why it stopped, if it says).
+    // Extract the last stderr line (if any) for diagnostics.
     std::string error = audio_->standard_error();
     while (!error.empty() && (error.back() == '\n' || error.back() == '\r')) {
         error.pop_back();
@@ -1536,7 +1470,7 @@ void VideoCompareView::check_audio_ended() {
     if (const std::size_t line = error.rfind('\n'); line != std::string::npos) {
         error.erase(0, line + 1);
     }
-    // wait_for found its end: its exit code is there without a wait.
+    // Process already exited (wait_for returned true), so wait_untold() won't block.
     log_sound("ended by itself (ffplay's exit code " + std::to_string(audio_->wait_untold()) + ")" +
               (error.empty() ? std::string() : ": " + error));
     audio_.reset();
@@ -1557,7 +1491,7 @@ void VideoCompareView::log_sound(const std::string& state) {
 }
 
 void VideoCompareView::stop_decoder(bool keep_frame) {
-    // Stops all decoding, clearing the frame shown unless keep_frame.
+    // Stop all native and FFmpeg decoders, clearing surfaces unless `keep_frame`.
 #ifdef VML_NATIVE_PLAYBACK
     native_pool_.reset();
 #endif

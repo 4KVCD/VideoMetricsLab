@@ -77,7 +77,7 @@ void SettingsWriter::write_latest() {
             written_ = std::move(now);
             failed_.reset();
         }
-        if (!latest_) {  // else they wait for that one too
+        if (!latest_) {  // Keep waiters queued if a newer save arrived while writing.
             told.swap(waiting_);
         }
     }

@@ -47,16 +47,8 @@ bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_su
 
 namespace run_parts {
 
-// Whether a GPU pass's pictures reach the CPU's scorer as they would in the
-// CPU metrics' own run, so that it may score them beside its own. Both videos
-// decoded in this process (a video whose size changes is FFmpeg's, in either
-// pass): the software decoder's and Intel's pictures, which are never handed
-// over (can_hand_over: nvf_download writes them out in both passes), NVIDIA's,
-// which always are, and AMD's, which are not with these metrics beside
-// (pass_may_hand_over): AMF's download in both. (Beside VMAF YUV's U and V
-// or HDR VMAF alone, AMD's are handed over, pass_may_hand_over_beside: those
-// take Windows' decoder's pictures on the GPU.) Or FFmpeg decoding them, by a
-// decoder with no library of the app's: both passes read the same pipes.
+// True if the GPU pass can feed decoded frames to co-scheduled CPU metrics via either
+// in-app decoders or shared FFmpeg pipes.
 bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted, const HardwareDecoding& decoding) {
     const auto ffmpeg_decodes = [](const std::optional<std::string>& hwaccel) {
         const GpuDecoder* decoder = hwaccel ? decoder_of_hwaccel(*hwaccel) : nullptr;
@@ -92,8 +84,8 @@ bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptio
     if (options.resample_test) {
         return false;
     }
-    // Where black bars are cut the run alone knows the sizes (VshipBeside::open then has the last word). They take
-    // rows or columns: a video that differs in both from the size compared at is scaled.
+    // With black-bar cropping enabled, exact post-crop sizes are only known at runtime (VshipBeside::open checks again);
+    // here treat a stream as scaled if both dimensions differ from the comparison size.
     const auto [width, height] = analysis_dimensions(source, test, options);
     const auto is_scaled = [&, width = width, height = height](const VideoInfo& video) {
         const auto [own_width, own_height] = content_size(video, std::nullopt);

@@ -1,5 +1,4 @@
-// How Video Compare's two players (native_pool.h, video_compare_view.h) name
-// the videos they play, and what is to be decoded of each.
+// Video identity keys shared by Video Compare's native and FFmpeg players.
 #pragma once
 
 #include <optional>
@@ -11,12 +10,11 @@
 
 namespace vml::app {
 
-// A test video by its place in the series, or the source by what its decoder
-// makes of it (source_key).
+// Test video index in the series, or source decoder key (from source_key()).
 using VideoKey = std::variant<int, std::string>;
 
-// `made`: the size the source is decoded at, cropped first; nothing for its
-// own, which pairs with other crops share.
+// Build a deduplication key for the source decoder: path alone when decoded at
+// native size, or path + crop + target size when downscaled on decode.
 inline VideoKey source_key(const FrameComparison& source, const std::optional<Size>& made) {
     std::string key = platform::path_text(source.source_info.path);
     if (made) {
@@ -30,7 +28,6 @@ inline VideoKey source_key(const FrameComparison& source, const std::optional<Si
     return key;
 }
 
-// A video to be decoded: `comparison`'s `side`.
 struct WantedVideo {
     VideoKey key;
     FrameComparison comparison;

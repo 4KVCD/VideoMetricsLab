@@ -22,15 +22,14 @@ InPlaceName::InPlaceName(QComboBox* list, QWidget* parent) : QStackedWidget(pare
     edit_->installEventFilter(this);
     addWidget(edit_);
     setCurrentWidget(list_);
-    // As wide as the list, whichever is shown: the field doesn't move or
-    // grow as it turns into a line to type in.
+    // Match the combo's size policy so switching to the line edit does not shift layout.
     setSizePolicy(list_->sizePolicy());
     connect(edit_, &QLineEdit::returnPressed, this, &InPlaceName::commit);
-    connect(edit_, &QLineEdit::textEdited, this, [this] { problem_->clear(); });  // being put right
+    connect(edit_, &QLineEdit::textEdited, this, [this] { problem_->clear(); });
     problem_ = new QLabel;
     problem_->setObjectName(QStringLiteral("profileNameProblem"));
     problem_->setTextFormat(Qt::PlainText);
-    problem_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the box
+    problem_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Never widens parent.
     problem_->setMinimumHeight(problem_->fontMetrics().height());
     theme::style(problem_, "color: {failed}; font-weight: 600;");
 }
@@ -60,7 +59,7 @@ void InPlaceName::commit() {
             return;
         }
     }
-    // Back to the list before `done`, which fills it again.
+    // Restore the combo before invoking `done` (which repopulates it).
     const std::function<void(const QString&)> done = std::move(done_);
     check_ = nullptr;
     done_ = nullptr;
@@ -90,8 +89,7 @@ bool InPlaceName::eventFilter(QObject* watched, QEvent* event) {
             cancel();
             return true;
         }
-        // A click elsewhere (or the window left): nothing kept. Not a popup
-        // opening (the line's own context menu).
+        // Cancel on focus loss (e.g. clicking elsewhere), except when a popup (context menu) opens.
         if (event->type() == QEvent::FocusOut &&
             static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason) {
             cancel();

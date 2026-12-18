@@ -1,6 +1,5 @@
-// A watch on the app being hidden (macOS's Cmd+H), which pauses Video
-// Compare. Qt says nothing of it, neither a hide event nor an application
-// state: AppKit does.
+// Observes macOS application hide (Cmd+H) via AppKit to pause Video Compare.
+// Qt does not emit a hide event or application state change for Cmd+H.
 #pragma once
 
 #include <functional>
@@ -8,8 +7,8 @@
 
 namespace vml::app {
 
-// Calls `hidden`, on the window's thread, when the app is hidden; never
-// where the system hides no apps (Windows, Linux). Ends with this object.
+// Invokes `hidden` on the main thread when the app is hidden (no-op on Windows/Linux).
+// Unregisters automatically on destruction.
 class AppHideWatch {
 public:
     explicit AppHideWatch(std::function<void()> hidden);

@@ -1,8 +1,7 @@
-// Decoding AV1 with dav1d: starting it, feeding it and taking its pictures.
+// AV1 decoding helpers using dav1d (open, packet submission, picture retrieval, drain).
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only: `libraries.h` defines file-local globals in an anonymous
+// namespace, so including this header in a second translation unit would create uninitialized duplicates.
 
 #pragma once
 
@@ -20,7 +19,7 @@ namespace {
 
 Dav1dPicture &held_picture(Slot &slot, const Dav1d &) { return slot.picture; }
 
-// A picture dav1d has decoded, checked and queued. False when decoding has stopped.
+// Validates a decoded dav1d picture, stores it in a free slot, and queues it for `nvf_pop`. Returns false if stopped.
 template <typename Api>
 bool deliver_picture(Decoder *d, const Api &api, typename Api::Picture &picture) {
     const std::optional<Failure> wrong =
@@ -36,20 +35,19 @@ bool deliver_picture(Decoder *d, const Api &api, typename Api::Picture &picture)
         api.picture_unref(&picture);
         return false;
     }
-    held_picture(d->slots[slot], api) = picture;  // the reference moves into the slot
+    held_picture(d->slots[slot], api) = picture;  // Transfer ownership of the picture ref into the slot.
     picture = typename Api::Picture{};
     return queue_picture(d, slot, pts);
 }
 
-// Asks dav1d for a picture: delivers it if it has one, and says if it had
-// (`given`). False when decoding has stopped.
+// Polls dav1d for one decoded picture, setting `given` if one was delivered. Returns false if decoding stopped.
 template <typename Api>
 bool get_picture(Decoder *d, const Api &api, bool &given) {
     given = false;
     if (d->stopped()) return false;
     typename Api::Picture picture{};
     int result = api.get_picture(d->dav, &picture);
-    if (result == kDav1dAgain) return true;  // more data wanted
+    if (result == kDav1dAgain) return true;  // Needs more input data.
     if (result < 0) {
         d->fail(std::string(api.name) + " failed decoding (error " + std::to_string(result) + ")");
         return false;
@@ -58,7 +56,7 @@ bool get_picture(Decoder *d, const Api &api, bool &given) {
     return deliver_picture(d, api, picture);
 }
 
-// At the end: every picture dav1d holds. False when decoding has stopped.
+// Drains all remaining buffered pictures from dav1d at end-of-stream. Returns false if stopped.
 template <typename Api>
 bool drain_pictures(Decoder *d, const Api &api) {
     bool given = true;
@@ -81,10 +79,8 @@ bool send_data(Decoder *d, const Api &api, typename Api::Data &data) {
             d->fail(std::string(api.name) + " failed decoding (error " + std::to_string(result) + ")");
             return false;
         }
-        // Taken (data is empty), or the decoder wants its pictures taken first.
-        // Only one is asked for: a second ask with no data sent between means
-        // the video has ended to dav1d, which then waits for the pictures in
-        // the making, so that its frame threads no longer work side by side.
+        // Call `get_picture` at most once per `send_data`: a second consecutive call without new data
+        // signals EOF/drain to dav1d and stalls its frame-threading pipeline.
         bool given = false;
         if (!get_picture(d, api, given)) {
             api.data_unref(&data);
@@ -94,9 +90,8 @@ bool send_data(Decoder *d, const Api &api, typename Api::Data &data) {
     return true;
 }
 
-// Starts dav1d as FFmpeg's libdav1d decoder starts it: the
-// operating point's highest spatial layer only, film grain applied unless
-// the video is scored without it; its own threads. False when it cannot.
+// Opens dav1d with settings matching FFmpeg's `libdav1d` (highest spatial layer only, automatic threads,
+// optional film-grain synthesis, silent logger).
 template <typename Api>
 bool open_dav(Decoder *d, const Api &api, bool apply_grain) {
     typename Api::Settings settings{};
@@ -105,12 +100,11 @@ bool open_dav(Decoder *d, const Api &api, bool apply_grain) {
     settings.n_threads = 0;
     settings.max_frame_delay = 0;
     settings.apply_grain = apply_grain ? 1 : 0;
-    settings.logger_callback = nullptr;  // its messages would go to the scoring process's stderr
+    settings.logger_callback = nullptr;  // Silence dav1d logs so they don't pollute scoring stderr.
     return api.open(&d->dav, &settings) >= 0;
 }
 
-// One packet to dav1d (AV1's sequence header before the first, as the GPU
-// decoders are given it). False when decoding has stopped.
+// Submits one packet to dav1d, prepending any AV1 sequence header extradata before the first packet.
 template <typename Api>
 bool push_dav(Decoder *d, const Api &api, const unsigned char *data, int size, long long pts) {
     typename Api::Data input{};

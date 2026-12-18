@@ -39,15 +39,14 @@
 #include "vship_names.h"
 #include "widgets.h"
 
-// The panel's text is app::tr's: inside a Q_OBJECT class, tr() is Qt's.
+// Use app::tr() explicitly since Q_OBJECT introduces QObject::tr().
 namespace vml::app {
 
 FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos) {
     FilmGrainControl control;
-    QString why;  // why none can be chosen, as the first video that cannot says it
+    QString why;  // First refusal reason encountered.
     bool first = true;
-    // The choice twinned rows hold, shown greyed out where every selected
-    // video is one of them and they share it.
+    // Shared choice held by twinned rows (shown disabled when all selected rows are twins).
     std::optional<bool> held;
     bool all_held = !videos.empty();
     for (const FilmGrainVideo& video : videos) {
@@ -84,16 +83,15 @@ FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos) {
 
 namespace {
 
-// The GPU decode dropdown's entries, in its order.
+// GPU vendor entries in dropdown order (macOS always uses VideoToolbox).
 #ifdef __APPLE__
-// A Mac decodes with its own media engine, whichever maker is asked.
 const std::vector<GpuVendor> gpu_vendor_entries{GpuVendor::automatic};
 #else
 const std::vector<GpuVendor> gpu_vendor_entries{GpuVendor::automatic, GpuVendor::nvidia, GpuVendor::intel,
                                                 GpuVendor::amd};
 #endif
 
-// The index of `choice` in a model dropdown; Auto's for one not there.
+// Index of `choice` in `choices`, falling back to 0 (Auto).
 int index_of(const std::vector<ModelChoice>& choices, const std::string& choice) {
     const auto found = std::find_if(choices.begin(), choices.end(),
                                     [&choice](const ModelChoice& item) { return item.choice == choice; });
@@ -104,10 +102,8 @@ int index_of(const std::vector<ModelChoice>& choices, const std::string& choice)
 
 namespace {
 
-// Whether VMAF can be calculated on a GPU here: one of the GPUs found (an
-// NVIDIA, Intel or AMD one), or on macOS, where every Mac has one and it is
-// not among them (Vulkan on Metal, vmaf_vulkan; a run whose GPU fails
-// calculates on the CPU, as anywhere).
+// True if VMAF can run on a GPU (any detected GPU on Windows/Linux; always
+// possible on macOS via MoltenVK/Metal, with CPU fallback on failure).
 bool vmaf_gpu_possible(const std::vector<GpuVendor>& gpu_vendors) {
 #ifdef __APPLE__
     static_cast<void>(gpu_vendors);
@@ -117,23 +113,18 @@ bool vmaf_gpu_possible(const std::vector<GpuVendor>& gpu_vendors) {
 #endif
 }
 
-// A time box Tab leaves at once, as Windows' own do: Qt's moves from section
-// to section first (hours, minutes, seconds, milliseconds), so the Range's
-// two took eight presses to pass. The arrows and typing still move between
-// the sections.
+// QTimeEdit where Tab leaves the control immediately instead of stepping
+// through HH/mm/ss/zzz sections (arrow keys and typing still navigate sections).
 class TimeBox : public QTimeEdit {
 protected:
     bool focusNextPrevChild(bool next) override { return QAbstractSpinBox::focusNextPrevChild(next); }
 };
 
-// A time in whole seconds (HH:mm:ss), applied when it is entered or a step
-// is taken, not at every digit typed: each change takes the rows' scores
-// away.
+// Create an HH:mm:ss.zzz time box with keyboardTracking disabled so partial
+// typing doesn't immediately invalidate scores.
 QTimeEdit* new_seconds_edit() {
     auto* edit = new TimeBox;
-    // In a right-to-left window (Arabic) QTimeEdit writes the sections
-    // backwards ("00:00:00" reversed); times read left to right in every
-    // language. The direction must be set before the display format.
+    // Keep time fields LTR even in RTL locales (must precede setDisplayFormat).
     edit->setLayoutDirection(Qt::LeftToRight);
     edit->setDisplayFormat("HH:mm:ss.zzz");
     edit->setTime(QTime(0, 0));
@@ -141,8 +132,7 @@ QTimeEdit* new_seconds_edit() {
     return edit;
 }
 
-// The forms' labels as wide as the widest of them, so that their fields start
-// at one edge, as in one form.
+// Align form label columns across multiple QFormLayouts.
 void same_label_width(std::initializer_list<QFormLayout*> forms) {
     std::vector<QWidget*> labels;
     int widest = 0;
@@ -159,12 +149,12 @@ void same_label_width(std::initializer_list<QFormLayout*> forms) {
     }
 }
 
-// A Lead box's text: with a colon or a decimal point a time (roughly where), else frames.
+// Treat a lead string containing ':', '.', or ',' as a timestamp; otherwise frame count.
 bool lead_is_time(const QString& text) {
     return text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('.')) || text.contains(QLatin1Char(','));
 }
 
-// Whether a Lead box's text reads: frames, or a time FrameControls::parse_time reads.
+// Returns true if `text` is a valid frame count or parseable timestamp.
 bool lead_reads(const QString& text) {
     return !lead_is_time(text) || FrameControls::parse_time(text.trimmed()).has_value();
 }
@@ -173,18 +163,14 @@ bool lead_reads(const QString& text) {
 
 OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* parent)
     : QGroupBox(app::tr("Options"), parent), vmaf_gpu_possible_(vmaf_gpu_possible(gpu_vendors)) {
-    // Which videos it edits, then three boxes side by side (video
-    // preparation, metric-specific settings, performance), then a note on
-    // what affects scores.
+    // Layout: target header, three side-by-side columns (Video preparation,
+    // VMAF + CVVDP cards, Performance), and a footer note on score impact.
     auto* layout = new QVBoxLayout(this);
     target_label = new QLabel;
     theme::style(target_label, "color: {muted};");
     target_label->setWordWrap(true);
     layout->addWidget(target_label);
 
-    // Side by side rather than stacked: the panel is the window's full width,
-    // so stacking the boxes would leave empty space to the right and push the
-    // video table up.
     auto* columns = new QHBoxLayout;
     std::vector<QFormLayout*> forms;
     const auto add_box = [&columns, &forms](const QString& title) {
@@ -194,15 +180,12 @@ OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* p
         return forms.back();
     };
     build_preparation(add_box(app::tr("Video preparation (calculation only)")));
-    // The middle column: two cards, one above the other: VMAF (its three
-    // models and the frame subsample) and CVVDP (its display), which have
-    // nothing in common but the column.
+    // Middle column: stacked VMAF and CVVDP cards with aligned label widths.
     auto* metric_box = new QGroupBox;
     theme::set_role(metric_box, "unboxed");
     metric_box->setObjectName("metricSettings");
     auto* metric_column = new QVBoxLayout(metric_box);
-    // None, so that the cards' tops are level with the side boxes' (the box
-    // draws nothing of its own around them).
+    // Zero margins so card tops align with the neighboring QGroupBoxes.
     metric_column->setContentsMargins(QMargins());
     const auto add_card = [&metric_column, &forms](const QString& title) {
         QBoxLayout* card_layout = nullptr;
@@ -221,7 +204,7 @@ OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* p
     columns->addWidget(metric_box, 1);
     build_metric_settings(vmaf_form);
     build_cvvdp(cvvdp_form);
-    // One label column across the two cards.
+    // Align VMAF and CVVDP label columns.
     same_label_width({vmaf_form, cvvdp_form});
     build_performance(add_box(app::tr("Performance")), gpu_vendors);
     layout->addLayout(columns);
@@ -234,11 +217,8 @@ OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* p
     layout->addWidget(metrics_hint);
     layout->addStretch(1);
 
-    // Room for longer words than English's. A field that does not fit beside
-    // its label goes under it, and a dropdown can be narrower than its
-    // longest entry, which it shows in full when opened. Without this, the
-    // German panel needs 1,590 px, more than the window's default 1,280, and
-    // is cut off at the right. In English nothing moves.
+    // Allow long translated labels to wrap and combos to shrink below their
+    // widest entry (popups still expand to full width) so non-English locales fit.
     for (QFormLayout* form : forms) {
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     }
@@ -249,9 +229,7 @@ OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* p
 }
 
 void OptionsPanel::build_preparation(QFormLayout* form) {
-    // Black bars, range, scaling algorithm and resolution mismatch.
     crop_combo = new QComboBox;
-    // The entries' data: the CropMode's number.
     for (const Choice<CropMode>& mode : crop_mode_choices) {
         crop_combo->addItem(app::tr(mode.label), static_cast<int>(mode.value));
     }
@@ -271,8 +249,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     form->addRow(app::tr("Black-bar handling:"), crop_combo);
     build_manual_crop(form);
 
-    // The range compared: from its start to its end, to the millisecond (an
-    // end of 0: to the videos' end), or from a frame to a frame.
+    // Compared range: Time (HH:mm:ss.zzz, 0 = end) or Frames (0-based, -1 = end).
     range_unit_combo = new QComboBox;
     range_unit_combo->addItem(app::tr("Time"));
     range_unit_combo->addItem(app::tr("Frames"));
@@ -294,15 +271,13 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_first_spin->setRange(0, std::numeric_limits<int>::max());
     range_first_spin->setKeyboardTracking(false);
     range_last_spin = new QSpinBox;
-    // Below the first frame: to the videos' end.
+    // -1 ("End") compares through the end of the videos.
     range_last_spin->setRange(-1, std::numeric_limits<int>::max());
     range_last_spin->setSpecialValueText(app::tr("End"));
     range_last_spin->setKeyboardTracking(false);
     connect(range_first_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_start); });
     connect(range_last_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_end); });
-    // On one line where there is room; where there isn't, "to" and the end go
-    // on to a second. Its four fields on one line were the widest thing on
-    // the Videos tab, and made it wider than the window at its least width.
+    // Wrap the "to <end>" pair onto a second line on narrow windows.
     auto* range_row = new FlowLayout;
     range_row->addWidget(range_unit_combo);
     range_row->addWidget(range_start_edit);
@@ -322,9 +297,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_frames_note->setWordWrap(true);
     theme::style(range_frames_note, "color: {muted};");
     form->addRow(QString(), range_frames_note);
-    // Each video's lead: its first frames passed over before the two are
-    // paired, as a pair lined up at an offset is (content_alignment.h).
-    // Frames (exact) or a time (roughly where: lined up by content around it), read when the field is left.
+    // Per-side lead inputs: exact frame count or approximate timestamp (for content alignment).
     source_lead_spin = new QLineEdit;
     test_lead_spin = new QLineEdit;
     static const QRegularExpression lead_form(
@@ -359,8 +332,8 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         widget->setToolTip(Qt::convertFromPlainText(lead_tip, Qt::WhiteSpaceNormal));
     }
     form->addRow(lead_label, lead_row);
-    // Seconds until a row in frames is shown. Hidden, not show_range_unit():
-    // shown before the form has a parent, a field would be a window.
+    // Hide frame-mode controls initially (call hide() rather than show_range_unit()
+    // before the form has a parent widget so they don't pop up as top-level windows).
     for (QWidget* field : std::initializer_list<QWidget*>{range_first_spin, range_last_spin, range_frames_note}) {
         field->hide();
     }
@@ -374,9 +347,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     form->addRow(app::tr("Scaling algorithm:"), scale_algo_combo);
 
     scale_direction_combo = new QComboBox;
-    // "scaled", not up or down: a test video can be larger than its source.
-    // The row's Scaling note says which way, from the two sizes.
-    // In the order of scale_direction_choices, then both.
+    // Ordered by scale_direction_choices, followed by "Test both (adds a row)".
     for (const Choice<ScaleDirection>& direction : scale_direction_choices) {
         scale_direction_combo->addItem(app::tr(direction.label));
     }
@@ -390,9 +361,8 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     connect(scale_direction_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::scale_direction_chosen);
     form->addRow(app::tr("Resolution mismatch:"), scale_direction_combo);
 
-    // The entries' data: with the grain (true) or without; an entry without
-    // data is shown in front of them for videos that differ ("Mixed"), and
-    // empty where none can be chosen.
+    // Item data is bool (with/without grain); an invalid-data item at index 0
+    // represents "Mixed" or disabled/empty state.
     film_grain_combo = new QComboBox;
     for (const Choice<bool>& grain : film_grain_choices) {
         film_grain_combo->addItem(app::tr(grain.label), grain.value);
@@ -406,7 +376,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
 }
 
 void OptionsPanel::show_test_both(const QString& refusal) {
-    set_choice_refused(scale_direction_combo, scale_direction_combo->count() - 1, refusal);  // "Test both", last
+    set_choice_refused(scale_direction_combo, scale_direction_combo->count() - 1, refusal);  // Last item is "Test both".
 }
 
 void OptionsPanel::show_film_grain(const std::vector<FilmGrainVideo>& videos) {
@@ -419,7 +389,7 @@ void OptionsPanel::show_film_grain(const std::vector<FilmGrainVideo>& videos) {
         film_grain_combo->removeItem(0);
     }
     if (!control.with) {
-        // Empty where nothing can be chosen (the tooltip says why).
+        // Show blank when disabled (tooltip explains why).
         film_grain_combo->setItemText(0, control.enabled ? app::tr("Mixed (the selected videos differ)") : QString());
     }
     film_grain_combo->setCurrentIndex(control.with ? film_grain_combo->findData(*control.with) : 0);
@@ -428,7 +398,6 @@ void OptionsPanel::show_film_grain(const std::vector<FilmGrainVideo>& videos) {
 }
 
 void OptionsPanel::build_metric_settings(QFormLayout* form) {
-    // The VMAF models and the frame subsample (CVVDP's display: build_cvvdp).
     model_combo = new QComboBox;
     for (const ModelChoice& choice : vmaf_model_choices()) {
         model_combo->addItem(app::tr(choice.name));
@@ -462,7 +431,7 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     subsample_spin = new QSpinBox;
     subsample_spin->setRange(subsample_range.min, subsample_range.max);
     subsample_spin->setValue(subsample_range.start);
-    subsample_spin->setKeyboardTracking(false);  // as the range: not at every digit typed
+    subsample_spin->setKeyboardTracking(false);  // Commit on Enter/focus-out, not per keystroke.
     connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_subsample); });
     form->addRow(app::tr("libvmaf frame subsample:"), subsample_spin);
     subsample_spin->setToolTip(
@@ -471,9 +440,6 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
 }
 
 void OptionsPanel::build_cvvdp(QFormLayout* form) {
-    // CVVDP's display: a preset, the display itself, the buttons that add,
-    // edit and delete presets, and whether the video is scaled to fill the
-    // display (see vml/cvvdp.h).
     cvvdp_preset_combo = new QComboBox;
     cvvdp_preset_combo->setToolTip(
         app::tr("The display on which CVVDP predicts visible differences. The score depends on the display as much as "
@@ -504,9 +470,7 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
     for (QPushButton* button : {cvvdp_add_button, cvvdp_edit_button, cvvdp_delete_button}) {
         buttons->addWidget(button);
     }
-    // Clicked twice, as Start over: the line under the buttons says what
-    // the second click deletes. Another button, or another preset chosen,
-    // lets go.
+    // Two-click delete guard (disarmed if another CVVDP action or preset is chosen).
     cvvdp_delete_guard_ = new ClickTwice(this);
     cvvdp_delete_line = new QLabel;
     cvvdp_delete_line->setObjectName("cvvdpDeleteLine");
@@ -517,9 +481,8 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
     }
     connect(cvvdp_preset_combo, &QComboBox::currentIndexChanged, cvvdp_delete_guard_, &ClickTwice::disarm);
     form->addRow(QString(), buttons);
-    form->addRow(cvvdp_delete_line);  // under the buttons, the row's whole width: the panel is narrow
+    form->addRow(cvvdp_delete_line);  // Full width below the buttons.
 
-    // Another display beside the videos' own, each scored in a row of its own.
     cvvdp_other_button = new QPushButton(app::tr("Also score CVVDP on"));
     cvvdp_other_button->setToolTip(
         app::tr("Adds a row for each selected video that scores CVVDP alone on another display, beside the display "
@@ -536,9 +499,7 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
         app::tr("Off (the official default): the video is shown pixel for pixel, so a 1080p video covers a quarter "
                 "of a 4K display. On: it is scaled, keeping its shape, to fill the display.\n\nSet per video: "
                 "choosing or saving a display preset does not change it."));
-    // checkStateChanged, not toggled: a partly ticked box (a mixed selection)
-    // already counts as checked, so ticking it fully would not toggle
-    // anything.
+    // Use checkStateChanged (not toggled) so clicking a PartiallyChecked box emits Checked.
     connect(cvvdp_resize_check, &QCheckBox::checkStateChanged, this, [this](Qt::CheckState state) {
         if (state != Qt::PartiallyChecked) {
             emit cvvdp_resize_toggled(state == Qt::Checked);
@@ -548,8 +509,6 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
 }
 
 void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVendor>& gpu_vendors) {
-    // GPU decoding, where each metric is calculated, the GPUs found, and
-    // libvmaf's threads.
     gpu_checkbox = new QCheckBox(app::tr("Use GPU decoding"));
 #ifdef __APPLE__
     gpu_checkbox->setToolTip(app::tr(
@@ -579,13 +538,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     gpu_row->addWidget(gpu_vendor_combo);
     form->addRow(app::tr("GPU decode:"), gpu_row);
 
-    // VMAF v0.6.1 and NEG: libvmaf has GPU code (CUDA) for their features,
-    // ported to Vulkan (vmaf_vulkan), which every GPU uses; CUDA only where
-    // Vulkan cannot score VMAF. VMAF v1: all four of its features on the GPU,
-    // with Vulkan, where the engine supports the model's options
-    // (vmaf_v1_gpu). SSIMULACRA2 and Butteraugli have no choice of the CPU:
-    // on the GPU where one can calculate them, and on the CPU without one;
-    // only of the Vship build (below).
+    // VMAF v0.6.1, NEG, v1, and HDR GPU/CPU compute selector (Vulkan, with CUDA fallback on NVIDIA).
     vmaf_backend_combo = new QComboBox;
     vmaf_backend_combo->addItems({"GPU", "CPU"});
 #ifdef __APPLE__
@@ -611,15 +564,13 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     form->addRow(app::tr("VMAF compute:"), vmaf_backend_combo);
     build_metric_routes(form);
 
-    // Without a GPU there is no choice: it shows CPU, which is where VMAF is
-    // calculated (see show_vmaf_backend).
+    // Lock to CPU when no GPU is detected (see show_vmaf_backend()).
     if (!vmaf_gpu_possible_) {
         vmaf_backend_combo->setEnabled(false);
         vmaf_backend_combo->setToolTip(
             app::tr("No GPU was found: VMAF v0.6.1 and VMAF NEG are calculated on the CPU."));
     }
 
-    // The Vship builds that are bundled.
     vship_build_combo = new QComboBox;
     add_vship_choices(*vship_build_combo, bundled_vship_builds());
     vship_build_combo->setToolTip(app::tr(
@@ -638,8 +589,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
         names.append(qt_text(vendor_label(vendor)));
     }
 #ifdef __APPLE__
-    // An Apple silicon Mac's GPU is its chip's (it lists no makers); an Intel
-    // Mac's chip name is its CPU's.
+    // On Apple silicon, display the chip name when no discrete vendor was listed.
     if (const std::string chip = platform::chip_name(); names.isEmpty() && chip.starts_with("Apple")) {
         names.append(qt_text(chip));
     }
@@ -651,7 +601,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
 
     threads_spin = new QSpinBox;
     threads_spin->setRange(threads_range.min, threads_range.max);
-    threads_spin->setValue(threads_range.start);  // 0: Auto
+    threads_spin->setValue(threads_range.start);  // 0 = Auto.
     threads_spin->setSpecialValueText(app::tr("Auto"));
     threads_spin->setKeyboardTracking(false);
     connect(threads_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_threads); });
@@ -662,8 +612,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
 }
 
 void OptionsPanel::build_manual_crop(QFormLayout* form) {
-    // The crops entered for Manual: the lines cut from each edge of the
-    // source and of the test video, as HandBrake's crop fields take them.
+    // Top/Bottom/Left/Right edge crop inputs for Manual mode (4:2:0 requires even lines).
     manual_crop_box = new QWidget;
     auto* grid = new QGridLayout(manual_crop_box);
     grid->setContentsMargins(0, 0, 0, 0);
@@ -675,8 +624,7 @@ void OptionsPanel::build_manual_crop(QFormLayout* form) {
         grid->addWidget(new QLabel(label), row, 0);
         for (std::size_t column = 0; column < spins.size(); ++column) {
             QSpinBox* spin = new QSpinBox;
-            // Even lines: 4:2:0 keeps its colour in pairs of lines (an odd
-            // one typed is taken up to even, as HandBrake takes it).
+            // Step by 2 for 4:2:0 chroma alignment (odd typed values round up in read_options()).
             spin->setRange(crop_edge_range.min, crop_edge_range.max);
             spin->setSingleStep(2);
             spin->setKeyboardTracking(false);
@@ -693,8 +641,7 @@ void OptionsPanel::build_manual_crop(QFormLayout* form) {
                                         "22 for the reference, nothing for the test video, already cropped). Even "
                                         "numbers."));
     form->addRow(QString(), manual_crop_box);
-    // Hidden, not show_manual_crop(): shown before the form has a parent, the
-    // box would be a window.
+    // Call hide() directly before parenting so the widget doesn't flash as a window.
     manual_crop_box->hide();
 }
 
@@ -703,8 +650,7 @@ void OptionsPanel::show_manual_crop() {
 }
 
 void OptionsPanel::show_range_unit() {
-    // Time's fields or frames', and the note on CVVDP's whole seconds: for
-    // frames, and for a time that is not whole seconds.
+    // Toggle Time vs. Frames inputs and show the CVVDP whole-second rounding note when relevant.
     const bool frames = range_unit_combo->currentIndex() == 1;
     range_start_edit->setVisible(!frames);
     range_end_edit->setVisible(!frames);
@@ -718,15 +664,13 @@ void OptionsPanel::commit_typed_values() {
     for (QAbstractSpinBox* box : findChildren<QAbstractSpinBox*>()) {
         box->interpretText();
     }
-    // The leads are text boxes, applied as they are left: one still being
-    // typed in (F5, which leaves the focus where it is) is applied now.
+    // Commit any modified lead inputs (for F5 / auto-start where focus didn't leave the field).
     commit_lead(source_lead_spin);
     commit_lead(test_lead_spin);
 }
 
 void OptionsPanel::commit_lead(QLineEdit* edit) {
-    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected). Nor a time
-    // that does not read (read_lead would take it as no lead, and clear the row's).
+    // Emit only if modified and valid (invalid timestamps must not overwrite existing leads with 0).
     if (!edit->isModified() || !edit->hasAcceptableInput() || !lead_reads(edit->text())) {
         return;
     }
@@ -790,8 +734,8 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
     if (can_show(range_last_spin)) {
         range_last_spin->setValue(in_frames ? static_cast<int>(options.range_end) - 1 : -1);
     }
-    show_range_unit();  // the note, for times shown that are not whole seconds
-    // A lead given as a time shows the time typed; otherwise its frames (set by hand, or found).
+    show_range_unit();  // Refresh CVVDP whole-second note for sub-second times.
+    // Show approximate timestamp if set; otherwise exact frame count.
     const auto lead_text = [](double near, long long frames) {
         return near > 0 ? FrameControls::time_text(near) : QString::number(std::max(0LL, frames));
     };
@@ -811,8 +755,7 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
                item.switches.on("vmaf_hdr") || !item.extra_features.empty();
     });
     threads_spin->setEnabled(uses_libvmaf);
-    // Also while it is above 1: CVVDP is unavailable then, and the way back
-    // to it must not be a disabled control.
+    // Keep subsample enabled whenever > 1 so users can reset it to 1 (required for CVVDP).
     subsample_spin->setEnabled(uses_libvmaf || any([](const VmafOptions& item) { return item.n_subsample > 1; }));
 }
 
@@ -821,8 +764,7 @@ void OptionsPanel::show_vmaf_backend(bool on_gpu) {
 }
 
 void OptionsPanel::build_metric_routes(QFormLayout* form) {
-    // CAMBI, CIEDE2000 and MS-SSIM have a GPU route of their own: the bundled Vulkan engine's, from the pictures
-    // the CPU metrics are given, on the GPU VMAF runs on (cpu_plan).
+    // Per-metric GPU/CPU selectors for CAMBI, CIEDE2000, and MS-SSIM (Vulkan engine).
     const std::array<QString, metric_gpu_routes.size()> labels{app::tr("CAMBI compute:"),
                                                                app::tr("CIEDE2000 compute:"),
                                                                app::tr("MS-SSIM compute:")};
@@ -842,7 +784,7 @@ void OptionsPanel::build_metric_routes(QFormLayout* form) {
                         "on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf "
                         "calculates it on the CPU.") +
                 " " + agreement[i] + " " + app::tr("A saved score is kept whichever is chosen."));
-        } else {  // as VMAF's: CPU, the only place
+        } else {  // No GPU detected: lock to CPU.
             combo->setEnabled(false);
             combo->setToolTip(app::tr("No GPU was found: it is calculated on the CPU."));
         }
@@ -898,7 +840,7 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
     {
         const QSignalBlocker blocked(cvvdp_preset_combo);
         cvvdp_preset_combo->clear();
-        // An empty name, which no preset has.
+        // Empty string data represents "Automatic".
         cvvdp_preset_combo->addItem(automatic_cvvdp_label(), QString(""));
         cvvdp_preset_combo->setItemData(
             0, app::tr("The SDR or the HDR display, as the reference video is: the official tool's 'standard_4k' or "
@@ -928,7 +870,7 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
     }
     cvvdp_delete_button->setEnabled(!automatic && match && !match->builtin);
     if (!cvvdp_delete_button->isEnabled() || cvvdp_preset_combo->currentData().toString() != cvvdp_delete_armed_) {
-        cvvdp_delete_guard_->disarm();  // the armed preset is no longer the one shown
+        cvvdp_delete_guard_->disarm();  // Disarm if the armed preset is no longer selected.
     }
     QString description = mixed_display ? app::tr("The selected videos use different displays; choosing a preset "
                                                   "sets them all.")
@@ -946,7 +888,7 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
 
 VmafOptions OptionsPanel::read_options() const {
     VmafOptions options;
-    options.model.clear();  // worked out for each video as a run starts (resolve_model), once its size is known
+    options.model.clear();  // Resolved per video at run start once dimensions are known.
     options.model_choice = vmaf_model_choices()[static_cast<std::size_t>(model_combo->currentIndex())].choice;
     options.model_choice_v1 = v1_model_choices()[static_cast<std::size_t>(model_v1_combo->currentIndex())].choice;
     options.model_choice_hdr = hdr_model_choices()[static_cast<std::size_t>(model_hdr_combo->currentIndex())].choice;
@@ -954,18 +896,18 @@ VmafOptions OptionsPanel::read_options() const {
     options.n_threads = threads_spin->value();
     options.n_subsample = subsample_spin->value();
     options.scale_algorithm = scale_algo_combo->currentText().toStdString();
-    // Both (the entry after the directions) gives this row the first direction.
+    // "Test both" (index 2) is an action, not a value; fall back to default direction.
     const auto direction = static_cast<std::size_t>(scale_direction_combo->currentIndex());
     options.scale_direction = scale_direction_choices[direction < scale_direction_choices.size() ? direction : 0].value;
     if (range_unit_combo->currentIndex() == 1) {
         options.range_unit = RangeUnit::frames;
         options.range_start = range_first_spin->value();
-        options.range_end = range_last_spin->value() + 1;  // the frame past the last; End (-1): 0, to the end
+        options.range_end = range_last_spin->value() + 1;  // Exclusive end; -1 ("End") maps to 0.
     } else {
         options.set_time_range(QTime(0, 0).msecsTo(range_start_edit->time()),
                                QTime(0, 0).msecsTo(range_end_edit->time()));
     }
-    // A whole number: frames. With a colon or a decimal point: a time (roughly where), lined up around.
+    // Parse integer frame count or approximate timestamp (for content alignment).
     const auto read_lead = [](const QLineEdit* edit, long long& frames, double& near) {
         const QString text = edit->text().trimmed();
         frames = 0;

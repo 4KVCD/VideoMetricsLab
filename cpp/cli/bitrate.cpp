@@ -32,16 +32,14 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// What the JSON is: its own format, not compare's results (results_format).
+// JSON format version tag for `bitrate --json` (distinct from compare's results_format).
 constexpr const char* bitrate_format = "bitrate-1";
 
-// kb/s as the table shows it: Mb/s, to a thousandth.
+// Formats kbps as Mb/s with 3 decimal places for table output.
 std::string mbps_text(double kbps) { return format_fixed(kbps / 1000, 3); }
 
-// Each video named (files, or what patterns find), each read by ffprobe
-// first, so that a command that cannot be followed (a raw stream that stores
-// no frame rate, without --fps) is refused before any packets are read.
-// Nothing, with the refusal printed, for such a command.
+// Probes all input paths up front so raw streams missing `--fps` fail fast
+// before scanning packets. Prints error and returns std::nullopt on usage error.
 std::optional<std::vector<BitrateVideo>> read_videos(const std::vector<std::filesystem::path>& paths,
                                                      const BitrateArguments& arguments, const std::string& ffprobe,
                                                      Progress& progress) {
@@ -69,8 +67,7 @@ std::optional<std::vector<BitrateVideo>> read_videos(const std::vector<std::file
                     print_error(raw_stream_needs_fps(name_of(path), info));
                     return std::nullopt;
                 }
-                // Its packets read at that rate (VideoInfo::probe_options); its length and frames are counted from
-                // them, not from ffprobe's guess at 25 frames a second.
+                // Count duration and frames from packets at `*fps` instead of ffprobe's 25 fps default.
                 info.fps = *fps;
                 info.timed_raw = true;
             }
@@ -87,10 +84,7 @@ std::optional<std::vector<BitrateVideo>> read_videos(const std::vector<std::file
     return videos;
 }
 
-// Reads each video's packets, showing how far it has got.
-// `saved`: the saved results' folder, whose saved bitrate (bitrate_store.h)
-// a file's packets are taken from where saved (`saved.read`), and saved to
-// when read (`saved.save`).
+// Reads or loads cached packet bitrate data (bitrate_store.h) for each probed video.
 void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe, const SavedScoresUse& saved,
                   Progress& progress) {
     for (std::size_t index = 0; index < videos.size(); ++index) {
@@ -100,7 +94,7 @@ void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe,
             progress.problem(name + ": not read: " + video.error);
             continue;
         }
-        // The frames expected only where the file says (a raw stream's are counted as its packets are read)
+        // Only show denominator when container metadata reports a frame count (raw streams count as they scan).
         const bool total_known = video.info->nb_frames > 0;
         const auto on_progress = [&](long long done, long long total) {
             const std::string text =
@@ -123,12 +117,12 @@ void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe,
     progress.done();
 }
 
-// A signed number as the difference table shows it: "+" for 0 and up.
+// Formats a signed value for the difference table with explicit leading '+' for >= 0.
 std::string signed_text(double value, int decimals) {
     return (value >= 0 ? "+" : "") + format_fixed(value, decimals);
 }
 
-// A number in the JSON, to `decimals`, or null for none.
+// Rounds an optional double to `decimals` places for JSON output (null if unset).
 Json rounded(std::optional<double> value, int decimals) {
     if (!value) {
         return nullptr;
@@ -137,7 +131,7 @@ Json rounded(std::optional<double> value, int decimals) {
     return std::round(*value * scale) / scale;
 }
 
-// --csv: each read video's files, and the difference's. Whether every one was written.
+// Writes per-video and optional difference CSVs for `--csv`; returns false if any write fails.
 bool write_csvs(const std::vector<BitrateVideo>& videos, const std::optional<BitrateDifference>& difference,
                 const BitrateArguments& arguments, Progress& progress) {
     const std::filesystem::path folder = python_path(*arguments.csv);
@@ -253,7 +247,7 @@ Json bitrate_json(const std::vector<BitrateVideo>& videos, const std::optional<B
         entry["width"] = info.width;
         entry["height"] = info.height;
         entry["fps"] = info.fps;
-        // Its statistics as every report has them (bitrate_stats.h), here beside its details.
+        // Merge standard bitrate statistics fields (bitrate_stats.h) into the video JSON entry.
         entry.update(bitrate_stats_json(bitrate_stats(data)));
         entries.push_back(entry);
     }
@@ -308,8 +302,7 @@ std::vector<std::filesystem::path> write_difference_csvs(const BitrateVideo& fir
 }
 
 int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen) {
-    // Ctrl+C ends the command at once: nothing it makes is left half done but a file being written, and ffprobe
-    // ends with this process's job.
+    // Exit immediately on Ctrl+C (Job Object / reaper terminates ffprobe).
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
     const std::optional<std::vector<std::filesystem::path>> paths =
         videos_to_read(arguments.videos, arguments.profile, arguments.json_path);
@@ -337,10 +330,10 @@ int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen) {
     const SavedScoresUse saved = saved_scores_use(arguments.profile, settings);
     read_packets(*videos, ffprobe.path, saved, progress);
 
-    // A video not read is an input not read (exit_input): the others are still given.
+    // Any unreadable video causes exit_input (4) even though readable videos are still reported.
     const bool all_read = std::all_of(videos->begin(), videos->end(),
                                       [](const BitrateVideo& video) { return video.data.has_value(); });
-    bool ok = true;  // every file written
+    bool ok = true;  // Tracks whether all output writes succeeded.
     std::optional<BitrateDifference> difference;
     if (arguments.difference) {
         difference = bitrate_difference(*videos);

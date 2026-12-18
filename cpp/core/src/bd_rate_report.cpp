@@ -25,11 +25,10 @@ namespace vml {
 
 namespace {
 
-// Fewer encodes than this make a rough BD-rate: the curves' ends are guessed
-// from three points or fewer.
+// Minimum encodes per curve before warning that BD-rate may be inaccurate.
 constexpr std::size_t enough_encodes = 4;
 
-// The rate points of `encodes` for a metric; none when one is not scored.
+// Extracts (kbps, score) pairs for `metric`, or nullopt if any encode lacks a score.
 std::optional<std::vector<RatePoint>> points_of(const std::vector<const RateTable::Encode*>& encodes,
                                                 const std::string& metric) {
     std::vector<RatePoint> points;
@@ -43,7 +42,7 @@ std::optional<std::vector<RatePoint>> points_of(const std::vector<const RateTabl
     return points;
 }
 
-// Whether any of a table's encodes has a score of `metric`.
+// True if any encode in `table` has a score for `metric`.
 bool has_scores(const RateTable& table, const std::string& metric) {
     return std::ranges::any_of(table.encodes, [&metric](const RateTable::Encode& encode) {
         const auto score = encode.scores.find(metric);
@@ -51,7 +50,7 @@ bool has_scores(const RateTable& table, const std::string& metric) {
     });
 }
 
-// Each sequence's encodes, by name.
+// Groups encodes by sequence name.
 std::map<std::string, std::vector<const RateTable::Encode*>> by_sequence(const RateTable& table) {
     std::map<std::string, std::vector<const RateTable::Encode*>> sequences;
     for (const RateTable::Encode& encode : table.encodes) {
@@ -60,8 +59,8 @@ std::map<std::string, std::vector<const RateTable::Encode*>> by_sequence(const R
     return sequences;
 }
 
-// The columns: those asked for, or every metric either table has a column
-// for, in the registry's order.
+// Resolves report metric columns: explicit `options.metrics`, else all metrics
+// present in either table in registry order.
 std::vector<std::string> shown_metrics(const RateTable& anchor, const RateTable& test, const BdRateOptions& options) {
     if (options.metrics) {
         return *options.metrics;
@@ -79,7 +78,7 @@ std::vector<std::string> shown_metrics(const RateTable& anchor, const RateTable&
     return keys;
 }
 
-// A sequence's BD-rates, with a warning for each metric that has none.
+// Computes per-metric BD-rates for one sequence, recording warnings for missing/invalid metrics.
 BdRateSequence sequence_rates(const std::string& name, const std::vector<const RateTable::Encode*>& anchor,
                               const std::vector<const RateTable::Encode*>& test, const BdRateReport& report,
                               const std::set<std::string>& unscored, std::vector<std::string>& warnings,
@@ -106,7 +105,7 @@ BdRateSequence sequence_rates(const std::string& name, const std::vector<const R
         if (!why.empty()) {
             sequence.row.percent[metric] = std::nullopt;
             sequence.why[metric] = why;
-            if (!unscored.contains(metric)) {  // said once for the whole table
+            if (!unscored.contains(metric)) {  // table-wide missing metrics are already warned once
                 warnings.push_back(name + ": " + metric + ": " + why + ", n/a");
             }
         }
@@ -114,8 +113,7 @@ BdRateSequence sequence_rates(const std::string& name, const std::vector<const R
     return sequence;
 }
 
-// The mean and median of `sequences`, each metric's over those that have a
-// BD-rate for it.
+// Computes mean and median BD-rate across `sequences` per metric.
 BdRateSummary summary_of(const std::string& group, const std::vector<const BdRateSequence*>& sequences,
                          const BdRateReport& report) {
     BdRateSummary summary{group, sequences.size(), {}, {}};
@@ -130,15 +128,14 @@ BdRateSummary summary_of(const std::string& group, const std::vector<const BdRat
     return summary;
 }
 
-// Grouping: each sequence's group from its first encode in the anchor's
-// table, a warning where the test's says another; then each group's summary.
+// Assigns each sequence to its anchor group (warning on anchor/test mismatch)
+// and computes per-group summaries.
 void add_groups(BdRateReport& report, const std::map<std::string, std::vector<const RateTable::Encode*>>& anchor,
                 const std::map<std::string, std::vector<const RateTable::Encode*>>& test) {
     const std::string& column = *report.group_by;
     std::map<std::string, std::vector<const BdRateSequence*>> groups;
     for (BdRateSequence& sequence : report.sequences) {
-        // An encode without the column (a scored video beside a CSV file's
-        // rows, in the window) is in no group: an empty cell.
+        // Encodes lacking the group column fall into the empty ("") group.
         const auto& ours = anchor.at(sequence.name).front()->text;
         const auto cell = ours.find(column);
         sequence.group = cell == ours.end() ? std::string() : cell->second;
@@ -156,7 +153,7 @@ void add_groups(BdRateReport& report, const std::map<std::string, std::vector<co
     }
 }
 
-// A row of the markdown table.
+// Formats one Markdown table row.
 std::string table_row(const std::string& name, const BdRateRow& row, const BdRateReport& report) {
     std::string line = "| " + name + " |";
     for (const std::string& metric : report.metrics) {
@@ -165,8 +162,7 @@ std::string table_row(const std::string& name, const BdRateRow& row, const BdRat
     return line + "\n";
 }
 
-// A row of the CSV file: the name, then the group and counts (where `sequence`
-// gives them), then the BD-rates.
+// Formats one CSV row (with optional group and encode counts for sequence rows).
 std::string csv_row(const std::string& name, const BdRateRow& row, const BdRateSequence* sequence,
                     const BdRateReport& report) {
     std::vector<std::string> cells{name};
@@ -196,8 +192,7 @@ std::vector<std::string> group_columns(const RateTable& table) {
 
 namespace {
 
-// A sequence is known by its reference's file name: encodes of two files of
-// one name (the same clip in two folders, or two clips) count as one sequence.
+// Warns if encodes grouped under the same sequence name came from different reference paths.
 void warn_of_references_sharing_a_name(const RateTable& anchor, const RateTable& test,
                                        std::vector<std::string>& warnings) {
     std::map<std::string, std::set<std::string>> references;
@@ -225,7 +220,7 @@ BdRateReport bd_rate_report(const RateTable& anchor, const RateTable& test, cons
         throw std::runtime_error("argument --group-by: the anchor's file has no column " +
                                  python_string_repr(*report.group_by) + " other than sequence, kbps and the scores");
     }
-    // A metric a table has no scores of: said once, not for every sequence
+    // Warn once per metric missing from an entire table rather than per sequence.
     std::set<std::string> unscored;
     for (const std::string& metric : report.metrics) {
         const bool neither = !has_scores(anchor, metric) && !has_scores(test, metric);
@@ -256,7 +251,7 @@ BdRateReport bd_rate_report(const RateTable& anchor, const RateTable& test, cons
         }
     }
     if (report.sequences.empty()) {
-        return report;  // nothing to sum up; the warnings name every sequence
+        return report;  // no matched sequences; warnings list every unmatched sequence
     }
     std::vector<const BdRateSequence*> all;
     for (const BdRateSequence& sequence : report.sequences) {
@@ -324,7 +319,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A number in the JSON, in full, or null for none.
+// Serializes an optional double at full precision, or JSON null.
 Json number_or_null(const std::optional<double>& value) { return value ? Json(*value) : Json(nullptr); }
 
 Json row_json(const BdRateRow& row, const BdRateReport& report) {

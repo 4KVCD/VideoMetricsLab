@@ -1,6 +1,5 @@
-// The pointer's moves over a graph, reported once a frame of the screen: a
-// mouse reports far more, and each would draw the crosshair and the readout
-// again.
+// Paces chart hover updates to the display refresh rate so high-polling mice
+// do not trigger redundant crosshair and readout repaints.
 #pragma once
 
 #include <QElapsedTimer>
@@ -18,14 +17,13 @@ class HoverPacer final : public QObject {
     Q_OBJECT
 
 public:
-    // For the pointer over `over`, whose child it is, at the pace of the
-    // screen that is on.
+    // Tracks hover events over `over` (which also owns this object) at its screen's refresh rate.
     explicit HoverPacer(QWidget* over);
 
-    // The pointer is at `pos`: reported now, or with this frame of the
-    // screen where the last report's is not over, the newest place alone.
+    // Records a pointer position: emits immediately if idle, otherwise coalesces
+    // to the latest position for the next display frame.
     void move(QPoint pos);
-    // The pointer left, or drags: what was still to be reported is not.
+    // Cancels any pending report (e.g. pointer left or drag started).
     void forget();
 
 signals:
@@ -37,12 +35,12 @@ private:
     void on_frame();
 
     QWidget* over_;
-    // Up shortly before the next frame: the last move since is reported.
+    // Fires shortly before the next display frame to emit the latest coalesced position.
     QTimer* pace_ = nullptr;
     std::optional<QPoint> pending_;
     bool asked_ = false;
     QElapsedTimer asked_at_;
-    unsigned request_ = 0;  // the frame asked for last, of those still to come
+    unsigned request_ = 0;  // Generation counter to ignore stale frame callbacks.
 };
 
 }  // namespace vml::app

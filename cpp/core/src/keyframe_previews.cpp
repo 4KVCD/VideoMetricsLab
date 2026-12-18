@@ -1,7 +1,5 @@
-// The software decoder's keyframe previews and packet listing:
-// a keyframe's luma, a preview's frames' lumas and a video's packets, read
-// by the software decoder's library with libavformat handed to it; and an AV2
-// keyframe's luma, read by the app's AV2 reader.
+// In-process keyframe luma extraction and packet listing via the software decoder library (with libavformat),
+// plus AV2 keyframe luma extraction via the built-in AV2 reader.
 
 #include "vml/keyframe_previews.h"
 
@@ -29,12 +27,11 @@ using namespace frames_parts;
 
 namespace {
 
-// The software decoder's library, given libavformat for keyframe previews
-// on first use (not before: the scoring processes, which load the library
-// too, never need it); null with why where it cannot be.
+// Lazily initializes the software decoder library with libavformat on first use (scoring children never need it).
+// Returns nullptr and populates `why` on failure.
 const DecoderLibrary* keyframe_library(std::string& why) {
     static std::mutex mutex;
-    static std::vector<platform::DynamicLibrary> libraries;  // kept loaded with it
+    static std::vector<platform::DynamicLibrary> libraries;  // Kept loaded for the lifetime of the process.
     static const DecoderLibrary* ready = nullptr;
     static std::optional<std::string> refusal;
     const std::lock_guard lock(mutex);
@@ -44,7 +41,7 @@ const DecoderLibrary* keyframe_library(std::string& why) {
             if (library.set_demuxer == nullptr || library.keyframe_luma == nullptr) {
                 refusal = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
             } else {
-                // Loaded again by their paths, which hands back the modules already loaded
+                // Re-opening already-loaded FFmpeg DLLs by path returns their existing module handles.
                 libraries.reserve(3);
                 for (const char* name : {ffmpeg_libraries[0], ffmpeg_libraries[1], demuxer_library}) {
                     libraries.emplace_back(software_folder() / name);
@@ -69,8 +66,7 @@ const DecoderLibrary* keyframe_library(std::string& why) {
     return ready;
 }
 
-// software_keyframe_luma's callbacks, as the library calls them: no
-// exception may leave them.
+// C-callback trampolines for software_keyframe_luma() (exceptions must not cross the C ABI).
 struct KeyframeCalls {
     const std::function<bool()>& stop;
     const std::function<unsigned char*(int, int, std::string_view)>& target;
@@ -92,7 +88,7 @@ unsigned char* keyframe_target(void* context, int width, int height, const char*
     }
 }
 
-// What nvf_keyframe_luma's or nvf_previews_luma's status means
+// Maps nvf_keyframe_luma / nvf_previews_luma return codes to KeyframeLuma.
 KeyframeLuma keyframe_luma_result(int status) {
     switch (status) {
     case NVF_FRAME:
@@ -106,11 +102,11 @@ KeyframeLuma keyframe_luma_result(int status) {
     }
 }
 
-// software_sampled_keyframes' callbacks, the same.
+// C-callback trampolines for software_sampled_keyframes().
 struct SampledCalls {
     const std::function<bool()>& stop;
     const std::function<void(const KeyframePicture&)>& sink;
-    bool failed = false;  // the sink threw
+    bool failed = false;  // Set if `sink` threw an exception.
 };
 
 int sampled_stop(void* context) {
@@ -133,8 +129,7 @@ void sampled_sink(void* context, long long at_us, const unsigned char* luma, lon
     }
 }
 
-// software_list_packets' callbacks, as the library calls them: no
-// exception may leave them (one stops the read, which ffprobe then does).
+// C-callback trampolines for software_list_packets() (exceptions abort the read so callers fall back to ffprobe).
 struct PacketCalls {
     const std::function<bool()>& stop;
     const std::function<bool(const PacketFacts*, int)>& sink;
@@ -156,8 +151,7 @@ int packets_sink(void* context, const PacketFacts* packets, int count) {
     }
 }
 
-// A software decoder closed (close_decoder) when it goes, the picture it
-// lent given back first.
+// RAII guard that releases any borrowed picture slot and closes a software decoder handle.
 class OpenDecoder {
 public:
     OpenDecoder(const DecoderLibrary& library, void* handle) : library_(library), handle_(handle) {}
@@ -185,10 +179,7 @@ private:
     std::optional<int> slot_;
 };
 
-// Writes the luma plane `plane` (rows `pitch` bytes apart) of a picture of
-// `depth` bits into `luma` at 8 bits, as the software decoder's FFmpeg writes
-// a keyframe's (write_plane_luma in native/software_frames.cpp): deeper
-// samples (16-bit words, the value in the low bits) shifted down.
+// Copies a `depth`-bit luma plane into 8-bit `luma`, downshifting >8-bit samples to match write_plane_luma().
 void write_luma_bytes(const std::uint8_t* plane, std::ptrdiff_t pitch, int width, int height, int depth,
                       unsigned char* luma) {
     const auto row_samples = static_cast<std::size_t>(width);
@@ -206,8 +197,7 @@ void write_luma_bytes(const std::uint8_t* plane, std::ptrdiff_t pitch, int width
     }
 }
 
-// av2_keyframe_luma's work, which may throw what plan_decode, the AV2
-// reader and the decoder throw.
+// Implementation of av2_keyframe_luma(); exceptions are caught and converted by the wrapper.
 KeyframeLuma decode_av2_keyframe(const VideoInfo& info, double start, const std::function<bool()>& stop,
                                  const std::function<unsigned char*(int, int, std::string_view)>& target,
                                  std::string& why) {
@@ -218,16 +208,14 @@ KeyframeLuma decode_av2_keyframe(const VideoInfo& info, double start, const std:
     if (!keyframe) {
         return KeyframeLuma::none;
     }
-    // The coded picture, without its grain, at the video's own size: as the
-    // previews fed to the decoder were (run_fed_previews), and in the layout
-    // the scorer's planes are lent in (shift 6: 10 bits in the low bits)
+    // Decode native-size luma without film grain, with 10-bit samples in low bits (shift 6).
     VideoInfo coded = info;
     coded.with_film_grain = false;
     coded.resample_via.reset();
     const DecodePlan plan = plan_decode(coded, std::nullopt, 6, true, std::nullopt, "");
     const DecoderLibrary& library = load_decoder(software_decoder);
     av2::Reader reader(info.path);
-    reader.seek(*keyframe);  // the settings it carries put in after its sequence header
+    reader.seek(*keyframe);  // Injects sequence header and settings needed for decoding from this keyframe.
     const std::optional<av2::TemporalUnit> unit = reader.next();
     if (!unit) {
         why = "its keyframe could not be read";
@@ -236,7 +224,7 @@ KeyframeLuma decode_av2_keyframe(const VideoInfo& info, double start, const std:
     if (stop()) {
         return KeyframeLuma::stopped;
     }
-    // Two slots: the picture is queued by finish, on this thread, before any is taken
+    // Two slots suffice because finish() flushes the single keyframe on this thread before pop().
     const NativeParams params = native_params(plan, ROUNDING_X86, 0, 2, {});
     void* const handle = open_decoder(library, params, stream_format(plan), false, why);
     if (handle == nullptr) {
@@ -386,7 +374,7 @@ KeyframeLuma av2_keyframe_luma(const VideoInfo& info, double start, const std::f
                                std::string& why) {
     try {
         return decode_av2_keyframe(info, start, stop, target, why);
-    } catch (const GpuDecodeUnavailableError& error) {  // a layout, depth or size the decoder does not take
+    } catch (const GpuDecodeUnavailableError& error) {  // Unsupported pixel format, bit depth, or dimensions.
         why = error.what();
     } catch (const GpuDecodeFailedError& error) {
         why = error.what();

@@ -1,7 +1,5 @@
-// Weak segment presets: starting points for a weak segment profile
-// (segment_profiles.h) for a kind of video, with the metrics and thresholds
-// that suit it. They are made to be adjusted: a profile made from one is
-// the user's own. The command line takes them as --segments preset:KEY.
+// Built-in weak-segment presets for different content types (used as starting
+// points for user profiles in segment_profiles.h and via CLI `--segments preset:KEY`).
 #pragma once
 
 #include <string_view>
@@ -12,17 +10,17 @@
 namespace vml {
 
 struct SegmentPreset {
-    std::string_view key;    // the command line's name: "animation"
-    const char* name;        // shown, translated by the window: "Animation"
-    const char* about;       // what it is for and why, translated by the window
+    std::string_view key;    // CLI identifier (e.g. "animation")
+    const char* name;        // English display name (translated in GUI)
+    const char* about;       // description of target content (translated in GUI)
     SegmentRules rules;
 };
 
-// Every preset, in the order shown: animation, CGI, grain-free digital,
-// grainy film, HDR, low-bitrate preview.
+// All built-in presets in display order (animation, CGI, grain-free digital,
+// grainy film, HDR, low-bitrate preview).
 const std::vector<SegmentPreset>& segment_presets();
 
-// The preset `name` names: its key or its English name, in any case; or none.
+// Looks up a preset by key or English name (case-insensitive), or nullptr if not found.
 const SegmentPreset* segment_preset(std::string_view name);
 
 }  // namespace vml

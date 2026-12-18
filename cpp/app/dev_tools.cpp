@@ -213,8 +213,7 @@ nlohmann::json describe(QWidget* main_window) {
 }
 
 std::vector<QWidget*> tab_stops(QWidget* window) {
-    // As QWidget::focusNextPrevChild walks the chain: a control with a
-    // focus proxy is reached as its proxy.
+    // Matches QWidget::focusNextPrevChild: widgets with a focusProxy are represented by their proxy.
     std::vector<QWidget*> stops;
     for (QWidget* widget = window->nextInFocusChain(); widget != nullptr && widget != window;
          widget = widget->nextInFocusChain()) {
@@ -317,11 +316,10 @@ protected:
         for (const Key& entry : keys()) {
             if (entry.keys == pressed) {
                 if (event->type() == QEvent::ShortcutOverride) {
-                    key->accept();  // to no shortcut: the press comes here next
+                    key->accept();  // Prevent QShortcut from stealing the subsequent KeyPress
                     return true;
                 }
-                // Taken where it is first seen (the window, then the focused
-                // control): kept from every other, so run once.
+                // Consume on first match so the command fires once per keypress.
                 app_log::write(app_log::Level::info, "vml.dev", std::string("Developer key: ") + entry.what);
                 QTimer::singleShot(0, parent(), [run = run_, command = entry.command] { run(command); });
                 return true;

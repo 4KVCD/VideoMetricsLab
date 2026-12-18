@@ -8,7 +8,7 @@ namespace vml {
 
 namespace {
 
-// `number` with zeros in front up to `width` digits.
+// Left-pads `number` with leading zeros to at least `width` digits.
 std::string padded(long long number, int width) {
     std::string digits = std::to_string(number);
     if (static_cast<int>(digits.size()) < width) {
@@ -25,7 +25,7 @@ std::string format_hms(double seconds, int decimals) {
     long long fraction = 0;
     if (decimals > 0) {
         const auto scale = static_cast<long long>(std::pow(10, decimals));
-        // Halves to the even neighbour.
+        // Round half-to-even.
         const auto units = static_cast<long long>(std::nearbyint(seconds * static_cast<double>(scale)));
         whole = units / scale;
         fraction = units % scale;

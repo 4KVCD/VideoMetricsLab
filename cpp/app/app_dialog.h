@@ -1,15 +1,10 @@
-// The window's dialogs, one kind of each, in the app's look: what every
-// dialog that waits for the user is built on (docs/ARCHITECTURE.md, "Asking
-// and telling the user").
+// Styled dialogs shared across the window (see docs/ARCHITECTURE.md, "Asking and telling the user").
 //
-// AppDialog is a QDialog with, on Windows, the app's own title bar
-// (TitleBar, as the main window's: the title and a close button, in the
-// theme's colours) in place of the system's; elsewhere, and in a contrast
-// theme, the system's, as the main window has. Its contents go in body().
+// AppDialog is a QDialog with the app's custom Windows TitleBar (except under high-contrast themes
+// or on non-Windows platforms, which use the native frame). Subclasses place content inside body().
 //
-// show_message is the window's message: an icon drawn by the app in the
-// theme's colours (never the system's), the text, buttons and an optional
-// tick box. Dialogs (dialogs.h) calls it; nothing else opens a QMessageBox.
+// show_message renders themed message dialogs with custom-drawn icons, buttons, optional checkbox,
+// and expandable details. Dialogs (dialogs.h) delegates to it instead of QMessageBox.
 #pragma once
 
 #include <QColor>
@@ -35,7 +30,7 @@ class AppDialog : public QDialog {
 public:
     AppDialog(QWidget* parent, const QString& title);
 
-    // Where the dialog's contents go: give it a layout.
+    // Container widget for dialog contents; attach a layout here.
     QWidget* body() const { return body_; }
 
 protected:
@@ -51,28 +46,22 @@ private:
 #endif
 };
 
-// A form's OK and Cancel at the foot of `layout` (the dialog's body's),
-// right-aligned: OK (`ok_text`, else "OK") the accent's and Enter's,
-// accepting; Cancel rejecting. OK, to enable as the form allows.
+// Appends right-aligned OK (`ok_text`, default "OK") and Cancel buttons to `layout`.
+// Returns the OK button so callers can toggle its enabled state.
 QPushButton* add_dialog_buttons(AppDialog& dialog, QBoxLayout* layout, const QString& ok_text = QString());
 
-// What a message is about, which its icon says: information and a question
-// in the accent, a warning in amber, a failure in the error colour, and
-// `danger` (what can't be undone, such as deleting every saved score) in the
-// error colour, filled, with its headline in that colour.
+// Visual severity of a message dialog: information/question use accent, warning uses amber,
+// failure uses the error colour, and danger uses a filled error icon and error-coloured headline.
 enum class MessageKind { information, question, warning, failure, danger };
 
-// The icon of a message of `kind`, `size` pixels square, in the theme in use;
-// in `ink`, where it is valid, instead of the kind's own colour.
+// Renders a `size`x`size` icon for `kind` in the active theme (or `ink` if valid).
 QPixmap message_icon(MessageKind kind, int size, qreal ratio = 1.0, const QColor& ink = {});
 
-// The warning icon (message_icon's) as a QIcon for a table cell, drawn at
-// each paint, so that it takes a theme's colours when the theme changes.
+// Theme-aware warning QIcon that re-renders on paint so it updates when the theme changes.
 QIcon warning_icon();
 
 struct MessageButton {
-    // `primary`: the accent's (the answer most take); `danger`: the error
-    // colour's (what can't be undone); `plain`: neither.
+    // primary: accent button (default action); danger: destructive error colour; plain: standard.
     enum class Role { plain, primary, danger };
     QString text;
     Role role = Role::plain;
@@ -81,45 +70,40 @@ struct MessageButton {
 struct Message {
     MessageKind kind = MessageKind::information;
     QString title;
-    // A line above the text, bold (in the error colour for `danger`): what
-    // the answer does. Empty: none.
+    // Optional bold headline above `text` (error-coloured for danger).
     QString headline;
     QString text;
-    std::vector<MessageButton> buttons;  // none: OK alone
-    int default_button = 0;              // Enter's
-    int escape_button = -1;              // Esc's and the close button's; -1: the last
-    QString check;                       // a tick box's text; empty: none
-    QString details;                     // more, behind Show details (an update's notes); empty: none
+    std::vector<MessageButton> buttons;  // Empty defaults to a single OK button
+    int default_button = 0;              // Triggered by Enter
+    int escape_button = -1;              // Triggered by Esc/close; -1 means last button
+    QString check;                       // Optional checkbox label
+    QString details;                     // Optional expandable details text (e.g. release notes)
 };
 
 struct MessageAnswer {
-    int button = -1;  // the button clicked (Message::buttons' index), or Esc's
+    int button = -1;  // Index into Message::buttons (or escape_button on cancel/close)
     bool checked = false;
 };
 
-// Shows `message` over `parent` and waits for the answer.
+// Displays `message` modally over `parent` and returns the user's choice.
 MessageAnswer show_message(QWidget* parent, const Message& message);
 
-// The same, not waiting: the dialog, made and not shown, which calls
-// `answered` when it closes (it then deletes itself). For what the window
-// offers without stopping (an update available).
+// Creates a non-modal self-deleting message dialog (unshown) that invokes `answered` on close.
 AppDialog* message_dialog(QWidget* parent, const Message& message, std::function<void(MessageAnswer)> answered);
 
-// Qt's colour picker in an AppDialog. With `reset` (its text), a button
-// that closes it asking for the colour's default back.
+// Shows Qt's colour picker inside an AppDialog; optional `reset` label adds a reset-to-default button.
 struct ColorChoice {
     enum class Outcome { cancelled, chosen, reset };
     Outcome outcome = Outcome::cancelled;
-    QColor color;  // the colour chosen
+    QColor color;  // Valid when outcome == chosen
 };
 ColorChoice choose_color(QWidget* parent, const QString& title, const QColor& initial,
                          const QString& reset = QString());
 
-// A line of text: the text entered, or nothing for Cancel.
+// Prompts for a single line of text; returns std::nullopt if cancelled.
 std::optional<QString> ask_line(QWidget* parent, const QString& title, const QString& label, const QString& text);
 
-// A task's progress in an AppDialog, with Cancel (rejected()): a label and a
-// bar, busy (no end known) while its range is 0 to 0.
+// Progress dialog with a label, progress bar (indeterminate when range is 0..0), and Cancel button.
 class ProgressDialog : public AppDialog {
 public:
     ProgressDialog(QWidget* parent, const QString& title, const QString& label);

@@ -22,7 +22,7 @@ namespace vml::app {
 ProgressPanel::ProgressPanel(QWidget* anchor)
     : QFrame(anchor, Qt::ToolTip | Qt::FramelessWindowHint), anchor_(anchor), document_(new QTextDocument(this)),
       closing_(new QTimer(this)) {
-    // As Add/remove metrics' panel (MetricsPanel): a card of the theme.
+    // Style as a themed card matching MetricsPanel.
     setFrameShape(QFrame::StyledPanel);
     setFrameShadow(QFrame::Raised);
     setAutoFillBackground(true);
@@ -45,7 +45,7 @@ void ProgressPanel::set_text(const QString& html) {
     const QString plain = QTextDocumentFragment::fromHtml(html).toPlainText();
     setAccessibleDescription(plain);
     if (anchor_ != nullptr) {
-        anchor_->setAccessibleDescription(plain);  // what the tooltip gave a screen reader
+        anchor_->setAccessibleDescription(plain);  // Mirror tooltip text for screen readers.
     }
     if (isVisible()) {
         lay_out();
@@ -69,7 +69,7 @@ void ProgressPanel::open() {
 int ProgressPanel::padding() const { return frameWidth() + theme::scaled(10); }
 
 void ProgressPanel::lay_out() {
-    ensurePolished();  // the card's border and the text size, before measuring
+    ensurePolished();  // Apply stylesheet border and font before measuring.
     if (!laid_out_) {
         document_->setDefaultFont(font());
         document_->setHtml(html_);
@@ -78,19 +78,14 @@ void ProgressPanel::lay_out() {
     const QScreen* screen = anchor_ != nullptr ? anchor_->screen() : this->screen();
     const QRect room = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
     const int pad = padding();
-    // Lines kept whole (white-space:pre: the queue's line, names, progress)
-    // as wide as they are; a paragraph that wraps (a failure's reason) at
-    // about 80 characters, as Qt's tooltip wrapped it. Never wider than the
-    // screen.
+    // Wrap flowing paragraphs at ~80 chars while letting preformatted lines expand up to screen width.
     const int widest = std::max(1, room.width() - 2 * pad);
     document_->setTextWidth(std::min(widest, fontMetrics().averageCharWidth() * 80));
     const int width = std::min(widest, static_cast<int>(std::ceil(document_->idealWidth())));
     document_->setTextWidth(width);
     const int height = static_cast<int>(std::ceil(document_->size().height()));
     resize(width + 2 * pad, height + 2 * pad);
-    // Its right edge under the button's, as the Export panel opens under
-    // its button; on screen, and above the button where there is no room
-    // below.
+    // Right-align below the anchor (flipping above if out of vertical room).
     if (anchor_ == nullptr) {
         return;
     }
@@ -132,7 +127,7 @@ bool ProgressPanel::event(QEvent* event) {
         break;
     case QEvent::FontChange:
     case QEvent::StyleChange:
-        laid_out_ = false;  // a new text size or theme: measured again
+        laid_out_ = false;  // Re-measure on font or theme change.
         if (isVisible()) {
             lay_out();
         }
@@ -148,7 +143,7 @@ bool ProgressPanel::eventFilter(QObject* watched, QEvent* event) {
         switch (event->type()) {
         case QEvent::ToolTip:
             open();
-            return true;  // never Qt's tooltip
+            return true;  // Suppress Qt's built-in tooltip.
         case QEvent::Enter:
             closing_->stop();
             break;
@@ -179,14 +174,13 @@ bool ProgressPanel::eventFilter(QObject* watched, QEvent* event) {
         }
         return false;
     }
-    // While open (installed on the application): Esc, a press elsewhere, the
-    // window minimized or hidden.
+    // Application-wide filter while open: close on Esc, outside press, or host window hide/minimize.
     switch (event->type()) {
     case QEvent::ShortcutOverride:
     case QEvent::KeyPress:
         if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
             if (event->type() == QEvent::ShortcutOverride) {
-                event->accept();  // the key is the panel's, not a shortcut's
+                event->accept();  // Claim Esc before window shortcuts.
             } else {
                 hide();
             }

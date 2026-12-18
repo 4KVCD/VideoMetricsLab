@@ -1,5 +1,4 @@
-// How many frames a video has and when they start and end, as its file states them
-// or its packets count (ffprobe.h).
+// Frame count and packet timing queries via ffprobe (ffprobe.h).
 
 #include "vml/ffprobe.h"
 
@@ -88,8 +87,7 @@ std::optional<double> latest_packet_end(std::string_view listed) {
 
 std::optional<double> last_frame_end(const std::filesystem::path& path, double stated_end, const std::string& ffprobe,
                                      const CancelToken& cancel) {
-    // From ten seconds before the end: a seek there, then a few hundred
-    // packets read, for a film as for a clip.
+    // Seek 10 seconds before stated_end so even feature-length files read only a few hundred packets.
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     command.insert(command.end(), {"-select_streams", std::string(video_stream), "-read_intervals",
                                    format_fixed(std::max(0.0, stated_end - 10.0), 3) + "%", "-show_entries",
@@ -133,16 +131,9 @@ std::optional<double> length_counts_from(const VideoInfo& video, std::optional<d
 
 namespace {
 
-// In ffprobe's listing of packets (listed_packets), those flagged to be
-// discarded, those with neither a presentation nor a decoding time, and the
-// rest; and whether the file is Matroska. A stream cut by copying can begin
-// with pictures that refer to ones before the cut (an open GOP's leading
-// pictures): MP4 gives them a time before the start and the discard flag,
-// Matroska neither time, and no decoder delivers them. Matroska gives a
-// track stored as AVI stores it (VFW mode: from an AVI, or a Blu-ray's VC-1)
-// a decoding time alone on its pictures before their B-frames, and AVI and
-// bare elementary streams give some or all packets no time at all: each of
-// those is a picture shown.
+// Tally of ffprobe packet listings distinguishing shown vs unshown packets.
+// Open-GOP cuts leave leading unshown packets flagged 'D' (discard) in MP4 or
+// missing both PTS and DTS in Matroska; untimed packets in AVI/raw streams are shown.
 struct PacketTally {
     long long timed = 0;
     long long untimed = 0;
@@ -193,9 +184,8 @@ PacketTally tally_packets(std::string_view listed) {
     return tally;
 }
 
-// The packets' "pts,dts,flags" listing of `path`'s video (video_stream), the
-// first `first_packets` of them when above 0, otherwise all, then its
-// "format_name": each line with its section's name (csv=p=1).
+// Runs ffprobe to list "pts,dts,flags" (first `first_packets` if > 0, else all)
+// and format_name with csv=p=1 section prefixes.
 std::string listed_packets(const std::filesystem::path& path, const std::string& ffprobe, int first_packets,
                            const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
@@ -228,9 +218,8 @@ std::optional<long long> trusted_frame_count_in(std::string_view probe_json) {
     };
     const Json& stream = streams->at(0);
     const Json* format = member(probe, "format");
-    // An MP4's (or MOV's) samples, each a picture. AVI's count includes the
-    // empty frames that stand for a variable rate's gaps, which no decoder
-    // delivers, and other containers' are not checked: not stated.
+    // Trust nb_frames only for MP4/MOV (AVI counts null VFR gap frames); for
+    // other containers, fall back to NUMBER_OF_FRAMES unless Lavf-written (stale copy risk).
     const bool mp4 = format != nullptr && string_member(*format, "format_name").find("mov") != std::string::npos;
     std::optional<long long> stated = mp4 ? count_in(stream, "nb_frames") : std::nullopt;
     if (!stated || *stated <= 0) {
@@ -275,12 +264,10 @@ std::optional<long long> trusted_frame_count(const std::filesystem::path& path, 
 }
 
 std::optional<long long> stated_count_shown(long long stated, std::string_view first_listed) {
-    // A count states every picture stored: less the leading pictures a cut
-    // left, which are only at the start, read from its first packets.
+    // Subtract unshown leading packets (open-GOP cut) from the container's stated count.
     const PacketTally first = tally_packets(first_listed);
     if (first.shown() == 0) {
-        // All of them unshown (an MP4 cut by copying far from a keyframe):
-        // more may follow, so what the count holds is not known.
+        // All sampled packets were unshown (cut far from a keyframe); count is unreliable.
         return std::nullopt;
     }
     return stated - first.unshown();

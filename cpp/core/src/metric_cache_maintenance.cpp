@@ -1,6 +1,5 @@
-// The saved scores' upkeep (metric_cache.h): their size, clearing them, and
-// the saved files' paths and bitrates. Part of metric_cache: its shared
-// helpers are in metric_cache_parts.h.
+// Cache maintenance operations (metric_cache.h): size summary, clearing, file-location checks,
+// path rewriting, and saved bitrate stats.
 
 #include "vml/metric_cache.h"
 
@@ -33,7 +32,7 @@ using namespace cache_parts;
 
 namespace {
 
-// The bitrate saved beside the scores (bitrate_store.h): saved results too.
+// Total byte size of cached bitrate files in `bitrate_store_folder(base)`.
 std::uintmax_t saved_bitrate_bytes(const std::filesystem::path& base) {
     std::uintmax_t bytes = 0;
     std::error_code error;
@@ -51,7 +50,7 @@ std::uintmax_t saved_bitrate_bytes(const std::filesystem::path& base) {
 
 CacheSummary cache_summary(const std::filesystem::path& base, const std::function<bool()>& stopped) {
     CacheSummary summary;
-    // From the index (saved_index.h), which knows each comparison's files.
+    // Fast path: read counts and sizes from the SQLite/JSON index (saved_index.h).
     if (const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(base, stopped)) {
         for (const IndexedComparison& comparison : *indexed) {
             ++summary.comparisons;
@@ -63,11 +62,9 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
         return summary;
     }
     if (stopped && stopped()) {
-        return summary;  // not the walk either
+        return summary;  // Cancelled; skip fallback directory walk too.
     }
-    // Without one, walked by directory entries, which come with their sizes
-    // and times on Windows: asking each file for them takes about ten times
-    // as long.
+    // Fallback walk using directory_entry metadata directly (much faster on Windows than per-file stat calls).
     std::map<std::filesystem::path, CacheSummary::Comparison> comparisons;
     std::error_code error;
     std::filesystem::recursive_directory_iterator walk(
@@ -78,7 +75,7 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
         }
         std::error_code ignored;
         if (walk.depth() == 0 && platform::path_text(walk->path().filename()).starts_with('.')) {
-            walk.disable_recursion_pending();  // .deleted, .replaced: no comparisons, as the index has none there
+            walk.disable_recursion_pending();  // Skip .deleted and .replaced (not active comparisons).
         }
         if (!walk->is_regular_file(ignored)) {
             continue;
@@ -87,8 +84,7 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
         if (!ignored) {
             summary.bytes += size;
         }
-        // A comparison's folder holds its context.json (<base>/v2/<hash>),
-        // and its saved time is its newest file's.
+        // Direct children of <base>/v2/<hash>: track size, newest score/context mtime, and presence of context.json.
         if (walk.depth() == 1) {
             CacheSummary::Comparison& comparison = comparisons[walk->path().parent_path()];
             comparison.bytes += ignored ? 0 : size;
@@ -99,7 +95,7 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
             }
             if (walk->path().filename() == "context.json") {
                 ++summary.comparisons;
-                comparison.folder = walk->path().parent_path();  // a comparison, not a folder half-written
+                comparison.folder = walk->path().parent_path();  // Confirm this is a complete comparison folder.
             }
         }
     }
@@ -117,7 +113,7 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
 bool reference_where_saved(const std::filesystem::path& folder) {
     const std::optional<nlohmann::json> context = read_json(folder / "context.json");
     if (!context || !context->is_object() || !context->contains("source")) {
-        return true;  // not a comparison this app can read: nothing to keep it for
+        return true;  // Unreadable or non-comparison folder; do not treat as a missing reference.
     }
     const std::optional<SavedIdentity> identity = SavedIdentity::read_file(folder);
     const SavedVideo recorded = identity ? identity->video(VideoSide::reference) : SavedVideo();
@@ -134,22 +130,14 @@ bool reference_still_there(const std::filesystem::path& source, const std::strin
     if (recorded.empty() || recorded == file_identity(source)) {
         return true;
     }
-    // Touched, or copied back, since (another time, the same samples): still
-    // there for Saved Results (listed as found), known by its sampled hash
-    // (sampled_of, read once for each of the file's times). The lookups are
-    // stricter (same_by_samples): with another time and no stream to confirm
-    // it, the Videos tab scores it again, into a comparison of its own.
+    // Tolerate mtime changes (touched/copied back) in Saved Results via sampled hash; score lookups remain stricter.
     return !sampled.empty() && sampled_of(source) == sampled;
 }
 
 namespace {
 
-// Deletes the bitrate saved beside the scores (bitrate_store.h), but that of
-// the files of the comparisons in `kept` (by their identity.json's sampled
-// hashes). The rest is read again from a file still there; a kept
-// comparison whose file is gone has nothing else to draw its bitrate from
-// (issue #134). None is deleted where the hashes of a kept one cannot be
-// read now (its identity.json held open).
+// Removes cached bitrate files not referenced by any surviving comparison in `kept`.
+// Skips deletion if any kept comparison's identity.json cannot be read (issue #134).
 void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<std::filesystem::path>& kept) {
     const std::filesystem::path folder = bitrate_store_folder(base);
     std::error_code error;
@@ -187,13 +175,12 @@ void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<st
 
 ClearedResults clear_saved_results(const std::filesystem::path& base) {
     std::vector<SavedComparison> comparisons;
-    // What is no comparison: a folder half-written, or left by a delete cut
-    // short. No list shows it and nothing else deletes it.
+    // Non-comparison entries (incomplete folders or leftover .deleted/.replaced) to clean up directly.
     std::vector<std::filesystem::path> strays;
-    std::vector<std::filesystem::path> stray_rows;  // those the index may have a row of: never .deleted
+    std::vector<std::filesystem::path> stray_rows;  // Non-dot strays that may exist in the index.
     const std::filesystem::path root = base / format_folder;
     std::error_code error;
-    // increment(error), not a range-for: its ++ throws if reading fails.
+    // Use error-code increment instead of range-for so directory read errors do not throw.
     for (std::filesystem::directory_iterator entry(root, error);
          !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
         const std::filesystem::path& path = entry->path();
@@ -207,13 +194,11 @@ ClearedResults clear_saved_results(const std::filesystem::path& base) {
             stray_rows.push_back(path);
         }
     }
-    // Cut short, the listing misses comparisons that stay (not where there
-    // is no v2 at all: nothing is saved).
+    // Only prune bitrate cache if the full v2 directory was enumerated (or does not exist).
     std::error_code ignored;
     const bool all_listed =
         !error || std::filesystem::symlink_status(root, ignored).type() == std::filesystem::file_type::not_found;
-    // The strays first: a .deleted that is no folder would stop every
-    // comparison's delete, which moves it there.
+    // Remove strays first so a stray non-directory `.deleted` cannot block comparison deletion.
     {
         const FolderEdit edit(std::move(stray_rows));
         for (const std::filesystem::path& stray : strays) {
@@ -230,7 +215,7 @@ ClearedResults clear_saved_results(const std::filesystem::path& base) {
 
 namespace {
 
-// The side a public function's `reference` says.
+// Converts a public `reference` boolean flag to VideoSide.
 VideoSide side_of(bool reference) { return reference ? VideoSide::reference : VideoSide::test; }
 
 }  // namespace
@@ -242,7 +227,7 @@ bool saved_file_at(const std::filesystem::path& folder, bool reference, const st
     }
     const std::optional<SavedIdentity> identity = SavedIdentity::read_without_covers(folder);
     const SavedVideo recorded = identity ? identity->video(side_of(reference)) : SavedVideo();
-    // Or a file confirmed since by its stream to be that one (moved, copied).
+    // Matches either the originally recorded path or a stream-confirmed relocated path.
     return recorded.path.empty() || recorded.is_file(file_identity(path));
 }
 
@@ -256,8 +241,7 @@ void cache_parts::rewrite_saved_paths(FolderEdit& edit, const std::filesystem::p
     if (unread || !context || !context->is_object() || !identity) {
         throw std::runtime_error("The saved result's files could not be read: " + platform::path_text(folder));
     }
-    // `file` is what the side's info and identity describe: its own path,
-    // but for a resolution test's test video, which has no file of its own.
+    // `file` is the backing file for VideoInfo and identity.json (differs from `path` for resolution tests).
     const auto rewrite = [&](const std::filesystem::path& path, const std::filesystem::path& file, VideoSide side) {
         const bool reference = side == VideoSide::reference;
         const char* info = reference ? "source_info" : "distorted_info";
@@ -271,9 +255,7 @@ void cache_parts::rewrite_saved_paths(FolderEdit& edit, const std::filesystem::p
         rewrite(*source, *source, VideoSide::reference);
     }
     if (distorted) {
-        // A resolution test's save records the reference's file as its test
-        // video's (SaveTarget::test, comparison_run.h: its info and identity),
-        // and the made-up path only as its "distorted".
+        // Resolution tests store the reference file as their backing test file and a synthetic path in "distorted".
         const bool resolution_test = python_truthy(context->value("resample_target", nlohmann::json()));
         if (resolution_test && !source) {
             throw std::runtime_error("A resolution test's test video moves only with its reference: " +
@@ -281,7 +263,7 @@ void cache_parts::rewrite_saved_paths(FolderEdit& edit, const std::filesystem::p
         }
         rewrite(*distorted, resolution_test ? *source : *distorted, VideoSide::test);
     }
-    // The saved date is context.json's time (dates_saved_comparison): kept.
+    // Preserve context.json's mtime so the comparison's saved date does not change.
     std::error_code error;
     const std::filesystem::file_time_type context_time = std::filesystem::last_write_time(context_file, error);
     edit.write_identity(folder, *identity);
@@ -302,8 +284,7 @@ std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bo
     if (recorded.is_file(now)) {
         return true;
     }
-    // Its stream, where recorded and streams are read: read here (a job of
-    // its own, so allowed to read whole streams), and it decides.
+    // Verify by full stream when available (relocation runs as its own job, so whole-stream reads are allowed).
     if (!recorded.stream_text().empty()) {
         StreamReads reads{.cancel = cancel, .whole = true};
         if (const std::optional<bool> same =
@@ -334,15 +315,12 @@ std::string saved_content_hash(const std::filesystem::path& folder, bool referen
 
 std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& base, const std::filesystem::path& folder,
                                                 bool reference, SavedBitrateStats* known) {
-    // identity.json read once (an export asks for every saved result's).
+    // Read identity.json once per call; cache results in `known` keyed by content hash + file identities.
     const SavedVideoIdentity recorded = saved_video_identity(folder, reference);
     const std::string& content = recorded.content_hash;
     if (content.empty()) {
         return std::nullopt;
     }
-    // The reading of the file its scores were made from (its size and time,
-    // or one confirmed since): kept by both, as two files of one sampled hash
-    // may differ.
     const std::vector<std::string>& files = recorded.files;
     std::string key = content;
     for (const std::string& file : files) {

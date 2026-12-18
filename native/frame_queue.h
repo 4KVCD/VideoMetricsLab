@@ -1,7 +1,5 @@
-// What every frame decoder library (gpu_frames.h) shares between its feeding
-// thread and the app's: the pictures decoded and waiting for nvf_pop, and how
-// decoding stands. Each library's Decoder derives from FrameQueue and keeps
-// its own state under the same `mutex` (its free slots, its pictures).
+// Thread-safe decoded-frame queue shared across all native decoder libraries (`gpu_frames.h`).
+// Each library's `Decoder` derives from `FrameQueue` and synchronizes its slot pool under the same `mutex`.
 
 #pragma once
 
@@ -14,19 +12,19 @@
 
 #include "gpu_frames.h"
 
-// A decoded picture waiting for nvf_pop: its slot and time stamp.
+// One decoded frame queued for `nvf_pop`.
 struct Ready {
     int slot;
     long long pts;
 };
 
-// What is wrong with a video or a picture of it: for the app (its kind) and for people.
+// Typed failure reason for the app (`kind`) paired with a human-readable message (`text`).
 struct Failure {
     FailureKind kind;
     std::string text;
 };
 
-// A picture of `width` x `height` in the video of `p`, opened as one of another size.
+// Builds a `FAILURE_SIZE_CHANGES` failure for a frame whose dimensions differ from `p`.
 inline Failure wrong_size(int width, int height, const Params &p) {
     return {FAILURE_SIZE_CHANGES, "a picture is " + std::to_string(width) + "x" + std::to_string(height) + ", not " +
                                       std::to_string(p.width) + "x" + std::to_string(p.height)};
@@ -35,15 +33,14 @@ inline Failure wrong_size(int width, int height, const Params &p) {
 struct FrameQueue {
     std::mutex mutex;
     std::condition_variable changed;
-    std::deque<Ready> ready;  // in display order
-    bool waiting = false;     // the caller is in nvf_pop, and there is no picture for it
-    long long taken = 0;      // the pictures nvf_pop has given
+    std::deque<Ready> ready;  // Decoded frames in display order.
+    bool waiting = false;     // True while the consumer is blocked in `nvf_pop` with no ready frame.
+    long long taken = 0;      // Total frames popped by the consumer.
     bool ended = false, aborted = false, failed = false;
-    std::string error;  // the first failure's, for nvf_error
-    FailureKind failure_kind = FAILURE_OTHER;  // the same failure's, for nvf_failure_kind
+    std::string error;  // First recorded error message (returned by `nvf_error`).
+    FailureKind failure_kind = FAILURE_OTHER;  // Classification of the first error (`nvf_failure_kind`).
 
-    // Decoding failed: `failure` kept unless an earlier one is, and every
-    // waiter woken.
+    // Records a failure (keeping the first error if already failed) and wakes all waiters.
     void fail(const Failure &failure) {
         std::lock_guard<std::mutex> guard(mutex);
         if (!failed) {
@@ -60,8 +57,7 @@ struct FrameQueue {
         return failed || aborted;
     }
 
-    // nvf_pop: the next picture into `slot` and `pts` (NVF_FRAME), or why
-    // there is none; a negative `timeout_ms` waits for as long as it takes.
+    // Implements `nvf_pop`: pops the next ready frame (`NVF_FRAME`), or returns status; negative `timeout_ms` waits indefinitely.
     int pop(int timeout_ms, int *slot, long long *pts) {
         std::unique_lock<std::mutex> guard(mutex);
         auto settled = [this] { return !ready.empty() || ended || aborted || failed; };
@@ -83,32 +79,29 @@ struct FrameQueue {
         return NVF_FRAME;
     }
 
-    // nvf_abort: every wait ends, and decoding stops.
+    // Implements `nvf_abort`: marks decoding aborted and wakes all waiters.
     void abort() {
         std::lock_guard<std::mutex> guard(mutex);
         aborted = true;
         changed.notify_all();
     }
 
-    // nvf_error: the failure's text into the caller's buffer, and its length.
+    // Implements `nvf_error`: copies the error message into `out` and returns its full length.
     int error_text(char *out, int size) {
         std::lock_guard<std::mutex> guard(mutex);
         copy_text(out, size, error);
         return static_cast<int>(error.size());
     }
 
-    // nvf_failure_kind
+    // Implements `nvf_failure_kind`.
     int kind() {
         std::lock_guard<std::mutex> guard(mutex);
         return failure_kind;
     }
 };
 
-// Ends a wait for a decoder that takes nothing more and gives nothing: asked
-// every few milliseconds of the wait, gave_up() fails the decoding after 10 s
-// in which the caller waited for a picture and none came. The time the caller
-// spends with pictures it has does not count, however long: the decoder may
-// have no room until it gives them back.
+// Watchdog for stalled GPU decoders: fails the queue after 10 s of cumulative time spent waiting
+// with the consumer blocked in `nvf_pop` and no frames delivered (consumer processing time is not counted).
 class StuckWatch {
 public:
     explicit StuckWatch(FrameQueue &queue) : queue_(queue) {}
@@ -132,7 +125,7 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
     static constexpr std::chrono::seconds kPatience{10};
-    // Between two looks no more than this counts: a PC that slept in between did not wait.
+    // Cap each poll interval so system sleep does not trigger a false stall timeout.
     static constexpr std::chrono::milliseconds kLongestLook{100};
 
     FrameQueue &queue_;

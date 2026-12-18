@@ -1,12 +1,7 @@
-// How Video Compare's native playback opens a file, for its pictures, its
-// sound and its keyframes alike, and probes it (avformat_find_stream_info,
-// which decodes a few pictures of each stream with the codec's default
-// decoder): never with FFmpeg's own VVC decoder. The app decodes VVC with
-// VVdeC (FFmpeg's decoder "libvvdec"), and FFmpeg's own crashes on a 4:0:0
-// video whose AFGS1 film grain set has chroma (FFmpeg 9.0.2: it adds the
-// chroma grain into planes a monochrome picture has not). The probe then
-// decodes no VVC picture: the time base, frame rates and start time, all the
-// app reads from the probe, come from the container and the VVC parser.
+// Shared libavformat open/probe helper for native playback (video, audio, and
+// keyframe indexing). Excludes FFmpeg's built-in "vvc" decoder from the probe
+// whitelist because FFmpeg 9.0.2 crashes on 4:0:0 VVC with chroma AFGS1 grain
+// (VML uses libvvdec instead; container + VVC parser supply stream metadata).
 #pragma once
 
 #include <filesystem>
@@ -17,12 +12,11 @@ struct AVIOInterruptCB;
 
 namespace vml::app {
 
-// Every decoder of the bundled FFmpeg but FFmpeg's own "vvc", comma-separated
-// (an AVFormatContext's codec_whitelist). Made once; the bundled libraries
-// must be loaded first (load_ffmpeg_libraries).
+// Comma-separated list of all bundled FFmpeg decoders except "vvc" (requires
+// load_ffmpeg_libraries() first).
 const std::string& probe_decoder_whitelist();
 
-// How far open_media came, and FFmpeg's error where it stopped.
+// Result of open_media(), indicating which step failed (if any) and its AVERROR.
 struct MediaOpening {
     enum class Step { out_of_memory, not_opened, not_probed, opened };
 
@@ -31,13 +25,11 @@ struct MediaOpening {
     explicit operator bool() const { return step == Step::opened; }
 };
 
-// Opens the file at `path` as `format` and probes it; its reading stops, from
-// now on, when `interrupt` says so (a file on a slow share would otherwise
-// hold what reads it). `format` is the caller's to close, opened or not
-// (avformat_close_input).
+// Open and probe `path` into `format` with `interrupt` installed. Caller owns
+// `format` and must close it with avformat_close_input().
 MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& path, const AVIOInterruptCB& interrupt);
 
-// Only `stream` of the file is read.
+// Discard packets from every stream except `stream`.
 void read_only(AVFormatContext& format, int stream);
 
 }  // namespace vml::app

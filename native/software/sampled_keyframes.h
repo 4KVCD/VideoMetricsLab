@@ -1,9 +1,7 @@
-// A video's keyframes at many times (nvf_sampled_keyframes), for a search that looks for a clip in a film: the file
-// and the decoder stay open, and each keyframe's packet alone is decoded.
+// Multi-timestamp keyframe sampler (`nvf_sampled_keyframes`) for content-alignment searches:
+// keeps one file and decoder open and decodes only each target keyframe's packet.
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
 #pragma once
 
@@ -19,15 +17,15 @@
 
 namespace {
 
-// The app's stop, and besides it a bound on what one keyframe may read: libavformat reads a file without an index
-// on and on for a seek.
+// Interrupt callback combining caller cancellation with a per-keyframe byte budget
+// (prevents libavformat from scanning gigabytes when seeking in an unindexed file).
 struct BoundedReading {
-    static constexpr int64_t most_bytes = 64 << 20;  // an 8K remux's keyframe is some 10 MB
+    static constexpr int64_t most_bytes = 64 << 20;  // 64 MB budget (~10 MB for an 8K remux keyframe).
 
     StopCall stop;
     void *context;
     const KeyframeDecode *keyframes;
-    int64_t from = 0;  // the bytes read before this keyframe
+    int64_t from = 0;  // `bytes_read` snapshot at the start of the current keyframe seek.
     bool too_far = false;
 
     int64_t read_so_far() const {
@@ -41,8 +39,8 @@ struct BoundedReading {
     }
 };
 
-// The picture of k.packet, a keyframe's, into k.frame (dav1d: into `av1`). Whether there is one: a damaged keyframe
-// gives none, and the search goes on without it.
+// Decodes the single keyframe packet `k.packet` into `k.frame` (or `av1` for AV1).
+// Returns false on damaged keyframes so the caller can skip them and continue sampling.
 bool decode_key_packet(KeyframeDecode &k, std::optional<Dav1dKeyframe> &av1, BoundedReading &reading) {
     if (k.input->streams[k.packet->stream_index]->codecpar->codec_id == AV_CODEC_ID_AV1) {
         av1.emplace();
@@ -52,13 +50,13 @@ bool decode_key_packet(KeyframeDecode &k, std::optional<Dav1dKeyframe> &av1, Bou
                send_to_dav1d(k, *av1, BoundedReading::stopped, &reading, result, why) == 0 && result == 0 &&
                av1->picture.data[0];
     }
-    g_demux.avcodec_flush_buffers(k.decoder);  // from the picture before, and from its end
+    g_demux.avcodec_flush_buffers(k.decoder);  // Reset decoder state after the previous keyframe drain.
     return g_av.avcodec_send_packet(k.decoder, k.packet) >= 0 && g_av.avcodec_send_packet(k.decoder, nullptr) >= 0 &&
            g_av.avcodec_receive_frame(k.decoder, k.frame) >= 0 &&
            g_demux.av_frame_apply_cropping(k.frame, AV_FRAME_CROP_UNALIGNED) >= 0;
 }
 
-// The luma of what decode_key_packet decoded, given to `sink`.
+// Passes the decoded luma plane from `decode_key_packet` to `sink`.
 bool give_luma(const KeyframeDecode &k, const std::optional<Dav1dKeyframe> &av1, long long at_us, KeyframeSink sink,
                void *context) {
     const AVPixelFormat format = av1 ? dav1d_pixel_format(av1->picture) : static_cast<AVPixelFormat>(k.frame->format);
@@ -73,11 +71,12 @@ bool give_luma(const KeyframeDecode &k, const std::optional<Dav1dKeyframe> &av1,
     return true;
 }
 
-// nvf_sampled_keyframes' work: NVF_TIMEOUT where the file has no index.
+// Seeks to each timestamp in `times_us[0..count)` and delivers each unique keyframe's luma to `sink`.
+// Returns `NVF_TIMEOUT` if seeking exceeds the per-keyframe read budget (e.g. unindexed container).
 int sample_keyframes(KeyframeDecode &k, const char *path, const long long *times_us, int count, StopCall stop,
                      KeyframeSink sink, void *context, std::string &why) {
     BoundedReading reading{stop, context, &k};
-    const auto ended = [&](int result) {  // an end the bound made is no Cancel
+    const auto ended = [&](int result) {  // Distinguish byte-budget timeouts from caller cancellation.
         return reading.too_far ? static_cast<int>(NVF_TIMEOUT) : result;
     };
     const int index = open_video(k, path, Probe::keyframes, BoundedReading::stopped, &reading, why);
@@ -114,7 +113,7 @@ int sample_keyframes(KeyframeDecode &k, const char *path, const long long *times
             why = "its packets have no times";
             return NVF_ERROR;
         }
-        if (time == last) continue;  // the keyframe given before
+        if (time == last) continue;  // Skip duplicate keyframe already delivered.
         last = time;
         if (decode_key_packet(k, av1, reading) &&
             !give_luma(k, av1, g_demux.av_rescale_q(time, stream->time_base, microseconds) - start, sink, context)) {

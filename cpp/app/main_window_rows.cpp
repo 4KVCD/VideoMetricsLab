@@ -1,6 +1,5 @@
-// The window's test videos: their rows and cells (status, black bars,
-// sizes, scores), adding and reading them, resample tests, and the rows'
-// order, sorting, removal and best/worst highlighting.
+// MainWindow test-video rows: adding, probing, resample tests, status/cell
+// updates, length/alignment notes, ordering, sorting, and removal.
 #include "main_window.h"
 #include "run_waits.h"
 #include "result_tabs.h"
@@ -38,22 +37,18 @@
 
 namespace vml::app {
 
-// --------------------------------------------------------- the test videos
+// --------------------------------------------------------------- Test videos
 
 int MainWindow::add_table_row(const std::filesystem::path& path) {
     waits_->drop();
-    // Rows are added at the end, so the table is not in the order a heading's
-    // sort arrow says any more.
+    // Appending at the end invalidates any active column sort order.
     videos_->clear_sort();
-    // New rows start with a copy of the defaults, so that several similar
-    // files need not each be set up from scratch. Each row has its own copy,
-    // so editing one row never changes another.
+    // Seed each new row with an independent copy of the current defaults.
     auto row_data = std::make_shared<RowData>();
     row_data->path = path;
     row_data->options = default_options_;
     row_data->extra_metric_keys = default_extra_metric_keys_;
-    // A preset is a display; scaling to fill it is each row's own choice and
-    // starts off.
+    // Presets define only the display; resize_to_display starts off per row.
     const CvvdpPreset preset = new_row_cvvdp_preset();
     row_data->cvvdp.display = preset.settings.display;
     row_data->cvvdp_preset = preset.name;
@@ -65,25 +60,21 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
 
 void MainWindow::on_list_changed(VideosTable::ListChange change) {
     if (change != VideosTable::ListChange::added) {
-        on_table_selection_changed();  // at once: the Options panel holds row numbers
+        on_table_selection_changed();  // Immediately update panel row indices.
     }
     if (change == VideosTable::ListChange::removed) {
         refresh_length_note();
-        // The rest once the window is idle: an import takes its video's old
-        // row out and puts the new one in, and the video must not lose its
-        // colour, nor leave the Bitrate Viewer, in between.
+        // Defer downstream cleanup until idle so an import that replaces a row
+        // doesn't drop its colour or remove it from the Bitrate Viewer in between.
         rows_removed_timer_.start();
         return;
     }
-    // Video Compare and Metric Graphs list the videos in the table's order,
-    // and the videos remembered for the next start follow them
-    // (ResultTabs::Window::rows_shown); a new video's look is there at once.
+    // Keep Video Compare, Metric Graphs, and remembered videos in table order.
     result_tabs_->sync_frame_compare_soon();
 }
 
 void MainWindow::refresh_metric_cells() {
-    // Every row's metric cells again, after a GPU check: which metrics this
-    // PC can calculate, and which saved scores answer the rows, depend on it.
+    // Refresh every row's metric cells after a GPU probe updates metric availability.
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         set_row_metrics(row);
     }
@@ -91,12 +82,9 @@ void MainWindow::refresh_metric_cells() {
 }
 
 void MainWindow::on_vship_checked() {
-    // A Vship probe finished: the rows say what can be calculated now. Where
-    // Vship-fast turns out to use no GPU and 5.1.2 one, the rows set to
-    // Vship-fast look their saved scores up again, as 5.1.2's
-    // (vship_build_in_use): a lookup made before the probe asked for
-    // Vship-fast's. Not during a run, whose rows take its scores; the next
-    // probe to finish tries again.
+    // Refresh metric availability after a Vship probe finishes. If Vship-fast
+    // fell back to Vship 5.1.2 (vship_build_in_use), re-check saved scores for
+    // Vship-fast rows (skipping while a run is active).
     refresh_metric_cells();
     const bool vship51_in_use = vship_build_in_use(VshipBuild::fast) == VshipBuild::stock;
     if (vship51_in_use && !vship51_in_use_) {
@@ -127,7 +115,7 @@ void MainWindow::set_row_metrics(int row) {
 }
 
 void MainWindow::refresh_row_state(int row) {
-    // The row's state on its file name (name_look).
+    // Update the row's status styling on its filename cell.
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     videos_->show_name(row, name_look(row_data, metrics_.row_state(row_data)));
 }
@@ -143,7 +131,7 @@ void MainWindow::set_row_scaling(int row) {
 void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, const QString& error) {
     if (!error.isEmpty() || !info) {
         set_row_status(row, RowState::failed, error);
-        // No length mark of the video as it was read before.
+        // Clear any previous length warning on probe failure.
         videos_->show_info(row, InfoLook{.text = app::tr("Probe failed"),
                                          .tooltip = error,
                                          .warns = false,
@@ -152,11 +140,9 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         videos_->show_scaling(row, ScalingNote{});
         set_row_black_bars(row, true);
     } else {
-        // Its length too, as the reference's line has it: a test video's was
-        // nowhere on the Videos tab.
+        // Include duration alongside media info, matching the reference label.
         const QString length = length_string(*info);
-        // Back to normal text: the placeholder shown while probing greys the
-        // cell, and leaving it grey makes a probed row look disabled.
+        // Clear the grey probing placeholder colour so the probed row looks active.
         videos_->show_info(row, InfoLook{.text = media_info_string(*info) +
                                                  (length.isEmpty() ? QString() : "  (" + length + ")"),
                                          .tooltip = std::nullopt,
@@ -165,19 +151,19 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         set_row_bitrate(row, *info);
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.video_info = info;
-        // Whether its packets repeat timestamps, asked now off this thread, so that Video Compare knows before it
-        // first plays it (its native player counts such a file's frames).
+        // Pre-check repeated packet timestamps in the background so Video Compare's
+        // native player knows before first playback whether to count frames.
         if (!info->is_raw_stream() && !timestamps_repeat_known(info->path) && !ffmpeg_->tools().ffprobe.path.empty()) {
             (void)QtConcurrent::run([ffprobe = ffmpeg_->tools().ffprobe.path, path = info->path] {
                 timestamps_repeat_early(ffprobe, path);
             });
         }
         if (row_data.completed_run && !row_data.options.resample_test) {
-            // Saved scores found before the video was read (the lookup starts
-            // with the probe) kept their saved details (on_saved_found).
+            // Refresh cached metadata with the current probe reading (on_saved_found
+            // may have populated completed_run before probing finished).
             row_data.completed_run->result.distorted_info.take_current_reading(*info);
         }
-        mark_row_length(row);  // its tooltip: the film grain, and its length against the reference's
+        mark_row_length(row);  // Update tooltip with film grain and length comparison.
         set_row_scaling(row);
         if (row_data.analysis_status == RowState::reading) {
             row_data.analysis_status.reset();
@@ -185,9 +171,7 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         }
         set_row_black_bars(row);
     }
-    // Snug to what is in them once a video is read (an empty Scaling column
-    // too, which starts wider than its heading), while staying draggable in
-    // between updates.
+    // Refit content columns to the new probe text while keeping them user-resizable.
     videos_->refit_content_columns();
 }
 
@@ -224,11 +208,8 @@ void MainWindow::on_files_dropped_on_table(const QStringList& paths) {
 }
 
 void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths) {
-    // A row for each video not already in the table, in order. The rows
-    // appear at once; reading each file and looking up its saved scores
-    // happen off the window's thread, as for a handful of long videos they
-    // take a couple of seconds. A video already listed can be added again
-    // with the other film grain choice, asked once the new rows are in.
+    // Append new rows immediately and probe metadata / look up saved scores in
+    // the background. For paths already listed, offer a film-grain twin row.
     std::vector<std::filesystem::path> added;
     std::vector<std::filesystem::path> listed;
     for (const std::filesystem::path& path : paths) {
@@ -242,14 +223,13 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
         }
         added.push_back(path);
     }
-    const int first_added = static_cast<int>(rows_.size());  // rows are added at the end
+    const int first_added = static_cast<int>(rows_.size());  // Rows append at the end.
     for (const std::filesystem::path& path : added) {
         const int row = add_table_row(path);
         set_row_status(row, RowState::reading);
     }
     if (!added.empty()) {
-        // With no row selected, the first new one is, so the Options panel
-        // shows its settings without a click on it first.
+        // Select the first added row if nothing is selected so the Options panel populates.
         videos_->select_if_none(first_added);
         start_media_probe(added);
         start_cache_lookup(added);
@@ -258,8 +238,7 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
 }
 
 void MainWindow::on_add_resample_test() {
-    // Adds a resolution test for the size the user picks; or says over the
-    // button why it can't (issue #239).
+    // Prompt for a resolution test target, or show a callout if none can be added.
     if (!rows_.reference()) {
         call_for_reference(add_resample_button_);
         return;
@@ -271,9 +250,7 @@ void MainWindow::on_add_resample_test() {
                          {{"width", resample_smallest_width(reference)}}));
         return;
     }
-    // The Options' scaling algorithm first, which made every test before tests
-    // had one of their own.
-    // The tests the reference has are offered disabled, "already added".
+    // Default to the current scale algorithm; disable targets already in the list.
     ResampleTargetDialog dialog(reference, default_options_.scale_algorithm, this,
                                 [this](const ResampleTarget& target) { return resample_test_added(target); });
     if (dialog.exec() == QDialog::Accepted && !too_late_to_change()) {
@@ -288,13 +265,11 @@ bool MainWindow::resample_test_added(const ResampleTarget& target) const {
 }
 
 void MainWindow::add_resample_test(const ResampleTarget& target) {
-    // A row for a resolution test of the reference at `target` (the
-    // dialog's: an even width it can have), by the command line's rule.
+    // Add a resolution test row for `target` on the current reference.
     const ComparisonEntry entry =
         resolution_test_entry(ComparisonEntry{}, *rows_.reference(), target.width, target.scaler).entry;
     if (resample_test_added(target)) {
-        // The dialog offers no test the reference has (resample_test_added),
-        // so this is not reached from it; kept for any other way in.
+        // Normally unreachable from the dialog (which disables duplicates), kept as a guard.
         dialogs_.inform(app::tr("Already added"),
                         app::tr("A {label} resolution test for this reference is already in the list.",
                                 {{"label", QString::fromStdString(target.label + " " + target.scaler)}}));
@@ -306,9 +281,8 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
 void MainWindow::add_resample_row(const ComparisonEntry& entry, bool whole_entry) {
     const int row = add_table_row(entry.path);
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    // A resolution test decodes only the reference; its test video is made in
-    // the filter graph. So the reference is the file the saved scores follow,
-    // and the target is part of the options.
+    // Resolution tests decode only the reference and generate the distorted video
+    // in the filter graph, so saved scores key off the reference path + target options.
     if (whole_entry) {
         take_entry(row_data, entry);
     } else {
@@ -317,19 +291,17 @@ void MainWindow::add_resample_row(const ComparisonEntry& entry, bool whole_entry
     }
     row_data.video_info = *rows_.reference();
     set_resample_row_info(row, *row_data.options.resample_test);
-    set_row_metrics(row);  // drawn again now it has its video
-    videos_->select_if_none(row);  // as add_test_videos does
+    set_row_metrics(row);  // Redraw metric cells now that video_info is set.
+    videos_->select_if_none(row);  // Match add_test_videos selection behavior.
     start_cache_lookup({entry.path});
 }
 
 void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
-    // Shows what a resolution test scales the reference down to and back up
-    // to, and with which scaling algorithm (named as FFmpeg names it, as the
-    // Options' list shows it, in every language).
+    // Display the downscale/upscale target sizes and FFmpeg scaler name.
     const VideoInfo& info = *rows_.reference();
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    row_data.options.scale_algorithm = target.scaler;  // what the Options panel shows for it
-    // With a result, the picture its black bars left, which is what it scaled.
+    row_data.options.scale_algorithm = target.scaler;  // Shown in the Options panel.
+    // If completed, use the cropped content size that was actually scaled.
     const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
     const Size picture = run ? content_size(run->result.source_info, run->result.source_crop) : Size(info.width, info.height);
     const int down_h = resample_down_height(target.width, picture);
@@ -340,10 +312,10 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
                                      .tooltip = std::nullopt,
                                      .warns = std::nullopt,
                                      .foreground = {}});
-    mark_row_length(row);  // its tooltip
+    mark_row_length(row);  // Refresh tooltip.
     videos_->show_bitrate(row, "N/A");
     set_row_black_bars(row);
-    videos_->refit_content_columns();  // as set_row_info does
+    videos_->refit_content_columns();  // Match set_row_info.
 }
 
 ReadRules MainWindow::read_rules(StreamScan scan) const {
@@ -356,7 +328,7 @@ ReadRules MainWindow::read_rules(StreamScan scan) const {
 
 int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers) {
     const int batch = next_read_batch_++;
-    // Its answers come later, on this thread: the batch is listed by then.
+    // Callbacks run asynchronously on this thread, after `read_batches_[batch]` exists.
     read_batches_[batch].unread = std::set<QString>(paths.begin(), paths.end());
     read_batches_[batch].reads = read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(),
                                              batch_answers(batch, std::move(answers)));
@@ -364,9 +336,8 @@ int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswer
 }
 
 ReadAnswers MainWindow::batch_answers(int batch, ReadAnswers answers) {
-    // A run waiting for the videos counts each one read, and starts once
-    // they are (reads_progressed): after the window has taken the answer,
-    // and not from inside it, as the run's start can ask questions.
+    // Notify waiting runs after each probe completes, deferred via singleShot so
+    // starting a run (which may open dialogs) doesn't run inside a probe callback.
     const auto progressed = [this] {
         if (waits_->waiting_for_reads()) {
             QTimer::singleShot(0, this, [this] { reads_progressed(); });
@@ -384,7 +355,7 @@ ReadAnswers MainWindow::batch_answers(int batch, ReadAnswers answers) {
     answers.lane_probed = [this, batch, progressed, then = std::move(answers.lane_probed)] {
         if (const auto found = read_batches_.find(batch); found != read_batches_.end()) {
             found->second.lane_taken = true;
-            found->second.unread.clear();  // cancelled ones too
+            found->second.unread.clear();  // Includes any cancelled reads.
         }
         if (then) {
             then();
@@ -420,13 +391,13 @@ void MainWindow::stop_background_reads() {
     for (auto& [number, batch] : read_batches_) {
         batch.reads->cancel();
     }
-    tasks_.cancel_all();  // the saved scores' lookups
+    tasks_.cancel_all();  // Cancel pending saved-score lookups.
     bars_ahead_.cancel();
 }
 
 void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& paths) {
-    // Cancels nothing, on purpose: a probe answers a question about one file,
-    // and the answer stays true whatever the user does next.
+    // Intentionally does not cancel earlier probes: a file's probed metadata
+    // remains valid regardless of subsequent UI actions.
     if (paths.empty()) {
         return;
     }
@@ -444,22 +415,19 @@ void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& pat
 void MainWindow::on_probed(const Probed& probed) {
     const std::optional<int> row = row_index_of_path(path_of(probed.path));
     if (!row) {
-        return;  // removed while the probe was in flight
+        return;  // Row was removed while the probe was in flight.
     }
-    // What the row's saved scores are filed under can depend on what reading
-    // the video finds (its film grain), and the lookup started with the probe:
-    // an answer to the request without it is dropped (a later one is refused
-    // by its token), and the lookup made again when the lane ends, once for
-    // all its videos.
+    // Probing can discover film grain, which changes the cache lookup token.
+    // If the token changed since the initial lookup, invalidate any mismatched
+    // scores and queue a re-lookup when the probe lane finishes.
     const RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
     const auto token = [&] {
         return lookup_token(rows_.reference()->path, row_data.identity_path(), analysis_request_of(row_data));
     };
     const std::optional<std::string> asked = rows_.reference() ? std::optional(token()) : std::nullopt;
     std::optional<VideoInfo> info = probed.info;
-    // Added again while the film grain twin made from it stayed: the twin's
-    // choice is held, so the video takes the other, as a twin's video always
-    // does. Settings' default could give both rows the same, locked.
+    // If this video was re-added while its film-grain twin is still in the
+    // table, force the opposite film-grain choice so both rows don't match.
     const auto twin = std::find_if(rows_.begin(), rows_.end(), [&row_data](const auto& other) {
         return other->film_grain_twin_of && other->video_info && same_path(*other->film_grain_twin_of, row_data.path);
     });
@@ -469,13 +437,10 @@ void MainWindow::on_probed(const Probed& probed) {
     const std::optional<bool> with =
         film_grain_choice_on_read(row_data.film_grain_from_list, twin_other, settings_.film_grain_default);
     if (info && with && film_grain_choosable(*info)) {
-        info->with_film_grain = *with;  // until the video is chosen for
+        info->with_film_grain = *with;  // Initial choice until overridden.
     }
     set_row_info(*row, info, info ? QString() : probed.error);
-    // Video Compare lists a test video only once it has been read, and is
-    // brought up to date as it is opened: opened while videos were still
-    // being read, it missed the rest. Only while it is open, and once for all
-    // the videos read by then, as each update rebuilds its whole list.
+    // Keep Video Compare up to date while it is visible (coalesced per batch).
     if (tabs_->currentIndex() == tab_frame_compare) {
         result_tabs_->sync_frame_compare_soon();
     }
@@ -490,7 +455,7 @@ void MainWindow::on_lane_probed() {
         start_cache_lookup(std::exchange(probed_lookups_, {}));
     }
     if (reading_videos()) {
-        return;  // another read is still reading videos
+        return;  // Another probe batch is still running.
     }
     add_listed_variants();
     detect_bars_ahead();
@@ -498,17 +463,15 @@ void MainWindow::on_lane_probed() {
         show_ready();
     }
     on_table_selection_changed();
-    // Not from inside this slot: a dialog's own event loop could end up back here.
+    // Defer prompting so a modal dialog's event loop cannot re-enter this slot.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
 }
 
 void MainWindow::detect_bars_ahead() {
-    // The videos a run would detect black bars in: each test video whose
-    // Black bars are Auto, and the reference where any video's (or the
-    // Options' default) detect them. Black bars Off or set by hand detect
-    // nothing.
+    // Pre-detect black bars in the background for videos with Auto crop mode
+    // (and the reference if any row or the default uses Auto).
     if (ffmpeg_->tools().ffmpeg.path.empty()) {
-        return;  // no FFmpeg found: a run cannot start either
+        return;  // FFmpeg unavailable; runs cannot start either.
     }
     std::vector<VideoInfo> wanted;
     bool reference_wanted = detects_black_bars(default_options_.crop_mode);
@@ -531,10 +494,10 @@ void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
         show_source_label();
     }
     if (run_ != nullptr) {
-        run_->rate_sampled(estimated.estimate);  // the run's results, as they are saved
+        run_->rate_sampled(estimated.estimate);  // Forward to the active run for saved results.
     }
     for (const std::size_t index : taken.rows) {
-        if (!rows_[index]->options.resample_test) {  // a resolution test's Bitrate says N/A
+        if (!rows_[index]->options.resample_test) {  // Resolution tests keep "N/A" bitrate.
             set_row_bitrate(static_cast<int>(index), *rows_[index]->video_info);
         }
     }
@@ -545,9 +508,9 @@ void MainWindow::set_row_bitrate(int row, const VideoInfo& info) {
 }
 
 void MainWindow::ask_new_frame_rates() {
-    // Once for each video, as it is added. In a loop, as a video may come in
-    // while another's question is open. Cancel leaves the rest for Calculate
-    // metrics (settle_frame_rates) to ask about.
+    // Prompt once per added raw video with an unknown frame rate; loops in case
+    // more videos finish probing while a dialog is open. Cancelling defers
+    // remaining prompts until Calculate metrics (settle_frame_rates).
     if (asking_frame_rates_ || run_active_ || closing_) {
         return;
     }
@@ -564,7 +527,7 @@ void MainWindow::ask_new_frame_rates() {
             }
         }
         if (!reference && videos.empty()) {
-            refresh_length_note();  // with the rates just entered
+            refresh_length_note();  // Update length warnings with newly entered rates.
             return;
         }
         ask_frame_rates(reference, videos);
@@ -572,33 +535,20 @@ void MainWindow::ask_new_frame_rates() {
 }
 
 void MainWindow::refresh_length_note(bool whole) {
-    // Told as the videos are added, not only when Calculate metrics refuses
-    // them (pair_problem), on Calculate metrics' line rather than in a
-    // window: it is found again from the rows as they are, so it goes once
-    // they match, whichever was changed first (the reference, or the videos).
-    // Calculate metrics' refusal of every ticked video (refused_note_) goes
-    // as they change: it was of the videos as they were.
-    //
-    // It names the video and says by how much, longer or shorter, and each
-    // such video is marked in its Media info cell (mark_row_length): it said
-    // only "1 test video does not last as long as the reference", which did
-    // not say which of several, nor how far apart (a frame, or ten seconds),
-    // and said "not as long" of a longer one too.
-    //
-    // A video whose length alone differs is lined up by content first
-    // (start_alignment_checks): its line says how far that is, then what
-    // was found, in place of its length.
+    // Recompute the length/alignment summary notice beside Calculate metrics
+    // and update each row's Media info warning/tooltip. When `whole` is true,
+    // also clears any stale run-refusal note and starts content alignment checks.
     if (whole) {
-        refused_note_.clear();  // a progress tick keeps Calculate metrics' refusal, which answers a click
+        refused_note_.clear();  // Progress-only updates (whole == false) preserve an active refusal note.
         refused_note_tip_.clear();
         start_alignment_checks();
     }
     const QString length = rows_.reference() ? length_string(*rows_.reference()) : QString();
     QStringList lines;
-    std::optional<std::pair<QString, double>> only;  // the one video, while there is one
-    QString only_aligned;                               // the one video's alignment line, while it has one
-    bool any_length = false;  // a video whose length differs and is not lined up by content
-    // Of the videos lined up by content: how many are being checked (and the least done), went well, or not.
+    std::optional<std::pair<QString, double>> only;  // Single mismatched video, if only one.
+    QString only_aligned;                            // Single alignment line, if only one.
+    bool any_length = false;                         // True if any length mismatch lacks content alignment.
+    // Counts for videos undergoing or finished with content alignment.
     int checking = 0;
     int checked_percent = 100;
     int good = 0;
@@ -634,7 +584,7 @@ void MainWindow::refresh_length_note(bool whole) {
         only = lines.size() == 1 ? std::optional(std::pair(name, *apart)) : std::nullopt;
         only_aligned.clear();
     }
-    // What went well is said plainly, the rest as a warning.
+    // Show plain styling only when every noted video aligned cleanly.
     length_note_plain_ = !any_length && warned == 0 && checking == 0 && good > 0;
     if (lines.isEmpty()) {
         length_note_.clear();
@@ -643,7 +593,7 @@ void MainWindow::refresh_length_note(bool whole) {
         length_note_ = only_aligned;
         length_note_tip_ = only_aligned;
     } else if (!any_length && warned == 0) {
-        // Several videos lined up by content, or being: how far the checks are, or that all lined up.
+        // Multiple aligned (or aligning) videos: show aggregate progress or success.
         length_note_ = checking > 0
                            ? ntr("Checking how {count} test video lines up with the reference ({percent}%).",
                                  "Checking how {count} test videos line up with the reference ({percent}%).",
@@ -666,7 +616,7 @@ void MainWindow::refresh_length_note(bool whole) {
                                    "info.",
                                    {{"length", length}});
         }
-        // How to compare a video of another length, while one is not lined up by content.
+        // Add guidance on comparing mismatched lengths when any row isn't content-aligned.
         length_note_tip_ = lines.join("\n");
         if (any_length) {
             length_note_tip_ += app::tr("\n\nCalculating metrics needs a range within both videos (Range, under Video "
@@ -677,29 +627,27 @@ void MainWindow::refresh_length_note(bool whole) {
 }
 
 std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const {
-    // Rows with scores were compared already; a row with a range end
-    // compares only that part; a stand-in row (a resolution test, a "Test
-    // both directions" companion) is its video's again.
+    // Returns duration delta (seconds) if the row has an unresolved length
+    // mismatch; ignores scored rows, ranged/lead rows, and companion rows.
     if (!rows_.reference() || rows_.reference()->frame_rate_unknown() || rows_.reference()->duration <= 0 || row_data.media_path ||
         !row_data.video_info || row_data.video_info->frame_rate_unknown() || row_data.completed_run ||
         row_data.options.range_end > 0 || row_data.options.leads.any() || row_data.options.source_lead_near > 0 ||
         row_data.options.test_lead_near > 0) {
-        // (A lead given: the frames both have after it are scored, lead_common_range; one typed as a time is
-        // lined up around it, alignment_note.)
+        // Rows with an explicit lead score their common post-lead frames; timed leads use alignment_note.
         return std::nullopt;
     }
     const VideoInfo& info = *row_data.video_info;
     if (info.duration <= 0 || durations_match(*rows_.reference(), info)) {
         return std::nullopt;
     }
-    return info.length_seconds() - rows_.reference()->length_seconds();  // as durations_match compares them
+    return info.length_seconds() - rows_.reference()->length_seconds();  // Same basis as durations_match.
 }
 
 void MainWindow::mark_row_length(int row) {
     const std::optional<QString> shown = videos_->text(row, col_info);
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     if (!shown || !row_data.video_info) {
-        return;  // not read yet, or could not be: its cell says so (set_row_info)
+        return;  // Unprobed or failed rows already show their state (set_row_info).
     }
     QStringList tip;
     if (const QString grain = film_grain_note(*row_data.video_info); !grain.isEmpty()) {
@@ -707,16 +655,16 @@ void MainWindow::mark_row_length(int row) {
     }
     const QString length = length_string(*row_data.video_info);
     if (row_data.options.resample_test && !length.isEmpty()) {
-        tip.append(length);  // its cell says the test's sizes instead
+        tip.append(length);  // Resolution test cells show target sizes instead of duration.
     }
-    // Lined up by content (main_window_alignment.cpp): said first, and marked on the cell's text.
+    // Prepend content alignment status and append its short mark to the cell text.
     const QString aligned = alignment_line(row_data);
     const QString mark = alignment_mark(row_data);
     const QString text = media_info_string(*row_data.video_info) +
                          (length.isEmpty() ? QString() : "  (" + length + ")") +
                          (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
     InfoLook look;
-    if (!row_data.options.resample_test && *shown != text) {  // a resolution test's cell says its sizes
+    if (!row_data.options.resample_test && *shown != text) {  // Keep target sizes for resolution tests.
         look.text = text;
     }
     const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
@@ -738,17 +686,15 @@ void MainWindow::mark_row_length(int row) {
 }
 
 void MainWindow::show_footer_note() {
-    // The length note on Calculate metrics' line, as a warning (run_notice_);
-    // beside Start over, an armed button's line in the error colour, else
-    // what a new reference took away, muted.
+    // Update the run notice beside Calculate metrics and the footer note beside Start over.
     if (run_notice_ != nullptr) {
-        // Calculate metrics' refusal first: it answers the click.
+        // Run-refusal messages take priority over length/alignment notes.
         const bool refused = !refused_note_.isEmpty();
         run_notice_->set_text(refused ? refused_note_ : length_note_, refused ? refused_note_tip_ : length_note_tip_,
                               refused || !length_note_plain_);
     }
     if (footer_note_ == nullptr) {
-        return;  // the footer is not built yet
+        return;  // Footer not constructed yet.
     }
     if (click_twice_->armed() != nullptr) {
         ClickTwice::style_as_armed(footer_note_, true);
@@ -756,7 +702,7 @@ void MainWindow::show_footer_note() {
         footer_note_->setToolTip(QString());
         return;
     }
-    ClickTwice::style_as_armed(footer_note_, false);  // its role's: muted (hint)
+    ClickTwice::style_as_armed(footer_note_, false);  // Muted hint styling.
     footer_note_->setText(removed_note_);
     footer_note_->setToolTip(removed_note_tip_);
 }
@@ -765,7 +711,7 @@ bool MainWindow::settle_frame_rates(const std::vector<int>& checked) {
     std::vector<std::filesystem::path> videos;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        // A resolution test's video is the reference.
+        // Resolution tests use the reference's frame rate.
         if (!row_data.options.resample_test && row_data.video_info && row_data.video_info->frame_rate_unknown()) {
             videos.push_back(row_data.path);
         }
@@ -774,8 +720,8 @@ bool MainWindow::settle_frame_rates(const std::vector<int>& checked) {
 }
 
 bool MainWindow::ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos) {
-    // Each answer is waited for in the dialog's own event loop, where a video
-    // still being read can come in: everything is found again after it, by path.
+    // Prompt sequentially for unknown frame rates; re-look up rows by path
+    // afterward because background probes can complete during modal dialogs.
     const QScopedValueRollback asking(asking_frame_rates_, true);
     if (reference) {
         const std::filesystem::path path = rows_.reference()->path;
@@ -804,11 +750,11 @@ bool MainWindow::ask_frame_rates(bool reference, const std::vector<std::filesyst
 }
 
 void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps) {
-    // The rate is the file's: it goes to every row that decodes it (the
-    // video's own, its "Test both directions" companions and film grain twin).
+    // Apply the entered frame rate to every row decoding the same file
+    // (including scale-direction companions and film-grain twins).
     const std::optional<int> asked = row_index_of_path(path);
     if (!asked) {
-        return;  // removed while it was asked about
+        return;  // Row was removed while the dialog was open.
     }
     const std::filesystem::path file = rows_[static_cast<std::size_t>(*asked)]->identity_path();
     std::vector<std::filesystem::path> timed;
@@ -821,7 +767,7 @@ void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps)
         VideoInfo info = *row_data.video_info;
         info.set_frame_rate(fps);
         set_row_info(row, info, QString());
-        if (row_data.analysis_status == RowState::failed) {  // refused for having no rate
+        if (row_data.analysis_status == RowState::failed) {  // Clear prior missing-rate failure.
             row_data.analysis_status.reset();
             row_data.status_detail.clear();
             refresh_row_state(row);
@@ -829,30 +775,29 @@ void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps)
         set_row_metrics(row);
         timed.push_back(row_data.path);
     }
-    result_tabs_->sync_frame_compare();  // Video Compare's copy of its details
-    // A raw test stream's saved scores are known by the rate it was given:
-    // looked up now (before a run, which waits for them).
+    result_tabs_->sync_frame_compare();  // Update Video Compare's video metadata.
+    // Raw streams key their cache entries by frame rate; look up saved scores now.
     start_cache_lookup(timed);
 }
 
 void MainWindow::enter_reference_frame_rate(const std::filesystem::path& path, double fps) {
     if (!rows_.reference() || !same_path(rows_.reference()->path, path) || !rows_.reference()->frame_rate_unknown()) {
-        return;  // another reference was chosen while it was asked about
+        return;  // Reference changed while the dialog was open.
     }
     rows_.set_reference_frame_rate(fps);
     for (std::size_t row = 0; row < rows_.size(); ++row) {
         RowData& row_data = *rows_[row];
-        if (row_data.options.resample_test && row_data.video_info) {  // its copy of the reference
+        if (row_data.options.resample_test && row_data.video_info) {  // Resolution tests mirror the reference.
             row_data.video_info = *rows_.reference();
             set_resample_row_info(static_cast<int>(row), *row_data.options.resample_test);
         }
     }
     show_source_label();
-    result_tabs_->sync_frame_compare();  // Video Compare's copy of its details
+    result_tabs_->sync_frame_compare();  // Update Video Compare's reference metadata.
 }
 
 void MainWindow::on_rows_dragged(const QList<int>& rows, int target) {
-    // Rows dragged within the table go, in their order, before `target`.
+    // Move dragged rows before `target`, preserving their relative order.
     if (run_active_ || rows.isEmpty()) {
         return;
     }
@@ -860,8 +805,7 @@ void MainWindow::on_rows_dragged(const QList<int>& rows, int target) {
 }
 
 void MainWindow::on_header_clicked(int column) {
-    // Sorts the rows by the column whose heading was clicked; the same
-    // heading again reverses it.
+    // Sort rows by the clicked column (clicking again reverses the order).
     if (run_active_ || rows_.empty()) {
         return;
     }
@@ -883,9 +827,8 @@ void MainWindow::on_remove_distorted() {
 }
 
 void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
-    // A video's CVVDP display rows (add_cvvdp_display_rows) go with it: they
-    // only score its CVVDP on other displays, and Export results lists them
-    // under it. Its film grain twin, a comparison of its own, stays.
+    // Remove `rows` along with any dependent CVVDP display companion rows
+    // (film-grain twins are independent comparisons and stay).
     waits_->drop();
     const std::set<int, std::greater<>> selected = rows;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
@@ -896,8 +839,7 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
             rows.insert(row);
         }
     }
-    // Their lines leave the graph too: once its row is gone, nothing else
-    // could remove a line.
+    // Remove corresponding lines from Metric Graphs since their rows are gone.
     std::vector<std::string> lines;
     for (const int row : rows) {
         if (const std::shared_ptr<CompletedRun>& run = rows_[static_cast<std::size_t>(row)]->completed_run) {
@@ -915,7 +857,7 @@ void MainWindow::bitrate_viewer_follows_videos(bool everything) {
     }
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         listed.push_back(row_data->path);
-        if (row_data->completed_run) {  // its scores' pair, against an earlier reference too
+        if (row_data->completed_run) {  // Include files from completed runs (even against an earlier reference).
             listed.push_back(row_data->completed_run->result.source);
             listed.push_back(row_data->completed_run->result.distorted);
         }
@@ -927,8 +869,7 @@ void MainWindow::on_remove_all_distorted() {
     if (rows_.empty()) {
         return;
     }
-    // One click: the saved scores are kept, so each video added again shows
-    // its scores at once.
+    // Single-click clear: saved scores stay in cache so re-adding videos restores them.
     remove_all_rows();
 }
 
@@ -948,7 +889,7 @@ void MainWindow::on_start_over() {
     }
     remove_all_rows();
     set_reference(std::nullopt, ReferenceFrom::start_over);
-    bitrate_viewer_follows_videos(true);  // files added there by hand too: the window as it starts
+    bitrate_viewer_follows_videos(true);  // Also clear manually added files in Bitrate Viewer.
 }
 
 void MainWindow::remove_all_rows() {
@@ -960,7 +901,7 @@ void MainWindow::remove_all_rows() {
         }
     }
     graph_panel_->remove_by_identities(lines);
-    opening_list_.reset();  // a comparison being opened goes with its rows
+    opening_list_.reset();  // Cancel any in-progress comparison-list import.
     videos_->clear();
 }
 

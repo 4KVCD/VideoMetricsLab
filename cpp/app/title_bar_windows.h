@@ -1,19 +1,14 @@
-// TitleBar (Windows) is the window's title bar drawn by the app, in the
-// theme's colours: the icon, the title, the TitleButtons and the minimize,
-// maximize and close buttons. Qt's Qt::ExpandedClientAreaHint gives the
-// window's area to the app up to its top edge, the system's frame staying
-// (its shadow, rounded corners, resize edges and snapping). Asked for
-// without a title or buttons, Qt draws none of its own, and the window's
-// styles that Windows' own behaviours look for (double-click to maximize,
-// snapping, the taskbar's minimize) are given back (TitleBar::attach). The
-// window's nativeEvent passes its messages to TitleBar::native_event, which
-// answers Windows' hit test for every point of the window: the edges, the
-// bar, the maximize button (so that hovering it opens Windows 11's snap
-// layouts) and the rest. Left to Qt, that hit test made a mouse press or
-// release of its own beside Windows' (Qt 6.12, QTBUG-152532), so that every
-// click came twice. native_event also draws the maximize button's
-// hover and press, and shows the system menu for Alt+Space, a click on the
-// icon or a right-click on the bar, Minimize and Maximize included.
+// Custom theme-colored Windows title bar (icon, title, TitleButtons, and
+// minimize/maximize/close caption buttons).
+//
+// Uses Qt::ExpandedClientAreaHint so the app draws up to the top edge while
+// keeping the native DWM frame (shadow, rounded corners, resize borders, Snap).
+// TitleBar::attach() restores Win32 styles (WS_CAPTION, WS_SYSMENU, etc.)
+// needed for double-click maximize, snapping, and taskbar minimize.
+// TitleBar::native_event() handles WM_NCHITTEST for the entire window (bypassing
+// Qt 6.12's QWindowsWindow::handleNonClientHitTest double-click bug QTBUG-152532),
+// tracks hover/press for HTMAXBUTTON (enabling Windows 11 Snap Layouts), and
+// shows the native system menu for Alt+Space, icon clicks, and bar right-clicks.
 #pragma once
 
 #include <QMargins>
@@ -32,74 +27,62 @@ namespace vml::app {
 class CaptionButton;
 class TitleButtons;
 
-// The resize edge WM_NCHITTEST answers at `point` (client pixels) of a
-// window whose client area is `client` pixels, or 0 for none (HTNOWHERE).
-// The left, right and bottom edges resize only outside the client area, on
-// Windows' own invisible border there: a band inside would take what is drawn
-// at the edge, such as the Close button's right side. The top has no border
-// above the app's bar, so it resizes within `edge_y` of it, and its corners
-// within `edge_x` of the sides.
+// Returns the WM_NCHITTEST resize edge for `point` (client pixels) in a window
+// of size `client`, or HTNOWHERE (0). Left, right, and bottom edges only match
+// outside the client rect (on Windows' invisible border) so they do not steal
+// clicks from edge controls like Close; the top edge has no outer border above
+// the bar, so it uses an inner band of height `edge_y` (and corner width `edge_x`).
 int resize_edge(QPoint point, QSize client, int edge_x, int edge_y);
 
-// A window's place as settings.json's window_place keeps it (TitleBar::place):
-// its client area on the screen, and the DPI it had there, in physical pixels.
+// Persisted normal window client rect and monitor DPI in physical pixels
+// (stored as settings.json `window_place`).
 struct WindowPlace {
     QRect client;
     int dpi = 0;
 };
-// "left,top,width,height@dpi".
+// Formats as "left,top,width,height@dpi".
 std::string place_text(const WindowPlace& place);
-// None for text that is not a place: empty, damaged, or with no area.
+// Parses `place_text()` output; returns nullopt if empty, malformed, or empty area.
 std::optional<WindowPlace> place_from_text(const std::string& text);
-// The window's rect that has `client` for its client area, in a frame that
-// adds `frame` on each side (the window's rect less its client area).
+// Expands a client rect by `frame` margins to obtain the outer window rect.
 QRect outer_for_client(const QRect& client, const QMargins& frame);
 
-// A window's rect (`outer`, as GetWindowRect gives it) moved, and made
-// smaller first, so that what is seen of it (`visible`, without Windows'
-// invisible resize border) lies inside `work`, a screen's work area. The
-// invisible border is kept around it: fitting the outer rect would leave
-// a gap at the edge.
+// Adjusts `outer` (GetWindowRect) so the visible frame (`visible`, excluding
+// Windows' invisible resize border) fits inside `work`, preserving the border.
 QRect frame_fitted(const QRect& outer, const QRect& visible, const QRect& work);
-// The shown window, not maximized or minimized, fitted so (frame_fitted) in
-// the work area of the screen its centre is on.
+// Fits a normal (non-maximized, non-minimized) window's visible frame inside
+// its current monitor's work area.
 void fit_shown_frame(QWidget* window);
 
 class TitleBar : public QWidget {
 public:
-    // Whether the window can have the app's title bar: Windows, VML Modern
-    // and not high contrast (whose colours are the system's).
+    // True on Windows (non-offscreen platform) when no OS contrast theme is active.
     static bool wanted();
 
-    // window's bar: the main window's (its TitleButtons, minimize,
-    // maximize and close), or with dialog a dialog's (AppDialog: its title
-    // and close alone, moved but not resized, minimized or maximized).
+    // Creates a title bar for the main window (with TitleButtons and min/max/close)
+    // or a dialog (`dialog = true`: icon, title, and close only).
     explicit TitleBar(QWidget* window, bool dialog = false);
 
-    // Asks Qt for the window's area up to its top edge, with no title or
-    // buttons of its own: before the window is first shown.
+    // Configures window flags and safe-area attributes before first show.
     void prepare();
-    // Gives the window back the styles Windows' behaviours look for: once its
-    // native window is made (the window's first showEvent).
+    // Restores Win32 frame styles and defers ExpandedClientAreaHint attachment
+    // for the main window; call once in the first showEvent.
     void attach();
-    // The window's native messages: true if handled, with `result` for it.
+    // Handles Win32 messages forwarded from QWidget::nativeEvent().
     bool native_event(void* message, qintptr* result);
 
     TitleButtons* buttons() const { return buttons_; }
 
-    // The main window's place from its last close (settings' window_place):
-    // set before it is first shown, then by apply_place.
+    // Stores the saved `window_place` string to apply once the window is shown.
     void restore_place(const std::string& saved);
-    // The frame Windows gives the window when not maximized, which
-    // apply_place needs: in its first showEvent, after attach, while it is
-    // still hidden and not maximized.
+    // Measures the non-maximized native frame margins in the first showEvent
+    // (after attach(), while still hidden and normal) for apply_place().
     void measure_place();
-    // Puts the window's client area exactly where it was saved, if the
-    // screen it was on is there at the same DPI; Qt's place stands
-    // otherwise. Once it is first shown, maximized or not.
+    // Restores the exact saved client rect if the same monitor and DPI are
+    // present; otherwise leaves Qt's restored geometry intact.
     void apply_place();
-    // Where the window's client area was when last not maximized, minimized
-    // or full screen, as window_place keeps it; empty if not known.
+    // Returns the last recorded normal (non-maximized/minimized/fullscreen)
+    // client rect as `place_text()`, or empty if unknown.
     std::string place() const;
 
 protected:
@@ -108,22 +91,20 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    // The system menu at `at` (global, native pixels), Minimize, Maximize,
-    // Restore, Move and Size enabled as the window's state allows.
+    // Opens the Win32 system menu at `at` (screen physical pixels) with items
+    // enabled according to the window's current state.
     void show_system_menu(QPoint at);
-    // WM_NCHITTEST's answer for `native` (a screen point in native
-    // pixels), anywhere in the window: the edges, the bar's parts, the rest
-    // client.
+    // Computes WM_NCHITTEST for screen point `native` (physical pixels).
     int hit_test(QPoint native) const;
     void show_window_state();
     void show_active();
-    // place: the window's client area now, unless maximized, minimized, full
-    // screen, or (unless `hidden`) not shown.
+    // Records the current normal client rect and DPI (ignoring maximized,
+    // minimized, fullscreen, or hidden windows unless `hidden` is true).
     void note_place(bool hidden);
 
-    std::string saved_place_;  // restore_place's, until apply_place
+    std::string saved_place_;  // pending restore_place() value until apply_place()
     WindowPlace normal_place_;
-    QMargins frame_;  // measure_place's
+    QMargins frame_;  // native frame margins recorded by measure_place()
     bool measured_ = false;
     QWidget* window_;
     bool dialog_ = false;
@@ -133,10 +114,9 @@ private:
     CaptionButton* minimize_ = nullptr;
     CaptionButton* maximize_ = nullptr;
     CaptionButton* close_ = nullptr;
-    // Windows' styles for the bar's behaviours, set on the native window (attach).
+    // Restores Win32 caption/sysmenu/min/max styles on the native HWND.
     void give_back_styles();
-    // The main window shown on screen once it has drawn itself with the
-    // bar's hints (attach).
+    // Uncloaks the main window once it has painted with ExpandedClientAreaHint.
     void uncloak();
     bool attached_ = false;
     bool cloaked_ = false;

@@ -17,9 +17,8 @@ bool durations_match(const VideoInfo& source, const VideoInfo& distorted) {
 
 namespace {
 
-// The nearest even number; an odd whole number lies between two, and nearbyint's half-to-even picks the multiple of 4
-// (5 -> 4, 7 -> 8). A saved resolution test records its width alone: its height is worked out with this
-// (resample_down_height), and must stay the one it was scored at.
+// Rounds to the nearest even integer (ties to multiples of 4 via nearbyint).
+// Used by resample_down_height() so saved resolution tests reproduce exact heights.
 int nearest_even(double value) { return static_cast<int>(std::nearbyint(value / 2)) * 2; }
 
 // Why the two videos' frames cannot be paired by number at one frame rate:
@@ -29,10 +28,8 @@ std::optional<std::string> frame_rate_problem(const VideoInfo& source, const Vid
         return "Variable-frame-rate video is not supported safely yet. Convert both videos "
                "to the same constant frame rate before comparing them.";
     }
-    // Half the gap between a whole frame rate and its NTSC counterpart (24
-    // and 23.976 are a thousandth apart), so those two are told apart, while
-    // the rates two containers give one video (24000/1001 against 2997/125)
-    // still match.
+    // Tolerance (0.05%, floor 0.005 fps) distinguishes 24 vs 23.976 (0.1% apart)
+    // while accepting minor container rounding differences (e.g. 24000/1001 vs 2997/125).
     const double fps_tolerance = std::max(0.005, std::max(source.fps, distorted.fps) * 0.0005);
     if (std::abs(source.fps - distorted.fps) > fps_tolerance) {
         return "Frame rates do not match (" + format_fixed(source.fps, 3) + " vs " + format_fixed(distorted.fps, 3) +
@@ -67,15 +64,8 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
         return problem;
     }
     if (source.duration > 0 && distorted.duration > 0) {
-        // Counted in frames, as the run counts them (frame_range.h): a
-        // duration ends where the last frame's display does, so 288 frames
-        // at 24000/1001 fps last 12.012 s and second 12 has none of them. An
-        // end within the shorter video's last, partial second compares to
-        // its end (0-13 for a 300-frame encode, 12.5 s), where every route
-        // stops: the two videos' frames are paired until either ends.
-        // Each from its lead on (frame_range.h): the frames paired. A range
-        // counts the reference's frames, where the test video's end is moved
-        // by the leads.
+        // Validate range bounds in frames (after leads). An end inside the
+        // shorter video's final partial second is allowed and stops at EOF.
         const long long source_frames = source.estimated_frame_count() - leads.source;
         const long long test_frames = distorted.estimated_frame_count() - leads.test;
         if (leads.any() && (source_frames <= 0 || test_frames <= 0)) {
@@ -157,13 +147,9 @@ std::optional<std::string> size_change_scale(const VideoInfo& info, const std::s
     if (!info.scaled_to) {
         return std::nullopt;
     }
-    // In the video's own pixel format: the conversion to the analysis format
-    // stays where it is for every video, after the crop. Its colour matrix tag
-    // is cleared and its range tag set to the probed one first: where a tag
-    // changes partway through (which is what makes FFmpeg rebuild its filters
-    // for a video that keeps its size), the scale filter would convert the
-    // later frames to the first frames' matrix or levels, and they would no
-    // longer be the pictures stored, which the app's decoders give.
+    // Keep the video's native pixel format (analysis_pix_fmt runs after crop).
+    // Clear matrix and lock range first so mid-stream color-tag changes don't
+    // trigger an unintended color conversion inside scale.
     return std::string("setparams=colorspace=unknown:range=") + (info.full_range() ? "pc" : "tv") +
            ",scale=" + std::to_string(info.scaled_to->first) + ":" +
            std::to_string(info.scaled_to->second) +
@@ -261,8 +247,7 @@ std::optional<std::string> shape_problem(const VideoInfo& source, const VideoInf
     if (source_shape <= 0 || distorted_shape <= 0) {
         return std::nullopt;  // nothing meaningful to compare
     }
-    // Wide enough for the rounding even sizes force (1918x1080 against
-    // 1920x1080), far tighter than a real mismatch.
+    // 1% tolerance absorbs even-pixel rounding (e.g. 1918x1080 vs 1920x1080) while catching real DAR mismatches.
     if (std::abs(source_shape - distorted_shape) <= 0.01 * std::max(source_shape, distorted_shape)) {
         return std::nullopt;
     }

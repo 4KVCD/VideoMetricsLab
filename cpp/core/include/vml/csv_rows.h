@@ -1,6 +1,5 @@
-// A CSV file (RFC 4180): its rows read, as the bdrate command's tables and
-// the compare command's --batch list are, and its lines written, as every
-// CSV with names in it is.
+// RFC 4180 CSV reader and writer used by `bdrate`, `compare --batch`,
+// and CSV exports.
 #pragma once
 
 #include <cstddef>
@@ -12,34 +11,31 @@
 namespace vml {
 
 struct CsvRow {
-    std::size_t line = 0;  // where it starts in the file, from 1
+    std::size_t line = 0;  // 1-based starting line number in the file
     std::vector<std::string> fields;
 };
 
-// The rows of a CSV file's text (a UTF-8 BOM skipped): fields between
-// commas; a field in double quotes may hold commas, line ends and "" for a
-// quote. Blank lines, and rows of empty fields (",,,", as a spreadsheet
-// leaves after its data), are skipped. Throws std::runtime_error for a
-// quote not closed.
+// Parses RFC 4180 CSV text (skipping any leading UTF-8 BOM). Supports quoted
+// fields with embedded commas, newlines, and `""` escapes. Skips blank lines
+// and all-empty rows (such as trailing ",,," exported by spreadsheets).
+// Throws std::runtime_error on an unclosed quote.
 std::vector<CsvRow> csv_rows(std::string_view text);
 
-// The column names of a table's header row, in lower case and without the
-// space around them; "" for a column without a name, as a spreadsheet's empty
-// ones. Throws std::runtime_error for a name there twice, or one of `needed`
-// missing.
+// Extracts lowercased, trimmed column names from a header row (empty string
+// for unnamed columns). Throws std::runtime_error on duplicate names or if any
+// name in `needed` is missing.
 std::vector<std::string> csv_columns(const CsvRow& header, std::initializer_list<std::string_view> needed);
-// Throws std::runtime_error, naming the line, where `row` has not the
-// header's number of fields, `columns`.
+// Throws std::runtime_error (citing row.line) if `row` does not have `columns` fields.
 void check_csv_width(const CsvRow& row, std::size_t columns);
 
-// A UTF-8 byte order mark, first in a CSV file people open: Excel takes one
-// without it in the ANSI code page, and a name with accents reads wrong.
+// UTF-8 BOM prepended to exported CSV files so Excel opens non-ASCII names
+// as UTF-8 instead of the system ANSI code page.
 inline constexpr char utf8_bom[] = "\xEF\xBB\xBF";
 
-// A cell: quoted where it holds a comma, a quote or a line break.
+// Escapes a CSV cell, quoting it if it contains a comma, quote, or newline.
 std::string csv_cell(const std::string& text);
 
-// A line: the cells with a comma between them, ended with CR LF.
+// Formats a row of cells as comma-separated values terminated with CRLF.
 std::string csv_line(const std::vector<std::string>& cells);
 
 }  // namespace vml

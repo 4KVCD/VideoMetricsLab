@@ -1,15 +1,11 @@
-// libjxl 0.12's linear sRGB reading of a 16-bit PNG (see jxl_linear.h).
+// Replicates libjxl 0.12's linear sRGB decoding of a 16-bit PNG (see jxl_linear.h).
 //
-// Which steps JxlCms runs (lib/jxl/cms/jxl_cms.cc, JxlCmsInit) for a picture
-// converted to linear sRGB:
-//   - PQ and HLG, and sRGB with sRGB primaries: libjxl's own curve, then the
-//     picture is treated as linear in its own primaries (HLG adds its OOTF).
-//   - Linear sRGB in, or a curve undone above with sRGB primaries: nothing more.
-//   - Otherwise skcms (third_party/skcms) with the PNG's ICC profile: a curve
-//     per channel, then one matrix when the primaries differ from sRGB's.
-// The curve and matrix constants below are what skcms reads from the ICC
-// profiles libjxl makes for each description (dumped with the development
-// harness's skcms command, exact as hex floats).
+// Pipeline in JxlCmsInit (lib/jxl/cms/jxl_cms.cc) for conversion to linear sRGB:
+//   - PQ, HLG, and sRGB with sRGB primaries: apply libjxl's own transfer curve (HLG adds its OOTF),
+//     then treat as linear in source primaries.
+//   - Linear sRGB input, or already linearized in sRGB primaries: no further transform.
+//   - Otherwise: run skcms (third_party/skcms) using the PNG's ICC profile (per-channel curve + matrix if primaries differ).
+// Curve and matrix constants below were dumped verbatim as hex floats from skcms's ICC profile parsing.
 
 #include "vml/jxl_linear.h"
 
@@ -22,9 +18,8 @@ namespace vml {
 namespace {
 
 // ---------------------------------------------------------------- skcms ---
-// skcms's fast log2, exp2 and pow (src/Transform_inl.h), one lane at a time.
-// The baseline x86 build that libjxl's tools use has no FMA, and every step
-// below is written in skcms's order so the rounding is the same.
+// Scalar ports of skcms's fast log2, exp2, and pow (src/Transform_inl.h).
+// Written in skcms's exact non-FMA operation order to match baseline x86 libjxl rounding.
 
 float skcms_log2(float x) {
     const std::int32_t bits = std::bit_cast<std::int32_t>(x);
@@ -36,8 +31,7 @@ float skcms_log2(float x) {
 float skcms_exp2(float x) {
     const float fract = x - std::floor(x);
     float fbits = (1.0f * (1 << 23)) * (x + 121.274057500f - 1.490129070f * fract + 27.728023300f / (4.84252568f - fract));
-    // max_ and min_ as skcms writes them: if_then_else(x < y, y, x) and
-    // if_then_else(x > y, y, x); 2139095040 is the bit pattern of +infinity.
+    // Match skcms min_/max_ clamping; 2139095040 is the bit pattern of +infinity.
     fbits = fbits < 0.0f ? 0.0f : fbits;
     fbits = fbits > 2139095040.0f ? 2139095040.0f : fbits;
     return std::bit_cast<float>(static_cast<std::int32_t>(fbits));
@@ -47,7 +41,7 @@ float skcms_pow(float x, float y) {
     return (x == 0.0f || x == 1.0f) ? x : skcms_exp2(skcms_log2(x) * y);
 }
 
-// skcms's parametric curve (apply_tf) for a non-negative x:
+// skcms parametric transfer curve (apply_tf) for x >= 0:
 // x < d ? c*x + f : (a*x + b)^g + e.
 struct SkcmsCurve {
     float g, a, b, c, d, e, f;
@@ -57,16 +51,15 @@ float skcms_apply_tf(const SkcmsCurve& tf, float x) {
     return x < tf.d ? tf.c * x + tf.f : skcms_pow(tf.a * x + tf.b, tf.g) + tf.e;
 }
 
-// The linear curve in libjxl's linear ICC profiles (g = a = c = 1, d = 0).
-// skcms does not see it as the identity, so values go through skcms_pow(x, 1).
+// Linear curve from libjxl's linear ICC profiles (g = a = c = 1, d = 0);
+// skcms does not special-case it as identity, so values still go through skcms_pow(x, 1).
 float skcms_linear(float x) {
     return skcms_pow(x, 1.0f);
 }
 
 // ---------------------------------------------------------------- libjxl ---
-// libjxl's own curves (lib/jxl/cms/transfer_functions-inl.h). Their Highway
-// code computes a 4/4 rational polynomial with MulAdd (fused on AVX2,
-// AVX-512 and NEON, a multiply then an add on SSE4) and an exact division.
+// libjxl transfer curves (lib/jxl/cms/transfer_functions-inl.h): 4/4 rational polynomial
+// evaluated with MulAdd (FMA on AVX2/AVX-512/NEON, separate mul+add on SSE4) and exact division.
 
 float mul_add(float a, float b, float c, bool fused) {
     return fused ? std::fma(a, b, c) : a * b + c;
@@ -90,11 +83,10 @@ float jxl_srgb_to_linear(float x, bool fused) {
                                    6.521209011e-03f};
     constexpr float low_divisor_inverse = 1.0f / 12.92f;
     const float magnitude = x > 0.04045f ? rational_polynomial(x, p, q, fused) : x * low_divisor_inverse;
-    return std::fabs(magnitude);  // the AndNot of the sign bit
+    return std::fabs(magnitude);  // Mirrors Highway's AndNot of the sign bit.
 }
 
-// TF_PQ::DisplayFromEncoded for a non-negative x; 1 is 10000 nits, which is
-// also the picture's intensity target, so the final scaling is by 1.
+// TF_PQ::DisplayFromEncoded for x >= 0 (1.0 = 10000 nits = intensity target, so final scale is 1).
 float jxl_pq_to_linear(float x, bool fused) {
     static constexpr float p[5] = {2.62975656e-04f, -6.23553089e-03f, 7.38602301e-01f, 2.64553172e+00f,
                                    5.50034862e-01f};
@@ -104,8 +96,7 @@ float jxl_pq_to_linear(float x, bool fused) {
     return std::fabs(rational_polynomial(x_plus_x_squared, p, q, fused) * (10000.0f / 10000.0f));
 }
 
-// TF_HLG_Base::DisplayFromEncoded (double maths; copysignf rounds the result
-// to float), for a non-negative e.
+// TF_HLG_Base::DisplayFromEncoded in double precision (rounded to float) for e >= 0.
 float jxl_hlg_to_scene(float e_float) {
     constexpr double a = 0.17883277;
     constexpr double ra = 1.0 / a;
@@ -124,7 +115,7 @@ enum class Curve { identity, skcms_gamma, skcms_tf, jxl_srgb, jxl_pq, jxl_hlg };
 
 struct Reading {
     Curve curve;
-    SkcmsCurve skcms;  // for skcms_gamma (g only) and skcms_tf
+    SkcmsCurve skcms;  // Used for skcms_gamma (g only) and skcms_tf.
     float intensity_target;
 };
 
@@ -158,15 +149,9 @@ std::optional<Reading> reading_of(int transfer, int primaries) {
     }
 }
 
-// skcms's matrix from the source primaries to sRGB's (D65 white) for each
-// primaries code; sRGB's own (1) has none.
-//
-// For PQ and HLG, skcms gets the linear profile JxlCmsInit builds from the
-// description it reads back out of the PNG's ICC profile. A profile without a
-// CICP tag (primaries other than sRGB's, BT.2020's and P3's) stores the
-// primaries as XYZ values, and reading them back rounds them (0.31 comes back
-// as 0.310037), so that matrix differs slightly from the one skcms takes from
-// the original profile.
+// 3x3 matrix from source primaries to sRGB (D65); sRGB (1) needs no matrix.
+// For PQ/HLG (`linear_profile`), JxlCmsInit round-trips non-CICP primaries through XYZ tags in the
+// generated ICC profile, introducing slight rounding differences vs the original profile's matrix.
 std::optional<std::optional<std::array<float, 9>>> matrix_of(int primaries, bool linear_profile) {
     using Matrix = std::array<float, 9>;
     if (linear_profile) {
@@ -182,7 +167,7 @@ std::optional<std::optional<std::array<float, 9>>> matrix_of(int primaries, bool
                 return Matrix{0x1.e10f9cp-1f, 0x1.9ba1cap-5f,  0x1.4e614p-7f,  0x1.22a3dcp-6f, 0x1.ee7912p-1f,
                               0x1.0dbf5ap-6f, -0x1.a2bb2p-10f, -0x1.1da3cp-8f, 0x1.01868cp+0f};
             default:
-                break;  // CICP profiles: the same matrix
+                break;  // CICP profiles use the exact same matrix below.
         }
     }
     switch (primaries) {
@@ -209,9 +194,8 @@ std::optional<std::optional<std::array<float, 9>>> matrix_of(int primaries, bool
     }
 }
 
-// The luminance of each primary that libjxl weighs HLG's OOTF with
-// (GetPrimariesLuminances in jxl_cms.cc), from the primaries as read back out
-// of the ICC profile (see matrix_of).
+// Primary luminance weights for HLG OOTF (GetPrimariesLuminances in jxl_cms.cc),
+// derived from the ICC-round-tripped primaries (see matrix_of).
 std::array<float, 3> hlg_luminances(int primaries) {
     switch (primaries) {
         case 4:
@@ -241,18 +225,17 @@ float curve_value(const Reading& reading, bool has_matrix, float x, bool fused) 
         case Curve::jxl_srgb:
             return jxl_srgb_to_linear(x, fused);
         case Curve::jxl_pq: {
-            // Linear in the picture's primaries; skcms then reads it through
-            // the linear profile's curve when it has a matrix to apply.
+            // Linear in source primaries; apply skcms_linear when a primary-conversion matrix follows.
             const float linear = jxl_pq_to_linear(x, fused);
             return has_matrix ? skcms_linear(linear) : linear;
         }
         case Curve::jxl_hlg:
-            return jxl_hlg_to_scene(x);  // the OOTF and skcms follow per pixel
+            return jxl_hlg_to_scene(x);  // OOTF and skcms matrix are applied per pixel in convert_row().
     }
     return x;
 }
 
-// skcms's matrix stage: each output is m0*r + m1*g + m2*b, left to right.
+// Applies a row-major 3x3 skcms color matrix in left-to-right summation order.
 void apply_matrix(const std::array<float, 9>& m, float& r, float& g, float& b) {
     const float red = m[0] * r + m[1] * g + m[2] * b;
     const float green = m[3] * r + m[4] * g + m[5] * b;
@@ -274,7 +257,7 @@ std::optional<JxlLinearRgb> JxlLinearRgb::make(int transfer, int primaries, bool
     result.matrix_ = *matrix;
     result.intensity_target_ = reading->intensity_target;
     auto curve = std::make_shared<std::vector<float>>(65536);
-    // libjxl's sample scaling: the 16-bit value times 1/65535 in float.
+    // Match libjxl's 16-bit sample normalization: sample * (1.0f / 65535.0f).
     const float scale = 1.0f / 65535.0f;
     for (std::uint32_t sample = 0; sample < 65536; ++sample) {
         (*curve)[sample] =
@@ -283,8 +266,7 @@ std::optional<JxlLinearRgb> JxlLinearRgb::make(int transfer, int primaries, bool
     result.curve_ = std::move(curve);
 
     if (reading->curve == Curve::jxl_hlg) {
-        // ApplyHlgOotf's gamma for the picture's intensity target (1000 nits:
-        // outside 295..305, so the OOTF runs).
+        // Forward HLG OOTF gamma for 1000-nit target (outside 295..305, so OOTF is active).
         const float target = reading->intensity_target;
         const float gamma = 1.2f * std::pow(1.111f, std::log2(target * 1e-3f));
         result.hlg_ = HlgOotf{hlg_luminances(primaries), gamma - 1};
@@ -308,8 +290,7 @@ void JxlLinearRgb::convert_row(const std::uint16_t* rgb48, std::size_t width, fl
         }
         return;
     }
-    // HLG: ApplyHlgOotf (forward, gamma > 1 so no highlight clamp) on the
-    // scene light, then skcms with the linear profile.
+    // HLG path: apply forward OOTF (gamma > 1, no highlight clamp) to scene-linear RGB, then linear ICC + matrix.
     const std::array<float, 3>& l = hlg_->luminances;
     for (std::size_t x = 0; x < width; ++x) {
         float r = curve[rgb48[3 * x]];

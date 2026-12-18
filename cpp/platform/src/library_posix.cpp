@@ -1,4 +1,4 @@
-// DynamicLibrary on Linux and macOS: dlopen.
+// POSIX DynamicLibrary implementation via dlopen/dlsym.
 #include "vml/platform/library.h"
 
 #include <dlfcn.h>
@@ -22,8 +22,7 @@ DynamicLibrary DynamicLibrary::system(const std::string& name) {
     DynamicLibrary library;
     library.path_ = path_from_text(name);
     library.path_text_ = name;
-    // A name without a folder: the system's loader looks for it in its usual
-    // places.
+    // Pass bare library name so the system dynamic linker searches standard paths.
     library.handle_ = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (library.handle_ == nullptr) {
         const char* why = dlerror();
@@ -56,17 +55,16 @@ DynamicLibrary& DynamicLibrary::operator=(DynamicLibrary&& other) noexcept {
 
 DynamicLibrary::Function DynamicLibrary::find(const char* name) const {
     void* const address = dlsym(handle_, name);
-    // POSIX makes an object pointer from dlsym usable as a function pointer;
-    // copying it, rather than casting it, keeps ISO C++'s pedantic checks quiet.
+    // POSIX guarantees void* from dlsym() converts to a function pointer;
+    // memcpy avoids ISO C++ -Wpedantic warnings on object-to-function casts.
     Function function = nullptr;
     std::memcpy(&function, &address, sizeof function);
     return function;
 }
 
 bool DynamicLibrary::keep_loaded() const {
-    // Opened again by the name it was loaded by (its absolute path; a system
-    // library's bare name), without loading it, and marked never to be
-    // unloaded. The reference this takes is never let go.
+    // Re-open without loading and mark RTLD_NODELETE so future dlclose() calls
+    // never unmap the library. Intentionally leaks the extra handle reference.
     const std::string name = path_.has_parent_path() ? std::filesystem::absolute(path_).string() : path_text_;
     return handle_ != nullptr && dlopen(name.c_str(), RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE) != nullptr;
 }

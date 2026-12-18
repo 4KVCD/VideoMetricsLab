@@ -34,14 +34,11 @@
 
 namespace vml::app {
 
-// ======================================================= the minimize, maximize
-// and close buttons
+// ============================================================= Caption buttons
 
-// One of the bar's three buttons on its right, drawn as Windows 11 draws
-// them: a glyph, a light wash on hover (red for close). The maximize button
-// is a maximize button to Windows (HTMAXBUTTON, for its snap layouts), whose
-// pointer then comes as the window's non-client messages: TitleBar sets its
-// hover and press from them (set_hot, set_pressed).
+// Windows 11-style minimize, maximize/restore, or close button. Because
+// maximize reports HTMAXBUTTON for Windows 11 Snap Layouts, pointer events
+// arrive as Win32 non-client messages and TitleBar drives set_hot()/set_pressed().
 class CaptionButton : public QAbstractButton {
 public:
     CaptionButton(QString glyph, bool close, QWidget* parent) : QAbstractButton(parent), close_(close) {
@@ -62,9 +59,7 @@ public:
         }
     }
     bool pressed() const { return pressed_; }
-    // Windows' own size at 100 % text size, larger with the text
-    // (theme::text_scale) so that a larger title fits; Windows' own title
-    // bars keep theirs.
+    // Standard 46x32 Windows caption size at 100%, scaled with text_scale().
     QSize sizeHint() const override { return QSize(theme::scaled(46), theme::scaled(32)); }
 
 protected:
@@ -101,7 +96,7 @@ private:
     bool pressed_ = false;
 };
 
-// =================================================================== the bar
+// =================================================================== TitleBar
 
 namespace {
 
@@ -112,19 +107,18 @@ const QString maximize_glyph = QStringLiteral("\uE922");
 const QString restore_glyph = QStringLiteral("\uE923");
 const QString close_glyph = QStringLiteral("\uE8BB");
 
-// The window's native window, or none while it is being made: winId()
-// would make it, inside the messages of its making.
+// Returns the existing HWND without creating one (calling winId() during
+// window creation can trigger re-entrant native messages).
 HWND hwnd_of(const QWidget* window) { return reinterpret_cast<HWND>(window->internalWinId()); }
 
-// The window kept off the screen by the desktop compositor, or given back to
-// it; Windows treats it as shown all the while (DWMWA_CLOAK).
+// Cloaks or uncloaks the window in DWM so it stays hidden on screen while
+// Windows still treats it as shown and active.
 void set_cloaked(HWND hwnd, bool cloaked) {
     const BOOL value = cloaked ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &value, sizeof(value));
 }
 
-// What the window's frame adds to its client area on each side, in physical
-// pixels.
+// Returns the non-client frame thickness on each side in physical pixels.
 RECT frame_margins(HWND hwnd) {
     RECT outer{};
     RECT client{};
@@ -134,8 +128,8 @@ RECT frame_margins(HWND hwnd) {
     return {client.left - outer.left, client.top - outer.top, outer.right - client.right, outer.bottom - client.bottom};
 }
 
-// The window's icon at 16 pixels: its own, or else the program's (IDI_ICON1,
-// VideoMetricsLab.rc), which Qt gives Windows but not the window.
+// Loads a 16dp window icon from QWidget::windowIcon(), falling back to the
+// executable's IDI_ICON1 resource (VideoMetricsLab.rc).
 QPixmap icon_pixmap(const QWidget* window) {
     const double ratio = window->devicePixelRatioF();
     const int size = qRound(16 * ratio);
@@ -154,11 +148,11 @@ QPixmap icon_pixmap(const QWidget* window) {
 }  // namespace
 
 bool TitleBar::wanted() {
-    // Windows' own windows: not offscreen (the tests), where there are none.
+    // Only on the real Windows QPA platform (not offscreen unit tests).
     if (QGuiApplication::platformName() != QLatin1String("windows")) {
         return false;
     }
-    return !theme::system_contrast();  // in a contrast theme, the system's bar in its colours
+    return !theme::system_contrast();  // keep native title bar in high-contrast themes
 }
 
 TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(window), dialog_(dialog) {
@@ -171,8 +165,8 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
     icon_ = new QLabel;
     icon_->setFixedSize(16, 16);
     icon_->setToolTip(app::tr("Window menu (Alt+Space)"));
-    icon_->setAccessibleName(icon_->toolTip());  // a click opens the menu: named for a screen reader too
-    icon_->installEventFilter(this);  // a click opens the system menu
+    icon_->setAccessibleName(icon_->toolTip());  // expose clickable icon to screen readers
+    icon_->installEventFilter(this);  // click opens the Win32 system menu
     row->addWidget(icon_);
     title_ = new QLabel;
     title_->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -181,7 +175,7 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
 
     auto* captions = new QHBoxLayout;
     captions->setSpacing(0);
-    if (!dialog_) {  // a dialog's bar: its title and close alone
+    if (!dialog_) {  // dialogs only show icon, title, and close
         buttons_ = new TitleButtons;
         row->addWidget(buttons_);
         row->addSpacing(6);
@@ -190,11 +184,9 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
         minimize_->setAccessibleName(app::tr("Minimize"));
         connect(minimize_, &QAbstractButton::clicked, window_, &QWidget::showMinimized);
         maximize_ = new CaptionButton(maximize_glyph, false, this);
-        // A click on it with the pointer comes as the window's non-client
-        // messages (native_event: it is HTMAXBUTTON to Windows) and never
-        // reaches Qt as a click; this is for everything else that presses it:
-        // Narrator, Voice Access and other UI Automation clients
-        // (InvokePattern), which click it as they do Minimize and Close.
+        // Mouse clicks arrive via Win32 non-client messages (HTMAXBUTTON), not
+        // Qt's clicked() signal; this handler serves UI Automation clients
+        // (Narrator, Voice Access) that invoke the button via InvokePattern.
         connect(maximize_, &QAbstractButton::clicked, window_,
                 [this] { window_->isMaximized() ? window_->showNormal() : window_->showMaximized(); });
         captions->addWidget(minimize_);
@@ -213,25 +205,21 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
     show_window_state();
 }
 
-// The hints that give the window the app's own bar in place of Windows'.
+// Flags that let the app draw into the title bar area without a native caption.
 constexpr Qt::WindowFlags bar_hints = Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
 
 void TitleBar::prepare() {
-    // No title, icon or buttons of Qt's own: the bar is the app's. Asked for
-    // before the native window is made, which these choose the kind of.
-    // The main window takes the bar's hints only once it is shown (attach):
-    // with Qt::ExpandedClientAreaHint, Qt shows a helper window of its own as
-    // the native window is made, and that first ShowWindow used up the one
-    // right Windows gives a program started from Explorer to come to the
-    // front. The window then opened behind Explorer, which kept the keys.
-    // A dialog opens from a window already in front: it takes them at once.
-    // The main window's hints are set on its QWindow alone: its
-    // QWidget::windowFlags() does not hold them, and a later setWindowFlags()
-    // call on it would drop them.
+    // Request a frameless-caption window before native HWND creation.
+    // For the main window, defer `bar_hints` until attach(): with
+    // ExpandedClientAreaHint set upfront, Qt shows an internal helper window
+    // during HWND creation that consumes Windows' one-shot foreground launch
+    // right, causing the app to open behind Explorer. Dialogs open from an
+    // already-foreground window so they take `bar_hints` immediately.
+    // Note: main-window `bar_hints` are later applied on QWindow directly, so
+    // calling QWidget::setWindowFlags() afterward would drop them.
     window_->setWindowFlags(dialog_ ? Qt::Dialog | Qt::CustomizeWindowHint | bar_hints
                                     : Qt::Window | Qt::CustomizeWindowHint);
-    // The bar goes where Qt's own would have been: the window's contents
-    // are not kept below it (Qt's safe area, for a bar of its own).
+    // Allow our TitleBar to occupy Qt's top safe-area inset.
     window_->setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
 }
 
@@ -240,23 +228,16 @@ void TitleBar::attach() {
         return;
     }
     attached_ = true;
-    window_->winId();  // made by now (the first showEvent); made here if not
+    window_->winId();  // ensure native HWND exists
     give_back_styles();
     if (!dialog_) {
-        // The bar's hints once the window is on screen and in front (prepare):
-        // after show() returns, then the window made active again, as the
-        // helper window Qt shows for them takes the front. Qt sets the native
-        // styles again for new flags, so they are given back once more.
-        // Qt keeps the window's outer rect as its frame shrinks by Windows'
-        // caption, so the client area grew by it (31 px at 100 %) at every
-        // start, the saved size with it; and the new styles drop
-        // WS_MAXIMIZE, so a window closed maximized came back as a
-        // screen-sized normal one. The window's placement from before is
-        // set again instead, its normal rect fitted to the new frame: the
-        // same client area, maximized if it was.
-        // Until it has drawn itself with them the window is cloaked: shown and
-        // in front, but not on screen. Uncloaked, it opened with Windows' own
-        // caption over an empty client area, then moved up by the caption.
+        // Apply `bar_hints` on the next event-loop turn after show() brings the
+        // window to the foreground, then re-activate and restore Win32 styles.
+        // Removing the native caption shrinks the top frame, which would
+        // otherwise grow the client area by ~31px on each launch and drop
+        // WS_MAXIMIZE; preserve exact client size and maximized state via
+        // WINDOWPLACEMENT. Cloak the window in DWM until the first expose paints
+        // so the user never sees a brief native caption flash.
         set_cloaked(hwnd_of(window_), true);
         cloaked_ = true;
         QTimer::singleShot(0, window_, [this] {
@@ -280,9 +261,8 @@ void TitleBar::attach() {
             place.flags = 0;
             SetWindowPlacement(hwnd, &place);
             window_->activateWindow();
-            // Shown once its next expose is drawn (eventFilter): uncloaked
-            // now, its first frame on screen was an empty white one. At the
-            // latest after half a second, should no expose come.
+            // Wait for the next expose paint before uncloaking to avoid a blank
+            // white frame; fall back to a 500 ms safety timeout.
             handle->installEventFilter(this);
             QTimer::singleShot(500, this, [this] { uncloak(); });
         });
@@ -300,7 +280,7 @@ void fit_shown_frame(QWidget* window) {
     if (hwnd == nullptr || IsZoomed(hwnd) || IsIconic(hwnd) || window->isFullScreen()) {
         return;
     }
-    // All in physical pixels: the app is per-monitor DPI aware.
+    // All coordinates are in physical pixels (per-monitor DPI aware).
     RECT outer{};
     RECT seen{};
     if (!GetWindowRect(hwnd, &outer) ||
@@ -330,15 +310,13 @@ void TitleBar::uncloak() {
     if (QWindow* handle = window_->windowHandle()) {
         handle->removeEventFilter(this);
     }
-    DwmFlush();  // what was drawn reaches the compositor first
+    DwmFlush();  // ensure the painted frame reaches DWM before uncloaking
     set_cloaked(hwnd_of(window_), false);
 }
 
 void TitleBar::give_back_styles() {
-    // Without a title or buttons asked for, Qt makes the window without the
-    // styles Windows' own behaviours look for: given back, double-clicking
-    // the bar maximizes, the window snaps and the taskbar minimizes it. Qt
-    // draws nothing for them: its own bar is not asked for.
+    // Restore Win32 styles omitted by CustomizeWindowHint so Windows provides
+    // double-click maximize, Aero Snap, and taskbar minimize/restore.
     const HWND hwnd = hwnd_of(window_);
     const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     SetWindowLongPtrW(hwnd, GWL_STYLE,
@@ -350,11 +328,11 @@ void TitleBar::give_back_styles() {
 int resize_edge(QPoint point, QSize client, int edge_x, int edge_y) {
     const bool near_left = point.x() < edge_x;
     const bool near_right = point.x() >= client.width() - edge_x;
-    if (point.y() < edge_y) {  // the top: a band inside, nothing above the bar
+    if (point.y() < edge_y) {  // inner top band (no outer border above bar)
         return near_left ? HTTOPLEFT : near_right ? HTTOPRIGHT : HTTOP;
     }
     const bool near_bottom = point.y() >= client.height() - edge_y;
-    if (point.x() < 0) {  // the rest: Windows' border, outside the client area
+    if (point.x() < 0) {  // outer invisible Windows resize borders
         return near_bottom ? HTBOTTOMLEFT : HTLEFT;
     }
     if (point.x() >= client.width()) {
@@ -367,20 +345,16 @@ int resize_edge(QPoint point, QSize client, int edge_x, int edge_y) {
 }
 
 int TitleBar::hit_test(QPoint native) const {
-    // Every point of the window is answered here: left to Qt, a window with
-    // Qt::ExpandedClientAreaHint and CustomizeWindowHint has its hit test
-    // answered by QWindowsWindow::handleNonClientHitTest, which makes a
-    // mouse press or release of its own wherever the buttons' state has
-    // changed since it last looked (GetAsyncKeyState), besides the one
-    // Windows sends: every click came twice (Qt 6.12, QTBUG-152532;
-    // AetherSDR's PR #6328 found the same).
+    // Handle WM_NCHITTEST for every point in the window: delegating to Qt 6.12's
+    // QWindowsWindow::handleNonClientHitTest synthesizes extra mouse press/release
+    // events from GetAsyncKeyState whenever button state changes, causing every
+    // click to fire twice (QTBUG-152532).
     const HWND hwnd = hwnd_of(window_);
     POINT point{native.x(), native.y()};
     ScreenToClient(hwnd, &point);
     RECT client;
     GetClientRect(hwnd, &client);
-    // The edges resize, unless maximized or full screen (resize_edge), or a
-    // dialog, which keeps its size.
+    // Allow resizing on normal (non-dialog, non-maximized, non-fullscreen) windows.
     if (!dialog_ && !window_->isMaximized() && !window_->isFullScreen()) {
         const UINT dpi = GetDpiForWindow(hwnd);
         const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -394,7 +368,7 @@ int TitleBar::hit_test(QPoint native) const {
     const double ratio = window_->devicePixelRatioF();
     const QPoint local = mapFrom(window_, QPoint(qRound(point.x / ratio), qRound(point.y / ratio)));
     if (!rect().contains(local)) {
-        return HTCLIENT;  // the window's contents, below the bar
+        return HTCLIENT;  // window body below the title bar
     }
     const QWidget* child = childAt(local);
     if (child != nullptr && child == maximize_) {
@@ -402,10 +376,10 @@ int TitleBar::hit_test(QPoint native) const {
     }
     for (const QWidget* widget = child; widget != nullptr && widget != this; widget = widget->parentWidget()) {
         if (qobject_cast<const QAbstractButton*>(widget) != nullptr || widget == icon_) {
-            return HTCLIENT;  // the app's: its buttons, the icon's menu
+            return HTCLIENT;  // interactive title-bar buttons and window icon
         }
     }
-    return HTCAPTION;  // the rest drags the window
+    return HTCAPTION;  // draggable title-bar area
 }
 
 void TitleBar::show_system_menu(QPoint at) {
@@ -440,8 +414,7 @@ bool TitleBar::native_event(void* message, qintptr* result) {
         *result = hit_test(QPoint(static_cast<short>(LOWORD(msg->lParam)), static_cast<short>(HIWORD(msg->lParam))));
         return true;
     case WM_NCMOUSEMOVE:
-        // The maximize button's pointer, which Windows has while it is a
-        // maximize button to it.
+        // Track non-client hover over HTMAXBUTTON for our custom maximize button.
         if (maximize_ == nullptr) {
             return false;
         }
@@ -463,7 +436,7 @@ bool TitleBar::native_event(void* message, qintptr* result) {
     case WM_NCLBUTTONDOWN:
     case WM_NCLBUTTONDBLCLK:
         if (msg->wParam == HTMAXBUTTON) {
-            maximize_->set_pressed(true);  // Windows' own would draw a button of its own over the bar
+            maximize_->set_pressed(true);  // suppress Windows painting a native button over ours
             *result = 0;
             return true;
         }
@@ -486,8 +459,8 @@ bool TitleBar::native_event(void* message, qintptr* result) {
         }
         return false;
     case WM_SYSKEYDOWN:
-        // Alt+Space. Qt shows a menu of its own for it, with Minimize and
-        // Maximize off, as the window asked Qt for no buttons.
+        // Handle Alt+Space ourselves; Qt's default menu disables Minimize/Maximize
+        // because CustomizeWindowHint omits those button flags.
         if (msg->wParam == VK_SPACE) {
             const double ratio = window_->devicePixelRatioF();
             const QPoint corner = mapTo(window_, QPoint(0, height()));
@@ -499,7 +472,7 @@ bool TitleBar::native_event(void* message, qintptr* result) {
         }
         return false;
     case WM_WINDOWPOSCHANGED:
-        // Moved or resized: where its area is now, if not maximized (place).
+        // Track normal client geometry after moves/resizes.
         note_place(false);
         return false;
     default:
@@ -532,7 +505,7 @@ bool TitleBar::eventFilter(QObject* watched, QEvent* event) {
             break;
         }
     } else if (cloaked_ && watched == window_->windowHandle() && event->type() == QEvent::Expose) {
-        // Uncloaked once Qt has drawn this expose: the next turn of the loop.
+        // Uncloak on the next event-loop turn after Qt finishes painting the expose.
         QTimer::singleShot(0, this, [this] { uncloak(); });
     } else if (watched == icon_ && event->type() == QEvent::MouseButtonPress) {
         const double ratio = window_->devicePixelRatioF();
@@ -556,7 +529,7 @@ void TitleBar::show_window_state() {
 }
 
 void TitleBar::show_active() {
-    // An inactive window's title and glyphs dimmed, as Windows' own are.
+    // Dim title text when the window is inactive, matching native Windows bars.
     const QColor text = palette().windowText().color();
     QPalette colours = title_->palette();
     colours.setColor(QPalette::WindowText, window_->isActiveWindow() ? text : faded(text, 0.45));
@@ -564,7 +537,7 @@ void TitleBar::show_active() {
     update();
 }
 
-// ----------------------------------------------------------- the window's place
+// ----------------------------------------------------------- Window placement
 
 std::string place_text(const WindowPlace& place) {
     const QRect& area = place.client;
@@ -573,7 +546,7 @@ std::string place_text(const WindowPlace& place) {
 }
 
 std::optional<WindowPlace> place_from_text(const std::string& text) {
-    // Five whole numbers, separated as place_text separates them, and nothing else.
+    // Parse exact "left,top,width,height@dpi" with positive width, height, and DPI.
     int numbers[5]{};
     const char* at = text.data();
     const char* const end = text.data() + text.size();
@@ -600,7 +573,7 @@ QRect outer_for_client(const QRect& client, const QMargins& frame) { return clie
 
 namespace {
 
-// The window's client area on the screen, in physical pixels.
+// Returns the window's client rectangle in physical screen coordinates.
 QRect client_on_screen(HWND hwnd) {
     RECT client{};
     GetClientRect(hwnd, &client);
@@ -624,7 +597,7 @@ void TitleBar::measure_place() {
     const QRect client = client_on_screen(hwnd);
     frame_ = QMargins(client.left() - outer.left, client.top() - outer.top,
                       outer.right - (client.left() + client.width()), outer.bottom - (client.top() + client.height()));
-    // Not yet shown: where Qt opens it, maximized or not, if not set again.
+    // Record initial geometry even while hidden, as a baseline if not overridden.
     note_place(true);
 }
 
@@ -635,19 +608,12 @@ void TitleBar::apply_place() {
     if (!measured_ || !saved || hwnd == nullptr) {
         return;
     }
-    // Qt's own place (restoreGeometry) is a few pixels off. For a window
-    // with Qt::ExpandedClientAreaHint, Qt (6.12) reckons the frame from the
-    // window's styles at each move or resize: 2 px less than their frame at
-    // the sides and bottom, the rest of the height at the top, so 5, 3, 5
-    // and 5 px at 100 %, where the frame Windows gives the window adds 8, 0,
-    // 8 and 8 px. So the area Qt saves is not the window's; and the window
-    // it makes from it is reckoned with yet another frame, the styles' 7 px
-    // a side. Closed and opened again, the window moved 3 px down and grew
-    // 4 px wider each time; closed maximized, its normal place moved 10 px
-    // down and lost 8 px of height. Set here once shown, with the frame Windows gave
-    // it, its area is the one it was closed with: on the screen it was on,
-    // at the DPI it had there; Qt's place otherwise. (Set before it is
-    // shown, Qt puts its own place back as it shows the window.)
+    // Qt 6.12's restoreGeometry() drifts by several pixels per launch with
+    // ExpandedClientAreaHint because Qt estimates frame margins from window
+    // styles (5,3,5,5 px at 100%) instead of Windows' actual margins (8,0,8,8 px),
+    // shifting the window down/wider each start (and shifting rcNormalPosition
+    // when closed maximized). Apply the exact saved client rect once shown using
+    // our measured frame margins, provided the target monitor and DPI still match.
     const QRect& area = saved->client;
     const RECT wanted{area.left(), area.top(), area.left() + area.width(), area.top() + area.height()};
     const HMONITOR monitor = MonitorFromRect(&wanted, MONITOR_DEFAULTTONULL);
@@ -657,8 +623,7 @@ void TitleBar::apply_place() {
     }
     const QRect place = outer_for_client(area, frame_);
     if (IsZoomed(hwnd)) {
-        // Maximized: the place it is restored to, in the work area's
-        // coordinates, as Windows keeps it.
+        // For maximized windows, update rcNormalPosition in work-area coordinates.
         MONITORINFO screen{};
         screen.cbSize = sizeof(screen);
         GetMonitorInfoW(monitor, &screen);
@@ -699,7 +664,7 @@ void TitleBar::changeEvent(QEvent* event) {
     if (event->type() == QEvent::PaletteChange) {
         show_active();
     }
-    if (event->type() == QEvent::FontChange) {  // a new text size: the bar's height, and its buttons'
+    if (event->type() == QEvent::FontChange) {  // rescale bar and buttons for new text size
         setFixedHeight(theme::scaled(bar_height));
         for (QAbstractButton* button : findChildren<QAbstractButton*>()) {
             button->updateGeometry();

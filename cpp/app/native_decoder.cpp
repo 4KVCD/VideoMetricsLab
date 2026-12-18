@@ -45,16 +45,12 @@ namespace vml::app {
 
 namespace {
 
-// The most frames of one video held outside its decoder: those ready to be
-// taken, the playback pool's, and the presenter's, those waiting and the one
-// being drawn, which after a seek are no longer among the pool's. While a
-// video plays, the pool's and the ready frame are all that is held.
+// Maximum frames of one video held outside its decoder (decoder ready + pool
+// kept + presenter waiting + 1 currently being drawn).
 constexpr int held_frames = static_cast<int>(decoder_ready_frames + pool_kept_frames + presenter_waiting_frames + 1);
 
-// A seek in a raw stream to a frame up to this far ahead decodes on to it:
-// sooner than starting again at a keyframe (VVdeC decodes a 4K VVC stream at
-// about 13 s of video a second here), and it reads no headers past where
-// decoding is.
+// Threshold for forward-decoding a raw/counted stream instead of seeking to a
+// keyframe (decoding <=5 s forward avoids scanning ahead for headers).
 constexpr std::int64_t counted_decode_on_ns = 5'000'000'000;
 
 QString error_text(int code) {
@@ -63,9 +59,7 @@ QString error_text(int code) {
     return QString::fromUtf8(text.data());
 }
 
-// Whether FFmpeg decodes `codec` on the GPU with `device`'s video decoding,
-// giving its pictures as `pictures`, on a device the app hands it. Each
-// platform's decodes_on_gpu below names its own device and pictures.
+// Returns true if `codec` supports hardware decoding via `device` outputting `pictures`.
 bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pictures) {
     for (int index = 0;; ++index) {
         const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
@@ -80,14 +74,10 @@ bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pic
 }
 
 #ifdef _WIN32
-// The most pictures an HEVC stream's decoder keeps at once (its decoded
-// picture buffer, MaxDpbSize), from its level and picture size as H.265's
-// Annex A.4.2 limits them; 16, the most the standard allows, where the
-// level is not one it lists or allows no picture that large (the level is
-// then wrong, and limits nothing).
+// Compute HEVC MaxDpbSize from level and coded picture size (H.265 Annex A.4.2),
+// defaulting to the standard maximum (16) if level is unknown or exceeded.
 int hevc_buffered_pictures(const AVCodecContext& context) {
-    // The level's largest picture in luma samples (Table A.8), by
-    // general_level_idc (30 times the level).
+    // MaxLumaPs (Table A.8) keyed by general_level_idc (30 * level).
     static const std::map<int, long long> max_luma_samples{
         {30, 36864},     {60, 122880},    {63, 245760},    {90, 552960},    {93, 983040},
         {120, 2228224},  {123, 2228224},  {150, 8912896},  {153, 8912896},  {156, 8912896},
@@ -112,14 +102,8 @@ int hevc_buffered_pictures(const AVCodecContext& context) {
     return buffers;
 }
 
-// The surfaces an HEVC or AV1 decoder uses at most: the pictures it refers
-// to and the one being decoded, which FFmpeg makes before it lets go of the
-// pictures no longer referred to. An HEVC stream's level limits the pictures
-// it keeps, the one being decoded among them (a 4K one at level 5.1, 6); AV1
-// refers to 8. Nothing for other codecs: FFmpeg's H.264 decoder can hold
-// back more frames than the level allows when a stream does not say how far
-// its frames are reordered, and its VP9 decoder keeps earlier frames beside
-// the ones referred to.
+// Tight surface count (DPB + 1 active decode surface) for HEVC and AV1;
+// returns nullopt for other codecs so FFmpeg uses its own conservative pool.
 std::optional<int> decoder_surfaces(const AVCodecContext& context) {
     switch (context.codec_id) {
     case AV_CODEC_ID_HEVC:
@@ -131,8 +115,7 @@ std::optional<int> decoder_surfaces(const AVCodecContext& context) {
     }
 }
 
-// Gives `context` a pool of `surfaces` Direct3D 11 surfaces, set up as
-// FFmpeg sets up its own. Where it cannot, FFmpeg makes its own, larger.
+// Pre-allocate a D3D11 surface pool of `surfaces` frames on `context`.
 void make_pool(AVCodecContext* context, int surfaces) {
     AVBufferRef* frames = nullptr;
     if (avcodec_get_hw_frames_parameters(context, context->hw_device_ctx, AV_PIX_FMT_D3D11, &frames) < 0) {
@@ -147,15 +130,8 @@ void make_pool(AVCodecContext* context, int surfaces) {
     context->hw_frames_ctx = frames;
 }
 
-// FFmpeg's choice of pictures: Direct3D 11's, or none (the decoder then
-// fails, and the video is decoded in software). The stream is known by now
-// (its level and size), and FFmpeg makes its surfaces after this returns:
-// as many as the decoder uses and held_frames more. FFmpeg's own pool,
-// which other codecs get, has four work surfaces, of which decoding needs
-// one, and one for each picture a stream can refer to, 16 for H.264 and
-// HEVC and 8 for AV1 and VP9 (decode.c, ff_decode_get_hw_frames_ctx;
-// dxva2.c, ff_dxva2_common_frame_params), and held_frames more
-// (extra_hw_frames).
+// FFmpeg get_format callback: select D3D11VA (sizing the surface pool tightly
+// for HEVC/AV1), or return AV_PIX_FMT_NONE to trigger software fallback.
 AVPixelFormat direct3d_format(AVCodecContext* context, const AVPixelFormat* formats) {
     for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
         if (*format == AV_PIX_FMT_D3D11) {
@@ -168,20 +144,16 @@ AVPixelFormat direct3d_format(AVCodecContext* context, const AVPixelFormat* form
     return AV_PIX_FMT_NONE;
 }
 
-// Whether FFmpeg decodes `codec` with Direct3D 11's video decoding.
 bool decodes_on_gpu(const AVCodec* codec) { return decodes_with(codec, AV_HWDEVICE_TYPE_D3D11VA, AV_PIX_FMT_D3D11); }
 
-// Textures for frames (a picture decoded in software, a picture scaled
-// down), each reused once let go. All those made are kept until the size or
-// format asked for changes: they number at most the frames held at once
-// (held_frames).
+// Pool of reusable D3D11 textures (for software uploads or downscaled outputs),
+// reset whenever requested dimensions or format change.
 class UploadTextures : public std::enable_shared_from_this<UploadTextures> {
 public:
     UploadTextures(ComPtr<ID3D11Device> device, UINT bind = D3D11_BIND_SHADER_RESOURCE)
         : device_(std::move(device)), bind_(bind) {}
 
-    // A texture of `width` x `height` in `format`, held until the returned
-    // pointer goes.
+    // Acquire a `width` x `height` texture in `format`; returns to pool on release.
     std::shared_ptr<ID3D11Texture2D> take(int width, int height, DXGI_FORMAT format) {
         ComPtr<ID3D11Texture2D> texture;
         {
@@ -236,29 +208,22 @@ private:
     DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
 };
 
-// Scales the source's pictures down to the test video's size with Direct3D
-// 11's video processor, cropped first, keeping their format and colours.
+// Crops and downscales reference frames to the test video's size via D3D11
+// VideoProcessor, preserving pixel format and colour space.
 //
-// The processor is given only the part of each picture it scales: the crop,
-// copied on the GPU into a texture of its own size (on NV12's and P010's
-// even sizes, so up to a column and a row more). NVIDIA's processor (driver
-// 621.24), scaling down, filters what lies left and right of the source
-// rectangle into the output's first and last columns: a decoder's padding
-// past the picture (FFmpeg's D3D11VA aligns HEVC's textures to 128), or the
-// black bars a crop leaves out. And it takes no texture bound only for
-// shaders, as a picture decoded in software is uploaded (E_INVALIDARG for
-// the input view).
+// Copies the crop region into an exact-sized intermediate texture first:
+// NVIDIA's VideoProcessor (driver 621.24) bleeds pixels outside SourceRect
+// (decoder padding or black bars) into edge columns, and rejects textures
+// bound only as SHADER_RESOURCE (E_INVALIDARG).
 class Downscaler {
 public:
-    // Pictures `crop` of a `picture` (width and height from its texture's
-    // top left, even), to `output` in `format`; throws std::runtime_error
-    // when the GPU cannot. Its colour space is left as it is, the same in
-    // and out, so that only the size changes. Don't tell it HDR10's on both
-    // sides: NVIDIA's processor (driver 616.92) then writes no picture at all.
+    // Create a scaler cropping `crop` from `picture` to `output` in `format`.
+    // Leaves colour space unset (passthrough) because NVIDIA driver 616.92
+    // outputs blank frames when HDR10 is set on both input and output.
     Downscaler(ID3D11Device* device, ID3D11DeviceContext* context, Size picture, RECT crop, Size output,
                DXGI_FORMAT format)
         : context_(context), picture_(picture), crop_(crop), output_(output), format_(format) {
-        // The crop, widened to even edges, inside the picture: what is copied.
+        // Align copy box to even NV12/P010 coordinates within `picture`.
         box_ = D3D11_BOX{static_cast<UINT>(std::max(0L, crop.left) & ~1L),
                          static_cast<UINT>(std::max(0L, crop.top) & ~1L),
                          0,
@@ -268,7 +233,7 @@ public:
         if (box_.right <= box_.left || box_.bottom <= box_.top) {
             throw std::runtime_error("an empty crop");
         }
-        // The crop in the copy.
+        // Crop rect relative to the copied intermediate texture.
         source_ = RECT{crop.left - static_cast<LONG>(box_.left), crop.top - static_cast<LONG>(box_.top),
                        crop.right - static_cast<LONG>(box_.left), crop.bottom - static_cast<LONG>(box_.top)};
         if (FAILED(device->QueryInterface(IID_PPV_ARGS(&video_device_))) ||
@@ -294,14 +259,13 @@ public:
                                                    D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
     }
 
-    // Whether it was made for pictures like these: a stream may change its
-    // size or depth without its decoder being made again.
+    // Returns true if this scaler matches the given picture size, crop, and format.
     bool fits(Size picture, RECT crop, DXGI_FORMAT format) const {
         return picture == picture_ && format == format_ && crop.left == crop_.left && crop.top == crop_.top &&
                crop.right == crop_.right && crop.bottom == crop_.bottom;
     }
 
-    // `texture`'s picture `subresource`, scaled; with the device's lock held.
+    // Scale `texture` slice `subresource` (caller must hold the device lock).
     std::shared_ptr<ID3D11Texture2D> scale(ID3D11Texture2D* texture, unsigned subresource) {
         std::shared_ptr<ID3D11Texture2D> output = outputs_->take(output_.first, output_.second, format_);
         if (!output) {
@@ -355,7 +319,7 @@ private:
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator_;
     ComPtr<ID3D11VideoProcessor> processor_;
     std::shared_ptr<UploadTextures> outputs_;
-    // The crops copied to their own size, for the processor.
+    // Intermediate textures holding cropped inputs for the video processor.
     std::shared_ptr<UploadTextures> inputs_;
     Size picture_;
     RECT crop_;
@@ -365,10 +329,8 @@ private:
     RECT source_{};
 };
 #else
-// FFmpeg's choice of pictures on macOS: VideoToolbox's, for 4:2:0 video of 8
-// or 10 bits, which it gives in NV12's or P010's layout, as the presenter
-// draws them; else none (the decoder then fails, and the video is decoded in
-// software, as on Windows for a GPU without the video's decoder).
+// FFmpeg get_format callback on macOS: select VideoToolbox for 8/10-bit 4:2:0
+// formats the Metal presenter supports, or return AV_PIX_FMT_NONE for software fallback.
 AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* formats) {
     const AVPixelFormat software = context->sw_pix_fmt;
     const bool drawn = software == AV_PIX_FMT_YUV420P || software == AV_PIX_FMT_YUVJ420P ||
@@ -382,7 +344,6 @@ AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* 
     return AV_PIX_FMT_NONE;
 }
 
-// Whether FFmpeg decodes `codec` with VideoToolbox.
 bool decodes_on_gpu(const AVCodec* codec) {
     return decodes_with(codec, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, AV_PIX_FMT_VIDEOTOOLBOX);
 }
@@ -394,19 +355,14 @@ namespace {
 
 enum class CountedCodec { hevc, vvc, h264 };
 
-// The keyframes of an HEVC, VVC or H.264 video in a container whose packets
-// repeat timestamps (always_counted_), whose frames are counted from its start:
-// each keyframe's place in the file, its time and the number of the first
-// frame a decoder starting there gives. Counted from the packets' NAL
-// headers, as a raw stream's are (raw_keyframes.h; H264Keyframes for
-// H.264, whose leading pictures are told by their times), without decoding; read
-// as far as a seek needs, once for the process. Without it, each seek back
-// decoded the file again from its start.
+// Lazy per-process keyframe index for containerized HEVC/VVC/H.264 files with
+// repeated packet timestamps (`always_counted_`). Counts frames from NAL
+// headers without decoding so backward seeks don't re-decode from frame 0.
 class ContainerKeyframes {
 public:
     struct Start {
-        std::int64_t place = 0;  // the keyframe packet's place in the file
-        std::int64_t time = 0;   // its time, in its stream's time base
+        std::int64_t place = 0;  // Packet byte offset in the file.
+        std::int64_t time = 0;   // Packet PTS in stream time base.
         std::int64_t first_output = 0;
     };
 
@@ -416,10 +372,8 @@ public:
     ContainerKeyframes(const ContainerKeyframes&) = delete;
     ContainerKeyframes& operator=(const ContainerKeyframes&) = delete;
 
-    // The last keyframe from which decoding gives frame `frame`, reading the
-    // file's packets further as needed. Nothing when they cannot be read or
-    // counted, or `stop` says to stop (asked between packets, and by FFmpeg
-    // between its reads of the file).
+    // Find the last keyframe whose output reaches `frame`, scanning further
+    // packets on demand. Returns nullopt on error or if `stop()` triggers.
     std::optional<Start> start_for(std::int64_t frame, const std::function<bool()>& stop) {
         const std::lock_guard lock(mutex_);
         stop_ = &stop;
@@ -434,8 +388,7 @@ public:
                 break;
             }
         }
-        // Open only while read: an open file could not be deleted or
-        // written again on Windows.
+        // Close handle between scans so Windows doesn't lock the file.
         close();
         stop_ = nullptr;
         if (stopped || failed_ || !usable()) {
@@ -456,8 +409,7 @@ public:
         return Start{key.offset, time->second, key.first_output};
     }
 
-    // The first frame given from the keyframe packet at `place`, where it is
-    // one counted (a seek can land on an earlier keyframe than asked).
+    // Look up the first output frame number for an indexed keyframe at byte offset `place`.
     std::optional<std::int64_t> first_output_at(std::int64_t place) {
         const std::lock_guard lock(mutex_);
         const std::vector<RawKeyframe>& keys = found_keys();
@@ -480,9 +432,7 @@ private:
         avformat_close_input(&format_);
     }
 
-    // Opens the file, and where some of it was read, goes back to where
-    // that stopped: sought to the last keyframe read, then read on past
-    // the last packet counted, which must come before any other after it.
+    // Open the file and seek forward past `last_place_` to resume scanning.
     bool open() {
         if (!open_file()) {
             return false;
@@ -516,9 +466,8 @@ private:
             return false;
         }
         read_only(*format_, stream_);
-        // The NAL units' length fields: their size is in the stream's
-        // configuration record (avcC, hvcC, vvcC); none means start codes,
-        // not read here.
+        // Parse NAL unit length-field size from avcC / hvcC / vvcC extradata
+        // (Annex B start-code streams are not handled here).
         const AVCodecParameters* parameters = format_->streams[stream_]->codecpar;
         const int least = codec_ == CountedCodec::h264 ? 7 : 23;
         if (parameters->extradata == nullptr || parameters->extradata_size < least) {
@@ -526,8 +475,7 @@ private:
         }
         const std::uint8_t* record = parameters->extradata;
         if (codec_ == CountedCodec::h264) {
-            // Fields coded apart may come a packet each: one picture a
-            // packet is counted, so only frames are.
+            // Skip interlaced H.264 since field-coded packets don't map 1:1 to frames.
             if (record[0] != 1 || (parameters->field_order != AV_FIELD_PROGRESSIVE &&
                                    parameters->field_order != AV_FIELD_UNKNOWN)) {
                 return false;
@@ -545,15 +493,11 @@ private:
         return packet_ != nullptr;
     }
 
-    // FFmpeg's reading asks it whether to stop: the opening of a file on a
-    // slow share would otherwise hold up Cancel and the next seek.
+    // FFmpeg I/O interrupt callback so slow network reads abort promptly on cancel/seek.
     static int interrupted(void* self) { return (*static_cast<ContainerKeyframes*>(self)->stop_)() ? 1 : 0; }
 
-    // Reads the next packet of the video and counts its pictures. False when
-    // told to stop, with no conclusion drawn from what it read: a read cut
-    // short looks like a file that failed or ended, or gives half a packet,
-    // and the map is kept for the life of the process. The next seek reads
-    // on from the last packet counted (open).
+    // Read and index the next video packet; returns false if interrupted
+    // (leaving cached state intact so the next call can resume cleanly).
     bool read_packet() {
         const bool opened = format_ != nullptr || open();
         const int result = opened ? av_read_frame(format_, packet_) : AVERROR_UNKNOWN;
@@ -575,7 +519,7 @@ private:
         }
         if (packet_->stream_index == stream_) {
             if (packet_->pos < 0) {
-                failed_ = true;  // a keyframe could not be told when sought to
+                failed_ = true;  // Byte offset unavailable; cannot match sought keyframes.
             } else {
                 if ((packet_->flags & AV_PKT_FLAG_KEY) != 0 && packet_->pts != AV_NOPTS_VALUE) {
                     times_[packet_->pos] = packet_->pts;
@@ -594,11 +538,10 @@ private:
         return true;
     }
 
-    // An H.264 packet: its NAL units after start codes, as H264Keyframes
-    // reads them, and its time.
+    // Convert length-prefixed H.264 NALUs to Annex B for H264Keyframes.
     void count_h264() {
         if (packet_->pts == AV_NOPTS_VALUE) {
-            failed_ = true;  // its leading pictures could not be told
+            failed_ = true;  // PTS is required to identify leading pictures.
             return;
         }
         std::vector<std::uint8_t> annex_b;
@@ -624,7 +567,7 @@ private:
 
     std::filesystem::path path_;
     std::mutex mutex_;
-    const std::function<bool()>* stop_ = nullptr;  // the caller's, while start_for runs
+    const std::function<bool()>* stop_ = nullptr;  // Active caller's stop predicate during start_for().
     RawKeyframes counting_;
     H264Keyframes h264_;
     CountedCodec codec_;
@@ -632,17 +575,15 @@ private:
     AVPacket* packet_ = nullptr;
     int stream_ = -1;
     int length_size_ = 4;
-    std::map<std::int64_t, std::int64_t> times_;  // each keyframe packet's time, by its place
-    // The last packet counted, and the time of the last keyframe at or before it, to read on from.
+    std::map<std::int64_t, std::int64_t> times_;  // Keyframe PTS indexed by packet byte offset.
+    // Last scanned packet position and preceding keyframe PTS for resuming.
     std::int64_t last_place_ = -1;
     std::int64_t last_key_time_ = 0;
     bool ended_ = false;
     bool failed_ = false;
 };
 
-// A decoder of `stream`, not started yet: on the GPU `gpu`, or in software
-// without one. `exported`: the side data its frames carry (export_side_data).
-// Nothing when out of memory.
+// Allocate and configure an unopened AVCodecContext for `stream` (hardware if `gpu != nullptr`).
 AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRef* gpu, int exported) {
     AVCodecContext* made = avcodec_alloc_context3(codec);
     if (made == nullptr) {
@@ -660,25 +601,20 @@ AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBuf
 #endif
         made->extra_hw_frames = held_frames;
     } else {
-        made->thread_count = 0;  // as many as the CPU has
+        made->thread_count = 0;  // Auto thread count.
     }
     return made;
 }
 
 }  // namespace
 
-// What one opening of the video holds: the file read, the decoder, and for
-// software decoding the upload's staging texture and converter.
+// Active demuxer, decoder, and upload/scaling resources for one opened video.
 struct FfmpegNativeVideo::Decoding {
     AVFormatContext* format = nullptr;
     AVCodecContext* codec = nullptr;
-    // AV1's or AV2's decoder in software (dav1d, splot), in place of `codec`.
+    // Software AV1 (dav1d) or AV2 (splot) decoder, used in place of `codec`.
     std::unique_ptr<SoftwareVideo> software;
-    // An AV2 video's temporal units, read by the app (av2_stream.h) in place
-    // of `format`: FFmpeg cannot read AV2, and avmenc's IVF frames and WebM
-    // blocks hold several pictures, which splot is given a unit at a time so
-    // that each is timed by its number. Its closed-loop keyframes, to seek to
-    // (av2::closed_keyframes: found once for the process).
+    // Built-in AV2 reader and closed-loop keyframe list (FFmpeg cannot demux AV2).
     std::optional<av2::Reader> av2_reader;
     std::shared_ptr<const std::vector<av2::TemporalUnit>> av2_keyframes;
     AVPacket* packet = nullptr;
@@ -686,8 +622,7 @@ struct FfmpegNativeVideo::Decoding {
     SwsContext* converter = nullptr;
     int stream = -1;
     AVRational time_base{};
-    // One frame's time (ns), from the stream's frame rate.
-    std::int64_t frame_ns = 0;
+    std::int64_t frame_ns = 0;  // Nominal frame duration in nanoseconds.
     bool hardware = false;
     std::string codec_name;
 #ifdef _WIN32
@@ -695,11 +630,8 @@ struct FfmpegNativeVideo::Decoding {
     std::shared_ptr<UploadTextures> uploads;
     std::unique_ptr<Downscaler> downscaler;
 #endif
-    // Whether the source could not be scaled down (it is then shown at its
-    // own size).
-    bool downscale_failed = false;
-    // Whether the packets ran out, so that the decoder is being emptied.
-    bool draining = false;
+    bool downscale_failed = false;  // Disables further downscale attempts; show at native size.
+    bool draining = false;          // True once EOF has been sent to the decoder.
 
     Decoding() = default;
     Decoding(const Decoding&) = delete;
@@ -712,10 +644,7 @@ struct FfmpegNativeVideo::Decoding {
         avformat_close_input(&format);
     }
 
-    // As avcodec_send_packet, avcodec_receive_frame and avcodec_flush_buffers,
-    // with whichever decoder decodes.
-    // As av_read_frame: the next packet, from the file or the AV2 reader (a
-    // unit, timed by its number, in a time base of one frame).
+    // Read the next packet from FFmpeg or the built-in AV2 reader.
     int read(AVPacket* into) {
         if (!av2_reader) {
             const int result = av_read_frame(format, into);
@@ -751,7 +680,7 @@ struct FfmpegNativeVideo::Decoding {
         return avcodec_send_packet(codec, given);
     }
     int receive(AVFrame* into) { return software ? software->receive(into) : avcodec_receive_frame(codec, into); }
-    // After a seek: nothing from before it is used or given.
+    // Flush decoder state after a seek.
     void flush() {
         if (software) {
             software->flush();
@@ -759,14 +688,11 @@ struct FfmpegNativeVideo::Decoding {
         }
         avcodec_flush_buffers(codec);
         flushed_ = true;
-        // FFmpeg's HEVC decoder keeps the frames it had ready (9.0.2's
-        // hevc_decode_flush leaves output_fifo): the first after a seek was
-        // then one from before it.
+        // Drain any stale buffered frames left in FFmpeg 9.0.2's HEVC output_fifo after flush.
         while (avcodec_receive_frame(codec, frame) >= 0) {
             av_frame_unref(frame);
         }
     }
-    // Lets the frame last received go.
     void unref_frame() {
         av_frame_unref(frame);
         if (software) {
@@ -775,17 +701,13 @@ struct FfmpegNativeVideo::Decoding {
     }
 
 private:
-    // Whether the GPU's decoder can use pictures from before a seek. H.264
-    // takes a picture's references from those kept, in their order, and only
-    // an IDR picture empties them: sought to another keyframe (an open GOP's
-    // I picture), the wrong ones were used. HEVC names each reference, and
-    // VP9 and AV1 start anew at a keyframe.
+    // True on VideoToolbox H.264 where flush() doesn't clear reference frames,
+    // so seeking to a non-IDR open-GOP keyframe can reference pre-seek pictures.
     bool references_outlive_flush() const {
         return NativeDevice::keeps_references && hardware && codec->codec_id == AV_CODEC_ID_H264;
     }
-    // `first`: the first packet after a seek. Where it is no IDR picture, a
-    // new decoder takes it; from an IDR picture the one there is right, and a
-    // seek some milliseconds sooner there (VideoToolbox's start).
+    // Recreate the decoder if the first post-seek packet is a non-IDR H.264
+    // keyframe on a backend that retains references across flush.
     void start_after_flush(const AVPacket& first) {
         start_pts_ = AV_NOPTS_VALUE;
         if (!references_outlive_flush() ||
@@ -796,13 +718,8 @@ private:
         start_pts_ = first.pts;
         start_dts_ = first.dts;
     }
-    // Whether `given` is one of the pictures that follow the keyframe started
-    // at but are shown before it. Their references came before the seek, and
-    // VideoToolbox gave up at them; a seek starts at or before the frame
-    // sought, so none of them is it. They come right after the keyframe (and
-    // its second field, timed as it or not at all): the first picture shown
-    // after it ends them, or one timed before the keyframe's own decoding,
-    // as where a stream's times jump back.
+    // Skip leading B-frames displayed before a non-IDR seek point (their
+    // references precede the seek and cause VideoToolbox decode errors).
     bool shown_before_start(const AVPacket& given) {
         if (start_pts_ == AV_NOPTS_VALUE || given.pts == AV_NOPTS_VALUE || given.pts == start_pts_) {
             return false;
@@ -813,7 +730,7 @@ private:
         }
         return before;
     }
-    // A new decoder in place of `codec`, set up alike.
+    // Replace `codec` with a freshly opened decoder using the same parameters.
     void renew_decoder() {
         AVCodecContext* made =
             make_decoder(codec->codec, *format->streams[stream], codec->hw_device_ctx, codec->export_side_data);
@@ -827,12 +744,8 @@ private:
         avcodec_free_context(&codec);
         codec = made;
     }
-    // Keeps the stream's extradata, which a new decoder is given, that of the
-    // part being read. A video joined from several has one for each part,
-    // which FFmpeg gives with the part's first packet, and not again after a
-    // seek within it. An MPEG-TS has none (the app's FFmpeg is built without
-    // extract_extradata): its SPS and PPS are in the packets, in some files
-    // in the first alone.
+    // Capture updated extradata (or in-band Annex B SPS/PPS) so renew_decoder()
+    // starts with the right parameter sets after a seek in concatenated/TS streams.
     void keep_configuration(const AVPacket& given) {
         std::size_t size = 0;
         const std::uint8_t* side = av_packet_get_side_data(&given, AV_PKT_DATA_NEW_EXTRADATA, &size);
@@ -853,14 +766,14 @@ private:
         kept.extradata = copy;
         kept.extradata_size = static_cast<int>(next.size());
     }
-    // How many bytes the length before each of H.264's NAL units has (an avcC record says it); 0: start codes.
+    // H.264 NALU length prefix size from avcC extradata (0 = Annex B start codes).
     int length_bytes() const {
         const AVCodecParameters& now = *format->streams[stream]->codecpar;
         return now.extradata_size > 4 && now.extradata[0] == 1 ? (now.extradata[4] & 3) + 1 : 0;
     }
 
-    bool flushed_ = false;  // and no packet decoded since
-    // The keyframe's times a new decoder was started at, while the pictures shown before it can follow.
+    bool flushed_ = false;
+    // Keyframe PTS/DTS used to filter leading pictures after renew_decoder().
     std::int64_t start_pts_ = AV_NOPTS_VALUE;
     std::int64_t start_dts_ = AV_NOPTS_VALUE;
 };
@@ -873,20 +786,16 @@ FfmpegNativeVideo::FfmpegNativeVideo(std::shared_ptr<NativeDevice> device, Frame
     if (shaded_ != NativeShading::none) {
         shading_ = shading_parameters(*hdr_kind(info), info.color_primaries, shaded_ == NativeShading::hdr);
     }
-    // The source played scaled down (source_playback_comparison): its crop
-    // made the comparison's smaller size.
+    // Downscale the source on the GPU when comparing at the test video's smaller size.
     if (side_ == FrameSide::source) {
         scale_to_ = source_scaled_size(comparison_);
     }
-    // How far the test video's frames are from the reference's (the leads,
-    // side_lead): its times are counted on the reference's, the frames before
-    // the reference's first never given, those after it from their time.
+    // Convert lead offset to nanoseconds so this video's timestamps align with the reference.
     const long long lead = side_lead(comparison_, side_);
     if (lead != 0 && comparison_.fps > 0) {
         lead_ns_ = std::llround(static_cast<double>(lead) * 1e9 / comparison_.fps);
     }
-    // Opened at the video's first frame, which says where frames are counted
-    // from, and then sought (also to 0 with a lead).
+    // Decode from frame 0 to establish origin_ns_, then seek to initial position (or lead).
     if (position_ms > 0 || lead_ns_ != 0) {
         mailbox_.seek(position_ms);
     }
@@ -899,9 +808,7 @@ FfmpegNativeVideo::~FfmpegNativeVideo() {
 
 namespace {
 
-// An AV2 video's decoding: its units from the app's reader, splot in
-// software (no GPU decodes AV2), at `fps` (the video's: av2_probe.h), and its
-// closed-loop keyframes found to seek to.
+// Open an AV2 stream using the built-in reader and software splot decoder.
 std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::path& path, bool hardware, double fps,
                                                        QString& error, const GrainDecoding& grain) {
     if (hardware) {
@@ -931,21 +838,14 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
     return decoding;
 }
 
-// Opens `path` and its video's decoder: with the GPU's video decoding on
-// `device` (`hardware`: Direct3D 11's, VideoToolbox's on macOS), or in
-// software (FFmpeg's decoders, dav1d for AV1); its reading stops when
-// `interrupt` says so. Its film grain is added or left out as `grain` says,
-// as the scores are made: a VVC video by VVdeC, in software (`vvdec_missing`
-// set where this FFmpeg has no VVdeC and the H.274 grain only VVdeC adds is
-// then left out). Returns nothing, with `error` set, when it cannot.
-// An AV2 video, which FFmpeg cannot read, is opened by open_av2 at `fps`,
-// the frame rate its probe found.
+// Open `path` for hardware (D3D11VA/VideoToolbox) or software (FFmpeg/dav1d/splot/VVdeC)
+// decoding, matching the film-grain handling used for scoring. Sets `error` on failure.
 std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::path& path, NativeDevice& device,
                                                          bool hardware, const AVIOInterruptCB& interrupt,
                                                          QString& error, const GrainDecoding& grain,
                                                          bool& vvdec_missing, double fps) {
     if (av2::container_of(path)) {
-        return open_av2(path, hardware, fps, error, grain);  // FFmpeg cannot read AV2
+        return open_av2(path, hardware, fps, error, grain);  // FFmpeg lacks an AV2 demuxer.
     }
     auto decoding = std::make_unique<FfmpegNativeVideo::Decoding>();
     if (const MediaOpening opening = open_media(decoding->format, path, interrupt); !opening) {
@@ -962,7 +862,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
         error = QStringLiteral("The bundled FFmpeg cannot decode this video");
         return nullptr;
     }
-    // Only the video is read: the soundtrack plays on its own.
+    // Demux only the video stream; audio is handled separately.
     read_only(*decoding->format, decoding->stream);
     const AVStream* stream = decoding->format->streams[decoding->stream];
     decoding->time_base = stream->time_base;
@@ -984,8 +884,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
         return nullptr;
     }
     if (!hardware && codec->id == AV_CODEC_ID_AV1) {
-        // FFmpeg's own AV1 decoder only drives a GPU's: in software, dav1d
-        // decodes it.
+        // FFmpeg's built-in AV1 decoder is hardware-only; use dav1d in software.
         try {
             decoding->software = std::make_unique<Dav1dVideo>(*stream->codecpar, grain.apply_grain);
         } catch (const std::exception& problem) {
@@ -1002,12 +901,12 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
         if (const AVCodec* named = avcodec_find_decoder_by_name(grain.decoder)) {
             codec = named;
             decoding->codec_name = codec->name;
-            // VVdeC decodes with every thread the CPU has (thread_count 0 below).
+            // Configure VVdeC parse delay for full-CPU software decoding.
             av_dict_set_int(&options, "parse_delay", video_compare_parse_delay(std::thread::hardware_concurrency()), 0);
         } else if (grain.only_decoder_adds) {
-            vvdec_missing = true;  // FFmpeg's own decoder, the grain only VVdeC adds left out
+            vvdec_missing = true;  // Fall back to FFmpeg's VVC decoder without H.274 grain.
             export_grain = true;
-        }  // else FFmpeg's own decoder, adding or leaving out its grain as the scores have it
+        }
     }
     decoding->codec = make_decoder(codec, *stream, hardware ? device.hardware() : nullptr,
                                    export_grain ? AV_CODEC_EXPORT_DATA_FILM_GRAIN : 0);
@@ -1026,7 +925,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::p
     return decoding;
 }
 
-// A picture's time on the stream's timeline (ns), or nothing.
+// Return frame timestamp in nanoseconds on the stream timeline, or nullopt.
 std::optional<std::int64_t> picture_time(const FfmpegNativeVideo::Decoding& decoding, const AVFrame* frame) {
     std::int64_t stamp = frame->best_effort_timestamp;
     if (stamp == AV_NOPTS_VALUE) {
@@ -1038,7 +937,7 @@ std::optional<std::int64_t> picture_time(const FfmpegNativeVideo::Decoding& deco
     return av_rescale_q(stamp, decoding.time_base, AVRational{1, 1'000'000'000});
 }
 
-// Copies rows of `bytes` each.
+// Copy `rows` scanlines of `bytes` width between pitched buffers.
 void copy_rows(std::uint8_t* target, std::size_t target_pitch, const std::uint8_t* source, std::ptrdiff_t source_pitch,
                std::size_t bytes, int rows) {
     for (int row = 0; row < rows; ++row) {
@@ -1046,9 +945,7 @@ void copy_rows(std::uint8_t* target, std::size_t target_pitch, const std::uint8_
     }
 }
 
-// Writes `frame`'s picture, in 4:2:0 with three planes or two, into NV12's
-// or P010's two planes at `luma` and `chroma`, `pitch` and `chroma_pitch`
-// bytes a row (write_planes, below, fills their even sizes' edge).
+// Copy a 4:2:0 AVFrame (planar or semi-planar) into NV12 or P010 destination planes.
 bool copy_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
                  std::size_t chroma_pitch) {
     const int width = frame->width;
@@ -1076,7 +973,7 @@ bool copy_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma,
         return true;
     }
     if (format == AV_PIX_FMT_YUV420P10LE) {
-        // P010 keeps the 10 bits at the top of each 16.
+        // P010 stores 10-bit samples in the upper 10 bits of each 16-bit word.
         for (int row = 0; row < height; ++row) {
             auto* out = reinterpret_cast<std::uint16_t*>(luma + pitch * static_cast<std::size_t>(row));
             const auto* in =
@@ -1101,7 +998,7 @@ bool copy_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma,
     return false;
 }
 
-// copy_planes, and the luma plane's even size filled (fill_odd_edges).
+// Copy frame planes into NV12/P010 layout and pad odd luma edges.
 bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
                   std::size_t chroma_pitch) {
     if (!copy_planes(frame, luma, chroma, pitch, chroma_pitch)) {
@@ -1113,21 +1010,19 @@ bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma
     return true;
 }
 
-// Frees an AVFrame it owns.
+// Custom deleter for owning AVFrame pointers.
 struct FrameFree {
     void operator()(AVFrame* frame) const { av_frame_free(&frame); }
 };
 using OwnedFrame = std::unique_ptr<AVFrame, FrameFree>;
 
-// Whether pictures in `format` are uploaded as they are: 4:2:0, as NV12 or
-// P010 hold them.
+// Returns true if `format` can be uploaded directly into NV12/P010 without swscale.
 bool is_420(AVPixelFormat format) {
     return format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_P010LE || format == AV_PIX_FMT_YUV420P ||
            format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUV420P10LE;
 }
 
-// `frame` converted to P010 (`ten_bit`) or NV12 with `converter`, made or
-// remade for it; nothing when it cannot be.
+// Convert a non-4:2:0 AVFrame to P010 (`ten_bit`) or NV12 using a cached SwsContext.
 OwnedFrame converted_to_420(SwsContext*& converter, const AVFrame* frame, bool ten_bit) {
     const AVPixelFormat target = ten_bit ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
     converter = sws_getCachedContext(converter, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
@@ -1148,9 +1043,7 @@ OwnedFrame converted_to_420(SwsContext*& converter, const AVFrame* frame, bool t
 }
 
 #ifdef _WIN32
-// Makes sure `texture` is a `width` x `height` texture in `format`, for
-// `usage` and `bind` (with `cpu_access`), making it again if not; false
-// when it cannot be made.
+// Create or recreate `texture` if its dimensions or format differ.
 bool ensure_texture(ID3D11Device* device, ComPtr<ID3D11Texture2D>& texture, UINT width, UINT height,
                     DXGI_FORMAT format, D3D11_USAGE usage, UINT bind, UINT cpu_access = 0) {
     if (texture) {
@@ -1177,9 +1070,8 @@ bool ensure_texture(ID3D11Device* device, ComPtr<ID3D11Texture2D>& texture, UINT
 
 }  // namespace
 
-// One playing of the video, on its decoder's thread: the opening, the
-// frames' timeline, seeks, film grain, the frames given, and the switch to
-// software decoding when the GPU's decoder fails.
+// Worker-thread decode session: manages demuxing, seeking, timestamp/counted
+// timelines, GPU-to-software fallback, upload, and downscaling.
 class FfmpegNativeVideo::Session {
 public:
     explicit Session(FfmpegNativeVideo& video)
@@ -1194,7 +1086,7 @@ public:
           grain_(video_grain_decoding(info_)),
           always_counted_(!info_.is_raw_stream() && timestamps_repeat_known(path_).value_or(false)) {}
 
-    // Decodes until cancelled, or until decoding fails (fail() says why).
+    // Run the decode loop until cancelled or an unrecoverable error occurs.
     void run();
 
 private:
@@ -1205,10 +1097,9 @@ private:
     void check_seek(std::int64_t target_ns);
     bool seek_further_back();
     bool leave_out(const AVPacket& packet);
-    // The frame the first one after a seek must come by: the one sought, or
-    // the video's first where that is later.
+    // Latest acceptable first-frame timestamp after a seek.
     std::int64_t due_ns() const { return std::max(*seek_check_ns_, first_frame_ns()); }
-    // The video's first frame, on the times that count from the lead.
+    // Timestamp of the video's first frame on the lead-adjusted timeline.
     std::int64_t first_frame_ns() const { return -video_.lead_ns_; }
     std::int64_t counted_time_ns(std::int64_t number) const;
     std::int64_t counted_number(std::int64_t time_ns) const;
@@ -1227,79 +1118,46 @@ private:
     FfmpegNativeVideo& video_;
     DecoderMailbox& mailbox_;
     const std::filesystem::path path_;
-    // FFmpeg's reading stops once cancelled: a file on a slow disk would
-    // otherwise hold Cancel until its read ends.
+    // Interrupt callback so slow I/O aborts promptly on cancel.
     const AVIOInterruptCB interrupt_;
-    // Why the video could not be opened, if it could not.
     QString why_;
-    // The GPU's video decoding (Direct3D 11's, VideoToolbox's) where it
-    // decodes the video, else software (FFmpeg's decoders, dav1d for AV1).
     std::unique_ptr<Decoding> decoding_;
-    // PQ video shown as it comes (NativeFrame::hdr10).
     const bool hdr10_;
-    // The video, and its film grain added or left out as it is scored.
     const VideoInfo info_;
     const GrainDecoding grain_;
-    // Whether its grain was to be added by VVdeC, which this FFmpeg lacks.
     bool vvdec_missing_ = false;
 
-    // The first frame's time on the stream's timeline.
+    // Stream-timeline timestamp of frame 0 (adjusted by lead_ns_).
     std::optional<std::int64_t> origin_ns_;
-    // Frames before this time (from the first frame) are decoded, not given.
+    // Drop decoded frames earlier than this lead-adjusted timestamp.
     std::int64_t keep_from_ns_ = std::numeric_limits<std::int64_t>::min();
-    // A test video that starts later than the reference (side_lead below 0):
-    // the first frame given since the last seek, when it comes after the time
-    // sought, is given at that time, so that the video's place on the
-    // reference's timeline is never empty before its first frame.
+    // For delayed test videos (lead_ns_ < 0), emit the first post-seek frame
+    // at the sought time as well so the timeline isn't blank before it starts.
     bool hold_first_ = true;
     std::int64_t last_given_ns_ = -1;
     bool at_end_ = false;
-    // The frame (its time from the first frame) the last seek is to reach,
-    // until the first frame decoded after it shows that it does
-    // (seek_further_back); and the time that seek started from.
+    // Target timestamp being verified after a seek, and the timestamp we sought from.
     std::optional<std::int64_t> seek_check_ns_;
     std::int64_t seek_from_ns_ = 0;
-    // Where (a decoding time, from the first frame) the last search for a
-    // keyframe began, once its first packet is read, and the one before it:
-    // from there on there is none, so the next one ends there.
+    // Keyframe search bounds on unindexed containers (e.g. MPEG-TS) to avoid re-scanning.
     std::optional<std::int64_t> search_began_ns_;
     std::int64_t searched_from_ns_ = std::numeric_limits<std::int64_t>::max();
-    // The packets before the next keyframe are left out (leave_out): after a
-    // seek that can land on any packet. A decoder can refuse such a packet,
-    // which looks like a video it cannot decode. A keyframe is a packet
-    // FFmpeg flags as one: in an MPEG-TS its parser does, from what the
-    // picture itself says.
+    // Skip non-keyframe packets after a seek that can land mid-GOP (e.g. MPEG-TS).
     bool to_keyframe_ = false;
-    // An H.264 keyframe can say nothing (an I picture, neither IDR nor with
-    // a recovery point: some broadcasts), and is then not flagged, though the
-    // decoder starts there. Where such pictures were left out and no keyframe
-    // found, they are tried as keyframes, and from then on where that works.
-    // Not in a video with flagged keyframes besides its first: there an I
-    // picture is none, and the frames after it can refer to ones before it
-    // (a damaged picture).
+    // Fallback state for broadcast H.264 streams whose open-GOP I-pictures aren't
+    // flagged as keyframes; disabled if any flagged non-initial keyframe is seen.
     enum class IPictures { left_out, seen, tried, refused } i_pictures_ = IPictures::left_out;
-    // Decoding started from one since the seek being checked.
     bool from_i_picture_ = false;
-    // A stream with no timestamps (a raw H.264, HEVC or VVC stream, as
-    // VVenC writes them): its frames are counted from its start instead, at
-    // the comparison's frame rate, as FFmpeg's command line counts them; this
-    // is the number of the next frame. Nothing says where a frame of such a
-    // stream is, so a seek decodes on to the frame, or from the stream's
-    // start again to one already passed.
+    // Frame counter for raw streams without timestamps (or `always_counted_` files).
     std::optional<std::int64_t> counted_;
-    // A file whose packets repeat timestamps (gpu_frames.h's timestamps_repeat_early): two pictures on one time
-    // would be placed wrongly by their times, so they are counted from its start too, whatever times they have.
+    // True for containerized files with repeated packet timestamps; count frames instead.
     bool always_counted_ = false;
-    // Its keyframes, where it is a raw VVC or HEVC stream (raw_map).
     std::shared_ptr<RawKeyframes> raw_map_;
     bool raw_map_checked_ = false;
-    // Its keyframes, where its packets repeat timestamps (container_map).
     std::shared_ptr<ContainerKeyframes> container_map_;
     bool container_map_checked_ = false;
 
-    // What is done with the film grain (note_film_grain).
     playback::NativeDecoding::Grain grain_shown_ = playback::NativeDecoding::Grain::none;
-    // Whether this way of decoding was reported (report).
     bool reported_ = false;
 };
 
@@ -1315,7 +1173,7 @@ void FfmpegNativeVideo::Session::run() {
     while (!mailbox_.cancelled()) {
         make_seek();
         if (at_end_) {
-            // A seek in a video that gave no picture cannot be made: only Cancel ends this.
+            // At EOF: idle until a new seek or cancel arrives.
             mailbox_.wait_for_seek();
             continue;
         }
@@ -1344,7 +1202,6 @@ void FfmpegNativeVideo::Session::run() {
                 av_packet_unref(decoding_->packet);
             }
         }
-        // Why this way of decoding failed, if it did.
         QString failure;
         if (result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF) {
             failure = QStringLiteral("Decoding failed: %1").arg(error_text(result));
@@ -1364,12 +1221,9 @@ void FfmpegNativeVideo::Session::run() {
     }
 }
 
-// Opens the video: with the GPU's decoder where it decodes it, else in
-// software. False when neither can (fail() then says why).
+// Open the video with hardware decoding if eligible, falling back to software.
 bool FfmpegNativeVideo::Session::open() {
-    // Not with the GPU's decoder where it would not add the grain or leave it
-    // out as the video is scored, or would not give monochrome H.264's grey
-    // chroma (as scoring plans it: pick_decode).
+    // Skip hardware decode if film-grain handling or monochrome H.264 requires software.
 #ifdef _WIN32
     const bool grain_on_gpu = !grain_needs_software_decoding(info_, "d3d11va");
 #else
@@ -1388,8 +1242,7 @@ bool FfmpegNativeVideo::Session::open() {
     return decoding_ != nullptr;
 }
 
-// What is done with the film grain: added or left out as the video is
-// scored, or not shown where VVdeC, which adds it, is missing.
+// Record how film grain is being handled for status reporting.
 void FfmpegNativeVideo::Session::note_film_grain() {
     using Grain = playback::NativeDecoding::Grain;
     const FilmGrainScoring grain = effective_film_grain(info_);
@@ -1402,7 +1255,7 @@ void FfmpegNativeVideo::Session::note_film_grain() {
     }
 }
 
-// Makes the seek asked for, if any (once the first frame is known).
+// Execute the latest pending seek (if any) once origin_ns_ is known.
 void FfmpegNativeVideo::Session::make_seek() {
     const std::optional<DecoderMailbox::Seek> seek = mailbox_.take_seek();
     if (!seek) {
@@ -1417,16 +1270,11 @@ void FfmpegNativeVideo::Session::make_seek() {
         decoding_->draining = false;
         at_end_ = false;
     } else {
-        // On the stream's count, from its first frame: moved by the leads.
+        // Counted stream: jump via keyframe index for backward or far-forward
+        // seeks; decode forward directly for short forward hops (<= counted_decode_on_ns).
         const std::int64_t stream_ns = target_ns + origin_ns_.value_or(0);
         const bool behind = stream_ns - counted_time_ns(1) / 2 < counted_time_ns(*counted_);
-        // A raw VVC or HEVC stream starts again from the last keyframe before
-        // the frame (raw_keyframes.h), not from its start, nor decodes on to
-        // a frame far ahead; a frame a few seconds ahead is reached sooner
-        // by decoding on.
         const bool far_ahead = stream_ns - counted_time_ns(*counted_) > counted_decode_on_ns;
-        // So does a video in a container whose packets repeat timestamps,
-        // from its keyframes (container_map), where it is HEVC, VVC or H.264.
         std::optional<RawKeyframe> start;
         std::optional<ContainerKeyframes::Start> placed;
         bool stopped = false;
@@ -1437,10 +1285,9 @@ void FfmpegNativeVideo::Session::make_seek() {
             placed = container_map_->start_for(counted_number(stream_ns), stop);
         }
         if (stopped) {
-            return;  // cancelled, or another seek asked for: made next
+            return;  // Interrupted by cancel or a newer seek.
         }
-        // A keyframe that could not be sought to left the file read
-        // elsewhere: it is decoded again from its start.
+        // Fall back to reopening from frame 0 if a keyframe seek failed.
         bool from_start = behind;
         if (placed && (behind || placed->first_output > *counted_)) {
             from_start = !start_at_packet(*placed);
@@ -1448,7 +1295,7 @@ void FfmpegNativeVideo::Session::make_seek() {
         if (start && (behind || start->first_output > *counted_)) {
             sought = start_at(*start);
         } else if (placed && !from_start) {
-            // Sought to the keyframe.
+            // Already positioned at the target keyframe.
         } else if (from_start) {
             std::unique_ptr<Decoding> again = open_video(path_, *video_.device_, decoding_->hardware, interrupt_, why_,
                                                          grain_, vvdec_missing_, info_.fps);
@@ -1460,26 +1307,22 @@ void FfmpegNativeVideo::Session::make_seek() {
             }
         }
     }
-    // Accurate: the frames before it are decoded, not given, but the one on
-    // screen at it is.
+    // Decode accurately up to `target_ns`, emitting frames starting half a frame before it.
     const std::int64_t frame_ns = counted_ ? counted_time_ns(1) : decoding_->frame_ns;
     keep_from_ns_ = target_ns - frame_ns / 2;
     hold_first_ = true;
-    // As if the frame before it was the last given: where the GPU's decoder
-    // fails before giving another, software goes on from the frame sought
-    // (decode_on_in_software), not from before the seek.
+    // Set last_given_ns_ so a mid-seek GPU failure resumes in software from `target_ns`.
     last_given_ns_ = target_ns - frame_ns;
     if (!sought) {
         mailbox_.fail(QStringLiteral("FFmpeg could not seek to that frame."));
     }
     mailbox_.seek_made(*seek);
     if (at_end_) {
-        mailbox_.say_ended();  // sought past the end of a counted stream already decoded to it
+        mailbox_.say_ended();  // Sought past the end of an already-exhausted counted stream.
     }
 }
 
-// The keyframe map of a raw VVC or HEVC stream, read by FFmpeg's raw
-// demuxers; nothing for any other video.
+// Return the shared keyframe map for raw VVC/HEVC streams, or nullptr.
 RawKeyframes* FfmpegNativeVideo::Session::raw_map() {
     if (!raw_map_checked_) {
         raw_map_checked_ = true;
@@ -1494,14 +1337,13 @@ RawKeyframes* FfmpegNativeVideo::Session::raw_map() {
     return raw_map_.get();
 }
 
-// The number of a counted stream's frame shown at `time_ns`.
+// Convert timestamp (ns) to frame index on a counted stream.
 std::int64_t FfmpegNativeVideo::Session::counted_number(std::int64_t time_ns) const {
     const double frame_ns = static_cast<double>(counted_time_ns(1'000'000)) / 1e6;
     return std::max<std::int64_t>(0, std::llround(static_cast<double>(time_ns) / frame_ns));
 }
 
-// Goes on decoding a raw stream from keyframe `start`: the next frame given
-// is its first. False when FFmpeg cannot seek to it.
+// Byte-seek a raw stream to `start` and reset frame counter to `start.first_output`.
 bool FfmpegNativeVideo::Session::start_at(const RawKeyframe& start) {
     if (av_seek_frame(decoding_->format, decoding_->stream, start.offset, AVSEEK_FLAG_BYTE) < 0) {
         return false;
@@ -1513,8 +1355,7 @@ bool FfmpegNativeVideo::Session::start_at(const RawKeyframe& start) {
     return true;
 }
 
-// The keyframe map of an HEVC, VVC or H.264 video in a container whose packets
-// repeat timestamps; nothing for any other video.
+// Return the shared container keyframe map for repeated-PTS HEVC/VVC/H.264 files, or nullptr.
 ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
     if (!container_map_checked_) {
         container_map_checked_ = true;
@@ -1533,10 +1374,8 @@ ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
     return container_map_.get();
 }
 
-// Goes on decoding from the keyframe `start`, sought by its time: the next
-// frame given is its first. The first packet read must be a keyframe the
-// map counted (the one asked for, or one before it where the file's index
-// has no entry for it); false when it is not, or FFmpeg cannot seek.
+// Seek a repeated-PTS container to `start` and verify the first packet is an
+// indexed keyframe at or before `start.first_output`.
 bool FfmpegNativeVideo::Session::start_at_packet(const ContainerKeyframes::Start& start) {
     if (av_seek_frame(decoding_->format, decoding_->stream, start.time, AVSEEK_FLAG_BACKWARD) < 0) {
         return false;
@@ -1566,15 +1405,13 @@ bool FfmpegNativeVideo::Session::start_at_packet(const ContainerKeyframes::Start
     }
 }
 
-// Seeks to the keyframe before `time_ns` (from the first frame). False when
-// FFmpeg cannot seek.
+// Seek backward to a keyframe at or before `time_ns` (relative to origin_ns_).
 bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
     seek_from_ns_ = time_ns;
     to_keyframe_ = seeks_to_any_packet(info_);
     const std::int64_t stamp = av_rescale_q(*origin_ns_ + time_ns, AVRational{1, 1'000'000'000}, decoding_->time_base);
     if (decoding_->av2_reader) {
-        // AV2: to the last closed-loop keyframe at or before it (the time base
-        // is a frame: the stamp is the frame's number).
+        // AV2 time_base is 1 frame, so `stamp` is the frame index.
         const std::vector<av2::TemporalUnit>& keyframes = *decoding_->av2_keyframes;
         if (keyframes.empty()) {
             return false;
@@ -1587,8 +1424,7 @@ bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
     return av_seek_frame(decoding_->format, decoding_->stream, stamp, AVSEEK_FLAG_BACKWARD) >= 0;
 }
 
-// The seek just made is to reach `target_ns`: checked until a frame shows it
-// does (seek_further_back).
+// Begin verifying that the post-seek decode reaches `target_ns`.
 void FfmpegNativeVideo::Session::check_seek(std::int64_t target_ns) {
     seek_check_ns_ = target_ns;
     search_began_ns_.reset();
@@ -1596,24 +1432,12 @@ void FfmpegNativeVideo::Session::check_seek(std::int64_t target_ns) {
     from_i_picture_ = false;
 }
 
-// The first frame decoded after a seek came after the frame it was for, or
-// none came before the file's end: the seek landed after the keyframe the
-// frame is decoded from.
-// - An MP4's or MOV's demuxer chooses the keyframe by its decoding time, and
-//   with an open GOP that can be a keyframe shown after the frame, whose
-//   leading frames (the frame among them) cannot be decoded from it. VVenC's
-//   random access (an open GOP of 32 frames) decodes each keyframe 36 frames
-//   before it is shown, and a seek to any of the 30 or 31 frames before one
-//   showed the keyframe instead.
-// - An MPEG-TS has no index: a seek lands on any packet, and decoding starts
-//   at the next keyframe (to_keyframe_), if there is one.
-// Seeks again, from 1 s before the frame, then 2 s, 4 s and so on, the last
-// time from the file's start. False once that was of no use either.
+// Retry a seek exponentially further back (1 s, 2 s, 4 s, ... down to file start)
+// when the first decoded frame overshoots `seek_check_ns_` or hits EOF (e.g.
+// open-GOP MP4/MOV DTS-based seeks or unindexed MPEG-TS landing past the keyframe).
 bool FfmpegNativeVideo::Session::seek_further_back() {
-    // An MPEG-TS's packets are sought by their decoding times, and the first
-    // frame's is before its own: a seek to the first frame itself can land
-    // after it. (Others' demuxers find the first keyframe by its own time,
-    // and FLV's and AVI's refuse an earlier one.)
+    // MPEG-TS seeks by DTS (which can precede frame 0's PTS), so allow seeking
+    // before frame 0 there; other containers reject earlier timestamps.
     constexpr std::int64_t before_first_ns = 60'000'000'000;
     const std::int64_t file_start_ns = first_frame_ns() - (seeks_to_any_packet(info_) ? before_first_ns : 0);
     if (seek_from_ns_ <= file_start_ns) {
@@ -1622,15 +1446,14 @@ bool FfmpegNativeVideo::Session::seek_further_back() {
     std::int64_t back_ns = std::max<std::int64_t>(1'000'000'000, 2 * (*seek_check_ns_ - seek_from_ns_));
     searched_from_ns_ = std::min(searched_from_ns_, search_began_ns_.value_or(searched_from_ns_));
     search_began_ns_.reset();
-    // Far further apart than encoders put keyframes by default (250 frames),
-    // so that I pictures between flagged keyframes are not taken for them.
+    // Only try unflagged H.264 I-pictures once backoff exceeds typical GOP spacing.
     constexpr std::int64_t keyframes_apart_ns = 32'000'000'000;
     if (back_ns > keyframes_apart_ns && i_pictures_ == IPictures::seen) {
         i_pictures_ = IPictures::tried;
         back_ns = 1'000'000'000;
-        searched_from_ns_ = std::numeric_limits<std::int64_t>::max();  // not yet for them
+        searched_from_ns_ = std::numeric_limits<std::int64_t>::max();
     } else if (back_ns > keyframes_apart_ns && from_i_picture_) {
-        i_pictures_ = IPictures::refused;  // the decoder gives nothing from them
+        i_pictures_ = IPictures::refused;  // Decoder produced no output from unflagged I-pictures.
     }
     const std::int64_t earlier_ns = *seek_check_ns_ - back_ns;
     const bool from_start = earlier_ns <= first_frame_ns();
@@ -1638,7 +1461,7 @@ bool FfmpegNativeVideo::Session::seek_further_back() {
         return false;
     }
     if (from_start) {
-        to_keyframe_ = false;  // decoded as when the video was opened
+        to_keyframe_ = false;  // Decode from stream start without skipping packets.
     }
     decoding_->flush();
     decoding_->draining = false;
@@ -1646,12 +1469,8 @@ bool FfmpegNativeVideo::Session::seek_further_back() {
     return true;
 }
 
-// Whether the packet just read is not to be decoded: after a seek that can
-// land on any packet, those before the next keyframe. Once they are past the
-// frame sought, or where the last search began, no keyframe to come can help:
-// sought further back at once, not after reading on to the next keyframe, or
-// to the file's end. So too where decoding started, but gave no frame by far
-// past it.
+// Filter out pre-keyframe packets on unindexed containers (e.g. MPEG-TS), and
+// trigger seek_further_back() immediately once packets pass the target or prior scan point.
 bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
     if (!origin_ns_ || !seeks_to_any_packet(info_) || decoding_->format == nullptr) {
         return false;
@@ -1662,21 +1481,20 @@ bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
     const bool unmarked = (packet.flags & AV_PKT_FLAG_KEY) == 0;
     if (!unmarked && packet.pts != AV_NOPTS_VALUE &&
         from_first_frame(packet.pts) > first_frame_ns() + decoding_->frame_ns / 2) {
-        i_pictures_ = IPictures::refused;  // a keyframe flagged besides the first
+        i_pictures_ = IPictures::refused;  // Stream uses flagged keyframes; don't rely on unflagged I-pictures.
     }
     if (!seek_check_ns_) {
         return false;
     }
     const std::int64_t stamp = packet.dts != AV_NOPTS_VALUE ? packet.dts : packet.pts;
-    std::optional<std::int64_t> past_ns;  // how far past the frame sought
+    std::optional<std::int64_t> past_ns;
     if (stamp != AV_NOPTS_VALUE) {
-        constexpr std::int64_t decoders_delay = 128;  // frames, at most: the reordering and the decoder's threads
+        constexpr std::int64_t decoders_delay = 128;  // Max reordering + thread pipeline delay in frames.
         const std::int64_t at_ns = from_first_frame(stamp);
         if (to_keyframe_ && !search_began_ns_) {
             search_began_ns_ = at_ns;
         }
-        // Half a frame past it can still be it: the seek is in whole
-        // milliseconds, the frame can be a fraction of one later.
+        // Allow half-frame tolerance for millisecond-quantized seek targets.
         past_ns = at_ns - due_ns();
         const bool passed = to_keyframe_ ? *past_ns > decoding_->frame_ns / 2 || at_ns > searched_from_ns_
                                          : *past_ns > decoders_delay * decoding_->frame_ns;
@@ -1690,8 +1508,7 @@ bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
     const AVCodecID codec = decoding_->format->streams[decoding_->stream]->codecpar->codec_id;
     if (unmarked && codec == AV_CODEC_ID_H264 && i_pictures_ != IPictures::refused &&
         h264_i_picture({packet.data, static_cast<std::size_t>(packet.size)})) {
-        // Until the I picture itself is out, the decoder leaves out the
-        // frames after it: it is decoded from well before the frame sought.
+        // Start from an unflagged I-picture only if well before the target frame.
         constexpr std::int64_t frames_before = 32;
         if (i_pictures_ == IPictures::left_out) {
             i_pictures_ = IPictures::seen;
@@ -1705,22 +1522,19 @@ bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
     return unmarked;
 }
 
-// The time of a counted stream's frame `number` (ns).
+// Convert frame index `number` to timestamp (ns) on a counted stream.
 std::int64_t FfmpegNativeVideo::Session::counted_time_ns(std::int64_t number) const {
     return video_.comparison_.fps > 0 ? std::llround(static_cast<double>(number) * 1e9 / video_.comparison_.fps)
                                       : number * decoding_->frame_ns;
 }
 
-// Takes the frames the decoder has made, as there is room for them, and
-// gives those from keep_from_ns_ on. `failure` says why, when the decoder
-// failed or a frame could not be given; false when a frame has no usable
-// time (fail() then says so).
+// Drain ready frames from the decoder and deliver those >= keep_from_ns_.
+// Sets `failure` on decode/upload errors; returns false on missing timestamps.
 bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
     while (true) {
-        // A frame is taken only when there is room for it: one waiting here
-        // would keep a surface the decoder's pool has none for.
+        // Wait for mailbox room before pulling so we don't starve the GPU surface pool.
         if (!mailbox_.wait_for_room()) {
-            return true;  // cancelled, or a seek asked for: the frames still in the decoder are not wanted
+            return true;  // Cancelled or superseded by a seek.
         }
         const int result = decoding_->receive(decoding_->frame);
         if (result == AVERROR(EAGAIN)) {
@@ -1728,7 +1542,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         }
         if (result == AVERROR_EOF) {
             if (seek_check_ns_ && seek_further_back()) {
-                return true;  // no frame since the seek: read again from there
+                return true;  // Hit EOF without reaching target; retry further back.
             }
             at_end_ = true;
             mailbox_.say_ended();
@@ -1744,9 +1558,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             return false;
         }
         if (seek_check_ns_) {
-            // The first frame after a seek: after the frame sought (or the
-            // video's first, where that is later), that frame could not be
-            // decoded from where the seek landed.
+            // If the first decoded frame overshot the target, seek further back.
             if (*time - *origin_ns_ > due_ns() + decoding_->frame_ns / 2 && seek_further_back()) {
                 decoding_->unref_frame();
                 continue;
@@ -1760,13 +1572,11 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             const bool held = hold_first_ && video_.lead_ns_ < 0 && own_ns <= -video_.lead_ns_ + frame_ns / 2 &&
                               own_ns > std::max<std::int64_t>(0, keep_from_ns_ + frame_ns);
             if (held) {
-                given_ns = std::max<std::int64_t>(0, keep_from_ns_ + frame_ns / 2);  // its first frame, held
+                given_ns = std::max<std::int64_t>(0, keep_from_ns_ + frame_ns / 2);  // Hold first frame.
             }
             hold_first_ = false;
-            // Held, it is given at its own time too: the window seeks to the
-            // frame before the one it shows (one kept to step back to), and
-            // a test video's first frame, held at that frame, was missing at
-            // its own; the next frame was shown there instead.
+            // When holding a delayed first frame at `given_ns`, also emit it at
+            // `own_ns` so stepping forward from the pre-seek buffer lands on it.
             if (!give(decoding_->frame, given_ns) || (held && !give(decoding_->frame, own_ns))) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
@@ -1780,9 +1590,8 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
     }
 }
 
-// The time of the frame just received, on the stream's timeline (ns):
-// counted where the stream has none. The first frame's says where the video
-// starts. Nothing when a frame has no time though the first had one.
+// Determine the decoded frame's timestamp (or synthesize one for counted streams)
+// and initialize origin_ns_ from the first frame.
 std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     std::optional<std::int64_t> time = always_counted_ ? std::nullopt : picture_time(*decoding_, decoding_->frame);
     if (!time && (!origin_ns_ || counted_)) {
@@ -1793,14 +1602,13 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     } else if (!time) {
         return std::nullopt;
     }
-    // The lead moves the origin on: a frame's time counts from the lead, and
-    // those before it come before 0, never given past the seek made to 0.
+    // Shift origin_ns_ by lead_ns_ so pre-lead frames have negative timestamps.
     if (!origin_ns_ && counted_) {
         origin_ns_ = video_.lead_ns_;
         mailbox_.set_first_frame(static_cast<int>(video_.lead_ns_ / 1'000'000));
     } else if (!origin_ns_) {
         origin_ns_ = *time + video_.lead_ns_;
-        const AVFormatContext* format = decoding_->format;  // none for AV2, whose pictures start at 0
+        const AVFormatContext* format = decoding_->format;  // Null for AV2 (starts at 0).
         const std::int64_t file_start = format == nullptr || format->start_time == AV_NOPTS_VALUE
                                             ? 0
                                             : av_rescale(format->start_time, 1'000'000'000, AV_TIME_BASE);
@@ -1809,9 +1617,7 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     return time;
 }
 
-// The GPU's decoder failed (a profile it does not take, a device lost):
-// decoding in software goes on from the frame after the last given, or from
-// the start. False when it cannot (fail() then says why).
+// Reopen in software after a hardware decoder failure and resume after last_given_ns_.
 bool FfmpegNativeVideo::Session::decode_on_in_software() {
     std::unique_ptr<Decoding> software =
         open_video(path_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
@@ -1821,11 +1627,11 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
         }
         return false;
     }
-    note_film_grain();  // VVdeC is used in software only
+    note_film_grain();  // VVdeC is only available in software mode.
     decoding_ = std::move(software);
     reported_ = false;
     if (counted_) {
-        // From the start again, counted, keeping the frames after the last given.
+        // Re-decode from frame 0 and skip up to the frame after last_given_ns_.
         counted_ = 0;
         if (last_given_ns_ >= 0) {
             keep_from_ns_ = last_given_ns_ + counted_time_ns(1) / 2;
@@ -1833,14 +1639,13 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
     } else if (origin_ns_ && last_given_ns_ >= 0) {
         const std::int64_t next_ns = last_given_ns_ + decoding_->frame_ns / 2;
         seek_from(next_ns);
-        check_seek(last_given_ns_ + decoding_->frame_ns);  // the next frame
+        check_seek(last_given_ns_ + decoding_->frame_ns);
         keep_from_ns_ = next_ns;
     }
     return true;
 }
 
-// Gives `frame`, at `time_ns` from the first frame: its texture held for as
-// long as the frame is. False when it cannot be shown.
+// Wrap `frame` into a GPU-backed NativeFrame at `time_ns` and deliver it to the mailbox.
 bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns) {
     auto made = std::make_shared<NativeFrame>();
     made->time_ns = time_ns;
@@ -1857,13 +1662,13 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
 #endif
     if (frame->format == gpu_format) {
 #ifdef _WIN32
-        // A slice of the decoder's texture array, held with the frame.
+        // Reference the D3D11VA texture-array slice via a cloned AVFrame.
         const auto* frames = reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data);
         made->ten_bit = frames->sw_format == AV_PIX_FMT_P010LE;
         made->texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
         made->subresource = static_cast<unsigned>(reinterpret_cast<std::intptr_t>(frame->data[1]));
 #else
-        // VideoToolbox's pixel buffer, held with the frame.
+        // Reference the VideoToolbox CVPixelBuffer via a cloned AVFrame.
         made->picture = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
         const OSType layout = CVPixelBufferGetPixelFormatType(made->picture);
         made->ten_bit = layout == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
@@ -1892,12 +1697,10 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
     return true;
 }
 
-// `frame`, decoded in software, uploaded into a texture of its own, NV12 or
-// P010, which `made` then holds: converted first when it is not 4:2:0.
-// False when it cannot be.
+// Upload a software-decoded AVFrame into an NV12/P010 GPU texture (converting
+// non-4:2:0 formats first).
 bool FfmpegNativeVideo::Session::upload(const AVFrame* frame, NativeFrame& made) {
-    // NV12's and P010's layouts have even sizes; the picture is drawn from its
-    // own size.
+    // NV12/P010 require even dimensions; rendering still crops to frame->width x height.
     const int width = (frame->width + 1) & ~1;
     const int height = (frame->height + 1) & ~1;
     OwnedFrame converted;
@@ -1931,7 +1734,7 @@ bool FfmpegNativeVideo::Session::upload(const AVFrame* frame, NativeFrame& made)
             return false;
         }
         auto* luma = static_cast<std::uint8_t*>(mapped.pData);
-        // The second plane follows the first, at the same pitch.
+        // Chroma plane immediately follows luma with the same RowPitch.
         const bool written = write_planes(
             picture, luma, luma + static_cast<std::size_t>(mapped.RowPitch) * static_cast<std::size_t>(height),
             mapped.RowPitch, mapped.RowPitch);
@@ -1945,8 +1748,7 @@ bool FfmpegNativeVideo::Session::upload(const AVFrame* frame, NativeFrame& made)
     made.keep = std::move(texture);
     return true;
 #else
-    // Into a pixel buffer of its own (an IOSurface, which the GPU reads as
-    // it is).
+    // Write into an IOSurface-backed CVPixelBuffer for zero-copy Metal sampling.
     HeldPixelBuffer buffer = video_.device_->take_buffer(width, height, made.ten_bit);
     if (!buffer || CVPixelBufferLockBaseAddress(buffer.get(), 0) != kCVReturnSuccess) {
         return false;
@@ -1966,11 +1768,10 @@ bool FfmpegNativeVideo::Session::upload(const AVFrame* frame, NativeFrame& made)
 #endif
 }
 
-// The source, `made` from `frame`, scaled down to the test video's size
-// (cropped first), when it can be; else it is shown at its own size.
+// Crop and downscale the source frame on the GPU to match the test video's size.
 void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& made) {
 #ifndef _WIN32
-    // On the GPU, by the device's scaler (native_device_mac.mm).
+    // Scale via Metal (native_device_mac.mm).
     const std::optional<CropBox>& crop = video_.comparison_.source_crop;
     const std::array<int, 4> area = crop ? std::array<int, 4>{crop->x, crop->y, crop->w, crop->h}
                                          : std::array<int, 4>{0, 0, frame->width, frame->height};
@@ -1991,13 +1792,11 @@ void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& m
         const std::optional<CropBox>& crop = video_.comparison_.source_crop;
         const RECT area = crop ? RECT{crop->x, crop->y, crop->x + crop->w, crop->y + crop->h}
                                : RECT{0, 0, frame->width, frame->height};
-        // The picture, rounded up to NV12's and P010's even sizes: the
-        // column or row that adds is decoded, or, uploaded, the edge
-        // repeated (fill_odd_edges).
+        // Round visible dimensions up to even NV12/P010 size (padded via fill_odd_edges).
         const Size picture{std::min(static_cast<int>(description.Width), (frame->width + 1) & ~1),
                            std::min(static_cast<int>(description.Height), (frame->height + 1) & ~1)};
         if (decoding_->downscaler && !decoding_->downscaler->fits(picture, area, description.Format)) {
-            decoding_->downscaler.reset();  // the stream changed its size or depth
+            decoding_->downscaler.reset();  // Stream resolution or bit depth changed.
         }
         if (!decoding_->downscaler) {
             decoding_->downscaler =
@@ -2012,7 +1811,7 @@ void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& m
             made.prepared = true;
             made.keep = std::move(scaled);
         } else {
-            decoding_->downscale_failed = true;  // shown at its own size from now on, not tried each frame
+            decoding_->downscale_failed = true;  // Keep native size instead of retrying every frame.
         }
     } catch (const std::exception&) {
         decoding_->downscale_failed = true;
@@ -2020,8 +1819,7 @@ void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& m
 #endif
 }
 
-// How frames like `made` are decoded, given with the first frame of each way
-// of decoding.
+// Report decoder/memory/grain metadata once on the first delivered frame.
 void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     if (reported_) {
         return;
@@ -2056,7 +1854,7 @@ void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height
         }
     }
     if (height % 2 != 0) {
-        // After the column: the row's copy has it too.
+        // Runs after column padding so the bottom-right corner is also duplicated.
         std::memcpy(luma + pitch * static_cast<std::size_t>(height), luma + pitch * static_cast<std::size_t>(height - 1),
                     sample * static_cast<std::size_t>((width + 1) & ~1));
     }

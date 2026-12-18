@@ -1,11 +1,8 @@
 #pragma once
 
-// Work a window object hands off the GUI thread: run on a pool of the
-// Session's (session.h's work, or its video reads), its results handed back
-// to the GUI thread as calls of the object's own. One pattern for every
-// request the window makes (reading videos, frames, black bars, bitrate,
-// saved scores); only the playback decoders keep threads of their own, as
-// they run for as long as a video plays.
+// Helper for UI objects to run async work on a Session TaskPool and marshal callbacks back to the
+// GUI thread. Used for all short-lived UI background work (probing, frames, black bars, bitrate,
+// saved scores); only playback decoders manage their own dedicated threads.
 
 #include <cstddef>
 #include <functional>
@@ -16,18 +13,14 @@
 
 namespace vml::app {
 
-// The tasks one window object runs on a pool, and how many are still to
-// finish. Made as the object's member, declared after every member its
-// results use, so that it goes first: from then on nothing posted runs, and
-// its tasks are cancelled. The GUI thread only, but for the Post each task is
-// given.
+// Tracks background tasks owned by a UI object. Declare as the LAST member of the owning class so
+// it is destroyed first: destruction cancels in-flight tasks and drops any queued GUI callbacks.
+// GUI-thread only (except calling Post).
 class BackgroundTasks {
 public:
-    // Hands a call to the GUI thread, where it runs unless the tasks' owner
-    // has gone by then. Any thread; a task's calls run in the order posted,
-    // and all before its `finished`. Calls are posted to the application
-    // object, which outlives the Session's pools (main), never to the owner,
-    // which may be being destroyed as a pool thread posts.
+    // Thread-safe callable that posts `call` to the GUI thread via QCoreApplication (which outlives
+    // Session pools), skipping execution if the owning BackgroundTasks has been destroyed.
+    // Preserves posting order; all work posts execute before `finished`.
     class Post {
     public:
         void operator()(std::function<void()> call) const;
@@ -46,22 +39,19 @@ public:
     BackgroundTasks(const BackgroundTasks&) = delete;
     BackgroundTasks& operator=(const BackgroundTasks&) = delete;
 
-    // Runs `work` on `pool` in `when`'s lane, then `finished` on the GUI
-    // thread (cancelled or not). Returns the task's token, a child of these
-    // tasks' own: cancelled, a task not yet started never runs `work` (a
-    // pool runs what is queued before it ends) and a program it attached is
-    // ended.
+    // Submits `work` to `pool` in lane `when`, then posts `finished` on the GUI thread regardless
+    // of cancellation. Returns a child CancelToken (cancelling skips unstarted work and stops
+    // attached child processes).
     CancelToken run(TaskPool& pool, TaskPool::When when, Work work, std::function<void()> finished = {});
 
-    // A Post for calls made from elsewhere than a task of these (a video
-    // read's listener, on the reader's threads).
+    // Returns a Post handle for callbacks originating outside a run() task (e.g. reader listeners).
     Post post() const { return Post(state_); }
 
-    // Tasks run and not finished: their `finished` not yet called.
+    // Number of submitted tasks whose `finished` callback has not yet run.
     std::size_t running() const;
     bool busy() const { return running() > 0; }
 
-    // Cancels every task run so far (tasks run later are not).
+    // Cancels all previously submitted tasks without affecting tasks submitted afterward.
     void cancel_all();
 
 private:

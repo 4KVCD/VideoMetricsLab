@@ -30,9 +30,8 @@ namespace {
 
 enum Column { action_column, keys_column, other_column, reset_column, column_count };
 
-// The cards on the right: the keys of the tabs with graphs and of Video
-// Compare, above the mouse on Video Compare's video; the window's own on
-// the left.
+// Places graph and Video Compare cards in the right column (above mouse gestures);
+// window/tabs/Videos/Worst Frames go in the left column.
 bool on_the_right(KeyGroup group) { return group == KeyGroup::graphs || group == KeyGroup::video_compare; }
 
 QString fixed_text() { return app::tr("Keys in italics are the window's own and can't be changed."); }
@@ -44,9 +43,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     : QWidget(parent),
       settings_(settings),
       changed_(std::move(changed)),
-      // The bindings in use, which the window read from the same settings
-      // (WindowShortcuts): read again here, what they left out
-      // was logged twice.
+      // Reuse already-parsed active bindings rather than re-parsing settings (avoids duplicate warnings).
       keys_(key_bindings()),
       mouse_(mouse_bindings()) {
     setObjectName(QStringLiteral("shortcutsPage"));
@@ -68,9 +65,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     top_row->addWidget(reset);
     layout->addLayout(top_row);
 
-    // Each group a card, as tall as its rows, in two columns: no table
-    // stretched across the window with its keys far from their actions.
-    // The cards scroll together where the window is too short for them.
+    // Two-column card layout inside a shared scroll area so keys stay close to action labels.
     auto* content = new QWidget;
     auto* columns = new QGridLayout(content);
     columns->setContentsMargins(0, 0, 0, 0);
@@ -80,9 +75,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     columns->addLayout(right, 0, 1);
     columns->setColumnStretch(0, 1);
     columns->setColumnStretch(1, 1);
-    // A card for each group with a key, those the window keeps alone too
-    // (Worst Frames', its keys' table hidden: filter): every key that does
-    // something is listed.
+    // Create a card for every group that has rebindable or fixed keys.
     const std::vector<FixedKey> fixed = fixed_keys();
     const auto has_keys = [&fixed](KeyGroup group) {
         return std::any_of(key_actions().begin(), key_actions().end(),
@@ -95,8 +88,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
         }
     }
 
-    // The mouse's card, in the keys' cards' manner: a table of the same
-    // look, a gesture a row, its action picked in the row.
+    // Mouse-gesture card styled like the keyboard cards (one combo box per gesture row).
     auto* mouse_box = mouse_box_ = new QGroupBox(app::tr("The mouse on Video Compare's video"));
     mouse_box->setObjectName(QStringLiteral("shortcutsMouse"));
     auto* mouse_layout = new QVBoxLayout(mouse_box);
@@ -108,10 +100,10 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     mouse_table->setSelectionMode(QAbstractItemView::NoSelection);
     mouse_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     mouse_table->setTabKeyNavigation(false);
-    mouse_table->setFocusPolicy(Qt::NoFocus);  // Tab goes to each row's box
+    mouse_table->setFocusPolicy(Qt::NoFocus);  // Let Tab move directly between combo boxes
     mouse_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     mouse_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    mouse_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);  // fit_height
+    mouse_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);  // Sized by fit_height()
     mouse_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     mouse_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     mouse_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeading | Qt::AlignVCenter);
@@ -122,7 +114,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     int row = 0;
     for (const MouseGesture& gesture : mouse_gestures()) {
         auto* choice = new QComboBox;
-        choice->setAccessibleName(gesture_text(gesture.id));  // a cell's box, which no label names
+        choice->setAccessibleName(gesture_text(gesture.id));  // Label cell widget for screen readers
         for (const std::string& action : mouse_actions()) {
             choice->addItem(action_text(action), QString::fromStdString(action));
         }
@@ -130,9 +122,8 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
         connect(choice, &QComboBox::activated, this, [this, id, choice] {
             const std::string action = choice->currentData().toString().toStdString();
             set_gesture(id, action);
-            // Play/Pause on the click and an action on the double-click
-            // can't go together (mouse_bindings_without_clash): the other
-            // one is set to nothing, and the line under the table says so.
+            // Single-click Play/Pause and any double-click action are mutually exclusive
+            // (see mouse_bindings_without_clash); clear the conflicting gesture and notify.
             bool cleared = false;
             if (id == "click" && action == "play_pause" && !gesture_action("double_click").empty()) {
                 set_gesture("double_click", "");
@@ -143,7 +134,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
             }
             mouse_note_->setVisible(cleared);
             save();
-            fill_tables();  // the combo boxes' bold for changed ones too
+            fill_tables();  // Update bold styling on modified combo boxes
         });
         auto* name = new QTableWidgetItem(gesture_text(id));
         name->setFlags(Qt::ItemIsEnabled);
@@ -152,9 +143,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
         gestures_[id] = choice;
         ++row;
     }
-    // Said when choosing Play/Pause for the click emptied the double-click,
-    // or the other way round. Its room kept while hidden: nothing below or
-    // beside it moves when it shows.
+    // Retain layout height when hidden so toggling the conflict notice doesn't shift cards.
     mouse_note_ = new QLabel(app::tr("{click} on {play_pause} and an action on {double_click} can't go together: "
                                      "the other one is now {nothing}.",
                                      {{"click", gesture_text("click")},
@@ -169,7 +158,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     mouse_note_->setSizePolicy(kept);
     mouse_note_->hide();
     mouse_layout->addWidget(mouse_note_);
-    right->addWidget(mouse_box);  // measured with the cards (fill_tables)
+    right->addWidget(mouse_box);  // Sized along with the shortcut cards in fill_tables()
     left->addStretch(1);
     right->addStretch(1);
 
@@ -178,9 +167,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     scroll_->setWidget(content);
     scroll_->setWidgetResizable(true);
     scroll_->setFrameShape(QFrame::NoFrame);
-    // Sideways only where a long language at a large text size makes the
-    // cards wider than the window (each table at least as wide as its
-    // columns: fit_height).
+    // Allow horizontal scrolling only when large text/long translations exceed the window width.
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     layout->addWidget(scroll_, 1);
 
@@ -218,21 +205,18 @@ QGroupBox* ShortcutsPage::make_card(KeyGroup group) {
     card.table->verticalHeader()->hide();
     card.table->setSelectionBehavior(QAbstractItemView::SelectItems);
     card.table->setSelectionMode(QAbstractItemView::SingleSelection);
-    card.table->setEditTriggers(QAbstractItemView::NoEditTriggers);  // keys are taken by start_editing
-    card.table->setTabKeyNavigation(false);  // Tab leaves the table; the arrows move between its cells
-    card.table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // as tall as its rows (fit_height)
+    card.table->setEditTriggers(QAbstractItemView::NoEditTriggers);  // Editing is handled via start_editing()
+    card.table->setTabKeyNavigation(false);  // Tab leaves the table; arrow keys move between cells
+    card.table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // Sized to full row height in fit_height()
     card.table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // The names as wide as they need (fit_height), the keys right after
-    // them, and what's left over after the reset buttons, at the right: no
-    // gap between an action and its key however wide the window.
+    // Size Action to its widest label, Key/Other to contents, and let the trailing Reset column absorb slack.
     card.table->horizontalHeader()->setSectionResizeMode(action_column, QHeaderView::Fixed);
     card.table->horizontalHeader()->setSectionResizeMode(keys_column, QHeaderView::ResizeToContents);
     card.table->horizontalHeader()->setSectionResizeMode(other_column, QHeaderView::ResizeToContents);
     card.table->horizontalHeader()->setSectionResizeMode(reset_column, QHeaderView::Stretch);
     card.table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     card.table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    // As tall as its header and rows shown, as Qt measures them with the
-    // look's own margins: the cards scroll together, not each its own.
+    // Grow to full content height so the outer QScrollArea handles all scrolling.
     card.table->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
     card.table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card.table->installEventFilter(this);
@@ -246,9 +230,7 @@ QGroupBox* ShortcutsPage::make_card(KeyGroup group) {
         }
     });
     card_layout->addWidget(card.table);
-    // The keys the window keeps, under the table: shown so that every key
-    // that does something here is listed, never edited; wrapped across the
-    // card, which a table's cell would squeeze.
+    // List non-rebindable fixed keys in italics below the table (allowing text wrapping).
     auto* fixed_grid = new QGridLayout;
     fixed_grid->setColumnStretch(1, 1);
     for (const FixedKey& fixed : fixed_keys()) {
@@ -263,7 +245,7 @@ QGroupBox* ShortcutsPage::make_card(KeyGroup group) {
             italic.setItalic(true);
             label->setFont(italic);
             label->setToolTip(fixed_text());
-            label->setAccessibleDescription(fixed_text());  // italics, which a screen reader doesn't say
+            label->setAccessibleDescription(fixed_text());  // Convey non-rebindable italic styling to screen readers
             label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         }
         const int row = fixed_grid->rowCount();
@@ -297,9 +279,7 @@ QTableWidget* ShortcutsPage::table_of(const std::string& id) const {
 }
 
 void ShortcutsPage::fill_tables() {
-    // Filled anew, a table deletes its cells' buttons, the focused one too
-    // (a row's reset): the focus goes back to that row's keys, ringed if it
-    // was, not off to wherever Qt puts it (the window's tab bar).
+    // Preserve keyboard focus across table rebuilds (rebuilding destroys per-row reset buttons).
     QWidget* focus = QApplication::focusWidget();
     std::string focused_id;
     for (const Card& card : cards_) {
@@ -311,8 +291,7 @@ void ShortcutsPage::fill_tables() {
         }
     }
     const bool ringed = !focused_id.empty() && keyboard::focus_visible();
-    // A key box open in a table about to be emptied: closed first, untaken,
-    // not left to a focus-out in the middle of the rows' removal.
+    // Close any open key editor before clearing rows to avoid focus-out re-entrancy.
     finish_editing(false);
     for (Card& card : cards_) {
         fill_table(card);
@@ -328,15 +307,14 @@ void ShortcutsPage::fill_tables() {
         choice->setFont(font);
         choice->setToolTip(app::tr("Default: {keys}", {{"keys", action_text(gesture.default_action)}}));
     }
-    fit_height(mouse_table_);  // its boxes' bold or not
+    fit_height(mouse_table_);  // Re-measure after toggling bold font on combo boxes
     filter(search_->text());
     if (QTableWidget* table = focused_id.empty() ? nullptr : table_of(focused_id)) {
         for (int row = 0; row < table->rowCount(); ++row) {
             if (id_of(table, row) != focused_id) {
                 continue;
             }
-            // Its row hidden by the search now (a reset key no longer matches
-            // it): the search box, not wherever Qt would put the focus.
+            // Fall back to the search box if the focused row was filtered out after reset.
             QWidget* to = table->isVisible() && !table->isRowHidden(row) ? static_cast<QWidget*>(table) : search_;
             if (to == table) {
                 table->setCurrentCell(row, keys_column);
@@ -424,7 +402,7 @@ void ShortcutsPage::show_row(QTableWidget* table, int row) {
         auto* reset = new QToolButton;
         reset->setText(QString::fromUtf8("\xE2\x86\xBA"));  // ↺
         reset->setToolTip(app::tr("Reset to the default"));
-        reset->setAccessibleName(reset->toolTip());  // not "↺"
+        reset->setAccessibleName(reset->toolTip());  // Speak tooltip instead of "↺"
         reset->setAutoRaise(true);
         connect(reset, &QToolButton::clicked, this, [this, id] { reset_row(id); });
         table->setCellWidget(row, reset_column, reset);
@@ -434,11 +412,10 @@ void ShortcutsPage::show_row(QTableWidget* table, int row) {
 }
 
 void ShortcutsPage::fit_height(QTableWidget* table) {
-    // The names' column as wide as the widest name, so that each key sits
-    // right after its action; each row a line high, or as tall as a box or
-    // button in it; the table as tall as that (AdjustToContents).
+    // Size column 0 to the widest action label, rows to fit text/widgets, and set
+    // minimum width to prevent clipping before the outer scroll area scrolls horizontally.
     const QFontMetrics metrics(table->font());
-    const int padding = theme::scaled(16);  // the cell's margins either side
+    const int padding = theme::scaled(16);  // Horizontal cell padding
     int names = metrics.horizontalAdvance(table->horizontalHeaderItem(0)->text()) + padding;
     for (int row = 0; row < table->rowCount(); ++row) {
         if (const QTableWidgetItem* item = table->item(row, 0)) {
@@ -456,9 +433,7 @@ void ShortcutsPage::fit_height(QTableWidget* table) {
         }
         table->setRowHeight(row, row_height);
     }
-    // At least as wide as its columns but the last, which takes what's
-    // left: in a long language at a large text size the cards scroll
-    // sideways rather than cut the keys off.
+    // Enforce minimum width across all non-stretch columns so keys never clip.
     int columns = 2 * table->frameWidth();
     for (int column = 0; column + 1 < table->columnCount(); ++column) {
         columns += table->columnWidth(column);
@@ -468,9 +443,7 @@ void ShortcutsPage::fit_height(QTableWidget* table) {
 }
 
 void ShortcutsPage::filter(const QString& text) {
-    // An action or a key the window keeps shows when its name or keys have
-    // the text; a whole card when its heading or where it works has it
-    // ("Video Compare"); a card, and its table, while something in it shows.
+    // Filter cards and rows case-insensitively by card title, scope subtitle, action name, or bound keys.
     const QString wanted = text.trimmed();
     const auto has = [&wanted](const QString& in) { return in.contains(wanted, Qt::CaseInsensitive); };
     for (const Card& card : cards_) {
@@ -496,7 +469,7 @@ void ShortcutsPage::filter(const QString& text) {
         card.table->updateGeometry();
         card.box->setVisible(rows || fixed);
     }
-    // The mouse's card the same way: a gesture, or the action it's set to.
+    // Filter mouse-gesture rows by card title, gesture name, or assigned action.
     const bool whole = wanted.isEmpty() || has(mouse_box_->title());
     bool any = false;
     for (int row = 0; row < mouse_table_->rowCount(); ++row) {
@@ -523,10 +496,10 @@ bool ShortcutsPage::bind(const std::string& id, int slot, const QKeySequence& ke
         }
         if (std::find(now.begin(), now.end(), keys) != now.end()) {
             say(QString());
-            return true;  // already one of its keys
+            return true;  // Already bound to this action
         }
         if (const std::optional<std::string> other = clashing_action(id, keys, keys_)) {
-            // Its card too: two cards can have actions of one name (Zoom in).
+            // Include the conflicting card name to disambiguate identical action labels (e.g. Zoom in).
             const KeyAction* taken = key_action(*other);
             say(app::tr("{keys} is also {action} ({place}). Change that one first.",
                         {{"keys", keys.toString(QKeySequence::NativeText)},
@@ -556,7 +529,7 @@ bool ShortcutsPage::bind(const std::string& id, int slot, const QKeySequence& ke
         for (int row = 0; row < card.table->rowCount(); ++row) {
             if (id_of(card.table, row) == id) {
                 show_row(card.table, row);
-                fit_height(card.table);  // a reset button shown or gone
+                fit_height(card.table);  // Account for added/removed reset button
             }
         }
     }
@@ -602,7 +575,7 @@ std::string ShortcutsPage::gesture_action(const std::string& id) const {
 }
 
 void ShortcutsPage::set_gesture(const std::string& id, const std::string& action) {
-    // Only changed gestures are kept (and saved).
+    // Store only non-default overrides in mouse_.
     const auto& gestures = mouse_gestures();
     const auto known =
         std::find_if(gestures.begin(), gestures.end(), [&id](const MouseGesture& one) { return one.id == id; });
@@ -633,11 +606,11 @@ QString ShortcutsPage::note() const { return note_->text(); }
 
 void ShortcutsPage::start_editing(QTableWidget* table, int row, int column) {
     if ((column != keys_column && column != other_column) || id_of(table, row).empty()) {
-        return;  // an action's name
+        return;  // Only Key and Other keys columns are editable
     }
     finish_editing(false);
     editor_ = new QKeySequenceEdit;
-    editor_->setMaximumSequenceLength(1);  // one key combination: no chords
+    editor_->setMaximumSequenceLength(1);  // Single key combination (no multi-key chords)
     editor_->installEventFilter(this);
     editor_pressed_ = false;
     editing_table_ = table;
@@ -658,11 +631,10 @@ void ShortcutsPage::finish_editing(bool take) {
     const int row = std::exchange(editing_row_, -1);
     const int column = std::exchange(editing_column_, -1);
     const QKeySequence keys = editor->keySequence();
-    // The focus back to the table only if the box still had it: ended by a
-    // click elsewhere (another card, the search box), the focus stays there.
+    // Return focus to the table only if the editor still had it (preserve focus if user clicked elsewhere).
     const bool had_focus = editor->hasFocus() || QApplication::focusWidget() == nullptr;
     editor->removeEventFilter(this);
-    // Not deleted inside its own signal.
+    // Defer deletion so the editor is not destroyed inside its own editingFinished signal.
     table->removeCellWidget(row, column);
     editor->hide();
     editor->deleteLater();
@@ -680,16 +652,14 @@ bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
                                          [watched](const Card& card) { return card.table == watched; });
     QTableWidget* table = card_table != cards_.end() ? card_table->table : nullptr;
     if (table != nullptr && event->type() == QEvent::FocusIn) {
-        current_in(table);  // reached by Tab: the other cards' current cells cleared
+        current_in(table);  // Clear other cards' active cells when tabbing into this table
     }
     const auto opens_editor = [](const QKeyEvent& key) {
         return key.modifiers() == Qt::NoModifier &&
                (key.key() == Qt::Key_Return || key.key() == Qt::Key_Enter || key.key() == Qt::Key_F2);
     };
-    // Enter or F2 opens the key box on its press; the box then gets the
-    // key's release, and QKeySequenceEdit ends on a release whose press it
-    // never had, empty: a release before the box's first press is kept from
-    // it.
+    // Swallow the KeyRelease of the Enter/F2 that opened the editor; otherwise QKeySequenceEdit
+    // ends immediately with an empty sequence upon seeing a release with no matching press.
     if (event->type() == QEvent::KeyRelease && watched == editor_ && !editor_pressed_) {
         return true;
     }
@@ -699,13 +669,12 @@ bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
     const auto* key = static_cast<QKeyEvent*>(event);
     const bool plain = key->modifiers() == Qt::NoModifier;
     if (watched == editor_) {
-        // A lock key alone is no key to bind (QKeySequenceEdit would take
-        // NumLock, as some keyboard tools send around each key).
+        // Ignore lock keys (some keyboard utilities synthesize NumLock around keystrokes).
         if (key->key() == Qt::Key_NumLock || key->key() == Qt::Key_CapsLock || key->key() == Qt::Key_ScrollLock) {
             return true;
         }
         editor_pressed_ = true;
-        // In the key box: Esc cancels, Delete or Backspace removes the key.
+        // Esc cancels editing; Delete/Backspace unbinds the slot.
         if (plain && key->key() == Qt::Key_Escape) {
             finish_editing(false);
             return true;
@@ -726,7 +695,7 @@ bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
         const int row = table->currentRow();
         const int column = table->currentColumn();
         if (row < 0 || table->isRowHidden(row)) {
-            return QWidget::eventFilter(watched, event);  // a row the search hides: not acted on unseen
+            return QWidget::eventFilter(watched, event);  // Ignore filtered-out rows
         }
         if (opens_editor(*key)) {
             if (!key->isAutoRepeat()) {
@@ -736,8 +705,7 @@ bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
         }
         if ((key->key() == Qt::Key_Delete || key->key() == Qt::Key_Backspace) &&
             (column == keys_column || column == other_column) && !id_of(table, row).empty()) {
-            // One key a press: held, the other key moved into its place would
-            // go too.
+            // Ignore auto-repeat so holding Delete doesn't also remove the shifted secondary key.
             if (!key->isAutoRepeat()) {
                 bind(id_of(table, row), column == keys_column ? 0 : 1, QKeySequence());
             }

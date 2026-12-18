@@ -18,13 +18,14 @@ namespace vml::app {
 
 namespace {
 
-// Its lines, and the gap above the next video's
+// Main line + detail lines + spacer row before the next video.
 constexpr int rows_of_a_video = 1 + VideoLines::most_below + 1;
 
 enum Column { name_column, bar_column, percent_column, beside_column };
 
-// A thin bar without a figure of its own: the percent beside it is text, which a screen reader reads when it is asked.
-// (It is told each change of a QProgressBar, and NVDA beeps at each.)
+// Custom thin progress bar without QProgressBar's value-change accessibility
+// events (which cause NVDA to beep on every tick; the adjacent percent label
+// exposes the value on demand).
 class ThinBar : public QWidget {
 public:
     ThinBar() { setFixedSize(theme::scaled(220), theme::scaled(6)); }
@@ -47,7 +48,7 @@ protected:
         if (done_ <= 0) {
             return;
         }
-        // Never narrower than its round ends, so that a start is seen
+        // Keep fill at least as wide as its height so small progress is visible.
         QRectF full(rect());
         full.setWidth(std::max<double>(height(), width() * std::min(done_, 1.0)));
         if (layoutDirection() == Qt::RightToLeft) {
@@ -63,15 +64,15 @@ private:
 
 }  // namespace
 
-// One video's place: its widgets, made once, hidden while no video has it.
+// Pre-allocated widget group for one concurrent video slot.
 struct VideoLines::Row {
     ElidedLabel* name = new ElidedLabel;
     ThinBar* bar = new ThinBar;
     QLabel* percent = new QLabel;
     ElidedLabel* beside = new ElidedLabel;
     std::array<ElidedLabel*, most_below> below{};
-    int at = 0;                          // the grid's row of its first line
-    Column beside_from = beside_column;  // where `beside` starts
+    int at = 0;                          // first grid row for this slot
+    Column beside_from = beside_column;  // starting column of `beside`
 };
 
 VideoLines::VideoLines(int most, QWidget* parent) : QWidget(parent), grid_(new QGridLayout(this)) {
@@ -93,7 +94,7 @@ VideoLines::VideoLines(int most, QWidget* parent) : QWidget(parent), grid_(new Q
         grid_->addWidget(row->beside, row->at, beside_column);
         for (int line = 0; line < most_below; ++line) {
             auto* const label = new ElidedLabel;
-            label->set_elide_mode(Qt::ElideMiddle);  // its figures stand at the end
+            label->set_elide_mode(Qt::ElideMiddle);  // preserve trailing numeric figures
             theme::style(label, "color: {muted};");
             grid_->addWidget(label, row->at + 1 + line, name_column, 1, beside_column + 1);
             row->below[static_cast<std::size_t>(line)] = label;
@@ -143,12 +144,12 @@ void VideoLines::show_lines() {
 void VideoLines::show(Row& row, const VideoLine* line) {
     const bool has_bar = line != nullptr && line->done.has_value();
     const bool has_percent = line != nullptr && !line->percent.isEmpty();
-    if (line != nullptr) {  // before they are shown, so that no row appears with another video's
+    if (line != nullptr) {  // populate before showing to avoid flashing stale content
         row.name->set_text(line->name);
         row.bar->set_done(line->done.value_or(0));
         row.percent->setText(line->percent);
         row.beside->set_text(line->beside);
-        // Words without a percent stand right after the bar, and without a bar right after the name
+        // Span `beside` left into unused bar/percent columns when they are absent.
         const Column from = has_percent ? beside_column : has_bar ? percent_column : bar_column;
         if (from != row.beside_from) {
             row.beside_from = from;

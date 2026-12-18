@@ -12,8 +12,7 @@
 #include "vml/platform/system.h"
 #include "window_helpers.h"
 
-// The text is app::tr's (i18n.h): inside a QObject, a bare tr() is Qt's own,
-// which shows the English.
+// Use app::tr (from i18n.h) rather than bare QObject::tr(), which falls back to English.
 namespace vml::app {
 
 namespace {
@@ -29,15 +28,14 @@ RememberedVideos::RememberedVideos(Window window) : window_(std::move(window)) {
 }
 
 void RememberedVideos::store() {
-    // The files themselves, in the table's order. The rows made from other
-    // rows are not kept: their paths are made up, no file's. Each decodes
-    // another row's file (media_path: resolution tests, film grain twins,
-    // other displays' rows), or is an opposite-direction row.
+    // Record real test video files in table order. Skip synthetic companion rows
+    // (resolution tests, film-grain twins, extra CVVDP displays, or opposite-direction
+    // scale companions), which have virtual paths rather than standalone files.
     Settings& settings = window_.settings;
     if (!settings.remember_videos) {
         return;
     }
-    // A reference still being read is the one chosen: kept as it is.
+    // Keep the chosen reference path even if it is still being probed.
     settings.remembered_reference = window_.reference_text();
     settings.remembered_tests.clear();
     for (const std::shared_ptr<RowData>& row : window_.rows) {
@@ -53,12 +51,9 @@ void RememberedVideos::store() {
 void RememberedVideos::changed() { save_timer_.start(); }
 
 void RememberedVideos::save() {
-    // The videos are saved as they change, not only as the window closes,
-    // so that they are reopened after the app was ended another way (a
-    // crash, the task manager, Windows shutting down). Not while the videos
-    // open last time are being reopened, nor while a reference is read: the
-    // reference is shown, and stored, only once it is read, and the end of
-    // the reading asks again.
+    // Persist changes immediately (not just on close) so videos are restored after
+    // a crash, task-manager kill, or system shutdown. Skip while restoring previous
+    // videos or while a reference probe is in flight (probe completion triggers save).
     const Settings& settings = window_.settings;
     if (!settings.remember_videos || restoring_ || window_.reference_reading() || window_.closing()) {
         return;
@@ -72,9 +67,8 @@ void RememberedVideos::save() {
 }
 
 void RememberedVideos::restore() {
-    // Looked for on a thread of its own: a path on a network drive that is not there can take many seconds to say so,
-    // and the window would not respond meanwhile. A thread let go of, not Qt's pool, which the app waits for as it
-    // ends: closed meanwhile, it would stay running until the drive had answered.
+    // Probe existence on a detached thread so an unreachable network share does not
+    // stall the UI or block app exit (unlike QThreadPool, which waits on shutdown).
     const Settings& settings = window_.settings;
     if (!settings.remember_videos) {
         return;
@@ -98,8 +92,7 @@ void RememberedVideos::restore() {
                 present.append(path);
             }
         }
-        // Held while the call is queued, so that the window cannot go in
-        // between; one gone before the call comes takes it with it.
+        // Hold the lock while posting so forget_window() cannot destroy `videos` mid-post.
         const std::lock_guard lock(lookup->mutex);
         if (RememberedVideos* videos = lookup->videos) {
             QMetaObject::invokeMethod(
@@ -116,21 +109,20 @@ bool RememberedVideos::still_reopening() const {
 void RememberedVideos::forget_window() {
     if (lookup_) {
         const std::lock_guard lock(lookup_->mutex);
-        lookup_->videos = nullptr;  // its answer has no window to go to now
+        lookup_->videos = nullptr;  // Window is gone; discard any pending restore callback
     }
 }
 
 void RememberedVideos::reopen(const QString& reference, const QStringList& tests) {
-    // Nothing while closing: their reading would hold the close up, and the
-    // flag still says the remembered list was never taken, so a close held
-    // up (closeEvent's retries) keeps it rather than saving none.
+    // Ignore if closing: loading files now would delay shutdown, and leaving restoring_
+    // true ensures closeEvent retries preserve the remembered list rather than clearing it.
     if (window_.closing()) {
         return;
     }
-    // Saved from now on, the videos added meanwhile too (save).
+    // Re-enable saving (including any videos the user added while restore was running).
     restoring_ = false;
     changed();
-    // Added unless the window has gained videos of its own since.
+    // Skip reopening if the user already loaded videos or started a run.
     if (!window_.rows.empty() || window_.rows.reference() || window_.reference_reading() || window_.run_active()) {
         return;
     }
@@ -140,9 +132,7 @@ void RememberedVideos::reopen(const QString& reference, const QStringList& tests
         logger.info("Reopening " + std::to_string(tests.size()) + " of the " + std::to_string(remembered) +
                     " test videos open last time; the rest are no longer there");
     }
-    // Left out, and forgotten as the videos are saved again: said in the
-    // window too, by their file names (the paths as remembered; nothing is
-    // asked of the disk here).
+    // Notify the user of missing files using their remembered basenames (no disk access).
     QStringList gone;
     const auto name_of_path = [](const std::string& path) { return QFileInfo(QString::fromStdString(path)).fileName(); };
     if (reference.isEmpty() && !settings.remembered_reference.empty()) {

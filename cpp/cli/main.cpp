@@ -1,4 +1,4 @@
-// VideoMetricsLab from a terminal.
+// VideoMetricsLab CLI entry point.
 //
 //     vml-cli compare REFERENCE TEST [TEST ...] [options]
 //     vml-cli bitrate VIDEO [VIDEO ...] [options]
@@ -6,10 +6,9 @@
 //     vml-cli devices
 //     vml-cli --version
 //
-// Progress goes to stderr, results to stdout. Each command's exit codes are
-// exit_codes.h's: 0 done, 1 a failure or a file not written, 2 a wrong
-// command, 3 a quality gate not met, 4 an input not read, 124 timed out, 130
-// cancelled with Ctrl+C.
+// Progress goes to stderr and results to stdout. Exit codes follow exit_codes.h:
+// 0 = success, 1 = runtime/write failure, 2 = usage error, 3 = quality gate failed,
+// 4 = unreadable input, 124 = timed out, 130 = cancelled by Ctrl+C.
 #include <csignal>
 #include <exception>
 #include <optional>
@@ -40,9 +39,9 @@ using namespace vml;
 
 namespace {
 
-// The settings the command runs with (--settings, --no-settings, else the profile's), read once; the defaults for
-// a command that reads none (bdrate). Nothing where they cannot be read: said as the command says its errors, with
-// compare's error document.
+// Loads settings for the active command (--settings, --no-settings, or the app profile), or returns defaults
+// for commands that do not use settings (e.g. `bdrate`). Returns std::nullopt on read failure after reporting
+// the error (and writing compare's error JSON when applicable).
 std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& arguments) {
     const cli::ProfileArguments* profile = cli::profile_of(arguments);
     if (profile == nullptr) {
@@ -50,7 +49,7 @@ std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& ar
     }
     const auto say = [&arguments](const std::string& problem) {
         if (arguments.command == cli::Command::compare && arguments.compare.progress == "jsonl") {
-            cli::Progress(false, true).problem(problem);  // every line an event
+            cli::Progress(false, true).problem(problem);  // Emit as a JSONL event so every stderr line is valid JSON.
         } else {
             platform::write_text(platform::Stream::error, problem + "\n");
         }
@@ -58,7 +57,7 @@ std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& ar
     try {
         cli::ChosenSettings chosen = cli::choose_settings(*profile);
         if (!chosen.settings.damaged.empty()) {
-            say(chosen.settings.damaged);  // else a run would score with the defaults, unsaid
+            say(chosen.settings.damaged);  // Warn so the user knows defaults are being used.
         }
         return chosen;
     } catch (const cli::SettingsUnreadable& error) {
@@ -109,16 +108,14 @@ int run_command(const cli::Arguments& arguments, const cli::ChosenSettings& chos
 }  // namespace
 
 int main(int argc, char** argv) {
-    vml::prepare_process_environment();  // first: before any thread (process_start.h)
+    vml::prepare_process_environment();  // Must run first, before any threads start (process_start.h).
 #ifndef _WIN32
-    // Output to a pipe whose reader has gone (`vml-cli compare ... | head`)
-    // fails, as on Windows, rather than ending the program with SIGPIPE
-    // after the run, with exit code 141.
+    // Ignore SIGPIPE so writing to a closed pipe (e.g. `vml-cli compare ... | head`) returns a normal
+    // write error instead of terminating the process with exit code 141.
     std::signal(SIGPIPE, SIG_IGN);
 #endif
     const std::vector<std::string> words = platform::utf8_arguments(argc, argv);
-    // This program again, as the process of its own that native GPU code
-    // runs in (isolated.h): a task and its request, not a command.
+    // Handle isolated GPU worker subprocess invocations (isolated.h) before normal CLI parsing.
     if (const std::optional<int> code = run_if_isolated_task(words)) {
         return *code;
     }
@@ -132,9 +129,8 @@ int main(int argc, char** argv) {
         if (!chosen) {
             return cli::exit_input;
         }
-        // The GPU to score on: compare's --gpu, else one named in the
-        // environment, else the settings' for the commands that score or list
-        // GPUs, and saved audit's estimates (timed on the GPU a run scores on).
+        // Select the process GPU: `compare --gpu`, else environment override, else Settings (for commands
+        // that score, list GPUs, or estimate timings in `saved audit`).
         const bool scores_or_lists_gpus =
             arguments.command == cli::Command::compare || arguments.command == cli::Command::devices ||
             (arguments.command == cli::Command::saved && arguments.saved.action == "audit");
@@ -142,14 +138,13 @@ int main(int argc, char** argv) {
             choose_process_gpu(arguments.command == cli::Command::compare ? arguments.compare.gpu : std::nullopt,
                                scores_or_lists_gpus ? std::optional(chosen->settings.gpu) : std::nullopt);
         Session session;
-        // The app's log on standard error: its failures always, everything
-        // with --verbose.
+        // Route app logs to stderr: errors only by default, or info+ with `compare --verbose`.
         const bool verbose = arguments.command == cli::Command::compare && arguments.compare.verbose;
         app_log::log_to_console(verbose ? app_log::Level::info : app_log::Level::error);
         return run_command(arguments, *chosen, gpu_source == GpuChoiceSource::settings, session);
     } catch (const cli::UsageError& error) {
         if (error.progress_jsonl) {
-            cli::Progress(false, true).problem(error.error());  // every line an event: the error, not the usage
+            cli::Progress(false, true).problem(error.error());  // Emit only the error message as a JSONL event, omitting usage text.
         } else {
             platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
         }

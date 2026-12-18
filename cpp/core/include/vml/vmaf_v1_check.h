@@ -1,5 +1,4 @@
-// Whether VMAF v1 is calculated with the GPU on this PC: its check, asked once and
-// kept, and whether a run's model and size go there.
+// GPU VMAF v1 capability probing, caching, and model/size eligibility checks.
 #pragma once
 
 #include <optional>
@@ -11,68 +10,50 @@
 
 namespace vml {
 
-// The probe's frame pairs (reference frames, distorted frames), at 960x720: textured and moving, the test frames
-// blurred and noisy, made with integer arithmetic only, so they are the same bytes on every PC.
+// Generates deterministic 960x720 integer-arithmetic probe frame pairs
+// (textured motion with blurred/noisy distorted frames) identical on every PC.
 VulkanProbeFrames v1_probe_frames(int bits, int count = 4);
 inline constexpr int v1_probe_width = 960, v1_probe_height = 720;
 
-// Whether SpEED has an answer of its own in the check of the GPU
-// (V1Probe::speed): on arm64 (Apple silicon), where Metal's compiler, not
-// the shader, could change how it is rounded, and libvmaf calculates it
-// about as fast. Elsewhere a wrong SpEED fails the whole check.
+// On arm64 (Apple Silicon), SpEED is validated independently so a Metal rounding
+// mismatch falls back SpEED alone to CPU while keeping the other features on GPU.
 #ifdef __aarch64__
 inline constexpr bool speed_checked_apart = true;
 #else
 inline constexpr bool speed_checked_apart = false;
 #endif
 
-// Whether VMAF v1 is calculated with the GPU on this PC, and what the GPU
-// is or why not.
+// Cached result of probing GPU VMAF v1 support.
 struct V1Probe {
     bool available = false;
     std::string text;
-    // The check crashed, failed with an error or gave wrong values, rather
-    // than finding no GPU that calculates VMAF v1.
+    // True if the probe crashed, errored, or produced wrong values (vs no eligible GPU).
     bool failed = false;
-    // No later check in this process would pass: the models are not there, or
-    // the GPU gave wrong values (a check takes 1 to 5 s). Any other failure may
-    // have passed a minute later (stale_failure, gpu_vmaf_backend.h).
+    // True for permanent failures (missing models or wrong shader results) that should not be retried.
     bool lasting = false;
-    // Whether the GPU calculates SpEED too (speed_checked_apart): false, and
-    // the other features still on the GPU, where only SpEED's values were
-    // wrong.
+    // True if SpEED passed on GPU (when speed_checked_apart is true, false keeps other features on GPU).
     bool speed = true;
 };
 
-// The check of the GPU, in this process: the Vulkan check of the shaders
-// VMAF v0.6.1 shares with it, then the four features of a few frames at 8
-// and at 10 bits, with the five-frame motion window, held to libvmaf's CPU
-// values to the last bit. A driver that compiles a shader wrongly gives
-// wrong scores, not an error. Where SpEED has an answer of its own
-// (speed_checked_apart), it is also held to libvmaf's on noisy chroma of an
-// uneven size, made smaller first, at 16 bits (HDR VMAF's input).
+// Runs the in-process VMAF v1 GPU self-test: verifies shared Vulkan shaders,
+// then compares all four VMAF v1 features at 8-bit and 10-bit (5-frame motion
+// window) bit-for-bit against libvmaf CPU (plus 16-bit odd-sized noisy chroma
+// for SpEED when `speed_checked_apart` is true).
 V1Probe probe_v1();
 
-// probe_v1's answer, found once, in a process of its own where a program to
-// run it is set (isolated.h), under `cancel` (as gpu_vmaf_backend's).
+// Cached probe_v1() result, executed in an isolated child process when configured.
 V1Probe v1_available(const CancelToken& cancel);
-// Whether v1_available would answer now, without probing or waiting for a
-// probe in progress, with an answer a run keeps (as gpu_vmaf_probe_ready).
+// True if v1_available() can return immediately from cache without blocking.
 bool v1_probe_ready();
-// The window's check before a run: forgets a failure that may have passed, so
-// that v1_available asks again (as forget_failed_gpu_vmaf_probe).
+// Clears a transient failed V1Probe so the next call re-probes.
 void forget_failed_v1_probe();
 
-// Whether SpEED goes on the GPU where VMAF v1's engine calculates the
-// features, VMAF v1's or HDR VMAF's: v1_available's answer, asked under
-// `cancel`, where SpEED has one of its own (speed_checked_apart); else yes.
+// True if SpEED should run on GPU for VMAF v1 / HDR VMAF (checks v1_available()
+// when `speed_checked_apart` is true, else always true).
 bool speed_on_gpu(const CancelToken& cancel);
 
-// Whether a run's VMAF v1 is calculated with the GPU: `model` (its
-// "path=<file>", or empty while Auto is not yet resolved) is a VMAF v1 model,
-// `size`, where known, leaves SpEED blocks to score, and the GPU passed its
-// check. Where that check failed (V1Probe::failed), why goes to
-// `check_failure`, where given. The check runs under `cancel`.
+// True if VMAF v1 with `model` ("path=<file>" or empty for Auto) and optional
+// `size` can run on GPU. Writes probe failure details to `check_failure` if failed.
 bool v1_on_gpu(const std::string& model, std::optional<std::pair<int, int>> size, const CancelToken& cancel,
                std::string* check_failure = nullptr);
 

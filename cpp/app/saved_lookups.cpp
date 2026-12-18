@@ -13,7 +13,7 @@ std::vector<std::filesystem::path> SavedLookups::interrupt() {
     std::vector<std::filesystem::path> asked;
     for (std::optional<Running>* running : {&lookup_, &stream_check_}) {
         if (*running) {
-            (*running)->cancel.cancel();  // its end still comes, and is then no one's
+            (*running)->cancel.cancel();  // Completion callback will arrive later and be ignored as stale
             asked.insert(asked.end(), (*running)->paths.begin(), (*running)->paths.end());
             running->reset();
         }
@@ -42,15 +42,14 @@ void SavedLookups::check_streams(SavedScoresLookup lookup, std::vector<std::file
 
 void SavedLookups::cancel_stream_check() {
     if (stream_check_) {
-        stream_check_->cancel.cancel();  // its end still comes, and is then no one's
+        stream_check_->cancel.cancel();  // Completion callback will arrive later and be ignored as stale
         stream_check_.reset();
     }
     due_.clear();
 }
 
 LookupAnswers SavedLookups::current_only(LookupAnswers answers) {
-    // Wraps each answer the window gave in a check of the generation it was
-    // asked under.
+    // Gate each answer callback on the generation active when the lookup was started.
     const auto only_current = [this, generation = generation_](auto answer) -> decltype(answer) {
         if (!answer) {
             return answer;
@@ -76,8 +75,7 @@ SavedLookups::Running SavedLookups::start(SavedScoresLookup lookup, std::vector<
 }
 
 void SavedLookups::finished(std::optional<Running>& running, int number, const Ended& ended) {
-    // Taken in before `ended`, which may start the next lookup, and nothing
-    // touched after it.
+    // Clear active state before invoking `ended` (which may start a new lookup).
     const bool current = running && running->number == number;
     if (current) {
         running.reset();

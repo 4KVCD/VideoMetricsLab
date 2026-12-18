@@ -19,11 +19,9 @@ SegmentRules rules(std::vector<WeakCondition> conditions, int min_frames, int me
 
 }  // namespace
 
-// The thresholds are starting points, by each metric's own scale: VMAF's
-// 0-100 (90+ is a good encode), SSIMULACRA2's (70+ high quality, 50 medium,
-// 30 low) and CVVDP's JOD (10 is no visible difference). Any condition makes
-// a frame weak. The shortest segment leaves out a frame or two of flicker
-// where a kind of video has them; the gap joins dips that read as one.
+// Built-in weak-segment presets calibrated to each metric's scale (VMAF 0-100,
+// SSIMULACRA2 0-100, CVVDP JOD 0-10). Rules use OR semantics; min_frames filters brief
+// flicker and merge_frames bridges nearby dips.
 const std::vector<SegmentPreset>& segment_presets() {
     static const std::vector<SegmentPreset> presets{
         {"animation", N_("Animation"),

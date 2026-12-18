@@ -46,7 +46,7 @@ VshipBeside::VshipBeside(VshipWork& work, const PairRequest& pair, GpuFrameStrea
 VshipBeside::~VshipBeside() { unpin_slots(); }
 
 void VshipBeside::open(const PairRequest& pair, bool in_memory) {
-    for (const GpuFrameStream* decoder : decoders_) {  // the plan's rule (feeds_vship), for what opened after all
+    for (const GpuFrameStream* decoder : decoders_) {  // Verify the opened decoder supports dual-library handover.
         if (!gpu_decoder(decoder->backend()).feeds_two_libraries) {
             throw VshipUnavailableError("the decoder " + decoder->backend() + " does not feed both libraries yet");
         }
@@ -109,7 +109,7 @@ void VshipBeside::make_slots(bool in_memory) {
         free_.put(slot);
     }
     for (std::size_t side = 0; side < 2; ++side) {
-        if (!in_memory || own_chroma_[side]) {  // else the pass's pictures are copied there by the CPU
+        if (!in_memory || own_chroma_[side]) {  // Skip pinning when CPU copies host frames directly.
             pin_slots(side);
         }
     }
@@ -138,7 +138,7 @@ void VshipBeside::unpin_slots() {
 void VshipBeside::fail(const std::string& why) {
     scorers_.reset();
     unpin_slots();
-    for (std::size_t side = 0; side < 2; ++side) {  // VMAF goes on without them
+    for (std::size_t side = 0; side < 2; ++side) {  // Release Vship buffers; VMAF continues uninterrupted.
         device_[side].reset();
         pinned_[side].clear();
     }
@@ -191,7 +191,7 @@ void VshipBeside::copy(std::size_t side, int picture, int slot) {
         device_[side]->copy(picture, slot);
         return;
     }
-    // Of a video with its own chroma this gives the luma; VMAF's 4:2:0 U and V, where it has them, are written over
+    // Downloads luma (and 4:2:0 chroma); for 4:2:2/4:4:4, download_own_chroma() overwrites U/V with native chroma.
     decoders_[side]->download(picture, {pinned(side, slot), videos_[side].layout.frame_bytes});
     if (own_chroma_[side]) {
         download_own_chroma(side, picture, slot);
@@ -241,7 +241,7 @@ void VshipBeside::add_planes(const FramePlanes& source, const FramePlanes& test)
 
 void VshipBeside::finish() {
     if (!scorers_) {
-        return;  // it failed, and said why
+        return;  // Already failed; failure reasons are recorded in work_.output.
     }
     try {
         take_scores();

@@ -1,23 +1,14 @@
-// The filters the GPU frame decoders scale pictures with, the same for every
-// GPU maker. NVIDIA's applies them on the GPU (nvdec_frames.cpp), and so do
-// Intel's and AMD's (d3d11_scale.h, a shader that gives scale_plane's picture
-// below, which they check it against and fall back to).
+// Bit-exact libswscale-compatible resampling filters shared across all GPU/CPU decoders.
+// NVIDIA runs them in CUDA (`nvdec_frames.cpp`), Intel/AMD in a D3D11 compute shader (`d3d11_scale.h`,
+// verified against `scale_plane` below with CPU fallback), and software/VideoToolbox on CPU.
 //
-// A picture scaled here is FFmpeg's scale filter's to the sample: this is
-// FFmpeg 9's libswscale arithmetic (LGPL 2.1 or later; initFilter, the
-// hScale and yuv2planeX functions) for a 4:2:0 picture scaled to the same
-// format, as its x86 builds run it, which give the same pictures with any of
-// SSE2 to AVX2, or as its C code or its arm64 builds run it (PlaneRounding
-// says how the three differ). Checked against ffmpeg.exe 9.0.1 (gyan.dev)
-// on 15 sizes (odd ones, width or height alone, up and down to 6x), and
-// against Homebrew's arm64 ffmpeg 9.0.2 on the scale check's sizes; 8 and 10
-// bits, all four scalers: identical. Its scale filter scales chroma centred
-// whatever the video's chroma siting (checked on a left-sited HEVC picture),
-// as here.
+// Reproduces FFmpeg 9's libswscale integer arithmetic (LGPL 2.1+; `initFilter`, `hScale`, `yuv2planeX`)
+// for 4:2:0-to-4:2:0 scaling across x86 SIMD (SSE2-AVX2), C, and arm64 NEON rounding modes (`PlaneRounding`).
+// Verified bit-identical against FFmpeg 9.0.1 (x86) across 15 sizes (including odd sizes and up to 6x scaling)
+// and Homebrew FFmpeg 9.0.2 (arm64) for 8- and 10-bit across all four scalers. Chroma is centered regardless
+// of stream chroma siting, matching FFmpeg's scale filter.
 //
-// Each output sample is two passes, as swscale makes them: along the row
-// into a 15-bit intermediate, then down the column. The filters are
-// swscale's integer weights: 14-bit along the rows, 12-bit down the columns.
+// Two-pass separable filter: horizontal pass (14-bit weights -> 15-bit intermediate), then vertical pass (12-bit weights).
 
 #pragma once
 
@@ -35,31 +26,27 @@
 
 enum Scaler { SCALER_BILINEAR = 0, SCALER_BICUBIC = 1, SCALER_LANCZOS = 2, SCALER_SPLINE = 3 };
 
-// How 8-bit samples are made 10-bit before they are scaled, as FFmpeg's
-// format filter makes them in front of its scale filter: v << 2, or with the
-// top bits repeated (full-range luma).
+// 8-bit to 10-bit widening performed before scaling, matching FFmpeg's `format` filter:
+// left-shift by 2, or bit-replication (`(v << 2) | (v >> 6)`) for full-range luma.
 enum Widen { WIDEN_NONE = 0, WIDEN_SHIFT = 1, WIDEN_REPEAT = 2 };
 
-// One direction of one plane: output sample i is the weighted sum of `taps`
-// input samples from starts[i] on. taps 0: swscale would scale this in two
-// steps (a very large downscale), which is not done here.
+// 1D resampling filter for one axis of a plane: output `i` is the dot product of `taps` input samples
+// starting at `starts[i]`. `taps == 0` indicates an extreme downscale (>255 taps) that swscale cascades.
 struct Filter {
     int taps = 0;
-    bool keeps_size = false;       // as many samples out as in: each output sample is the input's (row_pass)
-    std::vector<int32_t> starts;   // per output sample
-    std::vector<int16_t> weights;  // per output sample, `taps` each
+    bool keeps_size = false;       // True when src == dst (fast identity path in `row_pass`).
+    std::vector<int32_t> starts;   // First input sample index per output sample.
+    std::vector<int16_t> weights;  // Fixed-point weights (`dst * taps` entries).
 };
 
-// swscale's getSplineCoeff: a cubic per unit interval, continued smoothly.
+// Evaluates swscale's piecewise natural cubic spline (`getSplineCoeff`) at `distance`.
 inline double spline_coefficient(double a, double b, double c, double d, double distance) {
     if (distance <= 1.0) return ((d * distance + c) * distance + b) * distance + a;
     return spline_coefficient(0.0, b + 2.0 * c + 3.0 * d, c + 3.0 * d, -b - 3.0 * c - 6.0 * d, distance - 1.0);
 }
 
-// swscale's raw weight of a tap `d` from the output sample's centre (1 << 30
-// per input sample, already widened by the ratio where scaling down), in
-// units of `one` (fone): Mitchell-Netravali with B = 0, C = 0.6 (swscale's
-// bicubic), a tent, Lanczos with 3 lobes, or swscale's natural cubic spline.
+// Computes swscale's unnormalized tap weight at fixed-point distance `d` (1 << 30 per sample, scaled by
+// downscale ratio) in units of `one`: bilinear tent, bicubic (B=0, C=0.6), 3-lobe Lanczos, or natural cubic spline.
 inline int64_t raw_weight(int scaler, int64_t d, int64_t one) {
     const double distance = static_cast<double>(d) * (1.0 / (1 << 30));
     switch (scaler) {
@@ -76,7 +63,7 @@ inline int64_t raw_weight(int scaler, int64_t d, int64_t one) {
             static_cast<double>(one));
     }
     case SCALER_SPLINE: {
-        const double p = -2.196152422706632;  // swscale's
+        const double p = -2.196152422706632;  // swscale spline parameter.
         return static_cast<int64_t>(spline_coefficient(1.0, 0.0, p, -p - 1.0, distance) * static_cast<double>(one));
     }
     default: {
@@ -94,11 +81,8 @@ inline int64_t raw_weight(int scaler, int64_t d, int64_t one) {
     }
 }
 
-// The filter from `src` samples to `dst`, as swscale's initFilter makes it
-// for a scale filter with no extra source or destination filter on x86:
-// along the rows (`vertical` false) with 14-bit weights and taps a multiple
-// of 4, down the columns with 12-bit weights and taps a multiple of 2 (or a
-// single tap). Every plane is sited centred, as the scale filter sites them.
+// Builds a centered 1D swscale filter from `src` to `dst` samples (matching `initFilter` on x86):
+// horizontal uses 14-bit weights (taps padded to multiple of 4), vertical uses 12-bit weights (multiple of 2, or 1).
 inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
     Filter out;
     if (src < 1 || dst < 1) return out;
@@ -109,12 +93,12 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
     int log2_ratio = 0;
     for (unsigned ratio = static_cast<unsigned>(src / dst); ratio >>= 1;) log2_ratio++;
     const int64_t fone = 1LL << (54 - std::min(log2_ratio, 8));
-    const int position = 128;  // the centre, in 1/256 of a sample
+    const int position = 128;  // Sample center in 1/256-sample units.
 
     std::vector<int32_t> starts(dst);
     std::vector<int64_t> weights;
     int taps;
-    if (std::llabs(step - 0x10000) < 10) {  // the same size: one tap
+    if (std::llabs(step - 0x10000) < 10) {  // Same size: single identity tap.
         taps = 1;
         weights.assign(dst, fone);
         for (int i = 0; i < dst; i++) starts[i] = i;
@@ -136,9 +120,8 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
         }
     }
 
-    // Near-zero weights dropped from the left of each output sample's, and
-    // the fewest taps that keep every sample's significant ones.
-    const double cut_off = 0.002 * static_cast<double>(fone);  // swscale's SWS_MAX_REDUCE_CUTOFF
+    // Trim negligible leading/trailing weights below `SWS_MAX_REDUCE_CUTOFF` to minimize tap count.
+    const double cut_off = 0.002 * static_cast<double>(fone);  // swscale SWS_MAX_REDUCE_CUTOFF.
     int needed = 0;
     for (int i = dst - 1; i >= 0; i--) {
         int64_t *row = weights.data() + static_cast<size_t>(i) * taps;
@@ -161,14 +144,13 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
     }
     if (needed == 1 && align == 2) align = 1;
     const int size = (needed + align - 1) & ~(align - 1);
-    if (size >= 256) return out;  // swscale's MAX_FILTER_SIZE: it would cascade
+    if (size >= 256) return out;  // Exceeds swscale MAX_FILTER_SIZE (would cascade in two stages).
     std::vector<int64_t> sized(static_cast<size_t>(dst) * size, 0);
     for (int i = 0; i < dst; i++)
         for (int j = 0; j < size && j < taps; j++)
             sized[static_cast<size_t>(i) * size + j] = weights[static_cast<size_t>(i) * taps + j];
 
-    // At the edges, the weights of samples outside the picture move onto
-    // its first or last sample.
+    // Fold out-of-bounds tap weights onto the first or last valid edge sample.
     for (int i = 0; i < dst; i++) {
         int64_t *row = sized.data() + static_cast<size_t>(i) * size;
         if (starts[i] < 0) {
@@ -194,7 +176,7 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
         }
     }
 
-    // Normalised to `one`, each weight rounded with the error carried on.
+    // Normalize weights to sum to `one` using error-diffusion rounding.
     out.taps = size;
     out.starts = std::move(starts);
     out.weights.assign(static_cast<size_t>(dst) * size, 0);
@@ -214,49 +196,38 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
     return out;
 }
 
-// The output rows of a plane that swscale's SIMD column pass makes (SSE/AVX
-// or NEON): all but those it leaves to its C code, the picture's last two
-// luma rows and the chroma rows made with them (swscale.c: dstY >= dst_h -
-// 2). `luma_rows` is the scaled picture's height.
+// Returns the number of output rows handled by swscale's SIMD vertical pass (all except the last 2 luma rows
+// and their corresponding chroma rows, per `swscale.c`: `dstY >= dst_h - 2`).
 inline int simd_rows(int luma_rows, bool chroma) { return chroma ? (luma_rows - 1) / 2 : luma_rows - 2; }
 
-// How a build of FFmpeg rounds a plane's column pass: as its C code does,
-// but in the rows its SIMD code makes (the first `simd_rows`, simd_rows
-// above), which round otherwise on x86 at 8 bits (each tap's product's top
-// 16 bits, summed in 16 bits) and on arm64 (`arm64`) at 10 bits: each row's
-// last width % 8 samples, which its NEON code (ff_yuv2planeX_10_neon) leaves
-// to a scalar loop that reads the row pass's 16-bit samples as unsigned (a
-// negative one counts 65536 more). No rows: its C code's.
+// Selects the exact vertical-pass rounding quirk of a given FFmpeg build:
+// - x86 SIMD (`simd_rows > 0`, `!arm64`): 8-bit accumulates high 16-bit products in int16.
+// - arm64 NEON (`simd_rows > 0`, `arm64`): 10-bit tail (`width % 8`) in `ff_yuv2planeX_10_neon` reads int16 as uint16.
+// - C (`simd_rows == 0`): standard 32-bit accumulation throughout.
 struct PlaneRounding {
     int simd_rows = 0;
     bool arm64 = false;
 };
 
-// How the FFmpeg the app runs rounds the pictures it scales: as its x86
-// builds, its C code or its arm64 builds do (decode_plan.cpp's scale check
-// finds which).
+// FFmpeg vertical-pass rounding variant, probed at runtime by `decode_plan.cpp`'s scale check.
 enum Rounding { ROUNDING_X86 = 0, ROUNDING_C = 1, ROUNDING_ARM64 = 2 };
 
-// A plane's column-pass rounding (`rounding` a Rounding) where the
-// picture's luma is scaled to `luma_rows` rows.
+// Returns `PlaneRounding` for a plane given the overall scaled `luma_rows` and FFmpeg `rounding` mode.
 inline PlaneRounding plane_rounding(int rounding, int luma_rows, bool chroma) {
     return {rounding == ROUNDING_C ? 0 : simd_rows(luma_rows, chroma), rounding == ROUNDING_ARM64};
 }
 
-// The CPU scaler's working memory, kept between pictures.
+// Reusable working buffers for CPU scaling across frames.
 struct ScaleScratch {
-    std::vector<int16_t> rows;          // the row pass's output: `ow` samples for each input row
-    std::vector<int16_t> line;          // one input row's samples, padded (read_line)
-    std::vector<int32_t> sums;          // the column pass's sums along one output row
-    std::vector<int16_t> short_sums;    // the same, in swscale's SSE/AVX code's 16 bits
-    std::vector<const int16_t *> taps;  // the row pass's rows one output row reads
+    std::vector<int16_t> rows;          // Horizontal-pass intermediates (`ow` samples per needed input row).
+    std::vector<int16_t> line;          // Padded single input row (`read_line`).
+    std::vector<int32_t> sums;          // 32-bit vertical-pass accumulators for one output row.
+    std::vector<int16_t> short_sums;    // 16-bit vertical-pass accumulators matching x86 8-bit SIMD.
+    std::vector<const int16_t *> taps;  // Pointers to the `fv.taps` intermediate rows for one output row.
 };
 
-// One input row's samples as the row pass reads them: 8-bit ones widened as
-// `widen` says, 16-bit ones shifted right by `in_shift` (at most 10 bits
-// either way, so they fit 16 bits signed), each `step` bytes apart. The last
-// is repeated `pad` times past the row's end, where a filter's taps past the
-// picture's edge read it (swscale's reads clamped to the edge).
+// Unpacks one input row (8-bit with optional `widen`, or 16-bit right-shifted by `in_shift`, stride `step`)
+// into signed 16-bit `line`, clamping the rightmost sample across `pad` trailing entries for edge taps.
 inline void read_line(const uint8_t *row, size_t step, bool in_wide, int in_shift, int widen, int w, int pad,
                       int16_t *line) {
     if (in_wide) {
@@ -266,7 +237,7 @@ inline void read_line(const uint8_t *row, size_t step, bool in_wide, int in_shif
     } else if (widen == WIDEN_NONE) {
         for (int x = 0; x < w; x++) line[x] = row[x * step];
     } else {
-        const int top_bits = widen == WIDEN_REPEAT ? 6 : 8;  // 8: none of the top bits repeated
+        const int top_bits = widen == WIDEN_REPEAT ? 6 : 8;  // Shift by 8 yields 0 (no top-bit repeat).
         for (int x = 0; x < w; x++) line[x] = static_cast<int16_t>((row[x * step] << 2) | (row[x * step] >> top_bits));
     }
     std::fill(line + w, line + w + pad, line[w - 1]);
@@ -275,9 +246,7 @@ inline void read_line(const uint8_t *row, size_t step, bool in_wide, int in_shif
 #if defined(__SSE2__) || defined(_M_X64)
 #define SCALE_FILTER_SSE2 1
 
-// The products of `taps` (a multiple of 4) samples and weights, summed into
-// four 32-bit partial sums: pmaddwd multiplies 16-bit pairs and adds each
-// pair, eight samples at a time, then four.
+// Accumulates `taps` (multiple of 4) sample*weight products into 4 int32 partial sums via `pmaddwd`.
 inline __m128i tap_sums(const int16_t *sample, const int16_t *weight, int taps) {
     __m128i sums = _mm_setzero_si128();
     int k = 0;
@@ -294,23 +263,19 @@ inline __m128i tap_sums(const int16_t *sample, const int16_t *weight, int taps) 
     return sums;
 }
 
-// row_pass for four output samples side by side, as swscale's SSE2 hScale
-// makes them: each one's partial sums (tap_sums) added up across the four
-// registers at once, shifted, and narrowed to 16 bits. The sums are exact
-// 32-bit integer sums, so their order does not change them: the samples are
-// the scalar loop's. Narrowing saturates where the scalar loop takes
-// min(sum, 32767); below -32768 it would differ, but no filter reaches it
-// (its negative weights add up to well under a quarter of its sum).
+// Computes 4 horizontal-pass output samples in parallel (matching swscale's SSE2 `hScale`),
+// horizontally reducing the 4 partial sums, shifting, and saturating to int16.
+// Integer addition is associative and filter outputs never dip below -32768, so results match scalar exactly.
 inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t *weight, int taps, int shift,
                        int16_t *out) {
     const __m128i a = tap_sums(line + starts[0], weight, taps);
     const __m128i b = tap_sums(line + starts[1], weight + taps, taps);
     const __m128i c = tap_sums(line + starts[2], weight + 2 * taps, taps);
     const __m128i d = tap_sums(line + starts[3], weight + 3 * taps, taps);
-    // a0+a2 b0+b2 a1+a3 b1+b3, and the same for c and d
+    // Pairwise transpose-add: [a0+a2, b0+b2, a1+a3, b1+b3] and [c0+c2, d0+d2, c1+c3, d1+d3].
     const __m128i ab = _mm_add_epi32(_mm_unpacklo_epi32(a, b), _mm_unpackhi_epi32(a, b));
     const __m128i cd = _mm_add_epi32(_mm_unpacklo_epi32(c, d), _mm_unpackhi_epi32(c, d));
-    // a b c d: each output's four partial sums added
+    // Final horizontal reduction into [sum(a), sum(b), sum(c), sum(d)].
     const __m128i total = _mm_add_epi32(_mm_unpacklo_epi64(ab, cd), _mm_unpackhi_epi64(ab, cd));
     const __m128i shifted = _mm_sra_epi32(total, _mm_cvtsi32_si128(shift));
     _mm_storel_epi64(reinterpret_cast<__m128i *>(out), _mm_packs_epi32(shifted, shifted));
@@ -318,11 +283,7 @@ inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t
 #elif defined(__aarch64__)
 #define SCALE_FILTER_NEON 1
 
-// The products of `taps` (a multiple of 4) samples and weights, summed into
-// four 32-bit partial sums: smlal multiplies four pairs of 16-bit values into
-// 32-bit products and adds each to its own lane (lane j: taps j, j + 4, ...),
-// eight samples at a time (smlal for the low half, smlal2 for the high), then
-// four.
+// NEON counterpart to `tap_sums`: accumulates `taps` (multiple of 4) sample*weight products into 4 int32 lanes via `vmlal`.
 inline int32x4_t tap_sums(const int16_t *sample, const int16_t *weight, int taps) {
     int32x4_t sums = vdupq_n_s32(0);
     int k = 0;
@@ -338,33 +299,26 @@ inline int32x4_t tap_sums(const int16_t *sample, const int16_t *weight, int taps
     return sums;
 }
 
-// row_pass_4 for NEON: the same output samples as the SSE2 one above (and so
-// the scalar loop's). Pairwise adds (addp) take the place of its unpacks to
-// put each output's four partial sums together; the shift is arithmetic and
-// the narrowing saturates, as there.
+// NEON counterpart to `row_pass_4`, producing bit-identical output via pairwise adds (`vpaddq_s32`) and saturating narrow.
 inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t *weight, int taps, int shift,
                        int16_t *out) {
     const int32x4_t a = tap_sums(line + starts[0], weight, taps);
     const int32x4_t b = tap_sums(line + starts[1], weight + taps, taps);
     const int32x4_t c = tap_sums(line + starts[2], weight + 2 * taps, taps);
     const int32x4_t d = tap_sums(line + starts[3], weight + 3 * taps, taps);
-    // a0+a1 a2+a3 b0+b1 b2+b3 and the same for c and d, then a b c d
+    // Pairwise reduce [a0+a1, a2+a3, b0+b1, b2+b3] and [c.., d..] into [sum(a), sum(b), sum(c), sum(d)].
     const int32x4_t total = vpaddq_s32(vpaddq_s32(a, b), vpaddq_s32(c, d));
     vst1_s16(out, vqmovn_s32(vshlq_s32(total, vdupq_n_s32(-shift))));
 }
 #endif
 
-// The row pass over one row: each output sample the weighted sum of `Taps`
-// samples of `line` from its start (Taps 0: fh.taps, not known when
-// compiling), in swscale's 15-bit intermediate. Its products of 16-bit
-// samples and weights are summed in 32 bits, as swscale's hScale functions
-// sum them; a known tap count lets the compiler make each sum a few
-// multiply-adds of pairs (SSE2's pmaddwd, NEON's smlal).
+// Horizontal filter pass over one input row into swscale's 15-bit intermediate format.
+// `Taps` > 0 specializes common tap counts for better codegen; `Taps == 0` uses `fh.taps`.
 template <int Taps>
 inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit, int16_t *out) {
     const int taps = Taps ? Taps : fh.taps;
     const int shift = ten_bit ? 9 : 7;
-    if (fh.keeps_size) {  // each sample weighted 1 << 14 alone: no sum to make
+    if (fh.keeps_size) {  // Identity filter (single weight 1 << 14): shift directly.
         for (int i = 0; i < ow; i++) out[i] = static_cast<int16_t>(line[i] << (14 - shift));
         return;
     }
@@ -381,8 +335,7 @@ inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit
     }
 }
 
-// Writes `value` (0 to 1023, or 255 for 8-bit) shifted left by `out_shift`
-// as output sample x: 16 bits for a 10-bit scale, 8 otherwise.
+// Stores clamped output sample `value` shifted left by `out_shift` as 16-bit (`ten_bit`) or 8-bit.
 inline void put_sample(uint8_t *out, int x, int value, bool ten_bit, int out_shift) {
     const unsigned sample = static_cast<unsigned>(value) << out_shift;
     if (ten_bit) {
@@ -392,14 +345,8 @@ inline void put_sample(uint8_t *out, int x, int value, bool ten_bit, int out_shi
     }
 }
 
-// The column pass for one output row, from `taps` rows of the row pass
-// (`rows[k]` the k-th) weighted by `weight`, as swscale writes it: 8-bit
-// through its SSE/AVX code (`simd`: each product's top 16 bits, summed in 16
-// bits, with its rounding) or its C code, or 10-bit, the last ow % 8 samples
-// as arm64's scalar loop sums them where `neon_tail` (PlaneRounding). The
-// sums are made along the row, one tap at a time, which compilers vectorise;
-// the 16-bit sums wrap as swscale's do, which the order of the taps does not
-// change.
+// Vertical filter pass for one output row, reproducing swscale's exact rounding for C, x86 8-bit SIMD (`simd`),
+// and arm64 10-bit NEON tail (`neon_tail`). Outer loop over taps keeps inner row loops auto-vectorizable.
 inline void column_pass(const int16_t *const *rows, const int16_t *weight, int taps, int ow, bool ten_bit, bool simd,
                         bool neon_tail, int out_shift, uint8_t *out, ScaleScratch &scratch) {
     if (taps == 1) {
@@ -431,7 +378,7 @@ inline void column_pass(const int16_t *const *rows, const int16_t *weight, int t
     if (ten_bit) {
         const int tail = neon_tail ? ow - ow % 8 : ow;
         for (int x = 0; x < tail; x++) put_sample(out, x, std::clamp(sums[x] >> 17, 0, 1023), true, out_shift);
-        for (int x = tail; x < ow; x++) {  // 64-bit sums, which unsigned samples need
+        for (int x = tail; x < ow; x++) {  // 64-bit accumulator required because uint16 intermediate * weight can overflow int32.
             int64_t sum = 1 << 16;
             for (int k = 0; k < taps; k++) sum += static_cast<int64_t>(static_cast<uint16_t>(rows[k][x])) * weight[k];
             put_sample(out, x, static_cast<int>(std::clamp<int64_t>(sum >> 17, 0, 1023)), true, out_shift);
@@ -441,21 +388,15 @@ inline void column_pass(const int16_t *const *rows, const int16_t *weight, int t
     }
 }
 
-// Scales one plane on the CPU: `in` samples (8-bit, or 16-bit shifted right
-// by `in_shift`), `step` bytes apart in rows `pitch` bytes apart, `w` x `h`,
-// 8-bit ones widened first as `widen` says, to `out` (`ow` x `oh`, packed),
-// shifted left by `out_shift`; 8- or 16-bit samples as the scale is (10-bit
-// for 16-bit or widened input), its column pass rounded as `rounding` says. Only
-// output rows `first` to `last` (not included) are made, from the input rows
-// they read: bands of a plane may be scaled side by side, each with its own
-// `scratch`, into pictures identical to the whole plane's.
+// Scales output rows `[first, last)` of one plane on the CPU into packed `out`, reading only the
+// needed input rows so independent horizontal bands can run in parallel with per-band `scratch`.
 inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
                        int h, const Filter &fh, const Filter &fv, PlaneRounding rounding, uint8_t *out, int ow,
                        int first, int last, int out_shift, ScaleScratch &scratch) {
     if (first >= last) return;
     const bool ten_bit = in_wide || widen != WIDEN_NONE;
     const auto input_row = [&fv, h](int y, int k) { return std::min(fv.starts[y] + k, h - 1); };
-    int top = h, bottom = 0;  // the input rows read, `bottom` past the last
+    int top = h, bottom = 0;  // Input row range `[top, bottom)` needed for output rows `[first, last)`.
     for (int y = first; y < last; y++) {
         top = std::min(top, input_row(y, 0));
         bottom = std::max(bottom, input_row(y, fv.taps - 1) + 1);
@@ -468,7 +409,7 @@ inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wid
     for (int y = top; y < bottom; y++) {
         read_line(in + y * pitch, step, in_wide, in_shift, widen, w, fh.taps, scratch.line.data());
         int16_t *row = scratch.rows.data() + static_cast<size_t>(y - top) * ow;
-        switch (fh.taps) {  // the counts scaling up and to half the size take (bicubic, Lanczos)
+        switch (fh.taps) {  // Specialize common 4-tap and 8-tap cases (upscaling and 2x downscaling).
         case 4: row_pass<4>(scratch.line.data(), fh, ow, ten_bit, row); break;
         case 8: row_pass<8>(scratch.line.data(), fh, ow, ten_bit, row); break;
         default: row_pass<0>(scratch.line.data(), fh, ow, ten_bit, row); break;
@@ -485,7 +426,7 @@ inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wid
     }
 }
 
-// scale_rows for every row of the plane (`oh` of them).
+// Convenience wrapper scaling all `oh` rows of a plane.
 inline void scale_plane(const uint8_t *in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
                         int h, const Filter &fh, const Filter &fv, PlaneRounding rounding, uint8_t *out, int ow,
                         int oh, int out_shift, ScaleScratch &scratch) {

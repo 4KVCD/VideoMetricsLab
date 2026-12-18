@@ -1,19 +1,15 @@
-// amf_frames.cpp's picture hand-over (Params.handover, amd/slots.h): one
-// decoded picture, already copied out of its shared texture by the GPU (the
-// crop's luma into the slot buffer's start, its interleaved U and V into
-// `chroma`), laid out as nvdec_frames' pool holds a picture: Y, then U, then
-// V, planar, samples moved, never computed. 16-bit samples (BITS 16, P010's)
-// are shifted right by `shift` (6: to the low bits, as yuv420p10le has them;
-// 0: kept at the top). Compiled to SPIR-V by scripts/build_amf_shader.py into
-// amf_handover_spv.h.
+// Compute shader for AMD fallback GPU hand-over (`amd/slots.h`'s `Slots::convert`):
+// shifts 16-bit luma samples in place (`frame`) and deinterleaves `chroma` (UV) into planar U and V
+// after luma, right-shifting P010 samples by `shift` (0 or 6).
+// Compiled to SPIR-V into `amf_handover_spv.h` by `scripts/build_amf_shader.py`.
 
 struct Params {
-    uint first;        // the first sample to write: 0, or the luma's count when the luma needs no shift
-    uint lumaCount;    // the crop's luma samples, at the slot's start
-    uint chromaCount;  // each chroma plane's samples
-    uint lumaOnly;     // 1: no chroma
-    uint shift;        // 0 or 6
-    uint stride;       // invocations in the dispatch: each takes every stride-th sample
+    uint first;        // Starting index: 0, or `lumaCount` when luma needs no shift.
+    uint lumaCount;    // Number of cropped luma samples at the start of `frame`.
+    uint chromaCount;  // Number of samples per chroma plane (U and V each).
+    uint lumaOnly;     // 1 to skip chroma deinterleaving.
+    uint shift;        // Right shift for 16-bit P010 samples (0 or 6).
+    uint stride;       // Total grid threads (grid-stride loop step).
 };
 [[vk::push_constant]] Params pc;
 
@@ -22,8 +18,8 @@ typealias Sample = uint16_t;
 #else
 typealias Sample = uint8_t;
 #endif
-[[vk::binding(0, 0)]] RWStructuredBuffer<Sample> frame;  // the slot: Y (copied in), then U, then V
-[[vk::binding(1, 0)]] StructuredBuffer<Sample> chroma;   // U and V interleaved, as the picture has them
+[[vk::binding(0, 0)]] RWStructuredBuffer<Sample> frame;  // Planar slot buffer: Y (already copied), then U, then V.
+[[vk::binding(1, 0)]] StructuredBuffer<Sample> chroma;   // Interleaved UV scratch buffer.
 
 [shader("compute")]
 [numthreads(256, 1, 1)]

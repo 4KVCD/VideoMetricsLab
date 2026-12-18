@@ -1,5 +1,5 @@
-// Previews where FFmpeg cannot seek (crop_previews.h): a raw stream read from bytes
-// partway through, and any video decoded in one pass from its start.
+// Preview sampling for unseekable/raw streams (crop_previews.h): byte-offset
+// sampling for Annex-B/marker streams, and single-pass-from-start fallback.
 
 #include "crop_previews.h"
 
@@ -35,12 +35,8 @@ using namespace crop_parts;
 
 namespace {
 
-// The frame of a raw stream (VideoInfo::timed_raw), or of a video decoded
-// from its start (sample_from_the_start_if_too_few), HandBrake judges for
-// each preview starting at `times`: the second from the first at or after
-// its time (a frame's time its number over the frame rate, the time to the
-// millisecond as -ss takes it, from the video's start); for a video of
-// unknown duration, every second one of its first pictures.
+// Computes target frame indices for each preview time (second frame at or after
+// each timestamp, or every odd frame of the first 20 when duration is unknown).
 std::vector<long long> preview_frames(const VideoInfo& info, const std::vector<double>& times) {
     std::vector<long long> frames;
     if (times.empty()) {
@@ -57,23 +53,18 @@ std::vector<long long> preview_frames(const VideoInfo& info, const std::vector<d
     return frames;
 }
 
-// Whether a raw stream can be read from a byte partway through
-// (run_byte_previews): its format marks where each picture starts (start
-// codes, JPEG markers) and its decoder waits for a picture it can decode on
-// its own. Started at 30% and 60% of a file, these gave only right pictures;
-// AV1's OBUs and EVC gave none, and H.263's and H.261's decoders broken ones.
+// Returns true for raw formats with start codes/markers that decode cleanly
+// from arbitrary byte offsets (excludes AV1 OBUs, EVC, H.261, H.263).
 bool reads_from_a_byte(const VideoInfo& info) {
     static const std::set<std::string, std::less<>> formats{"h264",  "hevc",      "vvc",  "mpegvideo",
                                                             "mjpeg", "jpeg_pipe", "dirac"};
     return formats.contains(info.format_name);
 }
 
-// A stretch of a file's bytes: [first, end), an end of 0 running to the
-// file's end.
+// Half-open byte range [first, end); end == 0 means through EOF.
 using ByteRange = std::pair<std::uintmax_t, std::uintmax_t>;
 
-// One unit of an HEVC stream: where its start code begins in the file, its
-// type and layer, and for a slice, whether it is its picture's first.
+// Parsed HEVC Annex-B NAL unit header metadata.
 struct HevcUnit {
     std::uintmax_t position = 0;
     int type = 0;
@@ -81,10 +72,8 @@ struct HevcUnit {
     bool first_slice = false;
 };
 
-// Hands each unit of an HEVC stream (H.265 Annex B: each after a 00 00 01
-// start code, which the stream's bytes hold nowhere else) from byte `from`
-// of its file to `visit`, in order, until `visit` returns false or the file
-// ends. A file that cannot be read has no units.
+// Scans HEVC Annex-B NAL units (00 00 01 start codes) starting at byte `from`,
+// invoking `visit` until it returns false or EOF.
 void walk_hevc_units(const std::filesystem::path& path, std::uintmax_t from, const CancelToken& cancel,
                      const std::function<bool(const HevcUnit&)>& visit) {
     std::ifstream file(path, std::ios::binary);
@@ -112,17 +101,15 @@ void walk_hevc_units(const std::filesystem::path& path, std::uintmax_t from, con
                 return;
             }
         }
-        // Every start code beginning before the last five bytes has been
-        // handed on; one beginning in them is completed by the next read.
+    // Keep the trailing (head - 1) bytes across chunk boundaries in case a start code straddles reads.
         const std::size_t kept = std::min(buffer.size(), head - 1);
         buffer_at += buffer.size() - kept;
         buffer.erase(0, buffer.size() - kept);
     }
 }
 
-// The bytes of an HEVC stream's parameter sets (VPS, SPS, PPS) from before
-// its first picture, each from its start code to the next unit's, adjoining
-// ones as one range; nothing for a stream with no picture.
+// Collects byte ranges of leading HEVC parameter sets (VPS/SPS/PPS) before the
+// first picture, merging adjacent ranges. Returns empty if no picture is found.
 std::vector<ByteRange> hevc_parameter_sets(const std::filesystem::path& path, const CancelToken& cancel) {
     std::vector<ByteRange> ranges;
     std::optional<std::uintmax_t> parameter_set;  // where the one before this unit began
@@ -148,10 +135,8 @@ std::vector<ByteRange> hevc_parameter_sets(const std::filesystem::path& path, co
     return picture ? ranges : std::vector<ByteRange>{};
 }
 
-// Where the access unit of the first random access picture (IDR, CRA or
-// BLA) of an HEVC stream's base layer at or after byte `from` begins: at its
-// first slice, or at the units before it that belong to it (a delimiter,
-// parameter sets, SEI). Nothing when there is none.
+// Finds the start offset of the first base-layer HEVC random-access unit
+// (IDR/CRA/BLA, including leading AUD/parameter sets/SEI) at or after `from`.
 std::optional<std::uintmax_t> hevc_random_access(const std::filesystem::path& path, std::uintmax_t from,
                                                  const CancelToken& cancel) {
     std::optional<std::uintmax_t> found;
@@ -174,8 +159,7 @@ std::optional<std::uintmax_t> hevc_random_access(const std::filesystem::path& pa
     return found;
 }
 
-// FFmpeg's input made of the byte ranges `parts` of the file `path`, one
-// after the other (its concat and subfile protocols).
+// Builds an FFmpeg concat+subfile URL concatenating byte ranges `parts` of `path`.
 std::string pieced_input(const std::string& path, const std::vector<ByteRange>& parts) {
     std::string input;
     for (const auto& [first, end] : parts) {
@@ -185,11 +169,8 @@ std::string pieced_input(const std::string& path, const std::vector<ByteRange>& 
     return input;
 }
 
-// The command that decodes a video's preview frames `frames` (in order, each
-// once) in one pass from its start, for a raw stream that cannot be read from
-// a byte partway (reads_from_a_byte), or a video whose previews found no
-// picture partway through (its only keyframe its first): select picks them
-// out, and the pass stops after the last (trim).
+// Builds a single-pass FFmpeg command selecting specific frame indices from the
+// start of the stream (for unseekable or single-keyframe streams).
 std::vector<std::string> raw_previews_command(const std::string& ffmpeg, const VideoInfo& info,
                                               const std::vector<long long>& frames,
                                               const std::optional<std::string>& hwaccel,
@@ -211,20 +192,15 @@ std::vector<std::string> raw_previews_command(const std::string& ffmpeg, const V
     return command;
 }
 
-// The previews of a raw stream, each started from a byte partway through,
-// and why any failed: FFmpeg cannot seek in a stream without timestamps (-ss
-// lands on no picture), so each starts at the share of the file its time is
-// of the video, and is its first pictures decoded from there. A preview that
-// decoded no picture (none after its byte, past the stream's last keyframe)
-// has none.
+// Samples a raw stream at proportional byte offsets (since -ss cannot seek
+// without timestamps). For HEVC, prepends leading parameter sets to each
+// random-access point via concat+subfile.
 std::pair<std::vector<Pictures>, std::vector<std::string>> run_byte_previews(
     const std::string& ffmpeg, const VideoInfo& info, std::uintmax_t file_bytes, const std::vector<double>& times,
     const CancelToken& cancel, std::optional<std::string>& hwaccel, const BeforeSampling& before) {
     const std::string path = platform::path_text(info.path);
-    // An HEVC stream's previews start at a random access picture, after the
-    // parameter sets from before its first picture: x265 writes them only
-    // there unless told to repeat them (--repeat-headers), and a preview
-    // without them decodes nothing. ('|' in the path would split the input.)
+    // Prepend leading parameter sets for raw HEVC (x265 omits them mid-stream
+    // without --repeat-headers). Paths containing '|' can't use concat:.
     const bool hevc = info.format_name == "hevc";
     std::vector<ByteRange> parameter_sets;
     if (hevc) {
@@ -263,8 +239,7 @@ std::pair<std::vector<Pictures>, std::vector<std::string>> run_byte_previews(
     return {previews, failures};
 }
 
-// Each preview of a video from one pass from its start
-// (raw_previews_command): the picture judged of each, by its frame number.
+// Decodes all preview frames in one sequential pass from frame 0.
 std::vector<Pictures> run_raw_previews(const std::string& ffmpeg, const VideoInfo& info,
                                        const std::vector<double>& times, const CancelToken& cancel,
                                        std::optional<std::string>& hwaccel, const BeforeSampling& before) {
@@ -272,9 +247,7 @@ std::vector<Pictures> run_raw_previews(const std::string& ffmpeg, const VideoInf
     std::vector<long long> frames = wanted;  // each once, in order (previews of a short video share frames)
     std::sort(frames.begin(), frames.end());
     frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
-    // A minute, and a tenth of a second for each frame the pass decodes: a
-    // bound against a pass that hangs, which a slow decoder (4K VVC in
-    // software) stays well inside.
+    // Timeout: 60s + 0.1s per decoded frame (generous enough for slow 4K software VVC).
     const std::chrono::seconds limit = 60s + std::chrono::seconds(frames.back() / 10);
     const std::string path = platform::path_text(info.path);
     const Pictures picked = run_detection(
@@ -301,18 +274,14 @@ std::vector<Pictures> run_raw_previews(const std::string& ffmpeg, const VideoInf
 
 namespace crop_parts {
 
-// How many of `previews` decoded a picture.
+// Counts previews that decoded at least one picture.
 std::size_t decoded_previews(const std::vector<Pictures>& previews) {
     return static_cast<std::size_t>(
         std::count_if(previews.begin(), previews.end(), [](const Pictures& p) { return !p.edges.empty(); }));
 }
 
-// Takes `previews` again in one pass from the start (run_raw_previews),
-// their failures with them, where fewer than fewest_judged of them decoded
-// a picture from partway through: a stream whose only keyframe is its first
-// (or, raw, whose parameter sets are only at its start) gives none from
-// there, as its decoder shows no picture before a keyframe. Returns whether
-// that pass gave the previews.
+// Falls back to a single-pass decode from frame 0 if fewer than `fewest_judged`
+// previews decoded (e.g. single-keyframe streams). Returns true if replaced.
 bool sample_from_the_start_if_too_few(const std::string& ffmpeg, const VideoInfo& info,
                                       const std::vector<double>& times, const CancelToken& cancel,
                                       std::optional<std::string>& hwaccel, const BeforeSampling& before,
@@ -332,13 +301,8 @@ bool sample_from_the_start_if_too_few(const std::string& ffmpeg, const VideoInfo
     }
 }
 
-// The previews of a raw stream: from bytes partway where the stream allows
-// it (a pass from the start reaches the last preview only after decoding
-// nine tenths of the video: for a 4K VVC film, still not there after 21
-// minutes), else in one pass from the start. The first preview, from the
-// first byte, always decodes: fewer than fewest_judged decoded from bytes
-// says the stream cannot be read from partway (its only keyframe its first,
-// or its parameter sets only at its start).
+// Samples a raw stream via byte offsets where supported (avoiding a full
+// sequential decode), falling back to a single pass from frame 0 if too few decode.
 std::pair<std::vector<Pictures>, std::vector<std::string>> sample_raw_stream(
     const std::string& ffmpeg, const VideoInfo& info, const std::vector<double>& times, const CancelToken& cancel,
     std::optional<std::string>& hwaccel, const BeforeSampling& before) {

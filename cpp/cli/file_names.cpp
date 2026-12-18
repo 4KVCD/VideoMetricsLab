@@ -20,7 +20,7 @@ bool is_field(std::string_view name) {
     return false;
 }
 
-// The text of field `name` in `fields` (none where it has none).
+// Returns the value of template field `name` from `fields`, or std::nullopt if unset or unknown.
 std::optional<std::string> field_text(std::string_view name, const NameFields& fields) {
     if (name == "test") {
         return fields.test;
@@ -43,15 +43,14 @@ std::optional<std::string> field_text(std::string_view name, const NameFields& f
     return std::nullopt;
 }
 
-// One piece of a name: text as it is, or a field.
+// One segment of a parsed name template: either literal text or a `{field}` placeholder.
 struct Piece {
     std::string text;
     bool field = false;
 };
 
-// `text` cut into pieces: "{name}" a field, "{{" and "}}" a brace; a brace
-// with no partner, or "{...}" that is no field, left as text, with `wrong`
-// saying so (the first such).
+// Splits `text` into literal text and `{field}` placeholders, unescaping `{{` and `}}`.
+// Unmatched braces or unknown `{...}` names are kept as literal text, with `wrong` recording the first error.
 std::vector<Piece> pieces_of(const std::string& text, std::optional<std::string>& wrong) {
     std::vector<Piece> pieces;
     std::string plain;

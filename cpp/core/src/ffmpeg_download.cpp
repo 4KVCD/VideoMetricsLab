@@ -23,7 +23,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-// A SHA-256 in hexadecimal, lowercased; nothing when `text` is not one.
+// Validates a 64-char hex SHA-256 string and returns it lowercased, or nullopt.
 std::optional<std::string> sha256_text(std::string_view text) {
     if (text.size() != 64) {
         return std::nullopt;
@@ -43,21 +43,18 @@ std::string text_field(const Json& object, const char* key) {
     return found != object.end() && found->is_string() ? found->get<std::string>() : std::string();
 }
 
-// A number of decimal digits; nothing where it does not fit an int (an
-// asset name GitHub lists must not throw out of a Qt slot, as std::stoi
-// would).
+// Parses a non-throwing decimal int (prevents std::stoi from throwing in Qt slots).
 std::optional<int> small_number(const std::string& digits) {
     int value = 0;
     const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
     return error == std::errc() && end == digits.data() + digits.size() ? std::optional(value) : std::nullopt;
 }
 
-// The two programs the app needs, as a build's zip holds them.
+// Binaries extracted from the FFmpeg zip archive.
 constexpr std::array<const char*, 2> wanted_programs{"ffmpeg.exe", "ffprobe.exe"};
 
-// Where a zip entry named "<top>/bin/<program>" goes: `program`, when that
-// is one wanted and `top` one plain folder (no "..", no deeper path); else
-// nothing.
+// Matches "<top>/bin/<program>" where `top` is a single safe directory name
+// (no "..", no backslashes), returning `<program>` or nullopt.
 std::optional<std::string> wanted_entry(std::string_view entry) {
     const std::size_t slash = entry.find('/');
     if (slash == std::string_view::npos || slash == 0) {
@@ -75,8 +72,7 @@ std::optional<std::string> wanted_entry(std::string_view entry) {
     return std::nullopt;
 }
 
-// miniz reading the zip through a stream that takes a wide Windows path
-// (miniz is built without its own file reading).
+// miniz read callback backed by std::ifstream (handles wide Windows paths).
 size_t read_zip(void* opaque, mz_uint64 offset, void* buffer, size_t bytes) {
     auto& stream = *static_cast<std::ifstream*>(opaque);
     stream.clear();
@@ -85,8 +81,7 @@ size_t read_zip(void* opaque, mz_uint64 offset, void* buffer, size_t bytes) {
     return static_cast<size_t>(stream.gcount());
 }
 
-// An entry being unpacked: where it is written, and the Cancel that stops
-// it between chunks.
+// Callback state for streaming zip extraction with cancellation checks.
 struct Unpacking {
     std::ofstream* out;
     const CancelToken* cancel;
@@ -101,7 +96,7 @@ size_t write_entry(void* opaque, mz_uint64 /*offset*/, const void* buffer, size_
     return *unpacking.out ? bytes : 0;
 }
 
-// The open zip, ended however unpacking ends.
+// RAII wrapper closing an mz_zip_archive on scope exit.
 struct ZipReader {
     mz_zip_archive zip{};
     bool open = false;
@@ -127,8 +122,7 @@ std::optional<FfmpegBuild> choose_ffmpeg_build(const std::string& release_json) 
     if (!release.is_object() || !release.contains("assets") || !release["assets"].is_array()) {
         return std::nullopt;
     }
-    // "ffmpeg-n9.0-latest-win64-gpl-9.0.zip": the stable 9.0 build, its
-    // programs linked in (not "-shared"), GPL (x264, x265...) rather than LGPL.
+    // Matches static GPL release zips like "ffmpeg-n9.0-latest-win64-gpl-9.0.zip".
     static const std::regex stable_build(R"(ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-[\d.]+\.zip)");
     std::optional<FfmpegBuild> chosen;
     std::vector<int> chosen_version;
@@ -174,7 +168,7 @@ std::optional<std::string> checksum_from_list(const std::string& text, std::stri
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
-        // "<hex>  <name>", or "<hex> *<name>" for a file read as binary.
+        // Lines are "<hex>  <name>" or "<hex> *<name>" (binary mode).
         const std::size_t space = line.find(' ');
         if (space == std::string::npos) {
             continue;
@@ -236,7 +230,7 @@ void unpack_ffmpeg(const std::filesystem::path& zip_path, const std::filesystem:
             parts.push_back(part);
             std::ofstream out(part, std::ios::binary | std::ios::trunc);
             Unpacking unpacking{&out, &cancel};
-            // miniz checks the entry's size and CRC-32 as it unpacks it.
+            // miniz verifies entry size and CRC-32 during extraction.
             const bool unpacked = out && mz_zip_reader_extract_to_callback(&reader.zip, *entries[slot], write_entry,
                                                                            &unpacking, 0) != 0;
             out.close();
@@ -246,7 +240,7 @@ void unpack_ffmpeg(const std::filesystem::path& zip_path, const std::filesystem:
                                         platform::path_text(part));
             }
         }
-        // Both whole: now in place of the old ones.
+        // Both binaries extracted cleanly; atomically move them into place.
         for (std::size_t slot = 0; slot < wanted_programs.size(); ++slot) {
             std::filesystem::rename(parts[slot], folder / wanted_programs[slot], error);
             if (error) {

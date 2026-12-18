@@ -9,7 +9,7 @@ namespace vml {
 
 namespace {
 
-// `path` without `suffix`, where its name ends so (before the extension).
+// Strips `suffix` from `path`'s stem if present; returns nullopt otherwise.
 std::optional<std::filesystem::path> without_suffix(const std::filesystem::path& path, std::string_view suffix) {
     const std::string stem = platform::path_text(path.stem());
     if (!stem.ends_with(suffix)) {
@@ -20,8 +20,8 @@ std::optional<std::filesystem::path> without_suffix(const std::filesystem::path&
     return path.parent_path() / name;
 }
 
-// What `path`'s name says beyond `file`'s. A variant of a variant is named by both, the last one made last: each
-// suffix its end can be read as is taken off and what is left read the same way, until it is the file's own name.
+// Recursively strips recognized variant suffixes from `path` until it matches `file`,
+// recording each variant layer (chained variants are peeled from outermost to innermost).
 std::optional<VariantKind> kind_beyond(const std::filesystem::path& path, const std::filesystem::path& file) {
     if (path == file) {
         return VariantKind{};

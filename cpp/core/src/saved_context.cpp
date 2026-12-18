@@ -43,7 +43,7 @@ void write_atomically(const std::filesystem::path& path, const std::string& byte
 
 ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved) {
     const nlohmann::json& recipe = field_of(context, "recipe");
-    // `object`'s direction, where it holds one of the two texts saved.
+    // Returns a valid ScaleDirection from `object["scale_direction"]`, or nullopt.
     const auto direction_in = [](const nlohmann::json& object) -> std::optional<ScaleDirection> {
         const nlohmann::json& saved = field_of(object, "scale_direction");
         if (!saved.is_string()) {
@@ -78,7 +78,7 @@ nlohmann::json optional_text(const std::optional<std::string>& text) {
     return text ? nlohmann::json(*text) : nlohmann::json(nullptr);
 }
 
-// A result's FramesShort as context.json keeps it; null without one.
+// Serializes an optional FramesShort verdict for context.json (null if absent).
 nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
     if (!short_of) {
         return nullptr;
@@ -93,7 +93,7 @@ nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
                             {"source_length", count(short_of->source_length)},
                             {"test_length", count(short_of->test_length)}};
     if (short_of->counts_refused) {
-        saved["counts_refused"] = true;  // only where it is: a verdict saved before it has none
+        saved["counts_refused"] = true;  // omit when false to match earlier saves
     }
     saved["counts_rule"] = frame_counts_rule_version;
     return saved;
@@ -101,8 +101,8 @@ nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
 
 }  // namespace
 
-// The comparison's context.json: its files, crops, frame rate and recipe. With frames_short (frame_pairing.h) only
-// where the result has one, so that every other comparison's stays as it was.
+// Builds a comparison's context.json (omitting optional fields when unset to stay
+// compatible with earlier saves).
 nlohmann::json context_json(const ComparisonResult& result, const std::string& label, const ComparisonRecipe& recipe) {
     nlohmann::json context = {{"format_version", metric_cache_format_version},
             {"label", label},
@@ -125,7 +125,7 @@ nlohmann::json context_json(const ComparisonResult& result, const std::string& l
             {"black_bars_rule", black_bars_rule_version},
             {"saved_by", build_stamp()}};
     if (result.model_choice_hdr) {
-        // Only with HDR VMAF, so every other comparison's context stays as it was.
+        // Omit HDR model fields unless HDR VMAF was configured.
         context["model_hdr"] = result.model_hdr;
         context["model_choice_hdr"] = *result.model_choice_hdr;
     }
@@ -133,7 +133,7 @@ nlohmann::json context_json(const ComparisonResult& result, const std::string& l
         context["frames_short"] = frames_short_json(result.frames_short);
     }
     if (result.scored_bit_rate) {
-        // Only for scores of a part of the test video whose packets were read (KI-31).
+        // Present only for partial-video runs whose video packets were measured (KI-31).
         context["scored_bit_rate"] = *result.scored_bit_rate;
     }
     return context;
@@ -161,9 +161,7 @@ PairFacts pair_facts(const nlohmann::json& context) {
     return pair;
 }
 
-// The size this comparison's frames are compared at, worked out from the
-// sizes and black bars in its context.json, as the run works it out. Auto
-// picks VMAF's model by it.
+// Computes the compared frame dimensions from context.json (used for Auto VMAF model selection).
 std::optional<Size> compared_size(const nlohmann::json& context) {
     try {
         if (!context.is_object()) {
@@ -171,8 +169,7 @@ std::optional<Size> compared_size(const nlohmann::json& context) {
         }
         const VideoInfo source = video_info_from_dict(context.at("source_info"));
         if (python_truthy(context.value("resample_target", nlohmann::json()))) {
-            // A resolution test compares at the source's own (cropped) size:
-            // the downscale is undone before the comparison.
+            // Resolution tests compare at the cropped source size (downscale + upscale back).
             return resample_analysis_dimensions(source,
                                                 crop_from_dict(context.value("source_crop", nlohmann::json())));
         }
@@ -208,15 +205,9 @@ std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, c
     if (rule.is_number_integer() && rule.get<long long>() >= frame_counts_rule_version) {
         return short_of;
     }
-    // Counted by an earlier rule, which only an MP4's counts still match (its
-    // stated samples, less its first packets flagged to be discarded). An
-    // AVI's were its stated count (v3.0: with the empty frames that stand for
-    // its gaps, so two AVIs with the same gaps read as damaged now) or its
-    // packets with a presentation time (test builds of v3.1: none for H.264,
-    // only the B-frames of MPEG-4 ASP), and so were those of Matroska's
-    // VFW-mode tracks, program streams and bare streams; a refusal could be
-    // of a count of 0. Set aside, to be counted again (or "may be out of
-    // sync" until then), unless both videos are MP4s.
+    // Counts saved under an older rule only remain valid for MP4/M4V/MOV pairs;
+    // AVI/MKV/elementary counts from earlier versions included empty gap frames or
+    // dropped packets without PTS, so clear them to trigger recounting.
     const auto mp4 = [](const std::filesystem::path& path) {
         const std::string extension = ascii_lower(platform::path_text(path.extension()));
         return extension == ".mp4" || extension == ".m4v" || extension == ".mov";
@@ -254,7 +245,7 @@ void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& rec
     if (!context.is_object()) {
         return;
     }
-    using VideoProfile = std::pair<const char*, const std::string*>;  // the context's field, the profile read now
+    using VideoProfile = std::pair<const char*, const std::string*>;  // (context key, current profile)
     for (const auto& [video, profile] :
          {VideoProfile{"source_info", &recipe.source_profile}, VideoProfile{"distorted_info", &recipe.distorted_profile}}) {
         auto info = context.find(video);

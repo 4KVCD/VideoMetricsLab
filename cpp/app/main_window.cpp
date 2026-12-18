@@ -72,18 +72,17 @@
 #include "vml/vship.h"
 #include "window_helpers.h"
 
-// The window's text is app::tr's (i18n.h), always written so: Q_OBJECT gives
-// the window a tr() of Qt's own, which inside its functions would hide the
-// app's and show the English.
+// Always qualify app::tr() here: Q_OBJECT introduces QObject::tr(), which
+// would shadow app::tr() and bypass the app's translation catalog.
 namespace vml::app {
 
 namespace {
 
 const app_log::Logger logger("vml.main_window");
 
-// The window's size where none was saved: 1440x900, at most 90 % of the
-// screen's room (a 1080p laptop at 150 % has about 1280x690 of it, where
-// 1440x900 opened past its edges). The least size (1070x650) still holds.
+// Default initial size when none is saved: 1440x900, capped at 90% of the
+// screen's available area so it fits on scaled 1080p laptops (minimum size
+// 1070x650 still applies).
 QSize default_window_size(const QScreen* screen) {
     const QSize preferred(1440, 900);
     if (screen == nullptr) {
@@ -93,9 +92,9 @@ QSize default_window_size(const QScreen* screen) {
     return preferred.boundedTo(QSize(room.width() * 9 / 10, room.height() * 9 / 10));
 }
 
-// The window, not yet shown, fitted inside the room of the screen its
-// centre is on (the main screen where that is on none), so that a place or
-// size from another screen or DPI never opens it partly off screen.
+// Clamp the unshown window inside the available area of its target screen
+// (falling back to the primary screen) so a saved position from another
+// monitor or DPI never opens partly off-screen.
 void fit_on_its_screen(QWidget& window) {
     QScreen* screen = QGuiApplication::screenAt(window.geometry().center());
     if (screen == nullptr) {
@@ -111,28 +110,25 @@ void fit_on_its_screen(QWidget& window) {
 
 }  // namespace
 
-// ======================================================================= window
+// ====================================================================== Window
 
 MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked)
     : settings_(std::move(settings)), given_settings_(settings_), settings_writer_(settings_), session_(session) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
-    // Settings first: the ffmpeg location and what new rows default to both
-    // come from them, so they must be applied before the tool check or any
-    // row is added.
-    set_metric_order(settings_.metric_order);  // before any list of metrics is made
+    // Apply settings first so metric order, FFmpeg path, and row defaults are
+    // set before tool checks or rows are created.
+    set_metric_order(settings_.metric_order);  // Must run before any metric list is built.
     log_settings();
-    [[maybe_unused]] const bool restored = restore_geometry();  // used on Windows only
-    // Each video's own settings; the Options panel shows and edits the
-    // selected rows' settings, and there is no one global setting.
+    [[maybe_unused]] const bool restored = restore_geometry();  // Used on Windows only.
+    // Defaults for newly added rows; each row owns its own options copy.
     default_options_ = options_from_settings();
     settings_options_ = default_options_;
     default_extra_metric_keys_ = settings_.default_extra_metrics();
     hidden_metrics_ = hidden_metrics_of(settings_);
 
-    // A run's clock, and what the window shows of a run: made before the
-    // window is built, which shows the progress button.
+    // Construct run clock and progress widgets before build_ui() lays them out.
     clock_ = seconds_now;
-    video_lines_ = new VideoLines(static_cast<int>(max_videos_in_flight), this);  // build_ui lays them out
+    video_lines_ = new VideoLines(static_cast<int>(max_videos_in_flight), this);  // Placed in build_ui().
     status_ = std::make_unique<RunStatus>(RunStatus::Window{
         .book = run_book_,
         .lines = *video_lines_,
@@ -143,13 +139,11 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .row_index_of = [this](const RowData* row_data) { return row_index_of(row_data); },
         .ticks = [this] { return run_ticks(); },
     });
-    // Saved scores are written off the window's thread. A failure is said on
-    // the status line, not in a dialog: a dialog taking the focus minutes
-    // later would be worse than the failure it announces.
+    // Background file writer for saved scores; failures report on the status
+    // line rather than stealing focus with a modal dialog.
     file_writes_ = new FileWrites(session_.writes(), this);
-    // What an action did, said at the right of the window's status line
-    // (build_ui lays it out).
-    export_indicator_ = new ExportIndicator;  // Details: a tooltip beside it, no window
+    // Right-aligned status indicator for exports and action feedback (placed in build_ui()).
+    export_indicator_ = new ExportIndicator;  // Details appear in a tooltip, not a dialog.
     notifications_ = std::make_unique<RunNotifications>(RunNotifications::Window{
         .window = *this,
         .indicator = *export_indicator_,
@@ -175,8 +169,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
                                      [this] { return cache_folder(); },
                                      [this] { return tabs_->currentIndex() != tab_frame_compare; }});
     stream_records_ = std::make_shared<StreamRecords>();
-    // What the records read, on the status line: queued to the window's
-    // thread (the records' own calls it from theirs).
+    // Marshal background stream-recording status updates onto the UI thread.
     stream_records_->set_reporting(
         [this](const std::filesystem::path& test) {
             QMetaObject::invokeMethod(
@@ -192,8 +185,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         notify_failed(app::tr("Could not {description}: {error}", {{"description", description}, {"error", error}}));
     });
 
-    // FFmpeg's presence: its banner is built with the window, and the
-    // start's check made once the window is.
+    // FFmpeg presence banner and startup tool check (run after build_ui()).
     ffmpeg_ = std::make_unique<FfmpegPresence>(
         FfmpegPresence::Window{
             .window = *this,
@@ -207,7 +199,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
                     save_settings();
                     when_settings_saved([this](const SettingsWriter::Failure& failure) {
                         if (failure) {
-                            show_status(tr_message(QString::fromStdString(*failure)));  // used until the app closes
+                            show_status(tr_message(QString::fromStdString(*failure)));  // Still applied for this session.
                         }
                     });
                 },
@@ -222,7 +214,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         },
         std::move(tools_checked));
 
-    // Before the window is built: building it may already change the videos.
+    // Create before build_ui() since UI construction can trigger row callbacks.
     remembered_ = std::make_unique<RememberedVideos>(RememberedVideos::Window{
         .settings = settings_,
         .settings_changed = [this] { settings_changed(); },
@@ -239,40 +231,34 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .add_tests = [this](const std::vector<std::filesystem::path>& paths) { add_test_videos(paths); },
         .notify_info = [this](const QString& text) { notify_info(text); },
     });
-    // Where the focus is, shown while it is moved with the keys (VML Modern's ring).
+    // Show keyboard focus ring (VML Modern) when navigating with keys.
     keyboard::install();
-    hosts_ = std::make_unique<PanelHosts>(*this);  // before the panels, which ask them
+    hosts_ = std::make_unique<PanelHosts>(*this);  // Created before panels that reference them.
     build_ui();
 #ifdef _WIN32
-    // Its place exactly, once the native window has its frame (showEvent).
+    // Restore exact Win32 window placement once the native frame exists (showEvent).
     if (restored && title_bar_ != nullptr) {
         title_bar_->restore_place(settings_.window_place);
     }
 #endif
-    // At least 1070x650, and never smaller than the window's contents need.
-    // 1070: in a longer language (en-XL) the Videos tab's Options panel needs
-    // 1,040 px of page, which 1050 left 19 px short of (a sideways scroll bar).
+    // Minimum 1070x650 (or larger if content requires): 1070 prevents a
+    // horizontal scrollbar on the Options panel in longer locales (e.g. en-XL).
     setMinimumSize(QSize(1070, 650).expandedTo(minimumSizeHint()));
     theme_refresh_due_ = false;
-    // Light or dark changed (Settings, or Windows when following it).
+    // React to light/dark scheme changes from Settings or the OS.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { theme_changed(); });
     use_saved_scores_settings();
-    ffmpeg_->check(true);  // the start's check: both tools present, ffmpeg new enough
-    // The rows say which metrics can be calculated here (CVVDP needs a GPU
-    // Vship can use) without waiting for the GPU check that starts with the
-    // app (window_helpers.h), and are brought up to date when it finishes:
-    // asked for before the first row, so that none misses it.
+    ffmpeg_->check(true);  // Startup check: verify both tools exist and FFmpeg version is sufficient.
+    // Subscribe before adding any rows so metric availability updates once the
+    // background Vship GPU probe finishes.
     on_vship_probe_finished([this] {
         QMetaObject::invokeMethod(this, [this] { on_vship_checked(); }, Qt::QueuedConnection);
     });
-    // The saved scores' lookups (the remembered videos' first of them) know a
-    // remuxed reference from the start: the check, above, gave them the
-    // tools Settings name now.
+    // Restore remembered videos after ffmpeg_->check() so remux lookups have tool paths.
     remembered_->restore();
     on_table_selection_changed();
     if (!settings_.unopened.empty()) {
-        // Read as the defaults, and not saved over (Settings::load): said, as
-        // each save refused is after this.
+        // Settings failed to open; defaults are active and saves are blocked to avoid overwriting.
         notify_failed(tr_message(QString::fromStdString(settings_.unopened)));
     } else if (!settings_.damaged.empty()) {
         notify_failed(tr_message(QString::fromStdString(settings_.damaged)));
@@ -295,46 +281,40 @@ void MainWindow::log_settings() const {
 }
 
 bool MainWindow::restore_geometry() {
-    // Where it was closed, maximized if it was (shown so by main's show());
-    // Qt moves it onto a screen still there. The place (its screen and where
-    // on it) and the size (width and height, or maximized) each only if
-    // remembered. Returns whether both were restored, as closed.
+    // Restore saved window position and/or size according to user preferences.
+    // Returns true only when both position and size were restored.
     const bool position = settings_.remember_window_position;
     const bool size = settings_.remember_window_size;
     const bool read = (position || size) && !settings_.window_geometry.empty() &&
                       restoreGeometry(QByteArray::fromBase64(QByteArray::fromStdString(settings_.window_geometry)));
     if (read && position && !size) {
-        // Where it was, at the default size for that screen: not maximized,
-        // its corner kept.
+        // Remember position only: keep saved corner at the default size (unmaximized).
         setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
         resize(default_window_size(screen()));
-        fit_on_its_screen(*this);  // the default size kept a corner near an edge past it
+        fit_on_its_screen(*this);  // Ensure the resized window stays on-screen.
         fit_frame_due_ = true;
     } else if (read && size && !position) {
-        // At its size (maximized if it was), centred in the main screen's room.
+        // Remember size only: keep saved size/maximized state, centred on the primary screen.
         const Qt::WindowStates state = windowState();
         setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
         if (QScreen* room = QGuiApplication::primaryScreen(); room != nullptr) {
             setScreen(room);
             move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
         }
-        fit_on_its_screen(*this);  // a size from a larger screen: its title bar above the top
+        fit_on_its_screen(*this);  // Prevent title bar from clipping above a smaller screen.
         fit_frame_due_ = true;
         setWindowState(state);
     }
     if (!read) {
-        // Before a place was first saved, or if it cannot be read, at the
-        // size it was closed at; where none was ever saved (the settings'
-        // default size), or none is remembered, at the default for the
-        // screen.
+        // Fallback when no geometry blob exists or cannot be read: use saved
+        // dimensions if non-default, otherwise the screen-bounded default size.
         const Settings defaults;
         const bool saved_size = size &&
                                 (settings_.window_width != defaults.window_width ||
                                  settings_.window_height != defaults.window_height);
         resize(saved_size ? QSize(settings_.window_width, settings_.window_height) : default_window_size(screen()));
-        // Centred in the screen's room. Qt placed the window for its size
-        // before this resize: on a 4K screen at 175 % a 1440x900 window then
-        // ran 312 px past its right edge and 245 px past its bottom (#173).
+        // Center after resizing: Qt's initial placement used the pre-resize
+        // geometry, which pushed a 1440x900 window off-screen on 4K @ 175% (#173).
         if (const QScreen* room = screen(); room != nullptr) {
             move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
         }
@@ -343,15 +323,15 @@ bool MainWindow::restore_geometry() {
 }
 
 MainWindow::~MainWindow() {
-    closing_ = true;  // also when destroyed without a close (closeEvent): nothing new starts from here
-    on_vship_probe_finished(nullptr);  // the window is going: a check finishing now has nothing to tell
-    remembered_->forget_window();  // the look-up's answer has no window to go to now
-    // Hidden first, while the window is whole: hiding moves the focus, and
-    // the reference box reads what it holds when the focus leaves it.
+    closing_ = true;                    // Guard teardown even when destroyed without closeEvent.
+    on_vship_probe_finished(nullptr);   // Unregister probe callback before destroying widgets.
+    remembered_->forget_window();       // Drop pending restore callbacks.
+    // Hide while widgets are still intact (hiding shifts focus, which triggers
+    // source_edit_'s editingFinished handler).
     hide();
-    // Not waited for: their answers are dropped (tasks_).
+    // Cancel in-flight probes/lookups without waiting (tasks_ drops late callbacks).
     stop_background_reads();
-    // A run ends every program it started.
+    // Stop any active run and its child processes.
     if (run_ != nullptr) {
         run_->cancel();
     }
@@ -359,21 +339,16 @@ MainWindow::~MainWindow() {
         run_->wait();
     }
     if (run_active_) {
-        set_run_ui_active(false);  // the PC may sleep again
+        set_run_ui_active(false);  // Release system keep-awake lock.
     }
-    // No tab change reaches the window from here: its controllers go with its
-    // members, before its widgets, whose deletion can switch the tab shown.
-    // Nor a change of the table's model (the run's display looks at the ticks).
+    // Disconnect signals before member destruction tears down child widgets.
     tabs_->disconnect(this);
     videos_->table().model()->disconnect(this);
 }
 
 void MainWindow::changeEvent(QEvent* event) {
-    // The palette change comes after the colour scheme's signal; the style
-    // sheets resolve palette() from the palette, which the signal may have
-    // come before.
-    // A contrast theme turned on or off, or changed, is a ThemeChange alone
-    // while the app has a palette of its own (VML Modern's).
+    // React to palette updates (which arrive after colorSchemeChanged) and
+    // ThemeChange (which fires when toggling Windows high-contrast themes).
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange ||
         event->type() == QEvent::ThemeChange) {
         theme_changed();
@@ -382,20 +357,18 @@ void MainWindow::changeEvent(QEvent* event) {
 }
 
 void MainWindow::theme_changed() {
-    // Once for each burst of these signals and events; not while the window
-    // is being built, which clears the flag when it is done.
+    // Coalesce bursts of palette/theme events; ignored during construction.
     if (!theme_refresh_due_) {
         theme_refresh_due_ = true;
         QTimer::singleShot(0, this, [this] { apply_theme_colours(); });
-        // Another style's padding and glyph: the columns fitted to their contents fitted again.
+        // Refit content columns for the new style's padding and font metrics.
         videos_->refit_content_columns();
     }
 }
 
 void MainWindow::apply_theme_colours() {
     theme_refresh_due_ = false;
-    // Once per theme: the colour scheme's signal and the palette's event both
-    // ask, and the second finds the work done.
+    // Skip redundant refreshes when both colorSchemeChanged and PaletteChange fire.
     const QPalette palette = QApplication::palette();
     const std::tuple<bool, unsigned, unsigned> applied{theme::is_dark(), palette.window().color().rgba(),
                                                        palette.highlight().color().rgba()};
@@ -406,17 +379,17 @@ void MainWindow::apply_theme_colours() {
     theme_applied_ = applied;
     contrast_applied_ = contrast;
     theme::refresh();
-    make_title_buttons();  // VML Modern chosen in Settings: its buttons too
+    make_title_buttons();  // Ensure title buttons exist when switching into VML Modern.
     if (title_buttons_ != nullptr) {
         show_theme_in_title();
-        status_->show_badge();  // its panel's muted line in the new theme's colour
+        status_->show_badge();  // Refresh badge muted text colour.
     }
     videos_->recolour();
-    videos_->apply_best_worst();  // the backgrounds, in the new theme's greens and reds
-    graph_panel_->refresh_theme();  // its table's colours are set cell by cell too
+    videos_->apply_best_worst();    // Re-apply theme greens/reds on score cells.
+    graph_panel_->refresh_theme();  // Refresh per-cell table colours too.
     bd_rate_panel_->refresh_theme();
     if (settings_panel_ != nullptr) {
-        settings_panel_->refresh_theme();  // Settings > Appearance's accent box and first choice
+        settings_panel_->refresh_theme();  // Refresh Appearance accent swatches.
     }
 }
 
@@ -435,10 +408,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (!ask_close_during_run(event)) {
         return;
     }
-    // Don't close while background work still writes into the widgets: it
-    // would crash the app and leave the process running. The work is told
-    // to stop (a run ends the programs it started), and the window closes
-    // itself once it has.
+    // Defer closing until background work stops so workers don't write into
+    // destroyed widgets; cancel everything and re-trigger close once idle.
     if (!closing_) {
         start_closing();
     }
@@ -451,13 +422,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 bool MainWindow::ask_close_during_run(QCloseEvent* event) {
-    // A run in progress, paused or not, stops when the window closes: asked
-    // first, unless told not to. Not while Windows ends the session, which
-    // a question would hold up.
+    // Confirm before aborting an active run (skip during OS session shutdown).
     if (!closing_ && run_active_ && settings_.confirm_close_during_run && !qApp->isSavingSession()) {
         const std::optional<CloseAnswer> answer = dialogs_.ask_close_during_run();
         if (!answer) {
-            event->ignore();  // Keep running
+            event->ignore();  // User chose to keep running.
             return false;
         }
         if (answer->dont_ask_again) {
@@ -471,72 +440,58 @@ bool MainWindow::ask_close_during_run(QCloseEvent* event) {
 void MainWindow::start_closing() {
     closing_ = true;
     close_clock_.start();
-    // With no run to stop, what is left is the app's own work winding
-    // down (Video Compare's decoders ending, reads stopping), which has
-    // nothing to show: Video Compare's picture went black below, then
-    // "Finishing up" held the window a moment, on every close with a
-    // video shown there. Invisible at once instead, before the picture
-    // is cleared; seen again only for a hold the user is told about.
+    // If no run is active, hide the window immediately while decoders/reads
+    // wind down so Video Compare doesn't flash black before closing; restore
+    // visibility only if shutdown takes noticeably long (see hold_close).
     closing_unseen_ = run_ == nullptr;
     closing_since_ = clock_();
     if (closing_unseen_) {
         setWindowOpacity(0.0);
     }
-    // Before the cancels below: saving it can start a saved-score lookup
-    // (on_default_settings_changed), which stop_background_reads ends.
-    // Settings is built only when its tab is first opened: with it never
-    // opened there is no edit to save.
+    // Flush pending Settings edits before cancelling background tasks (saving
+    // can trigger a cache lookup that stop_background_reads() then cancels).
+    // SettingsPanel is lazily constructed, so skip if never opened.
     if (settings_panel_ != nullptr) {
         settings_panel_->save_pending_edit();
     }
-    // Now, not once the work has ended: Windows shutting down can end the app
-    // before that, and a reference still being read is forgotten below.
+    // Save window geometry and remembered videos immediately (OS shutdown may
+    // terminate the process before async cleanup finishes).
     remember_on_close();
     settings_writer_.wait_until_saved(settings_save_wait);
-    waits_->stop_all();  // a run asked for is not started now
+    waits_->stop_all();  // Prevent queued runs from starting.
     if (run_ != nullptr) {
         run_->cancel();
     }
     frame_compare_panel_->cancel();
     bitrate_panel_->cancel();
-    // An export waiting for the bitrate the Bitrate tab was reading is made
-    // now, without the bitrate not read, rather than lost: the user was told
-    // it would be written (ExportQueue::queue). Its graphs, and those still
-    // being drawn, go on at the turns the held close leaves (hold_close).
+    // Flush pending exports without waiting for unfinished bitrate reads; any
+    // graph rendering continues across hold_close() ticks.
     export_queue_->write_ready(true);
-    stream_records_->set_reporting({}, {});  // nothing more for the window
-    stream_records_->stop();                 // a test stream being read is recorded at its next save
+    stream_records_->set_reporting({}, {});  // Stop posting status updates to the window.
+    stream_records_->stop();                 // Unfinished stream records resume on next save.
     cancel_stream_check();
     stop_background_reads();
 }
 
 bool MainWindow::hold_close(QCloseEvent* event) {
-    // Nor during a write of the settings, saved scores or a saved run, which
-    // closing would lose, or of a graph's export, which it would cut short:
-    // each is on the settings' writer or the Session's queue, or its graphs
-    // are being drawn for it, on this thread: then not waited for here.
+    // Wait for pending settings/cache writes and UI-thread export rendering
+    // (don't block this thread while exports are actively drawing on it).
     const bool drawing = export_queue_->drawing();
     const std::chrono::milliseconds wait(drawing ? 0 : 500);
     const bool written = session_.writes().wait_until_idle(wait) && settings_writer_.wait_until_saved(wait);
-    // Nor, for a few seconds, while a run-end notification is being sent:
-    // the run a close cancels ends with one, and quitting would cut it off.
-    // Only with notifications set up is one ever sent. The run is busy until
-    // it is let go, and the notification queued with that (on_run_ended). The seconds count from the end of the busy
-    // time, when the notification is sent: a cancel that took longer than
-    // them left none (#221's review).
+    // Also wait briefly after work stops for any run-end notification to send
+    // (clock starts once `busy` clears so slow cancellations don't eat the window).
     const bool busy = working() || run_ != nullptr || !written || drawing;
     if (busy) {
         close_clock_.restart();
     }
     const bool notifying = notifications_->pending() > 0 && close_clock_.elapsed() < notification_close_wait_ms;
-    // Nor unseen for long: the app's own work can take a while to stop (a
-    // read on a slow share, a lookup in SQLite's busy wait), and a window
-    // gone with its process still running looks like a hang. Past the limit
-    // (counted from the close, not from the last busy pass), said, below.
+    // Reveal the window if invisible shutdown exceeds unseen_close_limit_s so
+    // the app doesn't look hung with a hidden window.
     const bool unseen_too_long = busy && clock_() - closing_since_ >= unseen_close_limit_s;
     if (closing_unseen_ && (busy || notifying) && (run_ != nullptr || !written || notifying || unseen_too_long)) {
         closing_unseen_ = false;
-        setWindowOpacity(1.0);  // a write, a notification or slow work to wait for: said, below
+        setWindowOpacity(1.0);  // Show closing status message below.
     }
     if (closing_unseen_ && busy) {
         QTimer::singleShot(200, this, [this] { close_when_idle(); });
@@ -544,7 +499,7 @@ bool MainWindow::hold_close(QCloseEvent* event) {
         return true;
     }
     if (busy || notifying) {
-        // Held on the status line, where the run would put its counts.
+        // Pin the closing message on the status line so run ticks don't overwrite it.
         const QString message = busy ? app::tr("Finishing up; the window will close on its own.")
                                      : app::tr("Sending the run's notification; the window will close on its own.");
         status_->hold(message);
@@ -557,10 +512,8 @@ bool MainWindow::hold_close(QCloseEvent* event) {
 }
 
 void MainWindow::remember_on_close() {
-    // Remember the window's place and size and the videos, if asked to. The
-    // size kept beside the place is the window's when not maximized, which an
-    // older version reopens at. Both are kept where either is remembered: the
-    // start takes only what is asked for. Never over settings just imported.
+    // Persist window geometry (normal size + Qt geometry blob) and remembered
+    // videos unless restarting to apply freshly imported settings.
     const bool keep_window = settings_.remember_window_position || settings_.remember_window_size;
     if (keep_window && !restart_for_import_) {
         settings_.window_geometry = saveGeometry().toBase64().toStdString();
@@ -572,21 +525,18 @@ void MainWindow::remember_on_close() {
         settings_.window_height = normal.height();
     }
     if ((keep_window || settings_.remember_videos) && !restart_for_import_) {
-        // Not while the videos open last time are still being looked for,
-        // with none of the window's own: the list remembered stands, not an
-        // empty one.
+        // Don't overwrite remembered videos while startup restore is still in flight.
         if (!remembered_->still_reopening()) {
             remembered_->store();
         }
-        save_settings();  // a failure is said as the close ends (say_unsaved_settings)
+        save_settings();  // Any write failure is reported in say_unsaved_settings().
     }
 }
 
 void MainWindow::restart_if_asked() {
     if (restart_on_close_) {
-        // Restart now, asked for (offer_restart): the app again, as it was
-        // started (the portable launcher's profile is in the environment it
-        // inherits), now that this one has saved everything.
+        // Relaunch with the same executable, arguments, and environment (preserving
+        // portable profile vars) once all state has been flushed.
         QProcess restarted;
         restarted.setProgram(QCoreApplication::applicationFilePath());
         restarted.setArguments(QCoreApplication::arguments().mid(1));
@@ -604,15 +554,13 @@ void MainWindow::restart_if_asked() {
 }
 
 void MainWindow::offer_restart(const QString& what) {
-    if (what.isEmpty()) {  // changed back: no restart needed, and nothing to say so
+    if (what.isEmpty()) {  // Reverted to previous value: dismiss any restart banner.
         export_indicator_->dismiss_note(restart_note_);
         restart_note_.clear();
         return;
     }
-    // A setting that shows only once the app starts again (the language):
-    // offered at once in a question of the app's own, rather than
-    // a line at Settings' foot that went unnoticed. During a run, restarting
-    // would stop it: the title bar says so instead, until clicked.
+    // Prompt to restart for settings that only take effect at startup (e.g.
+    // language); during a run, show a persistent indicator note instead.
     if (run_active_) {
         restart_note_ = what + " " + app::tr("Restart VideoMetricsLab once the run ends.");
         export_indicator_->show_note(restart_note_, ExportIndicator::Note::kept);
@@ -635,16 +583,16 @@ void MainWindow::offer_restart(const QString& what) {
         restart_on_close_ = true;
         close();
         if (!closing_) {
-            restart_on_close_ = false;  // the close was refused: no second copy later
+            restart_on_close_ = false;  // Close was cancelled; don't restart later.
         }
         return;
     }
     restart_note_ = what;
-    export_indicator_->show_note(what, ExportIndicator::Note::kept);  // Later: kept until clicked
+    export_indicator_->show_note(what, ExportIndicator::Note::kept);  // Keep reminder until dismissed.
 }
 
 void MainWindow::show_status(const QString& text) {
-    status_label_->set_text(text);  // the tooltip: all of it where it is cut, else none
+    status_label_->set_text(text);  // Sets tooltip automatically when elided.
 }
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
@@ -662,7 +610,7 @@ void MainWindow::notify_info(const QString& text, const QString& from) {
 }
 
 bool MainWindow::too_late_to_change() {
-    // On the indicator: the run rewrites the status line every second.
+    // Report on the indicator because active runs overwrite the status line every second.
     if (run_active_) {
         notify_info(not_during_a_run_text());
     }
@@ -689,11 +637,11 @@ void MainWindow::settings_changed(SettingsEditedIn where, const std::set<std::st
     save_settings(imported);
     when_settings_saved([this](const SettingsWriter::Failure& failure) {
         if (failure) {
-            // Tried again at the next edit, whose "Settings saved." replaces it.
+            // Next settings edit retries the save and replaces this error note.
             notify_failed(tr_message(QString::fromStdString(*failure)), {}, note_from::settings_save);
         }
     });
-    // The views showing what changed, whichever view changed it.
+    // Propagate setting changes to every view that displays them.
     if (changed_any(changed, weak_segment_keys)) {
         worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
         frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);
@@ -702,11 +650,11 @@ void MainWindow::settings_changed(SettingsEditedIn where, const std::set<std::st
         graph_panel_->set_video_name_rule(video_name_rule(settings_));
         frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
         if (tabs_->currentWidget() == worst_tab_) {
-            result_tabs_->sync_worst_frames();  // else when it is next opened
+            result_tabs_->sync_worst_frames();  // Otherwise synced when next opened.
         }
     }
     if (changed.contains("graph_video_looks") && settings_.graph_video_looks != video_colors_->picked_json()) {
-        video_colors_->load_picked(settings_.graph_video_looks);  // read in from elsewhere: a settings file
+        video_colors_->load_picked(settings_.graph_video_looks);  // Loaded from an imported settings file.
     }
     if (changed_any(changed, graph_line_keys)) {
         video_colors_->set_palette(graph_palette_named(settings_.graph_palette));
@@ -722,8 +670,7 @@ void MainWindow::settings_changed(SettingsEditedIn where, const std::set<std::st
     if (changed_any(changed, saved_score_keys)) {
         saved_results_panel_->scores_settings_changed();
     }
-    // The panel's own edits are shown already: shown again, a control
-    // being typed in would be refilled under the typing.
+    // Only refresh SettingsPanel for external edits so we don't clobber active typing.
     if (settings_panel_ != nullptr && where == SettingsEditedIn::window) {
         settings_panel_->show_settings(changed);
     }
@@ -749,7 +696,7 @@ void MainWindow::when_settings_saved(std::function<void(const SettingsWriter::Fa
 
 void MainWindow::say_unsaved_settings() {
     if (!settings_.unopened.empty() || qApp->isSavingSession()) {
-        return;  // said as the window started; nobody to read it
+        return;  // Unopened error was already shown at startup; skip on session shutdown.
     }
     std::set<std::string> unsaved = settings_writer_.unsaved();
     for (const char* place : {"window_width", "window_height", "window_geometry", "window_place"}) {
@@ -766,7 +713,7 @@ void MainWindow::say_unsaved_settings() {
 }
 
 bool MainWindow::save_settings_now(const std::set<std::string>& imported) {
-    // Past what a file held by another program takes (SettingsWriter).
+    // Wait longer than transient external file locks (SettingsWriter).
     constexpr std::chrono::milliseconds limit = std::chrono::seconds(10);
     settings_changed(SettingsEditedIn::settings_panel, imported);
     if (!settings_writer_.wait_until_saved(limit)) {
@@ -777,13 +724,12 @@ bool MainWindow::save_settings_now(const std::set<std::string>& imported) {
     return !settings_writer_.failure();
 }
 
-// ------------------------------------------------------------- construction
+// --------------------------------------------------------------- Construction
 
 void MainWindow::build_ui() {
 #ifdef _WIN32
-    // VML Modern's own title bar, in the theme's colours, as the window's
-    // menu widget: along its top, the full width, above the central widget's
-    // margins. Asked for before the window is first shown (TitleBar::prepare).
+    // Install VML Modern's custom title bar as the menu widget before the
+    // window is first shown (TitleBar::prepare).
     if (TitleBar::wanted()) {
         title_bar_ = new TitleBar(this);
         title_bar_->prepare();
@@ -796,8 +742,7 @@ void MainWindow::build_ui() {
 
     ffmpeg_->build_banner_row(root);
 
-    // Tabs, not separate windows. Each tab but Video Compare scrolls when the
-    // window is too small for it (ScrollingPage).
+    // Every tab except Video Compare wraps its content in ScrollingPage.
     tabs_ = new QuietTabWidget;
     root->addWidget(tabs_, 1);
 
@@ -806,7 +751,7 @@ void MainWindow::build_ui() {
     build_graph_tab();
     build_worst_frames_tab();
     build_video_compare_tab();
-    // Once the three result tabs are: their lines and pairs, and their metric.
+    // Wire ResultTabs once Graph, Worst Frames, and Video Compare exist.
     result_tabs_ = std::make_unique<ResultTabs>(ResultTabs::Window{
         .rows = rows_,
         .settings = settings_,
@@ -825,7 +770,7 @@ void MainWindow::build_ui() {
     build_settings_tab();
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     build_tab_corner();
-    // Once its panels and the Export button are.
+    // Wire WindowExports once all panels and the Export button exist.
     window_exports_ = std::make_unique<WindowExports>(WindowExports::Window{
         .window = *this,
         .rows = rows_,
@@ -851,12 +796,10 @@ void MainWindow::build_ui() {
     });
     make_title_buttons();
     put_tab_order_ends();
-    // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
-    // once. Left to Qt, the window's first control took it, VML Modern's
-    // title bar progress button, outside the tabs: Ctrl+Tab did nothing
-    // until a Tab or a click moved it. Taken when the window is first shown.
+    // Start focus on the tab bar so Ctrl+Tab and arrow keys work immediately
+    // (otherwise Qt focuses VML Modern's title bar progress button).
     tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
-    name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
+    name_tabs_by(tabs_);  // Sync "Go to tab" action labels with tab titles.
     shortcuts_ = std::make_unique<WindowShortcuts>(WindowShortcuts::Window{
         .window = *this,
         .tabs = *tabs_,
@@ -877,8 +820,7 @@ void MainWindow::build_ui() {
                 tabs_->setCurrentWidget(settings_page_);
             },
     });
-    // What a run asked for waits for, once Calculate metrics, Cancel and the
-    // note beside them are.
+    // Wire RunWaits once Calculate, Cancel, and the waiting note exist.
     waits_ = std::make_unique<RunWaits>(RunWaits::Window{
         .window = *this,
         .run = *run_button_,
@@ -893,10 +835,8 @@ void MainWindow::build_ui() {
 }
 
 void MainWindow::build_tab_corner() {
-    // The tab bar's right end: the Export button (the archive's panel), last.
-    // The title buttons join it there, before it, where the window has no
-    // title bar of its own (make_title_buttons). Nothing else: what is going
-    // on and what an action did are the status line's, under the tabs.
+    // Top-right corner of the tab bar: Export button (preceded by title buttons
+    // when no custom title bar is used). Status and action feedback live below.
     if (tab_corner_ != nullptr) {
         return;
     }
@@ -904,18 +844,14 @@ void MainWindow::build_tab_corner() {
     auto* corner = new QHBoxLayout(tab_corner_);
     corner->setContentsMargins(0, 0, 0, 0);
     corner->setSpacing(6);
-    // A pixel above its buttons. Qt gives the corner the tab
-    // bar's height and puts its bottom on the tab pane's top, which Modern's
-    // style sheet sets a pixel into the tab bar, so the corner's first row
-    // lies above the tab widget and is not drawn: the Export button's rounded
-    // top border was cut off. Room at the right for its border too. None
-    // below: the corner is a row shorter than the button's 28 (Modern's
-    // button), and a margin there cut off its bottom border instead.
+    // Top/right margin prevents VML Modern's 1px tab-pane overlap from clipping
+    // the Export button's rounded top/right border (no bottom margin so the
+    // bottom border isn't clipped in the tight corner height).
     theme::modern_margins(tab_corner_, QMargins(0, 1, 2, 0));
     tab_export_button_ = new QPushButton(app::tr("Export"));
     tab_export_button_->setObjectName("tabExportButton");
     tab_export_button_->setIcon(export_icon(tab_export_button_));
-    tab_export_button_->setIconSize(QSize(20, 16));  // the glyph, 16 square, then room before the word
+    tab_export_button_->setIconSize(QSize(20, 16));  // 16x16 glyph plus 4px trailing gap.
     tab_export_button_->setToolTip(app::tr("Export everything for these videos: results, per-frame scores, graphs, "
                                            "worst frames and weak segments, as Settings > Storage > Exports include "
                                            "says."));
@@ -926,14 +862,12 @@ void MainWindow::build_tab_corner() {
 }
 
 void MainWindow::build_status_row(QVBoxLayout* root) {
-    // The window's one status line, under the tabs and seen from every one
-    // (issue #262): what is going on at the left (show_status), what an
-    // action did at the right (the indicator). A line too long for it is cut
-    // short, all of it in its tooltip, rather than widen the window.
+    // Single status bar below the tabs (visible from every tab): elided status
+    // text on the left, ExportIndicator on the right.
     auto* status_row = new QHBoxLayout;
-    // The text in line with the running videos' above it (build_run_panel)
+    // Align status text horizontally with the running-video lines above it.
     const int edge = style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
-    const bool from_right = layoutDirection() == Qt::RightToLeft;  // margins are not mirrored
+    const bool from_right = layoutDirection() == Qt::RightToLeft;  // Layouts don't mirror explicit margins.
     status_row->setContentsMargins(from_right ? 0 : edge, 0, from_right ? edge : 0, 0);
     status_label_ = new ElidedLabel;
     status_label_->setObjectName("statusLine");
@@ -941,10 +875,8 @@ void MainWindow::build_status_row(QVBoxLayout* root) {
     status_row->addWidget(export_indicator_);
     root->addLayout(status_row);
 #ifdef VML_NATIVE_PLAYBACK
-    // The pointer on Video Compare's tab starts making what its playback
-    // first needs (FrameComparePanel::prepare_playback, about 130 ms) in the
-    // moment before the click: its first frames then show about 130 ms after
-    // it opens rather than about 300 ms.
+    // Pre-warm native playback on hover over the Video Compare tab (~130 ms
+    // setup) so first frames appear faster when the user clicks.
     tabs_->tabBar()->setMouseTracking(true);
     tabs_->tabBar()->installEventFilter(this);
 #endif
@@ -958,12 +890,10 @@ void MainWindow::build_videos_tab() {
     auto* videos_page = new QWidget;
     auto* videos_layout = new QVBoxLayout(videos_page);
     videos_layout->setContentsMargins(0, 0, 0, 0);
-    // The videos on top and the options below them, so the video table gets
-    // the window's full width. No dividers: the table takes the height to
-    // spare, the options keep their own, and the run row stays at the bottom.
-    // (A splitter let Options or the table be dragged shut.)
+    // Stack table above options (no splitter, which let either section collapse)
+    // so the video table gets the full window width and all spare vertical space.
     videos_layout->addWidget(build_files_panel(), 1);
-    // The GPUs here: the Options panel offers its GPU choices for them.
+    // Detect installed GPU vendors so OptionsPanel shows relevant GPU controls.
     detected_gpu_vendors_ = detected_gpu_vendors();
     options_panel_ = new OptionsPanel(detected_gpu_vendors_);
     show_metric_route_rows();
@@ -985,9 +915,8 @@ void MainWindow::build_videos_tab() {
     run_cvvdp_dialog_ = [](CvvdpDisplayDialog& dialog) { return dialog.exec(); };
     dialogs_ = standard_dialogs(this, export_dir_setting());
     videos_layout->addWidget(options_panel_, 0);
-    // Calculate metrics, Pause, Cancel and the run's lines below the page
-    // that scrolls, not in it: at the window's least height the page
-    // scrolls, and they went out of sight with its bottom during a run.
+    // Keep run controls and live progress lines pinned below the scroll area so
+    // they stay visible at minimum window height.
     auto* videos_tab = new QWidget;
     auto* videos_tab_layout = new QVBoxLayout(videos_tab);
     videos_tab_layout->setContentsMargins(0, 0, 0, 0);
@@ -998,8 +927,7 @@ void MainWindow::build_videos_tab() {
 
 void MainWindow::build_graph_tab() {
     video_colors_ = new VideoColors(this);
-    // The graphs' lines as Settings > Appearance > Graphs has them, and the
-    // looks picked by hand before; picks saved as they are made.
+    // Initialize graph line palette, custom per-video looks, and line width.
     video_colors_->set_palette(graph_palette_named(settings_.graph_palette));
     video_colors_->load_picked(settings_.graph_video_looks);
     set_chart_line_width(line_width_named(settings_.graph_line_width));
@@ -1007,8 +935,7 @@ void MainWindow::build_graph_tab() {
         settings_.graph_video_looks = video_colors_->picked_json();
         settings_changed();
     });
-    // Worst Frames draws the video's look too: shown now, at once; else when
-    // next opened (sync_worst_frames).
+    // Sync Worst Frames immediately if visible (otherwise synced when opened).
     connect(video_colors_, &VideoColors::looks_changed, this, [this] {
         if (worst_tab_ != nullptr && tabs_->currentWidget() == worst_tab_) {
             result_tabs_->sync_worst_frames();
@@ -1025,7 +952,7 @@ void MainWindow::build_graph_tab() {
 }
 
 void MainWindow::build_worst_frames_tab() {
-    // Worst Frames: a video's worst frames and weak segments (issue #24).
+    // Worst Frames tab: worst individual frames and weak segments (#24).
     worst_tab_ = new WorstFramesTab(dialogs_, hosts_->chart_exports);
     worst_tab_->set_worst_count(settings_.graph_worst_frames);
     if (settings_.sync_metric_across_tabs) {
@@ -1040,7 +967,7 @@ void MainWindow::build_worst_frames_tab() {
         settings_.graph_worst_frames = count;
         settings_changed();
         if (frame_compare_panel_ != nullptr) {
-            frame_compare_panel_->set_worst_count(count);  // the dips its own lists hold
+            frame_compare_panel_->set_worst_count(count);  // Sync Video Compare's worst-frame stepper.
         }
     });
     connect(worst_tab_, &WorstFramesTab::open_requested, this,
@@ -1055,22 +982,20 @@ void MainWindow::build_video_compare_tab() {
         new FrameComparePanel(preview_color_mode_from(settings_.frame_preview_color_mode),
                               settings_.compare_decoded_videos, session_.work(), hosts_->frame_compare);
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
-    // Video Compare's metric: Worst Frames' count of dips, and the metric
-    // shown on the other tabs where they are kept in step (ResultTabs keeps
-    // one chosen there in step too).
+    // Sync worst-frame count, weak-segment rules, and active metric with other tabs.
     frame_compare_panel_->set_worst_count(settings_.graph_worst_frames);
-    frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);  // Weak segments' own
+    frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);
     if (settings_.sync_metric_across_tabs) {
         frame_compare_panel_->prefer_metric(settings_.graph_metric);
     }
     connect(frame_compare_panel_, &FrameComparePanel::color_mode_changed, this, [this](const QString& mode) {
-        settings_.frame_preview_color_mode = mode.toStdString();  // the colour mode chosen, next time too
+        settings_.frame_preview_color_mode = mode.toStdString();  // Persist preview colour mode.
         settings_changed();
     });
     frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
     frame_compare_panel_->set_loop_seconds(settings_.compare_loop_before_ms / 1000.0,
                                            settings_.compare_loop_after_ms / 1000.0);
-    // Loop as it was left, as Highlight best/worst scores is.
+    // Restore persisted loop toggle state.
     frame_compare_panel_->set_loop_on(settings_.compare_loop);
     connect(frame_compare_panel_, &FrameComparePanel::loop_changed, this, [this](bool on) {
         settings_.compare_loop = on;
@@ -1081,7 +1006,7 @@ void MainWindow::build_video_compare_tab() {
         settings_.compare_loop_after_ms = static_cast<int>(std::lround(after * 1000));
         settings_changed();
     });
-    // Said on the indicator, as every export is: no window.
+    // Report still-frame export results on the status indicator rather than a dialog.
     connect(frame_compare_panel_, &FrameComparePanel::still_saved, this,
             [this](const QStringList& files) { exports_->report({files, {}, {}}); });
     connect(frame_compare_panel_, &FrameComparePanel::still_failed, this,
@@ -1090,10 +1015,10 @@ void MainWindow::build_video_compare_tab() {
 }
 
 void MainWindow::build_bitrate_tab() {
-    // Its own list of videos: a finished run adds its own (on_job_finished).
+    // Maintains its own file list; completed runs auto-add their videos (on_job_finished).
     bitrate_panel_ = new BitratePanel(video_colors_, session_.work(), hosts_->chart_exports, hosts_->bitrate);
     bitrate_panel_->dialogs = standard_dialogs(bitrate_panel_, export_dir_setting());
-    // The graphs' colours as Settings' Exported graphs say at each write.
+    // Resolve exported-graph colours dynamically at each export write.
     export_queue_ = new ExportQueue({
         .parent = this,
         .bitrate = *bitrate_panel_,
@@ -1106,7 +1031,7 @@ void MainWindow::build_bitrate_tab() {
         .go_on_saving = [this] { export_indicator_->go_on_saving(); },
     });
     export_indicator_->still_saving = [this] { return export_queue_->saving(); };
-    // Metric Graphs' statistics menu offers the Videos table's exports.
+    // Forward per-video export requests from Metric Graphs' statistics menu.
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {
         if (const std::optional<int> row = window_exports_->row_of_graph(identity)) {
             window_exports_->export_this_video(*row);
@@ -1118,7 +1043,7 @@ void MainWindow::build_bitrate_tab() {
 }
 
 void MainWindow::build_bd_rate_tab() {
-    // Its encodes from the runs Metric Graphs lists, brought up to date first.
+    // Pull runs from Metric Graphs, syncing them first.
     bd_rate_panel_ = new BdRatePanel(
         [this] {
             result_tabs_->sync_graph();
@@ -1126,7 +1051,7 @@ void MainWindow::build_bd_rate_tab() {
         },
         hosts_->chart_exports);
     bd_rate_panel_->dialogs = standard_dialogs(bd_rate_panel_, export_dir_setting());
-    // Its Add videos greyed or not as runs finish or go, the tab open.
+    // Keep BD-rate's "Add videos" button state in sync with plotted runs.
     connect(graph_panel_, &GraphPanel::lines_changed, bd_rate_panel_, &BdRatePanel::scored_videos_changed);
     tabs_->addTab(new ScrollingPage(bd_rate_panel_), app::tr("BD-rate"));
 }
@@ -1136,8 +1061,7 @@ void MainWindow::build_saved_results_tab() {
     connect(saved_results_panel_, &SavedResultsPanel::listed, this, [this] { hosts_->saved_results.forget_videos(); });
     connect(saved_results_panel_, &SavedResultsPanel::open_requested, this,
             [this](const std::vector<LoadedSavedResult>& results) {
-                // On Metric Graphs as saved runs: lines of their own, beside the
-                // Videos tab's, and named apart from a row of the same video.
+                // Plot opened saved results as distinct lines alongside live table rows.
                 for (const LoadedSavedResult& saved : results) {
                     graph_panel_->add_run({saved.result, app::tr("{name} (saved)", {{"name", saved.label}}),
                                            "saved:" + platform::path_text(saved.folder)});
@@ -1164,7 +1088,7 @@ void MainWindow::build_saved_results_tab() {
 }
 
 void MainWindow::build_settings_tab() {
-    settings_page_ = new ScrollingPage(new QWidget);  // the panel put in when first wanted (settings_panel())
+    settings_page_ = new ScrollingPage(new QWidget);  // Populated lazily in settings_panel().
     tabs_->addTab(settings_page_, app::tr("Settings"));
     connect(saved_results_panel_, &SavedResultsPanel::scores_settings_requested, this, [this] {
         settings_panel().show_saved_results_section();
@@ -1183,7 +1107,7 @@ SettingsPanel& MainWindow::settings_panel() {
         restart_on_close_ = true;
         close();
         if (!closing_) {
-            restart_for_import_ = false;  // the close was refused: the settings are saved, applied at the next start
+            restart_for_import_ = false;  // Close was cancelled; imported settings apply on next launch.
             restart_on_close_ = false;
         }
     });
@@ -1195,36 +1119,28 @@ SettingsPanel& MainWindow::settings_panel() {
             [this] { shortcuts_->show_list(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, shortcuts_.get(),
             [this] { shortcuts_->use_settings(); });
-    shortcuts_->use_settings();  // its Keyboard shortcuts button's tooltip names F1
-    // Turned on: Worst Frames and Video Compare take Metric Graphs' metric
-    // (the one remembered).
+    shortcuts_->use_settings();  // Update Keyboard shortcuts button tooltip (e.g. F1).
+    // When metric sync is enabled, align Worst Frames and Video Compare to Metric Graphs.
     connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, result_tabs_.get(),
             [this] { result_tabs_->metric_sync_turned_on(); });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
-    // Built from the settings as they are now; a run under way locks what it
-    // uses, as set_run_ui_active does for a panel built already.
+    // Apply current run-lock state to the newly constructed Settings panel.
     settings_panel_->set_run_active(run_active_);
-    settings_page_->setWidget(settings_panel_);  // the placeholder deleted
-    // Built after the rest of the window, its controls came last in the Tab
-    // order, after the status line, where every other tab has its own
-    // before it.
+    settings_page_->setWidget(settings_panel_);  // Replaces and deletes the placeholder widget.
+    // Re-fix tab order so lazily built Settings controls precede the status bar.
     put_tab_order_ends();
-    settings_panel_->setAutoFillBackground(false);  // the tab's pane behind it, as ScrollingPage makes its page
+    settings_panel_->setAutoFillBackground(false);  // Let the tab pane background show through.
     return *settings_panel_;
 }
 
 void MainWindow::put_tab_order_ends() {
-    // Tab goes in reading order: the title bar's buttons (built first), the
-    // tab bar, then the tab bar's corner (the title bar's buttons when the
-    // app has no bar of its own, then Export) on the same row, then the
-    // tab's own controls, and last the status line's indicator (its links).
-    // The corner and the indicator are built before the tabs' pages, or a
-    // page is built when first wanted (Settings), so both are moved here.
-    // (QWidget::setTabOrder moves only controls that take focus.)
+    // Keep Tab focus in visual reading order: title buttons -> tab bar ->
+    // corner widgets -> active tab contents -> status bar indicator. Needed
+    // because corner/status widgets are built early and Settings is built lazily.
     std::vector<QWidget*> status;
     std::vector<QWidget*> corner;
     std::vector<QWidget*> export_button;
-    QWidget* last = nullptr;  // the last control that takes focus, of neither
+    QWidget* last = nullptr;  // Last focusable control outside corner and status bar.
     for (QWidget* widget = nextInFocusChain(); widget != this; widget = widget->nextInFocusChain()) {
         if (widget->focusPolicy() == Qt::NoFocus) {
             continue;
@@ -1232,8 +1148,7 @@ void MainWindow::put_tab_order_ends() {
         if (export_indicator_->isAncestorOf(widget)) {
             status.push_back(widget);
         } else if (tab_corner_->isAncestorOf(widget)) {
-            // As laid out: the title bar's buttons where put here (made
-            // after Export), then Export.
+            // Order corner widgets visually: title buttons (if placed here), then Export.
             const bool title = title_buttons_ != nullptr && title_buttons_->isAncestorOf(widget);
             (title ? corner : export_button).push_back(widget);
         } else {
@@ -1250,7 +1165,7 @@ void MainWindow::put_tab_order_ends() {
         }
     };
     chain(last, status);
-    // After the tab bar's own scroll arrows, which follow it.
+    // Place corner widgets immediately after the tab bar and its scroll arrows.
     QWidget* bar = tabs_->tabBar();
     while (bar->nextInFocusChain() != this && tabs_->tabBar()->isAncestorOf(bar->nextInFocusChain())) {
         bar = bar->nextInFocusChain();
@@ -1265,7 +1180,7 @@ void MainWindow::show_theme_in_title() {
 
 void MainWindow::make_title_buttons() {
     if (tabs_ == nullptr) {
-        return;  // the window being built: made with its tabs
+        return;  // Still constructing the window; called again after build_tab_corner().
     }
     if (title_buttons_ != nullptr) {
         return;
@@ -1276,12 +1191,11 @@ void MainWindow::make_title_buttons() {
     }
 #endif
     if (title_buttons_ == nullptr) {
-        // No bar of the app's own (another system, or a contrast theme): at
-        // the tab bar's right end, before Export, so that Export is the
-        // row's last as it is under the app's bar (build_tab_corner).
+        // Without a custom title bar (non-Windows or high-contrast theme),
+        // place title buttons in the tab-bar corner to the left of Export.
         title_buttons_ = new TitleButtons;
         static_cast<QBoxLayout*>(tab_corner_->layout())->insertWidget(0, title_buttons_);
-        tab_corner_->layout()->setAlignment(title_buttons_, Qt::AlignBottom);  // as the corner alone: on the tab pane
+        tab_corner_->layout()->setAlignment(title_buttons_, Qt::AlignBottom);  // Align with the tab pane edge.
         title_buttons_->show();
     }
     show_theme_in_title();
@@ -1297,7 +1211,7 @@ void MainWindow::make_title_buttons() {
         show_theme_in_title();
     });
     connect(title_buttons_, &TitleButtons::theme_menu_opening, this, [this] { show_theme_in_title(); });
-    // The update badge's panel opens on its press (UpdateOffer::offer).
+    // Update badge popup is wired in UpdateOffer::offer().
 }
 
 bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
@@ -1312,7 +1226,7 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
 void MainWindow::showEvent(QShowEvent* event) {
 #ifdef _WIN32
     if (title_bar_ != nullptr) {
-        title_bar_->attach();  // the native window is made now
+        title_bar_->attach();  // Native HWND exists once showEvent fires.
         title_bar_->measure_place();
     }
 #endif
@@ -1325,9 +1239,7 @@ void MainWindow::setVisible(bool visible) {
     if (visible && title_bar_ != nullptr) {
         title_bar_->apply_place();
     }
-    // After the title bar's own work on its frame, queued as it was shown
-    // (TitleBar::attach): the frame Windows draws, without its invisible
-    // border, inside the screen's work area.
+    // Fit the visible Win32 frame inside the screen work area after TitleBar::attach().
     if (visible && fit_frame_due_) {
         fit_frame_due_ = false;
         QTimer::singleShot(0, this, [this] { fit_shown_frame(this); });
@@ -1336,8 +1248,7 @@ void MainWindow::setVisible(bool visible) {
 }
 
 QWidget* MainWindow::build_files_panel() {
-    // No box of its own: a card for the reference and one for the test
-    // videos, the table's buttons a footer along its bottom.
+    // Unboxed container holding the reference card and the test-videos card.
     files_box_ = new QGroupBox;
     theme::set_role(files_box_, "unboxed");
     auto* files_layout = new QVBoxLayout(files_box_);
@@ -1352,12 +1263,12 @@ QWidget* MainWindow::build_files_panel() {
     tests_layout->setContentsMargins(0, 0, 0, 0);
     QBoxLayout* table_area = nullptr;
     tests_layout->addWidget(theme::container("padding", false, &table_area), 1);
-    // One block, heading row and table, with a gap between them: the
-    // metric picker's button would touch the table's header.
+    // Group the table heading and table with an explicit gap so the metric
+    // picker button doesn't touch the table header.
     auto* table_block = new QVBoxLayout;
     table_block->setSpacing(0);
     table_block->addLayout(build_table_heading());
-    // Its height is its layout's room, so it follows the text size live.
+    // Spacer widget whose layout margin scales dynamically with text size.
     auto* heading_gap = new QWidget;
     heading_gap->setObjectName("tableHeadingGap");
     heading_gap->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -1367,35 +1278,31 @@ QWidget* MainWindow::build_files_panel() {
     build_test_table();
     table_block->addWidget(&videos_->table(), 1);
     table_area->addLayout(table_block, 1);
-    // The buttons under the table go on to another line where the window is
-    // too narrow for them on one (a longer language, a larger text size): on
-    // one, they made the tab wider than the window at its least width (KI-38).
+    // Wrap footer buttons onto a second line on narrow windows / long locales (#KI-38).
     auto* footer_strip = new WrapRow;
     theme::set_role(footer_strip, "footer");
-    theme::modern_margins(footer_strip, QMargins(14, 8, 14, 8));  // as theme::container's footer
+    theme::modern_margins(footer_strip, QMargins(14, 8, 14, 8));  // Match theme::container footer padding.
     footer_strip->setObjectName("testsFooter");
     tests_layout->addWidget(footer_strip);
     files_layout->addWidget(tests_card, 1);
     const std::vector<QWidget*> file_buttons = add_file_buttons(footer_strip->flow());
 
-    // Frozen during a run one control at a time. Don't disable the whole box:
-    // a disabled QGroupBox disables its children, the table's scroll bar
-    // among them, so a long queue could not be scrolled while it runs.
+    // Lock action buttons individually during a run rather than disabling the
+    // parent QGroupBox, which would also disable the table's scrollbar.
     file_action_widgets_ = {source_browse_button_};
     append(file_action_widgets_, file_buttons);
     file_action_widgets_.push_back(metrics_button_);
     return files_box_;
 }
 
-// The reference's row: its path, Browse..., and what it is.
+// Build the Reference video input row (path edit, Browse button, and media info).
 void MainWindow::add_reference_row(QBoxLayout* layout) {
     auto* source_row = new QHBoxLayout;
     auto* title = new QLabel(app::tr("Reference"));
     theme::set_role(title, "title");
     title->setContentsMargins(0, 0, 10, 0);
     source_row->addWidget(title);
-    // A path can be pasted or typed in (Enter, or leaving the box, reads it),
-    // and a file dropped on it from a file manager.
+    // Supports typing/pasting paths (confirmed on Enter or focus-out) and drag-and-drop.
     source_edit_ = new QLineEdit;
     source_edit_->setPlaceholderText(app::tr("Drop a video here, paste its path, or click Browse"));
     source_edit_->setAccessibleName(app::tr("Reference"));
@@ -1411,11 +1318,8 @@ void MainWindow::add_reference_row(QBoxLayout* layout) {
     layout->addWidget(source_info_label_);
 }
 
-// The row above the test videos' table: what to do with it, and the
-// metric picker.
+// Build the Test videos card heading row (title, hint, metric picker, and Save button).
 QHBoxLayout* MainWindow::build_table_heading() {
-    // The metric picker belongs to the table: it sits on the table's
-    // top-right corner, in the row that introduces the table.
     metrics_button_ = new QPushButton(app::tr("Add/remove metrics"));
     metrics_button_->setToolTip(
         app::tr("Choose which metrics appear in the test-video table. A hidden metric is not calculated; scores "
@@ -1426,28 +1330,26 @@ QHBoxLayout* MainWindow::build_table_heading() {
                            metrics_button_->mapToGlobal(metrics_button_->rect().bottomRight()), metrics_button_);
     });
     auto* table_heading = new QHBoxLayout;
-    auto* title = new QLabel(app::tr("Test videos"));  // the card's title
+    auto* title = new QLabel(app::tr("Test videos"));
     theme::set_role(title, "title");
-    title->setContentsMargins(0, 0, 10, 0);  // its gap to the hint
+    title->setContentsMargins(0, 0, 10, 0);  // Gap between title and hint.
     table_heading->addWidget(title, 0, Qt::AlignBottom);
     auto* table_hint = new QLabel(
         app::tr("Test videos to compare against the reference. Check rows to calculate; select rows to edit their "
                 "settings below. Metric header shortcuts apply to all rows.") +
         " " +
         app::tr("Drop video files here to add them, drag rows to reorder them, and click a column heading to sort."));
-    // Wrapped where it does not fit: on one line, in a longer language, it
-    // set the window's minimum width.
+    // Wrap so long translations don't inflate the window's minimum width.
     table_hint->setWordWrap(true);
-    theme::set_role(table_hint, "hint");  // VML Modern: muted beside the card's title
+    theme::set_role(table_hint, "hint");
     table_heading->addWidget(table_hint, 1, Qt::AlignBottom);
-    // How many of the metrics the table shows (apply_metric_visibility).
+    // Shows visible/total metric count (updated by apply_metric_visibility).
     metrics_count_label_ = new QLabel;
     theme::style(metrics_count_label_, "color: {muted};");
     metrics_count_label_->setContentsMargins(10, 0, 4, 0);
     table_heading->addWidget(metrics_count_label_, 0, Qt::AlignBottom | Qt::AlignRight);
     table_heading->addWidget(metrics_button_, 0, Qt::AlignBottom);
-    // The card's save button, at its top right (issue #224): the selected
-    // videos' results, else every scored video's.
+    // Quick-save button for selected rows (or all scored rows if none selected, #224).
     videos_save_ = new SaveButton(app::tr("Save results"), SaveKind::data);
     videos_save_->why_not = [this] {
         return window_exports_->export_menu_rows().empty() ? nothing_scored_text()
@@ -1495,11 +1397,10 @@ void MainWindow::build_test_table() {
         result_tabs_->sync_frame_compare();
         bitrate_viewer_follows_videos();
     });
-    // The headings' ticks seeded from the same defaults a new row gets, so
-    // the headers agree with the Settings tab.
+    // Seed column header checkboxes from the same defaults new rows receive.
     QMap<int, bool> header_ticks;
     for (const MetricColumn& item : metric_columns()) {
-        if (!metric_definition(item.key).is_plane()) {  // a plane comes with its metric's tick
+        if (!metric_definition(item.key).is_plane()) {  // Plane metrics follow their parent metric.
             header_ticks.insert(item.column,
                                 default_metric_ticked(default_options_, default_extra_metric_keys_, item.column));
         }
@@ -1509,18 +1410,17 @@ void MainWindow::build_test_table() {
 
 void MainWindow::apply_metric_order(std::vector<std::string> order) {
     if (ordered_metrics(order) == ordered_metrics({})) {
-        order.clear();  // the registry's: a metric added later then comes in its own place
+        order.clear();  // Store empty for default order so newly added metrics slot in naturally.
     }
     if (order == settings_.metric_order) {
         return;
     }
     settings_.metric_order = std::move(order);
     settings_changed();
-    set_metric_order(settings_.metric_order);  // every list told (metric_order_signal)
+    set_metric_order(settings_.metric_order);  // Notify all metric lists via metric_order_signal.
 }
 
-// The buttons under the table, and Highlight best/worst. Returns the
-// buttons a run freezes.
+// Build the table footer buttons and Highlight checkbox; returns buttons locked during a run.
 std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     auto* add_button = new QPushButton(app::tr("Add files"));
     add_files_button_ = add_button;
@@ -1533,7 +1433,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(add_resample_button, &QPushButton::clicked, this, [this] { on_add_resample_test(); });
     auto* remove_button = new QPushButton(app::tr("Remove selected"));
     remove_selected_button_ = remove_button;
-    theme::set_role(remove_button, "quiet");  // VML Modern: read as text, not a button's frame
+    theme::set_role(remove_button, "quiet");  // Borderless text-button style in VML Modern.
     connect(remove_button, &QPushButton::clicked, this, [this] { on_remove_distorted(); });
     remove_all_button_ = new QPushButton(app::tr("Remove all"));
     theme::set_role(remove_all_button_, "quiet");
@@ -1543,32 +1443,25 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     start_over_button_->setToolTip(app::tr("Clears the reference and removes every test video, for a new "
                                            "comparison. Saved results are kept."));
     connect(start_over_button_, &QPushButton::clicked, this, [this] { on_start_over(); });
-    // Start over's line while it is armed (click_twice_),
-    // else the resolution tests a new reference removed. (The videos that do
-    // not last as long as the reference are a warning on Calculate metrics'
-    // line: run_notice_.)
+    // Shows Start over's two-click warning when armed, or a note about items
+    // removed by a reference change (length warnings live on run_notice_).
     footer_note_ = new QLabel;
     footer_note_->setObjectName("videosFooterNote");
     footer_note_->setTextFormat(Qt::PlainText);
-    theme::set_role(footer_note_, "hint");  // a note muted; an armed line in the danger colour over it
-    footer_note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the window
+    theme::set_role(footer_note_, "hint");
+    footer_note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Never inflate window width.
     click_twice_ = new ClickTwice(this);
     connect(click_twice_, &ClickTwice::changed, this, [this] { show_footer_note(); });
-    // A saved run's file read into the table: a row of its own, as Add files
-    // adds one. Frozen during a run with the files: a saved run can bring a
-    // reference of its own, which would change what the running videos mean.
+    // Import a saved run file as a table row (locked during runs since it may change the reference).
     load_button_ = new QPushButton(app::tr("Import run file..."));
     connect(load_button_, &QPushButton::clicked, this, [this] { on_load_saved_run(); });
-    // The reference and the rows as a comparison file, the command line's
-    // --save-list and --list format; frozen during a run with the files, as
-    // a comparison opened brings its own reference.
+    // Save/open comparison list files (CLI --save-list / --list format; locked during runs).
     auto* comparison_button = new QPushButton(app::tr("Comparison file"));
     auto* comparison_menu = new QMenu(comparison_button);
     comparison_menu->addAction(app::tr("Save comparison..."), this, [this] { on_save_comparison(); });
     comparison_menu->addAction(app::tr("Open comparison..."), this, [this] { on_open_comparison(); });
     comparison_button->setMenu(comparison_menu);
-    // In groups that stay together on a line: adding, removing, and at the
-    // right end the note and Highlight best/worst scores.
+    // Keep adding, removing, and trailing controls grouped together when wrapping.
     auto* adding = new QHBoxLayout;
     adding->setContentsMargins(0, 0, 0, 0);
     adding->addWidget(add_button);
@@ -1576,7 +1469,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     adding->addWidget(load_button_);
     adding->addWidget(comparison_button);
     buttons->addLayout(adding);
-    buttons->add_separator(theme::separator());  // adding | removing (Modern's line), not at a line's end
+    buttons->add_separator(theme::separator());  // Separator between add and remove groups (hidden at line breaks).
     auto* removing = new QHBoxLayout;
     removing->setContentsMargins(0, 0, 0, 0);
     removing->addWidget(remove_button);
@@ -1586,9 +1479,8 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     auto* end = new QHBoxLayout;
     end->setContentsMargins(0, 0, 0, 0);
     end->addSpacing(8);
-    end->addWidget(footer_note_, 1);  // the room left on its line
-    // Any other of the footer's buttons is another decision: an armed one is
-    // let go.
+    end->addWidget(footer_note_, 1);  // Fill remaining space on the footer row.
+    // Disarm "Start over" if the user clicks any other footer action.
     for (QPushButton* other : {add_button, add_resample_button, load_button_, remove_button, remove_all_button_}) {
         connect(other, &QPushButton::clicked, click_twice_, &ClickTwice::disarm);
     }
@@ -1598,15 +1490,12 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(highlight_check_, &QCheckBox::toggled, this, [this](bool on) { on_highlight_toggled(on); });
     end->addWidget(highlight_check_);
     buttons->add_end(end);
-    // Any change to the table may be a change to what is ticked: a row's
-    // tick, a metric's, a row added, removed or moved.
+    // Re-check run-tick state whenever table rows or cell checkboxes change.
     QAbstractItemModel* model = videos_->table().model();
     connect(model, &QAbstractItemModel::rowsInserted, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsMoved, this, [this] { status_->check_ticks_soon(); });
-    // The footer's note of what a new reference took away (resolution tests,
-    // videos' ranges and leads) is of the table as it was: it goes once a
-    // video is added or removed.
+    // Clear the "removed by reference change" footer note once rows are added or removed.
     const auto table_changed = [this] {
         if (!removed_note_.isEmpty()) {
             removed_note_.clear();
@@ -1618,8 +1507,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(model, &QAbstractItemModel::rowsRemoved, this, table_changed);
     connect(model, &QAbstractItemModel::dataChanged, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::modelReset, this, [this] { status_->check_ticks_soon(); });
-    // The card's save button saves the selected rows' results: grayed or not
-    // as the selection changes.
+    // Refresh Save results button availability when the table selection changes.
     connect(videos_->table().selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { videos_save_->refresh(); });
     return {add_button,    add_resample_button, load_button_,      comparison_button,
@@ -1632,14 +1520,13 @@ QWidget* MainWindow::build_run_panel() {
 
     auto* run_row = new QHBoxLayout;
     run_button_ = new QPushButton(app::tr("Calculate metrics"));
-    theme::set_role(run_button_, "primary");  // the tab's own action (VML Modern)
-    connect(run_button_, &QPushButton::clicked, this, [this] { on_run_clicked(true); });  // not clicked(bool checked)
+    theme::set_role(run_button_, "primary");
+    connect(run_button_, &QPushButton::clicked, this, [this] { on_run_clicked(true); });  // Ignore clicked(bool).
     pause_button_ = new QPushButton(app::tr("Pause"));
     pause_button_->setEnabled(false);
     pause_button_->setCheckable(true);
-    // Toggled, not clicked: a screen reader presses a checkable button
-    // through its toggle action (VoiceOver's AXPress, Narrator's Toggle),
-    // which emits no clicked.
+    // Connect toggled rather than clicked: screen readers activate checkable
+    // buttons via toggle actions that do not emit clicked().
     connect(pause_button_, &QPushButton::toggled, this, [this](bool paused) { on_pause_toggled(paused); });
     cancel_button_ = new QPushButton(app::tr("Cancel"));
     cancel_button_->setEnabled(false);
@@ -1647,15 +1534,11 @@ QWidget* MainWindow::build_run_panel() {
     run_row->addWidget(run_button_);
     run_row->addWidget(pause_button_);
     run_row->addWidget(cancel_button_);
-    // A click on Calculate metrics kept while the videos are read: that the
-    // run will start by itself (wait_for_reads). Hidden otherwise.
+    // Shown while a queued run waits for probes or GPU checks (wait_for_reads).
     reads_note_ = new WaitingNote;
     run_row->addSpacing(8);
     run_row->addWidget(reads_note_);
-    // What stops Calculate metrics, said where it is clicked (the length
-    // note): the app's warning glyph and the text in the attention colour.
-    // It was a muted line beside Start over with the font's warning sign,
-    // easily missed and unlike the app's own glyphs.
+    // Inline warning for length mismatches or run refusals beside Calculate metrics.
     run_row->addSpacing(12);
     run_notice_ = new WarningNote;
     run_notice_->setObjectName("runNotice");
@@ -1667,11 +1550,10 @@ QWidget* MainWindow::build_run_panel() {
     return panel;
 }
 
-// ------------------------------------------------------------- the settings
+// ------------------------------------------------------------------- Settings
 
 VmafOptions MainWindow::options_from_settings() const {
-    // Only a starting point: each row's own settings are edited in the
-    // Options panel.
+    // Starting defaults for new rows; individual rows are edited in OptionsPanel.
     VmafOptions options;
     settings_.take_default_routes(options);
     settings_.take_default_metrics(options);
@@ -1679,33 +1561,29 @@ VmafOptions MainWindow::options_from_settings() const {
 }
 
 void MainWindow::on_default_settings_changed() {
-    use_saved_scores_settings();  // also during a run: a save then reads them
-    // Only what the settings changed: the rest of what new rows start with
-    // is the choices last made in Options (the VMAF model, the subsample,
-    // the scaler...), which no setting holds and any Settings edit, or the
-    // title bar's theme, reset.
+    use_saved_scores_settings();  // Apply immediately so active runs see updated cache settings.
+    // Merge only the fields that changed in Settings, preserving recent
+    // OptionsPanel choices (model, subsample, scaler) for newly added rows.
     const VmafOptions now = options_from_settings();
     take_changed_defaults(default_options_, settings_options_, now);
     settings_options_ = now;
     default_extra_metric_keys_ = settings_.default_extra_metrics();
-    // Unlike the other defaults, film grain's is for every video without a
-    // choice of its own, not only new ones: until then it is to be asked.
-    // During a run (Settings stays open), the rows and the panel are left as
-    // they are until it ends (on_run_ended).
+    // Film grain default applies to all unchosen existing videos too; defer
+    // row/panel updates until the active run finishes (on_run_ended).
     defaults_changed_in_run_ = run_active_;
     if (alignment_setting_ != settings_.align_by_content || alignment_whole_setting_ != settings_.align_whole_video) {
-        refresh_length_note();  // checks started, or those under way stopped (start_alignment_checks)
+        refresh_length_note();  // Start or stop content-alignment checks as needed.
     }
     if (!run_active_) {
         start_cache_lookup(apply_film_grain_default());
         show_panel_film_grain();
         if (panel_target_rows_.empty()) {
-            write_panel_options(default_options_);  // the heading's ticks are what a new video starts with
+            write_panel_options(default_options_);  // Sync column header ticks to new defaults.
         }
     }
 }
 
-// ------------------------------------------------------------ the update check
+// --------------------------------------------------------------- Update check
 
 void MainWindow::fit_to_style() {
     videos_->fit_to_headings();
@@ -1727,9 +1605,8 @@ CvvdpPreset MainWindow::new_row_cvvdp_preset() const {
 }
 
 void MainWindow::follow_reference_cvvdp() {
-    // The display only: scaling to fill it is each row's own choice. The
-    // preset's name too, so that a user's preset with the same display does
-    // not stand for it (in the score's tooltip and the exported results).
+    // Update display and preset name on rows tracking Automatic CVVDP
+    // (preserving each row's resize_to_display choice).
     const CvvdpPreset& preset = automatic_cvvdp_preset(rows_.reference() ? &*rows_.reference() : nullptr);
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         if (row_data->cvvdp_automatic) {
@@ -1737,7 +1614,7 @@ void MainWindow::follow_reference_cvvdp() {
             row_data->cvvdp_preset = preset.name;
         }
     }
-    // The Options panel shows the display: a selected row's may have changed.
+    // Refresh OptionsPanel in case a selected row's display changed.
     if (!panel_target_rows_.empty()) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }

@@ -1,47 +1,21 @@
-// AMD's picture hand-over (Params.handover), a decoder's part of it: the counterpart of
-// nvdec_frames' pictures that never leave the GPU, for the GPU metrics'
-// Vulkan VMAF (vmaf_vulkan.dll) and libvmaf's CPU features.
+// Per-decoder GPU hand-over slots for AMD (`Params.handover`): the AMD counterpart to `nvdec_frames`'s
+// GPU-resident pool, feeding Vulkan VMAF (`vmaf_vulkan.dll`) and libvmaf's CPU features without extra CPU copies.
 //
-// AMF decodes on Direct3D 11 as without it. Where Vulkan can import AMF's
-// own textures (which Direct3D 11 shares), a slot holds its picture's texture
-// and every copy out of it reads the texture where it is (Slots::hold,
-// direct_copy, amf_direct.slang). On a Radeon 780M that decoded a 4K pair at
-// 113 pictures a second instead of 99 (AMF's own speed), and scored VMAF v1
-// at 75 frames a second instead of 60, every frame's score the same. Windows'
-// decoder (mf_frames.cpp) holds all its pictures so.
+// Two paths are supported:
+// 1. Direct texture hold (`Slots::hold`, `direct_copy`, `amf_direct.slang`): when Vulkan can import the decoder's
+//    shared D3D11 textures directly, each slot holds its decoded texture in place and shaders read from it directly.
+//    Used by `mf_frames.cpp` for all frames and by `amf_frames.cpp` when supported (113 vs 99 fps 4K decode and
+//    75 vs 60 fps VMAF v1 on Radeon 780M, with identical scores).
+// 2. Fallback slot buffers: D3D11 copies each cropped frame into a shared texture, and Vulkan unpacks it into a
+//    planar slot buffer (via `amf_handover.slang`). The decode thread waits for both copies; on Radeon 780M,
+//    async submission here increased CPU usage up to 20% on VMAF v1 without speeding it up.
 //
-// Otherwise each picture's crop is copied by Direct3D 11 into a texture
-// shared with the library's Vulkan device (vulkan_device.h), and by Vulkan
-// out of it into a slot buffer (the luma, then the chroma through a scratch
-// buffer and amf_handover.slang, planar as nvdec_frames' pool holds it).
+// In both paths, outputs go directly to imported Vulkan VMAF buffers (`nvf_import_vulkan`) or pinned host memory
+// (`nvf_pin` via `VK_EXT_external_memory_host`), falling back to a host-visible staging buffer + memcpy only for
+// unpinned destinations.
 //
-// Either way the GPU copies a picture into the buffers Vulkan VMAF exports
-// (nvf_import_vulkan: an opaque Win32 handle from the same GPU and driver)
-// and into libvmaf's pictures in system memory, made known to the GPU
-// (nvf_pin, VK_EXT_external_memory_host): nvf_copy_luma, nvf_download_planes.
-// The CPU copies nothing; a destination that is not pinned is reached through
-// a host-visible buffer and one memcpy (nvf_download, and
-// nvf_download_planes' fallback).
-//
-// Where pictures are copied into slot buffers, the decoding thread waits for
-// both copies of each. On a Radeon 780M, which shares its memory with the
-// CPU, that scored VMAF v1 (whose pace is libvmaf's CPU features') 4-11%
-// faster than through system memory with 9-31% less CPU time, a 4K or a
-// 1080p pair. Not waiting (Vulkan
-// waiting for Direct3D 11's fence on the GPU, the copies in the queue's
-// order; or only while the caller waited for pictures) let a 4K pair decode
-// at 89 pictures a second instead of 62, but VMAF v1 then took up to 20%
-// more CPU time and was no faster. VMAF v0.6.1, which the GPU scores alone,
-// was 3-9% slower than through system memory either way there: the copies
-// are the GPU's work, which the system memory way leaves to the CPU.
-//
-// Don't use AMF's own decoder on Vulkan, though it would need no Direct3D 11
-// copy. On a Radeon 780M (driver 32.0.31041.1004) it decodes HEVC's last
-// B-pictures before a closed GOP's IDR wrong (a UHD Blu-ray's, and x265's
-// with keyint=12:no-open-gop=1). It does so on a Vulkan device AMF makes
-// itself too, the pictures it reads back itself included. Its Direct3D 11
-// decoder, and FFmpeg's Vulkan and D3D11VA decoding on the same driver, are
-// right.
+// Note: AMF's native Vulkan decoder is intentionally avoided — on Radeon 780M (driver 32.0.31041.1004) it
+// misdecodes the last HEVC B-frames before a closed-GOP IDR, whereas D3D11 AMF and FFmpeg D3D11VA/Vulkan are correct.
 
 #pragma once
 
@@ -53,94 +27,80 @@
 #include "amd/vulkan_objects.h"
 #include "gpu_frames.h"
 
-// Vulkan's structures are made as {sType}, the rest zero.
+// Vulkan structs are zero-initialized using `{VK_STRUCTURE_TYPE_...}`.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
 namespace handover {
 
-// A plane of a slot's picture: where it starts in the slot, and its size.
+// Layout of one planar component within a slot buffer.
 struct Plane {
     VkDeviceSize offset;
     size_t row_bytes, rows;
 };
 
-// One of the decoder's own pictures (a texture of its pool, shared by
-// Direct3D 11 as a KMT handle), imported by Vulkan, with views of its two planes.
+// A decoder pool D3D11 texture (identified by KMT handle) imported into Vulkan with Y and UV image views.
 struct Source {
-    HANDLE handle = nullptr;  // its KMT handle: which texture it is
+    HANDLE handle = nullptr;  // Shared KMT handle identifying the D3D11 texture.
     uint32_t width = 0, height = 0;
     Image texture;
-    VkDescriptorSet set = VK_NULL_HANDLE;  // the views', of Slots::direct_descriptors
+    VkDescriptorSet set = VK_NULL_HANDLE;  // Plane views descriptor set from `Slots::direct_descriptors`.
 };
 
-// The commands that copy a held picture (Slots::direct_copy), with a
-// descriptor set for each plane's destination, written anew for every copy.
-// Don't keep a set for a buffer: imports and pins come and go while the
-// decoder lives, and Vulkan may give a new buffer a destroyed one's handle.
+// Command buffer and output descriptor sets for `Slots::direct_copy`. Descriptor sets are updated per copy
+// rather than cached by buffer handle, because imports/pins are dynamic and Vulkan may reuse destroyed handles.
 struct DirectBatch {
     Commands commands;
-    VkDescriptorSet outputs[3] = {};  // Y, U, V; of Slots::direct_descriptors
+    VkDescriptorSet outputs[3] = {};  // Y, U, V destination sets from `Slots::direct_descriptors`.
 };
 
-// One decoder's slots and commands. Before they are destroyed, the copies still under way are waited for
-// (finish_copies), and the textures they read are still there.
+// Per-decoder GPU hand-over slots and command buffers. Callers must call `finish_copies()` before
+// destroying `Slots` or releasing held decoder textures.
 struct Slots {
     Params params{};
     size_t sample = 1;
     std::string error;
-    std::mutex copy_lock;  // the copies out of the slots: one caller at a time
+    std::mutex copy_lock;  // Serializes caller-side copy/download operations out of slots.
 
-    // What follows is destroyed last to first: the commands, which use
-    // everything else, then the pictures and buffers, each with the
-    // descriptor sets that name it.
+    // Destroyed in reverse declaration order: command buffers first, then buffers/images and their descriptor pools.
 
-    // The pictures not held (amf_frames.cpp's copies): the two textures
-    // Direct3D 11 copies them into, so that it copies a picture into one
-    // while the other's goes on into its slot; the slots' buffers, planar
-    // (frame_bytes each); and the crop's U and V, interleaved, on their way
-    // into a slot. The decoding thread's.
+    // Fallback copy path (`amf_frames.cpp`): double-buffered shared D3D11 textures, planar slot buffers
+    // (`frame_bytes` each), and an interleaved chroma scratch buffer (used on the decode thread).
     OwnedDescriptorPool descriptors;
-    std::vector<VkDescriptorSet> sets;  // per slot: the slot and `chroma`
+    std::vector<VkDescriptorSet> sets;  // Per-slot descriptor set binding the slot buffer and `chroma`.
     Image pictures[2];
-    Buffer staging;  // host-visible, for destinations that are not pinned (made when first needed)
+    Buffer staging;  // Lazily allocated host-visible buffer for unpinned downloads.
     Buffer chroma;
     std::vector<Buffer> slots;
 
-    // Straight from AMF's pictures (Params.handover where Vulkan imports
-    // them): a slot holds its picture's texture (held[slot]), and each copy
-    // out of it reads the texture itself (direct_plane, amf_direct.slang) --
-    // into Vulkan VMAF's memory, pinned memory or the staging buffer at once.
-    // AMF's surface stays the slot's until the slot is given back.
+    // Direct texture-hold path: a slot references an imported decoder texture (`held[slot]`) and
+    // `direct_plane` (`amf_direct.slang`) copies straight to Vulkan VMAF, pinned host memory, or staging.
+    // The decoder surface remains pinned to the slot until released.
     struct Held {
-        int source = -1;  // in `sources`; -1: the slot buffer holds the picture (as without)
-        int x = 0, y = 0;  // the crop's first luma sample in the texture
-        uint64_t copied = 0;  // the timeline's value once its last copy not waited for is done (0: none)
+        int source = -1;  // Index into `sources`, or -1 if stored in the fallback slot buffer.
+        int x = 0, y = 0;  // Crop origin in luma samples within the texture.
+        uint64_t copied = 0;  // Timeline semaphore value for the last async copy (0 if none).
     };
-    std::vector<Held> held;  // per slot
+    std::vector<Held> held;  // One entry per slot.
     static constexpr uint32_t kMaxSources = 64;
-    // The sets of `sources` and of the DirectBatches. Only the decoding thread
-    // makes sets in it (can_hold, source_of): Vulkan requires a pool's
-    // allocations to be made one at a time.
+    // Descriptor pool for `sources` and `DirectBatch` outputs; allocated only on the decode thread
+    // (`can_hold`, `source_of`) to avoid concurrent pool mutations.
     OwnedDescriptorPool direct_descriptors;
-    // Added to by the decoding thread (source_of) while the copies read the
-    // ones before (direct_copy), so they stay in place, never moved. Don't
-    // use a vector: growing moves them under a copy reading one, which then
-    // reads freed memory.
+    // Fixed-size array so `source_of` on the decode thread can append without reallocating while
+    // `direct_copy` concurrently reads earlier entries.
     std::array<Source, kMaxSources> sources{};
     std::atomic<size_t> source_count{0};
 
-    // The copies not waited for (Device::timeline), taken in turn; `active`:
-    // the batch direct_plane records into.
+    // Ring of async copy batches (`Device::timeline`); `active` points to the batch being recorded.
     static constexpr int kRing = 8;
     DirectBatch ring[kRing];
     int next_ring = 0;
-    DirectBatch direct;  // the copies waited for (on the queue that computes; one caller at a time: `copy_lock`)
+    DirectBatch direct;  // Synchronous compute-queue batch (serialized by `copy_lock`).
     DirectBatch *active = &direct;
-    Commands copying;  // nvf_copy_luma / nvf_download*'s (one caller at a time: `copy_lock`)
-    Commands converting[2];  // a picture of `pictures` on into its slot (the decoding thread's)
+    Commands copying;  // Fallback copy-queue commands for `nvf_copy_luma` / `nvf_download*` (under `copy_lock`).
+    Commands converting[2];  // Decode-thread commands moving `pictures[i]` into a slot buffer.
 
-    // The decoder's and Direct3D 11's pictures, as Vulkan names their format.
+    // Returns the Vulkan 2-plane format matching D3D11's NV12 or P010 surfaces.
     VkFormat picture_format() const {
         return sample == 2 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
     }
@@ -152,8 +112,7 @@ struct Slots {
         return {static_cast<VkDeviceSize>(w * h * sample + (index - 1) * cw * ch * sample), cw * sample, ch};
     }
 
-    // Direct3D 11's shared texture `texture` (an NT handle), of the crop's
-    // size, as pictures[index]; in the general layout from then on.
+    // Imports a crop-sized shared D3D11 NT texture into `pictures[index]` and transitions it to GENERAL layout.
     bool import_picture(int index, HANDLE texture, std::string &why) {
         Commands &c = converting[index];
         if (!c.make()) {
@@ -165,7 +124,7 @@ struct Slots {
                             static_cast<uint32_t>(params.crop_w), static_cast<uint32_t>(params.crop_h),
                             picture_format(), 0, VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
             return false;
-        // Into the general layout once, before Direct3D 11 writes into it.
+        // Transition once to GENERAL layout before D3D11 writes to it.
         c.begin();
         image_barrier(index, VK_IMAGE_LAYOUT_UNDEFINED, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
         if (!c.run()) return false;
@@ -173,8 +132,7 @@ struct Slots {
         return true;
     }
 
-    // pictures[index] from `layout` and the queue family `from` to the general
-    // layout on `to`: Direct3D 11 writes it as the external queue family.
+    // Records a layout/queue-family ownership barrier for `pictures[index]` (D3D11 uses `VK_QUEUE_FAMILY_EXTERNAL`).
     void image_barrier(int index, VkImageLayout layout, uint32_t from, uint32_t to) {
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         barrier.srcAccessMask = 0;
@@ -190,12 +148,9 @@ struct Slots {
                                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
-    // The slots and commands. `textures`: the two shared textures of the crop
-    // that Direct3D 11 copies a picture not held into (amf_frames.cpp's),
-    // imported here, with a buffer for each slot such a picture goes on into.
-    // When null, every picture is held (mf_frames.cpp's) and there are no slot
-    // buffers, which saves 6 x 25 MB of GPU memory a decoder at 4K: a held
-    // picture is copied from its texture straight where it goes (direct_copy).
+    // Initializes slots and command buffers. When `textures` is non-null (`amf_frames.cpp`), imports the
+    // two shared fallback textures and allocates planar slot buffers. When null (`mf_frames.cpp`), all
+    // frames use direct texture holds, saving ~6 x 25 MB of VRAM per 4K decoder.
     bool make(const Params &p, const HANDLE textures[2], std::string &why) {
         Device &g = g_device;
         params = p;
@@ -254,15 +209,14 @@ struct Slots {
         return true;
     }
 
-    // The picture Direct3D 11 has copied into pictures[index] (and finished
-    // copying) into `slot`, once it is there.
+    // Unpacks the frame D3D11 copied into `pictures[index]` into planar slot buffer `slot`.
     bool convert(int slot, int index) {
         Device &g = g_device;
         const VkImage picture = pictures[index].image.get();
         Commands &c = converting[index];
         c.begin();
         if (c.broken) return false;
-        image_barrier(index, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, g.family);  // from Direct3D 11
+        image_barrier(index, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, g.family);  // Acquire from D3D11.
         VkBufferImageCopy luma{};
         luma.bufferRowLength = static_cast<uint32_t>(params.crop_w);
         luma.imageSubresource = {VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0, 1};
@@ -279,7 +233,7 @@ struct Slots {
         const uint32_t luma_count = static_cast<uint32_t>(params.crop_w) * static_cast<uint32_t>(params.crop_h);
         const uint32_t first = params.shift ? 0 : luma_count;
         const uint32_t end = luma_count + (params.luma_only ? 0 : cw * ch);
-        if (first < end) {  // the 10-bit samples shifted, the chroma made planar
+        if (first < end) {  // Shift 10-bit samples and deinterleave chroma into planar layout.
             c.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
             const uint32_t groups = std::min<uint32_t>((end - first + 255) / 256, 65535);
             const uint32_t constants[6] = {first, luma_count, cw * ch, static_cast<uint32_t>(params.luma_only),
@@ -290,12 +244,12 @@ struct Slots {
             g.vkCmdPushConstants(c.buffer, g.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof constants, constants);
             g.vkCmdDispatch(c.buffer, groups, 1, 1);
         }
-        image_barrier(index, VK_IMAGE_LAYOUT_GENERAL, g.family, VK_QUEUE_FAMILY_EXTERNAL);  // back to Direct3D 11
+        image_barrier(index, VK_IMAGE_LAYOUT_GENERAL, g.family, VK_QUEUE_FAMILY_EXTERNAL);  // Release back to D3D11.
         return c.run();
     }
 
-    // Whether AMF's pictures can be read where they are (the device made
-    // amf_direct.slang's pipelines); making what that takes the first time.
+    // Returns true if direct texture holds are available (`amf_direct.slang` pipelines exist),
+    // lazily allocating the descriptor pool and command batches on first call.
     bool can_hold() {
         Device &g = g_device;
         if (!g.direct_pipelines[0] || !g.direct_pipelines[1]) return false;
@@ -304,7 +258,7 @@ struct Slots {
         if (!direct.commands.make()) return false;
         for (DirectBatch &batch : ring)
             if (!batch.commands.make()) return false;
-        constexpr uint32_t outputs = 3 * (kRing + 1);  // every batch's
+        constexpr uint32_t outputs = 3 * (kRing + 1);  // 3 planes per batch across `direct` and `ring`.
         VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kMaxSources},
                                          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * outputs}};
         VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -325,10 +279,10 @@ struct Slots {
         return true;
     }
 
-    // The decoder's texture `handle` (KMT), `width` x `height`, as one of
-    // `sources`: its index (imported the first time), or -1 and why not.
+    // Returns the index in `sources` for D3D11 KMT texture `handle` (`width` x `height`), importing it
+    // on first sight, or -1 with an error message in `why`.
     int source_of(HANDLE handle, uint32_t width, uint32_t height, std::string &why) {
-        const size_t count = source_count.load(std::memory_order_relaxed);  // (this thread's own)
+        const size_t count = source_count.load(std::memory_order_relaxed);  // Only this thread writes `source_count`.
         for (size_t i = 0; i < count; ++i)
             if (sources[i].handle == handle) return static_cast<int>(i);
         if (count >= kMaxSources) {
@@ -341,7 +295,7 @@ struct Slots {
         source.width = width;
         source.height = height;
         if (!import_texture(source.texture, handle, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT, width, height,
-                            picture_format(), VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,  // its planes viewed as UINT
+                            picture_format(), VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,  // Needed to create UINT plane views.
                             VK_IMAGE_USAGE_SAMPLED_BIT)) {
             why = "Vulkan cannot take AMD's decoded pictures";
             return -1;
@@ -386,31 +340,29 @@ struct Slots {
         return static_cast<int>(count);
     }
 
-    // `slot` holds the decoder's picture in sources[source], the crop's first luma
-    // sample at (x, y) (the decoding thread, before the slot is queued).
+    // Binds `slot` to `sources[source]` with crop origin `(x, y)` (called on decode thread before queueing).
     void hold(int slot, int source, int x, int y) { held[static_cast<size_t>(slot)] = {source, x, y}; }
 
-    // The slot's picture is in its buffer again (the slot given back).
+    // Clears `slot`'s direct texture hold when the slot is returned to the decoder.
     void unhold(int slot) {
         if (static_cast<size_t>(slot) < held.size()) held[static_cast<size_t>(slot)] = Held{};
     }
 
-    // The timeline's value once the slot's last copy not waited for is done (0: none).
+    // Returns the timeline value for `slot`'s last in-flight async copy (0 if none).
     uint64_t copy_pending(int slot) const {
         return static_cast<size_t>(slot) < held.size() ? held[static_cast<size_t>(slot)].copied : 0;
     }
 
-    // Whether copies need not be waited for: the device has a timeline semaphore.
+    // Returns true if async timeline-signalled copies are supported on this device.
     bool can_signal() const { return g_device.timeline != VK_NULL_HANDLE && direct_descriptors; }
 
-    // Every copy not waited for, done.
+    // Waits for every in-flight async copy batch in `ring` to complete.
     void finish_copies() {
         std::lock_guard<std::mutex> lock(copy_lock);
         for (DirectBatch &batch : ring) batch.commands.finish();
     }
 
-    // Whether a picture not held is in its slot buffer, which a decoder that
-    // holds every picture (make without textures) has none of; else why not.
+    // Verifies that `slot` has an allocated fallback buffer (absent when `make()` was called with null `textures`).
     bool slot_buffer_ready(int slot) {
         if (static_cast<size_t>(slot) < slots.size() && slots[static_cast<size_t>(slot)].buffer) return true;
         error = "the picture is neither held nor in a slot buffer";
@@ -421,11 +373,11 @@ struct Slots {
         return static_cast<size_t>(slot) < held.size() && held[static_cast<size_t>(slot)].source >= 0;
     }
 
-    // `buffer` as amf_direct.slang's output, in the descriptor set `set`.
+    // Binds `buffer` to `set` as `amf_direct.slang`'s output (binding 0: scalar samples, binding 1: 16-byte vectors).
     static void write_output(VkDescriptorSet set, VkBuffer buffer) {
         VkDescriptorBufferInfo info{buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet writes[2] = {};
-        for (uint32_t b = 0; b < 2; ++b) {  // as samples, and as 16 bytes at a time
+        for (uint32_t b = 0; b < 2; ++b) {  // Scalar and 16-byte vectorized views of the same buffer.
             writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[b].dstSet = set;
             writes[b].dstBinding = b;
@@ -436,8 +388,7 @@ struct Slots {
         g_device.vkUpdateDescriptorSets(g_device.device, 2, writes, 0, nullptr);
     }
 
-    // The held picture's texture taken from Direct3D 11 (the external queue
-    // family) before `active`'s reads, or given back after them.
+    // Acquires `source`'s texture from D3D11 (`VK_QUEUE_FAMILY_EXTERNAL`) before compute reads, or releases it after.
     void source_barrier(const Source &source, bool acquire) {
         Device &g = g_device;
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -455,10 +406,9 @@ struct Slots {
                                nullptr, 0, nullptr, 1, &barrier);
     }
 
-    // Plane `index` (0 Y, 1 U, 2 V) of the held picture of `slot` into
-    // `buffer` at `offset` bytes, rows `pitch` bytes apart, recorded into
-    // `active` (begun, the texture acquired), whose last batch is done, so that
-    // its set may be written. False if the shader cannot write there.
+    // Records a compute dispatch copying plane `index` (0=Y, 1=U, 2=V) of held `slot` into `buffer`
+    // at `offset` with row stride `pitch`. Requires `active` to be begun and the texture acquired.
+    // Returns false if `offset` or `pitch` is not sample-aligned.
     bool direct_plane(int slot, int index, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize pitch) {
         Device &g = g_device;
         const Held &h = held[static_cast<size_t>(slot)];
@@ -468,7 +418,7 @@ struct Slots {
         write_output(output, buffer);
         const Plane p = plane(index);
         const uint32_t width = static_cast<uint32_t>(p.row_bytes / sample), height = static_cast<uint32_t>(p.rows);
-        const bool wide = offset % 16 == 0 && pitch % 16 == 0;  // rows starting on 16 bytes: written 16 bytes at a time
+        const bool wide = offset % 16 == 0 && pitch % 16 == 0;  // Use 16-byte vector stores when rows are 16-byte aligned.
         const uint32_t constants[9] = {static_cast<uint32_t>(index == 0 ? h.x : h.x / 2),
                                        static_cast<uint32_t>(index == 0 ? h.y : h.y / 2),
                                        width, height,
@@ -476,7 +426,7 @@ struct Slots {
                                        static_cast<uint32_t>(params.shift), static_cast<uint32_t>(index),
                                        wide ? 1u : 0u};
         const uint32_t across = wide ? (width + static_cast<uint32_t>(16 / sample) - 1) / static_cast<uint32_t>(16 / sample)
-                                     : width;  // threads across a row
+                                     : width;  // Dispatch width in shader threads.
         const VkDescriptorSet sets_[2] = {sources[static_cast<size_t>(h.source)].set, output};
         g.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, g.direct_pipelines[sample == 2 ? 1 : 0]);
         g.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, g.direct_layout, 0, 2, sets_, 0, nullptr);
@@ -485,9 +435,8 @@ struct Slots {
         return true;
     }
 
-    // The held picture of `slot`, each plane into its (buffer, offset, pitch)
-    // (a null buffer: not that plane), on the queue that computes: waited
-    // for, or (`signal`) not, the timeline's value once it is done given back.
+    // Copies all non-null planes of held `slot` on the compute queue. If `signal` is non-null, submits
+    // asynchronously via `ring` and writes the signalled timeline value to `*signal`; otherwise waits synchronously.
     bool direct_copy(int slot, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *pitches,
                      uint64_t *signal = nullptr) {
         active = signal ? &ring[next_ring++ % kRing] : &direct;
@@ -497,8 +446,8 @@ struct Slots {
             return false;
         }
         const Source &source = sources[static_cast<size_t>(held[static_cast<size_t>(slot)].source)];
-        c.begin();  // (a batch of the ring: once its last one is done)
-        if (c.broken) {  // it never was: the GPU may still own the buffer
+        c.begin();  // Waits for any previous submission on this ring batch.
+        if (c.broken) {  // Previous batch never finished; GPU may still own the command buffer.
             error = "copying a picture on the GPU failed";
             return false;
         }
@@ -528,8 +477,7 @@ struct Slots {
         return true;
     }
 
-    // A held picture's planes into the staging buffer, packed (frame_bytes),
-    // straight from its texture.
+    // Copies all planes of held `slot` tightly packed (`frame_bytes`) into `staging`.
     bool held_to_staging(int slot) {
         if (!ensure_staging()) {
             error = "making the hand-over's staging buffer failed";
@@ -561,7 +509,7 @@ struct Slots {
         return staging.buffer || make_buffer(staging, frame_bytes(params), true);
     }
 
-    // The slot's luma into imported memory at `address`, rows `pitch` apart.
+    // Copies `slot`'s luma plane into imported Vulkan memory at `address` with row stride `pitch`.
     bool copy_luma(int slot, unsigned long long address, long long pitch, uint64_t *signal = nullptr) {
         const Plane p = plane(0);
         VkBuffer buffer;
@@ -572,12 +520,12 @@ struct Slots {
             return false;
         }
         std::lock_guard<std::mutex> lock(copy_lock);
-        if (holds(slot)) {  // straight from AMF's picture
+        if (holds(slot)) {  // Copy directly from the held decoder texture.
             const VkBuffer buffers[3] = {buffer, VK_NULL_HANDLE, VK_NULL_HANDLE};
             const VkDeviceSize offsets[3] = {offset, 0, 0}, pitches[3] = {static_cast<VkDeviceSize>(pitch), 0, 0};
             return direct_copy(slot, buffers, offsets, pitches, signal && can_signal() ? signal : nullptr);
         }
-        if (signal) *signal = 0;  // (waited for)
+        if (signal) *signal = 0;  // Fallback path runs synchronously.
         if (!slot_buffer_ready(slot)) return false;
         if (copying.broken) {
             error = "copying a picture on the GPU failed";
@@ -592,8 +540,7 @@ struct Slots {
         return true;
     }
 
-    // The slot's planes each into imported memory (nvf_import_vulkan) at its
-    // own address (0: not that plane), rows `pitches` apart, on the copy queue.
+    // Copies `slot`'s non-zero planes into imported Vulkan memory (`nvf_import_vulkan`) with row strides `pitches`.
     bool copy_planes(int slot, const unsigned long long *addresses, const long long *pitches,
                      uint64_t *signal = nullptr) {
         std::lock_guard<std::mutex> lock(copy_lock);
@@ -610,9 +557,9 @@ struct Slots {
             }
             steps[i] = static_cast<VkDeviceSize>(pitches[i]);
         }
-        if (holds(slot))  // straight from AMF's picture
+        if (holds(slot))  // Copy directly from the held decoder texture.
             return direct_copy(slot, buffers, offsets, steps, signal && can_signal() ? signal : nullptr);
-        if (signal) *signal = 0;  // (waited for)
+        if (signal) *signal = 0;  // Fallback path runs synchronously.
         if (!slot_buffer_ready(slot)) return false;
         if (copying.broken) {
             error = "copying a picture on the GPU failed";
@@ -629,12 +576,10 @@ struct Slots {
         return true;
     }
 
-    // The slot's planes each to its own address (null: not that plane), rows
-    // `pitches` apart: by the GPU where the memory is pinned, else through
-    // the staging buffer and memcpy.
+    // Downloads `slot`'s non-null planes to host memory: directly by GPU when pinned, or via staging + memcpy otherwise.
     bool download_planes(int slot, void *const *planes, const long long *pitches) {
         std::lock_guard<std::mutex> lock(copy_lock);
-        if (holds(slot)) {  // straight from its texture: into pinned memory, else the staging buffer
+        if (holds(slot)) {  // Copy straight from the held texture into pinned memory or staging.
             VkBuffer buffers[3] = {};
             VkDeviceSize offsets[3] = {}, steps[3] = {};
             bool staged[3] = {};
@@ -718,10 +663,10 @@ struct Slots {
         return true;
     }
 
-    // The slot's picture, planes packed (frame_bytes), into `host`.
+    // Downloads `slot`'s tightly packed planes (`frame_bytes`) into `host`.
     bool download(int slot, void *host) {
         std::lock_guard<std::mutex> lock(copy_lock);
-        if (holds(slot)) {  // straight from its texture
+        if (holds(slot)) {  // Copy straight from the held texture.
             if (!held_to_staging(slot)) return false;
             memcpy(host, staging.mapped, frame_bytes(params));
             return true;

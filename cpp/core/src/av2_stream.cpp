@@ -18,12 +18,12 @@ namespace vml::av2 {
 
 namespace {
 
-// IVF: a 32-byte header ("DKIF", version, header size, fourcc, width,
-// height, the time base's denominator then numerator, frame count, unused),
-// then each frame: its size (4 bytes), its time (8), its bytes; little-endian.
+// IVF layout: 32-byte little-endian header ("DKIF", version, header_size, fourcc,
+// width, height, tb_den, tb_num, frame_count, unused), followed by 12-byte frame
+// headers (4-byte size, 8-byte PTS) + payload.
 constexpr std::size_t ivf_header_bytes = 32;
 constexpr std::size_t ivf_frame_header_bytes = 12;
-// Larger than any picture's units: a size field past it is damage, not data.
+// Sanity cap on unit size (1 GB) to reject corrupt length fields.
 constexpr std::uint64_t largest_unit = 1ULL << 30;
 
 std::uint32_t le32(const std::uint8_t* bytes) {
@@ -34,11 +34,9 @@ using bitstream::leb128;
 
 ObuType type_of(std::uint8_t header) { return static_cast<ObuType>((header >> 2) & 0x1f); }
 
-using namespace vml::matroska;  // the EBML elements and their reading (matroska_ebml.h)
+using namespace vml::matroska;  // EBML element IDs and readers (matroska_ebml.h)
 
-// The headers of a Matroska file's AV2 track, as read before its first
-// cluster: the track's number, picture size, the file's ticks and where its
-// clusters start.
+// Matroska AV2 video track header metadata parsed before the first cluster.
 struct MatroskaTrack {
     std::uint64_t number = 0;
     int width = 0;
@@ -47,9 +45,7 @@ struct MatroskaTrack {
     std::int64_t first_cluster = 0;
 };
 
-// A track entry's number and picture size, where its codec is AV2's and its
-// frames are stored as they are (no ContentEncodings: header stripping or
-// compression would give splot other bytes).
+// Parses a Matroska TrackEntry; returns metadata if it is an uncompressed/unstripped AV2 track.
 std::optional<MatroskaTrack> av2_track_entry(std::istream& in, std::int64_t end) {
     MatroskaTrack track;
     std::string codec;
@@ -73,16 +69,13 @@ std::optional<MatroskaTrack> av2_track_entry(std::istream& in, std::int64_t end)
         }
         return true;
     });
-    // A string element may be padded with zero bytes.
+    // Strip trailing NUL padding from Matroska string elements.
     codec.erase(std::find(codec.begin(), codec.end(), '\0'), codec.end());
     return read && !encoded && codec == mkv::av2_codec && track.number > 0 ? std::optional(track) : std::nullopt;
 }
 
-// The first AV2 track of the Matroska file `in` holds (read from where it
-// is, the file's start), or nothing where it has none or its headers are
-// damaged. The segment's info and tracks come before its first cluster, as
-// every muxer writes them (a file with its tracks after, found only through
-// its SeekHead, is not read here).
+// Finds the first AV2 track in a Matroska stream (assuming Info and Tracks
+// precede the first Cluster, as standard muxers write them).
 std::optional<MatroskaTrack> matroska_av2_track(std::istream& in) {
     const std::optional<Element> header = read_element(in);
     if (!header || header->id != mkv::ebml || header->size == mkv::unknown_size) {
@@ -128,7 +121,7 @@ std::optional<MatroskaTrack> matroska_av2_track(std::istream& in) {
                 return true;
             });
             if (!found) {
-                return std::nullopt;  // tracks, none AV2's: a file FFmpeg reads
+                return std::nullopt;  // no AV2 track found; let FFmpeg handle this file
             }
         }
         in.clear();
@@ -139,10 +132,8 @@ std::optional<MatroskaTrack> matroska_av2_track(std::istream& in) {
     }
 }
 
-// Calls `visit(begin, header, end)` for each whole OBU of `unit`, in order:
-// where it starts (its size field), where its header is and where it ends.
-// The first that does not fit ends the walk (a damaged unit says no more
-// than its whole OBUs say).
+// Iterates whole LEB128-sized OBUs in `unit`, calling visit(begin, header, end),
+// stopping at the first truncated/invalid OBU.
 template <typename Visit>
 void each_obu(std::span<const std::uint8_t> unit, Visit&& visit) {
     std::size_t at = 0;
@@ -157,17 +148,17 @@ void each_obu(std::span<const std::uint8_t> unit, Visit&& visit) {
     }
 }
 
-// Whether an OBU of this type sends a setting a decoder keeps (TemporalUnit::carried).
+// True for stateful OBU types that persist across frames (TemporalUnit::carried).
 bool is_kept_setting(ObuType type) {
     return type == ObuType::film_grain || type == ObuType::quantization_matrix || type == ObuType::multi_frame_header;
 }
 
-// AV2's bits, most significant first, as its syntax reads them: f(n) and uvlc().
+// MSB-first bit reader for AV2 OBU header syntax (`f(n)` and `uvlc()`).
 class BitReader {
 public:
     explicit BitReader(std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
 
-    // The next `count` bits (at most 32), or nothing past the end.
+    // Reads `count` bits (<=32), or returns nullopt on overrun.
     std::optional<std::uint32_t> bits(int count) {
         std::uint32_t value = 0;
         for (int i = 0; i < count; i++, at_++) {
@@ -179,7 +170,7 @@ public:
         return value;
     }
 
-    // uvlc(): n zeros, a one, then n bits.
+    // Reads an AV2 uvlc(): N zero bits, a 1 bit, then N value bits.
     std::optional<std::uint32_t> uvlc() {
         int zeros = 0;
         while (true) {
@@ -201,12 +192,8 @@ private:
     std::size_t at_ = 0;
 };
 
-// The slots a kept setting's OBU sets, a bit each, as its payload's first
-// fields say (as AOM's read_fgm_obu, read_qm_obu and
-// av2_read_multi_frame_header read them): a film grain OBU's 8
-// (fgm_bit_map), a quantization matrix OBU's 15 (qm_bit_map; 0 sets them all,
-// to the predefined matrices), a multi-frame header's id (1 to 15). 0 where
-// the payload is too short.
+// Returns the bitmask of slots updated by a stateful OBU payload (8 for film grain,
+// 15 for quantization matrix with 0 meaning all, or multi-frame header ID 1..15), or 0 if truncated.
 std::uint32_t slots_of(ObuType type, std::span<const std::uint8_t> payload) {
     BitReader read(payload);
     switch (type) {
@@ -227,13 +214,12 @@ std::uint32_t slots_of(ObuType type, std::span<const std::uint8_t> payload) {
     }
 }
 
-// Calls `visit(type, slots, obu)` for each kept setting `unit` sends, in
-// order: its type, the slots it sets and the whole OBU.
+// Invokes visit(type, slots, obu) for each stateful setting OBU in `unit`.
 template <typename Visit>
 void each_kept_setting(std::span<const std::uint8_t> unit, Visit&& visit) {
     each_obu(unit, [&](std::size_t begin, std::size_t header, std::size_t end) {
         const ObuType type = type_of(unit[header]);
-        // The payload follows the header and, where its first bit says so, its extension byte.
+        // Skip header byte plus optional extension byte (when MSB is set).
         const std::size_t payload = header + 1 + (unit[header] >> 7);
         if (!is_kept_setting(type) || payload > end) {
             return;
@@ -244,13 +230,12 @@ void each_kept_setting(std::span<const std::uint8_t> unit, Visit&& visit) {
     });
 }
 
-// The kept settings a decoder has been sent, as a file is scanned in
-// decoding order: what each closed-loop keyframe carries (TemporalUnit::carried).
+// Tracks active stateful setting OBUs in decode order to build
+// TemporalUnit::carried for closed-loop keyframes.
 class KeptSettings {
 public:
-    // What a decoder started at the closed-loop keyframe `unit` needs first,
-    // from those sent before it: each setting whose slots are all still its
-    // own, and that `unit` does not send again. Nothing where none.
+    // Builds the concatenated setting OBUs that must be injected when seeking
+    // to closed-loop keyframe `unit` (excluding slots overwritten by `unit` itself).
     std::shared_ptr<const std::vector<std::uint8_t>> carried_into(std::span<const std::uint8_t> unit) {
         std::vector<std::pair<ObuType, std::uint32_t>> sent_again;
         each_kept_setting(unit, [&](ObuType type, std::uint32_t slots, std::span<const std::uint8_t>) {
@@ -274,7 +259,7 @@ public:
         return last_;
     }
 
-    // The settings `unit` sends, in order, each slot's last.
+    // Records setting OBUs from `unit`, superseding overwritten slots.
     void add(std::span<const std::uint8_t> unit) {
         each_kept_setting(unit, [&](ObuType type, std::uint32_t slots, std::span<const std::uint8_t> obu) {
             for (Setting& setting : settings_) {
@@ -290,18 +275,18 @@ public:
 private:
     struct Setting {
         ObuType type;
-        std::uint32_t slots;  // the slots it set
-        std::uint32_t live;   // those no later one has set (never 0: one is dropped then)
+        std::uint32_t slots;  // slots originally set by this OBU
+        std::uint32_t live;   // slots not yet overwritten (entry dropped when 0)
         std::vector<std::uint8_t> obu;
     };
-    // In the order sent, at most one a slot (8 + 15 + 15).
+    // Active setting OBUs in decode order (bounded by total slots: 8 + 15 + 15).
     std::vector<Setting> settings_;
-    // The last keyframe's, shared by those after it that carry the same.
+    // Deduplicated buffer shared across consecutive keyframes with identical carried settings.
     std::shared_ptr<const std::vector<std::uint8_t>> last_;
 };
 
-// Puts `settings` (whole OBUs) into `unit` after its sequence header, or
-// after its temporal delimiter where it has none.
+// Inserts carried `settings` OBUs into `unit` right after its sequence header
+// (or temporal delimiter if no sequence header is present).
 void put_in(std::vector<std::uint8_t>& unit, const std::vector<std::uint8_t>& settings) {
     std::size_t at = 0;
     each_obu(unit, [&](std::size_t, std::size_t header, std::size_t end) {
@@ -346,15 +331,13 @@ std::optional<Container> container_of(const std::filesystem::path& path) {
         return std::memcmp(start.data() + 8, "AV02", 4) == 0 ? std::optional(Container::ivf) : std::nullopt;
     }
     if (got >= 4 && std::memcmp(start.data(), "\x1A\x45\xDF\xA3", 4) == 0) {
-        // Matroska or WebM: AV2 where a track is (FFmpeg reads the others).
+        // Matroska/WebM: treat as AV2 only if it contains an AV2 video track.
         file.clear();
         file.seekg(0);
         return matroska_av2_track(file) ? std::optional(Container::matroska) : std::nullopt;
     }
-    // A Section 5 stream starts with its first unit's temporal delimiter, an
-    // OBU of its header alone (and its extension byte, where its flag is
-    // set), then the sequence header: a raw YUV file can start with any one
-    // byte of that, hardly with all of it.
+    // Section 5 OBU stream starts with a header-only temporal delimiter followed
+    // by a sequence header (checking both avoids false positives on raw YUV files).
     const auto delimiter = leb128(std::span(start).first(got));
     if (!delimiter || delimiter->second >= got) {
         return std::nullopt;
@@ -405,7 +388,7 @@ Reader::Reader(const std::filesystem::path& path, Payloads payloads)
         track_ = track->number;
         width_ = track->width;
         height_ = track->height;
-        // Ticks of so many nanoseconds.
+        // Convert Matroska timecode scale (ns/tick) to a reduced rational time base.
         const long long divisor = std::gcd(track->timecode_scale, 1'000'000'000LL);
         time_base_ = {track->timecode_scale / divisor, 1'000'000'000LL / divisor};
         file_.clear();
@@ -429,14 +412,14 @@ std::optional<TemporalUnit> Reader::next() {
 
 namespace {
 
-// Where the temporal unit starting at `from` in `bytes` ends: at the next
-// temporal delimiter (the one it starts with passed over), or at the end.
+// Finds the end offset of the temporal unit starting at `from` (at the next
+// temporal delimiter or end of `bytes`).
 std::size_t unit_end(const std::vector<std::uint8_t>& bytes, std::size_t from) {
     std::size_t at = from;
     while (at < bytes.size()) {
         const auto size = leb128(std::span(bytes).subspan(at));
         if (!size || size->first == 0 || size->first > bytes.size() - at - size->second) {
-            return bytes.size();  // damaged: the rest is one unit
+            return bytes.size();  // truncated/corrupt: consume remaining bytes as one unit
         }
         if (at > from && type_of(bytes[at + size->second]) == ObuType::temporal_delimiter) {
             return at;
@@ -462,7 +445,7 @@ bool Reader::read_ivf_frame() {
     frame_pts_ = static_cast<long long>(le32(header.data() + 4)) | (static_cast<long long>(le32(header.data() + 8)) << 32);
     frame_at_ = 0;
     frame_units_ = 0;
-    // Cut short: the file ends at the frame before.
+    // Truncated payload ends the stream cleanly at the previous frame.
     return read_payload(size, frame_);
 }
 
@@ -476,9 +459,8 @@ bool Reader::read_payload(std::uint64_t size, std::vector<std::uint8_t>& into) {
         file_.read(reinterpret_cast<char*>(into.data()), static_cast<std::streamsize>(size));
         return file_.gcount() == static_cast<std::streamsize>(size);
     }
-    // Each OBU's size field and header: the header kept as a payload-less
-    // OBU (size 1), the rest passed over; a kept setting kept whole. A
-    // damaged OBU ends the frame's.
+    // Payloads::skipped mode: keep stateful setting OBUs intact and replace all
+    // other OBUs with 1-byte header-only stubs to skip reading picture data.
     into.clear();
     while (position(file_) < end) {
         std::array<std::uint8_t, 8> field{};
@@ -508,7 +490,7 @@ bool Reader::read_payload(std::uint64_t size, std::vector<std::uint8_t>& into) {
             into.resize(rest + obu_size->first - 1);
             file_.read(reinterpret_cast<char*>(into.data() + rest), payload_size);
             if (file_.gcount() != payload_size) {
-                into.resize(begin);  // cut short by the file's end: no setting from it
+                into.resize(begin);  // truncated at EOF: discard incomplete setting OBU
                 return false;
             }
         } else {
@@ -522,18 +504,15 @@ bool Reader::read_payload(std::uint64_t size, std::vector<std::uint8_t>& into) {
     return static_cast<bool>(file_);
 }
 
-// A Matroska file's elements are read as they come, not nested: a cluster
-// or a block group is entered (its size not needed: a live stream's cluster
-// does not give it), a cluster's time kept, and every other element but a
-// block of the AV2 track passed over by its size, so that a seek can start
-// at any block. A laced block (several frames in one), which avmenc does not
-// write, or a damaged element ends the file there.
+// Scans Matroska elements flatly (entering Clusters/BlockGroups without needing
+// cluster sizes, skipping non-AV2 tracks) so seeks can jump to any block.
+// Laced blocks (unused by avmenc) or corrupt elements end reading.
 bool Reader::read_matroska_block() {
     while (true) {
         const std::int64_t start = position(file_);
         const std::optional<Element> element = read_element(file_);
         if (!element || element->id == mkv::segment || element->id == mkv::ebml) {
-            return false;  // the end, or another segment
+            return false;  // EOF or next segment
         }
         if (element->id == mkv::cluster || element->id == mkv::block_group) {
             continue;
@@ -558,10 +537,9 @@ bool Reader::read_matroska_block() {
         }
         const std::int64_t end = end_of(file_, *element);
         if (element->size > largest_unit || end > static_cast<std::int64_t>(file_size_)) {
-            return false;  // damaged, or cut short
+            return false;  // corrupt or truncated block
         }
-        // A block: its track's number (coded as a size is), its time from the
-        // cluster's (16 bits, signed), its flags (bits 2-1: lacing), its frame.
+        // Matroska block header: VINT track number, signed 16-bit relative timecode, flags byte (bits 1..2 = lacing).
         const std::optional<std::uint64_t> track = ebml_number(
             [this] {
                 const int byte = file_.get();
@@ -575,14 +553,14 @@ bool Reader::read_matroska_block() {
         }
         if (*track != track_) {
             file_.seekg(end);
-            continue;  // another track's, such as a soundtrack's
+            continue;  // non-AV2 track (e.g. audio)
         }
         const long long relative = static_cast<std::int16_t>((fields[0] << 8) | fields[1]);
         if ((fields[2] & 0x06) != 0) {
             return false;
         }
         if (sought_time_) {
-            // Sought into the cluster: its time is found again from the block's.
+            // Reconstruct cluster timebase after seeking directly to a block.
             cluster_time_ = *sought_time_ - relative;
             sought_time_.reset();
         }
@@ -637,7 +615,7 @@ void Reader::seek(const TemporalUnit& unit) {
             frame_.clear();
             return;
         }
-        // The frame's units before it are passed over, keeping their numbers.
+        // Skip earlier temporal units in the same container frame while keeping unit indices aligned.
         for (int skipped = 0; skipped < unit.index && frame_at_ < frame_.size(); skipped++) {
             frame_at_ = unit_end(frame_, frame_at_);
             frame_units_++;
@@ -650,7 +628,7 @@ void Reader::seek(const TemporalUnit& unit) {
 
 bool Reader::read_obu(std::vector<std::uint8_t>& obu) {
     obu.clear();
-    // The size field, a byte at a time (at most 8 of them).
+    // Read LEB128 size prefix (up to 8 bytes).
     for (int i = 0; i < 8; i++) {
         const int byte = file_.get();
         if (byte == std::char_traits<char>::eof()) {
@@ -667,7 +645,7 @@ bool Reader::read_obu(std::vector<std::uint8_t>& obu) {
     }
     const std::size_t field = obu.size();
     if (payloads_ == Payloads::skipped && !is_kept_setting(type_of(static_cast<std::uint8_t>(file_.peek())))) {
-        // Its header alone, as an OBU of size 1.
+        // Payloads::skipped: retain only a 1-byte header stub and seek past the payload.
         const std::int64_t next = position(file_) + static_cast<std::int64_t>(size->first);
         obu = {1, static_cast<std::uint8_t>(file_.get())};
         file_.seekg(next);
@@ -691,8 +669,7 @@ std::optional<TemporalUnit> Reader::next_section5() {
     unit.offset = pending_offset_;
     unit.data = std::move(pending_);
     pending_.clear();
-    // The OBUs up to the next temporal delimiter, which starts the next unit.
-    // The end of the file, or damage, ends it and the file.
+    // Accumulate OBUs until the next temporal delimiter (or EOF/corruption).
     while (true) {
         const std::int64_t at = position(file_);
         if (!read_obu(obu)) {
@@ -723,8 +700,7 @@ std::shared_ptr<const std::vector<TemporalUnit>> closed_keyframes(const std::fil
             return found->second;
         }
     }
-    // Scanned outside the lock: another file's scan need not wait (the same
-    // file scanned twice at once finds the same keyframes).
+    // Scan outside the cache mutex so concurrent scans of other files aren't blocked.
     auto keyframes = std::make_shared<std::vector<TemporalUnit>>();
     Reader scan(path, Payloads::skipped);
     KeptSettings settings;
@@ -732,8 +708,7 @@ std::shared_ptr<const std::vector<TemporalUnit>> closed_keyframes(const std::fil
         if (unit->kind.closed_key) {
             unit->carried = settings.carried_into(unit->data);
         }
-        // A leading picture's settings are left out: AOM's decoder drops
-        // them at the next picture that is not one, unless sent again.
+        // Ignore leading-picture settings: AOM drops them at the next non-leading picture.
         if (!unit->kind.leading) {
             settings.add(unit->data);
         }

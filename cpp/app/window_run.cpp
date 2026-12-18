@@ -36,7 +36,7 @@ void WindowRun::start(std::vector<std::shared_ptr<RowData>> job_rows, std::vecto
 void WindowRun::start_count(std::vector<std::shared_ptr<RowData>> checked) {
     counting_only_ = true;
     jobs_.clear();
-    progress_ = Progress();  // by the index of a job: nothing of the run before
+    progress_ = Progress();  // clear previous run's job progress
     checked_ = std::move(checked);
     cancelled_ = false;
     cancel_requested_ = false;
@@ -44,7 +44,7 @@ void WindowRun::start_count(std::vector<std::shared_ptr<RowData>> checked) {
 
 void WindowRun::request_cancel() {
     if (!cancel_requested_) {
-        fraction_at_cancel_ = counts().fraction;  // first: counts() freezes it once asked
+        fraction_at_cancel_ = counts().fraction;  // snapshot before setting cancel_requested_
         cancel_requested_ = true;
     }
 }
@@ -73,7 +73,7 @@ void WindowRun::resume(double now) {
 }
 
 std::optional<double> WindowRun::elapsed(double now) const {
-    // Seconds the run has been calculating: paused time left out.
+    // Active scoring duration in seconds (excluding paused intervals).
     if (!started_at_) {
         return std::nullopt;
     }
@@ -109,10 +109,9 @@ int WindowRun::videos_in_progress() const {
 }
 
 RunCounts WindowRun::counts() const {
-    // How far the queue has got: the mean of the run's videos, each alike. One that has not begun, or whose number of
-    // frames is not known, counts as 0 until it ends.
-    // Once Cancel is clicked, where it was then (request_cancel). A video
-    // cut short by the cancel is not finished.
+    // Average progress across all jobs (unstarted or unknown-length videos
+    // count as 0 until finished). Frozen at `fraction_at_cancel_` once Cancel
+    // is requested; cancelled-partial (`cut`) jobs are not counted as finished.
     RunCounts counts;
     counts.total = static_cast<int>(jobs_.size());
     counts.finished = static_cast<int>(progress_.finished.size());
@@ -134,7 +133,7 @@ RunCounts WindowRun::counts() const {
 }
 
 void WindowRun::set_state(int index, VideoState state, double now) {
-    // Kept as the engine says them, and translated once, for the row: its lines say only that it starts over.
+    // Deduplicate fallback notes per job for row tooltips and the end summary.
     for (const FallbackNote& note : state.fallbacks) {
         std::vector<BackupUsed>& backups = progress_.backups[index];
         if (std::find(backups.begin(), backups.end(), note.backup) == backups.end()) {
@@ -163,23 +162,14 @@ const WindowRun::Progress::Told* WindowRun::shown_state(int index) const {
 }
 
 QString WindowRun::summary(int running, std::optional<double> now) const {
-    // The queue in counts, such as "3 videos: 1 done, 2 in progress, 0:00:05
-    // elapsed", or "1 video in progress, 0:00:05 elapsed" while they all are.
-    // "In progress", not "running": a video whose CPU metrics are done while
-    // it waits for the GPU is in progress. Videos skipped because they were
-    // already scored are counted too, because the message saying so at the
-    // start is replaced within a second.
-    // A cancelled run's videos it had started and not finished were
-    // cancelled, and those it had not reached were never started, rather
-    // than still waiting. A video the cancel cut short, what had finished
-    // kept, is cancelled as soon as it is over (it is not in progress).
+    // Formats queue counts (e.g. "3 videos: 1 done, 2 in progress, 0:00:05 elapsed").
+    // Cancelled runs distinguish cancelled jobs from never-started ones.
     const int total = static_cast<int>(jobs_.size());
     const int done = static_cast<int>(progress_.finished.size());
     const int cancelled =
         static_cast<int>(progress_.cut.size()) + (cancelled_ ? std::max(0, videos_in_progress() - running) : 0);
     const int waiting = std::max(0, total - done - running - cancelled);
-    // Failures as they happen: otherwise a video that failed would leave the
-    // lines below and count as done until the run's end message said so.
+    // Surface failures immediately so failed videos don't look like clean completions.
     QStringList failures;
     if (failed_ > 0) {
         failures.append(app::tr("{count} failed", {{"count", failed_}}));
@@ -227,11 +217,8 @@ bool WindowRun::has_scores() const {
 }
 
 QString WindowRun::end_message(int backups, double now) const {
-    // How the run ended and how long it took, such as "Finished in 2:29:51.
-    // 1 video failed, some metrics failed for 1 video (hover over their names
-    // for details)." A video with some metrics failed and the rest scored is
-    // told apart from a failed video, and one scored whole with a backup
-    // method apart from both.
+    // Formats the final status message distinguishing full failures, partial
+    // metric failures, and fallback-method completions.
     const QString took = QString::fromStdString(format_hms(elapsed(now).value_or(0.0)));
     if (cancelled_) {
         return app::tr("Canceled after {time}.", {{"time", took}}) + " " +
@@ -258,7 +245,7 @@ QString WindowRun::end_message(int backups, double now) const {
             ntr("{count} video needed a backup method", "{count} videos needed a backup method", backups));
     }
     QString listed = issues.join(app::tr(", "));
-    listed[0] = listed[0].toUpper();  // it begins a sentence
+    listed[0] = listed[0].toUpper();  // capitalize sentence start
     return app::tr("Finished in {time}. {issues} ({why}).",
                    {{"time", took},
                     {"issues", listed},
@@ -277,7 +264,7 @@ QString WindowRun::end_details(int backups, double now) const {
 }
 
 QString WindowRun::job_label(int index) const {
-    // The name a video is shown with: its file's, without the extension.
+    // Filename stem for display, falling back to "video N".
     if (index >= 0 && index < static_cast<int>(jobs_.size())) {
         return text_of(jobs_[static_cast<std::size_t>(index)].row->path.stem());
     }

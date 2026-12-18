@@ -1,7 +1,5 @@
-// The times of a task's passes (run_record.h's PassTiming): the pass under
-// way, from its start and its first progress report to its end. It is given
-// the run's clock, paused time and the task's progress count at each of
-// those moments, so it is plain arithmetic, tested without a clock.
+// Clock-free timing accumulator for a task's passes (run_record.h PassTiming):
+// tracks open, first progress report (setup time), pauses, and close.
 #pragma once
 
 #include <optional>
@@ -14,27 +12,21 @@ namespace vml {
 
 class PassClock {
 public:
-    // A pass of the metrics `keys` starts: the run's clock (`now`), its paused
-    // time and the task's progress count (`frames`) at its start.
+    // Starts timing a pass for `keys` at run time `now`, cumulative `paused`, and `frames`.
     void open(std::vector<std::string> keys, double now, double paused, long long frames);
 
     bool is_open() const { return open_; }
-    // Whether a pass is open with no progress report yet.
+    // True while open and waiting for the first progress callback.
     bool awaits_first_report() const { return open_ && !first_report_; }
 
-    // The pass under way is of the metrics `keys` after all (Vship's first
-    // pass, named once it starts): its time so far stays its own.
+    // Updates the pass's metric keys without resetting accumulated timing.
     void rename(std::vector<std::string> keys) { keys_ = std::move(keys); }
 
-    // A progress report of the task, `count` frames done: the first since the
-    // pass opened marks where its scoring starts. Later ones, and any while no
-    // pass is open, change nothing.
+    // Records the first progress callback (marking end of setup); subsequent calls are no-ops.
     void first_report(double now, double paused, long long count);
 
-    // The pass ends: its metrics, seconds, paused seconds, setup seconds,
-    // frames and fps (task, on, end and decode are the caller's), or nothing
-    // where no pass is open. `frames_now` is the task's progress count now;
-    // `frames`, where given, the frames its scorer says it went through.
+    // Finishes the pass and returns its PassTiming (active/paused/setup seconds,
+    // frames, and fps), or std::nullopt if no pass is open.
     std::optional<PassTiming> close(double now, double paused, long long frames_now,
                                     std::optional<long long> frames = std::nullopt);
 
@@ -44,7 +36,7 @@ private:
     double began_ = 0.0;
     double paused_before_ = 0.0;
     long long frames_before_ = 0;
-    // The run's clock, paused time and the task's progress count at its first progress report.
+    // Snapshot captured at the first progress report.
     std::optional<double> first_report_;
     double paused_at_first_report_ = 0.0;
     long long count_at_first_report_ = 0;

@@ -24,22 +24,22 @@
 #include "modern_style.h"
 #include "theme_parts.h"
 
-// VML Modern's drop-down and spin box arrows (chevron_icons.cpp).
+// Import static icon plugin for VML Modern's combo-box and spin-box chevrons.
 Q_IMPORT_PLUGIN(VmlChevronIconPlugin)
 
 namespace vml::app::theme {
 
 namespace {
 
-// What apply_appearance applied: the sheet and palette last set, so that
-// refresh sets them again only when they change.
+// Tracks the last applied palette and stylesheet so refresh() only reapplies
+// what actually changed.
 struct Appearance {
     bool applied = false;
-    double text_scale = 1.0;  // text_scale() when the containers' room was last set
+    double text_scale = 1.0;  // text_scale() when container margins were last applied
     QString sheet;
     std::optional<bool> dark;
-    std::optional<QString> looks;  // looks_key()'s, when the palette was set
-    std::optional<std::optional<SystemColours>> contrast_applied;  // when the palette was set
+    std::optional<QString> looks;  // looks_key() when the palette was last set
+    std::optional<std::optional<SystemColours>> contrast_applied;  // contrast state when palette was set
 };
 
 Appearance& appearance() {
@@ -47,14 +47,12 @@ Appearance& appearance() {
     return applied;
 }
 
-// The application's palette: Modern's colours for `dark` (a contrast
-// theme's while one is on), and the accent where one is chosen. Set only
-// when it changes.
+// Builds and applies the application QPalette for `dark` (or contrast theme),
+// skipping QApplication::setPalette() if unchanged.
 void apply_palette(bool dark) {
-    QPalette palette;  // nothing set: what is not set below is the style's
+    QPalette palette;  // unset roles inherit from the style
     if (const std::optional<SystemColours>& system = colour_source().contrast) {
-        // The contrast theme's colours, every one: Settings' accent too is
-        // the system's highlight.
+        // Contrast theme overrides every role, including accent/highlight.
         palette.setColor(QPalette::Window, system->window);
         palette.setColor(QPalette::WindowText, system->window_text);
         palette.setColor(QPalette::Base, system->window);
@@ -106,11 +104,9 @@ void apply_palette(bool dark) {
             palette.setColor(QPalette::Disabled, role, colour("disabled"));
         }
     }
-    // The accent chosen or the look's. Else none is set: Qt gives the
-    // system's, for the colour scheme in use (Windows' shade differs between
-    // light and dark), in place of a look's left in the copy (Mocha's amber
-    // after a switch to Dark). One set here would be fought by Qt's at each
-    // change of scheme, and the window restyled without end (issue #312).
+    // Only set Accent/Highlight explicitly when a user or look accent is active.
+    // Leaving them unset lets Qt supply the OS accent for the current scheme
+    // without triggering an endless palette-change loop on scheme switch (#312).
     if (const std::optional<QColor> accent = accent_chosen(dark)) {
         palette.setColor(QPalette::Accent, *accent);
         palette.setColor(QPalette::Highlight, *accent);
@@ -119,20 +115,19 @@ void apply_palette(bool dark) {
     if (palette != QApplication::palette() || palette.resolveMask() != QApplication::palette().resolveMask()) {
         QApplication::setPalette(palette);
     }
-    system_accent();  // Qt's for this scheme, while the app sets none
+    system_accent();  // cache Qt's OS accent while none is overridden
 }
 
-// How many SheetHeld are alive.
+// Active SheetHeld nesting depth.
 int& sheet_holds() {
     static int holds = 0;
     return holds;
 }
 
-void show_for_appearance();  // below, with the widgets it lays out
+void show_for_appearance();  // defined below alongside widget registries
 
-// Modern's sheet for `dark`, set on the application if it changed; at the
-// text's size (text_scale), made again when it changes, with the
-// containers' room.
+// Applies the text-scaled VML Modern stylesheet if it changed (or defers it
+// while SheetHeld is active).
 void apply_sheet(bool dark) {
     Appearance& applied = appearance();
     const QString sheet = scaled_sheet(modern_style_sheet(dark, accent_in_use(dark)), text_scale());
@@ -140,19 +135,18 @@ void apply_sheet(bool dark) {
         show_for_appearance();
     }
     if (sheet_holds() > 0) {
-        applied.sheet = sheet;  // set when the last SheetHeld goes
+        applied.sheet = sheet;  // applied when the last SheetHeld exits
         return;
     }
     if (sheet != applied.sheet || qApp->styleSheet() != sheet) {
         applied.sheet = sheet;
         qApp->setStyleSheet(sheet);
-        apply_text_size();  // a style sheet set reads Windows' fonts for some kinds of widget again
+        apply_text_size();  // setting a stylesheet can reset Windows per-class fonts
     }
 }
 
-// Whether the system asks for dark colours; else, with none asked, whether
-// the style's own window is dark (Modern's palette is set from this, so it
-// cannot be asked).
+// Determines dark mode from Qt's colorScheme(), falling back to the style's
+// standardPalette() when unknown (avoiding our own modified QApplication palette).
 bool scheme_is_dark() {
     const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
     if (scheme != Qt::ColorScheme::Unknown) {
@@ -161,17 +155,15 @@ bool scheme_is_dark() {
     return QApplication::style()->standardPalette().window().color().lightness() < 128;
 }
 
-// Windows' settings changed (a ThemeChange, sent to every window): the
-// application font at Windows' Text size again (apply_text_size). A new
-// application font: Modern's sizes made again for it (text_scale). Each
-// once for a burst of them.
+// Watches for OS theme changes (to re-read Windows Text size) and application
+// font changes (to rescale VML Modern sizes), coalescing bursts via singleShot(0).
 class FontWatch : public QObject {
 public:
     using QObject::QObject;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
-        // Every event in the app passes here: the type, the cheapest test, first.
+        // Check event type first since this filter sees every app event.
         if (event->type() == QEvent::ApplicationFontChange && watched == qApp && !due_) {
             due_ = true;
             QTimer::singleShot(0, this, [this] {
@@ -192,16 +184,14 @@ private:
     bool due_ = false;
     bool size_due_ = false;
 };
-// The widgets style() styled, and their templates. A widget leaves when it
-// is destroyed.
+// Registry of widgets styled via style() and their template strings.
 QHash<QWidget*, QString>& styled() {
     static QHash<QWidget*, QString> widgets;
     return widgets;
 }
 
-// `template_text` with each {name} the window's colour of that name (color:
-// the look's, or the contrast theme's), as str.format(**colours) fills it: a
-// doubled brace is a brace.
+// Expands `{name}` color placeholders in `template_text` using color(); doubled
+// braces (`{{`, `}}`) produce literal braces.
 QString filled(const QString& template_text) {
     QString result;
     qsizetype at = 0;
@@ -239,8 +229,7 @@ void style(QWidget* widget, const QString& template_text) {
 }
 
 void refresh() {
-    // Modern's palette and sheet for the colours now asked for (light or
-    // dark), and the accent; set only where they change.
+    // Update palette and stylesheet if dark mode, look, or contrast state changed.
     if (appearance().applied && QApplication::instance() != nullptr) {
         const bool dark = scheme_is_dark();
         Appearance& applied = appearance();
@@ -254,28 +243,25 @@ void refresh() {
             applied.contrast_applied = colour_source().contrast;
             apply_palette(dark);
             if (contrast_changed) {
-                show_for_appearance();  // contrast_only's
+                show_for_appearance();  // toggle contrast_only widgets
             }
         }
         apply_sheet(dark);
     }
     const QWidgetList widgets = QApplication::allWidgets();
-    // A palette left from before the switch follows the application's again:
-    // a widget whose child has a style sheet can miss Qt's update. The sheets
-    // below set what they need anew; the app sets no palette of its own but
-    // for a widget that says it keeps one.
+    // Reset stale per-widget palettes left over from a previous theme (widgets
+    // with styled children can miss Qt's palette propagation) unless opted out
+    // via `keeps_its_palette`.
     const QColor window = QApplication::palette().window().color();
-    const bool sheet_applied = appearance().applied;  // Modern's sheet set (apply_appearance)
+    const bool sheet_applied = appearance().applied;
     for (QWidget* widget : widgets) {
         if (widget->property("keeps_its_palette").toBool()) {
             continue;
         }
         if (widget->testAttribute(Qt::WA_SetPalette) || widget->palette().window().color() != window) {
             widget->setPalette(QPalette());
-            // The reset also drops what Modern's sheet set in the palette, a
-            // table's selection tint: polished again, the widget takes it
-            // anew. Without, a selected row was the accent itself after a
-            // switch between light and dark, and a ticked box a bare tick.
+            // Re-polish so stylesheet palette overrides (e.g. table selection
+            // tint and checkbox styling) are restored after clearing the palette.
             if (sheet_applied) {
                 widget->style()->polish(widget);
             }
@@ -298,22 +284,21 @@ void apply_appearance(std::optional<QColor> accent) {
     }
     Appearance& applied = appearance();
     if (!applied.applied) {
-        qApp->installEventFilter(new FontWatch(qApp));  // the application owns it
+        qApp->installEventFilter(new FontWatch(qApp));
         install_combo_behaviour();
-        system_accent();  // seen before the app may set one of its own
+        system_accent();  // snapshot OS accent before any custom accent is set
         applied.applied = true;
     }
     colour_source().accent = accent;
-    // The style first: setting it sets the style's own palette, which the
-    // app's is laid over. Kept for later accents: QApplication::style() is
-    // not it but Qt's style around it, where a style sheet is set.
-    static QPointer<QStyle> modern;  // null again where another style replaced it
+    // Install the proxy style once (before applying our palette over its default
+    // palette). Keep a QPointer because QApplication::style() returns Qt's
+    // stylesheet wrapper once a stylesheet is set.
+    static QPointer<QStyle> modern;
     if (!modern) {
         modern = make_modern_style();
-        QApplication::setStyle(modern);  // the application owns it
-        // A drop-down's list shown at once, as Fusion's was: Qt rolls a list
-        // that opens below its field (Windows' "animate combo boxes") as a
-        // picture of it in a plain window, its rounded corners black.
+        QApplication::setStyle(modern);
+        // Disable combo-box rollout animation: on Windows it snapshots the popup
+        // into an opaque rectangular window, leaving black corners on rounded popups.
         QApplication::setEffectEnabled(Qt::UI_AnimateCombo, false);
     }
     const bool dark = scheme_is_dark();
@@ -329,8 +314,7 @@ void apply_appearance(std::optional<QColor> accent) {
 bool appearance_applied() { return appearance().applied; }
 
 SheetHeld::SheetHeld() {
-    // A sheet set already is taken off meanwhile: before a window is built
-    // there are few widgets to restyle.
+    // Temporarily clear any existing stylesheet while building widgets.
     if (++sheet_holds() == 1 && QApplication::instance() != nullptr && !qApp->styleSheet().isEmpty()) {
         qApp->setStyleSheet(QString());
         apply_text_size();
@@ -341,38 +325,34 @@ SheetHeld::~SheetHeld() {
     if (--sheet_holds() == 0 && appearance().applied && QApplication::instance() != nullptr &&
         qApp->styleSheet() != appearance().sheet) {
         qApp->setStyleSheet(appearance().sheet);
-        apply_text_size();  // as apply_sheet
+        apply_text_size();  // restore scaled class fonts after setting stylesheet
     }
 }
 
 void set_role(QWidget* widget, const char* role) {
     widget->setProperty("vmlRole", QString::fromUtf8(role));
-    // A role set after the widget was polished is drawn as it once it is
-    // polished again.
+    // Re-polish so stylesheet selectors matching `vmlRole` take effect immediately.
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);
 }
 
 namespace {
 
-// Widgets shown only in a contrast theme (contrast_only), and the
-// widgets whose layout's room follows the text size (modern_margins,
-// container).
+// Registries for contrast-only widgets and text-scale-aware container margins.
 std::vector<QPointer<QWidget>>& contrast_widgets() {
     static std::vector<QPointer<QWidget>> widgets;
     return widgets;
 }
 struct Margins {
     QPointer<QWidget> widget;
-    QMargins margins;  // at 100 % text size
+    QMargins margins;  // unscaled (100% text size)
 };
 std::vector<Margins>& containers() {
     static std::vector<Margins> widgets;
     return widgets;
 }
 
-// Each contrast_only widget shown or hidden, and each container's room set,
-// for the contrast theme and text size now in use.
+// Updates visibility of contrast-only widgets and rescales container margins.
 void show_for_appearance() {
     appearance().text_scale = text_scale();
     auto& contrast = contrast_widgets();
@@ -406,7 +386,7 @@ QWidget* container(const char* role, bool horizontal, QBoxLayout** layout) {
     set_role(widget, role);
     auto* box = horizontal ? static_cast<QBoxLayout*>(new QHBoxLayout(widget))
                            : static_cast<QBoxLayout*>(new QVBoxLayout(widget));
-    // The room inside it, by role.
+    // Default unscaled inner margins per container role.
     const QString name = QString::fromUtf8(role);
     const QMargins margins = name == "card" || name == "padding" ? QMargins(14, 12, 14, 12)
                              : name == "footer"                  ? QMargins(14, 8, 14, 8)
@@ -420,7 +400,7 @@ QWidget* container(const char* role, bool horizontal, QBoxLayout** layout) {
 }
 
 QFrame* separator() {
-    // An empty frame; the sheet draws it a line and sets its width.
+    // Empty frame styled as a 1px vertical line via the "separator" role.
     auto* line = new QFrame;
     line->setFrameShape(QFrame::NoFrame);
     set_role(line, "separator");

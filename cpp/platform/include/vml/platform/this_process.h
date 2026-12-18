@@ -1,5 +1,4 @@
-// This process: its environment, its program, how it ends, and what a crash
-// leaves.
+// Current-process utilities: executable path, environment variables, crash reporting, and fast exit.
 #pragma once
 
 #include <filesystem>
@@ -10,47 +9,43 @@
 
 namespace vml::platform {
 
-// This program's own file, to start it again (for work done in a process
-// of its own).
+// Returns the full path to the currently running executable (used to re-exec
+// isolated worker processes).
 std::filesystem::path executable_path();
 
-// Makes a crash end this process at once, without the system's dialog
-// waiting on the user's screen (Windows), for a process whose crash its
-// parent reports.
+// Suppresses OS crash/error dialogs on Windows so crashing isolated child
+// processes terminate immediately and let the parent report the failure.
 void crash_quietly();
 
-// From now on, a crash of this process (an access violation, an abort) is written to the end of `file` before the
-// process ends: what happened, where (module and offset), the thread, and the calling stack, as modules and offsets.
-// False when the file cannot be opened.
+// Installs crash handlers (SEH + SIGABRT on Windows; SIGSEGV/SIGBUS/SIGILL/
+// SIGFPE/SIGABRT on POSIX) that append a stack trace with module+offset entries
+// to `file` before terminating. Returns false if `file` cannot be opened.
 bool report_crashes_to(const std::filesystem::path& file);
 
-// Ends this process at once with `exit_code`, without unloading its
-// libraries: for a process one of whose threads may hold a driver's locks
-// forever, which a normal exit could wait on.
+// Immediately terminates the process with `exit_code` without running destructors
+// or unloading DLLs (avoids deadlocking on GPU driver locks held by stuck threads).
 [[noreturn]] void end_process_now(int exit_code);
 
-// This process's id.
+// Returns the current OS process ID.
 int process_id();
 
-// Whether a process with id `pid` is running, as psutil's pid_exists says:
-// one that runs but may not be looked at counts, and so does 0.
+// Returns true if process `pid` exists (matching psutil.pid_exists: returns
+// true for pid 0 and for processes that exist even if access is denied).
 bool process_running(int pid);
 
-// Closes a handle a library gave this process to pass on, such as the Vulkan
-// engine's GPU memory exported for a decoder to import: a HANDLE on Windows,
-// a file descriptor elsewhere.
+// Closes an OS handle returned by a native library (Win32 HANDLE on Windows,
+// file descriptor on POSIX), e.g. exported Vulkan GPU memory handles.
 void close_native_handle(void* handle);
 
-// An environment variable's value, or nothing when it is not set.
+// Returns the value of environment variable `name`, or std::nullopt if unset.
 std::optional<std::string> environment_variable(std::string_view name);
-// Sets an environment variable for this process and the programs it starts
-// from now on; an empty value removes it. Only while no other thread runs (as
-// the process starts, or in a test): elsewhere than on Windows, a change beside
-// another thread's program start or getenv may make them read freed memory.
+// Sets environment variable `name` (or unsets it if `value` is empty).
+// Must only be called while single-threaded (startup or unit tests): on POSIX,
+// mutating the environment concurrently with getenv() or posix_spawn() can race.
 void set_environment_variable(std::string_view name, const std::string& value);
 
-// The environment's variables whose names start with `prefix` (on Windows in
-// any case), as NAME=value, sorted.
+// Returns sorted "NAME=value" entries for all environment variables starting
+// with `prefix` (case-insensitive on Windows).
 std::vector<std::string> environment_starting_with(std::string_view prefix);
 
 }  // namespace vml::platform

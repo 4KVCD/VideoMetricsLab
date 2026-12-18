@@ -1,10 +1,7 @@
-// An FFmpeg program as the app's runs watch theirs (ffmpeg_process.cpp):
-// its error output read for FFmpeg rebuilding its filters partway (a video's
-// size changed: size_changes.h), and the program attached to a run's Cancel
-// and Pause while this lives. FFmpeg's runs (run_ffmpeg, run_ffmpeg_pair),
-// Vship's FrameStream and the black-bar detection start theirs so; each
-// keeps its own reading of the output, its ending and its error text.
-// Private to vml_core.
+// RAII wrapper for an FFmpeg child process (ffmpeg_process.cpp): monitors stderr for
+// mid-stream filter graph rebuilds (size_changes.h) and attaches the process to an optional
+// CancelToken for cancel/pause handling. Used by run_ffmpeg, run_ffmpeg_pair, FrameStream,
+// and black-bar detection. Private to vml_core.
 #pragma once
 
 #include <memory>
@@ -20,28 +17,24 @@ namespace vml {
 
 class WatchedFfmpeg {
 public:
-    // Starts `command` with `options`, whose on_error_line is the watch's,
-    // and attaches it to `cancel`; with no token it is not attached, and the
-    // caller ends it itself. Throws platform::ProcessError if it cannot be
-    // started.
+    // Starts `command` with `options` (wiring on_error_line to `rebuild_`) and attaches to
+    // `cancel` if non-null. Throws platform::ProcessError on launch failure.
     WatchedFfmpeg(const std::vector<std::string>& command, platform::ProcessOptions options,
                   const CancelToken* cancel);
-    // Neither copied nor moved: the token holds the program by its address.
+    // Non-copyable/non-movable: CancelToken::Attached holds a pointer to `process_`.
     WatchedFfmpeg(const WatchedFfmpeg&) = delete;
     WatchedFfmpeg& operator=(const WatchedFfmpeg&) = delete;
 
     platform::ChildProcess& process() { return process_; }
 
-    // What FFmpeg has said of rebuilding its filters: true once it did. Its
-    // lines are read on a thread of their own, so this can turn true at any
-    // time; once the program has ended and standard_error() returned, every
-    // line has been read.
+    // Filter-rebuild tracker updated on the stderr reader thread; guaranteed complete once
+    // the process exits and standard_error() returns.
     const FilterRebuild& rebuild() const { return *rebuild_; }
 
 private:
-    std::shared_ptr<FilterRebuild> rebuild_;  // shared with the thread reading the error output
+    std::shared_ptr<FilterRebuild> rebuild_;  // Shared with stderr reader thread
     platform::ChildProcess process_;
-    // Last, so that it lets go of the program before the program is ended.
+    // Declared last so CancelToken detaches before ChildProcess destroys.
     std::optional<CancelToken::Attached> attached_;
 };
 

@@ -1,8 +1,5 @@
-// Butteraugli computed by VideoMetricsLab itself, with the distortion maps
-// of libjxl 0.12's butteraugli_main to the last bit (its --rawdistmap, which
-// VideoMetricsLab turns into its score with
-// butteraugli_norm3_top_row_first), without its PNG files or a process per
-// picture.
+// In-process CPU Butteraugli engine bit-exact with libjxl 0.12's
+// `butteraugli_main --rawdistmap`, eliminating temp PNGs and per-frame spawns.
 #pragma once
 
 #include <cstddef>
@@ -17,13 +14,8 @@ namespace vml {
 
 class Butteraugli {
 public:
-    // An engine for pictures of this size, the source read as
-    // `source_reading` says and the test as `test_reading` (both made with
-    // Ssimulacra2::fused_multiply_add()), the source's linear value of 1.0
-    // viewed at `intensity_target` nits (butteraugli_main's
-    // --intensity_target) and the test brought to the source's scale first,
-    // that splits each picture's work between `threads` threads (the
-    // caller's among them; the maps are the same for any number).
+    // Constructs an engine for `width`x`height` frames with color conversions
+    // `source_reading`/`test_reading`, `intensity_target` nits, and `threads` workers.
     Butteraugli(const JxlLinearRgb& source_reading, const JxlLinearRgb& test_reading, std::size_t width,
                 std::size_t height, float intensity_target, std::size_t threads = 1);
     ~Butteraugli();
@@ -33,20 +25,16 @@ public:
     std::size_t width() const;
     std::size_t height() const;
 
-    // The memory an engine for pictures of this size holds on `threads`
-    // threads: its map, its rings (the rows its stages still need, a few
-    // dozen per stage) and each thread's scratch rows; for sizing how many
-    // engines run at a time, without making one.
+    // Estimates working memory (map, ring buffers, and per-thread scratch) for
+    // concurrency sizing without instantiating an engine.
     static std::size_t memory_bytes(std::size_t width, std::size_t height, std::size_t threads);
 
-    // The distortion map of `test` against `source`, both rgb48 pictures (red,
-    // green, blue interleaved) whose rows are `stride` samples apart: one
-    // float per pixel, top row first. Valid until the next call.
+    // Computes the top-row-first float distortion map for interleaved rgb48
+    // `source` and `test` (`stride` in uint16 samples). Valid until next call.
     const std::vector<float>& distortion_map(const std::uint16_t* source, const std::uint16_t* test,
                                              std::size_t stride);
 
-    // Calls fn(0) to fn(count - 1) on the engine's threads, the caller's among
-    // them, and waits for all: for work on the map. `fn` must not throw.
+    // Executes `fn(0..count-1)` across the engine's worker threads (must not throw).
     void run_each(std::size_t count, const std::function<void(std::size_t)>& fn);
 
 private:

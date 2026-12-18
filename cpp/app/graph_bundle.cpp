@@ -20,19 +20,19 @@ namespace vml::app {
 
 namespace {
 
-// A pixmap as a PNG file's bytes.
+// Encodes a QPixmap as PNG bytes.
 std::string png_bytes(const QPixmap& image) { return image_bytes(image.toImage(), "PNG"); }
 
-// A file name in the archive: `stem` and " - `what`.png", as UTF-8.
+// Archive filename "<stem> - <what>.png" (sanitized, UTF-8).
 std::string png_name(const QString& stem, const QString& what) {
     return file_safe(stem + QStringLiteral(" - ") + what).toStdString() + ".png";
 }
 
-// The name every video's files share in an archive of several.
+// Stem used for combined multi-video graphs in an archive.
 QString all_videos() { return app::tr("All test videos"); }
 
-// The window, as a Bitrate Viewer drawn apart from its tab sees it: exports
-// drawn in the export's colours; nothing else asked, said, saved or read.
+// Minimal stub host for an off-screen BitratePanel used during export:
+// supplies only the export chart colors and ignores all UI/IO callbacks.
 class OffScreenWindow final : public PanelExports, public BitratePanel::Host {
 public:
     explicit OffScreenWindow(theme::ChartColours colours) : colours_(std::move(colours)) {}
@@ -52,9 +52,9 @@ private:
 }  // namespace
 
 std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos) {
-    // Names compared as the file names they become (issue #131): "a?b" and
-    // "a_b" name one file, as do "Film" and "film" on Windows, so the second
-    // video's files would replace the first's.
+    // Compare using sanitized, platform-normalized filenames (issue #131) so
+    // names that map to the same file (e.g. "a?b" vs "a_b", or case-only
+    // differences on Windows) do not overwrite each other.
     const auto key = [](const QString& name) { return platform::name_as_compared(file_safe(name).toStdString()); };
     std::vector<QString> names;
     std::map<std::string, int> uses;
@@ -62,13 +62,13 @@ std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos) {
         names.push_back(video.label.isEmpty() ? text_of(video.path.stem()) : video.label);
         ++uses[key(names.back())];
     }
-    // Where several share a name: each with its folder's.
+    // Disambiguate colliding stems with their parent folder name.
     for (std::size_t i = 0; i < names.size(); ++i) {
         if (uses[key(names[i])] > 1) {
             names[i] += QStringLiteral(" (") + name_of(videos[i].path.parent_path()) + QStringLiteral(")");
         }
     }
-    // Where those are shared too: numbered from the second on.
+    // Append numeric suffixes (2, 3, ...) if folder-qualified names still collide.
     std::map<std::string, int> seen;
     for (QString& name : names) {
         const int count = ++seen[key(name)];
@@ -90,7 +90,7 @@ std::vector<BundlePicture> metric_graphs(const std::vector<BundleVideo>& videos,
             {videos[i].result, line_label(result, names[i]), style.colors->look_for(color_path(result))});
         every.push_back(i);
     }
-    // Kept by the pictures, gone with the last of them.
+    // Shared across all picture callbacks and freed once the last finishes.
     const auto graphs =
         std::make_shared<ExportedGraphs>(std::move(exported), style.size, style.colours, style.line_width);
     std::vector<BundlePicture> pictures;
@@ -132,10 +132,9 @@ SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector
     for (std::size_t i = 0; i < videos.size(); ++i) {
         BundleVideo& video = videos[i];
         if (video.result->resample_target || own(folders[i], false, video.path)) {
-            continue;  // a resolution test has no file of its own; the file there is this one's
+            continue;  // Resolution tests have no file of their own; matching files are read from disk.
         }
-        // Its path and its folder's name, after a character no file name
-        // has: no file is read by it, and none is drawn in its place.
+        // Synthetic key using '|' (invalid in filenames) so it never collides with a real path.
         video.bitrate_key = video.path;
         video.bitrate_key += "|";
         video.bitrate_key += folders[i].filename();
@@ -190,7 +189,7 @@ std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::f
         }
     }
     const auto files = std::make_shared<const BitratePanel::Files>(read.files_to_draw(all, saved));
-    // Of `paths` (the reference first), drawn in a panel of its own.
+    // Renders `paths` (reference first) in a dedicated off-screen BitratePanel.
     const QString bitrate = app::tr("Bitrate");
     const auto add = [&](const QString& stem, const std::vector<std::filesystem::path>& paths) {
         if (std::none_of(paths.begin(), paths.end(), is_read)) {
@@ -208,7 +207,7 @@ std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::f
         add(all_videos(), all);
     }
     for (std::size_t i = 0; i < videos.size(); ++i) {
-        if (is_read(videos[i].bitrate_path())) {  // else the reference alone says nothing of this video
+        if (is_read(videos[i].bitrate_path())) {  // Skip if this video has no bitrate data.
             add(names[i], {reference, videos[i].bitrate_path()});
         }
     }

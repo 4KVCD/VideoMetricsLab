@@ -30,10 +30,10 @@ void add_name(std::vector<std::string>& names, const std::string& name) {
     }
 }
 
-// ------------------------------------------------------------ what each place does
+// ------------------------------------------------------------ Per-device status
 
-// A metric by the name it is shown with, its planes as one: in the pass and the place of the part of it with the most
-// still to come.
+// Metric grouped by display name (combining planes), taking the pass/device of its
+// least-complete component.
 struct Metric {
     std::string name;
     Device place;
@@ -59,7 +59,7 @@ int still_to_come(MetricPhase phase) {
     return 0;
 }
 
-// The video's metrics in the order their passes began, then those to come: the order they are numbered in.
+// Collects metrics ordered by when their pass began (queued passes last), matching display numbering.
 std::vector<Metric> metrics_of(const VideoState& state) {
     std::vector<Metric> metrics;
     for (const PassState& pass : state.passes) {
@@ -82,7 +82,7 @@ std::vector<Metric> metrics_of(const VideoState& state) {
     return metrics;
 }
 
-// What a metric under way does. One whose decoders still start is as one that plays, at 0, beside others that do.
+// Maps a running metric to its current display activity.
 Doing doing_of(const Metric& metric) {
     if (metric.starts_over) {
         return Doing::starts_over;
@@ -92,8 +92,8 @@ Doing doing_of(const Metric& metric) {
                                                        : Doing::starts;
 }
 
-// The percent, speed and time left of passes side by side (MetricGroup). A pass's last frames may still be put together
-// while others play: it has no time left of its own. One that only starts has the whole of it, and nobody knows how long.
+// Computes aggregate percent, FPS, and remaining time for concurrent passes in a MetricGroup.
+// Finishing passes contribute no remaining time; starting passes hold percent at 0 and hide ETA.
 void add_figures(MetricGroup& group, const std::vector<const PassState*>& passes, double since) {
     double least = 100.0;
     bool percent_known = true;
@@ -133,7 +133,7 @@ void add_figures(MetricGroup& group, const std::vector<const PassState*>& passes
     }
 }
 
-// The group that says the same of what it does as `metric`: those that play or start are one.
+// Finds an existing MetricGroup with compatible activity (merging `plays` and `starts`) and restart state.
 MetricGroup* group_like(std::vector<MetricGroup>& groups, Doing doing, const std::optional<StartOver>& over) {
     const auto goes_on = [](Doing one) { return one == Doing::plays || one == Doing::starts; };
     const auto found = std::find_if(groups.begin(), groups.end(), [&](const MetricGroup& group) {
@@ -142,7 +142,7 @@ MetricGroup* group_like(std::vector<MetricGroup>& groups, Doing doing, const std
     return found != groups.end() ? &*found : nullptr;
 }
 
-// A place's metrics and its line, made from them: `numbered` are all of them, in their order.
+// Builds a PlaceView for one device (CPU or GPU) from its ordered metrics.
 class PlaceLine {
 public:
     PlaceLine(const VideoState& state, std::vector<const Metric*> numbered, double since)
@@ -173,7 +173,7 @@ private:
         return found;
     }
 
-    // From the passes' order, which stays as they end: what is said of the place does not come and go with it.
+    // Uses recorded pass ordering (`after`) so sequential/parallel display stays stable as passes finish.
     bool in_turns() const {
         return std::any_of(numbered_.begin(), numbered_.end(), [this](const Metric* metric) {
             return std::any_of(numbered_.begin(), numbered_.end(), [metric](const Metric* other) {
@@ -243,7 +243,7 @@ private:
         return group;
     }
 
-    // The metrics of the first pass that waits, and for what; with all the others where that is another video.
+    // Returns the first waiting pass's metrics and wait reason, or all waiting metrics if blocked on another video.
     std::vector<MetricGroup> first_waiting() const {
         std::vector<const Metric*> waiting = those(MetricPhase::to_do);
         if (waiting.empty()) {
@@ -255,7 +255,7 @@ private:
         const PassState& pass = *(queued != waiting.end() ? *queued : waiting.front())->pass;
         std::erase_if(waiting, [&pass](const Metric* metric) { return metric->pass != &pass; });
         MetricGroup group = group_of(waiting, Doing::starts);
-        if (pass.phase == PassPhase::ended) {  // without scores of them: tried again, or not, once the others are done
+        if (pass.phase == PassPhase::ended) {  // Ended without scores; pending retry after sibling passes finish.
             return {waiting_for_the_others(std::move(group))};
         }
         if (!pass.wait) {
@@ -302,7 +302,7 @@ std::vector<PlaceView> places_of(const VideoState& state, double since) {
     return places;
 }
 
-// ------------------------------------------------------------ where the videos are decoded
+// ------------------------------------------------------------ Decoder locations
 
 void add_decoding(std::vector<DecodingView>& views, const VideoState& state, const PassState& pass) {
     const bool reference = pass.decoding->source.has_value();
@@ -319,8 +319,8 @@ void add_decoding(std::vector<DecodingView>& views, const VideoState& state, con
     }
 }
 
-// Of the passes under way that have said so. Between two passes, that of the one before: the line does not come and go.
-// Not while one starts over, as its decoder may be the reason.
+// Returns decoder locations for active passes, or the most recent finished pass between
+// passes to prevent UI flicker (suppressed while a pass is restarting).
 std::vector<DecodingView> decoding_of(const VideoState& state) {
     std::vector<DecodingView> views;
     bool starts_over = false;
@@ -342,9 +342,9 @@ std::vector<DecodingView> decoding_of(const VideoState& state) {
     return views;
 }
 
-// ------------------------------------------------------------ what stands beside the percent
+// ------------------------------------------------------------ Headline status
 
-// The furthest of the checks for black bars under way: they wait for one and the same.
+// Returns the furthest-along active black-bar detection progress (passes share one check).
 std::optional<StepProgress> furthest_check(const VideoState& state) {
     std::optional<StepProgress> furthest;
     for (const PassState& pass : state.passes) {
@@ -356,7 +356,7 @@ std::optional<StepProgress> furthest_check(const VideoState& state) {
     return furthest;
 }
 
-// Why a pass under way starts over.
+// Returns the restart reason of the first restarting active pass, if any.
 std::optional<StartOver> start_over_of(const VideoState& state) {
     const auto pass = std::find_if(state.passes.begin(), state.passes.end(), [](const PassState& one) {
         return one.under_way() && one.restart != Restart::none;
@@ -364,12 +364,12 @@ std::optional<StartOver> start_over_of(const VideoState& state) {
     return pass != state.passes.end() ? std::optional(StartOver{pass->restart, !pass->to_cpu.empty()}) : std::nullopt;
 }
 
-// Between two passes the time goes on: that the next one starts says nothing of the video.
+// Between passes, keep showing the overall ETA rather than flashing "Starting".
 Happens starting_of(const VideoState& state) {
     return state.percent && state.seconds_left ? Happens::time_left : Happens::starts;
 }
 
-// Nothing of the video runs: what it waits for, or that its next pass starts in a moment.
+// Determines headline status when no pass of this video is currently running.
 Happens waiting_of(const VideoState& state) {
     const auto first = std::find_if(state.passes.begin(), state.passes.end(),
                                     [](const PassState& pass) { return pass.phase == PassPhase::queued; });
@@ -385,7 +385,7 @@ Happens waiting_of(const VideoState& state) {
     return first->queue == Device::gpu ? Happens::waits_for_gpu : Happens::waits_for_cpu;
 }
 
-// What the video as a whole does: what one of its passes does besides stands on its place's line.
+// Determines the overall headline status for the video.
 Happens happening_of(const VideoState& state) {
     if (state.step == VideoStep::counting_frames) {
         return Happens::counts_frames;
@@ -425,7 +425,7 @@ Happens happening_of(const VideoState& state) {
     return starting_of(state);
 }
 
-// While it is paused, the last speed and time left would read as if it were still running.
+// Clears live FPS and ETA while paused so stale numbers aren't shown as active.
 void take_out_speeds(std::vector<PlaceView>& places) {
     for (PlaceView& place : places) {
         for (MetricGroup& group : place.groups) {

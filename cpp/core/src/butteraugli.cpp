@@ -1,19 +1,13 @@
-// Butteraugli computed by VideoMetricsLab itself (vml/butteraugli.h). The
-// scalar parts below are ported from libjxl 0.12 (lib/jxl/butteraugli/
-// butteraugli.cc, lib/jxl/convolve_slow.cc; BSD licence,
-// docs/THIRD_PARTY.md) with the same operations in the same order; the
-// vector kernels are in butteraugli_kernels.cpp.
+// In-process Butteraugli engine (vml/butteraugli.h). The scalar math is ported
+// from libjxl 0.12 (lib/jxl/butteraugli/butteraugli.cc, lib/jxl/convolve_slow.cc;
+// BSD licence, docs/THIRD_PARTY.md) with identical operation order; SIMD kernels
+// live in butteraugli_kernels.cpp.
 //
-// libjxl's comparator works a whole plane at a time: each step reads its
-// input planes and writes whole output planes, about 50 full-size planes
-// for a 4K pair (over a gigabyte), each going out to memory and back. This
-// engine makes the same map a few rows at a time (butteraugli_image.h): it
-// runs in steps, and in each step every stage makes its next band of rows
-// from rows that earlier steps made. A stage's band lags the stage before
-// it by as many rows as its filter reaches below a row, so a step's bands
-// read nothing being written in the same step and the threads take its rows
-// in any order. A stage keeps only the rows its consumers still need, so the
-// whole comparison stays in tens of megabytes, mostly in the cache.
+// Unlike libjxl's full-plane comparator (~50 full-size planes, >1 GB at 4K),
+// this engine runs in row-banded steps (butteraugli_image.h). Each stage lags
+// its upstream stage by its vertical filter radius so that all bands in a step
+// are data-independent and can run in parallel, while ring buffers keep only
+// the rows consumers still need (tens of MB, mostly cache-resident).
 #include "vml/butteraugli.h"
 
 #include <algorithm>
@@ -36,7 +30,7 @@ namespace vml {
 namespace butteraugli {
 namespace {
 
-// libjxl's ComputeKernel: a Gaussian of `sigma` truncated at 2.25 sigma.
+// Gaussian kernel of `sigma` truncated at 2.25 * sigma (libjxl's ComputeKernel).
 std::vector<float> compute_kernel(float sigma) {
     const float m = 2.25;
     const double scaler = -1.0 / (2.0 * sigma * sigma);
@@ -48,8 +42,7 @@ std::vector<float> compute_kernel(float sigma) {
     return kernel;
 }
 
-// A blur of `sigma`, which must have `taps` taps, and its taps scaled by
-// 1 / their sum (libjxl's weights away from the borders).
+// Builds a `taps`-tap blur kernel for `sigma` with pre-normalized interior weights.
 BlurKernel blur_kernel(float sigma, std::size_t taps) {
     const std::vector<float> kernel = compute_kernel(sigma);
     if (kernel.size() != taps) throw std::logic_error("butteraugli: unexpected blur kernel length");
@@ -64,7 +57,7 @@ BlurKernel blur_kernel(float sigma, std::size_t taps) {
     return blur;
 }
 
-// libjxl's Blur of sigma 1.2 (5 taps), which goes to its Separable5.
+// 5-tap sigma=1.2 blur weights for Separable5.
 WeightsSeparable5 opsin_blur_weights() {
     const std::vector<float> kernel = compute_kernel(static_cast<float>(1.2));
     float sum_weights = 0.0f;
@@ -81,32 +74,31 @@ WeightsSeparable5 opsin_blur_weights() {
 
 // ---- The schedule ----
 
-// The engine's stages: kStageRgb to kStageCompare at the full resolution,
-// the same at the half, then the map's mixing of the two.
+// Stages: full-res kStageRgb..kStageCompare, half-res kStageRgb..kStageCompare, then supersample blend.
 constexpr std::size_t stage_id(std::size_t level, StageKind kind) { return level * kStageKinds + kind; }
 constexpr std::size_t kSupersample = 2 * kStageKinds;
 constexpr std::size_t kStages = kSupersample + 1;
 constexpr std::size_t kNoGroup = kGroups;
 
-// How a consumer's row reaches into its producer's rows.
+// How a consumer row depends on its producer's rows.
 enum class Reach : std::uint8_t {
-    kWindow,       // rows y - radius to y + radius (clipped to the picture)
-    kMaltaIn,      // Malta's row p reads the bands' row p - kMaltaMargin
-    kMaltaOut,     // the comparison's row y reads Malta's rows y to y + 2 * kMaltaMargin
-    kSubsample,    // the half resolution's row y reads the full one's rows 2y and 2y + 1
-    kSupersample,  // the full resolution's row y reads the half one's row y / 2
+    kWindow,       // rows [y - radius, y + radius] (clamped to image)
+    kMaltaIn,      // Malta row p reads band row p - kMaltaMargin
+    kMaltaOut,     // compare row y reads Malta rows [y, y + 2 * kMaltaMargin]
+    kSubsample,    // half-res row y reads full-res rows 2y and 2y + 1
+    kSupersample,  // full-res row y reads half-res row y / 2
 };
 
 struct Edge {
     std::size_t consumer;
     std::size_t producer;
     Reach reach;
-    std::int64_t radius;      // kWindow's
-    std::size_t group;        // the producer's ring it reads, or kNoGroup
-    std::size_t group_level;  // the ring's resolution
+    std::int64_t radius;      // used by kWindow
+    std::size_t group;        // producer ring read by this edge, or kNoGroup
+    std::size_t group_level;  // ring resolution level
 };
 
-// The last producer row that consumer row y reads.
+// Returns the last producer row read by consumer row y.
 std::int64_t last_read(const Edge& e, std::int64_t y, std::int64_t producer_rows) {
     switch (e.reach) {
     case Reach::kWindow: return std::min(y + e.radius, producer_rows - 1);
@@ -119,7 +111,7 @@ std::int64_t last_read(const Edge& e, std::int64_t y, std::int64_t producer_rows
     return y;
 }
 
-// The last consumer row that reads producer row j.
+// Returns the last consumer row that reads producer row j.
 std::int64_t last_reader(const Edge& e, std::int64_t j, std::int64_t consumer_rows) {
     switch (e.reach) {
     case Reach::kWindow: return std::min(j + e.radius, consumer_rows - 1);
@@ -131,8 +123,7 @@ std::int64_t last_reader(const Edge& e, std::int64_t j, std::int64_t consumer_ro
     return j;
 }
 
-// The rows a consumer row reads at once, which a ring must hold in slots of
-// their own.
+// Number of simultaneous producer rows a consumer row reads (minimum distinct ring slots).
 std::int64_t window_rows(const Edge& e) {
     switch (e.reach) {
     case Reach::kWindow: return 2 * e.radius + 1;
@@ -142,8 +133,7 @@ std::int64_t window_rows(const Edge& e) {
     }
 }
 
-// When each stage makes each row: in step k, stage s makes its rows
-// [k * band - lag, (k + 1) * band - lag).
+// Row schedule: in step k, stage s computes rows [k * band - lag, (k + 1) * band - lag).
 struct Schedule {
     bool used[kStages] = {};
     std::int64_t rows[kStages] = {};
@@ -178,12 +168,12 @@ std::vector<Edge> make_edges(bool has_half) {
         add(level, kStageCompare, kLf, Reach::kWindow, 0);
         add(level, kStageCompare, kMf, Reach::kWindow, 0);
         add(level, kStageCompare, kHf, Reach::kWindow, 0);
-        add(level, kStageCompare, kBm, Reach::kWindow, 3);  // FuzzyErosion's rows y - 3 to y + 3
+        add(level, kStageCompare, kBm, Reach::kWindow, 3);  // FuzzyErosion reads y - 3 .. y + 3
     }
     if (has_half) {
         edges.push_back({stage_id(1, kStageRgb), stage_id(0, kStageRgb), Reach::kSubsample, 0, kRgb, 0});
         edges.push_back({kSupersample, stage_id(1, kStageCompare), Reach::kSupersample, 0, kMap, 1});
-        // The full resolution's map row, which its comparison writes.
+        // Full-res map row written by level-0 kStageCompare.
         edges.push_back({kSupersample, stage_id(0, kStageCompare), Reach::kWindow, 0, kNoGroup, 0});
     }
     return edges;
@@ -199,7 +189,7 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
             const std::size_t stage = stage_id(level, static_cast<StageKind>(kind));
             s.used[stage] = true;
             s.rows[stage] = kind == kStageMaltaDiffs ? rows + 2 * static_cast<std::int64_t>(kMaltaMargin) : rows;
-            // The half resolution makes half the rows per step, to keep pace.
+            // Half-res advances at half the full-res band rate to stay in sync.
             s.band[stage] = level == 0 ? band : std::max<std::int64_t>(1, band / 2);
         }
     }
@@ -209,9 +199,8 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
         s.band[kSupersample] = band;
     }
 
-    // Lags, in the stages' order (every edge's producer comes before its
-    // consumer): the least that puts every row a consumer row reads in an
-    // earlier step.
+    // Compute minimum lag per stage (topological order) so every producer row
+    // is ready in an earlier step than any consumer row that reads it.
     for (std::size_t c = 0; c < kStages; ++c) {
         if (!s.used[c]) continue;
         std::int64_t lag = 0;
@@ -228,12 +217,11 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
         if (s.used[stage]) s.steps = std::max(s.steps, s.step_of(stage, s.rows[stage] - 1) + 1);
     }
 
-    // Ring sizes: a producer's row j may be overwritten (by row j + rows)
-    // only in a step after the last one that reads it, and the rows a step
-    // makes or a consumer row reads need slots of their own.
+    // Size each ring so producer row j is never overwritten before its last
+    // consumer step completes, and at least one full read window fits.
     for (std::size_t level = 0; level < levels; ++level) {
         for (std::size_t g = 0; g < kGroups; ++g) {
-            if (g == kMap && level == 0) continue;  // the full resolution's map is whole
+            if (g == kMap && level == 0) continue;  // full-res map is stored whole
             const std::size_t p = stage_id(level, kGroupInfo[g].producer);
             std::int64_t ring = s.band[p];
             std::int64_t window = 1;
@@ -255,20 +243,11 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
     return s;
 }
 
-// The rows each stage makes per step (its band; half of it at half
-// resolution), chosen by the engine's thread count. With many threads a small
-// band is faster and keeps the rings small: 4K Butteraugli alone, 2 pairs at
-// a time on 12 threads each, took 21.1 s and 652 MB at peak with 4 rows,
-// 24.0 s and 1,130 MB with 64 (Core Ultra 9 285K, 120 frames). With few threads each step
-// ends when its slowest row does and the threads wait more often: 4 pairs at
-// a time on 5 threads each, SSIMULACRA2 beside them, took 33.0 s with 4 rows,
-// 30.9 s with 64. Apple's chips take 64 for any number of
-// threads: there the waiting at a step's end, while its last rows are made,
-// costs more than small rings win (M1 Pro, a 4K pair on 8 threads: 43 ms of
-// waiting a thread with 4 rows, 1.4 with 64; 170 ms a pair against 125). A
-// test build with
-// VML_BUTTERAUGLI_BAND_FROM_ENV takes the band from VML_BUTTERAUGLI_BAND, to
-// show that every band gives the same map.
+// Rows processed per stage per step (half as many at half resolution).
+// Small bands (4) win at >=8 threads on x86 by shrinking rings and keeping data
+// cache-hot; larger bands (64) win at low thread counts and on Apple Silicon by
+// reducing per-step barrier tail latency. Test builds with
+// VML_BUTTERAUGLI_BAND_FROM_ENV allow overriding via VML_BUTTERAUGLI_BAND.
 std::int64_t band_rows(std::size_t threads) {
 #if defined(__APPLE__)
     constexpr std::size_t kManyThreads = std::numeric_limits<std::size_t>::max();
@@ -288,10 +267,7 @@ std::int64_t band_rows(std::size_t threads) {
     return band;
 }
 
-// Calls fn(level, group, picture, plane, stride, rows, copied) for each ring
-// of `levels` levels of a picture `width` wide, in the order of their block:
-// each ring's row stride in floats (padded, butteraugli_image.h), its rows,
-// and how many of them are held twice (Ring::copied).
+// Visits every ring buffer in allocation order, passing its layout parameters.
 template <class Fn>
 void for_each_ring_shape(const Schedule& s, std::size_t width, std::size_t levels, Fn&& fn) {
     const std::size_t xsize[2] = {width, (width + 1) / 2};
@@ -310,7 +286,7 @@ void for_each_ring_shape(const Schedule& s, std::size_t width, std::size_t level
     }
 }
 
-// The floats of every ring of a picture of this size, with its schedule.
+// Total float count across all ring buffers for the given schedule.
 std::size_t ring_floats(const Schedule& s, std::size_t width, std::size_t levels) {
     std::size_t total = 0;
     for_each_ring_shape(s, width, levels,
@@ -321,8 +297,7 @@ std::size_t ring_floats(const Schedule& s, std::size_t width, std::size_t levels
 
 }  // namespace
 
-// Rows [row, row + rows) of one stage, for one picture (0 for the pair's
-// stages): one row, or a chunk for a stage in chunks (stage_in_chunks).
+// Work unit: rows [row, row + rows) of one stage for one picture (0 for pair stages).
 struct Task {
     std::uint8_t stage;
     std::uint8_t picture;
@@ -334,9 +309,8 @@ struct AlignedFree {
     void operator()(float* p) const { ::operator delete[](p, std::align_val_t{64}); }
 };
 
-// convolve_slow.cc's SlowSeparable5 for one row (its SlowSeparablePixel for
-// a radius of 2, mirrored borders; rows[] are the mirrored rows y - 2 to
-// y + 2).
+// Scalar 5x5 separable convolution for one row (mirrored borders; rows[0..4]
+// are y - 2 .. y + 2). Mirrors libjxl's SlowSeparable5.
 void slow_separable5_row(const float* const rows[5], std::size_t xsize, const WeightsSeparable5& weights,
                          float* row_out) {
     const auto width = static_cast<std::int64_t>(xsize);
@@ -365,8 +339,7 @@ public:
           test_scale_(test_scale_of(source_reading, test_reading)),
           width_(width),
           height_(height),
-          // libjxl's comparator gives pictures under 8x8 an all-zero map, and
-          // compares at half resolution too when that is 8x8 or more.
+          // Images under 8x8 produce an all-zero map; half-res is enabled only if >= 8x8.
           compares_(width >= 8 && height >= 8),
           has_half_((width + 1) / 2 >= 8 && (height + 1) / 2 >= 8),
           map_(width * height, 0.0f) {
@@ -388,10 +361,8 @@ public:
         make_tasks(schedule);
     }
 
-    // libjxl's comparator brings the test picture to the source's scale:
-    // each is made linear with its own intensity target (1.0 is 10000 nits
-    // for PQ, 1000 for HLG, 255 otherwise), then the test is multiplied by
-    // its target over the source's (JxlButteraugliComparator::CompareWith).
+    // Rescales the test picture to the source's intensity target (matching
+    // JxlButteraugliComparator::CompareWith: 10000 nits PQ, 1000 HLG, 255 SDR).
     static float test_scale_of(const JxlLinearRgb& source_reading, const JxlLinearRgb& test_reading) {
         return test_reading.intensity_target() / source_reading.intensity_target();
     }
@@ -402,10 +373,8 @@ public:
         pictures_[0] = source;
         pictures_[1] = test;
         stride_ = stride;
-        // A row that throws (a thread's scratch rows not allocated or grown)
-        // must not leave the pool, whose threads cannot throw: the step's
-        // other rows are skipped and the error is thrown here. The next
-        // picture is whole again, as every row is written before it is read.
+        // Capture worker exceptions rather than letting them escape the pool;
+        // remaining tasks in the step bail out and the first exception is rethrown here.
         std::mutex failure_mutex;
         std::exception_ptr failure;
         std::atomic<bool> failed{false};
@@ -432,10 +401,8 @@ public:
     std::size_t height() const { return height_; }
 
 private:
-    // One block for every ring, 64-byte aligned, each ring's rows padded
-    // (butteraugli_image.h). Zeros; NaNs in a build with
-    // VML_BUTTERAUGLI_POISON, to show that no pixel reads a row before it is
-    // written, or the padding past a row's pixels.
+    // Allocates all rings in one 64-byte-aligned block. Poisoned with NaNs
+    // when VML_BUTTERAUGLI_POISON is defined to catch uninitialized or padding reads.
     void allocate_rings(const butteraugli::Schedule& schedule, std::size_t levels) {
         using namespace butteraugli;
         const std::size_t total = ring_floats(schedule, width_, levels);
@@ -458,8 +425,7 @@ private:
         });
     }
 
-    // Every step's rows, the heaviest stages first so that the threads that
-    // end a step have light rows left to share.
+    // Builds per-step task lists, scheduling heaviest stages first to minimize tail wait.
     void make_tasks(const butteraugli::Schedule& schedule) {
         using namespace butteraugli;
         static constexpr StageKind kOrder[kStageKinds] = {
@@ -510,8 +476,7 @@ private:
         }
     }
 
-    // Row y of a picture in linear rgb, the test's brought to the source's
-    // scale.
+    // Converts row y to linear RGB and applies test_scale_ to picture 1.
     void rgb_row(std::size_t picture, std::size_t y) {
         using namespace butteraugli;
         const LevelRings& rings = frame_.level[0];
@@ -525,22 +490,20 @@ private:
         }
     }
 
-    // libjxl's SubSample2x for row oy: 2x2 means (an odd last column or row
-    // counts twice), each pixel's sum and doublings in libjxl's order (its
-    // two input rows in turn, then the last column's, then the last row's
-    // doubling).
+    // 2x2 box downsampling matching libjxl's SubSample2x (odd edge pixels doubled,
+    // identical accumulation order).
     void subsample_row(std::size_t picture, std::size_t oy) {
         using namespace butteraugli;
         const LevelRings& full = frame_.level[0];
         const LevelRings& half = frame_.level[1];
         const std::size_t xs = half.xsize;
-        const std::size_t pairs = full.xsize / 2;  // the columns before an odd last one
+        const std::size_t pairs = full.xsize / 2;  // paired columns before any odd trailing column
         for (std::size_t c = 0; c < 3; ++c) {
             const Ring& in = full.at(kRgb, picture, c);
             const Ring& out = half.at(kRgb, picture, c);
             const float* const upper = in.row(2 * oy);
             float* const row_out = out.row(oy);
-            // From +0 on, as libjxl adds to a row of zeros: a sum of -0s is +0.
+            // Start from +0.0f to match libjxl's zero-initialized sum (-0.0f + +0.0f == +0.0f).
             if (2 * oy + 1 < full.ysize) {
                 const float* const lower = in.row(2 * oy + 1);
                 for (std::size_t x = 0; x < pairs; ++x) {
@@ -558,8 +521,7 @@ private:
         }
     }
 
-    // libjxl's AddSupersampled2x for row y of the map: scaled by 1 - 0.3 w
-    // (in double), plus w times the half resolution's pixel, w = 0.5.
+    // Blends half-res diffmap into full-res row y (libjxl's AddSupersampled2x, w = 0.5).
     void supersample_row(std::size_t y) {
         using namespace butteraugli;
         constexpr double kHeuristicMixingValue = 0.3;
@@ -573,17 +535,17 @@ private:
     }
 
     RowPool pool_;
-    std::array<JxlLinearRgb, 2> readings_;  // source's, test's
-    float test_scale_;                      // test_scale_of; 1 for pictures of the same target
+    std::array<JxlLinearRgb, 2> readings_;  // [0] source, [1] test
+    float test_scale_;                      // test / source intensity target ratio
     std::size_t width_;
     std::size_t height_;
     bool compares_;
     bool has_half_;
-    std::vector<float> map_;  // the full resolution's map, which its comparison writes
+    std::vector<float> map_;  // full-res output distortion map
     butteraugli::StreamFrame frame_;
     std::unique_ptr<float[], butteraugli::AlignedFree> rings_;
     std::vector<butteraugli::Task> tasks_;
-    std::vector<std::size_t> step_begin_;  // each step's first task in tasks_, then tasks_'s size
+    std::vector<std::size_t> step_begin_;  // starting index in tasks_ for each step, plus sentinel tasks_.size()
     const std::uint16_t* pictures_[2] = {};
     std::size_t stride_ = 0;
 };
@@ -598,11 +560,10 @@ Butteraugli& Butteraugli::operator=(Butteraugli&&) noexcept = default;
 std::size_t Butteraugli::memory_bytes(std::size_t width, std::size_t height, std::size_t threads) {
     using namespace butteraugli;
     const std::size_t map = width * height * sizeof(float);
-    if (width < 8 || height < 8) return map;  // as Engine: no comparison, no rings
+    if (width < 8 || height < 8) return map;  // matches Engine: no comparison or rings
     const bool has_half = (width + 1) / 2 >= 8 && (height + 1) / 2 >= 8;
     const Schedule schedule = make_schedule(height, (height + 1) / 2, has_half, band_rows(threads));
-    // A row of a stage takes at most 7 scratch rows, a chunk of kStageMf or
-    // kStageHf rows 2 per row (ScratchRows in butteraugli_kernels.cpp).
+    // Per-thread scratch peak: 7 rows for CompareRow, or 2 * kStageChunkRows for Mf/Hf.
     const std::size_t scratch = threads * std::max<std::size_t>(7, 2 * kStageChunkRows) * row_floats(width);
     return map + (ring_floats(schedule, width, has_half ? 2 : 1) + scratch) * sizeof(float);
 }

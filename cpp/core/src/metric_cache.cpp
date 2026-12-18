@@ -45,7 +45,7 @@ namespace cache_parts {
 
 namespace {
 
-// `object` without the keys `names`.
+// Returns a copy of `object` with `names` removed.
 nlohmann::json without(nlohmann::json object, std::initializer_list<const char*> names) {
     if (object.is_object()) {
         for (const char* name : names) {
@@ -55,9 +55,7 @@ nlohmann::json without(nlohmann::json object, std::initializer_list<const char*>
     return object;
 }
 
-// The saved scores that answer a perceptual request which does not fix
-// where the metric is calculated, each with the request carrying its
-// implementation: the request's Vship build's first, then the CPU's.
+// Returns cached perceptual scores matching an auto-device request, ranked with Vship before CPU.
 std::vector<FoundScore> auto_perceptual_candidates(const std::filesystem::path& directory,
                                                    const MetricRequestSpec& spec) {
     return matching_scores(directory, spec.key, [&spec](const SavedScoreRecord& record) -> ScoreMatch {
@@ -78,15 +76,13 @@ std::vector<FoundScore> auto_perceptual_candidates(const std::filesystem::path& 
     });
 }
 
-// An object's member, or {} when it is missing, null or not an object.
+// Returns `object[name]` if it is a JSON object, otherwise an empty JSON object.
 nlohmann::json member_object(const nlohmann::json& object, const char* name) {
     const nlohmann::json value = object.is_object() ? object.value(name, nlohmann::json()) : nlohmann::json();
     return value.is_object() ? value : nlohmann::json::object();
 }
 
-// The model a saved VMAF score was calculated with, or nothing when that is not certain: an explicitly chosen (or
-// bundled) model is the model; for Auto, the model the score's provenance records, or the one a score migrated from the
-// first cache format was saved under.
+// Resolves the concrete VMAF model version used by a cached score (explicit choice, provenance, or legacy v1 cache).
 std::optional<std::string> vmaf_model_ran(const nlohmann::json& request, const nlohmann::json& provenance) {
     const nlohmann::json parameters = member_object(request, "parameters");
     const nlohmann::json choice = parameters.value("model_choice", nlohmann::json());
@@ -109,12 +105,10 @@ std::optional<std::string> vmaf_model_ran(const nlohmann::json& request, const n
     return std::nullopt;
 }
 
-// The size a folder's comparison is compared at (compared_size), by which Auto
-// picks VMAF's model: asked only where a saved score's answer needs it.
+// Lazy callback returning the comparison's evaluated resolution (used to resolve Auto VMAF models).
 using ComparedSize = std::function<std::optional<Size>()>;
 
-// The model Auto picks for a comparison, worked out once and only where a
-// score's answer needs it: by the size it is compared at, `pick` the model.
+// Lazily resolves the Auto VMAF model for a comparison's resolution via `pick`.
 class AutoModel {
 public:
     AutoModel(const ComparedSize& compared, std::string (*pick)(int, int)) : compared_(compared), pick_(pick) {}
@@ -132,10 +126,7 @@ private:
     std::optional<std::optional<std::string>> model_;
 };
 
-// Saved VMAF scores of the same comparison under another request that were
-// calculated with the same model, best match first: for a request on Auto,
-// any other Auto score, or a score of the model Auto picks here; for an
-// explicit model, an Auto score that certainly ran it.
+// Finds cached VMAF scores under equivalent Auto/explicit model requests that used the same concrete model.
 std::vector<FoundScore> vmaf_equivalents(const std::filesystem::path& directory, const MetricRequestSpec& spec,
                                          const ComparedSize& compared) {
     const nlohmann::json wanted = spec.identity();
@@ -174,9 +165,7 @@ bool is_v1_choice(const nlohmann::json& choice) {
     return choice.is_string() && !choice.get<std::string>().empty() && is_builtin_model_choice(choice.get<std::string>());
 }
 
-// VMAF v1 scores saved before VMAF v1 had a column of its own: under the key
-// "vmaf", with a bundled v1 model as the model choice. They answer a VMAF v1
-// request for that model, or one on Auto when it is the model Auto picks.
+// Finds legacy VMAF v1 scores stored under key "vmaf" before VMAF v1 had its own key.
 std::vector<FoundScore> old_v1_scores(const std::filesystem::path& directory, const MetricRequestSpec& spec,
                                       const ComparedSize& compared) {
     const nlohmann::json wanted = spec.identity();
@@ -249,7 +238,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
     const nlohmann::json wanted = spec.identity();
     const nlohmann::json rest = without(wanted, {"parameters"});
     if (score_files(directory, spec.key).empty()) {
-        return {};  // context.json not read for nothing
+        return {};  // Skip reading context.json when no score files exist for this key.
     }
     nlohmann::json context = read_json(directory / "context.json").value_or(nlohmann::json());
     if (made_with_another_scaler(context, recipe)) {
@@ -281,7 +270,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
     };
     std::vector<std::pair<nlohmann::json, double>> found;
     for (const FoundScore& score : matching_scores(directory, spec.key, match)) {
-        // The score alone: its seconds' scores may be cut short.
+        // Read only the scalar score (per-second timelines may be truncated).
         if (const std::optional<double> value = single_score(score.record); value && std::isfinite(*value)) {
             found.emplace_back(score.request.parameters, *value);
         }
@@ -297,8 +286,7 @@ std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricR
     };
     const ComparedSize compared = [&folder] { return compared_size(folder.context); };
     if (saved_as(spec.key) != spec.key) {
-        // A YUV metric's Y: the plain metric's score, from its file, or from
-        // the Y's own file of before (own_metric_path).
+        // YUV metric luma plane: load from the shared plain-metric file, falling back to legacy own_metric_path().
         std::optional<LoadedMetric> result = load_metric(folder, saved_spec(spec), backend);
         if (!result) {
             result = load_metric_file(own_metric_path(directory, spec), spec, marks);
@@ -323,8 +311,7 @@ std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricR
     if (result && stale(*result)) {
         return std::nullopt;
     }
-    // The scores found under another request are not held to `stale`, as a score
-    // of the request itself is.
+    // Fallback scores found under equivalent requests are not re-checked against `stale`.
     if (!result && spec.key == "vmaf" && spec.backend_id == "ffmpeg") {
         for (const FoundScore& found : vmaf_equivalents(directory, spec, compared)) {
             result = answer_of(found.record, found.request, marks);
@@ -348,17 +335,13 @@ std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricR
 
 namespace {
 
-// Moves `folder`, a comparison's, out of the saved comparisons, whole: into
-// v2's replaced_folder, under a name of its own. Nothing there is listed or
-// found by a lookup (two folders down, as what a delete moved aside);
-// Settings' Delete all deletes it with the rest. Why it could not be moved, or
-// none.
+// Moves a potentially mixed-scaler comparison folder into `v2/.replaced` (hidden from listings, cleared by Delete All).
 std::error_code set_aside(const std::filesystem::path& base, const std::filesystem::path& folder) {
     const std::filesystem::path aside = base / format_folder / replaced_folder;
     std::error_code error;
     const std::filesystem::file_type type = std::filesystem::symlink_status(aside, error).type();
     if (type != std::filesystem::file_type::directory && type != std::filesystem::file_type::not_found) {
-        return std::make_error_code(std::errc::not_a_directory);  // a link someone made, say
+        return std::make_error_code(std::errc::not_a_directory);  // e.g. unexpected symlink or file.
     }
     std::filesystem::create_directories(aside, error);
     if (error) {
@@ -376,18 +359,8 @@ std::error_code set_aside(const std::filesystem::path& base, const std::filesyst
     return error;
 }
 
-// Where the folder named for `recipe`'s comparison holds scores made with
-// another scaling algorithm (made_with_another_scaler), gives them back: the
-// folder, whole, takes the name its own recipe gives. Nothing has the folder's
-// old name then. Why it could not be done (a file held open), or why it is not
-// known whose it is (its context.json cannot be read now), or none.
-//
-// A folder that has the name already is set aside first, unless it goes back
-// to yet another algorithm itself. Its scores may be of two algorithms: v2.4
-// to v3.1.1 renamed a third one's folder to the name, left free, and then
-// saved in it. Nothing tells which are whose, so none of them is moved in; nor
-// does anything tell it from a right one, which v2.4 to v2.6 could make there.
-// `further`: how many more folders may be looked at so.
+// Restores a folder misnamed under another scaling algorithm (from v2.4-v3.1.1) back to its own scaler's hash,
+// setting aside any colliding folder into `.replaced`. `further` bounds recursion depth.
 std::error_code give_back_another_scalers_scores(const std::filesystem::path& base,
                                                  const std::filesystem::path& source,
                                                  const std::filesystem::path& distorted,
@@ -400,7 +373,7 @@ std::error_code give_back_another_scalers_scores(const std::filesystem::path& ba
     std::optional<nlohmann::json> context = read_json(context_file, unread);
     if (unread && wait_until_closed(context_file)) {
         unread = false;
-        context = read_json(context_file, unread);  // a scan or a backup held it for a moment
+        context = read_json(context_file, unread);  // Retry after transient lock (e.g. antivirus/backup).
     }
     if (unread) {
         return std::make_error_code(std::errc::device_or_resource_busy);
@@ -436,7 +409,7 @@ std::error_code give_back_another_scalers_scores(const std::filesystem::path& ba
     return error;
 }
 
-// What own_directory's `error` is told as.
+// Formats an error from own_directory() as a user-facing runtime_error.
 std::runtime_error not_given_back(const std::error_code& error, const std::filesystem::path& directory) {
     if (error == std::errc::device_or_resource_busy) {
         return std::runtime_error("the saved scores there cannot be read now: " +
@@ -446,13 +419,8 @@ std::runtime_error not_given_back(const std::error_code& error, const std::files
                               python_os_error(error, directory));
 }
 
-// recipe_directory's folder for a save or a clear, the scores of each scaling
-// algorithm given back to their own first: those kept under this algorithm's
-// name, and this one's kept under another's. `error` says why the first could
-// not be, none where nothing else is in this comparison's folder. The second,
-// where they cannot be moved now, are used where they are, as the lookups do;
-// where it cannot be read now whether a folder holds them, `error` says so and
-// that folder is returned. (None holds the default algorithm's.)
+// Resolves the target cache directory for storing/clearing `recipe`, first restoring any folders misnamed under
+// another scaling algorithm. Sets `error` if a conflicting folder is locked or cannot be moved.
 std::filesystem::path own_directory(const std::filesystem::path& base, const std::filesystem::path& source,
                                     const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                                     std::error_code& error) {
@@ -500,9 +468,7 @@ bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spe
                const MetricProvenance& made, std::optional<Device> choice,
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
                bool resolution_test) {
-    // A SSIMULACRA2 or Butteraugli request that leaves the device open reads
-    // each implementation's file (auto_perceptual_candidates): the one this
-    // score's implementation is saved in (stored_spec).
+    // Auto-device perceptual requests match against the score's concrete implementation file (stored_spec).
     const MetricRequestSpec read = is_auto_perceptual(spec) ? stored_spec(spec, made) : spec;
     return file.filename() == metric_path(folder, read).filename() &&
            made_as_chosen(spec.key, choice, made, gpu_can_score) && answers(spec, made, infos, resolution_test);
@@ -515,19 +481,14 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
     std::error_code error;
     const std::filesystem::path directory = own_directory(base, source, distorted, recipe, error);
     if (error) {
-        throw not_given_back(error, directory);  // nothing written: two algorithms' scores could be one comparison's
+        throw not_given_back(error, directory);  // Abort save to avoid mixing two scalers' scores.
     }
-    // Should this end half-way, the index reads the folder as it is: at once
-    // where a file cannot be written (the exception ends `edit`), at its
-    // next listing after a crash.
+    // FolderEdit ensures the index refreshes this directory on exit or next scan if interrupted.
     FolderEdit edit(directory);
     const std::string context = python_json_compact(context_json(result, label, recipe));
     forget_scores_of_another_picture(directory, nlohmann::json::parse(context));
     edit.write_context(directory, context);
-    // A score saved under a request it does not answer would answer it from
-    // then on: loading checks the saved request, not the score. A perceptual
-    // score is saved under its own implementation's id (stored_spec), which
-    // answers only requests that take that implementation's scores.
+    // Reject scores whose provenance does not satisfy `spec` (perceptual metrics store under their own implementation ID).
     const auto answers_request = [](const MetricRequestSpec& spec, const MetricProvenance& provenance) {
         if (spec.backend_id == "perceptual" || compatible(spec, provenance)) {
             return true;
@@ -541,9 +502,7 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
         decoding_marks(result.source_info.codec_name, result.source_info.profile, result.distorted_info.codec_name,
                        result.distorted_info.profile);
     add_grain_marks(marks, result.source_info, result.distorted_info);
-    // A kept score that says nothing of its pair's AV1 grain (a run file's,
-    // which Windows takes) never replaces a saved one of the current format
-    // that says it; any other it replaces as before.
+    // Never overwrite a current-format dav1d-marked AV1 score with an unmarked score (e.g. imported from a run file).
     const auto overwrites_marks = [&](const MetricRequestSpec& spec, const MetricProvenance& provenance,
                                       const std::optional<bool>& mark) {
         if (!(marks.av1_grain || marks.av1_grain_unknown) || mark != false) {
@@ -557,9 +516,7 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
             return false;
         }
     };
-    // A plain metric and its YUV metric's Y share a file (metric_path): it is
-    // written once, from the score that has its scores as calculated where
-    // one has (saves_exact), and the Y's own file of before goes.
+    // Plain metrics and their YUV luma aliases share one file; write entries with exact unrounded arrays first.
     std::vector<const MetricRequestSpec*> ordered;
     for (const MetricRequestSpec& spec : specs) {
         ordered.push_back(&spec);
@@ -581,9 +538,7 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
                 overwrites_marks(spec, metric->provenance, metric->av1_grain_dav1d)) {
                 continue;
             }
-            // A Y never replaces its plain metric's saved score, which another route may have made (a CPU
-            // MS-SSIM, 1e-6 from the GPU's on a few frames), except to add the scores as calculated (the CPU's
-            // PSNR and SSIM, the same either way).
+            // Do not let a Y-plane alias overwrite an existing plain-metric score unless it adds exact unrounded values.
             const std::filesystem::path path = metric_path(directory, stored_spec(spec, metric->provenance));
             const bool alias = saved_as(spec.key) != spec.key;
             const bool keep_saved = alias && metric->exact.empty() && std::filesystem::exists(path);
@@ -603,7 +558,7 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
             }
         }
     }
-    // What the files are, to know them by when their paths change.
+    // Record file identities and hashes so moved/renamed/remuxed files can still be recognized.
     record_identity(edit, directory, source, distorted, recipe, false);
     return directory;
 }
@@ -615,7 +570,7 @@ bool same_array(const SavedScoreRecord& saved, const char* name, const NpyArray&
     return found != saved.arrays.end() && found->second.data == own.data;
 }
 
-// Whether `saved` holds these very scores, as store_metric writes them.
+// True if `saved` contains the exact same serialized score arrays as `scores`.
 bool holds(const SavedScoreRecord& saved, const FrameMetricResult& scores) {
     return same_array(saved, "frame", npy_int32(scores.frame)) &&
            same_array(saved, "values", npy_float32(scores.values));
@@ -624,22 +579,21 @@ bool holds(const SavedScoreRecord& saved, const SequenceMetricResult& scores) {
     return same_array(saved, "score", npy_float64_scalar(scores.score));
 }
 
-// Deletes the score file `path` if it holds `scores`, once no other program has it open. False where it may hold them
-// still: it cannot be read, or not be deleted.
+// Removes `path` only if it still holds `scores` (not overwritten by another run); returns false if unreadable/undeletable.
 template <class Scores>
 bool delete_if_it_holds(const std::filesystem::path& path, const Scores& scores) {
     std::error_code error;
     if (!std::filesystem::exists(path, error) && !error) {
         return true;
     }
-    wait_until_closed(path);  // and tried all the same: some readers let it go
+    wait_until_closed(path);  // Wait briefly if another reader holds the file open.
     try {
         const std::optional<SavedScoreRecord> saved = read_score(path);
         if (!saved) {
-            return false;  // whose scores it holds is not known
+            return false;  // Unreadable; cannot verify ownership.
         }
         if (!holds(*saved, scores)) {
-            return true;  // another run's, saved since
+            return true;  // Overwritten by a newer run; leave it intact.
         }
     } catch (const std::exception&) {
         return false;
@@ -648,12 +602,12 @@ bool delete_if_it_holds(const std::filesystem::path& path, const Scores& scores)
     return !error;
 }
 
-// Deletes a comparison's folder once its last score is gone.
+// Removes a comparison folder once no valid .npz score files remain in it.
 void drop_empty_folder(const std::filesystem::path& directory, FolderEdit& edit) {
     std::error_code error;
     for (std::filesystem::directory_iterator entry(directory, error);
          !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
-        // Not a save that a crash cut short (write_file_whole's ".name.N.npz" of old).
+        // Ignore dot-prefixed temp files from interrupted legacy writes.
         if (entry->path().extension() == ".npz" && !platform::path_text(entry->path().filename()).starts_with('.')) {
             return;
         }
@@ -690,10 +644,10 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
     std::error_code error;
     const std::filesystem::path directory = own_directory(base, source, distorted, recipe, error);
     if (error == std::errc::device_or_resource_busy) {
-        throw not_given_back(error, directory);  // it may hold nothing to clear: not known
+        throw not_given_back(error, directory);  // Cannot inspect locked folder to know whether it holds scores to clear.
     }
     if (error) {
-        return 0;  // not moved now: another algorithm's scores, none of this comparison's to clear
+        return 0;  // Folder belongs to another scaler and could not be moved; nothing of this recipe to clear.
     }
     FolderEdit edit(directory);
     const ComparedSize compared = [&directory] {
@@ -713,8 +667,7 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
             }
             continue;
         }
-        // A YUV metric's Y goes with the plain metric's file that holds it,
-        // and with its own file of before (own_metric_path).
+        // Clear both the shared plain-metric file and any legacy Y-plane file.
         const MetricRequestSpec saved = saved_spec(spec);
         if (saved.key == "vmaf" && saved.backend_id == "ffmpeg") {
             for (const FoundScore& found : vmaf_equivalents(directory, saved, compared)) {

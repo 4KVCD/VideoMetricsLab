@@ -21,9 +21,8 @@ namespace vml::app {
 
 namespace {
 
-// The run's metrics besides `metric`, in the app's order: the frame metrics,
-// and a whole-video one's seconds (CVVDP's), read as the second the frame is
-// in.
+// Collect other scored metrics in `result` (frame metrics and per-second
+// sequence timelines) in UI display order for the hover readout.
 std::vector<MetricCurve::Other> other_metrics(const ComparisonResult& result, const MetricDefinition& metric) {
     const auto scored = [](std::span<const float> values) {
         return std::any_of(values.begin(), values.end(), [](float v) { return !std::isnan(v); });
@@ -51,13 +50,13 @@ std::vector<MetricCurve::Other> other_metrics(const ComparisonResult& result, co
 
 MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     : QWidget(parent), metric_(&metric), lines_(metric), readout_layout_(metric) {
-    // The readout's other metrics in their new order.
+    // Keep secondary readout columns in sync with global metric order.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { refresh_readout_lines(); });
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
     chart_ = metric_chart(metric).release();
-    chart_->set_range_selection(true);  // Shift+drag selects frames (GraphPanel::on_range_dragged)
+    chart_->set_range_selection(true);  // Shift+drag selects a frame range.
     layout->addWidget(chart_, 1);
 
     no_data_label_ = new QLabel(app::tr("No {label} data among the currently visible series -- tick the {label} column "
@@ -68,22 +67,20 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     no_data_label_->setVisible(false);
     layout->addWidget(no_data_label_);
 
-    // Over the chart only while it reads a frame: how to read the graph is
-    // the card's hint (GraphPanel's graph_hint_), and no row of the card is
-    // kept for it.
+    // Floating overlay shown over the chart only while reading a frame.
     readout_ = new FloatingReadout(chart_, readout_layout_);
     fit_readout();
 
     connect(chart_, &ChartWidget::left, this, [this] {
         chart_->set_cursor_time(std::nullopt);
-        readout_->hide();  // nothing read now
+        readout_->hide();
     });
     connect(chart_, &ChartWidget::hovered, this, &MetricPage::on_hover);
 }
 
 void MetricPage::set_curve(int series_id, const SeriesEntry& entry) {
-    // The difference drawn again once, after the line is replaced, not also
-    // when it is taken away (erase_curves, not remove_curves).
+    // Use erase_curves() rather than remove_curves() so difference/highlight
+    // only refresh once after the replacement curve is inserted.
     erase_curves({series_id});
     if (std::optional<MetricLine> line = metric_line(entry.result, *metric_)) {
         line->drawn.color = entry.color;
@@ -106,7 +103,7 @@ void MetricPage::set_curve(int series_id, const SeriesEntry& entry) {
 
 void MetricPage::remove_curves(const std::vector<int>& series_ids) {
     if (erase_curves(series_ids)) {
-        readout_->clear();  // it may be saying a gone line's numbers
+        readout_->clear();  // Avoid displaying stale values from removed series.
         readout_of_ = std::monostate();
         refresh_difference();
         refresh_highlight();
@@ -114,7 +111,7 @@ void MetricPage::remove_curves(const std::vector<int>& series_ids) {
 }
 
 bool MetricPage::erase_curves(const std::vector<int>& series_ids) {
-    // The readout sized again once, however many go. Whether any went.
+    // Remove series in one batch and refit the readout once; returns true if any existed.
     std::vector<int> removed;
     for (const int id : series_ids) {
         if (lines_.erase(id)) {
@@ -148,7 +145,7 @@ void MetricPage::end_batch() {
 void MetricPage::renumber(const std::map<int, int>& renumbered) {
     lines_.renumber(renumbered);
     chart_->renumber(renumbered);
-    refresh_difference();  // the order may have swapped which is first
+    refresh_difference();  // Reordering may swap first vs. second in the difference band.
     refresh_highlight();
 }
 
@@ -189,8 +186,7 @@ void MetricPage::refresh_difference() {
     }
     const MetricCurve* first = lines_.curve(pair->first);
     const MetricCurve* second = lines_.curve(pair->second);
-    // The band's times are the first line's: its owner is kept with the
-    // difference, whatever later replaces the line.
+    // Keep `first->owner` alive alongside the computed difference values.
     auto drawn = std::make_shared<std::pair<std::shared_ptr<const void>, std::vector<float>>>(
         first->owner, difference_of(*first, *second));
     ChartSeries series{first->times, drawn->second, drawn, QColor(), true};
@@ -222,7 +218,7 @@ void MetricPage::set_readout_style(const ReadoutStyle& style) {
     }
     style_ = style;
     readout_->set_place(style);
-    fit_readout();  // compact or full: other columns and widths
+    fit_readout();  // Compact and full modes have different column layouts/widths.
 }
 
 bool MetricPage::readout_shown() const { return !readout_->isHidden(); }
@@ -239,8 +235,7 @@ void MetricPage::fit_readout() {
 }
 
 void MetricPage::refresh_readout_lines() {
-    // The other metrics a shown line has, in the app's order: the columns
-    // after the "|". A metric no shown line has gets no column.
+    // Include secondary metric columns (after "|") only for metrics present in visible curves.
     std::vector<QString> labels;
     std::set<const MetricDefinition*> present;
     for (const MetricCurve* curve : shown_curves()) {
@@ -259,9 +254,7 @@ void MetricPage::refresh_readout_lines() {
 }
 
 std::optional<QString> MetricPage::delta_row(const ReadoutPick& first, const ReadoutPick& second) const {
-    // The two lines' difference, as the Difference band pairs them: only for
-    // the same frame (CVVDP: the same second), and only where both have a
-    // score; XPSNR's infinity in both is 0, in one alone no difference.
+    // Compute difference between two picks at the same frame/second (+inf - +inf = 0).
     const auto& [first_curve, first_index] = first;
     const auto& [second_curve, second_index] = second;
     if (pairing_key(*first_curve, first_index) != pairing_key(*second_curve, second_index)) {
@@ -285,9 +278,7 @@ bool MetricPage::show_frame(int frame) {
 }
 
 void MetricPage::refresh_readout() {
-    // The readout's height is fitted to the lines shown (fit_readout):
-    // its text, left listing the lines shown before, would be cut off, or
-    // leave room under it, until the pointer came back to the chart.
+    // Re-render readout for the current visible series so its text matches fit_readout().
     if (const auto* hover = std::get_if<HoverAt>(&readout_of_)) {
         hover_readout(hover->x, hover->y, false);
     } else if (const auto* frame = std::get_if<FrameAt>(&readout_of_)) {
@@ -309,27 +300,22 @@ MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y) const {
     const std::vector<const MetricCurve*> shown = shown_curves();
     ReadoutPicks result;
     if (metric_->kind == MetricKind::sequence) {
-        // A per-second line: the second under the pointer. Snapping to dips
-        // would look five whole seconds either side.
+        // Sequence metrics pick the exact second under the pointer without dip-snapping.
         for (const MetricCurve* curve : shown) {
             result.picks.emplace_back(curve, second_at(*curve, x));
         }
         return result;
     }
-    // Every line at the same frame, the one the pointer picked, as the runs
-    // are scored and Go to frame shows them (each snapped to its own dip
-    // would compare different frames); a line without that frame (a shorter
-    // or subsampled run) at the point nearest its moment.
+    // Snap to one anchor frame under the pointer and look up that same frame on
+    // every visible series (falling back to nearest time for shorter/subsampled runs).
     const std::optional<PageLines::HoverPoint> anchor =
         lines_.find_hover_point(shown, x, y, chart_->seconds_per_pixel());
     if (anchor) {
         result.cursor_time = anchor->curve->times[anchor->index];
     }
     for (const MetricCurve* curve : shown) {
-        // The anchor's own line finds its own point: frames are in order, each once.
         const std::optional<std::size_t> index =
             anchor ? index_of_frame(*curve, anchor->curve->frames[anchor->index]) : std::nullopt;
-        // Nothing near the pointer: the point nearest its time.
         result.picks.emplace_back(curve, index.value_or(nearest_index(curve->times, result.cursor_time.value_or(x))));
     }
     return result;
@@ -352,16 +338,13 @@ void MetricPage::hover_readout(double x, double y, bool place_cursor) {
         readout_->say({{ReadoutLayout::time_line(x)}});
         return;
     }
-    // The first line's time is the frame read's (the first row's, as its t=
-    // gives it in the full readout), not the pointer's, which a snap to a dip
-    // five steps away (seconds on a long video) would leave far from it.
+    // Header time uses the snapped frame's timestamp rather than the raw pointer X.
     std::vector<ReadoutLine> lines{{ReadoutLayout::time_line(start_time(*picks.front().first, picks.front().second))}};
     for (const auto& [curve, index] : picks) {
         const double value = curve->values[index];
         const int frame = curve->frames[index];
         const QString prefix = readout_layout_.prefix(curve->label, frame, start_time(*curve, index));
-        // NaN: the run has the metric but not this frame (subsampled, or a
-        // metric that failed on some frames).
+        // NaN indicates a missing/unscored frame (e.g. subsampled or partial failure).
         lines.push_back(readout_layout_.row(prefix, std::isnan(value) ? std::nullopt : std::optional(value),
                                             other_values(*curve, frame, index)));
     }
@@ -378,22 +361,20 @@ void MetricPage::hover_readout(double x, double y, bool place_cursor) {
 }
 
 bool MetricPage::frame_readout(int frame, bool place_cursor) {
-    // Every shown line at exactly `frame`: unlike hovering, which snaps to a
-    // dip nearby, this is the frame asked for, so that two runs can be
-    // compared at one moment.
+    // Report every visible series at exact `frame` (no dip-snapping).
     const std::vector<const MetricCurve*> shown = shown_curves();
     if (shown.empty()) {
         readout_->say({{app::tr("Frame {frame}: no visible series.", {{"frame", frame}})}});
         return false;
     }
     std::vector<ReadoutLine> lines{{app::tr("Frame {frame}", {{"frame", frame}})}};
-    std::vector<ReadoutPick> found;  // the lines with a score at the frame
+    std::vector<ReadoutPick> found;
     std::optional<double> cursor_time;
-    std::optional<double> first_time;  // the first line with the frame: its time, as its row's t= gives it
+    std::optional<double> first_time;  // Timestamp of the first matching series (for compact header).
     for (const MetricCurve* curve : shown) {
         std::size_t index = 0;
         if (!curve->starts.empty()) {
-            // A per-second line: the second the frame is in.
+            // Sequence metric: pick the second containing `frame`.
             const std::optional<std::size_t> second = last_at_or_before(curve->frames, frame);
             if (!second) {
                 lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
@@ -401,8 +382,7 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
             }
             index = *second;
         } else {
-            // A run can be shorter, or subsampled: a frame it lacks is said
-            // to be missing, not shown with a neighbour's score.
+            // Frame metric: report missing explicitly rather than substituting a neighbour.
             const std::optional<std::size_t> at = index_of_frame(*curve, frame);
             if (!at) {
                 lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
@@ -426,19 +406,18 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
             cursor_time = curve->times[index];
         }
     }
-    // Only with two lines shown: with three, two of them would read as the
-    // difference of the whole comparison.
+    // Only show a delta row when exactly two series are visible.
     if (shown.size() == 2 && found.size() == 2) {
         if (const std::optional<QString> delta = delta_row(found[0], found[1])) {
             lines.push_back({*delta});
         }
     }
     if (style_.compact && first_time) {
-        // No line gives its own time: the first line's, beside the frame.
+        // Compact rows omit timestamps, so include the first series' time in the header.
         lines.front() = {ReadoutLayout::timed_frame_line(frame, *first_time)};
     }
     if (cursor_time && place_cursor) {
-        chart_->bring_into_view(*cursor_time);  // a zoomed graph moves to the frame (issue #16)
+        chart_->bring_into_view(*cursor_time);  // Pan zoomed chart to keep the frame visible (#16).
         chart_->set_cursor_time(*cursor_time);
     }
     readout_->say(std::move(lines), shown.size());

@@ -1,5 +1,5 @@
-// The values of VMAF v1's four features, the scores libvmaf predicts from them, and
-// both as libvmaf's CPU code alone gives them.
+// VMAF v1 feature containers, libvmaf score prediction, and CPU reference
+// scoring for probe verification and tests.
 #pragma once
 
 #include <cstdint>
@@ -10,20 +10,17 @@
 
 namespace vml {
 
-// The frames scored, and each of the four features' values for them (by
-// the names above).
+// Scored frame indices and per-feature values keyed by libvmaf feature name.
 struct V1Features {
     std::vector<unsigned> frames;
     std::map<std::string, std::vector<double>> values;
 };
 
-// The model's scores for its four features' values, predicted by libvmaf
-// itself. Throws VmafV1Error, LibvmafError.
+// Predicts per-frame VMAF v1 scores from `features` using `model` via libvmaf.
+// Throws VmafV1Error or LibvmafError.
 std::vector<double> predict_v1(const std::filesystem::path& model, const V1Features& features);
 
-// VMAF v1 of frames in memory with libvmaf's CPU code alone: the frames
-// scored and the features' values, and the scores rounded as V1Scorer
-// rounds them. The probe and the tests hold V1Scorer to it.
+// Reference CPU VMAF v1 features and rounded scores used to verify V1Scorer.
 struct V1Reference {
     V1Features features;
     std::vector<double> scores;

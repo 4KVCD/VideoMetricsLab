@@ -14,8 +14,7 @@ RowAddition opposite_direction_addition(const ComparisonEntry& entry, const std:
     }
     std::optional<ComparisonEntry> opposite = opposite_direction_entry(entry, *info, reference);
     if (!opposite) {
-        // opposite_direction_entry's cases, in its order. A "Test both" row
-        // is the other direction of the row it was made from.
+        // Mirror opposite_direction_entry()'s rejection cases in priority order.
         const char* refusal = N_("same size as the reference");
         if (entry.options.resample_test) {
             refusal = N_("a resolution test");
@@ -35,7 +34,7 @@ RowAddition opposite_direction_addition(const ComparisonEntry& entry, const std:
 RowAddition cvvdp_display_addition(const ComparisonEntry& entry, bool read, const CvvdpPreset& preset,
                                    const InList& in_list) {
     if (!read) {
-        // Its display row would copy no video (MainWindow::add_cvvdp_display_rows).
+        // Companion row needs probed VideoInfo (see MainWindow::add_cvvdp_display_rows).
         return {std::nullopt, N_("not read yet")};
     }
     std::optional<ComparisonEntry> display = cvvdp_display_entry(entry, preset.name, preset.settings.display);

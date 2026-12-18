@@ -1,4 +1,4 @@
-// What every system's pipes share.
+// Shared cross-platform pipe helpers.
 #include "vml/platform/pipe.h"
 
 #include <algorithm>
@@ -39,7 +39,7 @@ std::string without_pipe_ids(std::string_view text) {
         }
         std::size_t next = found + prefix_size;
         kept.append(text.substr(at, next - at));
-        // "<digits>-" then random_part's 12 hexadecimal digits and "-"
+        // Match "<pid>-" followed by 12 lowercase hex chars from random_part() and "-".
         std::size_t digits = next;
         while (digits < text.size() && text[digits] >= '0' && text[digits] <= '9') {
             ++digits;
@@ -56,9 +56,9 @@ std::string without_pipe_ids(std::string_view text) {
 }
 
 PipeWriteError pipe_write_error(unsigned long code) {
-    // Windows' codes, here by number so that every system can test them.
+    // Hardcoded Win32 error codes so pipe_write_error() can be unit-tested on all platforms.
     constexpr unsigned long broken_pipe = 109;           // ERROR_BROKEN_PIPE
-    constexpr unsigned long no_data = 232;               // ERROR_NO_DATA: the pipe is being closed
+    constexpr unsigned long no_data = 232;               // ERROR_NO_DATA (pipe closing)
     constexpr unsigned long no_system_resources = 1450;  // ERROR_NO_SYSTEM_RESOURCES
     constexpr unsigned long working_set_quota = 1453;    // ERROR_WORKING_SET_QUOTA
     constexpr unsigned long not_enough_quota = 1816;     // ERROR_NOT_ENOUGH_QUOTA

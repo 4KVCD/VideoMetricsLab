@@ -1,5 +1,4 @@
-// A video's details read in ffprobe's JSON of its format and streams (ffprobe.h's
-// video_info_from_probe).
+// Parses VideoInfo metadata from ffprobe's format/streams JSON (ffprobe.h).
 
 #include "vml/ffprobe.h"
 
@@ -86,10 +85,8 @@ bool is_picture(const Json& stream) {
            (truthy(member(*disposition, "attached_pic")) || truthy(member(*disposition, "timed_thumbnails")));
 }
 
-// A stream tag, by its name in any case (Matroska writers differ), or else
-// by its name with a language: a Matroska tag given a language reaches
-// ffprobe as NAME-lang, as the statistics tags of a track with one (BPS-eng,
-// DURATION-eng, NUMBER_OF_FRAMES-eng: mkvmerge before v40, 2019).
+// Case-insensitive stream tag lookup, falling back to language-suffixed Matroska
+// statistics tags (e.g. BPS-eng, DURATION-eng from pre-v40 mkvmerge).
 const Json* tag(const Json& stream, std::string_view name) {
     const Json* tags = member(stream, "tags");
     if (tags == nullptr || !tags->is_object()) {
@@ -141,11 +138,8 @@ std::optional<double> clock_seconds(const Json* value) {
     return static_cast<double>(*hours * 3600 + *minutes * 60) + *seconds;
 }
 
-// The stream's own length. A Matroska file gives no stream duration, and the
-// container's is its longest stream's (an audio track running on after the
-// picture). Matroska writers record each track's length as a DURATION tag;
-// one longer than the container is stale (left by a remux that cut the
-// file) and is not used.
+// Returns stream duration, falling back to Matroska DURATION tag (ignored if
+// longer than the container, which indicates a stale tag after a cut) or container duration.
 double stream_duration(const Json& stream, double container) {
     const Json* duration = member(stream, "duration");
     if (truthy(duration)) {
@@ -186,23 +180,11 @@ long long stream_bit_rate(const Json& stream, double duration, long long file_si
     return tagged;
 }
 
-// Whether a file's statistics tags describe it. FFmpeg writes none of its own,
-// and copies its input's into what it writes, even through a re-encode, where
-// they can be far from the truth. Who wrote the file is its Matroska
-// WritingApp (`writing_app`, matroska_writing_app), not its ENCODER tag:
-// mkvmerge keeps its input's, so a file mkvmerge wrote, with statistics of its
-// own, from one FFmpeg made says "Lavf" there. Without the WritingApp (a file
-// not read, or not Matroska), the ENCODER tag says.
-//
-// In a file FFmpeg wrote, the tags are used only where they add up: every
-// stream but the attachments and cover art has its size, the streams but the
-// subtitles are the file but for its container's own bytes (at least 99.5 %
-// of it: a 2-hour Matroska film's are 0.3 %, and no more than all of it), and
-// the video is at least half of it. A stale set passes only where the new
-// video is at most 0.5 % of the file larger than the old: its rate is then at
-// most about 1 % off. The subtitles are left out because their sizes are their
-// packets' as read: a subtitle track may be stored compressed (zlib, as
-// mkvmerge stores PGS) and counted uncompressed, more than it takes in the file.
+// Returns whether Matroska statistics tags can be trusted. FFmpeg (Lavf) copies
+// stale input tags across re-encodes, so for Lavf-written files we require all
+// non-attachment/non-picture streams to have NUMBER_OF_BYTES, non-subtitle bytes
+// to sum to 99.5%-100% of file size, and video to be >= 50% of file size.
+// Subtitles are excluded because compressed PGS tracks report uncompressed bytes.
 bool statistics_are_true(const Json& streams, const Json& format, const Json& video,
                          const std::optional<std::string>& writing_app) {
     const Json* encoder = tag(format, "ENCODER");
@@ -261,14 +243,8 @@ struct VideoRate {
     bool estimated = false;   // the file's less what is not the video's
 };
 
-// The video's rate as the file's (`total`, over `container` seconds) less
-// its attachments (fonts, whose bytes FFmpeg gives as their extradata), then
-// less the container's own share of the rest (the sample's overhead), then
-// less every other stream: at its stated rate, else at its rate in the
-// sample (none where it has no packet there: a subtitle track with no line
-// in the first minutes). Cover art and thumbnails, which video_of skips
-// too, are left out: a picture or a few, not a stream with a rate.
-// Nothing where that leaves no rate.
+// Estimates video bitrate by subtracting attachments, sampled container overhead,
+// and all other streams' bitrates (stated or sampled) from total file bitrate.
 std::optional<long long> rate_less_the_rest(const Json& video, const Json& streams, long long total,
                                             double container, long long file_size, bool statistics,
                                             const PacketSample& sample) {
@@ -305,11 +281,8 @@ std::optional<long long> rate_less_the_rest(const Json& video, const Json& strea
     return rate > 0 ? std::optional(rate) : std::nullopt;
 }
 
-// The video stream's own rate where the file records it, or a raw stream's
-// (the file is the stream). Otherwise an estimate from the file's: with a
-// sample, rate_less_the_rest; without, the file's less its audio tracks'
-// stated rates when every one states one (with no audio, the file's). Where
-// neither gives one, the file's rate is all there is.
+// Resolves video stream bitrate: stated stream rate -> raw stream total ->
+// sample-based estimate -> total minus stated audio rates -> whole-file fallback.
 VideoRate video_bit_rate(const Json& video, const Json& streams, const Json& format, double duration,
                          bool raw_stream, const std::optional<PacketSample>& sample, bool statistics) {
     const long long file_size = whole(member(format, "size"));
@@ -364,13 +337,8 @@ double start_offset(const Json& stream, const Json& format) {
     return std::max(0.0, *stream_start - *file_start);
 }
 
-// The part of a Matroska video's length (as stream_duration took it) before
-// its first frame. Matroska's segment duration, and the DURATION tags
-// FFmpeg and mkvmerge write, run from the file's zero to the last frame's
-// end, so a video whose first frame comes at 0.125 s holds 0.125 s fewer
-// frames than its length says. Only a length equal to the container's is
-// taken to count from zero: a stream's own duration, or a tag shorter than
-// the container, may count from the first frame already.
+// Returns leading offset before frame 0 in Matroska files whose segment/DURATION
+// runs from 0 to the end of the last frame rather than from start_time.
 double matroska_lead_in(const Json& stream, const Json& format, double length, double container) {
     const bool matroska = string_member(format, "format_name").find("matroska") != std::string::npos;
     if (!matroska || truthy(member(stream, "duration"))) {

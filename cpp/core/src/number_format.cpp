@@ -14,8 +14,7 @@ namespace vml {
 
 namespace {
 
-// Text for NaN and the infinities, as Python writes them in both repr() and
-// "{:.2f}". (A C++ library may write "-nan(ind)" or the like instead.)
+// Formats NaN/Inf matching Python ("nan", "inf", "-inf") instead of platform-specific C++ output.
 const char* non_finite_text(double value) {
     if (std::isnan(value)) {
         return "nan";
@@ -23,8 +22,7 @@ const char* non_finite_text(double value) {
     return value > 0 ? "inf" : "-inf";
 }
 
-// A finite number's shortest round-trip digits and its decimal exponent:
-// 94.5 is digits "945", exponent 1 (9.45e+01).
+// Shortest round-trip significand digits and base-10 exponent (e.g. 94.5 -> "945", exp 1).
 struct ShortestDigits {
     bool negative;
     std::string digits;
@@ -32,12 +30,12 @@ struct ShortestDigits {
 };
 
 ShortestDigits shortest_digits(double value) {
-    char buffer[32];  // the longest is "-1.2345678901234567e-308"
+    char buffer[32];  // Longest scientific form is "-1.2345678901234567e-308" (24 chars).
     const auto [end, error] = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
     if (error != std::errc()) {
         throw std::runtime_error("a number could not be written as text");
     }
-    // The text is "[-]d[.ddd]e(+|-)xx".
+    // Parse "[-]d[.ddd]e(+|-)xx".
     std::string_view text(buffer, static_cast<std::size_t>(end - buffer));
     ShortestDigits result{false, {}, 0};
     if (text.front() == '-') {
@@ -51,7 +49,7 @@ ShortestDigits shortest_digits(double value) {
         }
     }
     const std::string_view exponent = text.substr(e + 1);
-    for (const char c : exponent.substr(1)) {  // the digits after the sign
+    for (const char c : exponent.substr(1)) {  // Exponent digits after '+' or '-'.
         result.exponent = result.exponent * 10 + (c - '0');
     }
     if (exponent.front() == '-') {
@@ -70,24 +68,20 @@ std::string python_repr(double value) {
     const std::string& digits = number.digits;
     std::string text = number.negative ? "-" : "";
 
-    // Python's rule (format_float_short in its pystrtod.c): the decimal point
-    // sits `point` places after the start of the digits, and exponent form is
-    // used when that is four or more places before the first digit (1.23e-05,
-    // not 0.0000123) or more than 16 after its start (1e+16, not
-    // 10000000000000000.0).
+    // Match Python's format_float_short (pystrtod.c): use fixed form when -4 < point <= 16, else scientific.
     const int point = number.exponent + 1;
     if (-4 < point && point <= 16) {
-        if (point <= 0) {  // 0.000123
+        if (point <= 0) {  // e.g. 0.000123
             text += "0." + std::string(static_cast<std::size_t>(-point), '0') + digits;
-        } else if (static_cast<std::size_t>(point) >= digits.size()) {  // 90.0, 1000.0
+        } else if (static_cast<std::size_t>(point) >= digits.size()) {  // e.g. 90.0, 1000.0
             text += digits + std::string(static_cast<std::size_t>(point) - digits.size(), '0') + ".0";
-        } else {  // 94.5
+        } else {  // e.g. 94.5
             text += digits.substr(0, static_cast<std::size_t>(point)) + "." +
                     digits.substr(static_cast<std::size_t>(point));
         }
         return text;
     }
-    // 1.5e-05, 1e+16: at least two exponent digits, always with its sign.
+    // Scientific form with explicit sign and at least 2 exponent digits (e.g. 1.5e-05, 1e+16).
     text += digits.front();
     if (digits.size() > 1) {
         text += "." + digits.substr(1);
@@ -109,8 +103,8 @@ std::string format_fixed(double value, int decimals) {
     if (!std::isfinite(value)) {
         return non_finite_text(value);
     }
-    // to_chars rounds from the number's exact binary value, as Python does.
-    char buffer[400];  // DBL_MAX has 309 digits before the point
+    // std::to_chars rounds from the exact binary value, matching Python's formatting.
+    char buffer[400];  // DBL_MAX has 309 integer digits.
     const auto [end, error] =
         std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::fixed, decimals);
     if (error != std::errc()) {
@@ -123,7 +117,7 @@ std::string format_general(double value, int digits) {
     if (!std::isfinite(value)) {
         return non_finite_text(value);
     }
-    // As printf's "%.*g", whose rules Python's "g" follows.
+    // Matches printf "%.*g" / Python "g" formatting.
     char buffer[64];
     const auto [end, error] =
         std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::general, digits);

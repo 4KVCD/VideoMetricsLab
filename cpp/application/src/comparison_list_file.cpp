@@ -24,8 +24,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// The file's format (docs/RESULTS_JSON.md, "The format of each file"):
-// `<kind>-<version>`, the version this one writes and reads.
+// Format identifier (`<kind>-<version>`); see docs/RESULTS_JSON.md.
 constexpr std::string_view format_kind = "comparison-list-";
 constexpr std::string_view format_name = "comparison-list-1";
 
@@ -49,8 +48,7 @@ Value value_of(const std::array<Choice<Value>, count>& choices, const std::strin
     return found->value;
 }
 
-// A model's word (--model's, --model-v1's, --model-hdr's) by the choice a
-// video saves, and back.
+// Converts between internal model choices and CLI/JSON model names.
 std::string model_word(const std::vector<ModelChoice>& choices, const std::string& choice) {
     const auto found = std::ranges::find(choices, choice, &ModelChoice::choice);
     if (found == choices.end() || found->word.empty()) {
@@ -74,8 +72,8 @@ std::filesystem::path path_in(const std::filesystem::path& folder, const std::st
 
 // ------------------------------------------------------------------ writing
 
-// The fields that say how an entry is measured, every one written, so that
-// a later version's other defaults do not change what a list compares.
+// Writes all measurement fields explicitly (including defaults) so future
+// default changes never alter a saved comparison list.
 void write_measure(Json& json, const ComparisonEntry& entry) {
     const VmafOptions& options = entry.options;
     json["metrics"] = entry.metrics;
@@ -90,15 +88,12 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
     const ComparedRange range = options.compared_range();
     json["range"] = {{"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (options.pair_leads().any()) {
-        // Only with a lead (a pair lined up at an offset, or a lead given), so that every other list stays as
-        // it was: without it the entry would be scored out of step.
+        // Omit when zero to keep non-lead lists compact and backward-compatible.
         json["lead_frames"] = {{"source", options.leads.source}, {"test", options.leads.test}};
     } else if ((options.source_lead_near > 0 || options.test_lead_near > 0) && !options.resample_test &&
                options.compared_range().whole()) {
-        // A lead given as a time, not lined up yet: kept as asked (a list holds its entries as asked, lined up
-        // when run), and only then, so that every other list stays as it was. Where its frames were found
-        // (the window's row once lined up), they are saved above, with the range lining up set; the time
-        // then says nothing more.
+        // Store an unresolved time-based lead only when exact frame leads have
+        // not yet been resolved by alignment.
         json["lead_seconds"] = options.source_lead_near > 0 ? Json{{"source", options.source_lead_near}}
                                                             : Json{{"test", options.test_lead_near}};
     }
@@ -118,9 +113,8 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
     }
 }
 
-// Whether `read` names the same comparison as `written`: the same entry, file
-// and links, and film grain choice. Options the file does not hold come
-// from the reader, so they are not compared.
+// Checks that a deserialized entry matches the written entry's identity, links,
+// and film grain choice (runtime-only options come from the reader and are ignored).
 bool reads_as_written(const ComparisonEntry& written, const ComparisonEntry& read) {
     return read.path == written.path && read.media_path == written.media_path &&
            read.film_grain_twin_of == written.film_grain_twin_of && read.cvvdp_display_of == written.cvvdp_display_of &&
@@ -166,7 +160,7 @@ LeftOutOfList prepare_list_for_saving(ComparisonList& list) {
         if (all_kept) {
             break;
         }
-        // The variants of what was left out go with it.
+        // Drop variants orphaned by entries removed above.
         const LeftOutOfList variants = place_variants_after_entries(list);
         left_out.without_original.insert(left_out.without_original.end(), variants.without_original.begin(),
                                          variants.without_original.end());
@@ -181,7 +175,7 @@ Json comparison_list_json(const ComparisonList& list) {
         json["reference_film_grain"] = word_of(film_grain_choices, *list.reference_film_grain);
     }
     json["metrics_named"] = list.metrics_named;
-    std::map<std::filesystem::path, int> ids;  // each entry's path: its id
+    std::map<std::filesystem::path, int> ids;  // Entry path -> 1-based JSON id.
     Json entries = Json::array();
     for (const ComparisonEntry& entry : list.entries) {
         const int id = static_cast<int>(entries.size()) + 1;
@@ -214,8 +208,8 @@ namespace {
 
 // ------------------------------------------------------------------ reading
 
-// Reads one list: each entry checked as it is read, its variants' paths made
-// as the planners make them (comparison_list.h), from the entries before it.
+// Deserializes and validates a comparison list, reconstructing synthetic
+// variant paths from previously read parent entries.
 class ListReader {
 public:
     ListReader(const std::filesystem::path& folder, const VmafOptions& run_options, const PerceptualBackends& backends)
@@ -331,8 +325,7 @@ private:
         return entry;
     }
 
-    // The entry before this one that `key` links it to, of the same video;
-    // none where there is no link.
+    // Resolves a parent-entry ID link (`key`) and verifies it refers to the same video.
     const ComparisonEntry* linked(const nlohmann::json& json, const char* key,
                                   const std::vector<ComparisonEntry>& before, const std::filesystem::path& video,
                                   const std::string& where) const {
@@ -429,9 +422,8 @@ private:
         options = options_for_metrics(std::move(options), entry.metrics);
     }
 
-    // A lead given as a time (lead_seconds): one video's, above 0, as the command line takes it, and with
-    // what the command line takes it with (its rules.cpp): no lead in frames and no range, which lining up
-    // sets. A resolution test, which has no lead, is refused after the resolution test is read.
+    // Parses an approximate time-based lead (`lead_seconds`), enforcing the
+    // same mutual-exclusion rules as the CLI (no `lead_frames`, no custom range).
     static void read_lead_time(const nlohmann::json& json, VmafOptions& options, const std::string& where) {
         options.source_lead_near = 0.0;
         options.test_lead_near = 0.0;
@@ -443,7 +435,7 @@ private:
             refuse(where + ": \"lead_seconds\" must be an object with one lead, \"source\" or \"test\"");
         }
         keys_known(*leads, {"source", "test"}, where + ": lead_seconds");
-        const auto lead = leads->begin();  // (named: GCC 13 takes a reference from a temporary's value() for a dangling one)
+        const auto lead = leads->begin();  // Named variable avoids a GCC 13 dangling-reference warning on value().
         const nlohmann::json& seconds = lead.value();
         if (!seconds.is_number() || !(seconds.get<double>() > 0) || !std::isfinite(seconds.get<double>())) {
             refuse(where + ": \"lead_seconds\" is a time above 0, in seconds");
@@ -515,7 +507,7 @@ private:
     const VmafOptions& run_options_;
     const PerceptualBackends& backends_;
     std::filesystem::path reference_;
-    std::map<long long, std::size_t> ids_;  // each id: its entry's place
+    std::map<long long, std::size_t> ids_;  // Entry id -> index in `before`.
 };
 
 }  // namespace

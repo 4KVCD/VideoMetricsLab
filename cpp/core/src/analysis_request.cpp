@@ -18,8 +18,7 @@ namespace vml {
 
 namespace {
 
-// A custom VMAF model file's identity, which its requests are filed under: its resolved path, size and modification
-// time, or the path alone when the file cannot be read.
+// Identity string for a custom VMAF model file: canonical path + size + mtime (or path alone if unreadable).
 std::string custom_model_identity(const std::string& path) {
     const std::filesystem::path resolved = identity_path(platform::path_from_text(path));
     const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);
@@ -34,9 +33,8 @@ nlohmann::json ComparisonRecipe::identity() const {
         {"crop_mode", crop_mode_text(crop_mode)},
         {"scale_direction",
          scale_direction == ScaleDirection::source_to_distorted ? "source_to_distorted" : "distorted_to_source"},
-        // The range's end under the duration limit's name, a number of
-        // seconds as it was (30.0; 0.0: to the end): every comparison saved
-        // before ranges keeps its identity, a limit being a range from 0.
+        // Keep the legacy "duration_limit" key (0.0 = to the end) so pre-range
+        // saved comparisons preserve identical cache keys.
         {"duration_limit", static_cast<double>(range_end)},
         {"resample_test", resample_test ? nlohmann::json{{"width", resample_test->width},
                                                          {"label", resample_test->label}}
@@ -55,15 +53,14 @@ nlohmann::json ComparisonRecipe::identity() const {
         identity["range_start"] = static_cast<double>(range_start);
     }
     if (range_unit != RangeUnit::seconds) {
-        // Only here: every range of seconds keeps the identity it had.
+        // Omit for seconds so existing seconds-based saved comparisons keep their identity.
         identity["range_unit"] = range_unit_text(range_unit);
     }
     if (!resample_test && scale_algorithm != VmafOptions{}.scale_algorithm) {
         identity["scale_algorithm"] = scale_algorithm;
     }
     if (resample_test && resample_test->scaler != default_resample_scaler) {
-        // Another scaling algorithm makes another test video; with the
-        // default, every test saved before keeps its identity.
+        // Omit default scaler so existing saved resolution tests keep their identity.
         identity["resample_test"]["scaler"] = resample_test->scaler;
     }
     if (!film_grain.is_null()) {
@@ -76,11 +73,11 @@ nlohmann::json ComparisonRecipe::identity() const {
         identity["monochrome_h264"] = true;
     }
     if (leads.any() && !resample_test) {
-        // Only here: no comparison with a lead was saved before.
+        // Omit when zero so existing comparisons without leads keep their identity.
         identity["lead_frames"] = {{"source", leads.source}, {"distorted", leads.test}};
     }
     if (test_raw) {
-        // Only here: no comparison of a raw stream was saved before.
+        // Omit for non-raw files so existing comparisons keep their identity.
         identity["test_rate"] = std::round(test_rate * 1000.0) / 1000.0;
     }
     return identity;
@@ -101,13 +98,11 @@ const MetricRequestSpec* AnalysisRequest::metric(const std::string& key) const {
 FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample) {
     const bool subsampled = n_subsample > 1;
     if (!metric_definition(key).ffmpeg_binding) {
-        // CVVDP: GPU only (Vship), and every frame: the display and whether
-        // frames fill it are part of what the score means.
+        // CVVDP always runs on every frame (full coverage).
         return key == "cvvdp" ? FrameCoverage{"full", 1}
                               : FrameCoverage{subsampled ? "sampled" : "full", n_subsample};
     }
-    // libvmaf's metrics share its subsampling; XPSNR alone is scored every
-    // frame by its own filter.
+    // libvmaf metrics share `n_subsample`; standalone XPSNR always scores every frame.
     const bool libvmaf_requested = std::any_of(metric_keys.begin(), metric_keys.end(), [](const std::string& asked) {
         return metric_definition(asked).ffmpeg_binding.has_value() && asked != "xpsnr";
     });
@@ -118,8 +113,8 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
                                  const PerceptualBackends& perceptual_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted) {
     AnalysisRequest request;
-    // Leads by hand and no range: the shared frames after them are what the run scores (pair_setup), so they
-    // are what its saved scores are found by.
+    // Manual leads with no explicit range score the overlapping span (pair_setup),
+    // so normalize the recipe range to match saved scores.
     VmafOptions ranged;
     if (const std::optional<ComparedRange> common =
             lead_common_range(source, distorted, options.compared_range(), options.pair_leads())) {
@@ -133,7 +128,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     request.recipe.range_start = used.range_start;
     request.recipe.range_end = used.range_end;
     request.recipe.resample_test = options.resample_test;
-    // The whole videos are one comparison however a range would be counted.
+    // Full-video comparisons share one identity regardless of range_unit.
     request.recipe.range_unit = used.compared_range().whole() ? RangeUnit::seconds : used.range_unit;
     request.recipe.leads = options.pair_leads();
     if (options.crop_mode == CropMode::manual) {
@@ -167,9 +162,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
         spec.key = key;
         if (!definition.ffmpeg_binding) {
             spec.backend_id = "perceptual";
-            // Vship-fast's scores apart from stock Vship's, whose Vulkan, HIP and
-            // CUDA builds share theirs (score_identity.h), by the build that
-            // calculates here: 5.1.2's where Vship-fast can use no GPU.
+            // Keep Vship-fast scores separate from stock Vship 5.1.x (Vulkan/HIP/CUDA).
             const bool vship51 = vship_build_in_use(options.vship_build) != VshipBuild::fast;
             if (key == "cvvdp") {
                 spec.parameters = cvvdp.parameters();
@@ -188,9 +181,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
         spec.backend_id = "ffmpeg";
         spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
         if (uses_vmaf_model(key)) {
-            // Only what decides the score: an explicit or bundled choice is
-            // the model that runs, while Auto's model is known only once the
-            // size compared at is, and is recorded with the score instead.
+            // Auto/custom models resolve at run time and are stored in score provenance instead.
             const std::string& choice = options.model_choice;
             const bool chosen_by_the_run = choice == auto_model_choice || choice == custom_model_choice;
             spec.parameters = {{"model", chosen_by_the_run ? std::string() : choice},
@@ -212,7 +203,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
 }
 
 std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& options, const CvvdpSettings& cvvdp) {
-    std::vector<std::string> ffmpeg;      // every FFmpeg metric, in the registry's order
+    std::vector<std::string> ffmpeg;      // all frame-based FFmpeg metrics in registry order
     std::vector<std::string> perceptual;  // SSIMULACRA2, Butteraugli, CVVDP
     for (const MetricDefinition& metric : metrics()) {
         if (metric.ffmpeg_binding && metric.kind == MetricKind::frame) {
@@ -223,9 +214,9 @@ std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& optio
         }
     }
     std::vector<MetricRequestSpec> specs;
-    std::set<std::string> found;  // each identity once, the first time it comes
+    std::set<std::string> found;  // deduplicate by serialized identity
     for (const std::vector<std::string>& keys : {ffmpeg, std::vector<std::string>{"xpsnr"}, perceptual}) {
-        // Only the metrics' requests, which the videos' film grain is not part of.
+        // Film grain belongs to the recipe, not individual metric specs.
         for (MetricRequestSpec& spec : analysis_request(options, keys, {}, cvvdp, VideoInfo{}, VideoInfo{}).metrics) {
             if (found.insert(spec.identity().dump()).second) {
                 specs.push_back(std::move(spec));
@@ -254,7 +245,7 @@ std::optional<IdentityParts> identity_parts(const std::string& identity) {
         const std::string time_text = identity.substr(time + 1);
         IdentityParts parts;
         if (size_text.empty() || size_text[0] == '-') {
-            return std::nullopt;  // -1: not read
+            return std::nullopt;  // -1 sentinel for unreadable file
         }
         parts.size = std::stoull(size_text, &used);
         if (used != size_text.size()) {
@@ -280,11 +271,9 @@ bool same_size_and_time(const std::string& a, const std::string& b) {
     if (first->modified_ns == second->modified_ns) {
         return true;
     }
-    // Apart only where a disk or tool kept one to its grain: FAT, exFAT,
-    // HFS+, zip and 1 s tools all stamp whole hundredths of a second, and an
-    // NTFS or APFS write lands on one once in 100,000. Else a file written
-    // within 2 s of the one scored (a copy saved a second later, damaged in
-    // its middle) would pass.
+    // Allow up to 2 s drift only when at least one timestamp has coarse (>=10 ms)
+    // granularity (FAT/exFAT/HFS+/zip/1 s tools), avoiding false matches on
+    // high-precision NTFS/APFS files rewritten within 2 s.
     constexpr long long grain_ns = 2'000'000'000LL;
     constexpr long long hundredth_ns = 10'000'000LL;
     const bool coarse = first->modified_ns % hundredth_ns == 0 || second->modified_ns % hundredth_ns == 0;

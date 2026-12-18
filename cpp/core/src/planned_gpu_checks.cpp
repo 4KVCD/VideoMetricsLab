@@ -51,9 +51,9 @@ bool gpu_checks_ready(const GpuChecks& checks) {
 }
 
 void run_gpu_checks(const GpuChecks& checks) {
-    // One thread per kind of check, so that the run waits for the longest rather than their sum; the futures'
-    // ends wait for every one. The Vship builds share one, in their order: a process that probes without a child
-    // can load only one Vship build, and the first in the order is the one a run uses by default.
+    // Run each probe family in parallel so startup waits only for the slowest one.
+    // Vship builds run sequentially on one thread because an in-process probe can only
+    // load one Vship library at a time (default build first).
     std::vector<std::future<void>> running;
     if (!checks.vship.empty()) {
         running.push_back(std::async(std::launch::async, [builds = checks.vship] {

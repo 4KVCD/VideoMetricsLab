@@ -62,10 +62,8 @@ GpuAttempt::GpuAttempt(const GpuPlan& plan, int n_subsample) : state_(std::make_
     s.distorted->start();
     s.reference->start();
     s.started = s.starting.get_future().share();
-    // The scorer is built on the feeder thread, while the FFmpegs start and
-    // decode their first frames: starting a GPU scorer (its Vulkan device,
-    // pipelines and memory) takes about 0.1 s, which used to come before
-    // the FFmpegs were even started.
+    // Construct the scorer on the feeder thread so GPU init (~0.1 s) overlaps
+    // with FFmpeg process startup and initial frame decoding.
     s.feeder = std::thread([this, plan, n_subsample] { feed(plan, n_subsample); });
 }
 
@@ -116,8 +114,7 @@ std::pair<std::vector<std::string>, std::vector<std::string>> GpuAttempt::output
     return gpu_output_args(s.distorted->path(), s.reference->path());
 }
 
-// Frame N of the test video with frame N of the source, until either video
-// ends (frame_sync.frame_pairs).
+// Pairs frame N of distorted with frame N of reference until either stream ends.
 void GpuAttempt::feed_pairs() {
     State& s = *state_;
     StreamReader& test = *s.distorted;
@@ -152,9 +149,7 @@ void GpuAttempt::feed(const GpuPlan& plan, int n_subsample) {
     try {
         start_scorer(plan, n_subsample);
     } catch (...) {
-        // Kept apart from a scoring failure: the caller rethrows it as it
-        // is (wait_started), as when the scorer was built before the
-        // FFmpegs. Closing the pipes ends them.
+        // Propagate startup errors directly via wait_started() and close pipes to stop FFmpeg.
         s.starting.set_exception(std::current_exception());
         stop();
         return;
@@ -195,11 +190,9 @@ std::optional<PairScores> GpuAttempt::finish(bool ffmpeg_succeeded) {
     s.scorer.reset();  // its GPU memory, before anything else runs
     s.beside.reset();
     wait_started();  // a scorer that could not start fails the run as it is
-    // Frames cut short where FFmpeg failed are that failure, which the
-    // caller reports and tries another decode plan for.
+    // Ignore FramesCutError when FFmpeg failed (the caller handles FFmpeg's error/fallback).
     if (s.error && !(holds<FramesCutError>(s.error) && !ffmpeg_succeeded)) {
-        // CIEDE2000's or CAMBI's on the GPU failing partway, which the run answers by making the pass again
-        // (score_plan_or_again in gpu_pass.cpp): it must reach it as it is.
+        // Preserve GpuMetricsFailed so gpu_pass.cpp can retry the pass without GPU metrics.
         if (holds<GpuMetricsFailed>(s.error)) {
             std::rethrow_exception(s.error);
         }

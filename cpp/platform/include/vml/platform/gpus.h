@@ -1,4 +1,4 @@
-// The GPUs the system lists, what their decoders take, and their drivers.
+// GPU enumeration, hardware decoder capabilities, and driver-version fingerprinting.
 #pragma once
 
 #include <cstdint>
@@ -10,68 +10,58 @@
 
 namespace vml::platform {
 
-// The PCI vendor IDs of the GPU makers the app knows. AMD's GPUs report
-// either of its two.
+// PCI vendor IDs for supported GPU vendors (AMD uses two vendor IDs).
 inline constexpr unsigned nvidia_pci_vendor = 0x10DE;
 inline constexpr unsigned intel_pci_vendor = 0x8086;
 inline constexpr unsigned amd_pci_vendors[] = {0x1002, 0x1022};
 
-// The PCI vendor IDs of the hardware GPUs DirectX lists (Windows only; empty
-// elsewhere). With
-// VML_GPU_VENDOR set to nvidia, intel or amd, only that maker's, as on a PC
-// with no other: for testing one maker's route on a PC that has several
-// (CUDA_VISIBLE_DEVICES and VK_LOADER_DRIVERS_DISABLE hide the others from
-// CUDA and Vulkan).
+// Returns PCI vendor IDs of hardware GPUs enumerated by DXGI (Windows only;
+// empty on macOS/Linux). If VML_GPU_VENDOR is set to nvidia, intel, or amd,
+// filters to that vendor so single-vendor paths can be tested on multi-GPU PCs
+// (paired with CUDA_VISIBLE_DEVICES and VK_LOADER_DRIVERS_DISABLE).
 std::vector<unsigned> gpu_vendor_ids();
-// Whether this system lists its GPUs in gpu_vendor_ids: Windows does; on
-// macOS and Linux the list is empty whatever GPU there is.
+// Returns true on platforms where gpu_vendor_ids() enumerates hardware GPUs
+// (Windows); false on macOS/Linux where it always returns empty.
 bool lists_gpus();
 
-// DirectX's number for the GPU that Video Compare decodes and draws on: 0,
-// the first, unless VML_GPU_VENDOR names another maker's; nothing when it
-// names a maker with no GPU here (as with no GPU, none to draw on).
+// Returns the DXGI adapter index for Video Compare (0 unless VML_GPU_VENDOR
+// selects another vendor, or std::nullopt if no adapter matches that vendor).
 std::optional<unsigned> first_gpu_adapter();
-// A hardware GPU as DirectX lists it: its adapter number, its maker's PCI
-// vendor ID and its name ("AMD Radeon(TM) Graphics").
+// Metadata for a hardware GPU reported by DXGI.
 struct GpuAdapter {
     unsigned index = 0;
     unsigned vendor_id = 0;
     std::string name;
-    // Windows' locally unique identifier of the adapter (its LUID's 8 bytes
-    // as they are in memory), which CUDA also reports for its GPUs; 0 where
-    // it is not known.
+    // Windows adapter LUID (raw 8 bytes), also reported by CUDA for matching
+    // adapters; 0 if unavailable.
     std::uint64_t luid = 0;
 };
-// The hardware GPUs DirectX lists, in its order, as gpu_vendor_ids lists them
-// (only VML_GPU_VENDOR's maker's when it is set), but for Windows' Basic
-// Render Driver. None on other systems.
+// Returns hardware GPUs in DXGI order (filtered by VML_GPU_VENDOR if set),
+// excluding Microsoft's Basic Render Driver. Empty on non-Windows platforms.
 std::vector<GpuAdapter> gpu_adapters();
-// What no program holds now of the memory of its own that the GPU `luid` (GpuAdapter's) has, in bytes: Task Manager's
-// "Dedicated GPU memory", read in microseconds. Nothing where it is not known: other systems, or a GPU with none.
+// Returns currently free dedicated GPU memory in bytes for adapter `luid`
+// (matching Task Manager's "Dedicated GPU memory", queried via D3DKMT in
+// microseconds). Returns std::nullopt on non-Windows or GPUs without dedicated VRAM.
 std::optional<std::uint64_t> gpu_free_memory(std::uint64_t luid);
-// The codecs, as FFmpeg names them (h264, hevc, vp9, av1, vc1, mpeg2video),
-// for which the GPU that FFmpeg's D3D11VA decoding uses (adapter `adapter`,
-// or D3D11's default adapter, which FFmpeg takes when given none) offers one
-// of the decoder profiles FFmpeg decodes them with. Nothing where that cannot
-// be known: other systems, or no D3D11 video device.
+// Returns the FFmpeg codec names (h264, hevc, vp9, av1, vc1, mpeg2video)
+// supported by D3D11VA on `adapter` (or the default D3D11 adapter if unset).
+// Returns std::nullopt on non-Windows or if no D3D11 video device is available.
 std::optional<std::set<std::string>> d3d11va_codecs(std::optional<unsigned> adapter);
 
-// What tells this PC's GPUs and their drivers apart, read without loading
-// Vulkan or CUDA, for the GPU checks whose passes are kept between starts
-// (gpu_checks.h): any change to them makes the checks run again.
+// Snapshot of installed GPUs and driver files collected without loading Vulkan
+// or CUDA, used to invalidate cached GPU probe results (gpu_checks.h) whenever
+// hardware or drivers change.
 struct GpuDriverFacts {
-    // One line for each hardware GPU, in the system's order: its name, PCI
-    // IDs and driver version (macOS: the system's build, whose drivers it is).
+    // One summary line per hardware GPU in system order: name, PCI IDs, and
+    // driver version (on macOS, OS build and Mac model).
     std::vector<std::string> gpus;
-    // The JSON manifests the Vulkan loader reads, of its drivers and of the
-    // layers it loads unasked; each names a library (gpu_checks.cpp).
+    // Vulkan ICD and implicit-layer JSON manifest paths read by the Vulkan loader.
     std::vector<std::filesystem::path> vulkan_manifests;
-    // Other driver files the checks load, where present: the Vulkan loader,
-    // NVIDIA's CUDA driver.
+    // Additional driver binaries loaded by probes (e.g. vulkan-1.dll, nvcuda.dll).
     std::vector<std::filesystem::path> driver_files;
 };
-// Nothing where they cannot be told (Linux, or no hardware GPU listed, as in
-// a remote session): the checks then run at every start.
+// Returns std::nullopt when driver state cannot be fingerprinted (Linux, or no
+// hardware GPUs present such as in a remote session), forcing fresh probes on startup.
 std::optional<GpuDriverFacts> gpu_driver_facts();
 
 }  // namespace vml::platform

@@ -12,7 +12,7 @@ namespace vml::cli {
 
 namespace {
 
-// A path cell as a path: relative to the list's folder where it is relative.
+// Resolves a CSV path cell relative to `folder` unless already absolute.
 std::filesystem::path path_in(const std::string& cell, const std::filesystem::path& folder) {
     const std::filesystem::path path = python_path(cell);
     return path.is_absolute() ? path : folder / path;
@@ -26,7 +26,7 @@ BatchRow row_of(const CsvRow& row, const std::vector<std::string>& columns, cons
         const std::string& column = columns[index];
         std::string cell(python_strip(row.fields[index]));
         if (column.empty()) {
-            continue;  // a column without a name, as a spreadsheet's empty ones
+            continue;  // Ignore unnamed trailing spreadsheet columns.
         }
         if ((column == "reference" || column == "test") && cell.empty()) {
             throw std::runtime_error("line " + std::to_string(row.line) + ": no " + column);
@@ -34,7 +34,7 @@ BatchRow row_of(const CsvRow& row, const std::vector<std::string>& columns, cons
         if (column == "reference") {
             batch_row.reference = path_in(cell, folder);
         } else if (column == "test") {
-            // A pattern too: relative to the list's folder, as a path is.
+            // Resolve glob patterns relative to `folder` just like literal paths.
             batch_row.test = platform::path_text(path_in(cell, folder));
         } else if (column == "sequence") {
             batch_row.sequence = std::move(cell);
@@ -56,7 +56,7 @@ std::vector<BatchGroup> read_batch_file(std::string_view text, const std::filesy
         }
         const std::vector<std::string> columns = csv_columns(rows.front(), {"reference", "test"});
         std::vector<BatchGroup> groups;
-        std::vector<std::string> group_files;  // each group's reference, resolved()
+        std::vector<std::string> group_files;  // Canonicalized reference path per group.
         for (std::size_t index = 1; index < rows.size(); ++index) {
             BatchRow row = row_of(rows[index], columns, folder);
             const std::string file = resolved(row.reference);

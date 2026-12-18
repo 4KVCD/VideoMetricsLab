@@ -1,6 +1,5 @@
-// Video Compare's keys in large type, on its black screen under the message
-// (FrameView, frame_compare_panel.h): each key drawn as a key, next to what
-// it does.
+// Large keycap cheat-sheet shown beneath the status message on Video Compare's
+// empty/overlay screen (FrameView, frame_compare_panel.h).
 #pragma once
 
 #include <QFrame>
@@ -14,15 +13,13 @@ class QLabel;
 
 namespace vml::app {
 
-// One of Video Compare's keys (or a pair, ← →) and what it does.
+// One shortcut entry (one or more keycaps and their action description).
 struct KeyRow {
     std::vector<QString> keys;
     QString action;
 };
 
-// Video Compare's main keys as its guide shows them, from the keys in use
-// (key_bindings.h): the source, the test video, play and pause, the worst
-// frames. An action with no key is left out.
+// Returns primary Video Compare shortcuts currently bound (omitting unbound actions).
 std::vector<KeyRow> video_compare_keys();
 
 class KeyGuide : public QFrame {
@@ -30,17 +27,16 @@ class KeyGuide : public QFrame {
 
 public:
     explicit KeyGuide(QWidget* parent = nullptr);
-    // Takes the largest of its text sizes at which it fits in `room`.
+    // Picks the largest preset font scale that fits within `room`.
     void fit(QSize room);
-    // In the theme's colours (the tab's screen with nothing to compare), or
-    // light on black (the default: on the video's black screen).
+    // Uses theme palette colors when true (empty tab), or light-on-dark when false (over video surround).
     void set_themed(bool themed);
 
 protected:
     void changeEvent(QEvent* event) override;
 
 private:
-    // The rows from the keys in use (again, when Settings changes them).
+    // Rebuilds keycap rows from the current key bindings.
     void build_rows();
     void add_row(int row, const std::vector<QString>& keys, const QString& action);
     void set_scale(double scale);
@@ -50,9 +46,9 @@ private:
     std::vector<QLabel*> keys_;
     std::vector<QLabel*> actions_;
     QSize room_;
-    double scale_ = 0;  // the text's size, as a multiple of the window's
+    double scale_ = 0;  // Current font scale factor relative to parent font.
     bool themed_ = false;
-    bool restyling_ = false;  // in show_look: its own palette changes
+    bool restyling_ = false;  // Re-entrancy guard during show_look() palette updates.
 };
 
 }  // namespace vml::app

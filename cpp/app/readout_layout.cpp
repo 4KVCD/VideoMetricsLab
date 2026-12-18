@@ -11,21 +11,19 @@ namespace vml::app {
 
 namespace {
 
-// Stands in for a value when sizing a readout column, so that a column's
-// width doesn't depend on the value under the pointer. A score can be wider
-// (SSIMULACRA2 below -99.99): its line alone then goes on further right.
+// Representative sample value used to size metric columns stably without
+// jittering as the pointer moves.
 constexpr double widest_sample = -88.88;
 
-// How long a text is in characters, not UTF-16 units.
+// Code-point length of `text` (independent of UTF-16 surrogate pairs).
 int length_of(const QString& text) { return static_cast<int>(text.toUcs4().size()); }
 
-// `text` filled with spaces on the right to `width` characters.
 QString pad_right(const QString& text, int width) {
     const int missing = width - length_of(text);
     return missing > 0 ? text + QString(missing, ' ') : text;
 }
 
-// Between "VMAF=93.21" and the other metrics' fields.
+// Separator between the primary metric and secondary metric columns.
 const QString readout_bar = QStringLiteral("  |  ");
 
 QString trimmed_right(QString text) {
@@ -51,7 +49,7 @@ void ReadoutLayout::set_lines(std::vector<QString> labels, const std::vector<con
     main_width_ = std::max(field_width(*metric_), length_of(app::tr("no {metric}", {{"metric", qt_text(metric_->label)}})));
     columns_.clear();
     if (compact) {
-        return;  // the metric shown alone
+        return;  // Compact mode shows only the primary metric.
     }
     for (const MetricDefinition* metric : others) {
         columns_.emplace_back(metric, field_width(*metric));
@@ -66,17 +64,14 @@ void ReadoutLayout::fit_rows(int room, int most) {
 }
 
 ReadoutLayout::Rows ReadoutLayout::rows_in(int room) const {
-    // Where a line's other metrics go on to a row of their own, for the
-    // room there is for the readout now (Metric Graphs' 20-odd metrics
-    // ran past its right edge). The same rows for every line, so that the
-    // columns still line up: every row is laid out from the widest prefix.
+    // Wrap secondary metric columns uniformly across all series using the
+    // widest prefix so columns stay aligned vertically.
     int start = 0;
     for (const QString& label : labels_) {
         start = std::max(start, length_of(prefix(label, 8'888'888, 0.0)));
     }
     start += main_width_ + length_of(readout_bar);
-    // The rows after the first start under the first's fields, or further
-    // left where long names leave no room there for the widest field.
+    // Align continuation rows under the first secondary field (clamped if long names leave too little room).
     int widest = 0;
     for (const auto& [metric, width] : columns_) {
         widest = std::max(widest, width);
@@ -101,10 +96,9 @@ QString ReadoutLayout::time_line(double time) {
 }
 
 QString ReadoutLayout::prefix(const QString& label, int frame, double time) const {
-    // The fields before a value, aligned across the lines: the series' name
-    // padded to the longest, so that the columns after it do not zig-zag.
+    // Pad series label to `series_width_` so subsequent columns align across rows.
     const QString series = pad_right("[" + label + "]", series_width_);
-    if (compact_) {  // the time is the readout's first line's alone
+    if (compact_) {  // Compact mode puts time on the shared header line only.
         if (metric_->kind == MetricKind::sequence) {
             return app::tr("{series}  second from frame {frame:>6}   ", {{"series", series}, {"frame", frame}});
         }
@@ -125,10 +119,7 @@ QString ReadoutLayout::timed_frame_line(int frame, double time) {
 
 ReadoutLine ReadoutLayout::row(const QString& prefix, std::optional<double> value,
                                const std::map<std::string, std::optional<double>>& others) const {
-    // One line's readout: the shared fields, this page's metric and "|", then
-    // the other metrics, each padded to a width set by the metric, not
-    // by the value, so that the columns line up. A line without a column's
-    // value leaves it blank rather than shifting the rest along.
+    // Format primary metric + fixed-width secondary metric columns (blank when absent).
     const QString label = qt_text(metric_->label);
     const QString main =
         value ? label + "=" + qt_text(metric_->format_value(*value)) : app::tr("no {metric}", {{"metric", label}});
@@ -156,10 +147,8 @@ QString ReadoutLayout::difference_line(const QString& first, const QString& seco
 }
 
 QString ReadoutLayout::shown(const ReadoutLine& line) const {
-    // Its other metrics in rows at rows_.breaks, the rows after the first
-    // indented to where its fields start, at most rows_.indent; less where a
-    // score wider than its column would go past the room. A row with no field
-    // filled (a metric this line lacks) is left out.
+    // Join secondary fields across `rows_.breaks`, indenting continuation rows
+    // and omitting empty continuation rows for series missing those metrics.
     QStringList rows;
     const int indent = std::min(length_of(line.text), rows_.indent);
     for (std::size_t row = 0; row < rows_.breaks.size(); ++row) {

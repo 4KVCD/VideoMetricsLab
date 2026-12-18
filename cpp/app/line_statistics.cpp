@@ -12,9 +12,7 @@ namespace vml::app {
 
 namespace {
 
-// The statistics as the table and the exported image show them, at the
-// metric's precision: mean, median, standard deviation, minimum, maximum,
-// then the worst frames' tail.
+// Formats summary statistics (mean, median, stdev, min, max, worst-tail percentiles) at the metric's precision.
 std::vector<QString> summary(const ScoreStats& stats, const MetricDefinition& metric) {
     std::vector<QString> cells;
     for (const double value : {stats.mean, stats.median, stats.stdev, stats.minimum, stats.maximum,
@@ -62,20 +60,18 @@ ExportTable export_table(const std::vector<LineStatistics>& lines, const MetricD
     if (lines.empty()) {
         return {};
     }
-    // The statistics' own names, in English whatever the language.
+    // Keep statistical column names in English across locales.
     std::vector<QString> headers{app::tr("Series"), "Mean", "Median", "StDev", "Min", "Max"};
     for (const char* share : tail_shares) {
         headers.push_back(QString::fromLatin1(share) + (worst_is_high(metric) ? " High" : " Low"));
     }
-    // The metric's bands, not the first line's: a line with no scored frame
-    // has none.
+    // Derive threshold headers from the metric definition (an unscored series has empty thresholds).
     for (const Threshold& threshold : metric.thresholds) {
         headers.push_back(threshold_label(threshold));
     }
     const bool per_video = metric.kind == MetricKind::sequence;
     if (per_video) {
-        // The first statistic would be the mean of the seconds, which is not
-        // CVVDP's score: the whole video's JOD takes its place.
+        // Replace Mean with Whole video for sequence metrics (CVVDP's JOD is not the mean of its seconds).
         headers[1] = app::tr("Whole video");
     }
     std::vector<std::tuple<QString, VideoLook, std::vector<QString>>> rows;

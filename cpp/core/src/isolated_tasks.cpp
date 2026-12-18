@@ -1,5 +1,4 @@
-// The child's side of a process of its own (isolated.h): becoming a child, its messages to
-// its parent, and the tasks it can run.
+// Child-process side of isolated.h: child initialization, parent messaging, and task dispatch.
 
 #include "isolated_parts.h"
 
@@ -45,8 +44,8 @@ using namespace isolated_parts;
 
 namespace {
 
-// The child's side: its parent's ask to stop (isolated_stop_token). Never destroyed: the thread that cancels it may
-// do so while this process exits.
+// Child-side cancellation token triggered when the parent signals stdin. Intentionally leaked
+// so the stdin listener thread can safely cancel it during process exit.
 CancelToken& stop_token() {
     static CancelToken* const token = new CancelToken;
     return *token;
@@ -59,7 +58,7 @@ const CancelToken& isolated_stop_token() { return stop_token(); }
 void send_isolated_message(const nlohmann::json& message) {
     const std::string line =
         std::string(message_mark) + message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
-    // One line at a time: the run's threads say their statuses and logs at once (DetectionStatus's thread)
+    // Serialize writes so concurrent status/log threads do not interleave partial JSON lines.
     static std::mutex writing;
     const std::lock_guard lock(writing);
     platform::write_text(platform::Stream::output, line);
@@ -67,27 +66,25 @@ void send_isolated_message(const nlohmann::json& message) {
 
 namespace {
 
-// Makes this process a child (its files are given with its task: report_crashes_to).
+// Configures this process as an isolated child (crash suppression, job group, log forwarding, stdin cancel).
 void become_child() {
-    platform::crash_quietly();  // its parent reports a crash; no dialog waits for the user
-    // What it starts (FFmpeg) is ended and paused with it, by its parent's
-    // Cancel and Pause.
+    platform::crash_quietly();  // Suppress OS crash dialogs; parent logs the crash.
+    // Put subprocesses (e.g. FFmpeg) in this job group so parent Cancel/Pause propagates to them.
     platform::start_programs_in_this_group();
-    // Its log's lines go to the app that started it, which writes them.
+    // Forward log entries to the parent process over stdout.
     app_log::forward_lines([](int level, std::string_view name, std::string_view text) {
         send_isolated_message({{"log", {{"name", std::string(name)}, {"level", level}, {"text", std::string(text)}}}});
     });
-    // Its parent asks it to stop by a line on its standard input (ChildProcess::ask_to_stop), or its end.
+    // Trigger stop_token() when the parent writes to or closes stdin (ChildProcess::ask_to_stop).
     platform::on_standard_input([] { stop_token().cancel(); });
 }
 
-// Where a crash happened, for the parent to put in its log (from `folder`): a crash ends this process before it
-// could send anything.
+// Writes crash stack traces into `folder` so the parent can log them after an unexpected exit.
 void report_crashes_into(const std::filesystem::path& folder) {
     platform::report_crashes_to(folder / crash_report_name);
 }
 
-// A child started ahead's warm-up (ChildWarmUp). What fails is left to the task's own first use, which reports it.
+// Pre-warms GPU drivers in a standby child; errors are ignored here and reported on actual task use.
 void warm_up(ChildWarmUp what) {
     if (what.vulkan) {
         try {
@@ -95,7 +92,7 @@ void warm_up(ChildWarmUp what) {
         } catch (const std::exception&) {
         }
     }
-    // Whatever the task: a CPU pass may decode with VideoToolbox too. Nothing off a Mac (hardware_decoding.h).
+    // Always warm VideoToolbox on macOS (CPU passes may still use it for decoding); no-op elsewhere.
     warm_video_toolbox();
 }
 
@@ -114,16 +111,16 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
 int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_path,
                      std::span<const IsolatedTask> more_tasks) {
     become_child();
-    // Opened at once: its parent made the pipe before starting it, and holds its writing end.
+    // Open the handoff pipe created by the parent before launching this child.
     std::ifstream tasks(platform::path_from_text(pipe_path), std::ios::binary);
     std::string task;
     std::string folder;
     {
-        // The task waits for the warm-up (the future's end), as it would for its own first use of the drivers.
+        // Overlap driver warm-up with waiting on the pipe; wait for warm-up to finish before running the task.
         const std::future<void> warming =
             std::async(std::launch::async, [what = warm_up_from(warm_up_argument)] { warm_up(what); });
         if (!tasks || !std::getline(tasks, task) || task.empty() || !std::getline(tasks, folder) || folder.empty()) {
-            return 0;  // its parent closed the pipe: not needed
+            return 0;  // Parent closed the pipe without assigning a task.
         }
     }
     const std::filesystem::path files = platform::path_from_text(folder);
@@ -134,7 +131,7 @@ int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_
 
 namespace {
 
-// The app's tasks: the GPU probes, the passes and the picture feed.
+// Built-in isolated tasks: GPU probes, scoring passes, and picture feeds.
 constexpr IsolatedTask app_tasks[] = {
     {"vulkan-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
@@ -194,12 +191,12 @@ constexpr IsolatedTask app_tasks[] = {
      [](const nlohmann::json& request, const std::filesystem::path&) {
          return picture_feed_task(request, [](const nlohmann::json& message) { send_isolated_message(message); });
      }},
-    // For the window's self-test: that a process of its own starts.
+    // Used by the GUI self-test to verify isolated child startup.
     {"process-id",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json { return platform::process_id(); }},
 };
 
-// The task named `name`: the app's, else one of `more_tasks`.
+// Looks up a task by name in `app_tasks`, then `more_tasks`.
 const IsolatedTask* find_task(std::string_view name, std::span<const IsolatedTask> more_tasks) {
     for (const std::span<const IsolatedTask> tasks : {std::span<const IsolatedTask>(app_tasks), more_tasks}) {
         for (const IsolatedTask& task : tasks) {
@@ -222,9 +219,9 @@ int run_task(std::string_view task, const std::filesystem::path& request_file,
         if (found == nullptr) {
             throw std::invalid_argument("there is no task " + std::string(task));
         }
-        stop_token().throw_if_cancelled();  // asked to stop before its task began
+        stop_token().throw_if_cancelled();  // Honor stop signal received before task execution began.
         const nlohmann::json result = found->run(request, request_file.parent_path());
-        // The seeks' proofs it made, for its parent's later passes: before its result, after which it is ended.
+        // Send newly discovered range-seek proofs before the final result message.
         if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
             send_isolated_message({{"range_proofs", range_proofs_json(range_proofs_of(videos))}});
         }
@@ -234,9 +231,7 @@ int run_task(std::string_view task, const std::filesystem::path& request_file,
         exit_code = 1;
     }
     if (stuck_decoders() > 0) {
-        // A decoder never finished closing, and its thread holds the
-        // driver's locks, which a normal exit, unloading every library in
-        // turn, could wait on forever. What the parent needs has been sent.
+        // A hung decoder close thread may hold driver locks that deadlock normal DLL unload; exit immediately.
         platform::end_process_now(exit_code);
     }
     return exit_code;

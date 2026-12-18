@@ -1,8 +1,6 @@
-// A video's packets, as ffprobe lists them (nvf_list_packets).
+// In-process packet listing matching `ffprobe -show_packets` (`nvf_list_packets`).
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
 #pragma once
 
@@ -17,18 +15,14 @@
 #include "software/file_reading.h"
 #include "software/libraries.h"
 
-// The video codecs FFmpeg here has both a parser and a decoder for: packets
-// are cut and timed by them, so a codec without them here could be read
-// otherwise than by the user's ffprobe.
+// Video codecs for which our bundled FFmpeg has both a parser and a decoder, ensuring identical packetization to ffprobe.
 bool packets_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VVC || id == AV_CODEC_ID_VP9 ||
            id == AV_CODEC_ID_AV1 || id == AV_CODEC_ID_MPEG2VIDEO;
 }
 
-// The other codecs whose packets a Matroska or MP4 file's every-stream
-// listing may read here: those FFmpeg here has a parser for
-// (scripts/build_ffmpeg_decoders.ps1), and those no FFmpeg has one for
-// (libavcodec/parsers.c, 9.0.2). Any other is left to ffprobe.
+// Additional audio/subtitle/data codecs safe for all-stream MKV/MP4 listing (either parser-backed in
+// `scripts/build_ffmpeg_decoders.ps1` or parserless in FFmpeg 9.0.2). Others fall back to ffprobe.
 bool listed_codec(AVCodecID id) {
     switch (id) {
     case AV_CODEC_ID_AAC: case AV_CODEC_ID_AAC_LATM: case AV_CODEC_ID_AC3: case AV_CODEC_ID_EAC3:
@@ -46,18 +40,14 @@ bool listed_codec(AVCodecID id) {
     }
 }
 
-// Whether FFmpeg here picks the demuxer the user's ffprobe picked: the one
-// it named (`format_name`), or, where not known, one whose files say what
-// they are in their first bytes (FFmpeg gives that its highest score).
+// Returns true if our demuxer matches `format_name` (or is an unambiguous container when `format_name` is empty).
 bool same_demuxer(const char *name, const char *format_name) {
     if (*format_name != '\0') return strcmp(name, format_name) == 0;
     return strcmp(name, "matroska,webm") == 0 || strcmp(name, "mov,mp4,m4a,3gp,3g2,mj2") == 0 ||
            strcmp(name, "mpegts") == 0;
 }
 
-// The streams `query` lists, as ffprobe's -select_streams matches them
-// once the streams are probed (none for a stream found later), or why the
-// listing is left to ffprobe.
+// Builds a per-stream inclusion mask matching `ffprobe -select_streams` for `query`, or returns empty with `why`.
 std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery &query, std::string &why) {
     std::vector<char> listed(input->nb_streams, 0);
     for (unsigned i = 0; i < input->nb_streams; i++) {
@@ -69,13 +59,11 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
         } else if (video && (query.streams == PacketStreams::first_video ||
                              (query.streams == PacketStreams::first_video_not_picture && !picture))) {
             listed[i] = 1;
-            break;  // `v:0` / `V:0`: the first
+            break;  // `v:0` / `V:0`: stop after the first matching video stream.
         }
     }
-    // Matroska and MP4 files give every packet's times; others leave some to
-    // the parsers and libavformat's guesses, which may be another FFmpeg's
-    // than the user's ffprobe's: after a seek in MPEG-TS, FFmpeg 9.0.2 here
-    // gave the first packet half the duration 9.0.1's ffprobe gave it.
+    // Only Matroska and MP4 carry exact timestamps on every packet; non-indexed containers (e.g. MPEG-TS)
+    // rely on parser heuristics that can differ between FFmpeg versions on seeks or multi-stream reads.
     const bool every = query.streams == PacketStreams::all;
     const bool indexed = strcmp(input->iformat->name, "matroska,webm") == 0 ||
                          strcmp(input->iformat->name, "mov,mp4,m4a,3gp,3g2,mj2") == 0;
@@ -90,7 +78,7 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
         any = true;
         const AVStream *stream = input->streams[i];
         const AVCodecID id = stream->codecpar->codec_id;
-        // Cover art's one packet, and a Matroska attachment's none (fonts), pass no parser
+        // Attached pictures and Matroska attachments (e.g. fonts) bypass codec parsers.
         const bool uncut = (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 ||
                            stream->codecpar->codec_type == AVMEDIA_TYPE_ATTACHMENT;
         if (!(every ? uncut || listed_codec(id) : packets_codec(id))) {
@@ -106,13 +94,8 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
     return listed;
 }
 
-// Opens `path` for an ffprobe packet listing as fftools/ffprobe.c 9.0.2's
-// open_input_file opens it: with scan_all_pmts, the streams probed with
-// its codec option, the streams `query` does not list discarded (into
-// `listed`). 0 where it is open; NVF_ERROR (why) where ffprobe would fail
-// or where FFmpeg here might read the file otherwise than the user's
-// ffprobe: another demuxer (same_demuxer), or a stream FFmpeg here has no
-// parser for (listed_streams); NVF_ABORTED.
+// Opens `path` matching `ffprobe.c`'s `open_input_file` (with `scan_all_pmts` and stream filtering into `listed`).
+// Returns 0 on success, `NVF_ABORTED`, or `NVF_ERROR` (with `why`) to fall back to the user's ffprobe.
 int open_for_listing(KeyframeDecode &k, const char *path, const char *format_name, const PacketQuery &query,
                      StopCall stop, void *context, std::vector<char> &listed, std::string &why) {
     k.input = g_demux.avformat_alloc_context();
@@ -125,7 +108,7 @@ int open_for_listing(KeyframeDecode &k, const char *path, const char *format_nam
     AVDictionary *format_options = nullptr;
     g_av.av_dict_set(&format_options, "scan_all_pmts", "1", 0);
     if (!query.analysed) {
-        // They cap the probe below; it still runs, as in ffprobe
+        // Cap probe depth when `query.analysed` is false (matching ffprobe's fast-probe flags).
         g_av.av_dict_set(&format_options, "probesize", "32", 0);
         g_av.av_dict_set(&format_options, "analyzeduration", "0", 0);
     }
@@ -158,13 +141,10 @@ int open_for_listing(KeyframeDecode &k, const char *path, const char *format_nam
     return 0;
 }
 
-// read_interval_packets' interval, its names kept: from the first listed
-// packet with a time to the interval's end, a count of listed packets or a
-// time (microseconds) that the listed packets' times reach, given or
-// counted from the first.
+// Tracks ffprobe's `-read_intervals` end condition (packet count or timestamp limit from start or offset).
 struct IntervalWindow {
     const PacketQuery &query;
-    int64_t cur_ts;  // the last listed packet's time with one, at first the file's start
+    int64_t cur_ts;  // Timestamp (us) of the last timed listed packet, initialized to file start time.
     int64_t start = -INT64_MAX, end;
     bool has_start = false, has_end;
     long long frame_count = 0;
@@ -172,9 +152,7 @@ struct IntervalWindow {
     IntervalWindow(const PacketQuery &q, int64_t file_start)
         : query(q), cur_ts(file_start), end(q.end), has_end(q.has_end && !q.end_is_offset) {}
 
-    // Whether a listed packet, of a stream with `time_base`, is within the
-    // interval (counted in); false: it is past the end, where the listing
-    // stops.
+    // Returns true if `packet` falls within the requested interval (updating counters), or false to stop reading.
     bool takes(const AVPacket &packet, AVRational time_base) {
         const int64_t pts = packet.pts != AV_NOPTS_VALUE ? packet.pts : packet.dts;
         if (pts != AV_NOPTS_VALUE) cur_ts = g_demux.av_rescale_q(pts, time_base, AV_TIME_BASE_Q);
@@ -196,17 +174,8 @@ struct IntervalWindow {
     }
 };
 
-// The packets an ffprobe command lists (`-show_packets` with `query`'s
-// options), read as fftools/ffprobe.c 9.0.2 reads them: opened as
-// open_input_file opens the file (open_for_listing), then
-// read_interval_packets: the seek to the interval's start (its stream
-// picked among those kept), the packets to its end (IntervalWindow), or to
-// the end of the file or the first read error, where ffprobe stops too,
-// its packets so far listed. NVF_END when read, NVF_ABORTED, or NVF_ERROR
-// (why) where ffprobe would fail (it is then asked, for its own error) or
-// where FFmpeg here might read the file otherwise than the user's ffprobe
-// (open_for_listing). `k` keeps the read's FFmpeg logs to itself, as a
-// preview's.
+// Lists packets matching `ffprobe -show_packets` (`read_interval_packets`), streaming batches of 4096 to `sink`.
+// Returns `NVF_END` on completion, `NVF_ABORTED`, or `NVF_ERROR` (falling back to ffprobe).
 int list_packets(KeyframeDecode &k, const char *path, const char *format_name, const PacketQuery &query,
                  StopCall stop, PacketSink sink, void *context, std::string &why) {
     std::vector<char> listed;
@@ -233,7 +202,7 @@ int list_packets(KeyframeDecode &k, const char *path, const char *format_name, c
         result = g_demux.av_read_frame(k.input, k.packet);
         if (result < 0) {
             if (result == AVERROR_EXIT || stop(context)) return NVF_ABORTED;
-            break;  // the end, or a read error
+            break;  // EOF or read error (ffprobe stops and keeps packets read so far).
         }
         const AVPacket &packet = *k.packet;
         if (static_cast<size_t>(packet.stream_index) < listed.size() && listed[packet.stream_index]) {

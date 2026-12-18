@@ -30,20 +30,15 @@ namespace vml {
 
 namespace {
 
-// Whether the app bundles Vship's builds for this system: Windows', and
-// macOS's Vulkan build on MoltenVK (scripts/build_vship_macos.sh).
+// Vship is bundled on Windows and macOS (MoltenVK via scripts/build_vship_macos.sh).
 #if defined(_WIN32) || defined(__APPLE__)
 constexpr bool vship_bundled = true;
 #else
 constexpr bool vship_bundled = false;
 #endif
 
-// The largest frame, in pixels, a (GPU maker, metric) combination is given,
-// with the GPUs it covers for the reason shown. Vship 5.1.2's Vulkan
-// CVVDP hung Intel's GPU above 1080p (a Core Ultra 9 285K: Windows reset
-// the GPU after 3 to 6 4K frames; 1920x1080 scored all 240). Vship-fast's
-// is kept to the same limit: it has not been tried there, as a hang resets
-// the GPU.
+// Per-vendor/metric resolution caps. Vship 5.1.2 Vulkan CVVDP hung Intel GPUs above 1080p
+// (Core Ultra 9 285K TDR after 3-6 4K frames; 1080p passed 240 frames). Kept for Vship-fast too.
 struct PixelLimit {
     GpuVendor vendor;
     const char* metric;
@@ -54,8 +49,7 @@ const std::vector<PixelLimit> gpu_pixel_limits{
     {GpuVendor::intel, "cvvdp", 1920LL * 1080, "Intel GPUs above 1920x1080"},
 };
 
-// Vship_Sample_t for each integer bit depth. Vship takes any of these for
-// any chroma subsampling; the layouts are FFmpeg's.
+// Maps integer bit depth to Vship_Sample_t enum value.
 int sample_of(int depth) {
     switch (depth) {
     case 8:
@@ -75,17 +69,15 @@ int sample_of(int depth) {
     }
 }
 
-// Subsampling shifts (width, height) of FFmpeg's planar YUV layouts. 4:1:0
-// (yuv410p) has one chroma sample per 4x4 block, so (2, 2): not (2, 1) as
-// FFVship 5.1.1 has it (Vship issue 21), which reads chroma planes twice
-// the height FFmpeg wrote.
+// Returns (subw, subh) log2 chroma shifts for FFmpeg planar YUV layouts.
+// 4:1:0 is (2, 2) (one chroma sample per 4x4 block), fixing FFVship 5.1.1 issue #21.
 std::pair<int, int> subsampling_of(const std::string& sampling) {
     static const std::map<std::string, std::pair<int, int>, std::less<>> shifts{
         {"410", {2, 2}}, {"411", {2, 0}}, {"420", {1, 1}}, {"422", {1, 0}}, {"440", {0, 1}}, {"444", {0, 0}}};
     return shifts.at(sampling);
 }
 
-// The planar YUV format for a subsampling ("420") and bit depth.
+// Builds a planar YUV VshipImageFormat for a subsampling string (e.g., "420") and bit depth.
 VshipImageFormat format_yuv(const std::string& sampling, int depth) {
     const auto [subw, subh] = subsampling_of(sampling);
     VshipImageFormat image;
@@ -97,10 +89,9 @@ VshipImageFormat format_yuv(const std::string& sampling, int depth) {
     return image;
 }
 
-// ----------------------------------------------------- the loaded library
+// ----------------------------------------------------- Loaded library
 
-// The library once this process has loaded it, kept until it ends: a library that started a GPU driver is never
-// unloaded.
+// Process-wide loaded Vship library (never unloaded once a GPU driver has been initialized).
 struct LoadedLibrary {
     std::mutex mutex;
     std::unique_ptr<VshipLibrary> library;
@@ -112,7 +103,7 @@ LoadedLibrary& loaded_library() {
     return loaded;
 }
 
-// The API's functions, all of which a library must have.
+// Required Vship 5.1+ C API exports.
 constexpr std::array<const char*, 13> api_functions{
     "Vship_GetVersion",         "Vship_GetDeviceCount",         "Vship_GetDeviceInfo",
     "Vship_GPUFullCheck",       "Vship_GetErrorMessage",        "Vship_GetDetailedLastError",
@@ -126,10 +117,8 @@ bool has_api(const platform::DynamicLibrary& library) {
                        [&library](const char* name) { return library.find(name) != nullptr; });
 }
 
-// The library this process has loaded, or else loaded now and kept: of the
-// build asked for, as a process keeps only one. Throws VshipUnavailableError
-// where that is another build or the library is older than 5.1, and
-// platform::LibraryError where it cannot be loaded.
+// Returns the process-wide Vship library (loading it on first use). Only one build may be
+// loaded per process; throws VshipUnavailableError on build mismatch or older API.
 const VshipLibrary& kept_library(VshipBuild build) {
     LoadedLibrary& loaded = loaded_library();
     const std::lock_guard lock(loaded.mutex);
@@ -143,28 +132,26 @@ const VshipLibrary& kept_library(VshipBuild build) {
     return *loaded.library;
 }
 
-// ----------------------------------------------------- the probe's state
+// ----------------------------------------------------- Probe state
 
-// One Vship build's probe (detect_vship_device).
+// Cached probe state for one VshipBuild (detect_vship_device).
 struct ProbeState {
-    std::timed_mutex mutex;  // held for the whole of a probe
+    std::timed_mutex mutex;  // Held for the duration of a probe
     std::optional<std::pair<std::optional<VshipDevice>, std::string>> probed;
-    bool failed = false;  // no GPU, as a check crashed or failed (vship_check_failed)
+    bool failed = false;  // True if the probe crashed or errored (vship_check_failed)
     std::chrono::steady_clock::time_point probed_at;
-    // The last finished probe's result, under a lock of its own that a probe
-    // in progress does not hold (known_vship_device).
+    // Snapshot of the last completed probe, readable without blocking on an in-flight probe.
     std::mutex known_mutex;
     std::optional<std::pair<std::optional<VshipDevice>, std::string>> known;
 };
 
-// Who is told as either build's probe finishes (on_vship_probe_finished).
+// Callback invoked when any build's probe completes (on_vship_probe_finished).
 struct ProbeListener {
     std::mutex mutex;
     std::function<void()> on_finished;
 };
 
-// How long a probe that found no GPU is kept before a run probes again
-// (forget_failed_vship_probe).
+// Cooldown before retrying a probe that found no usable GPU (forget_failed_vship_probe).
 constexpr std::chrono::seconds failed_probe_retry{60};
 
 ProbeState& probe_state(VshipBuild build) {
@@ -189,22 +176,10 @@ std::optional<GpuVendor> vendor_from(const std::string& text) {
     return text == "none" ? std::optional(GpuVendor::none) : gpu_vendor_named(text);
 }
 
-// The probe, in a process of its own (a crash there would end the run:
-// Vship 5.1.1's Vulkan build crashed as it closed, on a PC whose only GPU
-// is Intel's). Any failure is an answer, no GPU, as VMAF's and VMAF v1's
-// probes take one: one that escaped would leave the probe unasked, and a
-// run that waits for it (MainWindow::wait_for_gpu_checks) asking again for
-// good. `failed` is set when the probe
-// crashed or failed rather than answering. A probe stopped by `cancel` (the
-// run's Cancel, or the app ending: stop_gpu_probes) is no answer: Cancelled
-// goes on.
-// A crash on one GPU's check (its driver's fault) leaves the others: the
-// probe runs again without the GPU it said it was checking, which the
-// answer's reason then names. So it does after a check that failed where the
-// build can check no other GPU in the same process
-// (VshipProbe::others_unchecked_after). A pass found so is saved for the first
-// request too (gpu_check_key), so the next start does not crash or fail on
-// that GPU again.
+// Runs the Vship GPU probe in an isolated child process so driver crashes (e.g., Vship 5.1.1
+// Intel Vulkan exit crashes) cannot terminate the app. If a GPU crashes or prevents checking
+// later GPUs (`others_unchecked_after`), retries with that GPU skipped so remaining GPUs are
+// still tested. Rethrows Cancelled without caching.
 std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild build, bool& failed,
                                                                   const CancelToken& cancel) {
     const std::string what = std::string(vship_build_label(build)) + "'s GPU probe";
@@ -233,7 +208,7 @@ std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild bui
                 });
             if (const auto left = result.find("others_unchecked_after"); left != result.end()) {
                 SkippedGpu failed_gpu = left->get<SkippedGpu>();
-                if (!is_skipped(failed_gpu.first)) {  // each round leaves out one more, so they end
+                if (!is_skipped(failed_gpu.first)) {  // Guaranteed to terminate: skip list strictly grows.
                     app_log::write(app_log::Level::warning, "vml.perceptual_vship",
                                    std::string(vship_build_label(build)) +
                                        " checks the other GPUs without one that failed: " + failed_gpu.second);
@@ -383,8 +358,7 @@ std::string vship_build_name(const VshipDevice& device) { return vship_build_nam
 
 VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
                               const std::function<void(int gpu_id, const std::string& name)>& checking) {
-    // The rest is built on every system all the same, so that it stays
-    // ready for the builds of the others.
+    // Keep the rest compiled on all platforms so Linux/other builds stay in sync.
     if constexpr (!vship_bundled) {
         return {std::nullopt, "Vship GPU acceleration is only bundled for Windows and macOS."};
     }
@@ -411,9 +385,8 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
     if (const int error = library->get_device_count(&count); error != 0) {
         return {std::nullopt, api + ": " + library->message(error)};
     }
-    // (integrated, number, name): a discrete GPU first, then Vship's order.
-    // Each GPU's details first, which ask the driver nothing of its compiler,
-    // then the checks in that order until one passes.
+    // Sort discrete GPUs ahead of integrated, then by Vship index. Query info for all
+    // candidates first (cheap), then run shader checks in priority order until one passes.
     std::vector<std::tuple<bool, int, std::string>> candidates;
     std::vector<std::string> failures;
     for (const auto& [gpu_id, why] : skipped) {
@@ -430,9 +403,7 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
                                 name.empty() ? api + " GPU " + std::to_string(gpu_id) : name);
     }
     std::sort(candidates.begin(), candidates.end());
-    // A chosen GPU (gpu_choice.h) is the only one checked: one that fails its
-    // check leaves this build no GPU rather than taking another (the one the
-    // choice keeps free, say).
+    // If the user pinned a specific GPU (gpu_choice.h), test only that GPU; don't fall back to another.
     if (const std::optional<std::string> chosen = chosen_gpu(); chosen && !candidates.empty()) {
         std::vector<std::string> names;
         for (const auto& [integrated, gpu_id, name] : candidates) {
@@ -445,9 +416,7 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
             candidates.clear();
         }
     }
-    // A GPU whose check crashed an earlier probe, or failed in one that could
-    // check no other after it (VshipProbe::others_unchecked_after), is not
-    // checked again (its reason is among the failures already).
+    // Exclude GPUs that crashed or blocked earlier isolated probe attempts (reasons already recorded).
     std::erase_if(candidates, [&skipped](const auto& candidate) {
         return std::any_of(skipped.begin(), skipped.end(),
                            [&candidate](const auto& skip) { return skip.first == std::get<1>(candidate); });
@@ -546,14 +515,12 @@ nlohmann::json vship_probe_result(const VshipProbe& probed) {
 }
 
 std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuild build, const CancelToken& cancel) {
-    // One probe of each build serves the whole process: callers that arrive
-    // while it runs wait for it rather than starting their own.
+    // Cache one probe per build process-wide; concurrent callers wait on the same probe.
     ProbeState& state = probe_state(build);
     const std::unique_lock lock = lock_unless_cancelled(state.mutex, cancel);
     if (!state.probed) {
         bool failed = false;
-        // Kept only once whole: a probe cancelled (Cancelled, 5.1.2's below
-        // too) leaves this build unasked, not without a GPU.
+        // Store result only after completion so a Cancelled probe remains uncached.
         std::pair<std::optional<VshipDevice>, std::string> probed;
         if (isolation_program()) {
             probed = probe_isolated(build, failed, cancel);
@@ -563,11 +530,8 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
         }
         if (build == VshipBuild::fast && !probed.first && isolation_program() &&
             vship_build_bundled(VshipBuild::stock)) {
-            // Vship-fast compiles every shader as it starts on a GPU: one of
-            // its own that the driver refuses, or crashes on, leaves it no
-            // GPU where stock Vship 5.1.2 may have one. Its reason stays the
-            // answer if 5.1.2 finds none either. 5.1.2's own probe answers,
-            // so that it runs once for both builds.
+            // If Vship-fast's shaders fail/crash on this driver, fall back to stock Vship 5.1.2.
+            // Keep Vship-fast's failure reason if stock also finds no GPU.
             std::pair<std::optional<VshipDevice>, std::string> stock = detect_vship_device(VshipBuild::stock, cancel);
             if (stock.first) {
                 app_log::write(app_log::Level::warning, "vml.perceptual_vship",
@@ -691,14 +655,14 @@ VshipImageFormat vship_image_format(const VideoInfo& info) {
         return format_yuv(found->second.first, found->second.second);
     }
     std::smatch match;
-    // yuv, yuvj (full range when untagged) and yuva (alpha dropped).
+    // Planar YUV: yuv, yuvj (full range if untagged), and yuva (alpha dropped).
     static const std::regex yuv("yuv(j|a)?(410|411|420|422|440|444)p(?:(9|10|12|14|16)(?:le|be)?)?");
     if (std::regex_match(name, match, yuv)) {
         VshipImageFormat image = format_yuv(match[2].str(), match[3].matched ? std::stoi(match[3].str()) : 8);
         image.full_range = match[1].matched && match[1].str() == "j";
         return image;
     }
-    // Monochrome (AV1 can be): the luma as it is, with neutral chroma.
+    // Grayscale (e.g., monochrome AV1): preserve luma and synthesize neutral 4:2:0 chroma.
     static const std::regex gray("gray(?:(9|10|12|14|16)(?:le|be)?)?");
     if (std::regex_match(name, match, gray)) {
         return format_yuv("420", match[1].matched ? std::stoi(match[1].str()) : 8);
@@ -738,11 +702,9 @@ std::optional<std::pair<VshipImageFormat, std::string>> passthrough_format(const
     if (image.pixel_format == "yuv420p" && native == "nv12") {
         return std::pair(image, std::string("nv12"));
     }
-    // P010 keeps each 10-bit sample in the top bits of 16. Declared to Vship
-    // as 16-bit and limited range, that is exactly the same picture: Vship
-    // brings limited-range samples to 8-bit scale by dividing by
-    // 2^(depth-8), so (v << 6) / 256 and v / 4 are the same float. Full
-    // range divides by 2^depth - 1, where the two differ.
+    // P010 stores 10-bit samples in the high bits of uint16. For limited range, declaring it
+    // as 16-bit to Vship is exact: (v << 6) / 256 == v / 4. Full range divides by (2^depth - 1)
+    // and would differ, so passthrough is restricted to limited range.
     const std::string range = ascii_lower(info.color_range);
     if (image.pixel_format == "yuv420p10le" && native == "p010le" && !image.full_range && !is_full_range_name(range)) {
         VshipImageFormat sixteen = format_yuv("420", 16);
@@ -753,8 +715,7 @@ std::optional<std::pair<VshipImageFormat, std::string>> passthrough_format(const
 
 namespace {
 
-// A chroma siting as Vship's Vship_ChromaLocation_t, which has no bottom or
-// bottom-left siting; none given is read as left.
+// Maps FFmpeg chroma location string to Vship_ChromaLocation_t (defaults to left; bottom/bottom-left unsupported).
 std::optional<int> vship_siting(const std::string& location) {
     std::string name = ascii_lower(location.empty() ? "left" : location);
     std::erase(name, '-');
@@ -837,20 +798,15 @@ std::string vship_filter_chain(const VideoInfo& info, const std::optional<CropBo
                                Rational numbered_at, bool full_range) {
     std::vector<std::string> operations = numbering_filters(numbered_at);
     if (step > 1) {
-        // select comes before the rest, so that the frames it drops are not
-        // downloaded, cropped or scaled. Nothing after it drops a frame, so n
-        // counts the same frames wherever it stands.
+        // Place select before hwdownload/crop/scale to skip work on dropped frames; later filters don't drop frames.
         operations.push_back("select=not(mod(n\\," + std::to_string(step) + "))");
     }
     if (hwaccel && !hwaccel->empty()) {
-        // A hardware-decoded surface is brought to system memory in its
-        // native layout first; crop, scale and the final conversion then run
-        // as they do for a software-decoded input, so the pictures Vship
-        // scores do not depend on which decoder made them.
+        // Download hardware frames in their native layout so crop/scale/format match software decode.
         operations.push_back("hwdownload,format=" + hw_native_format(info.pix_fmt));
     }
     if (const std::optional<std::string> scale = size_change_scale(info, algorithm)) {
-        operations.push_back(*scale);  // every frame of a video whose size changes, first (size_changes.h)
+        operations.push_back(*scale);  // Normalize mid-stream resolution changes first (size_changes.h).
     }
     if (crop && !crop->is_noop(info.frame_size().first, info.frame_size().second)) {
         operations.push_back(crop->as_filter());
@@ -860,8 +816,8 @@ std::string vship_filter_chain(const VideoInfo& info, const std::optional<CropBo
                              ":flags=" + algorithm);
     };
     if (info.resample_via) {
-        // A resolution test's picture: down, then back. Out of a GPU's NV12 first, as swscale scales NV12 otherwise
-        // than planes (other pictures, other scores), and the two scales would stay in NV12 between them.
+        // Resolution test (downscale then upscale): convert out of NV12 first because swscale
+        // scales NV12 differently from planar YUV.
         operations.push_back("format=" + pixel_format);
         scale_to(*info.resample_via);
         scale_to(target_size);
@@ -869,11 +825,8 @@ std::string vship_filter_chain(const VideoInfo& info, const std::optional<CropBo
         scale_to(target_size);
     }
     if (full_range) {
-        // FFmpeg brings full-range gray to the limited range as it gives it
-        // chroma for Vship's 4:2:0 (and as scale resizes it), though Vship is
-        // told it is full range: it read 30-219 where the video held 16-236.
-        // Asked for the full range, the conversion keeps it; full-range 4:2:0,
-        // NV12 and 4:2:0 with alpha kept theirs either way, and are untouched.
+        // Prevent FFmpeg from silently converting full-range gray to limited range when adding
+        // 4:2:0 chroma; full-range YUV/NV12 are unaffected.
         operations.push_back("scale=out_range=pc");
     }
     operations.push_back("format=" + pixel_format);
@@ -885,11 +838,8 @@ std::string vship_filter_chain(const VideoInfo& info, const std::optional<CropBo
 }
 
 std::vector<std::string> vship_piped_as(const std::string& pixel_format) {
-    // The planar layouts FFmpeg's YUV4MPEG muxer writes (with -strict -1
-    // above 8 bits). YUV4MPEG holds the same planes as raw video, each frame
-    // after a "FRAME" line, and FFmpeg writes it straight from its frames,
-    // while the rawvideo encoder first copies every frame into a packet: on
-    // a 4K 10-bit HEVC video, 23 ms of FFmpeg's CPU per frame against 35.
+    // Prefer yuv4mpegpipe for supported planar YUV formats: it writes frame planes directly
+    // without rawvideo's extra packet copy (~23 ms vs 35 ms FFmpeg CPU/frame at 4K 10-bit).
     static const std::regex y4m("yuv(411|420|422|444)p(?:(9|10|12|14|16)le)?");
     if (std::regex_match(pixel_format, y4m)) {
         return {"-pix_fmt", pixel_format, "-f", "yuv4mpegpipe", "-strict", "-1", "pipe:1"};

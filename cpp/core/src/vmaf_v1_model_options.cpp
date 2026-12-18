@@ -33,8 +33,7 @@ using namespace v1_parts;
 
 namespace v1_parts {
 
-// An option's value as libvmaf's option parser reads it: Python's str() of it, with true and false as libvmaf takes
-// them.
+// Formats a JSON option value as expected by libvmaf's option parser.
 std::string option_text(const Options& value) {
     if (value.is_boolean()) {
         return value.get<bool>() ? "true" : "false";
@@ -48,7 +47,7 @@ std::string option_text(const Options& value) {
     return value.dump();
 }
 
-// A number among the options, as Python's float() reads it.
+// Parses a JSON option value as a double (matching Python's float()).
 double option_number(const Options& value) {
     if (value.is_boolean()) {
         return value.get<bool>() ? 1.0 : 0.0;
@@ -64,13 +63,12 @@ double option_number(const Options& value) {
     throw VmafV1Error("the model's option " + value.dump() + " is not a number");
 }
 
-// An option's value, or `fallback` when the model does not set it.
+// Returns options[key] if present, otherwise `fallback`.
 Options option_or(const Options& options, const char* key, const Options& fallback) {
     return options.contains(key) ? options.at(key) : fallback;
 }
 
-// A model's four features and their options. Throws VmafV1Error unless they
-// are VMAF v1's.
+// Reads a VMAF v1 model's four feature option dicts; throws VmafV1Error if it is not a v1 model.
 ModelOptions model_options(const std::filesystem::path& model) {
     const std::string name = platform::path_text(model.filename());
     ModelOptions options;
@@ -103,11 +101,8 @@ ModelOptions model_options(const std::filesystem::path& model) {
     return options;
 }
 
-// Whether SpEED has no block to score at this size, with SpEED's options:
-// SpEED works on the chroma planes, scaled by the model's speed_prescale and
-// then down by 16, in blocks of 5. On a video too small for one block,
-// libvmaf reports the problem and then reads past its buffers, on the CPU
-// as well as here, so such a video is refused.
+// Returns true if the video is too small for even one 5x5 SpEED block (chroma * prescale / 16).
+// libvmaf reads past its buffers on such sizes, so reject them upfront.
 bool speed_too_small(const Options& speed, int width, int height) {
     const double prescale = option_number(option_or(speed, "speed_prescale", 1.0));
     const auto blocks = [prescale](int size) {
@@ -126,12 +121,10 @@ bool environment_set(const char* name) { return !platform::environment_variable(
 
 namespace v1_parts {
 
-// vv_v1_cambi's nine numbers for the model's CAMBI options, or nothing when
-// the model sets an option the GPU does not support (full_ref, heatmaps,
-// the enc_* and src_* sizes, another max_log_contrast or EOTF): libvmaf
-// then calculates CAMBI.
+// Packs CAMBI model options into vv_v1_cambi's 9-element array, or returns nullopt if any
+// option isn't supported on GPU (e.g., full_ref, heatmaps, enc_/src_ sizes, non-2 max_log_contrast).
 std::optional<std::array<double, 9>> cambi_gpu_options(const Options& options) {
-    // cambi.c's defaults.
+    // Defaults matching libvmaf's cambi.c.
     static const Options defaults{{"cambi_high_res_speedup", 0},  {"cambi_vis_lum_threshold", 0.0},
                                   {"cambi_max_val", 1000.0},      {"topk", 0.6},
                                   {"cambi_topk", 0.6},            {"window_size", 65},
@@ -144,8 +137,7 @@ std::optional<std::array<double, 9>> cambi_gpu_options(const Options& options) {
         }
         o[key] = value;
     }
-    // As cambi.c chooses: topk if it is not the default, else cambi_topk;
-    // and cambi_eotf if it is not the default, else eotf.
+    // Match cambi.c precedence: non-default `topk` beats `cambi_topk`; non-default `cambi_eotf` beats `eotf`.
     const double topk =
         option_number(o["topk"]) != 0.6 ? option_number(o["topk"]) : option_number(o["cambi_topk"]);
     const std::string eotf =
@@ -166,11 +158,9 @@ std::optional<std::array<double, 9>> cambi_gpu_options(const Options& options) {
                                  test_flags};
 }
 
-// vv_v1_speed's seven numbers for the model's SpEED options, or nothing when
-// the model sets an option the GPU does not support: libvmaf then
-// calculates SpEED.
+// Packs SpEED model options into vv_v1_speed's 7-element array, or returns nullopt on unsupported options.
 std::optional<std::array<double, 7>> speed_gpu_options(const Options& options) {
-    // speed.c's defaults, and the short names libvmaf also accepts.
+    // Defaults and short aliases matching libvmaf's speed.c.
     static const Options defaults{{"speed_kernelscale", 1.0}, {"speed_prescale", 1.0},
                                   {"speed_prescale_method", "nearest"}, {"speed_sigma_nn", 0.29},
                                   {"speed_nn_floor", 0.0}, {"speed_weight_var_mode", 0},
@@ -185,7 +175,7 @@ std::optional<std::array<double, 7>> speed_gpu_options(const Options& options) {
         named[alias == aliases.end() ? key : alias->second] = value;
     }
     if (named.size() != options.size()) {
-        return std::nullopt;  // a setting given under both of its names
+        return std::nullopt;  // Reject duplicate option given under both full and alias names.
     }
     Options o = defaults;
     for (const auto& [key, value] : named.items()) {
@@ -194,7 +184,7 @@ std::optional<std::array<double, 7>> speed_gpu_options(const Options& options) {
         }
         o[key] = value;
     }
-    // As libvmaf parses the option's text.
+    // Parse via text to match libvmaf's string-based option parser.
     const auto number = [&o](const char* key) {
         const std::optional<double> parsed = python_float(option_text(o[key]));
         if (!parsed) {
@@ -230,12 +220,12 @@ std::optional<std::string> vmaf_v1_size_refusal(const std::string& model, int wi
     try {
         speed = model_options(platform::path_from_text(*file)).at(v1_speed);
     } catch (const VmafV1Error&) {
-        return std::nullopt;  // not a VMAF v1 model: the run reports that where it loads it
+        return std::nullopt;  // Not a VMAF v1 model; reported later when loading the model.
     }
     if (!speed_too_small(speed, width, height)) {
         return std::nullopt;
     }
-    // The smallest width and height with a block, as speed_too_small counts them (an even size: 4:2:0).
+    // Find the smallest even 4:2:0 dimension that satisfies speed_too_small().
     int least = 2;
     while (speed_too_small(speed, least, least)) {
         least += 2;

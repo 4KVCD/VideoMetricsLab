@@ -13,8 +13,7 @@ namespace vml {
 
 namespace {
 
-// VMAF's motion looks this many frames back at most: its five-frame window
-// (two back) and its moving average (the frame before's motion).
+// Max look-back frames needed by VMAF motion (5-frame window + previous-frame moving average).
 constexpr long long most_frames_back = 4;
 
 }  // namespace
@@ -28,9 +27,8 @@ long long first_frame_of_second(long long second, double fps) {
     if (second <= 0 || fps <= 0) {
         return 0;
     }
-    // second * fps, then a step either way to where second_of_frame changes:
-    // the division's rounding can put a frame at a second's very edge in the
-    // second before (24000/1001 fps).
+    // Adjust around ceil(second * fps) in case floating-point rounding puts a
+    // boundary frame (e.g. 24000/1001 fps) in the adjacent second.
     auto frame = static_cast<long long>(std::ceil(static_cast<double>(second) * fps));
     while (frame > 0 && second_of_frame(frame - 1, fps) >= second) {
         --frame;
@@ -47,21 +45,13 @@ long long end_second_of(long long frames, double fps) {
 
 namespace {
 
-// A frame's time to the millisecond, as Metric Graphs shows it: frame i's
-// i / fps rounded to the nearest (half a millisecond up); and the frames a
-// time typed to the millisecond names, those within half a millisecond of
-// it, as Metric Graphs reads it. At under 1000 fps a millisecond names one
-// frame at most, so a frame's time typed back is the frame. Counted in
-// whole numbers at the exact rate (24000/1001, which `fps` is the nearest
-// double to): in doubles, a frame exactly at a millisecond (frame 120 at
-// 5.005 s) can come out a hair before it.
+// Exact rational frame rate (e.g. 24000/1001) so millisecond<->frame conversions
+// avoid floating-point boundary drift (e.g. frame 120 at 5.005 s).
 Rational exact_rate(double fps) {
     return fps > 0 ? limit_denominator(fps) : Rational{0, 1};
 }
 
-// The first frame shown at `milliseconds` or after: the first whose time
-// is not before it, to the half millisecond (as first_frame_of_second for a
-// second's, which is CVVDP's and exact).
+// First frame whose display time is >= milliseconds - 0.5 ms (round-trips with millisecond_of_frame).
 long long first_frame_at(long long milliseconds, double fps) {
     const Rational rate = exact_rate(fps);
     if (milliseconds <= 0 || rate.numerator <= 0 || rate.denominator <= 0) {
@@ -119,9 +109,7 @@ ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long so
     if (range.end > 0) {
         end = nearest(range.end);
         if (end <= start) {
-            // Under a second, rounded to no second: the one with its middle
-            // frame, which holds at least half of its frames (frames 12 to
-            // 23 at 24 fps: second 0, not second 1, which has none of them).
+            // Sub-second range rounded to empty: select the single second containing its midpoint frame.
             start = second_of_frame((std::max(0LL, range.start) + range.end - 1) / 2, fps);
             end = start + 1;
         }
@@ -160,8 +148,7 @@ FrameRange frame_range(const ComparedRange& given, double fps, int step, bool lo
     }
     long long decode_start = range.start;
     if (looks_around && range.start > 0) {
-        // A second before (as much as CVVDP's look back needs), and at
-        // least VMAF's frames.
+        // Decode 1 second before range.start for CVVDP look-back (at least most_frames_back for VMAF).
         const long long second_before = compared.in_frames() ? range.start - static_cast<long long>(std::ceil(fps))
                                                              : first_frame_of_second(compared.start - 1, fps);
         decode_start = std::max(0LL, std::min(second_before, range.start - most_frames_back));

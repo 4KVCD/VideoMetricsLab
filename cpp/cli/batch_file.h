@@ -1,5 +1,5 @@
-// compare --batch's list: which test videos to compare with which reference,
-// a row each, read from a CSV file, so that one process compares them all.
+// CSV batch list parser for `compare --batch` (maps test videos to references
+// so one process compares all pairs).
 #pragma once
 
 #include <cstddef>
@@ -11,30 +11,26 @@
 
 namespace vml::cli {
 
-// A row of the list: a test video, or a pattern such as encodes\*.mkv, and
-// its reference.
+// One row from a batch CSV: a test video path (or glob) paired with its reference.
 struct BatchRow {
-    std::size_t line = 0;  // where it is in the file, from 1
+    std::size_t line = 0;  // 1-based line number in the CSV file.
     std::filesystem::path reference;
     std::string test;
-    std::string sequence;  // its sequence cell; empty where the file has none
-    // The other columns' cells, by column name (in lower case), for the
-    // --scores-csv file.
+    std::string sequence;  // Value of the `sequence` column, or empty if absent.
+    // Extra CSV columns keyed by lowercased header name (forwarded to --scores-csv).
     std::map<std::string, std::string> text;
 };
 
-// The rows of one reference, in the file's order.
+// All batch rows sharing the same reference video, in file order.
 struct BatchGroup {
     std::filesystem::path reference;
     std::vector<BatchRow> rows;
 };
 
-// The list in `text`, the contents of the CSV file `name` in `folder`: a
-// header row with the columns reference and test (in any case) and any
-// others, then a row per test video. A relative path is relative to
-// `folder`. Rows of the same reference (the same file, however written)
-// make one group; the groups come in the order their references first come.
-// Throws std::runtime_error saying what is wrong, `name` naming the file.
+// Parses batch CSV `text` (loaded from `name` in `folder`). Requires `reference`
+// and `test` columns (case-insensitive); resolves relative paths against `folder`
+// and groups rows by canonicalized reference in first-seen order. Throws
+// std::runtime_error naming `name` on malformed input.
 std::vector<BatchGroup> read_batch_file(std::string_view text, const std::filesystem::path& folder,
                                         const std::string& name);
 

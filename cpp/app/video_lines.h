@@ -1,7 +1,7 @@
-// The running videos under the Run button, some lines each: the video's name, its bar, its percent and the time left (or
-// what happens instead); below them what the CPU and the GPU do for it, and where it is decoded. The columns are the
-// same for all of them, so that the bars and the figures stand under one another. A new text never moves what is below:
-// a video keeps all the lines it once had, whatever they say. Nothing is said in a tooltip.
+// Per-video progress rows shown below the Run button: aligned columns for
+// name, progress bar, percentage, and ETA/status, plus up to `most_below`
+// detail lines (CPU, GPU, decoders). Once a video shows detail lines, those
+// slots stay reserved so rows below do not jump. Tooltips are suppressed.
 #pragma once
 
 #include <QString>
@@ -17,13 +17,13 @@ class QGridLayout;
 
 namespace vml::app {
 
-// What one video's lines say, every text as it is drawn.
+// Display state for one active video's progress row.
 struct VideoLine {
     QString name;
-    std::optional<double> done{};  // 0 to 1: how full its bar is; none: no bar (its number of frames is not known)
-    QString percent{};             // empty before the first frame
-    QString beside{};              // the time left, or what happens
-    QStringList below{};           // a line each, at most most_below
+    std::optional<double> done{};  // progress [0, 1], or nullopt when frame count is unknown
+    QString percent{};             // empty until first frame arrives
+    QString beside{};              // ETA or status text
+    QStringList below{};           // up to `most_below` detail lines
     bool operator==(const VideoLine&) const = default;
 };
 
@@ -31,32 +31,32 @@ class VideoLines : public QWidget {
     Q_OBJECT
 
 public:
-    static constexpr int most_below = 3;  // the CPU's, the GPU's and the decoders'
+    static constexpr int most_below = 3;  // CPU, GPU, and decoder detail lines
 
-    // Room for `most` videos at a time.
+    // Pre-allocates slots for up to `most` concurrent videos.
     explicit VideoLines(int most, QWidget* parent = nullptr);
     ~VideoLines() override;
 
-    // What video `index` says now: its lines stand in the videos' order.
+    // Updates video `index`'s progress row (displayed in ascending index order).
     void set(int index, VideoLine line);
-    // Video `index` is over: the later ones move up.
+    // Removes video `index`, shifting subsequent rows up.
     void close(int index);
     void clear();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void changeEvent(QEvent* event) override;
-    // No tooltip, a cut text's neither: its labels' are kept from showing.
+    // Suppresses tooltips (including elided-label tooltips) on child labels.
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     struct Row;
 
-    // Each row shows its video's line, those without a video hidden.
+    // Assigns active lines to pre-allocated rows and hides unused rows.
     void show_lines();
-    // `row` shows `line`; null: no video has it.
+    // Populates `row` from `line`, or hides it when `line` is nullptr.
     void show(Row& row, const VideoLine* line);
-    // The names' column as wide as the widest name shown, or cut; the figures' as wide as the widest figure.
+    // Sizes the name column (capped at 40% of widget width) and percent column.
     void fit_columns();
 
     QGridLayout* grid_;

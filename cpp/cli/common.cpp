@@ -35,8 +35,7 @@ ChosenSettings choose_settings(const ProfileArguments& profile) {
     } else {
         chosen.settings = Settings::load();
         if (!chosen.settings.unopened.empty()) {
-            // Not the defaults in its place, unsaid: a run would score and
-            // save with settings other than the user's.
+            // Refuse silently falling back to defaults when the user's settings file exists but cannot be opened.
             throw SettingsUnreadable(platform::path_text(Settings::file()) +
                                      ": it is there but could not be opened (in use by another program, or no "
                                      "access); run again once it can be read, or use --no-settings for the defaults");
@@ -76,7 +75,7 @@ std::string name_of(const std::filesystem::path& path) { return platform::path_t
 namespace {
 
 std::mutex errors_mutex;
-std::function<void(const std::string&)> errors_to;  // print_errors_to's
+std::function<void(const std::string&)> errors_to;  // Custom sink installed by print_errors_to().
 
 }  // namespace
 
@@ -150,15 +149,15 @@ bool write_answer(const std::optional<std::string>& json_path, const nlohmann::o
 
 std::optional<std::string> output_files_refusal(const std::vector<OutputFile>& outputs,
                                                  const std::vector<InputFile>& inputs) {
-    std::map<std::string, std::string> written;  // each output met, and the option and value that name it
+    std::map<std::string, std::string> written;  // Canonical path -> first "--option value" targeting it.
     for (const auto& [option, value] : outputs) {
         if (!value || value->empty()) {
             continue;
         }
         const bool standard_output = *value == "-";
         const std::string file = standard_output ? *value : resolved(python_path(*value));
-        // A file already there may be an input by another name too: a hard link to it, or another way to the same
-        // folder (a share and its drive), which no spelling tells.
+        // For existing paths, also check std::filesystem::equivalent() to catch
+        // hard links and mapped-drive/UNC aliases that path string comparison misses.
         std::error_code missing;
         const bool there = !standard_output && std::filesystem::exists(python_path(*value), missing);
         for (const auto& [path, what] : inputs) {
@@ -181,8 +180,7 @@ void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& 
     if (profile.settings_file && !profile.settings_file->empty()) {
         inputs.emplace_back(python_path(*profile.settings_file), "the --settings file");
     } else if (!profile.no_settings) {
-        // The profile's own, which choose_settings reads where it is there: `settings export` or a --json
-        // naming it once replaced the user's settings with the document.
+        // Protect the active profile's settings.json from accidental overwrite by `--json` or `settings export`.
         std::error_code missing;
         if (std::filesystem::is_regular_file(Settings::file(), missing)) {
             inputs.emplace_back(Settings::file(), "the profile's settings.json");

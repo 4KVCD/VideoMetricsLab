@@ -1,6 +1,5 @@
-// How long Video Compare's presenter on a Mac leaves a frame on the display
-// while playing (native_presentation_mac.mm). Shown as soon as drawn, a frame
-// chosen near a refresh's edge came one refresh early or late by chance.
+// Minimum on-screen hold duration for macOS native playback
+// (native_presentation_mac.mm) to avoid frame jitter across display refreshes.
 #pragma once
 
 #include <cmath>
@@ -9,42 +8,34 @@
 
 namespace vml::app {
 
-// The times are in seconds; `step` is a frame's time in its video after the
-// frame handed over before it, `refresh` the time between two refreshes of
-// the display.
+// All times in seconds: `step` = PTS delta from previous presented frame,
+// `refresh` = display refresh interval.
 class NativePacing {
 public:
-    // How long the frame on the display stays before this one takes its
-    // place; 0: this one is shown at once. Asked once for each frame drawn.
+    // Minimum duration to hold the previous frame before presenting this one
+    // (0 = present immediately). Call once per presented frame.
     double least_time(double step, double refresh) {
         const std::lock_guard lock(mutex_);
         const bool redrawn = redrawn_;
-        // The same time again (zoom), or the other video's frame of that time
-        // (S): the two files' times can differ by a millisecond.
+        // Redraw of same timestamp (zoom/pan) or switching side at the same frame.
         redrawn_ = std::abs(step) < refresh / 2;
         if (redrawn_) {
             return 0;
         }
-        if (step < 0 || step >= 0.1) {  // a seek
+        if (step < 0 || step >= 0.1) {  // Seek or discontinuity.
             fastest_ = none;
             start_counting();
             return 0;
         }
-        // The whole refreshes the frame before is due for, less three
-        // quarters of one: rounded up, 25 fps on 120 Hz (4.8 refreshes) would
-        // get five for every frame and fall behind. The tenth lets in
-        // Matroska's whole milliseconds (24 fps: 41 or 42).
+        // Whole refreshes owed to the previous frame (+0.1 tolerates Matroska
+        // integer-ms rounding, e.g. 41/42 ms at 24 fps).
         double refreshes = std::floor(step / refresh + 0.1);
         if (refreshes < 2 || redrawn) {
-            // One refresh is no time to wait, not even after a dropped frame
-            // (its wait would drop the next). And a frame drawn again
-            // meanwhile (S, zoom) took a refresh of the time before this one.
+            // Skip pacing for single-refresh steps or immediately after a redraw.
             return 0;
         }
-        // Frames shown late stay late, each waiting for the one before. When
-        // every one of the last frames could have been shown a refresh sooner,
-        // one is given back. Not by the last frame's lag alone: what they wait
-        // is also what evens out frames handed over early and late.
+        // Trim one refresh if every frame in the last window lagged >1.25 refreshes
+        // behind the fastest observed latency, preventing permanent phase drift.
         if (frames_ >= counted_frames) {
             if (least_ > fastest_ + 1.25 * refresh) {
                 refreshes--;
@@ -54,7 +45,7 @@ public:
         return (refreshes - 0.75) * refresh;
     }
 
-    // A frame was shown `lag` after it was handed over. On any thread.
+    // Record presentation latency (`lag` seconds after handoff). Thread-safe.
     void shown(double lag) {
         const std::lock_guard lock(mutex_);
         fastest_ = std::fmin(fastest_, lag);
@@ -74,8 +65,8 @@ private:
 
     std::mutex mutex_;
     bool redrawn_ = false;
-    double fastest_ = none;  // the least lag since the last seek
-    int frames_ = 0;         // the frames counted, and their least lag
+    double fastest_ = none;  // Minimum latency observed since last seek.
+    int frames_ = 0;         // Frames counted in current drift window.
     double least_ = none;
 };
 

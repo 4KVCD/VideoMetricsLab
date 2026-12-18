@@ -1,7 +1,5 @@
-// Each frame's type (I, P or B), for the Bitrate tab's frame graph. Read by
-// FFmpeg's parsers from the video's packets, without decoding: ffprobe's
-// frame=pict_type decodes, which took 27.6 s for a 60 s 4K clip, where reading
-// its packets took 0.15 s.
+// Parses per-frame picture types (I, P, B) from packets using FFmpeg's codec parsers without
+// decoding frames (~180x faster than ffprobe frame=pict_type, which decodes).
 #pragma once
 
 #include <atomic>
@@ -27,46 +25,33 @@ struct ReadFrame {
     std::uint8_t type = frame_type_unknown;
 };
 
-// The packets' types, one for each of `sizes` (BitrateData's, in presentation
-// order). Put in that order as PacketList::finish (bitrate.cpp) puts ffprobe's
-// packets: by time, then position, or left as they were read with
-// `keep_read_order` (a raw stream's, whose times are only counted). Empty unless
-// every packet then has the frame's size, so that no type goes with a wrong frame.
+// Aligns parsed packet types with BitrateData::sizes (sorting by time then file position unless
+// `keep_read_order` for raw streams). Returns empty if packet counts or sizes don't match exactly.
 std::vector<std::uint8_t> types_matching_frames(std::vector<ReadFrame> frames, bool keep_read_order,
                                                 std::span<const long long> sizes);
 
-// Reads a video's packets on a thread of its own, from when it is made. Made
-// before ffprobe reads the same file, so that they share what the system has
-// cached: read after ffprobe, a 64 GB remux takes as long again.
+// Reads packet picture types on a background thread concurrently with ffprobe so both share OS
+// page cache on large remux files.
 class FrameTypeReader {
 public:
-    // `cancel` must outlive this.
+    // `cancel` must outlive this reader.
     FrameTypeReader(VideoInfo info, const CancelToken& cancel);
-    // Stops the reading.
     ~FrameTypeReader();
     FrameTypeReader(const FrameTypeReader&) = delete;
     FrameTypeReader& operator=(const FrameTypeReader&) = delete;
 
-    // Waits for the reading to end. A type for each frame of `data`, or none
-    // where the file was read to its end and its packets do not match `data`
-    // (types_matching_frames): what reading it again would give. Nothing where
-    // it was not read to its end: without FFmpeg's libraries, a file that
-    // would not open (a format they do not read, AV2), once cancelled, a read
-    // error (a share gone for a moment), or out of memory; another reading
-    // may give its types. Once only.
+    // Joins the reader thread and returns per-frame types matching `data`, empty vector if the
+    // file completed but didn't match `data`, or std::nullopt if reading was incomplete/cancelled.
     std::optional<std::vector<std::uint8_t>> types_of(const BitrateData& data);
 
-    // Whether the reading is to end now (FFmpeg asks, from the thread).
     bool stopping() const { return stop_ || cancel_.cancelled(); }
 
 private:
     VideoInfo info_;
     const CancelToken& cancel_;
     std::atomic<bool> stop_ = false;
-    std::vector<ReadFrame> frames_;  // the thread's, until it has ended
-    // The thread's: read to the file's end. Unused in a build without native
-    // playback (frame_types.cpp's stub), where clang would warn.
-    [[maybe_unused]] bool read_whole_ = false;
+    std::vector<ReadFrame> frames_;
+    [[maybe_unused]] bool read_whole_ = false;  // Unused in non-native-playback stub build
     std::thread thread_;
 };
 

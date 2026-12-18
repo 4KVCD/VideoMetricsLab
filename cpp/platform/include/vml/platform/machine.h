@@ -1,4 +1,4 @@
-// The PC: its processor, memory, system and clock, and keeping it awake.
+// System hardware, memory, OS/CPU identification, local time, and sleep prevention.
 #pragma once
 
 #include <ctime>
@@ -7,57 +7,52 @@
 
 namespace vml::platform {
 
-// How many logical cores the CPU has, at least 1.
+// Returns the number of logical CPU cores (at least 1).
 unsigned logical_cores();
 
-// Whether the CPU and the system run x86-64-v3 code (AVX, AVX2, BMI1, BMI2,
-// F16C, FMA, LZCNT and MOVBE, the AVX registers saved by the system): Intel
-// since Haswell (2013), AMD since Excavator (2015). False on other CPUs.
+// Returns true if the CPU and OS support x86-64-v3 (AVX, AVX2, BMI1, BMI2,
+// F16C, FMA, LZCNT, MOVBE, with OS AVX state saving; Intel Haswell+ / AMD
+// Excavator+). Always false on non-x86_64 architectures.
 bool cpu_runs_x86_64_v3();
 
-// How many bytes of memory programs can be given now without the system
-// swapping, as psutil's virtual_memory().available gives it: the available
-// physical memory on Windows, MemAvailable on Linux, the free and inactive
-// pages on macOS. Nothing when the system does not say.
+// Returns immediately available RAM in bytes (matching psutil's
+// virtual_memory().available: ullAvailPhys on Windows, MemAvailable on Linux,
+// free + inactive pages on macOS), or std::nullopt if unavailable.
 std::optional<unsigned long long> available_memory();
 
-// How many more bytes this process can be given before the system pages or
-// refuses: on Windows the smaller of the available physical memory and what
-// may still be committed before the system's commit limit; elsewhere
-// available_memory(). Nothing when the system does not say.
+// Returns how many more bytes this process can allocate before paging or
+// hitting the OS commit limit: min(ullAvailPhys, ullAvailPageFile) on Windows,
+// available_memory() elsewhere, or std::nullopt if unavailable.
 std::optional<unsigned long long> memory_headroom();
 
-// How many bytes of physical memory the PC has, or nothing when the system
-// does not say.
+// Returns total physical RAM in bytes, or std::nullopt if unavailable.
 std::optional<unsigned long long> total_memory();
 
-// The local time of `time` (seconds since 1970), for the log's timestamps.
+// Thread-safe conversion of Unix timestamp `time` to local calendar time for log timestamps.
 std::tm local_time(std::time_t time);
 
-// The system, as the log names it: on Windows in the form of Python's platform.platform(), such as
-// "Windows-11-10.0.26300-SP0"; elsewhere the kernel's name, release and machine, such as "Linux-6.8.0-x86_64".
+// OS description for logs: "Windows-11-10.0.26300-SP0" (matching Python's
+// platform.platform()) on Windows, or "<sysname>-<release>-<machine>" on POSIX.
 std::string system_description();
 
-// The processor, as Python's platform.processor() names it: on Windows the
-// PROCESSOR_IDENTIFIER Windows sets, such as "Intel64 Family 6 Model 198
-// Stepping 2, GenuineIntel"; elsewhere the machine, such as "x86_64".
+// Processor identifier (matching Python's platform.processor()): Windows'
+// PROCESSOR_IDENTIFIER env var, or uname().machine on POSIX.
 std::string processor_description();
 
-// The CPU's model as its maker names it, such as "Intel(R) Core(TM) Ultra 9
-// 285K" (Windows' ProcessorNameString, macOS's machdep.cpu.brand_string,
-// Linux's "model name"); processor_description where the system does not say.
+// Human-readable CPU model string (e.g. "Intel(R) Core(TM) Ultra 9 285K") from
+// Windows' ProcessorNameString, macOS's machdep.cpu.brand_string, or Linux's
+// /proc/cpuinfo; falls back to processor_description() if unavailable.
 std::string cpu_model_name();
 
 #ifdef __APPLE__
-// The Mac's chip, whose GPU it is, such as "Apple M1 Pro"; empty if macOS
-// does not say.
+// Apple Silicon / Mac CPU brand string (e.g. "Apple M1 Pro"), or empty if unavailable.
 std::string chip_name();
 #endif
 
-// Holds (`awake`) or releases Windows' "system required" request, which keeps the PC from going to sleep while a run
-// takes hours; the screen may still turn off. The request is the calling thread's, and ends with it at the latest. On
-// macOS a power assertion against idle sleep (the process's), which also keeps App Nap off. False where nothing was
-// done: Linux, or the system refused.
+// Acquires (`awake = true`) or releases a system-sleep prevention request so
+// long scoring runs do not suspend the PC (the display may still sleep).
+// Per-thread on Windows (ES_SYSTEM_REQUIRED); process-wide reference-counted
+// IOPMAssertion on macOS (also prevents App Nap). Returns false on Linux or failure.
 bool keep_system_awake(bool awake);
 
 }  // namespace vml::platform

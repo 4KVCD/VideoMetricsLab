@@ -38,11 +38,8 @@ namespace vml::app {
 
 namespace {
 
-// Why the soundtrack can't play: without it, a Video Compare that plays
-// silently left nothing in the log to say why (issue #204). Said once for a
-// reference and reason in a row: each restart of playback (another test
-// video, say) makes another player, which fails alike. Advanced info and the status line say it too
-// (NativePool::description, FrameComparePanel).
+// Log soundtrack failures once per (reference, reason) pair so repeated restarts
+// don't spam the log (#204); UI status line and Advanced info report them too.
 void log_failure(const std::filesystem::path& reference, const QString& why) {
     static std::mutex mutex;
     static std::pair<std::filesystem::path, QString> last;
@@ -56,16 +53,14 @@ void log_failure(const std::filesystem::path& reference, const QString& why) {
     app_log::write(app_log::Level::info, "vml.native_playback", "Video Compare plays no sound: " + why.toStdString());
 }
 
-// How much decoded sound is kept ahead of the device, and how much a seek
-// waits for before the soundtrack counts as ready to play.
+// Target decoded audio buffer ahead of the device, and preroll threshold.
 constexpr double queued_ms = 300;
 constexpr double ready_ms = 100;
 #ifdef _WIN32
-// The device's buffer: 100 ms (in 100 ns units).
+// WASAPI shared-mode buffer duration: 100 ms (in 100 ns units).
 constexpr REFERENCE_TIME buffer_hns = 1'000'000;
 #else
-// The sound queue's buffers on macOS: four of 25 ms, 100 ms in all, as
-// Windows' device buffer.
+// CoreAudio AudioQueue buffers: 4 x 25 ms = 100 ms total, matching Windows.
 constexpr int queue_buffers = 4;
 constexpr double queue_buffer_ms = 25;
 #endif
@@ -76,7 +71,7 @@ QString error_text(int code) {
     return QString::fromUtf8(text.data());
 }
 
-// What reads and decodes the soundtrack.
+// Demuxer, decoder, and resampler state for the soundtrack stream.
 struct Reader {
     AVFormatContext* format = nullptr;
     AVCodecContext* codec = nullptr;
@@ -84,12 +79,10 @@ struct Reader {
     AVFrame* frame = nullptr;
     SwrContext* resampler = nullptr;
     int stream = -1;
-    // The video stream a seek goes by (its index, mkvmerge's cues, is the
-    // video's alone); -1 for a file without one.
+    // Video stream index used for fast cue-based seeking (mkvmerge indexes video only).
     int video = -1;
     AVRational time_base{};
-    // The file's start on its timeline (ms): positions count from it.
-    double file_start_ms = 0;
+    double file_start_ms = 0;  // Container start_time in ms.
     bool draining = false;
     bool ended = false;
 
@@ -106,7 +99,7 @@ struct Reader {
 };
 
 #ifdef _WIN32
-// Closes an event handle.
+// RAII wrapper for a Win32 event handle.
 struct EventHandle {
     HANDLE handle = nullptr;
     EventHandle() : handle(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {}
@@ -121,8 +114,7 @@ struct EventHandle {
 #endif
 
 #ifdef __APPLE__
-// CoreAudio's speakers and FFmpeg's names for them, paired as FFmpeg's own
-// AudioToolbox code pairs them (its side channels are CoreAudio's surround).
+// Mapping between CoreAudio speaker labels and FFmpeg AVChannel (matches FFmpeg's AudioToolbox).
 constexpr std::array<std::pair<AudioChannelLabel, AVChannel>, 11> speakers{{
     {kAudioChannelLabel_Left, AV_CHAN_FRONT_LEFT},
     {kAudioChannelLabel_Right, AV_CHAN_FRONT_RIGHT},
@@ -137,16 +129,14 @@ constexpr std::array<std::pair<AudioChannelLabel, AVChannel>, 11> speakers{{
     {kAudioChannelLabel_RightCenter, AV_CHAN_FRONT_RIGHT_OF_CENTER},
 }};
 
-// Whether a channel's label names no speaker: the Mac's own devices label
-// theirs so.
+// Returns true for non-speaker / discrete CoreAudio channel labels (e.g. built-in Mac devices).
 bool unlabelled(AudioChannelLabel label) {
     return label == kAudioChannelLabel_Unknown || label == kAudioChannelLabel_Unused ||
            label == kAudioChannelLabel_UseCoordinates || label == kAudioChannelLabel_Discrete ||
            (label >> 16) == 1;  // kAudioChannelLabel_Discrete_N
 }
 
-// The default output device as the soundtrack plays to it: its channels'
-// labels, in its order, and its latency.
+// Default macOS output device's speaker labels and total output latency.
 struct OutputDevice {
     std::vector<unsigned> labels;
     double latency_ms = 0;
@@ -164,7 +154,7 @@ std::optional<AudioObjectID> default_output_device() {
     return device;
 }
 
-// A property of `object` that is one UInt32; 0 where it has none.
+// Read a UInt32 CoreAudio property, returning 0 if unavailable.
 UInt32 number_of(AudioObjectID object, AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
     const AudioObjectPropertyAddress where{selector, scope, kAudioObjectPropertyElementMain};
     UInt32 value = 0;
@@ -172,9 +162,8 @@ UInt32 number_of(AudioObjectID object, AudioObjectPropertySelector selector, Aud
     return AudioObjectGetPropertyData(object, &where, 0, nullptr, &size, &value) == noErr ? value : 0;
 }
 
-// A channel layout's labels (`bytes` long): from its descriptions, or from
-// its tag or bitmap, as CoreAudio spells those out; never more descriptions
-// than the bytes hold, whatever the layout counts.
+// Extract speaker channel labels from an AudioChannelLayout (expanding tags/bitmaps
+// via AudioFormatGetProperty), clamped to the buffer's actual byte size.
 std::vector<unsigned> labels_of(const AudioChannelLayout& layout, std::size_t bytes) {
     const AudioChannelLayout* spelled = &layout;
     std::vector<char> expanded;
@@ -221,12 +210,11 @@ OutputDevice default_output() {
                                      std::min<std::size_t>(size, bytes.size()));
         }
     }
-    // The latencies (the queue's clock is where the device is, before them):
-    // the device's and its first output stream's, at its own rate.
+    // Query device + first output stream latency at the device's nominal sample rate.
     const AudioObjectPropertyAddress streams_at{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput,
                                                 kAudioObjectPropertyElementMain};
     AudioStreamID stream = kAudioObjectUnknown;
-    UInt32 stream_size = sizeof stream;  // the first one is all it takes
+    UInt32 stream_size = sizeof stream;
     UInt32 stream_frames = 0;
     if (AudioObjectGetPropertyData(*device, &streams_at, 0, nullptr, &stream_size, &stream) == noErr &&
         stream_size >= sizeof stream) {
@@ -252,13 +240,13 @@ std::vector<unsigned> soundtrack_output_labels(const std::vector<unsigned>& devi
     std::vector<unsigned> speakers_found;
     for (const unsigned label : device_labels) {
         if (unlabelled(label)) {
-            continue;  // a channel the queue cannot be told where it goes
+            continue;  // Ignore unlabelled/discrete channels.
         }
         if (ffmpeg_channel_of(label) < 0) {
-            return {};  // a speaker FFmpeg has no name for: stereo, rather than sound in the wrong place
+            return {};  // Unknown speaker label; fall back to stereo.
         }
         if (std::find(speakers_found.begin(), speakers_found.end(), label) != speakers_found.end()) {
-            return {};  // a speaker named twice (L R L R): the resampler would leave the second silent
+            return {};  // Duplicate speaker label; fall back to stereo.
         }
         speakers_found.push_back(label);
     }
@@ -294,7 +282,7 @@ double output_latency_ms(unsigned device_frames, unsigned stream_frames, double 
 
 FfmpegSoundtrack::FfmpegSoundtrack(std::filesystem::path path, int start_ms, bool enabled) : path_(std::move(path)) {
     enabled_ = enabled;
-    wanted_ms_ = std::max(0, start_ms);  // counted from the file's start until the offset is known
+    wanted_ms_ = std::max(0, start_ms);  // File-relative until first-frame offset arrives.
     thread_ = std::thread([this] { run(); });
 }
 
@@ -392,28 +380,26 @@ bool FfmpegSoundtrack::stopping() const {
 
 int FfmpegSoundtrack::interrupted(void* self) { return static_cast<FfmpegSoundtrack*>(self)->stopping() ? 1 : 0; }
 
-// The soundtrack played, on its thread: the file read and decoded, the sound
-// device fed, seeks made, and the device's clock read.
+// Worker-thread soundtrack player: demuxes/decodes audio, feeds WASAPI/AudioQueue,
+// handles seeks, and publishes the device playback clock.
 class FfmpegSoundtrack::Player {
 public:
     explicit Player(FfmpegSoundtrack& soundtrack) : soundtrack_(soundtrack) {}
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
 
-    // Opens the soundtrack and the sound device; false when either cannot
-    // be (fail() then says why).
+    // Open audio stream and output device; returns false on failure.
     bool open() {
         if (!open_file()) {
             return false;
         }
 #ifndef _WIN32
-        // Before the device is read: a change while it opens is followed
-        // (the play loop's first pass), not missed.
+        // Register device listener before opening so mid-open switches aren't missed.
         watch_device();
 #endif
         return open_device();
     }
-    // Plays until stopped, or until the device or the file fails.
+    // Run playback loop until stopped or an error occurs.
     void play();
     void fail(const QString& why) { fail(playback::NoSound{playback::NoSound::Kind::other, why}); }
     void fail(const playback::NoSound& why);
@@ -422,8 +408,7 @@ private:
     bool open_file();
     bool open_device();
     double queued_sound_ms() const { return static_cast<double>(queue_.frames()) * 1000.0 / rate_; }
-    // The device's frames in `ms` of sound, but for a damaged time no more
-    // than any count of them can be added to.
+    // Convert `ms` to audio frames, clamped to avoid overflow on corrupt timestamps.
     std::size_t frames_in(double ms) const {
         return static_cast<std::size_t>(std::llround(std::clamp(ms * rate_ / 1000, 0.0, 1e15)));
     }
@@ -436,10 +421,10 @@ private:
 
     FfmpegSoundtrack& soundtrack_;
     Reader reader_;
-    bool damaged_said_ = false;  // a damaged frame passed over was logged
+    bool damaged_said_ = false;  // Log damaged-frame skip once.
 
 #ifdef _WIN32
-    // The sound device: Windows' default, shared, in its own format.
+    // Default shared-mode WASAPI render endpoint in its native mix format.
     ComPtr<IMMDeviceEnumerator> devices_;
     ComPtr<IMMDevice> device_;
     ComPtr<IAudioClient> client_;
@@ -456,30 +441,20 @@ public:
     ~Player();
 
 private:
-    // A buffer the queue has played, free to fill again (on this thread: its
-    // run loop calls back).
+    // AudioQueue buffer-completion callback (fires on this thread's CFRunLoop).
     static void played(void* self, AudioQueueRef queue, AudioQueueBufferRef buffer);
-    // The sound queue: CoreAudio's, to the Mac's default output, which it
-    // follows, stereo float at the soundtrack's own rate (the queue resamples
-    // for the device).
+    // CoreAudio AudioQueue targeting the default output at the stream's sample rate.
     AudioQueueRef sound_queue_ = nullptr;
     std::array<AudioQueueBufferRef, queue_buffers> buffers_{};
     std::array<bool, queue_buffers> queued_{};
-    // The frames given to the queue since its clock last started from 0, and
-    // how far its clock ran on past them while it had none to play (a slow
-    // read): its timeline goes on in silence, and what is given after plays
-    // that much later, so the clock leaves the gap out (read_clock).
+    // Total frames enqueued since clock reset, and silent underrun frames to
+    // subtract from AudioQueue's sample time in read_clock().
     double given_frames_ = 0;
     double starved_frames_ = 0;
-    // The speakers of the channels played, in their order (none: stereo), as
-    // soundtrack_output_labels gives them for the device; and how far behind
-    // the queue's clock its sound is heard.
+    // Active speaker labels (empty = stereo) and output hardware latency (ms).
     std::vector<unsigned> output_;
     double latency_ms_ = 0;
-    // Another default output device chosen (the listener, on its own queue):
-    // its latency taken, and the queue made again for other channels
-    // (follow_device). Shared with the listener's block, so a call its
-    // removal did not wait for cannot outlive it.
+    // Flag set by CoreAudio default-device listener; shared_ptr outlives listener removal.
     std::shared_ptr<std::atomic<bool>> device_changed_ = std::make_shared<std::atomic<bool>>(false);
     AudioObjectPropertyListenerBlock listener_ = nullptr;
     dispatch_queue_t listener_queue_ = nullptr;
@@ -491,11 +466,8 @@ private:
     std::size_t buffer_frames_ = 0;
 #endif
 
-    // The sound decoded, in the device's format, not yet given to it.
     SoundQueue queue_;
-    // Where the first sample after the last seek is on the file's timeline
-    // (ms); where the next sample decoded is; and the samples before the
-    // seek's target, which are left out.
+    // Timeline anchor after last seek (`base_ms_`), next decoded timestamp, and seek target.
     double base_ms_ = 0;
     std::optional<double> next_ms_;
     double target_ms_ = 0;
@@ -509,15 +481,14 @@ void FfmpegSoundtrack::run() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 #endif
     {
-        // Freed before COM goes.
+        // Destroy `player` before CoUninitialize().
         Player player(*this);
         try {
             if (player.open()) {
                 player.play();
             }
         } catch (const std::exception& error) {
-            // Out of memory, say: the frames play on without sound. Let out
-            // of the thread, it would end the app.
+            // Report failure and keep video playing silently instead of terminating.
             player.fail(QStringLiteral("the reference's audio could not be read: %1")
                             .arg(QString::fromLocal8Bit(error.what())));
         }
@@ -570,8 +541,7 @@ bool FfmpegSoundtrack::Player::open_file() {
         fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
         return false;
     }
-    // Which of the reference's tracks plays, and what it is (issue #204: a
-    // 7.1 TrueHD default track among eleven was suspected).
+    // Log selected audio stream metadata for troubleshooting (#204).
     app_log::write(app_log::Level::info, "vml.playback",
                    "Video Compare's sound (native): the reference's track " + std::to_string(reader_.stream) + ", " +
                        decoder->name + ", " + std::to_string(reader_.codec->ch_layout.nb_channels) + " channels, " +
@@ -579,8 +549,7 @@ bool FfmpegSoundtrack::Player::open_file() {
     return true;
 }
 
-// The sound device, and the resampler that turns the soundtrack into its
-// format.
+// Open the OS audio output device and initialize the SwrContext resampler.
 bool FfmpegSoundtrack::Player::open_device() {
 #ifdef _WIN32
     WAVEFORMATEX* mix = nullptr;
@@ -619,9 +588,8 @@ bool FfmpegSoundtrack::Player::open_device() {
     latency_ms_ = device.latency_ms;
     rate_ = reader_.codec->sample_rate > 0 ? reader_.codec->sample_rate : 48000;
     const AVSampleFormat sample_format = AV_SAMPLE_FMT_FLT;
-    // The queue, in the device's channels where it names their speakers, told
-    // which speaker each is (before its buffers: told later, its clock never
-    // starts); in stereo where it does not, or will not be told.
+    // Create AudioQueue with the device's speaker layout (set before allocating
+    // buffers so the queue clock starts), falling back to stereo if unsupported.
     const auto make_queue = [this]() {
         channels_ = output_.empty() ? 2 : static_cast<int>(output_.size());
         frame_bytes_ = static_cast<std::size_t>(channels_) * 4;
@@ -634,11 +602,11 @@ bool FfmpegSoundtrack::Player::open_device() {
         format.mBytesPerFrame = static_cast<UInt32>(frame_bytes_);
         format.mChannelsPerFrame = static_cast<UInt32>(channels_);
         format.mBitsPerChannel = 32;
-        // Called back on this thread, in play()'s run loop.
+        // Callbacks run on this thread's CFRunLoop in play().
         if (AudioQueueNewOutput(&format, &Player::played, this, CFRunLoopGetCurrent(), kCFRunLoopCommonModes, 0,
                                 &sound_queue_) != noErr) {
             sound_queue_ = nullptr;
-            output_.clear();  // tried again in stereo
+            output_.clear();  // Retry in stereo.
             return false;
         }
         if (output_.empty()) {
@@ -658,11 +626,10 @@ bool FfmpegSoundtrack::Player::open_device() {
         }
         AudioQueueDispose(sound_queue_, true);
         sound_queue_ = nullptr;
-        output_.clear();  // stereo, rather than channels in unknown places
+        output_.clear();  // Fall back to stereo rather than misrouting channels.
         return false;
     };
-    // A queue that could not be made in the device's channels, or would not
-    // be told its speakers, is made again in stereo.
+    // First attempt uses device layout; second retries in stereo if cleared.
     if (!make_queue() && !make_queue()) {
         fail(QStringLiteral("no sound device"));
         return false;
@@ -683,7 +650,7 @@ bool FfmpegSoundtrack::Player::open_device() {
 #ifdef _WIN32
     av_channel_layout_default(&out_layout, channels_);
 #else
-    // The device's speakers, in its order (as the queue was told), or stereo.
+    // Match the AudioQueue's custom speaker order (or stereo).
     soundtrack_output_layout(output_, &out_layout);
 #endif
     AVChannelLayout in_layout{};
@@ -709,8 +676,7 @@ bool FfmpegSoundtrack::Player::open_device() {
 #ifndef _WIN32
 FfmpegSoundtrack::Player::~Player() {
     if (listener_ != nullptr) {
-        // The same block and queue it was added with; then a block running
-        // now finishes before the player goes.
+        // Remove listener and drain its serial queue before freeing `listener_`.
         const AudioObjectPropertyAddress where{kAudioHardwarePropertyDefaultOutputDevice,
                                                kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
         AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &where, listener_queue_, listener_);
@@ -720,14 +686,12 @@ FfmpegSoundtrack::Player::~Player() {
         dispatch_release(listener_queue_);
     }
     if (sound_queue_ != nullptr) {
-        AudioQueueDispose(sound_queue_, true);  // its buffers with it
+        AudioQueueDispose(sound_queue_, true);  // Also frees allocated buffers.
     }
 }
 
 void FfmpegSoundtrack::Player::watch_device() {
-    // Another default output (headphones, AirPods, a display): the queue
-    // follows it by itself; its latency, or its channels, are the player's
-    // to follow (follow_device).
+    // Listen for default output device changes to update latency or channel layout.
     listener_queue_ = dispatch_queue_create("vml.soundtrack.device", DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<std::atomic<bool>> changed = device_changed_;
     listener_ = Block_copy(^(UInt32, const AudioObjectPropertyAddress*) {
@@ -744,8 +708,7 @@ void FfmpegSoundtrack::Player::watch_device() {
 }
 
 bool FfmpegSoundtrack::Player::follow_device() {
-    // Played in the same channels: only the new device's latency. In others:
-    // the queue made again, and the sound taken up again where it was.
+    // Update latency in place if channel layout is unchanged; otherwise rebuild queue/resampler.
     const OutputDevice device = default_output();
     if (soundtrack_output_labels(device.labels) == output_) {
         latency_ms_ = device.latency_ms;
@@ -753,7 +716,7 @@ bool FfmpegSoundtrack::Player::follow_device() {
     }
     std::optional<double> position;
     {
-        // A seek asked for is made next anyway.
+        // Skip re-seeking if a new seek is already pending.
         const std::lock_guard lock(soundtrack_.mutex_);
         if (!soundtrack_.wanted_ms_) {
             position = soundtrack_.clock_ms_.value_or(target_ms_);
@@ -777,7 +740,7 @@ bool FfmpegSoundtrack::Player::follow_device() {
 void FfmpegSoundtrack::Player::played(void* self, AudioQueueRef queue, AudioQueueBufferRef buffer) {
     auto* player = static_cast<Player*>(self);
     if (queue != player->sound_queue_) {
-        return;  // one made before another device's
+        return;  // Stale callback from a disposed queue.
     }
     for (std::size_t index = 0; index < player->buffers_.size(); ++index) {
         if (player->buffers_[index] == buffer) {
@@ -821,7 +784,7 @@ void FfmpegSoundtrack::Player::play() {
 #ifdef _WIN32
             const bool started_ok = SUCCEEDED(client_->Start());
 #else
-            // The queue's buffers filled first, so that it starts with sound.
+            // Prime buffers before starting AudioQueue so playback begins immediately.
             const bool started_ok = feed_device(enabled) && AudioQueueStart(sound_queue_, nullptr) == noErr;
 #endif
             if (!started_ok) {
@@ -833,13 +796,13 @@ void FfmpegSoundtrack::Player::play() {
 #ifdef _WIN32
             client_->Stop();
 #else
-            AudioQueuePause(sound_queue_);  // its clock kept, as WASAPI's Stop keeps it
+            AudioQueuePause(sound_queue_);  // Preserves queue clock, matching WASAPI Stop().
 #endif
             started_ = false;
         }
         if (!started_) {
             std::unique_lock lock(soundtrack_.mutex_);
-            // Woken by what is asked for; the wait ends only to look for a new sound device.
+            // Wait for state changes; periodic timeout polls macOS device changes.
             soundtrack_.changed_.wait_for(lock, std::chrono::milliseconds(100), [this, want_playing] {
                 return soundtrack_.stop_ || soundtrack_.wanted_ms_ ||
                        (soundtrack_.want_playing_ && !soundtrack_.failed_) != want_playing;
@@ -849,7 +812,7 @@ void FfmpegSoundtrack::Player::play() {
 #ifdef _WIN32
         WaitForSingleObject(ready_event_.handle, 20);
 #else
-        // The queue's calls back for buffers played, made here.
+        // Pump AudioQueue buffer-completion callbacks.
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
 #endif
         if (!feed_device(enabled)) {
@@ -866,8 +829,7 @@ void FfmpegSoundtrack::Player::play() {
     }
 }
 
-// Seeks to `position_ms` on the file's timeline: the device and the queue
-// emptied, the decoder started again from the key frame before it.
+// Reset device/queue/decoder and seek to `position_ms` on the file timeline.
 void FfmpegSoundtrack::Player::make_seek(double position_ms) {
 #ifdef _WIN32
     if (started_) {
@@ -876,8 +838,7 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
     }
     client_->Reset();
 #else
-    // Stopped, the queue lets go of its buffers and starts its clock again
-    // from 0, as WASAPI's Reset.
+    // Stop resets AudioQueue buffers and clock to 0, matching WASAPI Reset().
     AudioQueueStop(sound_queue_, true);
     started_ = false;
     queued_.fill(false);
@@ -894,12 +855,9 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
     base_ms_ = position_ms;
     next_ms_.reset();
     ready_ = false;
-    // By the video's index, where there is a video: mkvmerge writes cues for
-    // the video track only, so a seek by the audio stream reads its way
-    // through the file to the time (minutes into a long film on a share:
-    // the preroll timed out, issue #204), and one by the video stream finds
-    // it at once, but only while that stream is read. It lands on the video's
-    // key frame before the time; the sound before target_ms_ is dropped.
+    // Seek via the video stream when present: mkvmerge writes cues for video only,
+    // so audio-only seeks linearly scan the file and time out preroll (#204).
+    // Temporarily un-discard video during the seek, then trim pre-target audio.
     const double seconds = (position_ms + reader_.file_start_ms) / 1000;
     if (reader_.video >= 0) {
         AVStream* video = reader_.format->streams[reader_.video];
@@ -915,9 +873,7 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
                   AVSEEK_FLAG_BACKWARD);
 }
 
-// Decodes until queued_ms of sound is queued, the soundtrack ends or another
-// seek is asked for. False when playing is to end (stopped, or the file
-// could not be read).
+// Decode until `queued_ms` is buffered, EOF is reached, or a new seek arrives.
 bool FfmpegSoundtrack::Player::fill_queue() {
     while (!reader_.ended && queued_sound_ms() < queued_ms) {
         if (!decode_some() || soundtrack_.stopping()) {
@@ -925,14 +881,13 @@ bool FfmpegSoundtrack::Player::fill_queue() {
         }
         const std::lock_guard lock(soundtrack_.mutex_);
         if (soundtrack_.wanted_ms_) {
-            break;  // another seek: made first
+            break;  // Yield to handle the newly requested seek.
         }
     }
     return true;
 }
 
-// Decodes some sound into the queue; at the soundtrack's end, marks it.
-// False when the file could not be read (fail() then says why).
+// Read and decode one packet into `queue_`; returns false on fatal read/decode error.
 bool FfmpegSoundtrack::Player::decode_some() {
     if (!reader_.draining) {
         const int result = av_read_frame(reader_.format, reader_.packet);
@@ -961,7 +916,7 @@ bool FfmpegSoundtrack::Player::decode_some() {
             return true;
         }
         if (result == AVERROR_INVALIDDATA) {
-            // One damaged frame: passed over, the next decoded (said once).
+            // Skip corrupt audio frames rather than aborting (logged once).
             if (!damaged_said_) {
                 damaged_said_ = true;
                 app_log::write(app_log::Level::info, "vml.playback",
@@ -970,8 +925,7 @@ bool FfmpegSoundtrack::Player::decode_some() {
             continue;
         }
         if (result < 0) {
-            // Said, not taken for the end: the sound stopped there with no
-            // reason in the log or the status line (issue #204).
+            // Report fatal decode error rather than treating it as EOF (#204).
             if (!soundtrack_.stopping()) {
                 fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
             }
@@ -981,9 +935,8 @@ bool FfmpegSoundtrack::Player::decode_some() {
     }
 }
 
-// Queues the sound decoded into reader_.frame, converted to the device's
-// format, from the seek's target on: silence first where the sound starts
-// after it.
+// Resample `reader_.frame` into `queue_`, padding leading silence if audio starts
+// after `target_ms_` and trimming samples before `target_ms_`.
 void FfmpegSoundtrack::Player::take_sound() {
     std::int64_t stamp = reader_.frame->best_effort_timestamp;
     if (stamp == AV_NOPTS_VALUE) {
@@ -991,7 +944,7 @@ void FfmpegSoundtrack::Player::take_sound() {
     }
     if (!next_ms_ && stamp != AV_NOPTS_VALUE) {
         next_ms_ = av_q2d(reader_.time_base) * static_cast<double>(stamp) * 1000 - reader_.file_start_ms;
-        queue_.add_silence(frames_in(*next_ms_ - target_ms_));  // none for sound from before it
+        queue_.add_silence(frames_in(*next_ms_ - target_ms_));  // No-op if audio precedes target.
     }
     if (!next_ms_) {
         next_ms_ = target_ms_;
@@ -1005,17 +958,15 @@ void FfmpegSoundtrack::Player::take_sound() {
     if (made_frames <= 0) {
         return;
     }
-    // Left out up to the target.
+    // Drop resampled frames preceding `target_ms_`.
     const auto made = static_cast<std::size_t>(made_frames);
     const std::size_t skip = std::min(made, frames_in(target_ms_ - *next_ms_));
     queue_.add(converted_.data() + skip * frame_bytes_, made - skip);
     *next_ms_ += made_frames * 1000.0 / rate_;
 }
 
-// Gives the device as much sound as it has room for: as far as decoded,
-// then, past the soundtrack's end, silence, so that its clock goes on timing
-// the frames; silence too while muted (not `enabled`). False when the device
-// went (fail() then says so).
+// Write buffered audio to the output device (writing silence after EOF or when
+// muted so the master clock keeps advancing). Returns false on device error.
 bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
 #ifndef _WIN32
     for (std::size_t index = 0; index < buffers_.size(); ++index) {
@@ -1029,9 +980,7 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         AudioQueueBufferRef buffer = buffers_[index];
         const std::size_t from_queue = queue_.copy(static_cast<std::uint8_t*>(buffer->mAudioData), given, enabled);
         buffer->mAudioDataByteSize = static_cast<UInt32>(given * frame_bytes_);
-        // A queue that had nothing left to play has gone on in silence: this
-        // buffer plays from where its clock is, not from where the last one
-        // ended.
+        // Account for any silent underrun gap where AudioQueue's clock ran ahead.
         AudioTimeStamp now{};
         if (started_ && AudioQueueGetCurrentTime(sound_queue_, nullptr, &now, nullptr) == noErr &&
             (now.mFlags & kAudioTimeStampSampleTimeValid) != 0 && now.mSampleTime > given_frames_ + starved_frames_) {
@@ -1069,18 +1018,15 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
 #endif
 }
 
-// The clock: where the device has played to, on the file's timeline (ms),
-// unless a seek waits.
+// Publish the output device's current playback position (ms on file timeline).
 void FfmpegSoundtrack::Player::read_clock() {
 #ifndef _WIN32
-    // The samples the queue has played since it started (its timeline).
     AudioTimeStamp played{};
     if (AudioQueueGetCurrentTime(sound_queue_, nullptr, &played, nullptr) == noErr &&
         (played.mFlags & kAudioTimeStampSampleTimeValid) != 0 && played.mSampleTime >= 0) {
-        // The sound played, less the silence the queue went on in while it
-        // had none, and never past the sound given.
+        // Subtract underrun silence and clamp to actually enqueued frames.
         const double frames = std::clamp(played.mSampleTime - starved_frames_, 0.0, given_frames_);
-        // Heard the device's latency later; never before the start or seek.
+        // Subtract hardware output latency so the clock reflects heard audio.
         const double heard_ms = std::max(0.0, frames * 1000 / rate_ - latency_ms_);
         const std::lock_guard lock(soundtrack_.mutex_);
         if (!soundtrack_.wanted_ms_) {

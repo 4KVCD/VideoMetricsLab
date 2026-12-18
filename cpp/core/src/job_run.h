@@ -1,5 +1,4 @@
-// One video of a run: its tasks, which the scheduler's lanes run (scheduler.h), their
-// progress, and the result they make together. Private to vml_core.
+// Per-video run state coordinating scheduler tasks, progress reporting, and result merging (private to vml_core).
 #pragma once
 
 #include <algorithm>
@@ -32,225 +31,186 @@ namespace vml::job_parts {
 
 class Scheduler;
 
-// What each of a video's tasks waits for, none for those a lane has taken. The greater `number` is the later.
+// Snapshot of why each unstarted task of a video is waiting (higher `number` is newer).
 struct TaskWaits {
     unsigned long long number = 0;
     std::vector<std::optional<TaskWait>> tasks;
 };
 
-// One video: its tasks, which the scheduler's CPU and GPU lanes run, their progress, and the result they make together.
+// Manages execution, progress, retries, and result assembly for a single video comparison job.
 class JobRun {
 public:
     JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job);
 
     std::size_t index() const { return index_; }
     std::size_t task_count() const { return tasks_.size(); }
-    // The queue the task waits in.
+    // Scheduler queue (CPU or GPU) that owns `task`.
     Device pool_of(std::size_t task) const {
         const MetricTask& planned = plan_[task];
         return planned.on_gpu() || planned.engine_lane ? Device::gpu : Device::cpu;
     }
     bool heavy_cpu(std::size_t task) const { return plan_[task].heavy_cpu; }
-    // Whether the task is not queued with the others (MetricTask::stands_by_for): take_again gives it, if needed.
+    // True if `task` is held in standby (queued later via take_again() only if needed).
     bool stands_by(std::size_t task) const { return plan_[task].stands_by(); }
 
-    // The video's name in the log: "Video 2 'label'".
+    // Log prefix for this video (e.g. "Video 2 'label'").
     std::string name() const { return "Video " + std::to_string(index_ + 1) + " '" + job_.label + "'"; }
-    // The video's files, what will be calculated and how, for the log.
+    // Multi-line summary of input files, planned tasks, and settings for logging.
     std::string describe() const;
 
-    // Starts the video when a lane takes its first task: decides its share
-    // of the cores and sends job_started. False when the run was cancelled
-    // first. Only the first call does anything; later calls return its
-    // answer.
+    // Marks the video started on its first task and fires job_started; returns false if already cancelled.
     bool begin();
 
-    // What its tasks wait for now, as the scheduler has worked it out. Not called with the scheduler's lock held: it
-    // takes the video's, which the video holds while it tells its receivers.
+    // Applies a newer TaskWaits snapshot (must be called without the scheduler mutex held).
     void take_waits(const TaskWaits& waits);
 
-    // Runs one task. True when it was the video's last task to end. `gpu_room_mb`: the GPU's memory that was left
-    // for it as it started (GpuShare::room_mb), if it runs there.
+    // Executes `task` and returns true if it was the video's last task; `gpu_room_mb` is available VRAM if on GPU.
     bool run_task(std::size_t task, std::optional<int> gpu_room_mb = std::nullopt);
 
-    // The finished tasks that are to be made again since it was last asked (make_wrong_tasks_again), and those
-    // that stood by and have metrics now (queue_vships_passes): they go to their queues.
+    // Drains tasks scheduled to re-run (make_wrong_tasks_again) or promoted from standby (queue_vships_passes).
     std::vector<std::size_t> take_again();
 
-    // Reports the video's result once all of its tasks have ended, or why it
-    // failed. In a cancelled run, the tasks that had finished are still its
-    // result: a video's GPU metrics are often done long before its CPU
-    // metrics, and cancelling must not throw them away.
+    // Finalizes the video once all tasks end (retaining completed tasks' scores even when cancelled).
     void finish();
 
     bool finalized() const;
     bool has_results() const;
 
-    // What task `task` takes of a GPU pass (MetricTask::gpu_cost).
+    // GPU scheduling cost for `task`.
     const GpuCost& gpu_cost(std::size_t task) const { return plan_[task].gpu_cost; }
 
 private:
-    // One task as it runs.
+    // Runtime state for a single task.
     struct TaskState {
-        // Once it has finished: FFmpeg's or VMAF's result, or a perceptual
-        // task's output.
+        // Completed result (either non-perceptual or perceptual).
         std::optional<ComparisonResult> result;
         std::optional<PerceptualTaskOutput> perceptual;
-        std::exception_ptr error;  // once it has failed or was cancelled
-        long long counted = 0;  // its scorer's count over the passes that go on counting from each other
-        bool counts = false;    // whether it has counted since it began, or began anew
-        bool named = false;     // whether its scorer has begun a pass by name since (name_pass)
-        bool on_cpu = false;    // whether the CPU took its metrics over from the GPU
-        // Those of its CPU scorers' metrics the GPU calculates (metrics_on_gpu).
+        std::exception_ptr error;  // Set on failure or cancellation.
+        long long counted = 0;     // Cumulative frames reported across continuous passes.
+        bool counts = false;       // True once at least one progress tick arrived since start/reset.
+        bool named = false;        // True once a named pass started (name_pass).
+        bool on_cpu = false;       // True after GPU fallback to CPU.
+        // Subset of CPU-scorer metrics executing on GPU (from metrics_on_gpu status).
         std::vector<std::string> gpu_keys;
-        // Every metric a scorer has said the place of (metrics_on_gpu), on the GPU or not.
+        // Metrics whose device placement has been explicitly reported.
         std::vector<std::string> placed_keys;
-        std::optional<HardwareDecoding> decode;  // the last decode plan a status named
-        SoftwareDecodingWhy plan_why;            // why the run's last plan left videos in software (decoding_why)
-        bool on_vvdec_vulkan = false;            // its VVC videos are decoded on the GPU (a vvdec_used status)
-        bool ffmpeg_gpu_decoding = false;        // FFmpeg decoded a video on the GPU, unchecked, for scores it has
-        // Known to come from right pictures though the GPU's decoding was found wrong: decoded on the CPU
-        // (gpu_decoding_off), or it has ended since
+        std::optional<HardwareDecoding> decode;  // Last reported hardware-decoding plan.
+        SoftwareDecodingWhy plan_why;            // Reasons streams stayed on CPU (decoding_why).
+        bool on_vvdec_vulkan = false;            // True while VVC streams use vvdec-vulkan.
+        bool ffmpeg_gpu_decoding = false;        // True if FFmpeg used unchecked GPU decoding for these scores.
+        // True when scores are known to come from valid CPU-decoded frames after GPU decode was distrusted.
         bool right_pictures = false;
-        // Its passes' times: those that ended, and the one under way.
+        // Completed pass timings and clock for the active pass.
         std::vector<PassTiming> timings;
         PassClock pass_clock;
-        bool pass_gave_scores = false;  // whether the one under way has told its scores (report_pass)
+        bool pass_gave_scores = false;  // True if the active pass emitted partial scores (report_pass).
 
         bool finished() const { return result.has_value() || perceptual.has_value(); }
     };
 
-    // A task's name in the log: "GPU metrics (SSIMULACRA2, CVVDP)".
+    // Human-readable task name for logs (e.g. "GPU metrics (SSIMULACRA2, CVVDP)").
     std::string task_name(std::size_t task) const;
-    // A task's metrics as the log shows them: those scored in
-    // its own place, and those the CPU scores beside them.
+    // Splits a task's metrics into primary metrics and co-scheduled CPU metrics for logging.
     std::pair<std::vector<std::string>, std::vector<std::string>> shown_keys(std::size_t task) const;
-    // Whether the task's run may put VMAF's family (CAMBI, CIEDE2000, MS-SSIM, VMAF U and V, HDR VMAF's features) on
-    // the GPU: the run's choice, except in a CPU task the planner gave VMAF, NEG or v1 (plan_tasks), or one
-    // split from it (vmaf_on_cpu), which stays on the CPU. The run's own placement (models_on_gpu), seeing
-    // only this task's metrics, might otherwise move them to the GPU. A CPU task without them keeps the
-    // choice: HDR VMAF's features go to the GPU with it (hdr_plan).
+    // True if `task` may place VMAF-family metrics on GPU (false for tasks explicitly assigned CPU VMAF).
     bool vmaf_family_on_gpu(std::size_t task) const;
-    // Whether the video's frames may have been paired out of step
-    // (frame_pairing.h), as it ends: seen from its result at no cost, and
-    // counted (RunEvents::count_frames, which may read whole files) without
-    // mutex_ held. A cancelled run checks nothing: the saved result's verdict.
+    // Checks for frame-pairing shortfalls without holding `mutex_` (skipped when cancelled).
     std::optional<FramesShort> check_frame_pairing();
     std::optional<long long> rate_of_the_part();
     ComparisonResult execute_task(std::size_t task);
     PerceptualTaskOutput execute_perceptual(std::size_t task);
-    // For one of Vship's tasks, the error of another of them that found a video ending early
-    // (ComparisonCutShortError): this one would decode the videos as far to find the same.
+    // Returns an earlier perceptual task's ComparisonCutShortError so sibling perceptual tasks fail fast.
     std::exception_ptr cut_short_before(std::size_t task) const;
     void report_progress(std::size_t task, long long current, long long total, double fps);
     void report_status(std::size_t task, const RunStatus& status);
-    // Keeps the scores of a GPU pass that finished while its task still runs,
-    // and sends the video's result so far.
+    // Records an intermediate GPU pass output and emits updated partial results.
     void report_pass(std::size_t task, const PerceptualTaskOutput& output);
-    // Forgets them, and withdraws them from the result so far: the task is made again from its start.
+    // Discards and withdraws intermediate pass scores before restarting `task`.
     void drop_pass_scores(std::size_t task);
-    // With mutex_ held, once the GPU's video decoding was found wrong: the tasks that have ended, also those that
-    // failed after a pass, whose scores may come from wrong pictures, as FFmpeg decoded them on the GPU, or whose
-    // black bars are not those of `ended`, found since from the CPU's.
+    // Returns tasks whose scores may be tainted by distrusted GPU decoding or mismatched black bars (mutex_ held).
     std::vector<std::size_t> made_from_wrong_pictures(std::optional<std::size_t> ended) const;
-    // With mutex_ held, as task `ended` ends: has those made again (take_again), their videos decoded on the CPU.
-    // Whether there are any.
+    // Resets and queues tainted tasks for CPU re-execution; returns true if any were queued (mutex_ held).
     bool make_wrong_tasks_again(std::size_t ended);
-    // With mutex_ held: task `task`, which has ended, as if it had not begun, its scores withdrawn.
+    // Resets `task` to unstarted and withdraws its scores (mutex_ held).
     void forget_task(std::size_t task);
-    // With mutex_ held: the scores `own`, forgotten just now, are withdrawn (RunEvents::scores_withdrawn), with those
-    // made from them, which `before`, the result so far with them, had.
+    // Withdraws `own` scores (plus any derived metrics from `before`) and notifies listeners (mutex_ held).
     void withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before);
-    // With mutex_ held: what task `task`, or its finished passes, scored.
+    // Collects all scores currently produced by `task` or its passes (mutex_ held).
     MetricResultSet scores_of(std::size_t task) const;
-    // With mutex_ held: what VMAF's task `task` was to score of Vship's (MetricTask::vship_beside) and did not
-    // goes to the tasks that stand by for it (leave_to), for `output`'s metric_failures, or `why`.
+    // Moves uncomputed co-scheduled Vship metrics from `task` to their standby passes (mutex_ held).
     void leave_to_vships_passes(std::size_t task, ComparisonResult* output, const std::string& why, Restart restart);
-    // With mutex_ held, before VMAF's task `task` starts: where its metrics take more of the GPU's memory than
-    // `room_mb`, those of Vship's that take the most go to the tasks that stand by, until the others fit.
+    // Splits largest co-scheduled Vship metrics to standby passes until `task` fits in `room_mb` (mutex_ held).
     void leave_what_does_not_fit(std::size_t task, int room_mb);
-    // With mutex_ held: `keys` of VMAF's task `task` become the metrics of the task `own` that stands by for them,
-    // logged with why. `restart`: what the video's lines say of it.
+    // Transfers `keys` from VMAF `task` to standby task `own` and logs `why` (mutex_ held).
     void leave_to(std::size_t task, std::size_t own, const std::vector<std::string>& keys, const std::string& why,
                   Restart restart);
-    // With mutex_ held, as VMAF's task ends: queues the tasks that stood by and have metrics now (take_again). Not
-    // before: the memory they lacked is free then, and a video's decoder.
+    // Queues non-empty standby Vship tasks after VMAF's pass frees VRAM and decoder slots (mutex_ held).
     void queue_vships_passes();
-    // A GPU pass starts, of the metrics `keys`.
+    // Records the start of a numbered perceptual GPU pass.
     void report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys);
-    // From now on the task's progress figures are the CPU's, for `keys`.
+    // Switches progress tracking for `keys` to CPU.
     void report_cpu(std::size_t task, const std::vector<std::string>& keys);
-    // The rest are called with mutex_ held.
+    // The following methods require `mutex_` to be held unless noted.
     std::optional<HardwareDecoding> shown_decoding(const TaskState& state) const;
     SoftwareDecodingWhy decode_why(const TaskState& state, const std::optional<HardwareDecoding>& shown) const;
-    // Tells what the video does (RunEvents::video_state), whole.
+    // Pushes the full VideoState snapshot to RunEvents::video_state.
     void send_state();
-    // Changes what the video is said to do. A fault in that is logged, once, and never ends a run.
+    // Applies a mutation to `video_`, logging any StateWriter error once without aborting the run.
     void tell_state(const std::function<void(StateWriter& video)>& change);
-    // The video's state has ended as `end`. What no lane came to do is canceled.
+    // Marks any remaining unstarted tasks cancelled and finalizes `video_` with `end`.
     void end_state(VideoEnd end);
-    // Without mutex_ held: the video is at `step` of what follows its passes.
+    // Updates the post-pass VideoStep (acquires `mutex_`).
     void does(VideoStep step);
-    // How metric `key` of task `task`, which has ended, came out.
+    // Returns the terminal MetricEnd for `key` in finished `task`.
     MetricEnd metric_end(std::size_t task, const std::string& key) const;
-    // With mutex_ held: where `status` says that what failed on the GPU runs there once more, alone, or goes to the
-    // CPU, the pass under way ends with what it counted. The next one's time and speed are its own.
+    // Closes the current pass clock and starts a fresh attempt on GPU retry-alone or CPU fallback.
     void begin_another_attempt(std::size_t task, const RunStatus& status);
-    // With mutex_ held: the pass under way ends without scores, and what the task calculates begins once more, from 0.
+    // Closes the current pass as failed and resets counters for a full restart.
     void begin_anew(std::size_t task);
-    // With mutex_ held: a pass of `keys` begins: the one that begin_anew or the task's start opened, or the next one,
-    // whose frames go on counting from the last one's or begin at 0 (`counts_anew`).
+    // Opens a named pass for `keys`, optionally resetting the cumulative frame counter.
     void name_pass(std::size_t task, const std::vector<std::string>& keys, bool counts_anew);
-    // Why the task failed, and the end of the tool's error output.
+    // Returns {message, stderr_tail} for a failed task.
     std::pair<std::string, std::string> why_failed(std::size_t task) const;
-    // Whether the task, or one of its finished passes, scored `key`.
+    // True if `task` or any of its passes produced a score for `key`.
     bool scored(std::size_t task, const std::string& key) const;
     std::optional<PerceptualTaskOutput> perceptual_so_far() const;
     std::optional<ComparisonResult> merged() const;
     bool saved_scores_fit() const;
     bool task_calculates(const std::string& key) const;
     void send_result_so_far() const;
-    // A pass of `task` begins with `keys`, its frames counted on from TaskState::counted.
+    // Starts PassClock for `keys` continuing from TaskState::counted.
     void open_pass(std::size_t task, const std::vector<std::string>& keys);
-    // The pass under way, if any, ends as `end`, or as done where it has given scores. `frames`, where given, is how
-    // many it compared (a finished task's result's).
+    // Closes the active pass clock and records a PassTiming entry.
     void close_pass(std::size_t task, const std::string& end, std::optional<long long> frames = std::nullopt);
-    // Sends the video's facts, once: each metric's outcome from `result`
-    // and the metrics that failed (`failed`, each with why).
+    // Emits RunEvents::job_facts once with final per-metric outcomes and pass timings.
     void send_facts(const std::optional<ComparisonResult>& result, const PerceptualFailures& failed);
 
-    // finish's steps, in the order it calls them (mutex_ held).
-    // The failed tasks to report, in the order they failed: all but those the run's cancel stopped.
+    // Helpers for finish() (mutex_ held).
+    // Returns failed task indices excluding those stopped by run-wide cancellation.
     std::vector<std::size_t> failures_to_report(bool cancelled) const;
-    // The metrics that failed while the rest of their task finished (in `perceptual`, Vship's so far, or a task's
-    // result), or that the video's saved scores, made with other black bars, leave unmade.
+    // Collects per-metric failures from completed tasks and mismatched cached scores.
     PerceptualFailures metric_failures(const std::optional<PerceptualTaskOutput>& perceptual) const;
-    // The video's result with the frames' pairing and the part's bitrate; none where the run was cancelled before
-    // any of its tasks finished (`perceptual_scored`: a Vship pass has).
+    // Builds the final ComparisonResult with pairing and part-bitrate metadata, or nullopt if cancelled with no scores.
     std::optional<ComparisonResult> result_of(bool cancelled, bool perceptual_scored,
                                               const std::optional<FramesShort>& frames_short,
                                               std::optional<long long> part_rate) const;
     void log_pairing(const FramesShort& frames_short) const;
-    // Adds the YUV metrics that `result` lacks and nothing failed: their parts were not scored on the same frames.
+    // Records failures for YUV metrics that could not be combined due to mismatched frame sets.
     void add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,
                                  PerceptualFailures& failed_metrics) const;
-    // Whether one of the `failed` tasks was planned to calculate what `planned` says.
+    // True if any task in `failed` satisfies `planned`.
     template <typename Predicate>
     bool any_task_failed(const std::vector<std::size_t>& failed, Predicate planned) const {
         return std::any_of(failed.begin(), failed.end(), [&](std::size_t task) { return planned(plan_[task]); });
     }
-    // Where failures_by_metric puts the metrics of the failed tasks: after `failed_metrics` (the facts' order) or
-    // before them (job_partially_failed's).
+    // Controls whether per-metric failures precede or follow task-level failures in failures_by_metric().
     enum class FailureOrder { metrics_first, tasks_first };
-    // Each failed metric once with why: `failed_metrics` and the metrics of the `failed` tasks. A metric in both
-    // keeps the reason of `failed_metrics` (in its task's place, tasks_first); of one in two failed tasks, the
-    // later task's.
+    // Merges per-metric and failed-task reasons into one entry per failed metric.
     PerceptualFailures failures_by_metric(const PerceptualFailures& failed_metrics,
                                           const std::vector<std::size_t>& failed, FailureOrder order) const;
-    // The tasks' own results are not needed once the video's is made: a long list would otherwise hold every
-    // video's scores twice.
+    // Releases per-task results after merging so long queues do not hold scores twice.
     void release_task_results();
-    // Sends job_finished, job_partially_failed or job_failed (or the run's cancel), and logs it.
+    // Logs the final outcome and fires job_finished, job_partially_failed, job_failed, or cancelled.
     void report_outcome(const std::optional<ComparisonResult>& result, const std::vector<std::size_t>& failed,
                         const PerceptualFailures& failed_metrics, bool cancelled) const;
     void report_no_result(const std::vector<std::size_t>& failed, bool cancelled) const;
@@ -260,46 +220,35 @@ private:
     Scheduler& scheduler_;
     const std::size_t index_;
     const VmafJob& job_;
-    // Its tasks as the scheduler runs them (arranged_tasks): the job's, with each Vship metric in a task of its
-    // own unless they run in one pass or VMAF's scores it, and each GPU task's cost of a pass.
-    // Changed, with mutex_ held, only as VMAF's task leaves metrics to Vship's own passes (leave_to).
+    // Arranged task plan (mutated under `mutex_` only when leave_to() splits Vship metrics off VMAF).
     std::vector<MetricTask> plan_;
-    // What its tasks run on: a child of the run's token (Scheduler::job_cancels),
-    // stopped with the run or alone (JobScheduler::cancel_job). Its own
-    // decisions (cancelled or failed, its facts) are the run's token's.
+    // Per-job child CancelToken (stopped by run-wide cancel or JobScheduler::cancel_job).
     const CancelToken& cancel_;
-    VmafOptions options_;  // the job's, with its share of the cores (set by begin)
-    // Guards what follows. The tasks report from their own threads, and the
-    // events are sent with it held: a state made first but sent last
-    // would leave the line showing an older state, and a result so far sent
-    // after the finished result would replace it.
+    VmafOptions options_;  // Job options initialized in begin().
+    // Guards all mutable fields below and serializes outbound callbacks so newer states cannot be overtaken.
     mutable std::mutex mutex_;
     std::vector<TaskState> tasks_;
-    // What the video does, in terms of its passes, written by the same reports as tasks_.
+    // Structured pass-level UI state synchronized with `tasks_`.
     StateWriter video_;
     bool state_fault_logged_ = false;
     VideoProgress progress_;
-    // The scores of the GPU passes of Vship's task that have finished while
-    // the task still runs.
+    // Completed GPU perceptual pass outputs while their parent task is still running.
     std::vector<std::pair<std::size_t, PerceptualTaskOutput>> pass_outputs_;
-    std::vector<std::size_t> failed_;  // the tasks that failed, in the order they did
+    std::vector<std::size_t> failed_;  // Failed task indices in failure order.
     std::size_t finished_tasks_ = 0;
-    std::vector<std::size_t> again_;  // take_again's
+    std::vector<std::size_t> again_;  // Pending tasks for take_again().
     bool begun_ = false;
-    bool claimed_ = false;    // begin's answer
-    bool finalized_ = false;  // whether its result or failure has been sent
+    bool claimed_ = false;    // Result of begin().
+    bool finalized_ = false;  // True once finish() has run.
     bool facts_sent_ = false;
-    unsigned long long waits_number_ = 0;  // of the waits it has (take_waits)
-    // When it started (begin): the run's clock, its paused time then, and in UTC.
+    unsigned long long waits_number_ = 0;  // Sequence number of the last applied TaskWaits.
+    // Start timestamps recorded in begin() (run clock, prior paused seconds, UTC string).
     double began_ = 0.0;
     double paused_before_ = 0.0;
     std::string started_utc_;
 
 public:
-    // Ends the state, as `end`, of a video that a cancel, or an event's
-    // receiver that failed, stopped before it had a result, and sends its
-    // facts, unless they were sent (Scheduler::run, once the lanes have
-    // ended).
+    // Finalizes UI state and facts for a video stopped before finish() (called after lanes join).
     void report_stopped(VideoEnd end);
 };
 

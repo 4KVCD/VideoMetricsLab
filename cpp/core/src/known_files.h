@@ -1,6 +1,4 @@
-// What this process knows of the files the saved scores are looked up for: their
-// sampled hashes, video fingerprints and streams, each read once, and the files
-// confirmed by their streams. Private to vml_core.
+// Process-wide cache of file hashes, video/stream fingerprints, and confirmed stream matches (private to vml_core).
 #pragma once
 
 #include <cstdint>
@@ -21,40 +19,26 @@
 
 namespace vml::cache_parts {
 
-// What the saved scores know of files, kept for the process: their sampled
-// hashes, video fingerprints and stream fingerprints by path identity (each
-// read once), and each base's comparisons as their identity.json and
-// context.json record them (each read again when either file changes:
-// another process, the command line or another window, saves comparisons
-// too).
+// Process-wide cache of sampled hashes, video/stream fingerprints, and per-base saved comparison listings.
 struct KnownFiles {
     std::mutex mutex;
     VideoFingerprinter fingerprinter;
     StreamFingerprinter stream_fingerprinter;
     std::map<std::string, std::optional<std::string>> sampled;
     std::map<std::string, std::optional<std::string>> video;
-    // The video fingerprints being made (video_of), by file: the answer, or
-    // none where the one making it was stopped.
+    // In-flight video_of() computations keyed by file identity (nullopt if cancelled).
     std::map<std::string, std::shared_future<std::optional<std::optional<std::string>>>> video_pending;
-    // Read (or recorded) by file identity and packets; and those whose read
-    // failed (not cancelled), not read again in this process, nor taken for
-    // another stream.
+    // Cached stream fingerprints and permanent read failures keyed by {file_identity, packet_count}.
     std::map<std::pair<std::string, int>, std::string> stream;
     std::set<std::pair<std::string, int>> stream_failed;
-    // The files taken for those saved by their samples, size and time
-    // (same_by_samples), by identity: said in the log once.
+    // File identities already logged as matched by sampled hash + size + mtime.
     std::set<std::string> taken_by_samples;
-    // The files found by their streams to be a comparison's reference or test
-    // video at another path or time, by the comparison's folder, by identity
-    // (note_confirmed), until its identity.json records them.
+    // Stream-matched file identities per comparison folder awaiting persistence to identity.json.
     std::map<std::filesystem::path, std::set<std::pair<VideoSide, std::string>>> confirmed;
-    // By base. A Listing's folders and list are changed only by the thread
-    // that holds `listing` as well as `mutex`: that thread reads them with
-    // `listing` alone.
+    // Per-base comparison listings; mutations require both `listing` and `mutex`, reads by the lister need `listing`.
     std::map<std::filesystem::path, Listing> recorded;
     std::mutex listing;
-    // Numbers this process's changes to the comparisons' files
-    // (recorded_changed, recorded_forgotten).
+    // Monotonic counter incremented on local cache mutations (recorded_changed, recorded_forgotten).
     std::uint64_t changes = 0;
 };
 
@@ -62,31 +46,28 @@ KnownFiles& known_files();
 
 std::optional<std::string> sampled_of(const std::filesystem::path& file);
 
-// The video fingerprint of `file`: the one this process has, else made.
+// Returns the cached or newly computed video fingerprint for `file`.
 std::optional<std::string> video_of(const std::filesystem::path& file, const CancelToken& cancel = CancelToken());
 
-// What a test video's stream fingerprint is made of: its first
-// `head_packets` packets, a cheap first check, or all of them.
+// Number of leading packets hashed for the fast test-video stream prefix check.
 inline constexpr int head_packets = 100;
 
-// The stream fingerprint of `file`'s first `packets` packets (0: all), read once a
-// process; not `read`: only one read or recorded before, as known_stream_of.
+// Returns the stream fingerprint of `file`'s first `packets` packets (0 = all); reads from disk only if `read` is true.
 std::optional<std::string> stream_of(const std::filesystem::path& file, int packets, bool read,
                                      const CancelToken& cancel);
 std::optional<std::string> known_stream_of(const std::filesystem::path& file, int packets);
-// Whether a read of it failed in this process; and whether streams are read at all.
+// True if reading `file`'s stream failed in this process; true if stream fingerprinting is enabled.
 bool stream_failed(const std::filesystem::path& file, int packets);
 bool streams_read();
-// The whole stream of `file`, not known yet, read where the lookup may (`reads`).
+// Reads `file`'s full stream fingerprint if permitted by `reads.whole`.
 std::optional<std::string> read_whole_stream(
     const std::filesystem::path& file, StreamReads& reads, const std::string& to_tell,
     const std::function<std::string(const std::optional<std::string>&)>& told);
-// Whether `file`'s whole stream is `recorded`; nothing where it is not known.
+// Checks whether `file`'s full stream matches `recorded` (using `head` for fast rejection); nullopt if unknown.
 std::optional<bool> stream_is(const std::filesystem::path& file, const std::string& recorded,
                               const std::string& head, const std::string& what, StreamReads& reads);
 
-// A file found by its stream to be a comparison's reference or test video, kept
-// until its identity.json records it; and those kept, taken to be recorded.
+// Records and drains pending stream-confirmed file identities for a comparison folder.
 void note_confirmed(const std::filesystem::path& folder, VideoSide side, const std::string& identity);
 std::vector<std::string> take_confirmed(const std::filesystem::path& folder, VideoSide side);
 

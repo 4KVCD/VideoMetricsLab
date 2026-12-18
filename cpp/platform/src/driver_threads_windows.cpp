@@ -1,6 +1,6 @@
 #include "vml/platform/driver_threads.h"
 
-#include "text_windows.h"  // first of the system's: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <processsnapshot.h>
 #include <psapi.h>
@@ -14,9 +14,10 @@ namespace vml::platform {
 
 namespace {
 
-// Whether `start`, where a thread began, is in a display driver's file: one
-// loaded from Windows' store of drivers. Found without the loader's lock
-// (which GetModuleHandleEx takes), as a driver's thread may hold it.
+// Returns true if thread start address `start` belongs to a DLL loaded from
+// Windows' DriverStore. Uses VirtualQuery + GetMappedFileNameW instead of
+// GetModuleHandleEx to avoid acquiring the loader lock (which a stalled driver
+// thread might already hold).
 bool in_a_driver(void* start) {
     MEMORY_BASIC_INFORMATION memory{};
     wchar_t file[1024];
@@ -32,11 +33,11 @@ bool in_a_driver(void* start) {
 bool raise(DWORD thread_id) {
     const HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, FALSE, thread_id);
     if (thread == nullptr) {
-        return false;  // it has ended meanwhile
+        return false;  // Thread already exited.
     }
     constexpr auto start_address = static_cast<THREADINFOCLASS>(9);  // ThreadQuerySetWin32StartAddress
     void* start = nullptr;
-    const bool raised = GetProcessIdOfThread(thread) == GetCurrentProcessId() &&  // not an ended one's id, used again
+    const bool raised = GetProcessIdOfThread(thread) == GetCurrentProcessId() &&  // Guard against recycled TID.
                         GetThreadPriority(thread) < THREAD_PRIORITY_NORMAL &&
                         NT_SUCCESS(NtQueryInformationThread(thread, start_address, &start, sizeof start, nullptr)) &&
                         in_a_driver(start) && SetThreadPriority(thread, THREAD_PRIORITY_NORMAL) != 0;
@@ -47,8 +48,8 @@ bool raise(DWORD thread_id) {
 }  // namespace
 
 int raise_driver_threads() {
-    // A snapshot of this process's threads: the list of the whole system's
-    // (Toolhelp32) takes 150 to 470 ms on a busy PC, this 0.2 to 7.
+    // Snapshot only this process's threads via PssCaptureSnapshot (0.2-7 ms vs
+    // 150-470 ms for a system-wide Toolhelp32 snapshot under load).
     HPSS snapshot = nullptr;
     if (PssCaptureSnapshot(GetCurrentProcess(), PSS_CAPTURE_THREADS, 0, &snapshot) != ERROR_SUCCESS) {
         return 0;

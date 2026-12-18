@@ -29,8 +29,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A command that could not read what it was given (exit_input): `why`
-// printed, and with --json the document of the error.
+// Reports an unreadable-input error (`exit_input`), also writing an error JSON document when `--json` is set.
 int refuse(const std::optional<std::string>& json_path, const char* format, const std::string& why,
            const char* code) {
     print_error(why);
@@ -46,7 +45,7 @@ int refuse(const std::optional<std::string>& json_path, const char* format, cons
 }  // namespace
 
 int target(const TargetArguments& arguments) {
-    // Every file's encodes, read, as one table.
+    // Merge encodes from every input file into one table.
     RateTable table;
     std::string unread;
     const std::vector<std::filesystem::path> files = expand_videos(arguments.scores, std::nullopt);
@@ -107,7 +106,7 @@ int target(const TargetArguments& arguments) {
 
 namespace {
 
-// Segments of a segments_json list, by index: "120-145 (0:00:05.005)", ...
+// Formats segment ranges from a `segments_json` array by index, e.g. "120-145 (0:00:05.005), ...".
 std::string frames_text(const Json& segments, const Json& indexes) {
     std::string text;
     for (const Json& index : indexes) {
@@ -133,9 +132,8 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     std::string unread;
     for (int at = 0; at < 2; ++at) {
         try {
-            // The settings' folder, or --cache-dir's, as saved and report take it.
-            // A saved comparison's planes saved with their metrics left out as saved show leaves them
-            // (read_comparison); a run file's scores are what its run asked for, all compared.
+            // Use Settings' cache folder or --cache-dir (matching `saved` and `report`).
+            // `read_comparison` strips auxiliary planes from cached entries while keeping all metrics from run files.
             runs[at] =
                 read_comparison(arguments.items.at(at), saved_scores_use(arguments.profile, settings).folder, settings);
         } catch (const std::exception& error) {
@@ -159,8 +157,7 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
         }
     }
     if (output.segments_saved) {
-        // As saved show and report take them: a wrong preset is a usage
-        // error (exit code 2), and the notes are compare's
+        // Match `saved show` and `report`: an invalid preset is a usage error (exit 2), and notes match `compare`.
         const auto note = [&output](const std::string& text) {
             if (!output.quiet) {
                 print_error(text);
@@ -178,7 +175,7 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     }
     const Json document = diff_json(old_result, old_item, new_result, new_item, rules);
 
-    // The text: the two runs, a row per metric, the segments' matching.
+    // Format text output: both run headers, per-metric delta table, and weak-segment diff.
     std::vector<std::string> lines;
     for (const auto& [label, result, item] : {std::tuple{"Old", &old_result, &old_item},
                                               std::tuple{"New", &new_result, &new_item}}) {

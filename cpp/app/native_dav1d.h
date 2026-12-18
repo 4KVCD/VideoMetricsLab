@@ -1,9 +1,6 @@
-// AV1 and AV2 decoded in software for Video Compare's native playback, by
-// dav1d and splot: FFmpeg's own AV1 decoder only drives a GPU's, the app's
-// FFmpeg has no dav1d wrapper, and FFmpeg has no AV2 decoder at all. dav1d is
-// loaded by its path (dav1d_library_path()), through the structures
-// native/dav1d/dav1d_api.h mirrors, as the GPU metrics' software decoder
-// loads it; splot through splot_library() (vml/splot_library.h).
+// Software AV1 (dav1d) and AV2 (splot) decoders for Video Compare's native
+// playback (bundled FFmpeg lacks libdav1d and AV2 support). dav1d is loaded
+// dynamically via native/dav1d/dav1d_api.h; splot via vml/splot_library.h.
 #pragma once
 
 #include <QString>
@@ -17,33 +14,28 @@ struct AVPacket;
 
 namespace vml::app {
 
-// The calls both decoders take, as avcodec's.
+// Common send/receive interface mirroring avcodec for software decoders.
 class SoftwareVideo {
 public:
     virtual ~SoftwareVideo() = default;
-    // As avcodec_send_packet: a packet, with its presentation time, or
-    // nullptr at the end of the stream. 0, or a negative AVERROR.
+    // Feed a packet (or nullptr to signal EOF). Returns 0 or negative AVERROR.
     virtual int send(const AVPacket* packet) = 0;
-    // As avcodec_receive_frame: the next picture into `frame`, its planes the
-    // decoder's own, held until release(); AVERROR(EAGAIN) when it needs
-    // more packets, AVERROR_EOF when it has given every one after the end.
+    // Receive next decoded picture into `frame` (buffers valid until release()).
+    // Returns 0, AVERROR(EAGAIN), AVERROR_EOF, or a negative error code.
     virtual int receive(AVFrame* frame) = 0;
-    // Lets the picture last received go.
+    // Release the most recently received picture's buffers.
     virtual void release() = 0;
-    // Forgets every packet and picture, for a seek.
+    // Discard buffered packets and pictures for seeking.
     virtual void flush() = 0;
 };
 
 class Dav1dVideo : public SoftwareVideo {
 public:
-    // Why AV1 cannot be decoded in software here, or nothing when it can.
+    // Returns an error message if dav1d is unavailable, or nullopt if usable.
     static std::optional<QString> unavailable();
 
-    // A decoder for the AV1 stream `stream` describes: its configuration's
-    // sequence header is given to dav1d before the first packet, and its
-    // colours are its pictures'; its film grain added where `apply_grain`
-    // (grain_decoding.h). Throws std::runtime_error when dav1d is
-    // unavailable or does not start.
+    // Open a dav1d decoder for `stream` (feeding any sequence header from
+    // extradata before the first packet and after each flush). Throws on failure.
     Dav1dVideo(const AVCodecParameters& stream, bool apply_grain);
     ~Dav1dVideo() override;
     Dav1dVideo(const Dav1dVideo&) = delete;
@@ -61,13 +53,11 @@ private:
 
 class SplotVideo : public SoftwareVideo {
 public:
-    // Why AV2 cannot be decoded here, or nothing when it can.
+    // Returns an error message if splot is unavailable, or nullopt if usable.
     static std::optional<QString> unavailable();
 
-    // A decoder for an AV2 stream, its colours its pictures' own (AV2's
-    // content interpretation; the container says none), its film grain added
-    // where `apply_grain`. Throws std::runtime_error when splot is
-    // unavailable or does not start.
+    // Open a splot AV2 decoder (colour metadata comes from decoded pictures).
+    // Throws std::runtime_error if splot is unavailable or fails to open.
     explicit SplotVideo(bool apply_grain);
     ~SplotVideo() override;
     SplotVideo(const SplotVideo&) = delete;

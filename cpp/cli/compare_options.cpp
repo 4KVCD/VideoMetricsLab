@@ -21,8 +21,7 @@ namespace vml::cli {
 
 namespace {
 
-// Where the command says VMAF is calculated: --vmaf-on, else --cpu; nothing
-// when it says nothing.
+// Resolves CLI VMAF device override (`--vmaf-on`, falling back to `--cpu`).
 std::optional<Device> vmaf_where(const CompareArguments& arguments) {
     if (arguments.vmaf_on) {
         return arguments.vmaf_on;
@@ -30,14 +29,12 @@ std::optional<Device> vmaf_where(const CompareArguments& arguments) {
     return arguments.cpu ? std::optional(Device::cpu) : std::nullopt;
 }
 
-// Whether it is the GPU that does something: as `asked` says, else as the app's Settings (`setting`).
+// Returns true if a metric/decoder should run on GPU (explicit flag overrides `setting`).
 bool on_gpu(const std::optional<Device>& asked, bool setting) {
     return asked ? *asked == Device::gpu : setting;
 }
 
-// The range compared (an end of 0: to the end): --frames', --range's, or
-// --duration's first milliseconds, in whole seconds where they are, as
-// the window's range (time_range_of); both 0: the whole videos.
+// Converts `--frames`, `--range`, or `--duration` into a ComparedRange (end == 0 means EOF).
 ComparedRange range_of(const CompareArguments& arguments) {
     if (arguments.frames) {
         return {arguments.frames->first, arguments.frames->second, RangeUnit::frames};
@@ -48,7 +45,7 @@ ComparedRange range_of(const CompareArguments& arguments) {
     return time_range_of(0, arguments.duration_ms.value_or(0));
 }
 
-// The maker --gpu-decode names: automatic for its "auto", and without it.
+// Maps `--gpu-decode` string to GpuVendor (defaults to GpuVendor::automatic).
 GpuVendor gpu_maker(const std::optional<std::string>& word) {
     return word ? gpu_vendor_named(*word).value_or(GpuVendor::automatic) : GpuVendor::automatic;
 }
@@ -79,7 +76,7 @@ std::optional<std::string> mac_gpu_decode_refusal(const std::optional<std::strin
 #endif
 
 std::optional<bool> film_grain_choice(const CompareArguments& arguments, const Settings& settings) {
-    if (arguments.film_grain && *arguments.film_grain != "both") {  // both: the default's, then the other
+    if (arguments.film_grain && *arguments.film_grain != "both") {  // "both" runs default choice first, then opposite.
         return *arguments.film_grain == "with";
     }
     return film_grain_default_choice(settings.film_grain_default);
@@ -89,13 +86,13 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
                         const std::vector<std::string>& metric_keys) {
     const std::optional<Device> vmaf_on = vmaf_where(arguments);
     VmafOptions options;
-    settings.take_default_routes(options);  // as the window's new videos; each flag given overrides its route
-    // --gpu-decode turns GPU decoding on, whatever Settings say.
+    settings.take_default_routes(options);  // Start from GUI defaults; CLI flags override below.
+    // Explicit `--gpu-decode` enables GPU decoding even if Settings disabled it.
     options.gpu_decode = arguments.gpu_decode || (options.gpu_decode && !arguments.no_gpu_decode);
     options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
     options.vvc_on_gpu = on_gpu(arguments.vvc_decoder, settings.vvc_decode_on_gpu);
     options.vmaf_on_gpu = on_gpu(vmaf_on, options.vmaf_on_gpu);
-    // CAMBI, CIEDE2000 and MS-SSIM where their own option says, else where the command says VMAF is
+    // CAMBI, CIEDE2000, and MS-SSIM inherit `--vmaf-on`/`--cpu` unless overridden individually.
     options.cambi_on_gpu = on_gpu(arguments.cambi_on ? arguments.cambi_on : vmaf_on, options.cambi_on_gpu);
     options.ciede2000_on_gpu =
         on_gpu(arguments.ciede2000_on ? arguments.ciede2000_on : vmaf_on, options.ciede2000_on_gpu);
@@ -106,7 +103,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     options.n_threads = arguments.threads.value_or(0);
     options.n_subsample = arguments.subsample;
     options.scale_algorithm = arguments.scaler;
-    options.scale_direction = ScaleDirection::source_to_distorted;  // also for both: its first row
+    options.scale_direction = ScaleDirection::source_to_distorted;  // Also the primary row for `--scale-to both`.
     for (const Choice<ScaleDirection>& direction : scale_direction_choices) {
         if (direction.word == arguments.scale_to) {
             options.scale_direction = direction.value;
@@ -141,9 +138,6 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     return options_for_metrics(std::move(options), metric_keys);
 }
 
-// Where SSIMULACRA2 and Butteraugli run: as the window runs them, on the GPU
-// where one can and on the CPU without one (so that a score of theirs saved
-// from the CPU is calculated again where the GPU can); on the CPU with --cpu.
 PerceptualBackends perceptual_backends(const CompareArguments& arguments) {
     PerceptualBackends backends = automatic_perceptual_backends;
     if (arguments.cpu) {
@@ -156,8 +150,7 @@ PerceptualBackends perceptual_backends(const CompareArguments& arguments) {
 
 namespace {
 
-// A preset's display, the compared frames scaled up to fill it with `fill`
-// (--cvvdp-fill), else not, as for a video added to the window.
+// Builds a CvvdpDisplayChoice from `preset` with `--cvvdp-fill` applied.
 CvvdpDisplayChoice on_display(const CvvdpPreset& preset, bool fill) {
     CvvdpSettings settings{preset.settings.display};
     settings.resize_to_display = fill;
@@ -204,9 +197,8 @@ CvvdpDisplayChoice display_for(const std::vector<CvvdpDisplayChoice>& displays, 
 
 namespace {
 
-// Why `gpu` names no one GPU of `adapters` (more than one, or none), or
-// nothing where it names one: the reason both --gpu's refusal and a chosen
-// GPU's problem give, after what chose it.
+// Checks whether `gpu` uniquely matches one adapter in `adapters`; returns an
+// error explanation if it matches 0 or >1 adapters.
 std::optional<std::string> gpu_name_problem(const std::string& gpu, const std::vector<platform::GpuAdapter>& adapters) {
     std::vector<std::string> names;
     for (const platform::GpuAdapter& adapter : adapters) {
@@ -277,15 +269,13 @@ std::optional<std::string> difference_videos_refusal(std::size_t video_count, co
         options += (at == 0 ? "" : at + 1 == making.size() ? " and " : ", ") + making[at];
     }
     const std::string count = std::to_string(video_count);
-    if (making.empty()) {  // --list: its entries
+    if (making.empty()) {  // Extra videos came from `--list` entries.
         return "argument --difference: needs exactly two videos, and the list compares " + count;
     }
     return "argument --difference: needs exactly two videos, and with " + options + " the two test videos make " +
            count + " (" + (making.size() == 1 ? "leave it" : "leave them") + " out to subtract them)";
 }
 
-// Why --model's file cannot be VMAF's model, when VMAF is asked for and it
-// names one that is not there: said before anything is calculated.
 std::optional<std::string> model_file_wrong(const CompareArguments& arguments, const std::vector<std::string>& asked) {
     if (vmaf_model_named(arguments.model) != nullptr || std::find(asked.begin(), asked.end(), "vmaf") == asked.end()) {
         return std::nullopt;
@@ -306,7 +296,7 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
             taken.emplace_back(option);
         }
     };
-    // (--list: the list gives the metrics, film grain choices and displays)
+    // With `--list`, metrics, film-grain choices, and CVVDP displays come from the list file.
     left_out(arguments.metrics.has_value() || arguments.list, "--metrics");
     left_out(arguments.vmaf_on || arguments.cpu, "--vmaf-on");
     left_out(arguments.cambi_on || arguments.vmaf_on || arguments.cpu, "--cambi-on");
@@ -325,10 +315,10 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     left_out(arguments.test_remuxes.has_value(), "--test-remuxes");
     left_out(arguments.profile.cache_dir || arguments.profile.no_cache, "--cache-dir");
     if (arguments.segments_saved && !arguments.segments_profile && !arguments.segments_preset) {
-        taken.emplace_back("--segments");  // "saved": the profile in use
+        taken.emplace_back("--segments");  // `--segments saved` uses the active profile.
     }
     if (arguments.notify) {
-        taken.emplace_back("--notify");  // its services and message
+        taken.emplace_back("--notify");  // Services and message template come from Settings.
     }
     return taken;
 }

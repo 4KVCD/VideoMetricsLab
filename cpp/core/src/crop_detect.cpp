@@ -38,25 +38,20 @@ using namespace crop_parts;
 
 namespace {
 
-// How bright a dark line's mean may be (black_bars_rule.cpp's dark_mean),
-// for the answers' key.
+// Max mean luma for a dark line (mirrors black_bars_rule.cpp's dark_mean), stored in cache keys.
 constexpr double dark_limit = 32.0 / 255.0;
 
-// How many files' answers to remember (a bound against an extreme session).
+// Max cached file crop answers (LRU cap).
 constexpr std::size_t remembered_answers = 512;
-// Raised when the detection itself changes what it finds, so that older
-// answers in the store are ignored. 2: Intel's GPU decoded lossless H.264
-// to other pixels before (pick_decode); 3: so did NVIDIA's before the RTX 50
-// series; 4: HandBrake's rule in place of FFmpeg's cropdetect; 5: an odd-sized
-// video's picture is even-sized; 6: odd bars rounded up to even and the
-// thinner bars counted edge by edge, as HandBrake does.
+// Cache schema version; bumped whenever detection rules change so stale entries
+// are ignored (v2: Intel lossless H.264 fix; v3: pre-RTX-50 NVIDIA lossless fix;
+// v4: HandBrake rule; v5: even-sized odd frames; v6: odd bars rounded up & per-edge thin bars).
 constexpr int store_version = 6;
-// How many pairs' placements to remember, and the version of the decisions the store keeps: raised when
-// place_by_content's choice changes, so that older decisions are ignored.
+// Max cached pair placement decisions and schema version (bumped when place_by_content changes).
 constexpr std::size_t remembered_placements = 512;
 constexpr int placement_version = 1;
 
-// A file's key as the store writes it: [path, size, modified, sampled duration, dark limit].
+// Serializes AnswerKey as [path, size, modified_ns, sampled_duration, dark_limit].
 nlohmann::ordered_json key_json(const AnswerKey& key) {
     return nlohmann::ordered_json::array({key.path, key.size, key.modified_ns, key.sampled_duration, key.limit});
 }
@@ -66,7 +61,7 @@ AnswerKey key_from(const nlohmann::json& text) {
             text.at(3).get<double>(), text.at(4).get<double>()};
 }
 
-// Bars as the store writes them: [top, bottom, left, right].
+// Serializes BarEdges as [top, bottom, left, right].
 nlohmann::ordered_json edges_json(const BarEdges& edges) {
     return nlohmann::ordered_json::array({edges.top, edges.bottom, edges.left, edges.right});
 }
@@ -75,7 +70,7 @@ BarEdges edges_from(const nlohmann::json& text) {
     return {text.at(0).get<int>(), text.at(1).get<int>(), text.at(2).get<int>(), text.at(3).get<int>()};
 }
 
-// What an answer was decided from, as the store keeps it beside the box.
+// Serializes detection findings stored alongside a cached crop box.
 nlohmann::ordered_json findings_json(const CropAnswer& answer) {
     const BarFindings& found = *answer.findings;
     nlohmann::ordered_json text{{"decoded", found.decoded},       {"judged", found.judged},
@@ -88,7 +83,7 @@ nlohmann::ordered_json findings_json(const CropAnswer& answer) {
     return text;
 }
 
-// The findings beside a stored box; left out where they are of another shape.
+// Parses optional findings alongside a cached box, ignoring malformed entries.
 void read_findings(const nlohmann::json& text, CropAnswer& answer) {
     try {
         BarFindings found;
@@ -98,7 +93,7 @@ void read_findings(const nlohmann::json& text, CropAnswer& answer) {
         found.taken = edges_from(text.at("taken"));
         found.shape_changes = text.at("shape_changes").get<bool>();
         found.too_few = text.at("too_few").get<bool>();
-        if (text.contains("passed_over")) {  // not kept by builds before it
+        if (text.contains("passed_over")) {  // absent in older cache entries
             found.passed_over = edges_from(text.at("passed_over"));
         }
         answer.found_utc = text.at("found_utc").get<std::string>();
@@ -109,9 +104,8 @@ void read_findings(const nlohmann::json& text, CropAnswer& answer) {
     }
 }
 
-// The answers, newest last, and the files being detected now (a second
-// caller for the same file waits for that answer instead of decoding it
-// again).
+// Thread-safe LRU cache and in-flight deduplicator for black-bar detection
+// answers and pair placement decisions, backed by a JSON file.
 class Answers {
 public:
     void set_store(std::function<std::filesystem::path()> store, bool writes) {
@@ -121,8 +115,7 @@ public:
         store_read_.reset();
     }
 
-    // Forgets every answer kept (not those being detected now), and reads
-    // the store again when next asked.
+    // Clears in-memory cached answers (not in-flight markers) and forces a store reload.
     void forget() {
         const std::lock_guard lock(mutex_);
         boxes_.clear();
@@ -130,9 +123,8 @@ public:
         store_read_.reset();
     }
 
-    // Forgets one answer, and the placements of the pairs the file is in, in
-    // the store too (read first, so that its other answers stay); nothing is
-    // written when it had none.
+    // Removes one file's cached box and any pair placements referencing it,
+    // persisting the update to disk if anything was removed.
     void drop(const AnswerKey& key) {
         const std::lock_guard lock(mutex_);
         read_store();
@@ -154,8 +146,7 @@ public:
         }
     }
 
-    // The answer this process holds for `key`, the store read once (as
-    // claim reads it), not again.
+    // Returns the cached answer for `key` after a one-time store load (no reload).
     std::optional<CropAnswer> held(const AnswerKey& key) {
         const std::lock_guard lock(mutex_);
         read_store();
@@ -163,8 +154,9 @@ public:
         return found != boxes_.end() ? std::optional(found->second) : std::nullopt;
     }
 
-    // The kept decision of a pair, or nothing once this caller has been
-    // given the job of deciding it (then it must call settle_placement).
+    // Returns the cached placement for `key`, or claims responsibility for
+    // computing it (returning nullopt; caller must call settle_placement).
+    // Waits if another thread is already computing it.
     std::optional<Placement> claim_placement(const PlacementKey& key, const CancelToken& cancel) {
         std::unique_lock lock(mutex_);
         while (true) {
@@ -177,7 +169,7 @@ public:
                 placing_.insert(key);
                 return std::nullopt;
             }
-            // Another caller is decoding its pictures: wait for its decision
+            // Another caller is decoding this pair; wait for it to settle.
             settled_.wait_for(lock, 100ms);
             if (cancel.cancelled()) {
                 throw Cancelled();
@@ -185,8 +177,8 @@ public:
         }
     }
 
-    // Keeps a pair's decision (if any), in the store where `lasting`, and
-    // wakes the callers waiting for it.
+    // Stores a pair's placement decision (persisting if `lasting`), clears its
+    // in-flight marker, and wakes waiting callers.
     void settle_placement(const PlacementKey& key, const std::optional<Placement>& decided, bool lasting) {
         {
             const std::lock_guard lock(mutex_);
@@ -207,8 +199,9 @@ public:
         settled_.notify_all();
     }
 
-    // The kept box, or nothing once this caller has been given the job of
-    // detecting it (then it must call settle).
+    // Returns the cached crop box for `key`, or claims responsibility for
+    // detecting it (returning nullopt; caller must call settle).
+    // Waits if another thread is already detecting it.
     std::optional<CropBox> claim(const AnswerKey& key, const CancelToken& cancel) {
         std::unique_lock lock(mutex_);
         while (true) {
@@ -221,7 +214,7 @@ public:
                 in_flight_.insert(key);
                 return std::nullopt;
             }
-            // Another caller is on it: wait for it to finish, either way.
+            // Another caller is detecting this file; wait for it to finish.
             settled_.wait_for(lock, 100ms);
             if (cancel.cancelled()) {
                 throw Cancelled();
@@ -229,8 +222,8 @@ public:
         }
     }
 
-    // The answer this process holds for `key`, else the store's: read again,
-    // for answers a process of its own wrote since.
+    // Returns the cached answer for `key`, reloading the store on a miss to pick
+    // up entries written by other processes.
     std::optional<CropAnswer> kept(const AnswerKey& key) {
         const std::lock_guard lock(mutex_);
         auto found = find(key);
@@ -242,7 +235,8 @@ public:
         return found != boxes_.end() ? std::optional(found->second) : std::nullopt;
     }
 
-    // Keeps a detected answer (if any), and wakes the callers waiting for it.
+    // Stores a detected answer (if present), clears its in-flight marker, and
+    // wakes waiting callers.
     void settle(const AnswerKey& key, const std::optional<CropAnswer>& answer) {
         {
             const std::lock_guard lock(mutex_);
@@ -262,8 +256,8 @@ public:
     }
 
 private:
-    // A pair's decision, and whether the store keeps it (not where its
-    // pictures could not be decoded, or came from a GPU found wrong).
+    // Cached placement decision; `lasting` is false for undecoded/spoiled results
+    // that should not be persisted across sessions.
     struct KeptPlacement {
         Placement chosen;
         bool lasting = true;
@@ -278,7 +272,7 @@ private:
                             [&key](const auto& item) { return item.first == key; });
     }
 
-    // The placements the store keeps (beside the boxes, of their version).
+    // Loads cached placement decisions from the store JSON.
     void read_placements(const nlohmann::json& data) {
         if (data.value("placements_version", 0) != placement_version || !data.contains("placements") ||
             !data["placements"].is_array()) {
@@ -313,7 +307,7 @@ private:
         }
     }
 
-    // Reads the store's answers, once per store file.
+    // Loads the store JSON once per configured store path.
     void read_store() {
         const std::optional<std::filesystem::path> path = store_path();
         if (!path || path == store_read_) {
@@ -345,7 +339,7 @@ private:
                     CropAnswer kept;
                     kept.box = CropBox{box.at(0).get<int>(), box.at(1).get<int>(), box.at(2).get<int>(),
                                        box.at(3).get<int>()};
-                    if (item.size() > 2) {  // what it was decided from: not kept by builds before these records
+                    if (item.size() > 2) {  // findings omitted in older cache entries
                         read_findings(item.at(2), kept);
                     }
                     boxes_.emplace_back(answer, std::move(kept));
@@ -359,8 +353,8 @@ private:
         }
     }
 
-    // Writes every answer to the store, replacing it whole. At worst, two
-    // processes writing at once lose one's newest answer, detected again.
+    // Persists all cached answers and lasting placements atomically. Concurrent
+    // writers may overwrite each other's newest entry, which will just be re-detected.
     void write_store() {
         const std::optional<std::filesystem::path> path = writes_ ? store_path() : std::nullopt;
         if (!path) {
@@ -388,7 +382,7 @@ private:
                                           {"placements_version", placement_version},
                                           {"placements", placements}};
         try {
-            // replace: Linux's file names need not be UTF-8.
+            // Use `replace` error handler because Linux file paths need not be valid UTF-8.
             write_file_whole(*path, data.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace));
         } catch (const std::runtime_error& error) {
             logger.warning("Could not keep black-bar answers in " + platform::path_text(*path) + ": " + error.what());
@@ -399,10 +393,10 @@ private:
     std::condition_variable settled_;
     std::list<std::pair<AnswerKey, CropAnswer>> boxes_;
     std::set<AnswerKey> in_flight_;
-    std::list<std::pair<PlacementKey, KeptPlacement>> placements_;  // newest last
-    std::set<PlacementKey> placing_;  // the pairs whose pictures are being decoded now
+    std::list<std::pair<PlacementKey, KeptPlacement>> placements_;  // LRU order, newest last
+    std::set<PlacementKey> placing_;  // pairs currently being decoded
     std::function<std::filesystem::path()> store_;
-    bool writes_ = true;  // false: the store is read, never written
+    bool writes_ = true;  // false = read-only store
     std::optional<std::filesystem::path> store_read_;
 };
 
@@ -415,14 +409,13 @@ Answers& answers() {
 
 namespace crop_parts {
 
-// A box for the log: "3840x1608 at 0,276".
+// Formats a box for logs: "3840x1608 at 0,276".
 std::string box_text(const CropBox& box) {
     return std::to_string(box.w) + "x" + std::to_string(box.h) + " at " + std::to_string(box.x) + "," +
            std::to_string(box.y);
 }
 
-// The key for a file, or nothing when the file cannot be identified (then
-// nothing is kept).
+// Builds a cache key for `info`, or nullopt if the file cannot be stat'd.
 std::optional<AnswerKey> answer_key(const VideoInfo& info, double sampled_duration) {
     const std::filesystem::path& path = info.path;
     std::error_code error;
@@ -435,7 +428,7 @@ std::optional<AnswerKey> answer_key(const VideoInfo& info, double sampled_durati
         return std::nullopt;
     }
     std::string name = platform::path_text(resolved);
-    if (info.format_name == "rawvideo") {  // the same file read at another --size has other pictures
+    if (info.format_name == "rawvideo") {  // include dimensions since raw YUV has no header
         name += "|" + std::to_string(info.width) + "x" + std::to_string(info.height);
     }
     return AnswerKey{std::move(name), static_cast<long long>(stamp->size), stamp->modified_ns,
@@ -443,7 +436,7 @@ std::optional<AnswerKey> answer_key(const VideoInfo& info, double sampled_durati
 }
 
 std::optional<CropAnswer> held_crop_answer(const VideoInfo& info) {
-    // (detect_crop's key: a video whose size changes keeps none)
+    // Videos with mid-stream size changes (scaled_to) are not cached.
     const std::optional<AnswerKey> key = info.scaled_to ? std::nullopt : answer_key(info, info.duration);
     return key ? answers().held(*key) : std::nullopt;
 }
@@ -465,13 +458,13 @@ void set_crop_store(std::function<std::filesystem::path()> store, bool writes) {
 void forget_crop_answers() { answers().forget(); }
 
 std::optional<CropAnswer> kept_crop_answer(const VideoInfo& info) {
-    // (detect_crop's key: a video whose size changes keeps none)
+    // Videos with mid-stream size changes (scaled_to) are not cached.
     const std::optional<AnswerKey> key = info.scaled_to ? std::nullopt : answer_key(info, info.duration);
     return key ? answers().kept(*key) : std::nullopt;
 }
 
 void forget_crop_answer(const VideoInfo& info) {
-    // (a video whose size changes keeps no answer, but one found before it was seen to change may be kept)
+    // Drop any box cached before a mid-stream size change was discovered.
     if (const std::optional<AnswerKey> key = answer_key(info, info.duration)) {
         answers().drop(*key);
     }
@@ -479,9 +472,8 @@ void forget_crop_answer(const VideoInfo& info) {
 
 CropBox detect_crop(const std::string& ffmpeg, const VideoInfo& info, const CancelToken& cancel,
                     const std::optional<std::string>& hwaccel, const std::string& scale_algorithm) {
-    const double sampled_duration = info.duration;  // the whole video: the runs give no limit
-    // A video whose size changes is sampled scaled, and its box is not kept:
-    // the key knows the file, not how its frames are scaled.
+    const double sampled_duration = info.duration;  // sample across the full video
+    // Skip caching when scaled_to is set (cache key identifies only the file, not scaling).
     const std::optional<AnswerKey> key =
         info.scaled_to ? std::nullopt : answer_key(info, sampled_duration);
     if (key) {
@@ -512,8 +504,8 @@ CropBox detect_crop(const std::string& ffmpeg, const VideoInfo& info, const Canc
         throw;
     }
     if (key) {
-        // Not kept when it was found from the GPU's pictures while its decoding was being found wrong: the run is
-        // made again on the CPU, and finds it again there
+        // Discard results decoded on a GPU that was distrusted during detection;
+        // the run will retry on CPU.
         const bool spoiled = gpu_pictures && gpu_decoding_distrusted().has_value();
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         const CropAnswer answer{*box, findings, utc_text(std::chrono::system_clock::now()), seconds};
@@ -527,9 +519,8 @@ std::pair<CropBox, CropBox> detect_pair(const std::string& ffmpeg, const VideoIn
                                         const std::optional<std::string>& source_hwaccel,
                                         const std::optional<std::string>& distorted_hwaccel,
                                         const std::string& scale_algorithm) {
-    // Each video's previews run in turn, so this is two decoders, in about
-    // half the time of one video after the other. Both are waited for before
-    // anything is thrown: a cancel first, then the source's error.
+    // Detect both videos in parallel (~2x faster). Wait for both threads before
+    // rethrowing, prioritizing Cancelled over other errors.
     std::optional<CropBox> boxes[2];
     std::exception_ptr errors[2];
     const auto detect = [&](int index, const VideoInfo& info, const std::optional<std::string>& hwaccel) {
@@ -540,7 +531,7 @@ std::pair<CropBox, CropBox> detect_pair(const std::string& ffmpeg, const VideoIn
         }
     };
     std::thread reference([&] {
-        app_log::set_thread_name("crop-reference");  // the thread's name in the log
+        app_log::set_thread_name("crop-reference");
         detect(0, source, source_hwaccel);
     });
     detect(1, distorted, distorted_hwaccel);

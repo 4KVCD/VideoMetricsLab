@@ -32,32 +32,25 @@ namespace vml::app::theme {
 
 namespace {
 
-// VML Modern's style: Fusion, with its tick boxes and radio buttons drawn in
-// Modern's colours. Fusion draws their edge darker than the window, which
-// all but vanishes on Modern's dark cards; a style sheet that drew them
-// would draw them without their tick. The rest is Fusion's, under the
-// application's style sheet.
+// Fusion-based QProxyStyle for VML Modern: custom-paints checkboxes and radio
+// buttons (Fusion's borders vanish on dark cards, and QSS omits checkmarks)
+// and styles spin boxes and combo-box popups.
 class ModernStyle : public QProxyStyle {
 public:
-    // A spin box's text from its left edge: with the text box's own 2, the
-    // sheet's border and padding (1 + 6), as a drop-down's text.
+    // Left text inset for spin boxes so they align with combo-box padding (2 + 5 = 1px border + 6px padding).
     static constexpr int spin_text_inset = 5;
-    // The open list's distance from its field, less one (the border row).
+    // Vertical gap between a combo box and its popup list (minus 1px border).
     static constexpr int list_gap = 3;
 
     ModernStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("fusion"))) {}
 
-    // A group box without a title is marked (vmlUntitled), so the sheet
-    // leaves it no room for one: a style sheet's [title=""] matches none.
+    // Tag untitled QGroupBoxes via dynamic property (QSS [title=""] doesn't match)
+    // and inset QAbstractSpinBox line edits to match combo-box padding (#250).
     void polish(QWidget* widget) override {
         QProxyStyle::polish(widget);
         if (auto* box = qobject_cast<QGroupBox*>(widget)) {
             box->setProperty("vmlUntitled", box->title().isEmpty());
         }
-        // A spin box's text inset as a drop-down's (the sheet's padding):
-        // Qt's style sheet places a spin box's text box at its left edge,
-        // padding or not, and the text box takes the spin box's rules, so
-        // the sheet cannot pad it. Issue #250.
         if (qobject_cast<QAbstractSpinBox*>(widget) != nullptr) {
             if (auto* edit = widget->findChild<QLineEdit*>(Qt::FindDirectChildrenOnly)) {
                 edit->setTextMargins(spin_text_inset, 0, 0, 0);
@@ -67,8 +60,7 @@ public:
 
     using QProxyStyle::polish;
 
-    // Tick boxes and radio buttons at the text's size (text_scale), as
-    // their labels are: Fusion's are a fixed size.
+    // Scale checkbox and radio indicators with text_scale() (Fusion uses fixed sizes).
     int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override {
         const int pixels = QProxyStyle::pixelMetric(metric, option, widget);
         switch (metric) {
@@ -82,26 +74,11 @@ public:
         }
     }
 
-    // A drop-down's open list (issue #250). QComboBox asks for this rect as
-    // it opens the list, once the list exists and before it measures its
-    // rows or makes its window: the list is made as the sheet draws it here,
-    // when it is first opened, rather than for every drop-down as the
-    // window is built (Qt makes a list only when it is needed).
-    // - Its rows drawn by a QStyledItemDelegate: Qt's own row painters
-    //   ignore the sheet's ::item rules (padding, a rounded hover and
-    //   selection). Only Qt's own is replaced, not one the app set.
-    // - Its window see-through, so that the list's rounded corners show, and
-    //   without Windows' square shadow behind them: fixed when the window is
-    //   made (setWindowFlags makes it again if it was, for a list opened
-    //   before the style sheet came). Frameless too: only then does Qt make
-    //   a Windows window see-through.
-    // - At least as wide as its longest entry, as Fusion's was: a field
-    //   narrower than an entry shows it in full when opened. QComboBox widens
-    //   the list only for Fusion's kind of list (SH_ComboBox_Popup), and
-    //   otherwise takes this rect's width, the field's.
-    // - A little space between the field and the list, below it or above:
-    //   QComboBox opens the list at this rect's bottom (or top), on the
-    //   field's border row.
+    // Customize combo-box popups lazily when first opened (#250):
+    // - Replace Qt's built-in combo delegate with QStyledItemDelegate so QSS ::item rules apply.
+    // - Make the popup window translucent/frameless/shadowless so rounded corners render cleanly.
+    // - Widen the popup to fit its longest entry (required when SH_ComboBox_Popup == 0).
+    // - Add `list_gap` spacing between the field and the popup.
     QRect subControlRect(ComplexControl control, const QStyleOptionComplex* option, SubControl sub,
                          const QWidget* widget) const override {
         QRect rect = QProxyStyle::subControlRect(control, option, sub, widget);
@@ -140,9 +117,7 @@ public:
         return rect.adjusted(0, -list_gap, 0, list_gap);
     }
 
-    // A left click on a slider jumps there, as in Windows' own style;
-    // Fusion's pages toward it (by the page step, 10 frames on Video
-    // Compare's timeline) and jumps only on a middle click. Issue #203.
+    // Jump sliders directly to left-click position (matching Windows style, #203).
     int styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget,
                   QStyleHintReturn* returned) const override {
         if (hint == SH_Slider_AbsoluteSetButtons) {
@@ -151,8 +126,7 @@ public:
         if (hint == SH_Slider_PageSetButtons) {
             return Qt::NoButton;
         }
-        // A drop-down's list opens below the field, which stays in view,
-        // rather than over it (Fusion's, as on macOS). Issue #250.
+        // Open combo-box lists below the field rather than overlaying it (#250).
         if (hint == SH_ComboBox_Popup) {
             return 0;
         }

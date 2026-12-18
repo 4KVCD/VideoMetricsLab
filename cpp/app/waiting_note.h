@@ -1,8 +1,7 @@
-// A line beside a button saying that what it was asked to do will start by
-// itself (issue #239's "Can't start yet", pattern 3): Calculate metrics
-// clicked while its videos are still being read. A turning ring in the
-// accent and the line, on a strip tinted with the accent. It turns only
-// while shown; a screen reader is told each new line.
+// Accent-tinted inline status strip with a spinning ring shown next to a button
+// when an action is queued to start automatically (e.g. Calculate clicked while
+// videos are still probing; #239). Animates only while visible and announces
+// text updates to assistive tech.
 #pragma once
 
 #include <QString>
@@ -19,7 +18,7 @@ class WaitingNote : public QWidget {
 public:
     explicit WaitingNote(QWidget* parent = nullptr);
 
-    // Shows it with `text`, or keeps it shown with a new one.
+    // Shows the strip with `text` (or updates it in place if already visible).
     void show_text(const QString& text);
     QString text() const;
 
@@ -34,7 +33,7 @@ private:
 
     QLabel* label_ = nullptr;
     QTimer* turn_ = nullptr;
-    int angle_ = 0;  // the ring's arc, in degrees
+    int angle_ = 0;  // spinner arc angle in degrees
 };
 
 }  // namespace vml::app

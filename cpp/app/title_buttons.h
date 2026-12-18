@@ -1,10 +1,7 @@
-// TitleButtons is three small buttons any tab can use: a run's progress
-// (always there: Ready, the run's progress, how it ended; its details in
-// a panel under it, ProgressPanel; a click opens the Videos tab), the
-// theme (a menu of the themes), and an update's badge (shown only when one
-// is available; a click shows it). In VML Modern, on
-// Windows they sit in the title bar; elsewhere, and on Windows where the
-// title bar stays the system's, at the right end of the tab bar.
+// Persistent header controls shared across all tabs: run progress button
+// (with ProgressPanel popup), theme/look menu button, and conditional update
+// badge. Placed in the custom Windows TitleBar when active, or at the right
+// end of the main tab bar otherwise.
 #pragma once
 
 #include <QColor>
@@ -28,11 +25,8 @@ class TitleButtons : public QWidget {
 public:
     explicit TitleButtons(QWidget* parent = nullptr);
 
-    // The progress button: `text` ("2 of 5 · 43 %") on it, `fraction` (0
-    // to 1) as its thin bar, `details` (rich text) in its panel
-    // (ProgressPanel), `state` for its accessible name ("2 of 5, 43 %"), and
-    // its text and bar in the error colour or muted. The panel open is
-    // updated in place.
+    // State for the progress button: label text, thin progress bar fraction
+    // [0, 1], rich-text popup details, accessible state description, and tone.
     struct Progress {
         enum class Tone { normal, error, muted };
         QString text;
@@ -42,12 +36,10 @@ public:
         Tone tone = Tone::normal;
     };
     void set_progress(const Progress& progress);
-    // An update's version on its badge; empty: none, the badge hidden. A
-    // recommended update's is yellow and an important one's red, and each says
-    // so instead, with the warning sign.
+    // Shows the update badge for `version` (empty hides it). Recommended updates
+    // use warning yellow; important updates use error red with a warning icon.
     void set_update(const QString& version, UpdateKind kind = UpdateKind::normal);
-    // The theme ticked in the theme menu ("", "light" or "dark"), and the
-    // looks ticked in its Light look and Dark look menus.
+    // Checks the active theme ("", "light", "dark") and light/dark look actions.
     void set_theme(const QString& theme, const QString& light_look, const QString& dark_look);
 
     QWidget* progress_button() const;
@@ -56,21 +48,20 @@ public:
 
 signals:
     void progress_clicked();
-    // The progress button's panel is about to open: set_progress, with its
-    // details as they are now.
+    // Emitted just before ProgressPanel opens so callers can refresh details.
     void progress_panel_opening();
     void update_clicked();
     void theme_chosen(const QString& theme);
-    // A look picked in the Light look (`dark` false) or Dark look menu.
+    // Emitted when a look is selected from the Light look or Dark look submenu.
     void look_chosen(bool dark, const QString& look);
-    // The theme menu is about to open: set_theme, with the theme saved now.
+    // Emitted before the theme menu opens so callers can sync checked items.
     void theme_menu_opening();
 
 protected:
     void changeEvent(QEvent* event) override;
 
 private:
-    // The theme button's glyph at the text's size (theme::text_scale).
+    // Rescales the theme button's icon font to match theme::text_scale().
     void size_glyphs();
 
     QToolButton* progress_ = nullptr;
@@ -78,17 +69,17 @@ private:
     QProgressBar* progress_bar_ = nullptr;
     QToolButton* theme_ = nullptr;
     QMenu* theme_menu_ = nullptr;
-    QActionGroup* modes_ = nullptr;        // the theme menu's Same as Windows, Light, Dark
-    QActionGroup* light_looks_ = nullptr;  // its Light look menu's
-    QActionGroup* dark_looks_ = nullptr;   // its Dark look menu's
+    QActionGroup* modes_ = nullptr;        // OS default, Light, Dark
+    QActionGroup* light_looks_ = nullptr;  // Light look submenu actions
+    QActionGroup* dark_looks_ = nullptr;   // Dark look submenu actions
     QToolButton* update_ = nullptr;
     QString theme_value_;
 };
 
-// The font Windows draws its title bar's glyphs in: Segoe Fluent Icons on
-// Windows 11, Segoe MDL2 Assets on 10. Empty elsewhere.
+// Returns the Windows icon font family ("Segoe Fluent Icons" on Win 11,
+// "Segoe MDL2 Assets" on Win 10), or empty on other platforms.
 QString glyph_font();
-// `colour` at `alpha` (0 to 1): a hover's or a press's wash.
+// Returns a copy of `colour` with alpha set to `alpha` [0, 1].
 QColor faded(QColor colour, double alpha);
 
 }  // namespace vml::app

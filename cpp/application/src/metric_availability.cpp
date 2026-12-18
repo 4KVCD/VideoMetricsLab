@@ -13,15 +13,15 @@ std::optional<MetricUnavailable> metric_unavailable(std::string_view key, const 
                                                     const std::function<bool(VshipBuild)>& vship_usable) {
     using Why = MetricUnavailable::Why;
     if (key == "cvvdp" && options.n_subsample > 1) {
-        return MetricUnavailable{Why::needs_every_frame, {}};  // it judges each frame together with those before it
+        return MetricUnavailable{Why::needs_every_frame, {}};  // CVVDP is temporal and requires every frame.
     }
     if (is_vship_only(key)) {
         if (!vship_usable(options.vship_build)) {
             return MetricUnavailable{Why::no_gpu, {}};
         }
     } else if (key == "vmaf_hdr") {
-        // Whether the videos are PQ first: a resolution test of an SDR
-        // reference is refused for that, as any SDR pair is.
+        // Check PQ colour tags before resolution-test rejection so SDR
+        // resolution tests report the colour mismatch consistently.
         if (source != nullptr && test != nullptr) {
             const std::variant<HdrColours, std::string> colours = hdr_colours(*source, *test);
             if (const std::string* refusal = std::get_if<std::string>(&colours)) {

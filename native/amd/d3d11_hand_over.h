@@ -1,6 +1,6 @@
-// What AMD's two decoder libraries do alike with the pictures they hand over (Params.handover): a decoded picture, a
-// Direct3D 11 texture, is held where it is (slots.h) and queued for nvf_pop once it is known to be decoded. Their
-// exports for it are exports.h's.
+// Shared D3D11 picture hand-over logic for AMD's decoder libraries (Params.handover):
+// decoded D3D11 textures are held in place (slots.h) and queued for `nvf_pop` once decode finishes.
+// Exported C entry points live in exports.h.
 
 #pragma once
 
@@ -24,7 +24,7 @@ using Microsoft::WRL::ComPtr;
 
 inline DXGI_FORMAT d3d11_format(const Params &p) { return p.bit_depth > 8 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12; }
 
-// The KMT handle Direct3D 11 shares `texture` by (the texture's own, never closed), or null if it is not shared.
+// Returns the shared KMT handle for `texture` (owned by the texture; do not close), or nullptr if not shared.
 inline HANDLE shared_handle(ID3D11Texture2D *texture) {
     ComPtr<IDXGIResource> resource;
     HANDLE handle = nullptr;
@@ -34,9 +34,9 @@ inline HANDLE shared_handle(ID3D11Texture2D *texture) {
     return handle;
 }
 
-// The decoder's pictures of slots given back while a copy out of them, not waited for, may still be reading them. They
-// go back to the decoder once the timeline passes the copy's value. Under the queue's mutex; what is taken out of the
-// list is released outside it.
+// Tracks decoder pictures returned while an async copy may still be reading them; they are released back
+// to the decoder once the Vulkan timeline semaphore passes each copy's value. Accessed under the queue
+// mutex; returned pointers are released outside the lock.
 template <class Picture>
 class DeferredPictures {
 public:
@@ -44,14 +44,14 @@ public:
     bool empty() const { return waiting_.empty(); }
     size_t size() const { return waiting_.size(); }
 
-    // The value the first of them to be free waits for (there is one).
+    // Returns the earliest timeline value any waiting picture depends on (requires `!empty()`).
     uint64_t first() const {
         uint64_t value = waiting_.front().copied;
         for (const Waiting &picture : waiting_) value = std::min(value, picture.copied);
         return value;
     }
 
-    // Those whose copies are done, taken out of the list.
+    // Removes and returns all pictures whose async copies have completed.
     std::vector<Picture *> take_done() {
         std::vector<Picture *> done;
         for (size_t i = 0; i < waiting_.size();) {
@@ -65,7 +65,7 @@ public:
         return done;
     }
 
-    // All that are left, at the decoder's end (Slots::finish_copies before).
+    // Removes and returns all remaining pictures at decoder teardown (call `Slots::finish_copies` first).
     std::vector<Picture *> take_all() {
         std::vector<Picture *> all;
         for (const Waiting &picture : waiting_) all.push_back(picture.picture);
@@ -81,17 +81,16 @@ private:
     std::vector<Waiting> waiting_;
 };
 
-// A decoder's hand-over: its slots, and the Direct3D 11 fence by which it is known when a picture is decoded.
-// A picture is queued for nvf_pop (confirm) once the fence is reached after a copy of 2 x 2 of its samples, which
-// Direct3D 11 makes wait for the decoder; until then it is unconfirmed. One thread does all of that, and waits on the
-// fence: the thread that takes the pictures from the decoder. Don't wait on it from the thread that copies them out
-// (nvf_copy_luma): for the second of two decoders that wait never returned, on a Radeon 780M.
+// Coordinates a decoder's GPU hand-over: its Vulkan slots and the D3D11 fence that detects decode completion.
+// Each picture is touched with a 2x2 D3D11 copy (forcing D3D11 to wait for the decoder) and queued for `nvf_pop`
+// via `confirm()` once that fence completes. All touch/wait calls must stay on the decoder output thread:
+// waiting on the fence from the copy thread (`nvf_copy_luma`) hung on the second of two decoders on Radeon 780M.
 class D3d11HandOver {
 public:
     explicit D3d11HandOver(FrameQueue &queue) : queue_(queue) {}
 
-    // The Vulkan device, on the GPU of `device`; the fence (Windows 10 1703 and later); and the texture for the 2 x 2
-    // copy. False, and why, where one of them cannot be had. The slots a decoder makes itself.
+    // Initializes the shared Vulkan device on `device`'s GPU, the D3D11 fence (Windows 10 1703+),
+    // and the 2x2 dummy texture. Returns false with a reason in `why` on failure. Callers initialize `slots` separately.
     bool start(ID3D11Device *device, const Params &params, std::string &why) {
         ComPtr<IDXGIDevice> dxgi;
         ComPtr<IDXGIAdapter> adapter;
@@ -124,8 +123,8 @@ public:
         return true;
     }
 
-    // Under the decoder's own lock on Direct3D 11 (AMF's LockDX11, ID3D10Multithread), as signal(): 2 x 2 samples of
-    // the picture at (x, y) in `texture` copied, and the fence signalled after them. The fence's value.
+    // Must be called under the decoder's D3D11 lock (AMF's LockDX11 / ID3D10Multithread), like `signal()`.
+    // Copies a 2x2 region at `(x, y)` from `texture` and signals the fence afterward; returns the signalled fence value.
     UINT64 touch(ID3D11Texture2D *texture, UINT subresource, int x, int y) {
         const UINT left = static_cast<UINT>(x & ~1), top = static_cast<UINT>(y & ~1);
         const D3D11_BOX box{left, top, 0, left + 2, top + 2, 1};
@@ -133,15 +132,15 @@ public:
         return signal();
     }
 
-    // The fence signalled after everything Direct3D 11 was given before. The fence's value.
+    // Signals and flushes the D3D11 fence after all previously submitted D3D11 work; returns the signalled value.
     UINT64 signal() {
         context_->Signal(fence_.Get(), ++fence_value_);
         context_->Flush();
         return fence_value_;
     }
 
-    // Waits until the fence reaches `value`. False when decoding stops first, or is stopped here because the GPU never
-    // gets there (StuckWatch), or the wait itself is refused (a removed device), which the caller makes a failure.
+    // Waits until the D3D11 fence reaches `value`. Returns false if decoding stops, `StuckWatch` times out,
+    // or the wait fails (e.g. device removed), in which case the caller treats it as a fatal error.
     bool wait_fence(UINT64 value) {
         if (FAILED(fence_->SetEventOnCompletion(value, reached_.get()))) return false;
         StuckWatch watch(queue_);
@@ -151,11 +150,11 @@ public:
         return true;
     }
 
-    // The picture of `slot` (Slots::hold) is decoded once the fence reaches `value`.
+    // Records that `slot` (via `Slots::hold`) will be ready once the fence reaches `value`.
     void expect(int slot, long long pts, UINT64 value) { unconfirmed_.push_back({slot, pts, value}); }
 
-    // The pictures held that are decoded, queued for nvf_pop in order; `all`: every one, waiting for them. False when
-    // decoding has stopped.
+    // Moves completed held pictures into `queue_.ready` in order; if `all` is true, blocks until every pending
+    // picture completes. Returns false if decoding stopped or failed.
     bool confirm(bool all) {
         while (!unconfirmed_.empty()) {
             const Unconfirmed picture = unconfirmed_.front();
@@ -174,7 +173,7 @@ public:
         return true;
     }
 
-    // A copy's result for the API: a failure ends the decoding, with why.
+    // Converts a slot copy result to the C ABI status code, failing the queue with `slots.error` on failure.
     int result(bool copied) {
         if (copied) return 0;
         queue_.fail(slots.error);
@@ -208,7 +207,7 @@ private:
     FrameQueue &queue_;
     std::deque<Unconfirmed> unconfirmed_;
 
-    // What follows is destroyed last to first.
+    // Members below are destroyed in reverse declaration order.
     ComPtr<ID3D11Texture2D> touched_;
     std::unique_ptr<void, CloseEvent> reached_;
     ComPtr<ID3D11DeviceContext4> context_;

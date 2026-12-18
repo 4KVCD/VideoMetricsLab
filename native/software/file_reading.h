@@ -1,11 +1,7 @@
-// Reading a video file with the app's libavformat, as ffmpeg.exe reads it: what
-// the black-bar previews (keyframe_previews.h, frame_previews.h) and the packet
-// listing (packet_listing.h) share. Opening and seeking it, its packets, its
-// errors, a decoder for it, and the luma of a picture written out.
+// Shared libavformat file-reading, seeking, packet reading, decoder setup, and 8-bit luma extraction
+// used by black-bar previews (`keyframe_previews.h`, `frame_previews.h`) and packet listing (`packet_listing.h`).
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
 #pragma once
 
@@ -26,36 +22,28 @@
 
 namespace {
 
-// The FFmpeg program, as the reasons for leaving a video to it name it (the
-// app logs them): ffmpeg.exe on Windows, ffmpeg elsewhere.
+// Executable name used in fallback reason messages logged by the app.
 #ifdef _WIN32
 constexpr const char *ffmpeg_program = "ffmpeg.exe";
 #else
 constexpr const char *ffmpeg_program = "ffmpeg";
 #endif
 
-// The codecs whose keyframes are decoded here, each by the app's decoder of
-// it: FFmpeg's own for those whose previews were checked against
-// ffmpeg.exe's; AV1 by dav1d where it is loaded, as ffmpeg.exe's libdav1d
-// decodes it (this FFmpeg's own AV1 decoder only drives a GPU's); VVC by
-// VVdeC (grain_decoding's decoder), as the app decodes every VVC video.
+// Codecs supported for in-process keyframe previews: FFmpeg's built-in decoders verified against ffmpeg.exe,
+// AV1 via dav1d (bundled FFmpeg's native AV1 decoder is hwaccel-only), and VVC via VVdeC (`grain_decoding`).
 bool keyframe_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
            id == AV_CODEC_ID_PRORES || (id == AV_CODEC_ID_AV1 && g_dav1d_ready) ||
            (id == AV_CODEC_ID_VVC && g_av.avcodec_find_decoder_by_name(grain_decoding(true, 0).decoder));
 }
 
-// Whether a codec's own-frame previews (nvf_previews_luma) are decoded here:
-// FFmpeg's own decoders, which ffmpeg.exe uses too. AV1 (ffmpeg.exe's
-// libdav1d) and VVC (VVdeC, fed by the app: crop_sampling.cpp's
-// app_decoder_previews) are not.
+// Codecs supported for in-process arbitrary-frame previews (`nvf_previews_luma`); AV1 and VVC use other paths.
 bool frames_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
            id == AV_CODEC_ID_PRORES;
 }
 
-// Whether the container crops the stream's pictures (Matroska's or MP4's
-// cropping), which ffmpeg.exe does with a filter of its own.
+// Returns true if the container specifies frame cropping side data (Matroska/MP4), which is left to ffmpeg.exe.
 bool container_crops(const AVCodecParameters *par) {
     for (int i = 0; i < par->nb_coded_side_data; i++) {
         if (par->coded_side_data[i].type == AV_PKT_DATA_FRAME_CROPPING) return true;
@@ -63,8 +51,7 @@ bool container_crops(const AVCodecParameters *par) {
     return false;
 }
 
-// The stream `-map 0:V:0` picks: the first video stream that is not a
-// picture attached (a cover); -1 for none.
+// Returns the first non-attached-pic video stream index (matching `-map 0:V:0`), or -1 if none.
 int first_video(const AVFormatContext *input) {
     for (unsigned i = 0; i < input->nb_streams; i++) {
         const AVStream *stream = input->streams[i];
@@ -74,11 +61,8 @@ int first_video(const AVFormatContext *input) {
     return -1;
 }
 
-// The options ffmpeg.exe's `-thread_type slice -skip_frame nokey` give a
-// stream's decoder while avformat_find_stream_info probes it, as its
-// filter_codec_opts leaves them: an option goes to the streams of the types
-// it is for (skip_frame: video; thread_type: video and audio; both: data,
-// whose type no option names).
+// Builds per-stream decoder options matching ffmpeg.exe's `-thread_type slice -skip_frame nokey`
+// during `avformat_find_stream_info` (replicating `filter_codec_opts` stream-type filtering).
 AVDictionary *probe_options(const AVStream *stream) {
     const AVMediaType type = stream->codecpar->codec_type;
     AVDictionary *options = nullptr;
@@ -87,39 +71,29 @@ AVDictionary *probe_options(const AVStream *stream) {
     return options;
 }
 
-// One keyframe preview's FFmpeg state, freed however it ends.
+// RAII wrapper for libavformat/libavcodec state during one preview or packet-listing operation.
 struct KeyframeDecode {
     AVFormatContext *input = nullptr;
     AVCodecContext *decoder = nullptr;
     AVPacket *packet = nullptr;
     AVFrame *frame = nullptr;
-    // The errors reported while the file is opened and probed: from the
-    // file's start, not the keyframe's (an MPEG-TS cut mid-picture), and
-    // ffmpeg.exe goes on after them.
+    // Errors logged during open/probe (e.g. MPEG-TS cut mid-picture); ignored like ffmpeg.exe does.
     StreamErrors probe_errors;
-    // Those from the keyframe's packet on, the decoder's (its context's
-    // opaque) and the demuxer's: any that may tell of damage leaves the
-    // preview to ffmpeg.exe, as damage is concealed differently by other
-    // FFmpeg versions. Not those of the packets before it, which the decoder
-    // skips, nor "mmco: ...", nor those of pictures dropped whole before the
-    // stream's headers (lacks_headers), which every version drops alike: a
-    // seek into an MPEG-TS or MPEG-PS lands between keyframes, or on one
-    // whose headers came before it, as ffmpeg.exe's does.
+    // Post-seek errors from decoder and demuxer: unexpected errors fall back to ffmpeg.exe since
+    // error concealment differs across FFmpeg versions, while pre-keyframe/header-drop errors are tolerated.
     StreamErrors errors;
-    bool at_keyframe = false;  // the first packet flagged as a keyframe has been sent
-    bool vvdec = false;        // decoded by VVdeC (open_keyframe_decoder)
-    bool ended_early = false;  // VVdeC was told no packet follows the keyframe's (decode_keyframe)
-    // The keyframe's packet was decoded with no error reported: those
-    // reported from here on are the packets' after it (decode_keyframe)
+    bool at_keyframe = false;  // First keyframe-flagged packet has been seen.
+    bool vvdec = false;        // Using VVdeC (`open_keyframe_decoder`).
+    bool ended_early = false;  // Sent EOF to VVdeC immediately after the keyframe packet.
+    // Set once the keyframe decoded cleanly so subsequent errors belong to later packets.
     bool past_keyframe = false;
-    // Own-frame previews' pictures (decode_frames), one preview's after
-    // another's (null: none yet), held until all are known to be ffmpeg.exe's
+    // Decoded frames accumulated by `decode_frames` until all requested previews succeed.
     std::vector<AVFrame *> kept;
 
     KeyframeDecode() { t_preview_errors = &probe_errors; }
     ~KeyframeDecode() {
         for (AVFrame *&picture : kept) g_av.av_frame_free(&picture);
-        if (decoder) g_av.avcodec_free_context(&decoder);  // its threads joined: no log names `errors` after
+        if (decoder) g_av.avcodec_free_context(&decoder);  // Joins decoder threads before unregistering `errors`.
         if (input) g_demux.avformat_close_input(&input);
         g_av.av_packet_free(&packet);
         g_av.av_frame_free(&frame);
@@ -130,44 +104,41 @@ struct KeyframeDecode {
     KeyframeDecode(const KeyframeDecode &) = delete;
     KeyframeDecode &operator=(const KeyframeDecode &) = delete;
 
-    // The errors from here on are the preview's own.
+    // Switches error tracking from probe errors to post-seek preview errors.
     void seeked() {
         t_preview_errors = &errors;
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         g_streams.insert(&errors);
     }
-    // The errors so far forgotten: those of the packets before the keyframe's.
+    // Resets error counters at the first keyframe packet, discarding pre-keyframe skip errors.
     void at_key_packet() {
         at_keyframe = true;
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         errors = StreamErrors{};
     }
-    // Why the preview is left to ffmpeg.exe, if an error says it should be.
+    // Returns a fallback reason if an unexpected FFmpeg error occurred before `past_keyframe`.
     std::optional<std::string> failure() {
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         if (past_keyframe || errors.not_marking == errors.before_headers) return std::nullopt;
         return "FFmpeg reported an error: " + errors.last_other;
     }
-    // Whether FFmpeg reported an error past_keyframe.
+    // Returns true if an unexpected FFmpeg error occurred after `past_keyframe`.
     bool errors_past_keyframe() {
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         return past_keyframe && errors.not_marking != errors.before_headers;
     }
-    // How many pictures were dropped for want of the stream's headers.
+    // Returns how many frames were dropped for missing stream headers.
     unsigned dropped_before_headers() {
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         return errors.before_headers;
     }
 };
 
-// How open_at probes a file's streams: with the decoder options of a
-// keyframe preview's command (probe_options), or with none, as an own-frame
-// preview's command (crop_previews.cpp's preview_command) leaves them. The
-// probe sets the stream's video_delay, which the seek and the decoder use.
+// Stream probing mode: `keyframes` passes `probe_options` (`-skip_frame nokey`); `frames` uses defaults.
 enum class Probe { keyframes, frames };
 
-// Opens `path` as ffmpeg.exe opens it (ffmpeg_demux.c's ifile_open), its stream picked as `-map 0:V:0` picks
-// it. The stream's index, or NVF_ERROR (why) or NVF_ABORTED.
+// Opens `path` matching ffmpeg.exe's `ifile_open` and `-map 0:V:0`.
+// Returns the video stream index, or `NVF_ERROR` (with `why`) / `NVF_ABORTED`.
 int open_video(KeyframeDecode &k, const char *path, Probe probing, StopCall stop, void *context, std::string &why) {
     k.input = g_demux.avformat_alloc_context();
     if (!k.input) {
@@ -184,8 +155,7 @@ int open_video(KeyframeDecode &k, const char *path, Probe probing, StopCall stop
         why = "the file could not be opened: " + av_error(result);
         return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
     }
-    // Probed with each stream's decoder options (a run that finds no
-    // parameters goes on, as ffmpeg.exe goes on, if there are streams).
+    // Probe streams (continuing on non-fatal probe errors if streams were found, matching ffmpeg.exe).
     std::vector<AVDictionary *> probe(k.input->nb_streams);
     if (probing == Probe::keyframes) {
         for (unsigned i = 0; i < k.input->nb_streams; i++) probe[i] = probe_options(k.input->streams[i]);
@@ -216,13 +186,9 @@ int open_video(KeyframeDecode &k, const char *path, Probe probing, StopCall stop
     return index;
 }
 
-// Seeks the open file to `start_us` as ffmpeg.exe's `-ss` does (an accurate seek seeks the same way). 0, or
-// NVF_ERROR (why) or NVF_ABORTED.
+// Seeks `k.input` to `start_us` matching ffmpeg.exe's `-ss`. Returns 0, `NVF_ERROR`, or `NVF_ABORTED`.
 int seek_to(KeyframeDecode &k, long long start_us, StopCall stop, void *context, std::string &why) {
-    // From the file's start time; a stream that holds pictures back has its
-    // packets' decode times earlier than their pictures' times, so a demuxer
-    // that seeks by decode time seeks a little earlier (ffmpeg.exe's
-    // "dts_heuristic").
+    // Apply ffmpeg.exe's `dts_heuristic`: back up slightly for DTS-seeking demuxers when any stream has B-frame delay.
     long long target = start_us + (k.input->start_time != AV_NOPTS_VALUE ? k.input->start_time : 0);
     if (!(k.input->iformat->flags & AVFMT_SEEK_TO_PTS)) {
         for (unsigned i = 0; i < k.input->nb_streams; i++) {
@@ -234,14 +200,14 @@ int seek_to(KeyframeDecode &k, long long start_us, StopCall stop, void *context,
     }
     const int result = g_demux.avformat_seek_file(k.input, -1, INT64_MIN, target, target, 0);
     if (result < 0) {
-        // ffmpeg.exe would read on from where the probe left off
+        // Fall back rather than continuing from where probing stopped.
         why = "it could not be seeked: " + av_error(result);
         return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
     }
     return 0;
 }
 
-// Every stream but `index` passed over as the file is read.
+// Marks every stream and program except `index` as discarded.
 void discard_all_but(KeyframeDecode &k, int index) {
     for (unsigned i = 0; i < k.input->nb_streams; i++) {
         k.input->streams[i]->discard = static_cast<int>(i) == index ? AVDISCARD_NONE : AVDISCARD_ALL;
@@ -255,7 +221,7 @@ void discard_all_but(KeyframeDecode &k, int index) {
     }
 }
 
-// open_video, then at `start_us`, the other streams discarded.
+// Opens `path`, seeks to `start_us`, and discards all streams other than the selected video stream.
 int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probing, StopCall stop, void *context,
             std::string &why) {
     const int index = open_video(k, path, probing, stop, context, why);
@@ -265,14 +231,13 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
     return index;
 }
 
-// The next packet of stream `index` into k.packet, the other streams'
-// passed over, as ffmpeg.exe reads them. NVF_FRAME: one read; NVF_END: the
-// file ended; NVF_ABORTED; NVF_ERROR (why).
+// Reads the next packet for stream `index` into `k.packet`, discarding other streams.
+// Returns `NVF_FRAME`, `NVF_END`, `NVF_ABORTED`, or `NVF_ERROR` (with `why`).
 int read_stream_packet(KeyframeDecode &k, int index, StopCall stop, void *context, std::string &why) {
     while (true) {
         if (stop(context)) return NVF_ABORTED;
         const int result = g_demux.av_read_frame(k.input, k.packet);
-        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
+        if (result == AVERROR(EAGAIN)) {  // Transient EAGAIN; match ffmpeg.exe's 10 ms backoff.
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
@@ -282,16 +247,14 @@ int read_stream_packet(KeyframeDecode &k, int index, StopCall stop, void *contex
             return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
         }
         if (k.packet->stream_index == index) {
-            // One cut short by the stop is given as damaged
+            // A packet truncated by cancellation is flagged corrupt by libavformat.
             return (k.packet->flags & AV_PKT_FLAG_CORRUPT) && stop(context) ? NVF_ABORTED : NVF_FRAME;
         }
         g_av.av_packet_unref(k.packet);
     }
 }
 
-// The packet just read noted: the first flagged as a keyframe's starts the
-// preview's errors (at_key_packet). False (why) where it is damaged and is
-// that keyframe's or one after it.
+// Starts keyframe error tracking on the first keyframe packet and rejects corrupt packets from that point on.
 bool note_key_packet(KeyframeDecode &k, std::string &why) {
     if (!k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_KEY)) k.at_key_packet();
     if (k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_CORRUPT)) {
@@ -301,9 +264,7 @@ bool note_key_packet(KeyframeDecode &k, std::string &why) {
     return true;
 }
 
-// k's decoder of `codec` (null: FFmpeg has none) for `stream`, not yet
-// opened: the stream's parameters given, its errors the preview's, its
-// times in the stream's time base; k's packet and frame too.
+// Allocates and configures `k.decoder`, `k.packet`, and `k.frame` for `codec` and `stream` (without opening).
 bool new_decoder(KeyframeDecode &k, const AVCodec *codec, const AVStream *stream, std::string &why) {
     k.decoder = codec ? g_av.avcodec_alloc_context3(codec) : nullptr;
     k.packet = g_av.av_packet_alloc();
@@ -317,12 +278,12 @@ bool new_decoder(KeyframeDecode &k, const AVCodec *codec, const AVStream *stream
         why = "the decoder could not start: " + av_error(result);
         return false;
     }
-    k.decoder->opaque = &k.errors;  // its errors are the preview's (count_errors)
+    k.decoder->opaque = &k.errors;  // Route decoder log errors to `k.errors` (`count_errors`).
     k.decoder->pkt_timebase = stream->time_base;
     return true;
 }
 
-// Opens new_decoder's decoder with `options`, which it frees.
+// Opens `k.decoder` with `options` and frees `options`.
 bool open_decoder(KeyframeDecode &k, const AVCodec *codec, AVDictionary *options, std::string &why) {
     const int result = g_av.avcodec_open2(k.decoder, codec, &options);
     g_av.av_dict_free(&options);
@@ -330,8 +291,7 @@ bool open_decoder(KeyframeDecode &k, const AVCodec *codec, AVDictionary *options
     return result >= 0;
 }
 
-// The depth of a format whose first plane is the luma alone, one sample to a byte or a word (RGB's gbrp has G
-// there); 0 for any other, which is left to ffmpeg.exe.
+// Returns the bit depth (8..16) if plane 0 is a plain little-endian packed-byte/word luma plane, or 0 otherwise.
 int plain_luma_depth(AVPixelFormat pixel_format) {
     const AVPixFmtDescriptor *format = g_demux.av_pix_fmt_desc_get(pixel_format);
     const int depth = format ? format->comp[0].depth : 0;
@@ -342,10 +302,8 @@ int plain_luma_depth(AVPixelFormat pixel_format) {
     return plain ? depth : 0;
 }
 
-// plane at `plane`, `pitch` bytes a row, written where `target` says, at 8
-// bits: as it is, or its 9- to 16-bit samples shifted down, as ffmpeg.exe's
-// `-vf extractplanes=y` gives it and Y4mLumaReader reads it. Of a format with
-// plain_luma_depth alone; another is left to ffmpeg.exe.
+// Writes an 8-bit luma plane (right-shifting 9..16-bit samples to match `-vf extractplanes=y` / `Y4mLumaReader`)
+// into the buffer returned by `target`. Unsupported formats return `NVF_ERROR` to fall back to ffmpeg.exe.
 int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t pitch, int width, int height,
                      LumaTarget target, void *context, std::string &why) {
     const char *name = g_demux.av_get_pix_fmt_name(pixel_format);
@@ -372,10 +330,9 @@ int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t
     return NVF_FRAME;
 }
 
-// The luma of `frame` (decoded by libavcodec, not yet cropped) written as
-// write_plane_luma writes it.
+// Applies unaligned stream cropping to `frame`, checks for decode errors/corruption, and writes 8-bit luma.
 int write_luma(KeyframeDecode &k, AVFrame *frame, LumaTarget target, void *context, std::string &why) {
-    // ffmpeg.exe crops by the stream's numbers to the sample (not aligned)
+    // Match ffmpeg.exe's exact sample-level cropping.
     if (g_demux.av_frame_apply_cropping(frame, AV_FRAME_CROP_UNALIGNED) < 0) {
         why = "its picture could not be cropped";
         return NVF_ERROR;

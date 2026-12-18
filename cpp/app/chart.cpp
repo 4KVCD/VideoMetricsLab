@@ -38,33 +38,27 @@ namespace vml::app {
 
 namespace {
 
-// The index of the point of `times` nearest `time`, the later of two as near:
-// the point the graph's keys are on.
+// Nearest index in `times` to `time` (prefers later index on ties).
 std::size_t nearest_point(std::span<const double> times, double time) {
     return nearest_index(times, time, NearestTie::later);
 }
 
-// Room for the axis labels around the plotting area.
+// Margins around the plotting area reserved for axis ticks and labels.
 constexpr int margin_left = 62;
 constexpr int margin_right = 12;
 constexpr int margin_top = 10;
 constexpr int margin_bottom = 38;
 
-// Tick spacings that read naturally on a time axis, in seconds. The steps
-// under a second label a short run, or a graph zoomed to a few seconds, with
-// more than the one or two whole seconds it spans.
+// Human-friendly time axis tick steps in seconds (sub-second steps cover short/zoomed runs).
 constexpr std::array<double, 21> time_steps{0.01, 0.02, 0.05, 0.1, 0.2, 0.5,
                                             1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400};
 constexpr double target_ticks = 8;
 
-// A band (ChartWidget::set_band) takes this share of the plotting area's
-// height, at the bottom; it is not drawn shorter than this many lines of
-// text, which its ticks would not fit.
+// Fraction of plot height given to the optional difference band, omitted if shorter than 3 text lines.
 constexpr double band_share = 0.3;
 constexpr int band_min_text_lines = 3;
 
-// A time axis label, with the decimals that tell ticks `step` apart:
-// "0:00:02" a second or more apart, "0:00:00.2", "0:00:00.05".
+// Formats a time tick with decimal precision matching `step`.
 QString time_text(double seconds, double step) {
     const int decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
     return QString::fromStdString(format_hms(seconds, decimals));
@@ -168,10 +162,7 @@ void ChartWidget::keep_key_cursor_on_the_data() {
 }
 
 void ChartWidget::read_out_key_cursor_again() {
-    // Moved by the lines, the readout would name a frame they no longer have
-    // (a shorter video's) until the next key: read out again, or gone with
-    // the cursor. After the change is through (the panel's own lines updated
-    // with the chart's), once however many lines change at once.
+    // Defer re-emitting hovered/left until after callers finish updating their series lists.
     if (read_out_ && !readout_queued_) {
         readout_queued_ = true;
         QTimer::singleShot(0, this, [this] {
@@ -270,10 +261,7 @@ void ChartWidget::set_band(std::optional<ChartBand> band) {
     if (!band && !band_) {
         return;  // most calls: no band before or after
     }
-    // Fitted here, once, not at each step of a pan: from 0 or the lowest
-    // value to 0 or the highest, so that the zero line is always in it and
-    // the band's height goes to the values there are (two encodes' difference
-    // is mostly of one sign).
+    // Fit band range once to [min(0, lo), max(0, hi)] with 5% padding so zero is always visible.
     double lo = std::numeric_limits<double>::infinity();
     double hi = -std::numeric_limits<double>::infinity();
     if (band) {
@@ -386,9 +374,7 @@ void ChartWidget::bring_into_view(double t) {
 }
 
 void ChartWidget::recompute_y_range() {
-    // Fits the value axis to the shown lines. A line can be all NaN (a
-    // metric with no value for any frame): its range would be NaN and the
-    // chart blank, so such lines are left out.
+    // Fit y-axis to finite values across visible series (ignoring all-NaN series).
     bool any = false;
     double lo = std::numeric_limits<double>::infinity();
     double hi = -std::numeric_limits<double>::infinity();
@@ -406,17 +392,12 @@ void ChartWidget::recompute_y_range() {
         return;
     }
     if (fixed_y_max_) {
-        // A bounded scale (VMAF): the metric's ceiling when the scores fit
-        // under it, else the highest score, so that real scores are never cut
-        // off and no empty stretch is left above them.
+        // Bounded scale (e.g. VMAF): use ceiling unless data exceeds it, rounding bottom down to a multiple of 5.
         const double top = std::max(*fixed_y_max_, hi);
         const double bottom = std::min(std::floor(lo / 5.0) * 5.0, top - 5);
         y_range_ = {bottom, top};
     } else if (hi > lo) {
-        // Unbounded (decibels, SSIM, CAMBI): from the lowest score to the
-        // highest, each on the frame (rows_spanned), no empty stretch beyond
-        // the best score or the worst; or with the room asked for
-        // (set_value_margin).
+        // Unbounded scale: tight to [lo, hi] plus optional value_margin_ (clamped at 0 if non-negative).
         const double pad = (hi - lo) * value_margin_;
         y_range_ = {lo >= 0 ? std::max(0.0, lo - pad) : lo - pad, hi + pad};
     } else {
@@ -495,8 +476,7 @@ std::vector<std::pair<int, QString>> ChartWidget::time_ticks() const {
     const auto [x0, x1] = x_range();
     const double step = nice_time_step(x1 - x0);
     std::vector<std::pair<int, QString>> ticks;
-    // Each tick from its index, not by adding steps up: 0.1 added ten times
-    // falls short of 1.0, which would lose a tick at the axis' end.
+    // Compute ticks as i * step (avoiding cumulative floating-point drift from repeated addition).
     const double first = std::ceil(x0 / step - 1e-9);
     for (double i = first; i * step <= x1 + step * 1e-9; ++i) {
         const double tick = i * step;
@@ -563,9 +543,7 @@ void ChartWidget::invalidate(bool refit) {
 }
 
 void ChartWidget::request_paint() {
-    // Drawn again, at most once a frame of the screen: dragged by a mouse
-    // that reports a move every millisecond, the chart would be drawn afresh
-    // 390 times a second (87% of a core) where the screen shows 120.
+    // Pace full redraws to the display refresh interval so high-polling mice don't saturate a core.
     if (paint_pace_->isActive()) {
         paint_due_ = true;  // drawn when this frame's time is up
         return;
@@ -620,10 +598,7 @@ void ChartWidget::paintEvent(QPaintEvent* /*event*/) {
 }
 
 void ChartWidget::rebuild_cache() {
-    // Drawn over the kept drawing when it is the size wanted: a new picture
-    // for every step of a zoom or a pan takes 2.7 of the 4.3 ms a 1570x536
-    // chart takes to draw (175% display scaling), most of it to get 10 MB of
-    // memory from Windows; drawn over, 0.27 ms.
+    // Reuse the existing QPixmap when size/DPR match to avoid multi-millisecond backing-store reallocs.
     cache_look_ = theme::look();
     const double ratio = devicePixelRatioF();
     const QSize size(static_cast<int>(std::ceil(width() * ratio)), static_cast<int>(std::ceil(height() * ratio)));
@@ -671,10 +646,8 @@ void ChartWidget::draw(QPixmap& pixmap, const theme::ChartColours& colours) cons
 }
 
 void ChartWidget::draw_shaded(QPainter& painter, const QColor& colour) const {
-    // Across the lines and the band, as columns of pixels, those that touch
-    // or overlap drawn as one: thousands of weak segments (a long video's)
-    // are each a pixel or two at most, and one fill per stretch took 200 ms
-    // a paint.
+    // Merge adjacent/overlapping pixel columns before filling so thousands of narrow weak segments
+    // don't issue thousands of tiny fillRect calls per paint.
     const QRect lines = lines_rect();
     const std::optional<QRect> band = band_rect();
     std::vector<std::pair<int, int>> columns;
@@ -712,12 +685,7 @@ void ChartWidget::draw_highlight(QPainter& painter, const QRect& rect, const QCo
 
 void ChartWidget::draw_shade(QPainter& painter, const QRect& rect, const QColor& colour,
                              const std::pair<double, double>& seconds) const {
-    // The times' columns of `rect`, nothing out of view, and at least
-    // shade_least_width wide around their middle: a single frame of a
-    // two-hour run is a column a pixel wide, which the lines hide (a range
-    // of frames 0 to 0 set by two clicks of the range boxes' arrows went
-    // unseen, and the table's statistics, of that frame alone, were taken
-    // for the whole video's).
+    // Enforce a minimum visible width (`shade_least_width`) so single-frame selections stay visible.
     int left = std::max(rect.left(), pixel_for_time(seconds.first));
     int right = std::min(rect.right(), pixel_for_time(seconds.second));
     if (right < rect.left() || left > rect.right()) {
@@ -871,11 +839,8 @@ void ChartWidget::set_cursor_time(std::optional<double> t) {
             strips += QRect(*x - 1, plot.top() - 2, 3, plot.height() + 4);
         }
     }
-    // Painted and put on screen now. Left to the next paint, the strips would
-    // go with whatever else is due then (the readout below the chart, at each
-    // move of the pointer), and Windows copies the rectangle around all of
-    // it to the screen: most of the chart, which took more than the rest of
-    // the move.
+    // Repaint the narrow crosshair strips synchronously so they aren't coalesced with the readout
+    // widget below into a full-chart blit on Windows.
     if (isVisible()) {
         repaint(strips);
     } else {
@@ -962,10 +927,7 @@ void ChartWidget::end_drag(QPoint pos) {
 void ChartWidget::mouseDoubleClickEvent(QMouseEvent* /*event*/) { reset_view(); }
 
 void ChartWidget::wheelEvent(QWheelEvent* event) {
-    // Zooms the time axis around the pointer: what is under it stays under it.
-    // A trackpad's glide after the fingers lift zooms no further; and the
-    // wheel zooms the same way round whichever way the system scrolls
-    // (macOS's natural scrolling, inverted, scrolls the other way).
+    // Zoom around cursor X. Ignore trackpad momentum events and normalize OS scroll direction.
     if (event->phase() == Qt::ScrollMomentum) {
         event->accept();
         return;
@@ -1039,9 +1001,7 @@ std::span<const double> ChartWidget::key_times() const {
 void ChartWidget::move_key_cursor(double t) {
     key_time_ = t;
     bring_into_view(t);
-    // Read out as the pointer is, at a height every point is at or below
-    // (value_at over the band): the frame at the cursor itself, not a dip
-    // near it, which the pointer's readout snaps to.
+    // Emit hover at +/-inf so the readout selects the exact frame at `t` rather than snapping to a dip.
     constexpr double infinity = std::numeric_limits<double>::infinity();
     emit hovered(t, invert_y_ ? -infinity : infinity);
 }

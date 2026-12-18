@@ -1,5 +1,5 @@
-// http_send on Windows: WinHTTP.
-#include "text_windows.h"  // before <winhttp.h>: it sets <windows.h> up
+// Windows http_send() implementation using WinHTTP.
+#include "text_windows.h"  // Must precede <winhttp.h>.
 
 #include <winhttp.h>
 
@@ -29,7 +29,7 @@ struct InternetHandle {
     }
 };
 
-// Why the last WinHTTP call failed, in the system's words.
+// Formats GetLastError() using system and winhttp.dll message tables.
 std::string last_error(const char* what) {
     const DWORD code = GetLastError();
     wchar_t* text = nullptr;
@@ -49,12 +49,10 @@ std::string last_error(const char* what) {
     return message;
 }
 
-// One deadline for the whole request. WinHttpSetTimeouts gives each step
-// (finding the host, connecting, sending, receiving) the whole timeout, so a
-// host slow at each step could hold the run's end for four times as long,
-// for each service. At the deadline, or once the caller's `stop` says so
-// (asked every 100 ms), the request's handle is closed, which ends the
-// WinHTTP call waiting on it, as curl's --max-time ends curl.
+// Enforces a single total deadline and `stop` cancellation across the entire
+// request. WinHttpSetTimeouts applies per phase (DNS, connect, send, receive),
+// which could otherwise allow 4x the requested timeout. Closes the request
+// handle on expiration or cancellation to abort any blocked WinHTTP call.
 class Deadline {
 public:
     Deadline(HINTERNET request, std::chrono::milliseconds timeout, const std::function<bool()>& stop)
@@ -77,11 +75,10 @@ public:
     Deadline& operator=(const Deadline&) = delete;
     ~Deadline() { stop(); }
 
-    // Whether the caller's `stop` closed the request (after stop()).
+    // Returns true if `stop` triggered cancellation (call after stop()).
     bool cancelled() const { return cancelled_; }
 
-    // Stops the watch; true when the deadline or the caller's `stop` came
-    // first, and the request's handle is closed.
+    // Stops the watchdog thread; returns true if the watchdog closed the handle.
     bool stop() {
         {
             const std::lock_guard lock(mutex_);
@@ -102,10 +99,10 @@ private:
     bool stopped_ = false;
     bool closed_ = false;
     bool cancelled_ = false;
-    std::thread watch_;  // last: started once the rest is ready
+    std::thread watch_;  // Declared last so it starts after all other members are initialized.
 };
 
-// Sends the request on `request` and reads the answer into `response`.
+// Sends headers/body on `request` and reads the HTTP status and response body.
 void exchange(HINTERNET request, const HttpRequest& asked, HttpResponse& response) {
     std::wstring headers;
     const auto add_header = [&headers](const std::string& name, const std::string& value) {
@@ -117,7 +114,7 @@ void exchange(HINTERNET request, const HttpRequest& asked, HttpResponse& respons
     for (const auto& [name, value] : asked.headers) {
         add_header(name, value);
     }
-    // A service's answer to a notification is short; enough to say why.
+    // Cap POST response body at 64 KB (enough for error diagnostics) and GET at 8 MB.
     const std::size_t most = asked.get ? 8 * 1024 * 1024 : 64 * 1024;
     const std::string_view body = asked.body;
     if (!WinHttpSendRequest(request, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
@@ -197,14 +194,14 @@ HttpResponse http_send(const HttpRequest& asked, std::chrono::seconds timeout, c
         DWORD packed = WINHTTP_DECOMPRESSION_FLAG_ALL;
         WinHttpSetOption(request.handle, WINHTTP_OPTION_DECOMPRESSION, &packed, sizeof packed);
     } else {
-        // A webhook's URL is its key: never followed elsewhere.
+        // Never follow redirects on POST so webhook URLs/tokens cannot leak to another host.
         DWORD no_redirects = WINHTTP_DISABLE_REDIRECTS;
         WinHttpSetOption(request.handle, WINHTTP_OPTION_DISABLE_FEATURE, &no_redirects, sizeof no_redirects);
     }
     Deadline deadline(request.handle, timeout, stop);
     exchange(request.handle, asked, response);
     if (deadline.stop()) {
-        request.handle = nullptr;  // closed at the deadline, or as the caller asked
+        request.handle = nullptr;  // Already closed by Deadline watchdog.
         response = HttpResponse();
         response.stopped = deadline.cancelled();
         response.error = response.stopped ? "stopped" : "no answer in time";

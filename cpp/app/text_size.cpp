@@ -1,4 +1,4 @@
-// The window's text at the system's Text size, and VML Modern's sizes with it.
+// Scales Qt application fonts and VML Modern stylesheet sizes to match the OS text scale.
 #include "theme.h"
 
 #include <QApplication>
@@ -17,9 +17,7 @@ namespace vml::app::theme {
 
 namespace {
 
-// The font Qt gave the app (the system's), kept from the first call, which
-// is before apply_text_size sets one: the font it sets is not the system's
-// any more. The system's size at 100 % Text size, whatever it is.
+// Captures the original OS application font before apply_text_size() scales it.
 const QFont& system_font() {
     static const QFont font = QApplication::font();
     return font;
@@ -31,11 +29,9 @@ void apply_text_size() {
     if (QApplication::instance() == nullptr) {
         return;
     }
-    // The fonts Qt gave the app (the system's), kept from the first call:
-    // the ones set here are not the system's any more. Qt gives some kinds
-    // of widget a font of their own from the system (a table's cells and
-    // headings, menus, tooltips), which the application font does not
-    // reach: each of those too.
+    // Capture Qt's initial per-class system fonts before scaling. Several widget
+    // classes (item views, headers, menus, tooltips) have their own system font
+    // entries that do not inherit QApplication::setFont() without explicit updates.
     static const char* const classes[] = {"QAbstractItemView", "QListView", "QHeaderView", "QMenu", "QMenuBar",
                                           "QTipLabel", "QToolButton", "QComboMenuItem", "QMessageBoxLabel",
                                           "QStatusBar", "QDockWidgetTitle", "QMdiSubWindowTitleBar", "QMenuItem",
@@ -51,15 +47,14 @@ void apply_text_size() {
     const auto at_scale = [scale](QFont font) {
         if (font.pointSizeF() > 0) {
             font.setPointSizeF(font.pointSizeF() * scale);
-        } else if (font.pixelSize() > 0) {  // Windows' own fonts for some kinds of widget are in pixels
+        } else if (font.pixelSize() > 0) {  // some Windows widget class fonts use pixel sizes
             font.setPixelSize(static_cast<int>(std::lround(font.pixelSize() * scale)));
         }
         return font;
     };
-    // Each set only where it differs: setting the application's style reads
-    // the system's class fonts again.
+    // Only apply fonts that differ; style changes can reload system class fonts.
     if (const QFont font = at_scale(system_font()); font != QApplication::font()) {
-        QApplication::setFont(font);  // every widget's FontChange; Modern's sizes follow (FontWatch)
+        QApplication::setFont(font);  // triggers FontWatch to rescale VML Modern sizes
     }
     for (std::size_t i = 0; i < std::size(classes); ++i) {
         if (const QFont font = at_scale(system_class_fonts[i]); font != QApplication::font(classes[i])) {
@@ -72,8 +67,7 @@ double text_scale() {
     if (QGuiApplication::instance() == nullptr) {
         return 1.0;
     }
-    // Against the system's own font (system_font), not a size of its own:
-    // 100 % is whatever the system uses.
+    // Ratio relative to the unscaled OS font so 100% matches the system default.
     const double system_points = system_font().pointSizeF();
     const double points = QGuiApplication::font().pointSizeF();
     return system_points > 0 && points > system_points ? points / system_points : 1.0;

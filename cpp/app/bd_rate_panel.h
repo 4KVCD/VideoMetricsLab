@@ -1,9 +1,7 @@
-// The BD-rate tab: how much bitrate a test encoder saves (negative) or costs
-// (positive) against an anchor for the same score, for each sequence and
-// each metric that has one, with their mean and median; and one sequence's
-// rate curves. Each side's encodes come from scored videos (the session's
-// runs, as Metric Graphs lists them) or CSV files in the command line's
-// bdrate format; the numbers are the command line's (vml/bd_rate_report.h).
+// BD-rate tab: compares test vs. anchor encoder bitrates at equal quality (negative = bitrate
+// saved, positive = bitrate cost) per sequence and metric, with mean/median summaries and
+// rate-distortion curves. Inputs come from session runs or CLI-compatible CSV/JSON files
+// (computed via vml/bd_rate_report.h).
 #pragma once
 
 #include <QLabel>
@@ -43,74 +41,53 @@ class BdRatePanel : public QWidget {
     Q_OBJECT
 
 public:
-    // `runs`: the session's scored comparisons, asked for when videos are
-    // added.
-    // `exports`: what its exports ask of the window (panel_exports.h).
+    // `runs` supplies the session's scored comparisons when adding videos; `exports` handles saves.
     BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, PanelExports& exports, QWidget* parent = nullptr);
 
-    // The results table's colours again, for the theme now in use.
+    // Reapplies active theme colours to the results table and chart.
     void refresh_theme();
-    // The results table's height again, from its heading's and rows' heights
-    // now (MainWindow::fit_to_style).
+    // Recalculates results table height from current header/row metrics (MainWindow::fit_to_style).
     void fit_to_style();
-    // The scored videos added take the scores of their lines as they are now:
-    // a line scored again has others. A video no longer listed keeps those it
-    // had, which are still its: a list is often cleared between the anchor's
-    // videos and the test's.
+    // Refreshes added session videos with their latest scores. Removed session rows keep their
+    // previously captured scores (users often clear the Videos tab between anchor and test runs).
     void bring_videos_up_to_date();
-    // The session's scored videos changed (a run finished, a line went):
-    // Add videos greyed while there are none (issue #239). Hidden, the
-    // panel leaves this for when it is shown.
+    // Updates the Add videos button state when session runs change (deferred while tab is hidden).
     void scored_videos_changed();
 
-    // Its questions and messages; the tests answer them.
+    // Dialog hooks (overridden in tests).
     Dialogs dialogs;
-    // Asks which of `items` (the scored videos) to add, in a panel under
-    // `anchor` (the side's Add videos), as Add/remove metrics asks: `add` is
-    // given their places in the list once they are chosen, and is not called
-    // where none are (the panel closed).
+    // Popup checklist anchored under `anchor` for picking scored videos; invokes `add` with chosen indices.
     using ChooseVideos = std::function<void(QWidget* anchor, const QStringList& items,
                                             const std::function<void(const std::vector<int>&)>& add)>;
     ChooseVideos choose_videos;
-    // Puts text on the clipboard.
+    // Copies text to the clipboard (overridden in tests).
     std::function<void(const QString& text)> copy_text;
 
-    // One encoder: the anchor or the test.
+    // State and widgets for one side (Anchor or Test).
     struct Side {
         QGroupBox* box = nullptr;
         QLineEdit* name_edit = nullptr;
         QLabel* count_label = nullptr;
         QTableWidget* sequences = nullptr;
-        // In the sequences table while it has none: "Nothing scored yet",
-        // and the ways to fill it (issue #239).
+        // Overlay shown inside `sequences` when empty ("Nothing scored yet").
         QWidget* empty_note = nullptr;
         QPushButton* add_videos_button = nullptr;
         QPushButton* import_button = nullptr;
         QPushButton* clear_button = nullptr;
-        // Under its buttons: the scored videos last left out or taken out
-        // for want of a bitrate that goes with their scores, and why
-        // (left_out_text); each reason with its videos' names in its
-        // tooltip. Empty when none.
+        // Single-line note below the buttons listing excluded/removed videos (full list in tooltip).
         QLabel* note = nullptr;
-        // A scored video of the side.
+        // Tracks a session video so re-scored runs can be matched and duplicate takes rejected.
         struct ScoredVideo {
-            // Its file: a line scored again has another identity, and the
-            // video follows it by its file (update_videos_of).
-            std::filesystem::path file;
-            // Its take: the file it decodes (a film grain twin's, a "Test
-            // both" companion's and another display's row's is the video's
-            // own) and its reference. A file is one take on a side: two at
-            // one bitrate would make its curve wrong.
-            std::filesystem::path decoded;
-            std::filesystem::path reference;
+            std::filesystem::path file;       // Row path (used to follow re-scored rows)
+            std::filesystem::path decoded;    // Underlying decoded file (prevents duplicate takes at one bitrate)
+            std::filesystem::path reference;  // Reference video path
         };
-        // Where encodes came from: a CSV or JSON file ("file:" and its path)
-        // or a scored video ("video:" and its line's identity). Adding one
-        // again replaces it.
+        // One input source: a CSV/JSON file ("file:<path>") or a scored video ("video:<id>").
+        // Re-adding the same key replaces the existing entry.
         struct Source {
             QString key;
             RateTable table;
-            std::optional<ScoredVideo> video;  // none: a file's
+            std::optional<ScoredVideo> video;  // std::nullopt for imported files
         };
         std::vector<Source> sources;
     };
@@ -119,7 +96,6 @@ public:
     QComboBox* group_combo = nullptr;
     QPushButton* warnings_button = nullptr;
     QPushButton* copy_button = nullptr;
-    // The save buttons of the table's card and the chart's (issue #224).
     SaveButton* table_save = nullptr;
     SaveButton* chart_save = nullptr;
     QLabel* heading_label = nullptr;
@@ -128,26 +104,22 @@ public:
     QLabel* sequence_label = nullptr;
     RateCurveChart* chart = nullptr;
 
-    // Adds a CSV or JSON file's encodes to `side` (read_rate_file); says
-    // why not where it cannot.
+    // Imports a CSV or JSON rate file into `side`, reporting errors via `exports_`.
     void import_file(Side& side, const QString& path);
-    // The report shown; none while there is none to show.
+    // Current BD-rate report, or std::nullopt when none can be computed.
     const std::optional<BdRateReport>& report() const { return report_; }
-    // The warnings the warnings button lists: the report's and the tab's own.
+    // Warnings shown by the warnings popup (report warnings plus tab warnings).
     const QStringList& warnings() const { return warnings_; }
 
-    // A scored video left out of a side, or taken out of it, and why.
+    // Records a scored video that was excluded or removed from a side.
     struct LeftOut {
-        QString video;  // its file name
+        QString video;  // File name
         RateRefusal reason = RateRefusal::none;
-        // Not added: its file is on the side already, scored another way
-        // (Side::ScoredVideo); `reason` none.
-        bool another_take = false;
+        bool another_take = false;  // True if the same file is already on this side under another take
     };
-    // The note's sentence for `count` videos left out (or `taken_out`) for
-    // `reason`: rate_refusal_reason's words, as the command line says them.
+    // Formats the status note for `count` videos excluded (`!taken_out`) or removed (`taken_out`).
     static QString left_out_text(RateRefusal reason, long long count, bool taken_out);
-    // The same for `count` videos not added as LeftOut::another_take.
+    // Formats the status note for `count` videos skipped due to `another_take`.
     static QString another_take_text(long long count);
 
 protected:
@@ -162,49 +134,34 @@ private:
     void fill_metric_combo();
 
     void on_add_videos(Side& side);
-    // Both sides' Add videos enabled where `runs` has a video, greyed with
-    // why where not.
     void refresh_add_videos(const std::vector<GraphPanel::Run>& runs);
-    // bring_videos_up_to_date for a side: whether anything changed, and the
-    // videos whose scores no longer have a bitrate, which leave.
+    // Updates `side`'s scored videos from `runs`; returns true if changed and appends videos that lost bitrate.
     bool update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs, std::vector<LeftOut>& without_rate);
     void on_import(Side& side);
     void on_clear(Side& side);
-    // The table as JSON or CSV, the chart as PNG: each card's Save as...
-    // items, none while it shows nothing, and what they do.
     void fill_table_menu(QMenu& menu);
     void fill_chart_menu(QMenu& menu);
     void save_table_as(const std::string& format);
     void save_chart_as();
-    // The table's file name, without extension ("slow vs fast - BD-rate"),
-    // and the text of its file in `format` ("json" or "csv").
+    // Base filename without extension (e.g. "slow vs fast - BD-rate") and serialized JSON/CSV text.
     QString table_stem() const;
     std::string table_text(const std::string& format) const;
     QString chart_name() const;
     void on_copy();
     void on_show_warnings();
-    // `side`'s note: `videos` left out or taken out (`taken_out`), or none.
     static void show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out);
-    // Add videos' second half: the chosen of `runs` into `side`.
     void add_chosen_videos(Side& side, const std::vector<GraphPanel::Run>& runs, const std::vector<int>& chosen);
-    // A side's sources changed: its table, the group choices and the report.
     void side_changed(Side& side);
     void refresh_side_table(Side& side);
     void refresh_group_choices();
-    // The report worked out again and shown.
     void recalculate();
     void on_name_changed();
-    void show_heading();  // of the report shown
+    void show_heading();
     void fill_results();
-    // Whether a sequence of the report shown has a BD-rate for `key`.
     bool has_bd_rate(std::string_view key) const;
-    // Whether the metrics no sequence has a BD-rate for are left out of the
-    // table and its copy: once some metric has one (with none, the main
-    // columns stay, their n/a saying why).
+    // True once at least one metric has a BD-rate, allowing unscored columns to be hidden.
     bool leaves_out_unscored() const;
-    // Whether `metric`'s column is hidden, and left out of the copy: no
-    // sequence has its BD-rate and `leave_out` (leaves_out_unscored), or it
-    // is a plane's.
+    // True if `metric`'s column should be hidden and excluded from markdown copy.
     bool hides_column(const MetricDefinition& metric, bool leave_out) const;
     void hide_unscored_columns();
     void on_results_row(int row);
@@ -217,12 +174,10 @@ private:
     PanelExports& exports_;
     std::optional<BdRateReport> report_;
     QStringList warnings_;
-    TextPanel* warnings_panel_ = nullptr;  // the warnings button's, made when first opened
-    // The sequence the chart shows, by name; none for no sequence row chosen.
+    TextPanel* warnings_panel_ = nullptr;  // Created lazily on first click
     std::optional<std::string> chosen_sequence_;
-    // The rows of the results table that are sequences, by row: their names.
-    std::map<int, std::string> sequence_rows_;
-    bool filling_ = false;  // while fill_results sets the table's selection
+    std::map<int, std::string> sequence_rows_;  // Table row index -> sequence name
+    bool filling_ = false;  // Guards selection handler while fill_results() updates the table
 };
 
 }  // namespace vml::app

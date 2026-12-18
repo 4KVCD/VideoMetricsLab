@@ -26,8 +26,7 @@ std::optional<std::string> load_ffmpeg_libraries() {
         return problem;
     }
     tried = true;
-    // In the order they import each other: each finds the ones before it
-    // already loaded.
+    // Load in dependency order so each DLL resolves its imports from already-loaded DLLs.
     constexpr std::array<const char*, 5> names{"avutil-61.dll", "swresample-7.dll", "avcodec-63.dll",
                                                "avformat-63.dll", "swscale-10.dll"};
     const std::filesystem::path folder = resource_folder() / "tools" / "ffmpeg";
@@ -45,9 +44,7 @@ std::optional<std::string> load_ffmpeg_libraries() {
         problem = "FFmpeg's libraries are not the version this app was built for";
         return problem;
     }
-    // FFmpeg says nothing on the window's console: a GPU that cannot decode
-    // a video (FFmpeg logs it) is told in the status line, which says which
-    // decoder decodes it.
+    // Silence FFmpeg console logs; decoder fallbacks are reported in the UI status line.
     av_log_set_level(AV_LOG_QUIET);
     return problem;
 }
@@ -59,7 +56,7 @@ std::shared_ptr<NativeDevice> NativeDevice::shared() {
     if (!device || device->lost()) {
         const std::optional<unsigned> adapter = platform::first_gpu_adapter();
         if (!adapter) {
-            throw std::runtime_error("D3D11 device unavailable");  // VML_GPU_VENDOR names a maker not here
+            throw std::runtime_error("D3D11 device unavailable");  // VML_GPU_VENDOR matched no adapter.
         }
         device = std::make_shared<NativeDevice>(*adapter);
     }
@@ -72,9 +69,8 @@ NativeDevice::NativeDevice(unsigned adapter_index) {
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumAdapters1(adapter_index, &adapter))) {
         throw std::runtime_error("D3D11 device unavailable");
     }
-    // Video support for the decoders, BGRA for the presenter's swapchain. The
-    // driver starts no threads of its own for speed (native/video_device.h
-    // says what they do on a full CPU).
+    // Enable video decoding + BGRA swapchain support; disable driver worker
+    // threads that stall under full CPU load (see native/video_device.h).
     constexpr UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT |
                            D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
     constexpr std::array levels{D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
@@ -94,7 +90,7 @@ NativeDevice::NativeDevice(unsigned adapter_index) {
     }
     auto* context = reinterpret_cast<AVHWDeviceContext*>(hardware_->data);
     auto* d3d11 = static_cast<AVD3D11VADeviceContext*>(context->hwctx);
-    device_->AddRef();  // FFmpeg's, released when its device goes
+    device_->AddRef();  // Released by FFmpeg when `hardware_` is freed.
     d3d11->device = device_.Get();
     d3d11->lock = [](void* mutex) { static_cast<std::recursive_mutex*>(mutex)->lock(); };
     d3d11->unlock = [](void* mutex) { static_cast<std::recursive_mutex*>(mutex)->unlock(); };
@@ -110,7 +106,7 @@ NativeDevice::~NativeDevice() { av_buffer_unref(&hardware_); }
 bool NativeDevice::lost() const { return device_->GetDeviceRemovedReason() != S_OK; }
 
 std::vector<std::string> NativeDevice::gpu_decoders() const {
-    // The profiles FFmpeg's D3D11VA decoders use, in this order.
+    // D3D11VA profiles used by FFmpeg, in display order.
     const std::array<std::pair<GUID, const char*>, 8> known{{
         {D3D11_DECODER_PROFILE_H264_VLD_NOFGT, "H.264"},
         {D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, "HEVC"},

@@ -1,4 +1,4 @@
-// The window's answers to its panels' questions (main_window_hosts.h).
+// Implementations of MainWindow's panel host adapters (main_window_hosts.h).
 #include "main_window_hosts.h"
 
 #include "export_indicator.h"
@@ -49,7 +49,7 @@ std::vector<std::string> MainWindow::GraphHost::row_identities() const {
 
 std::string MainWindow::BitrateHost::ffprobe() const { return find_tool("ffprobe", window_.settings_); }
 
-// Its readings are saved with the saved scores, and found there again.
+// Bitrate cache lives alongside the saved-scores store.
 std::filesystem::path MainWindow::BitrateHost::store_folder() const { return window_.cache_folder(); }
 
 // ----------------------------------------------------------- Video Compare

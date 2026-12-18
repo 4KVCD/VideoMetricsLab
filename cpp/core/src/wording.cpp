@@ -9,9 +9,7 @@ namespace vml {
 
 namespace {
 
-// `english` with its {fields} filled from `values`, as Python's str.format
-// fills them: "{name}", "{name:,}" for a whole number with its thousands
-// grouped, and "{name:.Nf}" for a number with N decimals.
+// Interpolates Python-style placeholders ("{name}", "{name:,}", "{name:.Nf}") in `english`.
 std::string filled(std::string_view english, const WordingValues& values) {
     std::string out;
     std::size_t at = 0;

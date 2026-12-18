@@ -1,6 +1,4 @@
-// The saved scores' lookups of files (metric_cache.h): the comparison folder of a
-// pair of files renamed, moved or remuxed, among the saved comparisons
-// (recorded_comparisons.h), by what is known of the files (known_files.h).
+// Cache lookup for renamed, moved, copied, or remuxed video files across recorded comparisons.
 
 #include <nlohmann/json.hpp>
 
@@ -29,19 +27,9 @@ using namespace cache_parts;
 
 namespace {
 
-// Whether `file`, at another path or time than `recorded` (what the comparison
-// in `folder` saved of that side's video) but with the sampled hash saved with
-// it, is the file saved. The sampled hash reads a few megabytes: a file changed
-// between its samples keeps it (a copy damaged in its middle, a frame patched in
-// place), and its scores would be the old file's. Where the comparison recorded
-// the file's whole stream and streams are read, that stream decides (stream_is:
-// read whole once, by a lookup allowed to; its first packets first), and a file
-// found so is noted for the comparison to record (note_confirmed). Else (none
-// recorded, streams not read, or the stream could not be read) only a file
-// whose size and time are those saved is taken (same_size_and_time: a move,
-// a rename, a copy that keeps the time; a file written since has a new
-// time, unless the tool that wrote it set the old one back), and the log
-// says so once; one with another time is scored again.
+// Verifies whether a moved/renamed/copied `file` with a matching sampled hash is the same video as `recorded`.
+// Uses full-stream verification when available (recording confirmed paths via note_confirmed); otherwise requires
+// matching size and modification time.
 bool same_by_samples(const std::filesystem::path& file, const std::filesystem::path& folder, VideoSide side,
                      const SavedVideo& recorded, StreamReads& reads) {
     const std::string identity = file_identity(file);
@@ -73,19 +61,14 @@ bool same_by_samples(const std::filesystem::path& file, const std::filesystem::p
     return true;
 }
 
-// Whether `candidate` was saved with the reference `source` in another file
-// (a remux): its video fingerprint the same (five pictures, a cheap first
-// check: a reference re-exported with a few frames changed shares it), and
-// then its whole stream the one recorded (noted for the comparison to record:
-// note_confirmed). With none recorded, or streams not read, it is not taken
-// for it: its scores are calculated.
+// True if `candidate` was saved for a remux of `source`: matches video fingerprint first, then verifies full stream.
 bool reference_remuxed(const RecordedComparison& candidate, const std::filesystem::path& source,
                        StreamReads& reads) {
     const SavedVideo& reference = candidate.reference;
     if (reference.video.empty() || reference.stream_text().empty() || !streams_read()) {
-        return false;  // nothing decoded where the stream could not decide
+        return false;  // Skip decoding when stream verification cannot run.
     }
-    // Its whole stream known already, and another: no pictures decoded.
+    // Skip decoding if the cached full-stream hash already disagrees.
     if (const std::optional<std::string> known = known_stream_of(source, 0);
         known && *known != *reference.stream) {
         return false;
@@ -99,14 +82,8 @@ bool reference_remuxed(const RecordedComparison& candidate, const std::filesyste
     return true;
 }
 
-// The one of `candidates` (each saved for the test video `distorted` at
-// its path or by its sampled hash) saved for these same files: the
-// reference known, cheapest first, by its path; by its sampled hash
-// (same_by_samples); by its stream (reference_remuxed: decoded only where a
-// candidate recorded its pictures and its stream). In each, the test video
-// at its path first, then one known by its sampled hash once it is known to
-// be the file saved (same_by_samples); a way that finds no such pair leaves
-// the next tried.
+// Selects the matching comparison from `candidates` (pre-filtered by test path/sampled hash), trying cheapest
+// reference checks first: exact path, sampled hash + stream/mtime, then remux stream match.
 std::optional<RecordedComparison> same_files(const std::vector<RecordedComparison>& candidates,
                                              const std::filesystem::path& source,
                                              const std::filesystem::path& distorted, StreamReads& reads) {
@@ -115,17 +92,13 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
     const auto test_at_path = [&](const RecordedComparison& candidate) {
         return candidate.test.is_file(distorted_path);
     };
-    // The recorded time of that side's file of a comparison, -1 for none.
+    // Extracts the recorded modification timestamp (ns) for `side`, or -1 if absent.
     const auto time_of = [](const RecordedComparison& candidate, VideoSide side) {
         const std::optional<IdentityParts> parts =
             identity_parts(side == VideoSide::reference ? candidate.reference.path : candidate.test.path);
         return parts ? parts->modified_ns : -1LL;
     };
-    // Of `passed`, those saved for files of one time, or else the one whose
-    // time is the file's own (`now`): a file near the times of comparisons
-    // saved for files of other times (2 s on a coarse grain: a copy on a FAT
-    // disk of the file scored, and of a copy of it saved a second later) is
-    // not known to be either. None: scored again.
+    // Disambiguates multiple sample-matched candidates: accepts if all share one timestamp or one matches `now` exactly.
     const auto one_of = [&](const std::vector<const RecordedComparison*>& passed, VideoSide side,
                             long long now) -> std::optional<RecordedComparison> {
         if (passed.empty()) {
@@ -146,8 +119,7 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
         const std::optional<IdentityParts> parts = identity_parts(identity);
         return parts ? parts->modified_ns : -2LL;
     };
-    // `by_samples`: the reference known by its samples (so by its size and
-    // time, where no stream told): the same rule for it.
+    // Searches path-matched test candidates first, then sample-matched ones; `by_samples` applies timestamp tie-breaking to reference.
     const auto first = [&](const auto& same_reference, bool by_samples) -> std::optional<RecordedComparison> {
         std::vector<const RecordedComparison*> at_path;
         for (const RecordedComparison& candidate : candidates) {
@@ -172,7 +144,7 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
             }
         }
         if (by_samples) {
-            // Both sides by their samples: the reference's times must tell too.
+            // Disambiguate both reference and test timestamps when both sides matched by samples.
             std::vector<const RecordedComparison*> one_reference;
             if (const std::optional<RecordedComparison> chosen =
                     one_of(passed, VideoSide::reference, time_now(source_path))) {
@@ -205,18 +177,13 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
                  false);
 }
 
-// A folder saved for the same test stream in another file: a remux of it
-// (raw, MKV or MP4), with the same reference and recipe, read at the same
-// frame rate (recipe_directory), of those `recorded` (recorded_comparisons).
-// Nothing is read unless a comparison of the same recipe and rate recorded a
-// stream; the whole test stream only where its first packets and the
-// reference matched one.
+// Finds a cached comparison saved for a remux of `distorted` with the same reference, recipe, and frame rate.
+// Checks cheap head-packet hash and reference identity before reading the full test stream.
 std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& recorded_list,
                                                           const std::filesystem::path& source,
                                                           const std::filesystem::path& distorted,
                                                           const ComparisonRecipe& recipe, StreamReads& reads) {
-    // A raw stream's recipe has its rate and a remux's has none: the rates
-    // are compared as identity.json records them instead.
+    // Raw streams carry `test_rate` in recipe while container remuxes do not; compare rates via identity.json instead.
     const auto without_rate = [](nlohmann::json identity) {
         if (identity.is_object()) {
             identity.erase("test_rate");
@@ -247,10 +214,9 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
         }
     }
     if (candidates.empty()) {
-        return std::nullopt;  // another stream: told by its first packets
+        return std::nullopt;  // Fast-rejected by head packets.
     }
-    // Any of them saved with this reference, known by its path, its sampled
-    // hash or its stream (each read once, and only where needed).
+    // Filter to candidates whose reference matches `source` (by path, samples, or remux).
     const std::string source_path = file_identity(source);
     std::erase_if(candidates, [&](const RecordedComparison& candidate) {
         if (candidate.reference.is_file(source_path)) {
@@ -266,10 +232,10 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     if (candidates.empty()) {
         return std::nullopt;
     }
-    // The whole stream: as recorded already, or read where this lookup may.
+    // Verify the full test stream against remaining candidates.
     const auto of_stream = [&candidates](const std::optional<std::string>& stream) -> const RecordedComparison* {
         const auto same = std::find_if(candidates.begin(), candidates.end(), [&stream](const RecordedComparison& c) {
-            return c.test.stream_text() == stream.value_or("");  // never empty: no such candidate is kept
+            return c.test.stream_text() == stream.value_or("");  // Candidates always have non-empty stream hashes.
         });
         return same != candidates.end() ? &*same : nullptr;
     };
@@ -290,21 +256,13 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     return *same;
 }
 
-// The comparison of `recorded_list` saved before identity.json was recorded
-// for the files `source` and `distorted` moved or renamed since. Its folder's
-// name is made of its files' paths, sizes and times (recipe_directory), and a
-// moved file keeps its size and time: the folder whose name, made again with
-// the paths its context.json saved and the sizes and times of the files now,
-// is its own name. A file that cannot be read (no size or time) matches none.
-// The name was made from each path as file_identity resolves it, which
-// context.json did not always save (a path through a link, as macOS's
-// /var and /tmp are): both texts are tried.
+// Matches legacy pre-identity.json comparisons for moved/renamed files by recomputing the folder hash
+// from context.json's saved paths combined with the files' current size and mtime (trying both raw and resolved paths).
 std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList& recorded_list,
                                                               const std::filesystem::path& source,
                                                               const std::filesystem::path& distorted,
                                                               const nlohmann::json& identity) {
-    // A saved path's folder resolved as file_identity resolves it (identity_path), once a lookup for each folder:
-    // the saved paths of many comparisons share a few folders, and the file itself has moved.
+    // Memoize parent-folder symlink resolution across comparisons sharing the same directory.
     std::map<std::string, std::filesystem::path> resolved_folders;
     const auto resolved_text = [&resolved_folders](const std::string& saved) {
         const std::filesystem::path path = platform::path_from_text(saved);
@@ -315,7 +273,7 @@ std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList
         }
         return platform::path_text(found->second / path.filename());
     };
-    // file_identity's ":<size>:<time>" after the path, once a lookup.
+    // Formats ":<size>:<modified_ns>" from file_identity() once per lookup.
     const auto size_and_time = [](const std::filesystem::path& file) -> std::optional<std::string> {
         const std::optional<IdentityParts> parts = identity_parts(file_identity(file));
         return parts ? std::optional(":" + std::to_string(parts->size) + ":" + std::to_string(parts->modified_ns))
@@ -350,8 +308,7 @@ std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList
     return std::nullopt;
 }
 
-// The comparison of `recorded_list` saved for the same files under other
-// paths.
+// Searches `recorded_list` for a comparison matching `source` and `distorted` under different paths or containers.
 std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& recorded_list,
                                                             const std::filesystem::path& source,
                                                             const std::filesystem::path& distorted,
@@ -372,13 +329,12 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
         }
         return !distorted_sampled->empty() && *distorted_sampled == recorded.test.sampled;
     };
-    // The file first, the recipe only where it is the same: comparing the
-    // recipes (JSON) of thousands of comparisons takes longer.
+    // Filter by test file before comparing JSON recipes (cheaper over thousands of cached comparisons).
     for (const std::shared_ptr<const RecordedComparison>& recorded : recorded_list) {
         if (!same_file(*recorded) || recorded->recipe != identity) {
             continue;
         }
-        // Again without a cover's stream: it may have been confirmed by one.
+        // Re-check after stripping cover-art streams in case a confirmed entry depended on one.
         if (const auto checked = checked_for_covers(recorded); checked && same_file(*checked)) {
             candidates.push_back(*checked);
         }
@@ -392,18 +348,15 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
                                                                                identity)) {
         return named;
     }
-    // Not this file: perhaps its stream in another (a remux).
+    // Fall back to stream-based remux matching.
     return folder_of_same_stream(recorded_list, source, distorted, recipe, reads);
 }
 
-// A folder saved for the same files under other paths (recipe_directory),
-// as it was read.
+// Resolves a moved/renamed/remuxed comparison folder, retrying briefly if another process modifies it concurrently.
 std::optional<std::filesystem::path> folder_of_same_files(const std::filesystem::path& base,
                                                          const std::filesystem::path& source,
                                                          const std::filesystem::path& distorted,
                                                          const ComparisonRecipe& recipe, StreamReads& reads) {
-    // One found changed since it was read is read again and all looked at
-    // again: a few times at most, should another process change them as fast.
     for (int tries = 0; tries < 4; ++tries) {
         const std::optional<RecordedComparison> found =
             folder_of_same_files_in(*recorded_comparisons(base), source, distorted, recipe, reads);
@@ -431,20 +384,17 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
     if (std::filesystem::exists(directory, error) || !std::filesystem::is_directory(root, error)) {
         return directory;
     }
-    // Only this recipe's own algorithm's: the older name of one that is not
-    // the default is its name today, which a comparison scaled with it has.
+    // Check legacy pre-2026-10-03 hash folder and migrate it in place; otherwise search moved/remuxed comparisons.
     const std::filesystem::path older =
         root / hash_of(source_identity, distorted_identity, older_identity(recipe));
     if (!std::filesystem::is_directory(older, error)) {
-        // The same files saved under other paths: renamed, moved, copied, or
-        // a remuxed reference.
         StreamReads none;
         return folder_of_same_files(base, source, distorted, recipe, reads ? *reads : none).value_or(directory);
     }
     FolderEdit edit(std::vector{older, directory});
     std::filesystem::rename(older, directory, error);
     if (error) {
-        return older;  // not moved: told as it is
+        return older;  // Rename failed (e.g. locked); use the legacy folder directly.
     }
     edit.changed(older);
     edit.changed(directory);

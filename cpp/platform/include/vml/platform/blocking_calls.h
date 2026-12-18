@@ -1,9 +1,9 @@
-// Calls that block their thread until something else is done (a program run
-// to its end, a wait for other threads), told to a watcher when one is made
-// on the thread it watches: the window's, where each one freezes the window.
+// Instrumentation for blocking calls (such as waiting on a child process or
+// background thread) so a watcher can flag any blocking wait made on a watched
+// thread (typically the UI thread, where blocking freezes the window).
 //
-// Only calls labelled with blocking_call are told: work done on the thread
-// itself (a database query, a file parsed) is not.
+// Only calls annotated with blocking_call() are reported; synchronous CPU work
+// on the thread itself (such as parsing a file or querying SQLite) is not.
 #pragma once
 
 #include <functional>
@@ -12,15 +12,15 @@
 
 namespace vml::platform {
 
-// From now on, every blocking_call made on `thread` is told to `told`, with
-// what it waits for. One watch at a time: a new one replaces the last, and
-// watch_blocking_calls({}, {}) ends it. `told` is called on `thread`, never
-// under a lock, so it may log.
+// Installs a watcher that invokes `told(what)` whenever blocking_call() runs
+// on `thread`. Only one watcher is active at a time; calling again replaces it,
+// and watch_blocking_calls({}, {}) disables watching. `told` runs on `thread`
+// outside any internal lock so it can safely log.
 void watch_blocking_calls(std::thread::id thread, std::function<void(std::string_view what)> told);
 
-// Says that the calling thread is about to wait for `what` (a short kind,
-// such as "video reads' wait"). Costs one atomic read on a thread nobody
-// watches: it is called once a frame step.
+// Marks that the calling thread is about to block waiting for `what` (a short
+// label such as "video reads' wait"). Costs a single relaxed atomic load on
+// unwatched threads, making it safe to call on every frame step.
 void blocking_call(std::string_view what);
 
 }  // namespace vml::platform

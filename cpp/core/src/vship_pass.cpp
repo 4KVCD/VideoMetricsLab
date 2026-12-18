@@ -1,6 +1,5 @@
-// One pass of Vship's metrics over a pair of videos (vship_run.h): both
-// videos decoded once, their frames paired and handed to every metric's
-// lanes, in this process or in one of its own.
+// Executes one Vship pass over a video pair (vship_run.h), decoding both videos once and
+// fanning frame pairs out to each metric's worker lanes (in-process or isolated child).
 
 #include "vml/vship_run.h"
 
@@ -46,15 +45,13 @@ using namespace vship_parts;
 
 namespace {
 
-// ------------------------------------------------------------------- a pass
+// ------------------------------------------------------------------- Pass execution
 
-// One pass of Vship's metrics over a pair of videos: both videos are decoded once, their frames paired, and each pair
-// handed to every metric's lanes and then given back to its decoder. A pair's two slots are counted: a slot goes back
-// to its stream once the pairing and every metric are done with it.
+// Runs one Vship pass over a video pair, ref-counting ring slots so each slot returns to
+// its decoder stream once pairing and all metric lanes finish with it.
 class VshipPass {
 public:
-    // `native` decodes a video in this process where a decoder of the app's
-    // takes it.
+    // `native`: allow in-process decoding when a native decoder supports the video.
     VshipPass(const PerceptualRequest& request, const PassPlan& plan, bool native, const ProgressCallback& on_progress,
               const StatusCallback& on_status, const CancelToken& cancel)
         : request_(request),
@@ -72,15 +69,12 @@ public:
         cancel.throw_if_cancelled();
         videos_ = plan_videos(request, plan);
         frames_ = plan_frames(request, plan.keys);
-        // Both videos' frames are numbered at the test video's frame rate
-        // (frame_sync.h) and both are kept to the same range's, so they keep
-        // the same frames.
+        // Number both videos at the test video's frame rate (frame_sync.h) so ranges stay aligned.
         numbering_rate_ = frame_rate(request.distorted);
     }
 
-    // Makes the pass and returns its scores. A metric whose lanes fail is in
-    // the output's failures while the others keep their scores; the pass
-    // fails only when every metric does.
+    // Runs the pass and returns per-metric scores. Partial metric failures are recorded in
+    // output.failures; the pass throws only if all metrics fail or input decoding fails.
     PerceptualTaskOutput run() {
         const auto started = std::chrono::steady_clock::now();
         try {
@@ -92,28 +86,25 @@ public:
             close();
             throw;
         } catch (const ComparisonCutShortError&) {
-            // A video cut short is the file's fault, not the GPU's: the CPU
-            // would stop as short.
+            // Truncated input is a file issue, not a GPU error; don't fall back to CPU.
             close();
             throw;
         } catch (const GpuDecodeFailedError&) {
-            close();  // made again with FFmpeg decoding (remade_vship_pass)
+            close();  // Retried with FFmpeg decoding (remade_vship_pass).
             throw;
         } catch (const SeekRefused&) {
-            close();  // made again from the videos' start (remade_vship_pass)
+            close();  // Retried sequentially from frame 0 (remade_vship_pass).
             throw;
         } catch (const VideoSizeChanged&) {
-            close();  // made again with the video scaled first (run_perceptual_task)
+            close();  // Retried with explicit scaling (run_perceptual_task).
             throw;
         } catch (const FilmGrainRefusal&) {
-            close();  // final: stock Vship 5.1.2 and the CPU would meet it alike
+            close();  // Fatal: stock Vship and CPU would hit the same refusal.
             throw;
         } catch (const VshipInputError& error) {
             logger.error("Vship pass (" + metric_labels(plan_.keys, ", ") + ") failed: " + error.what());
-            // Made again the same way (remade_vship_pass), but not where a
-            // metric's lane failed too: then the GPU may be what failed (a
-            // reset ends FFmpeg's GPU decoding as well), and nothing is run
-            // on it again.
+            // Retry input errors (remade_vship_pass) unless a metric lane also failed (which
+            // suggests a GPU reset that also killed FFmpeg's GPU decode).
             std::vector<std::pair<std::string, std::exception_ptr>> lanes;
             if (scorers_) {
                 scorers_->stop();
@@ -139,8 +130,7 @@ public:
 
 private:
     PerceptualTaskOutput run_pass(std::chrono::steady_clock::time_point started) {
-        // One at a time, so that if the test video's buffers cannot be
-        // allocated, the source's stream is already kept and freed.
+        // Open streams one at a time so if the second fails, the first is already tracked for cleanup.
         for (const VideoPlan& video : videos_) {
             streams_.push_back(open_stream(video));
         }
@@ -156,15 +146,14 @@ private:
         start_scorers();
         PassRate rate(frames_.step);
         const long long frames = feed_pairs(rate);
-        if (on_progress_ && frames > 0) {  // the last frame is in (whole_so_far); its lanes may score it still
+        if (on_progress_ && frames > 0) {  // Signal final frame fed (lanes may still be draining).
             on_progress_(frames * frames_.step, frames * frames_.step, rate.frames_per_second(frames));
         }
         scorers_->stop();
         return finish(frames, rate, started);
     }
 
-    // The lanes first: they read the pinned frames the streams own, so the
-    // streams may only free that memory once no lane can touch it.
+    // Stop scorer lanes before closing streams so no lane reads freed pinned/GPU buffers.
     void close() {
         scorers_.reset();
         for (const std::unique_ptr<FrameRing>& stream : streams_) {
@@ -172,16 +161,13 @@ private:
         }
     }
 
-    // The decoder of one video, when `backend`'s can give it in the layout
-    // Vship is told: 8-bit planes, or P016's 16-bit samples as they are or
-    // shifted to 10-bit (as FFmpeg converts full-range 10-bit; and 4:2:2 and
-    // 4:4:4), scaled where it is to the size compared at with the
-    // comparison's filter. Nothing when FFmpeg decodes the video.
+    // Opens an in-process decoder if `backend` can produce Vship's expected pixel layout;
+    // returns nullptr (logging why) to fall back to FFmpeg.
     std::unique_ptr<GpuFrameStream> native_decoder(const VideoPlan& video, const std::string& backend) {
         static const std::map<std::string, int, std::less<>> shifts{
             {"yuv420p", 0}, {"yuv420p16le", 0}, {"yuv420p10le", 6}, {"yuv422p", 0},
             {"yuv422p10le", 6}, {"yuv444p", 0}, {"yuv444p10le", 6}};
-        std::string reason;  // why FFmpeg decodes it, for the log
+        std::string reason;  // Logged if falling back to FFmpeg.
         const auto shift = shifts.find(video.image.pixel_format);
         if (shift == shifts.end()) {
             reason = "Vship reads it as " + video.image.pixel_format;
@@ -193,12 +179,10 @@ private:
                     throw GpuDecodeUnavailableError("its frames would be " + std::to_string(decode.frame_bytes()) +
                                                     " bytes, not " + std::to_string(video.layout.frame_bytes));
                 }
-                // VVC on the GPU (vvdec-vulkan) where wanted (Settings' VVC decoder), its pictures copied there
-                // into Vship's memory; not in a pass made again after a decoder failed (native_ off), and where it
-                // cannot start, the app's VVdeC on the CPU, vvdec-vulkan then off for the run
+                // Try vvdec-vulkan for VVC when enabled and using Vulkan Vship; fall back to CPU VVdeC on failure.
                 const VmafOptions& options = request_.options;
                 if (backend == software_decoder && native_ &&
-                    vship_build_on_vulkan(plan_.build) &&  // it copies into Vulkan's memory (NativeFrameStream)
+                    vship_build_on_vulkan(plan_.build) &&  // vvdec-vulkan copies into Vulkan memory.
                     vvdec_chosen(decode, vvdec_wanted(options.gpu_decode, options.vvc_on_gpu))) {
                     if (on_status_) {
                         on_status_({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
@@ -217,7 +201,7 @@ private:
                     if (backend == software_decoder || decode.chroma == ChromaLayout::yuv420) {
                         throw;
                     }
-                    // The app's CPU decoder takes every video that is not 4:2:0
+                    // In-process CPU decoder handles all non-4:2:0 formats when GPU decode fails.
                     if (backend == vulkan_decoder) {
                         turn_off_vulkan_prores(error.what(), on_status_);
                     } else {
@@ -234,7 +218,7 @@ private:
         return nullptr;
     }
 
-    // A video's own frames of the range (moved by the leads) and how far they are moved.
+    // Returns this video's shifted frame range and lead offset relative to the reference.
     FrameRange own_range(const VideoPlan& video) const {
         return video.side == VideoSide::source ? source_frames(frames_.range) : test_frames(frames_.range);
     }
@@ -242,16 +226,13 @@ private:
         return video.side == VideoSide::source ? 0 : frames_.range.leads.shift();
     }
 
-    // `backend`'s decoder for the video, as plan_decode laid its frames out;
-    // GpuDecodeUnavailableError where it cannot decode it.
+    // Opens `backend` for `video` with the given DecodePlan, or throws GpuDecodeUnavailableError.
     std::unique_ptr<GpuFrameStream> open_decoder(const VideoPlan& video, const DecodePlan& decode,
                                                  const std::string& backend) {
-        // NVIDIA's decoder on CUDA's first GPU, where FFmpeg's -hwaccel cuda
-        // decodes too: Vship's number is Vulkan's, a list in another order. On
-        // HIP or CUDA it is theirs, which the other decoders do not number by.
+        // NVIDIA decoder uses CUDA device 0 (matching FFmpeg -hwaccel cuda); Vulkan/HIP/CUDA Vship
+        // device indices don't match across APIs.
         const int device = backend == nvidia_decoder || !vship_build_on_vulkan(plan_.build) ? 0 : plan_.device.gpu_id;
-        // Asked first, because a stream the decoder refuses once the pass has
-        // started (10-bit H.264, say) means making the whole pass again.
+        // Check codec/profile support upfront to avoid failing mid-pass (e.g., 10-bit H.264).
         const auto [supported, refusal] = decoder_supports(device, decode, backend);
         if (!supported) {
             throw GpuDecodeUnavailableError(refusal);
@@ -260,14 +241,11 @@ private:
         plan_range_seek(seeking, video.info, own_range(video).decode_start, request_.environment.ffmpeg,
                         request_.environment.ffprobe, cancel_);
         read_near_range_ = read_near_range_ || seeking.seek.has_value();
-        // AMD's decoder hands its pictures over on the GPU (can_hand_over: unscaled, not widened) where Vship can
-        // take them in its GPU memory (DeviceSlots); NVIDIA's and vvdec-vulkan's always do.
-        // FFmpeg's Vulkan decoder hands over for its GPU to copy into Vship's pinned memory (NativeFrameStream).
+        // Enable GPU handover for AMD (when Vship supports DeviceSlots) and Vulkan decoders.
         const bool handover = ((backend == amd_decoder && library_.device_input_malloc != nullptr) ||
                                backend == vulkan_decoder) &&
                               can_hand_over(seeking, backend);
-        // Its ring then holds frames in GPU memory beside the decoder's own
-        // pictures, and the decoder keeps fewer (device_decoder_pool).
+        // Use a smaller decoder pool when frames go directly into GPU DeviceSlots.
         const bool to_device = !DeviceSlots::refusal_for(library_, video.image) && backend != vulkan_decoder &&
                                (backend == nvidia_decoder || backend == vvdec_decoder || handover);
         auto decoder = std::make_unique<GpuFrameStream>(video.info, seeking, device,
@@ -279,8 +257,7 @@ private:
         return decoder;
     }
 
-    // Why the software decoder decodes the video in the scoring process: for VVC, the app's VVdeC, as vvdec-vulkan
-    // decodes it only where it is wanted and takes it (native_decoder); for any other codec, FFmpeg's GPU rules.
+    // Explains why software decoding is used in-process (VVdeC rules for VVC, FFmpeg rules otherwise).
     std::string software_reason(const VideoInfo& info) const {
         if (ascii_lower(info.codec_name) != "vvc") {
             return software_decoding_reason(info, request_.options.gpu_decode);
@@ -291,19 +268,14 @@ private:
         if (!request_.options.vvc_on_gpu) {
             return "VVdeC: the VVC decoder chosen is the CPU's";
         }
-        return "VVdeC: vvdec-vulkan does not decode it here";  // turned off, not bundled, or it does not take the video
+        return "VVdeC: vvdec-vulkan does not decode it here";  // Disabled, unbundled, or unsupported stream.
     }
 
-    // One video's frame stream: decoded in this process where it can be, by
-    // the decoder FFmpeg would use, else by FFmpeg, as a video whose size
-    // changes always is (its frames are scaled to one size first,
-    // size_changes.h).
+    // Opens a NativeFrameStream when supported (and no mid-stream size change), else an FFmpeg FrameStream.
     std::unique_ptr<FrameRing> open_stream(const VideoPlan& video) {
-        bool said = false;  // native_decoder logs which decoder the video has, or why none here
-        // A video the app's decoder makes the pictures of (VVC, or grain only
-        // it adds) stays with it when the pass is made again without decoding
-        // here (the other video's decoder failed): FFmpeg would only be fed
-        // the same decoder's pictures, through a pipe.
+        bool said = false;  // True if native_decoder() already logged the decoder choice.
+        // Keep app-only codecs (VVC, app-synthesized grain) in-process even when `native_` is
+        // false (the other side failed), avoiding a redundant PictureFeed pipe to FFmpeg.
         const bool only_here = decoded_by_the_app(video.info);
         if ((native_ || only_here) && !video.info.scaled_to) {
             if (const std::optional<std::string> backend = decoder_here(video.hwaccel)) {
@@ -317,10 +289,7 @@ private:
                 }
             }
         }
-        // A video only the app's decoder makes the pictures of (VML_FEED=all:
-        // every one it takes) is fed to FFmpeg by it (grain_feed.h); the
-        // feeding is made from the file's own details, not the colours the
-        // other video lent it (with_shared_colours).
+        // Feed app-decoded videos to FFmpeg via PictureFeed using the file's own metadata (not shared colors).
         const VideoInfo& file = video.side == VideoSide::source ? request_.source : request_.distorted;
         std::unique_ptr<PictureFeed> feed;
         if (fed_to_ffmpeg(file)) {
@@ -331,7 +300,7 @@ private:
             logger.info("Vship: the " + video.label + " is decoded by FFmpeg");
         } else {
             const std::optional<std::string> hwaccel = ffmpeg_hwaccel(video.hwaccel, video.info);
-            const bool distrusted = hwaccel && gpu_decoding_distrusted();  // as ffmpeg_commands
+            const bool distrusted = hwaccel && gpu_decoding_distrusted();  // Matches ffmpeg_commands().
             const std::string why = distrusted
                                         ? "the GPU's video decoding failed in this run"
                                         : software_decoding_reason(video.info, request_.options.gpu_decode);
@@ -351,10 +320,8 @@ private:
                                              plan_.device.gpu_id, std::move(feed));
     }
 
-    // The FFmpeg commands to try for one video, keeping every step-th frame, cut to the range: with hardware decoding
-    // first if it has any and the GPU's decoding was not found wrong, then in software. The software retry sends the
-    // same layout as the hardware attempt, because Vship's handlers are set up for one layout per video. A `fed` video
-    // has one, its input the feed's (raw pictures: nothing to decode on the GPU).
+    // Builds FFmpeg command list for one video: GPU decode first (unless distrusted), then
+    // software fallback using the same output pixel layout. Fed videos have a single raw-input command.
     std::vector<std::vector<std::string>> ffmpeg_commands(const VideoPlan& video, const std::string& pixel_format,
                                                           const PictureFeed* fed) {
         const std::optional<RangeSeek> seek =
@@ -366,7 +333,7 @@ private:
         if (const std::optional<std::string> hwaccel = ffmpeg_hwaccel(video.hwaccel, video.info);
             fed == nullptr && hwaccel) {
             if (gpu_decoding_distrusted()) {
-                decoded_in_software(video.side);  // its wrong pictures would not be noticed here
+                decoded_in_software(video.side);  // Distrusted GPU decode wouldn't be caught here.
             } else {
                 attempts.insert(attempts.begin(), hwaccel);
             }
@@ -379,7 +346,7 @@ private:
                                    request_.options.scale_algorithm, accel, numbering_rate_,
                                    video.colour.colorFamily == 0 && video.colour.range == 1);
             if (const std::optional<std::string> trim = range_trim_filter(own_range(video), seek)) {
-                chain = *trim + "," + chain;  // first: the frames counted as decoded, from the video's lead on
+                chain = *trim + "," + chain;  // Trim first so frame indices match decoded order from lead.
             }
             std::vector<std::string> command{request_.environment.ffmpeg, "-hide_banner", "-loglevel",
                                              watched_log_level, "-nostats", "-nostdin"};
@@ -401,8 +368,7 @@ private:
         return commands;
     }
 
-    // Reports a video falling back to software decoding. The two videos'
-    // threads can both fall back.
+    // Updates decoding status when a stream falls back to software decode (thread-safe across both videos).
     void decoded_in_software(VideoSide side) {
         const bool source = side == VideoSide::source;
         const std::lock_guard lock(decode_mutex_);
@@ -430,15 +396,14 @@ private:
                          });
     }
 
-    // ------------------------------------------------------------ the slots
+    // ------------------------------------------------------------ Slot ref-counting
 
     void hold(std::size_t side, int slot) {
         const std::lock_guard lock(slots_mutex_);
         ++held_[side][slot];
     }
 
-    // One holder of stream `side`'s `slot` is done with it; the last gives it
-    // back to the stream.
+    // Decrements refcount for stream `side`'s `slot` and releases it when the last holder finishes.
     void drop(std::size_t side, int slot) {
         {
             const std::lock_guard lock(slots_mutex_);
@@ -451,8 +416,7 @@ private:
         streams_[side]->release(slot);
     }
 
-    // Stream `side`'s next frame's slot, held for the pairing, or
-    // end_of_video.
+    // Fetches the next decoded slot for `side` (incrementing refcount), or returns end_of_video.
     int next_frame(std::size_t side) {
         const int slot = streams_[side]->next(cancel_);
         if (slot != end_of_video) {
@@ -461,11 +425,10 @@ private:
         return slot;
     }
 
-    // Hands pair `frame` to the metrics, which hold its slots until they are done with them.
+    // Dispatches pair `frame` to all metric lanes, retaining both slots until lanes finish.
     void give_pair(long long frame, int source_slot, int distorted_slot, PassRate& rate) {
         if (const std::exception_ptr failure = scorers_->failure()) {
-            // Nothing left to score: stop now rather than decode the rest of
-            // the video.
+            // All metrics failed; abort early instead of decoding the rest of the video.
             std::rethrow_exception(failure);
         }
         hold(0, source_slot);
@@ -474,9 +437,7 @@ private:
         report_progress((frame + 1) * frames_.step, rate.frames_per_second(frame + 1));
     }
 
-    // Hands every pair to each metric's lanes: each test frame with the
-    // source frame of the same number, as every metric pairs them
-    // (frame_sync), until either video ends. Returns how many pairs.
+    // Pairs frames 1:1 by frame index (frame_sync) until either stream ends; returns pair count.
     long long feed_pairs(PassRate& rate) {
         long long frame = 0;
         while (true) {
@@ -497,15 +458,14 @@ private:
                 drop(0, source_slot);
                 throw;
             }
-            // The pairing is done with this pair; its metrics may still hold it.
+            // Release the pairing loop's own reference; metric lanes still hold theirs.
             drop(1, distorted_slot);
             drop(0, source_slot);
         }
         return frame;
     }
 
-    // Passes the pass's progress on, at most every tenth of a second besides its first figures (its last are run's):
-    // the pairs come up to hundreds a second, and each report crosses to the run's process.
+    // Throttles progress reports to at most 10 Hz (IPC overhead when running in a child process).
     void report_progress(long long done, double fps) {
         if (!on_progress_) {
             return;
@@ -530,14 +490,13 @@ private:
                 short_of_its_videos(frames_.expected, scored, range.decode_start, request_.source.fps, frames_.step,
                                     range, compares_to_the_end(request_.options, request_.source, request_.distorted),
                                     request_.source, &request_.distorted, request_.environment.ffprobe, cancel_)) {
-            // (Not once seeking is off: this pass is then the one from the start.)
+            // When range-seeking was used, retry from frame 0 to distinguish a bad seek from a short file.
             if (read_near_range_ && range_may_seek(range.decode_start, frame_rate(request_.source))) {
-                throw SeekRefused(*short_run);  // a video really cut short, or a seek short of its promise: to tell
+                throw SeekRefused(*short_run);
             }
             throw ComparisonCutShortError(*short_run);
         }
-        // A metric whose handler failed (out of GPU memory on a smaller card,
-        // say) is reported on its own, and the others keep their scores.
+        // Preserve successful metrics if only a subset of handlers failed (e.g., VRAM exhaustion).
         const std::vector<std::pair<std::string, std::exception_ptr>> errors = scorers_->errors();
         if (errors.size() == plan_.keys.size()) {
             std::rethrow_exception(errors.front().second);
@@ -564,8 +523,7 @@ private:
                          message_of(error));
         }
         if (on_progress_) {
-            // A pass too short to time from its first frame is timed over its
-            // whole length instead.
+            // Fall back to whole-pass elapsed time if the pass finished within warmup_seconds.
             const double fps = rate.frames_per_second(pairs);
             on_progress_(scored, scored, fps != 0.0 ? fps : static_cast<double>(scored) / elapsed);
         }
@@ -582,18 +540,18 @@ private:
     std::array<VideoPlan, 2> videos_;
     PassFrames frames_;
     Rational numbering_rate_;
-    bool read_near_range_ = false;  // a video of the pass starts near the range, not at its start
+    bool read_near_range_ = false;  // True if either stream used range seeking
     std::mutex decode_mutex_;
-    HardwareDecoding decode_;  // where each video is decoded, as statuses report it
-    HardwareDecoding ffmpeg_gpu_;                      // the videos FFmpeg decodes on the GPU
-    std::vector<std::unique_ptr<FrameRing>> streams_;  // the source's, then the test video's
+    HardwareDecoding decode_;                          // Active decode backends reported in status
+    HardwareDecoding ffmpeg_gpu_;                      // Videos decoded on GPU via FFmpeg
+    std::vector<std::unique_ptr<FrameRing>> streams_;  // [0] source, [1] distorted
     std::mutex slots_mutex_;
-    std::array<std::map<int, int>, 2> held_;  // each stream's slots -> how many hold them
-    std::optional<VshipScorers> scorers_;     // after the streams, whose slots its lanes read
+    std::array<std::map<int, int>, 2> held_;  // Per-stream slot -> active holder refcount
+    std::optional<VshipScorers> scorers_;     // Declared after streams_ so lanes stop before buffers free
     std::optional<std::chrono::steady_clock::time_point> last_report_;
 };
 
-// ------------------------------------------------- a pass in its own process
+// ------------------------------------------------- Isolated child process
 
 nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& plan) {
     nlohmann::json text = pair_json(request.environment, request.source, request.distorted, request.options,
@@ -608,8 +566,7 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
     return text;
 }
 
-// One pass in this process, with the videos that a decoder of the app's takes decoded here, made again where that can
-// give its scores (remade_vship_pass).
+// Runs one Vship pass in-process with native-decode/seek retry handling (remade_vship_pass).
 PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
                                       const ProgressCallback& on_progress, const StatusCallback& on_status,
                                       const CancelToken& cancel) {
@@ -629,7 +586,7 @@ PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const Pa
         });
 }
 
-// One attempt of run_vship_pass in a process of its own, `vvdec_used` set where it opened vvdec-vulkan.
+// Runs one Vship pass in an isolated child process, setting `vvdec_used` if vvdec-vulkan opened.
 PerceptualTaskOutput run_vship_child(const PerceptualRequest& request, const PassPlan& plan,
                                      const ProgressCallback& on_progress, const StatusCallback& on_status,
                                      const CancelToken& cancel, bool& vvdec_used) {
@@ -649,20 +606,19 @@ PerceptualTaskOutput run_vship_child(const PerceptualRequest& request, const Pas
 
 namespace vship_parts {
 
-// One pass, in a process of its own where a program to run it is set: Vship and the GPU's driver run in the process
-// that loads them, and a crash in either then ends only that process, failing the pass like any other GPU failure.
+// Runs one Vship pass, isolating it in a child process when configured so driver/Vship crashes
+// fail only the pass rather than terminating the host app.
 PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
                                     const CancelToken& cancel) {
     if (!isolation_program()) {
         if (plan.build != VshipBuild::fast) {
-            // This process has Vship-fast's library (vship_library).
+            // Host process can only load one Vship build (Vship-fast).
             throw VshipUnavailableError("Stock Vship runs only in a process of its own");
         }
         return score_vship_pass(request, plan, on_progress, on_status, cancel);
     }
-    // A pass that decoded with a Vulkan decoder and then failed or crashed, where it did not turn that off itself, is
-    // made once more with it off (the app's decoders on the CPU)
+    // Retry once without Vulkan decoders if a Vulkan-decoded pass crashed or failed.
     try {
         return again_without_vulkan_decoders(
             [&](bool& vvdec_used) {
@@ -671,13 +627,13 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
             plan.decoding, on_status);
     } catch (const std::runtime_error& error) {
         if (ends_the_run(error)) {
-            throw;  // the child's, kept by run_isolated: a video cut short among them, so that the CPU does not retry it
+            throw;  // Fatal input error (e.g., truncated video); do not fall back to CPU.
         }
         if (dynamic_cast<const IsolatedCrashError*>(&error) != nullptr) {
             logger.error("Vship pass (" + metric_labels(plan.keys, ", ") + ") failed: " + error.what());
             throw VshipUnavailableError("Vship GPU calculation failed: " + std::string(error.what()));
         }
-        throw VshipUnavailableError(error.what());  // the child's own error, as its message
+        throw VshipUnavailableError(error.what());  // Propagate child's error message.
     }
 }
 
@@ -696,12 +652,12 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
     plan.device = vship_device_from(request.at("device")).value();
     std::tie(plan.source_crop, plan.distorted_crop) = pair.crops;
     plan.decoding = decoding_from(request.at("decoding"));
-    // VideoToolbox's set-up while the pass plans and opens its videos, where its decoder decodes one.
+    // Warm up VideoToolbox asynchronously while planning and opening inputs.
     const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);
     plan.build = vship_build_from(request.value("vship_build", std::string()));
     const PerceptualTaskOutput output =
         score_vship_pass(perceptual, plan, send_child_progress, send_child_status,
-                         isolated_stop_token());  // the parent's Cancel asks this process to stop (ChildGpu)
+                         isolated_stop_token());  // Cancelled by parent via ChildGpu.
     return perceptual_output_json(output, folder);
 }
 

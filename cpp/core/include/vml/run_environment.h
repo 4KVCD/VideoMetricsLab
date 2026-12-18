@@ -1,4 +1,4 @@
-// What a run needs to know about this PC.
+// Host environment snapshot passed into scoring runs (tools, capabilities, cores).
 #pragma once
 
 #include <string>
@@ -7,14 +7,14 @@
 
 namespace vml {
 
-// What a run needs to know about this PC, found once.
+// Machine/tool configuration gathered once before starting a run.
 struct RunEnvironment {
-    std::string ffmpeg;          // the program
-    std::string ffmpeg_version;  // "9.0.1", or "unknown"
-    std::string ffmpeg_build;    // "9.1-full_build-www.gyan.dev" (ToolStatus::build), or ""
-    std::string ffprobe;         // the program, which reads a stream's configuration for the app's decoders
+    std::string ffmpeg;          // path to ffmpeg executable
+    std::string ffmpeg_version;  // e.g. "9.0.1", or "unknown"
+    std::string ffmpeg_build;    // ToolStatus::build, or ""
+    std::string ffprobe;         // path to ffprobe executable
     DecodingCapabilities decoding;
-    unsigned cores = 1;          // libvmaf's threads for "Auto"
+    unsigned cores = 1;          // logical cores used for libvmaf "Auto" threads
 };
 
 }  // namespace vml

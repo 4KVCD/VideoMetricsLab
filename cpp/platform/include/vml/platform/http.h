@@ -1,11 +1,9 @@
-// An HTTP request without a GUI toolkit: the notifications of both programs
-// (notification_sending.h's send_notification), and the update check's
-// (update_check.h), which must hold up neither the window's thread nor the
-// program's end, as Qt's network does. WinHTTP on Windows, through the
-// system's proxy settings; elsewhere the system's curl, given its request on
-// a descriptor of its own, so that a URL, a header or a body holding a key is
-// never on a command line, through macOS's proxy settings there (curl reads
-// only the environment's).
+// Lightweight HTTP client with no Qt dependency, used for notifications
+// (send_notification) and update checks (update_check.h) without stalling the
+// UI thread or process shutdown. Uses WinHTTP with system proxy settings on
+// Windows, and system `curl` on macOS/Linux (passing config over a private file
+// descriptor so URLs, headers, and tokens never appear on the command line, and
+// honoring macOS system proxy settings).
 #pragma once
 
 #include <chrono>
@@ -17,62 +15,54 @@
 
 namespace vml::platform {
 
-// A POST: where, its body and its headers; or a GET (`get`).
+// Parameters for an HTTP POST (default) or GET (`get = true`) request.
 struct HttpRequest {
     std::string url;
     std::string content_type;
     std::string body;
-    // Headers besides Content-Type ("Access-Token", ...), by name and value.
+    // Additional HTTP headers beyond Content-Type (e.g. "Access-Token").
     std::vector<std::pair<std::string, std::string>> headers;
-    // Whether an http:// URL is sent too (a server on the user's own
-    // network); otherwise only https.
+    // Allow plain http:// URLs (e.g. local-network webhooks); otherwise https:// only.
     bool plain_http = false;
-    // Sent as the User-Agent ("VideoMetricsLab/2.7"); empty: the bare name
-    // on Windows, curl's own elsewhere.
+    // User-Agent header (e.g. "VideoMetricsLab/2.7"); defaults to "VideoMetricsLab"
+    // on Windows or curl's built-in User-Agent on POSIX when empty.
     std::string user_agent{};
-    // A GET: no body or content type, redirects followed (from https only to
-    // https), the answer packed on its way (gzip). On Windows up to 8 MB of
-    // it is read; curl's is limited by the time alone.
+    // Issue a GET instead of POST: omits body/Content-Type, enables compression,
+    // and follows HTTPS-to-HTTPS redirects. Capped at 8 MB on Windows (time-limited on curl).
     bool get = false;
 };
 
-// What the server answered: its HTTP status (0 when none came) and body, or
-// why there was no answer.
+// HTTP response status (0 if no response arrived), body, and error details.
 struct HttpResponse {
     int status = 0;
     std::string body;
     std::string error;
-    bool refused_url = false;  // not an https URL (nor http, where it may be): nothing was sent
-    bool stopped = false;      // ended because the caller's `stop` said so
+    bool refused_url = false;  // Rejected scheme (not https, or http when plain_http is false).
+    bool stopped = false;      // Aborted because the caller's `stop` callback returned true.
 };
 
-// Sends `request` (a POST follows no redirect), giving up after `timeout`, or
-// once `stop` returns true (asked every 100 ms).
+// Sends `request` (POST never follows redirects), aborting after `timeout` or
+// when `stop` returns true (polled every 100 ms).
 HttpResponse http_send(const HttpRequest& request, std::chrono::seconds timeout = std::chrono::seconds(20),
                        const std::function<bool()>& stop = nullptr);
 
-// A proxy curl is told to use: its URL ("http://host:port",
-// "socks5h://host:port"), with the user and password the settings give it;
-// an empty URL is a direct connection.
+// Proxy configuration for curl (e.g. "http://host:port" or "socks5h://host:port");
+// an empty `url` forces a direct connection (noproxy = "*").
 struct CurlProxy {
     std::string url;
     std::string user;
     std::string password;
 };
 
-// curl's configuration for http_send's request (curl -K), each value quoted
-// as curl reads a quoted value: backslashes, quotes and line breaks escaped.
-// It asks for the status on the last line of the output. With `proxy`,
-// through it (or directly); without, as curl's environment says.
+// Builds a `curl -K` config file for `request` with all values properly escaped
+// and status code appended as the final output line. If `proxy` is set, overrides
+// curl's environment proxy settings.
 std::string curl_config(const HttpRequest& request, std::chrono::seconds timeout,
                         const std::optional<CurlProxy>& proxy = std::nullopt);
 
-// The command that runs curl with that configuration, read from the
-// descriptor `config` (curl -K /dev/fd/N). -q, first (curl reads it only
-// there), keeps the user's ~/.curlrc out: a line there such as `insecure`
-// (no TLS checks for the keys), `location` (the POST followed elsewhere) or
-// `verbose` (the webhook's token on standard error) would apply to this
-// request too.
+// Builds the curl argv reading config from file descriptor `config` (`/dev/fd/N`).
+// Passes `-q` first (required by curl) to ignore ~/.curlrc so user settings like
+// `insecure`, `location`, or `verbose` cannot affect security or leak tokens.
 std::vector<std::string> curl_command(int config);
 
 }  // namespace vml::platform

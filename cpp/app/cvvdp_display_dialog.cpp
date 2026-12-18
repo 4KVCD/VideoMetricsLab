@@ -22,11 +22,8 @@ namespace vml::app {
 
 namespace {
 
-// The largest display resolution offered: 8K. With "Scale the video to fill
-// the display", Vship works at the display's resolution, and its memory
-// grows with it: on a 4K video, an 8K display takes CVVDP alone (CUDA build)
-// 7.3 GB more VRAM, and a 16384x16384 one 15.9 GB more, more than most GPUs
-// have. No such display exists.
+// Cap display resolution at 8K: with "Scale video to fill display", Vship allocates buffers at
+// display resolution (8K already uses ~7.3 GB extra VRAM; 16K would exhaust typical GPUs).
 constexpr int max_display_pixels = 8192;
 
 // A number box with these limits, steps and tooltip.
@@ -159,9 +156,7 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
 }
 
 CvvdpDisplay CvvdpDisplayDialog::display() const {
-    // A box still holding what it was given was not changed. It is compared
-    // with what it was given, not with the original rounded: that would have
-    // to round a half up, as the box does.
+    // Preserve original high-precision values for spinboxes the user didn't edit.
     const auto value = [this](const QDoubleSpinBox* box, double before, double scale = 1.0) {
         return box->value() == given_.at(box) ? before : box->value() / scale;
     };

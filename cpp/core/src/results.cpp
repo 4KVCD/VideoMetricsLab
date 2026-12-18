@@ -83,7 +83,7 @@ void MetricResultSet::remove(const std::string& key) {
 }
 
 void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>& wanted) {
-    const std::vector<std::string> keys = scores.keys();  // a copy: remove changes them
+    const std::vector<std::string> keys = scores.keys();  // snapshot: remove() mutates keys_
     for (const std::string& key : keys) {
         const MetricDefinition* metric = find_metric(key);
         if (metric != nullptr && metric->is_plane() && std::find(wanted.begin(), wanted.end(), key) == wanted.end()) {
@@ -93,11 +93,11 @@ void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>&
 }
 
 void drop_planes_of_scored_metrics(MetricResultSet& scores) {
-    const std::vector<std::string> keys = scores.keys();  // a copy: remove changes them
+    const std::vector<std::string> keys = scores.keys();  // snapshot: remove() mutates keys_
     const auto has = [&keys](std::string_view key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
     for (const std::string& key : keys) {
         const MetricDefinition* metric = find_metric(key);
-        // (a Y saved as its plain metric, PSNR YUV's as PSNR's: saved_as, is that metric's score)
+        // Also drop a Y plane saved under its plain metric key (e.g. psnr_y -> psnr) when that key is present.
         if (metric != nullptr && metric->is_plane() &&
             (has(metric->plane_of) || (saved_as(key) != key && has(saved_as(key))))) {
             scores.remove(key);
@@ -169,9 +169,8 @@ long long scored_frame_count(const ComparisonResult& result) {
 }
 
 FrameScores frame_scores_from_results(const MetricResultSet& results) {
-    // Frames are matched by frame number alone, which identifies the frame;
-    // the view takes the first metric's times (others' can differ by
-    // rounding for the same frames).
+    // Match frames by frame index; use the first metric's timestamps since other
+    // metrics' timestamps can differ slightly by floating-point rounding.
     FrameScores scores;
     const FrameMetricResult* first = nullptr;
     for (const MetricDefinition& metric : metrics()) {

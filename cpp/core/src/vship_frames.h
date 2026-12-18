@@ -1,8 +1,6 @@
-// A Vship pass's frames on their way to Vship (vship_pass.cpp): buffers in
-// Vship's pinned memory or its GPU memory, the rings of frames each video
-// fills, and the streams that fill them: FFmpeg's (FrameStream) or a
-// decoder of the app's (NativeFrameStream). Private to vml_core, its bodies
-// inline: they run for every frame.
+// Frame buffers, ring queues, and decoder streams feeding Vship passes (vship_pass.cpp):
+// PinnedBuffer (host pinned), DeviceSlots (GPU memory), FrameStream (FFmpeg pipe), and
+// NativeFrameStream (in-process decoder). Private to vml_core; inline for hot-path use.
 #pragma once
 
 #include <algorithm>
@@ -41,55 +39,38 @@
 
 namespace vml::vship_parts {
 
-// Vship handlers working at once per metric. Where the GPU sets the pace,
-// more keep it busy between one handler's kernels: Vship-fast's README
-// measures three at 1.2-1.6x the speed of one on an RTX 3070. Where decoding
-// does, they change nothing: on an RTX 5090, FFmpeg decoding 4K 10-bit, each
-// metric scored about 50 pairs a second with one, two or three, with the
-// same scores. On MoltenVK one: on an M1 Pro two gained at most 3%
-// (1080p, 480 pairs: SSIMULACRA2 53.2 against 54.5 pairs a second,
-// Butteraugli 21.7 against 22.0, CVVDP 39.1 against 39.2), for twice the
-// handlers' memory; Vship 5.1.2 lost the GPU there with two Butteraugli
-// handlers.
+// Concurrent Vship handlers per metric. 2 lanes overlap kernel launches on discrete GPUs;
+// macOS/MoltenVK stays at 1 (2 gained <=3% on M1 Pro for 2x VRAM and crashed Vship 5.1.2 Butteraugli).
 #ifdef __APPLE__
 constexpr std::size_t lanes_per_metric = 1;
 #else
 constexpr std::size_t lanes_per_metric = 2;
 #endif
-// Frames in flight per video whose frames reach Vship through pinned memory:
-// one per lane being scored, one waiting and one being filled, so that
-// decoding, transfer and GPU work overlap. A 4K 10-bit frame is 25 MB of
-// pinned memory, so this is 250 MB for a 4K pair.
+// Host pinned ring slots per video: one per active lane, one queued, one being filled
+// (~25 MB per 4K 10-bit frame -> ~250 MB per pair).
 constexpr int ring_slots = static_cast<int>(lanes_per_metric) + 3;
-// The pictures a GPU decoder keeps of its own, in GPU memory.
+// GPU decoder surface pool size when downloading to host pinned memory.
 constexpr int decoder_pool = 4;
-// Where the decoder copies its pictures into Vship's GPU memory instead
-// (DeviceSlots), the ring is GPU memory too, beside the decoder's own: one
-// slot per lane, and two pictures for the decoder to decode ahead into, keep
-// a video at the 4 frames of GPU memory its decoder held alone before. On an
-// RTX 5090, a 4K 10-bit pair, against 5 slots and 4 pictures: SSIMULACRA2
-// 21.84 against 21.87 s, all three metrics 78.57 against 78.32 s, the GPU's
-// peak memory 2175 against 2634 MB above idle (2170 through pinned memory).
+// GPU-memory handover ring (DeviceSlots): 1 slot per lane + 2 decoder lookahead surfaces keeps
+// total GPU frame memory at 4 frames (matching host-path VRAM with identical speed on RTX 5090).
 constexpr int device_ring_slots = static_cast<int>(lanes_per_metric);
 constexpr int device_decoder_pool = 2;
 constexpr int end_of_video = -1;
 constexpr std::string_view y4m_frame_marker = "FRAME\n";
-// How long an FFmpeg that ended partway through a frame is given to exit by
-// itself.
+// Grace period for FFmpeg to exit on its own after closing output mid-frame.
 constexpr std::chrono::seconds partial_frame_exit_wait(10);
 
-// An exit code as the log gives it: in hexadecimal too, as Windows' crash
-// codes are known (0xC0000005).
+// Formats a process exit code with hex (e.g., Windows crash code 0xC0000005) for logging.
 inline std::string exit_code_for_log(int code) {
     std::array<char, 16> hex{};
     std::snprintf(hex.data(), hex.size(), "0x%08X", static_cast<unsigned>(code));
     return platform::exit_code_text(code) + " (" + hex.data() + ")";
 }
 
-// ------------------------------------------------------------ frame memory
+// ------------------------------------------------------------ Frame memory
 
-// One frame's buffer in Vship's pinned (page-locked) memory, its size rounded
-// up to whole host_import_alignment, so that a GPU decoder can import all of it.
+// Single frame buffer in Vship pinned host memory, rounded up to host_import_alignment
+// so GPU decoders can import the entire allocation.
 class PinnedBuffer {
 public:
     static constexpr std::size_t import_alignment = host_import_alignment;
@@ -114,11 +95,10 @@ public:
 
     std::uint8_t* data() const { return static_cast<std::uint8_t*>(address_); }
     std::size_t capacity() const { return capacity_; }
-    // Whether a GPU decoder can import the whole buffer (Vship's allocations
-    // have started 64 KiB aligned on every GPU tried)
+    // True if base address meets host-import alignment (Vship aligns to 64 KiB on tested GPUs).
     bool importable() const { return reinterpret_cast<std::uintptr_t>(address_) % import_alignment == 0; }
 
-    // The frame's three planes, in the order Vship reads them.
+    // Returns the 3 plane pointers in Vship's expected channel order.
     std::array<const std::uint8_t*, 3> planes(const VshipImageFormat& format,
                                               const std::array<std::size_t, 3>& sizes) const {
         const std::array<std::size_t, 3> offsets{0, sizes[0], sizes[0] + sizes[1]};
@@ -136,30 +116,22 @@ private:
     int gpu_id_;
 };
 
-// How a hardware-decoded frame crosses the pipe as it was downloaded (NV12,
-// P010): a luma plane of `luma` bytes, then U and V interleaved, `plane`
-// bytes each once split, 2 bytes a sample when `wide`.
+// Layout for semi-planar hardware-decoded frames piped from FFmpeg (NV12/P010):
+// `luma` bytes followed by interleaved U/V (`plane` bytes per split plane; 2 bytes/sample if `wide`).
 struct InterleavedChroma {
     std::size_t luma = 0;
     std::size_t plane = 0;
     bool wide = false;
 };
 
-using Planes = std::vector<std::array<const std::uint8_t*, 3>>;  // each slot's planes
+using Planes = std::vector<std::array<const std::uint8_t*, 3>>;  // Plane pointers per ring slot
 
-// A ring's frames in Vship's GPU memory instead of pinned memory, each
-// imported by the video's own decoder, which copies its pictures there on the
-// GPU (copy_planes): a picture then never crosses to system memory and back,
-// and Vship reads it where it is. Each slot is one allocation, imported once
-// (a second import of an allocation fails), its planes packed as a host
-// frame's, each starting on a plane_alignment boundary.
+// Ring of frame buffers in Vship GPU memory imported by the video's decoder for zero-copy
+// GPU-to-GPU handover. Each slot is one allocation with planes aligned to plane_alignment.
 class DeviceSlots {
 public:
-    // Nothing for a decoder that does not copy its pictures on the GPU (the software decoder, Intel's, AMD's not
-    // handing over), and, logged, where Vship's build has no such memory, the pictures are RGB (the decoders copy
-    // YUV's planes), or the memory cannot be made or the decoder cannot import it: the video's frames then go
-    // through pinned memory. `label` is the video's, for the log. `own_chroma`: the pictures with the chroma that the
-    // decoder keeps beside those it hands back (GpuFrameStream::copy_own_planes).
+    // Opens GPU handover slots if `decoder` and `library` support it for `image`, else logs why
+    // and returns nullptr (falling back to pinned host memory). `own_chroma` copies native 4:2:2/4:4:4.
     static std::unique_ptr<DeviceSlots> open(const VshipLibrary& library, GpuFrameStream& decoder,
                                              const VshipImageFormat& image, const VshipImageFormat::Layout& layout,
                                              const std::string& label, int gpu_id, bool own_chroma = false) {
@@ -183,8 +155,7 @@ public:
         return nullptr;
     }
 
-    // Why a video with this `image` cannot have its frames in Vship's GPU
-    // memory, whatever its decoder; nothing where it can.
+    // Returns a reason if `library`/`image` cannot use GPU handover slots, or nullopt if supported.
     static std::optional<std::string> refusal_for(const VshipLibrary& library, const VshipImageFormat& image) {
         if (library.device_input_malloc == nullptr || library.device_input_free == nullptr ||
             library.shared_device_info == nullptr || library.compute_handler_from_device == nullptr) {
@@ -205,8 +176,7 @@ public:
     DeviceSlots(const DeviceSlots&) = delete;
     DeviceSlots& operator=(const DeviceSlots&) = delete;
 
-    // Copies the decoder's picture in `picture` into ring slot `slot` with
-    // the GPU, returning once it is there.
+    // Copies decoded surface `picture` into GPU ring slot `slot` synchronously.
     void copy(int picture, int slot) {
         const std::uint64_t base = slots_[static_cast<std::size_t>(slot)].imported;
         const std::array<std::uint64_t, 3> places{base + offsets_[0], base + offsets_[1], base + offsets_[2]};
@@ -217,8 +187,7 @@ public:
         }
     }
 
-    // Each slot's planes as Vship's device addresses, in the order Vship
-    // reads them.
+    // Returns each slot's Vship GPU device addresses in Vship's expected plane order.
     Planes planes() const {
         Planes found;
         for (const Slot& slot : slots_) {
@@ -233,8 +202,7 @@ public:
         return found;
     }
 
-    // Gives the imports back to the decoder: before it closes, which
-    // forgets them.
+    // Releases imported handles from the decoder before the decoder closes.
     void unimport() {
         for (Slot& slot : slots_) {
             if (slot.import != nullptr) {
@@ -245,13 +213,13 @@ public:
     }
 
 private:
-    // Vship needs 16 bytes; a GPU page of alignment costs nothing here.
+    // Vship requires 16-byte alignment; 256 bytes is cheap and GPU-friendly.
     static constexpr std::uint64_t plane_alignment = 256;
 
     struct Slot {
-        std::uint64_t address = 0;   // Vship's
-        std::uint64_t imported = 0;  // the decoder's, for the same memory
-        void* import = nullptr;      // what the decoder's unimport takes
+        std::uint64_t address = 0;   // Vship device address
+        std::uint64_t imported = 0;  // Decoder-side imported device address
+        void* import = nullptr;      // Decoder import handle for unimport()
     };
 
     DeviceSlots(const VshipLibrary& library, GpuFrameStream& decoder, const VshipImageFormat& image,
@@ -267,15 +235,13 @@ private:
             offsets_[plane] = (end + plane_alignment - 1) / plane_alignment * plane_alignment;
         }
         const std::uint64_t bytes = offsets_[2] + layout.plane_bytes[2];
-        // AMD's decoder and vvdec-vulkan import into a Vulkan device of their
-        // own, which must be Vship's GPU and driver.
+        // Query Vship's GPU/driver UUIDs so Vulkan decoders (AMD, vvdec-vulkan) verify device match.
         SharedDevice exporter;
         if (library_.shared_device_info(exporter.device_uuid.data(), exporter.driver_uuid.data(), gpu_id) != 0) {
             throw VshipUnavailableError("Vship cannot share its GPU memory: " + library_.message(std::nullopt));
         }
         try {
-            // One at a time, so that a failure part-way through frees those
-            // already made (the destructor does not run).
+            // Allocate one slot at a time so partial failures clean up earlier slots cleanly.
             for (int count = 0; count < device_ring_slots; ++count) {
                 Slot slot;
                 void* handle = nullptr;
@@ -313,17 +279,13 @@ private:
     std::vector<Slot> slots_;
 };
 
-// A ring of pinned frame buffers that a thread fills with one video's
-// frames, handing them over in order, and that the scoring gives each slot
-// back to once Vship is done with it. The pinned memory is freed with the
-// ring, once the thread that fills it has stopped (each kind of stream's
-// close).
+// Producer-consumer ring of frame slots for one video stream. Subclasses fill slots on
+// a worker thread and release them back to `free_` once Vship finishes scoring.
 class FrameRing {
 public:
-    // Without `pinned`, the slots' memory is the kind's own (NativeFrameStream's DeviceSlots).
+    // Pass `pinned = false` when the subclass manages GPU memory directly (DeviceSlots).
     FrameRing(const VshipLibrary& library, std::size_t frame_bytes, int gpu_id, bool pinned = true) {
-        // One at a time, so that a failure part-way through frees those
-        // already allocated (25 MB of pinned memory each for 4K 10-bit).
+        // Allocate one at a time so partial failures free earlier buffers cleanly.
         const int slots = pinned ? ring_slots : device_ring_slots;
         for (int slot = 0; slot < slots; ++slot) {
             if (pinned) {
@@ -336,7 +298,7 @@ public:
     FrameRing(const FrameRing&) = delete;
     FrameRing& operator=(const FrameRing&) = delete;
 
-    // Each slot's planes, in the order Vship reads them.
+    // Returns plane pointers per slot in Vship's channel order.
     virtual Planes planes(const VshipImageFormat& format, const std::array<std::size_t, 3>& sizes) const {
         Planes found;
         for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
@@ -345,17 +307,17 @@ public:
         return found;
     }
 
-    // Whether planes() are addresses in Vship's GPU memory.
+    // True if planes() returns GPU device addresses rather than host pointers.
     virtual bool on_device() const { return false; }
 
     // Starts decoding.
     virtual void start() = 0;
 
-    // Stops decoding and the thread that fills the ring.
+    // Stops decoding and joins the producer thread.
     virtual void close() = 0;
 
-    // The next filled slot, or end_of_video. Throws the filling thread's
-    // error, and Cancelled; checks `cancel` every 100 ms while it waits.
+    // Returns the next filled slot index, or end_of_video. Rethrows producer errors or Cancelled
+    // (polling `cancel` every 100 ms).
     int next(const CancelToken& cancel) {
         while (true) {
             cancel.throw_if_cancelled();
@@ -368,13 +330,13 @@ public:
         }
     }
 
-    // Gives a slot back once Vship is done with it.
+    // Returns `slot` to the free pool once all scorers are done with it.
     void release(int slot) { free_.put(slot); }
 
 protected:
     struct Filled {
         int slot = end_of_video;
-        std::exception_ptr error;  // the filling thread's, handed over instead of a slot
+        std::exception_ptr error;  // Producer error forwarded in place of a slot
     };
 
     std::vector<std::unique_ptr<PinnedBuffer>> buffers_;
@@ -383,11 +345,9 @@ protected:
     std::thread thread_;
 };
 
-// One video decoded by FFmpeg, feeding a ring: a thread reads FFmpeg's frames into free slots. If hardware decoding
-// fails before giving a frame, the same pictures are decoded in software instead (the next command), and `on_software`
-// is called first. `video` is the file it decodes, which a VideoSizeChanged names. With a `feed`, FFmpeg reads the
-// video's pictures from the app (grain_feed.h; its one command has the feed's input): the feeding's failure, or its end
-// before the video's, fails the pass for good, whatever FFmpeg did.
+// FFmpeg-backed FrameRing. Tries `commands` in order (typically GPU then software decode,
+// calling `on_software` on fallback). If `feed` is present, FFmpeg reads frames from an
+// in-process PictureFeed (grain_feed.h) whose failure aborts the pass.
 class FrameStream : public FrameRing {
 public:
     FrameStream(const VshipLibrary& library, std::size_t frame_bytes, std::vector<std::vector<std::string>> commands,
@@ -420,7 +380,7 @@ public:
                 process_->terminate();
             }
         }
-        free_.put(end_of_video);  // wakes a reader waiting for a slot
+        free_.put(end_of_video);  // Wake producer if blocked waiting for a free slot.
         if (thread_.joinable()) {
             thread_.join();
         }
@@ -428,9 +388,8 @@ public:
 
 private:
 
-    // The reading thread: runs each FFmpeg command in turn (hardware decoding
-    // first) until one succeeds. What fails here is the pass's input
-    // (VshipInputError).
+    // Producer loop: tries each FFmpeg command (hardware first) until one succeeds.
+    // Wraps generic decode failures in VshipInputError.
     void run() {
         try {
             for (std::size_t attempt = 0; attempt < commands_.size(); ++attempt) {
@@ -438,7 +397,7 @@ private:
                 try {
                     decoded = decode(commands_[attempt]);
                 } catch (...) {
-                    finish_feed();  // a failed feeding is the cause of what FFmpeg then did
+                    finish_feed();  // Surface PictureFeed failure as the root cause.
                     throw;
                 }
                 if (stopping_) {
@@ -451,7 +410,7 @@ private:
                     return;
                 }
                 if (frames == 0 && attempt + 1 < commands_.size()) {
-                    // Hardware decoding refused this stream: decode it in software.
+                    // Hardware decode produced 0 frames; fall back to the software command.
                     if (on_software_) {
                         on_software_();
                     }
@@ -462,11 +421,11 @@ private:
                 throw VshipUnavailableError("FFmpeg failed while decoding the " + label_ + " for Vship" +
                                             (errors.empty() ? "." : ": " + errors));
             }
-        } catch (const VshipInputError&) {  // handed to the scoring thread, never lost
+        } catch (const VshipInputError&) {  // Forward to scoring thread.
             filled_.put({end_of_video, std::current_exception()});
-        } catch (const VideoSizeChanged&) {  // the pass is made again, the video scaled first
+        } catch (const VideoSizeChanged&) {  // Trigger pass retry with explicit scaling.
             filled_.put({end_of_video, std::current_exception()});
-        } catch (const FilmGrainRefusal&) {  // final, not an input to read again
+        } catch (const FilmGrainRefusal&) {  // Fatal; do not retry.
             filled_.put({end_of_video, std::current_exception()});
         } catch (const Cancelled&) {
             filled_.put({end_of_video, std::current_exception()});
@@ -477,23 +436,18 @@ private:
         }
     }
 
-    // Once FFmpeg has ended, unless the stream is closing (the feeding is then
-    // let go as the feed is destroyed): waits for the feeding of the video's
-    // pictures, if FFmpeg had one. Throws FilmGrainRefusal if it failed.
+    // Joins the optional PictureFeed after FFmpeg exits (skipped during close()); throws on feed error.
     void finish_feed() {
         if (feed_ && !stopping_) {
             feed_->finish();
         }
     }
 
-    // Runs one FFmpeg command into the ring: the frames it gave, its exit
-    // code, and the end of its error output.
+    // Runs one FFmpeg command into the ring; returns (frames read, exit code, stderr tail).
     std::tuple<long long, int, std::string> decode(const std::vector<std::string>& command) {
         platform::ProcessOptions options;
         options.output_pipe_bytes = platform::frame_pipe_bytes;
-        // FFmpeg rebuilding its filters partway (the video's size changed:
-        // size_changes.h) stops the reading: what it sends after is not what
-        // the pass scores. Attached to no run: close() ends it.
+        // Watch stderr for mid-stream filter graph rebuilds (size_changes.h); close() handles termination.
         std::optional<WatchedFfmpeg> watched;
         try {
             watched.emplace(command, options, nullptr);
@@ -510,10 +464,10 @@ private:
         }
         long long frames = 0;
         const bool y4m = std::find(command.begin(), command.end(), "yuv4mpegpipe") != command.end();
-        std::optional<std::string> cut;  // how much came of a frame FFmpeg ended partway through
+        std::optional<std::string> cut;  // Description of truncated trailing frame, if any
         std::exception_ptr failure;
         try {
-            bool reading = !y4m || y4m_header(process);  // no header: FFmpeg wrote nothing, its code says why
+            bool reading = !y4m || y4m_header(process);  // Empty output: exit code will explain why.
             while (reading && !stopping_ && !watched->rebuild()) {
                 const int slot = free_.get();
                 if (slot == end_of_video) {
@@ -530,7 +484,7 @@ private:
                     continue;
                 }
                 free_.put(slot);
-                if (received > 0 || y4m) {  // a "FRAME" line with no frame after it
+                if (received > 0 || y4m) {  // Truncated frame or "FRAME\n" with no payload.
                     cut = std::to_string(received) + " of its " + std::to_string(frame_bytes_) + " bytes";
                 }
                 reading = false;
@@ -542,16 +496,15 @@ private:
         if (watched->rebuild()) {
             process.terminate();
         }
-        // An FFmpeg that ended partway through a frame has closed its output.
-        // It is given a while to exit by itself, so that the exit code kept
-        // is its own, but not for ever: it could still be running.
+        // Give FFmpeg a brief grace period to exit on its own after closing stdout mid-frame
+        // so we capture its real exit code before terminating.
         bool still_running = false;
         if (cut && !failure && !process.wait_for(partial_frame_exit_wait)) {
             still_running = true;
             process.terminate();
         }
         const int code = process.wait();
-        // The end of FFmpeg's error output.
+        // Keep the tail of FFmpeg's stderr for error reporting.
         std::string errors = error_lines_of(process.standard_error());
         if (errors.size() > 2000) {
             errors.erase(0, errors.size() - 2000);
@@ -560,7 +513,7 @@ private:
             const std::lock_guard lock(process_mutex_);
             process_ = nullptr;
         }
-        if (watched->rebuild()) {  // every line read: standard_error waited for the output's end
+        if (watched->rebuild()) {  // Safe to inspect now: standard_error() drained stderr.
             throw VideoSizeChanged(video_, watched->rebuild().size());
         }
         if (failure) {
@@ -571,7 +524,7 @@ private:
             log_partial_frame(command, frames, *cut, still_running, code, process.output_error(), errors);
             throw VshipInputError("FFmpeg ended partway through a " + label_ + " frame.");
         }
-        // Reading failing between two frames looks like the video's end.
+        // A pipe read error between frames looks like clean EOF unless checked explicitly.
         if (const int read_error = process.output_error(); read_error != 0 && !stopping_) {
             throw VshipInputError("Reading FFmpeg's " + label_ + " frames failed (system error " +
                                   std::to_string(read_error) + ").");
@@ -579,8 +532,7 @@ private:
         return {frames, code, errors};
     }
 
-    // Logs what is known of an FFmpeg that ended partway through a frame.
-    // The pass's own message stays the one the window has a translation for.
+    // Logs diagnostic details for a truncated frame while keeping the thrown message translatable.
     void log_partial_frame(const std::vector<std::string>& command, long long frames, const std::string& cut,
                            bool still_running, int code, int output_error, const std::string& errors) const {
         const bool hardware = std::find(command.begin(), command.end(), "-hwaccel") != command.end();
@@ -595,7 +547,7 @@ private:
                      "; " + ended + (errors.empty() ? "" : "; FFmpeg said: " + errors));
     }
 
-    // Reads a YUV4MPEG stream's first line; false if there is no stream.
+    // Reads the YUV4MPEG2 header line; returns false on empty stream.
     bool y4m_header(platform::ChildProcess& process) {
         std::string line;
         std::uint8_t byte = 0;
@@ -617,8 +569,7 @@ private:
         return false;
     }
 
-    // Reads the "FRAME" line before a frame; false at the stream's end, with
-    // `cut` set if FFmpeg ended partway through the line.
+    // Reads the per-frame "FRAME\n" marker; returns false on EOF (setting `cut` if truncated).
     bool y4m_frame(platform::ChildProcess& process, std::optional<std::string>& cut) {
         std::array<std::uint8_t, y4m_frame_marker.size()> marker{};
         const std::size_t received = process.read_full(marker.data(), marker.size());
@@ -635,10 +586,7 @@ private:
         return true;
     }
 
-    // Reads one frame into `slot`, straight into its pinned memory, and
-    // returns the number of bytes read. A frame sent as NV12 or P010 has its
-    // luma read straight into the slot, and its U and V pairs into staging
-    // memory, from which they are split into the slot's U and V planes.
+    // Reads one frame into pinned `slot`, deinterleaving NV12/P010 UV via `staging_` when `split_` is set.
     std::size_t fill(platform::ChildProcess& process, int slot) {
         std::uint8_t* frame = buffers_[static_cast<std::size_t>(slot)]->data();
         if (!split_) {
@@ -670,24 +618,17 @@ private:
     std::vector<std::uint8_t> staging_;
     std::atomic<bool> stopping_{false};
     std::mutex process_mutex_;
-    platform::ChildProcess* process_ = nullptr;  // the FFmpeg running, if one is
-    std::unique_ptr<PictureFeed> feed_;          // the feeding of FFmpeg's input, if any
+    platform::ChildProcess* process_ = nullptr;  // Active FFmpeg process, if any
+    std::unique_ptr<PictureFeed> feed_;          // Optional in-process PictureFeed feeding FFmpeg
 };
 
-// One video decoded in this process by the GPU's decoder or the software decoder (gpu_frames.h), feeding a ring as
-// FrameStream does: each picture FFmpeg's chain would send goes straight into a free slot, copied there by the GPU from
-// NVIDIA's decoder, vvdec-vulkan and AMD's handing over (into Vship's GPU memory where it can take them, DeviceSlots,
-// else into pinned memory), or by the CPU from the others. FFmpeg's chain numbers the frames, keeps every `step`-th,
-// and its trim those `range` decodes (the pictures before them passed over undownloaded). A decoding failure after the
-// start is thrown from next() as GpuDecodeFailedError, and the pass is then made again without decoding here
-// (remade_vship_pass).
+// In-process decoder FrameRing (gpu_frames.h). Copies selected frames into GPU DeviceSlots
+// or pinned host buffers, applying the same range trim and subsampling step as FFmpeg.
+// Mid-stream failures surface from next() as GpuDecodeFailedError for fallback (remade_vship_pass).
 class NativeFrameStream : public FrameRing {
 public:
-    // `range`: this video's own frames (video_frames: moved by `lead`, how far
-    // its numbers are from the reference's), whose every `step`-th frame of
-    // the reference's numbering is kept.
-    // With `device`, the decoder's DeviceSlots: the ring's frames are there,
-    // not in pinned memory.
+    // `range`: this video's frame range (shifted by `lead` relative to reference); keeps every
+    // `step`-th reference frame. Pass `device` for GPU-memory ring slots instead of pinned host.
     NativeFrameStream(const VshipLibrary& library, std::size_t frame_bytes, std::unique_ptr<GpuFrameStream> decoder,
                       std::unique_ptr<DeviceSlots> device, int step, const FrameRange& range, long long lead,
                       int gpu_id)
@@ -708,11 +649,8 @@ public:
     bool on_device() const override { return device_ != nullptr; }
 
     void start() override {
-        // vvdec-vulkan copies each picture on the GPU straight into Vship's
-        // memory, which it must import first: before it starts decoding, so
-        // that a buffer it cannot take starts nothing. It has no other way to
-        // hand its pictures out, so the pass is then made again with the
-        // app's VVdeC on the CPU (GpuDecodeFailedError).
+        // vvdec-vulkan requires importing host buffers before decoding starts; throw on failure
+        // so the pass falls back to CPU VVdeC.
         if (decoder_->backend() == vvdec_decoder && !device_) {
             for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
                 if (!buffer->importable() || !decoder_->pin(buffer->data(), buffer->capacity())) {
@@ -725,9 +663,7 @@ public:
                         " frame buffers imported by vvdec-vulkan, which copies the pictures into them on the GPU");
         }
         decoder_->start();
-        // NVIDIA's decoder and FFmpeg's Vulkan one copy each picture with the
-        // GPU: straight into Vship's memory once they know it too (page-locked
-        // by CUDA, imported by Vulkan); else through memory of their own.
+        // Register pinned buffers with CUDA/Vulkan decoders for direct GPU downloads.
         if (copies_into_known_memory(decoder_->backend()) && !device_) {
             for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
                 if (decoder_->pin(buffer->data(), frame_bytes_)) {
@@ -742,8 +678,8 @@ public:
 
     void close() override {
         stopping_ = true;
-        stop_.cancel();  // ends the decoder's wait for its next picture
-        free_.put(end_of_video);  // wakes a copier waiting for a slot
+        stop_.cancel();  // Interrupt decoder wait.
+        free_.put(end_of_video);  // Wake producer if blocked on a free slot.
         if (thread_.joinable()) {
             thread_.join();
         }
@@ -758,12 +694,10 @@ public:
     }
 
 private:
-    // What FFmpeg's chain does with a decoded picture.
+    // Disposition of a decoded frame (matching FFmpeg's trim + select chain).
     enum class Taken { piped, skipped, ended };
 
-    // The selection of the picture numbered `at` in the whole video
-    // (range_.decode_start, less the lead, is a multiple of the step, so the
-    // picked frames are a run over the whole video's).
+    // Decides whether frame `at` is kept, skipped by subsampling, or past `range_.decode_end`.
     Taken select(long long at) const {
         if (range_.decode_end && at >= *range_.decode_end) {
             return Taken::ended;
@@ -771,22 +705,22 @@ private:
         return (at - lead_) % step_ == 0 ? Taken::piped : Taken::skipped;
     }
 
-    // The copying thread: copies each selected picture into a free slot.
+    // Producer thread: copies selected decoded frames into free ring slots.
     void run() {
         try {
             if (range_.decode_start > 0 && !decoder_->skip(range_.decode_start, stop_)) {
                 filled_.put({end_of_video, nullptr});
                 return;
             }
-            long long number = range_.decode_start;  // each decoded picture's number, as FFmpeg's chain numbers it
+            long long number = range_.decode_start;  // Decoded frame index matching FFmpeg's chain.
             while (!stopping_) {
                 const std::optional<GpuFrameStream::Picture> picture = decoder_->next(stop_);
                 if (!picture) {
-                    break;  // the end, checked
+                    break;  // Clean EOF.
                 }
                 const Taken taken = select(number++);
                 if (taken == Taken::ended) {
-                    decoder_->release(picture->slot);  // the output ends here
+                    decoder_->release(picture->slot);  // Reached end of requested range.
                     break;
                 }
                 if (taken == Taken::skipped) {
@@ -813,20 +747,20 @@ private:
                 filled_.put({slot, nullptr});
             }
             filled_.put({end_of_video, nullptr});
-        } catch (...) {  // handed to the scoring thread, never lost
+        } catch (...) {  // Forward exception to scoring thread.
             filled_.put({end_of_video, std::current_exception()});
         }
     }
 
     std::unique_ptr<GpuFrameStream> decoder_;
-    std::unique_ptr<DeviceSlots> device_;  // after decoder_: freed first, as it holds it
+    std::unique_ptr<DeviceSlots> device_;  // Destroyed before decoder_ so handles unimport first.
     std::size_t frame_bytes_;
-    std::vector<void*> pinned_;  // the buffers the decoder's GPU copies into, unpinned before the decoder closes
+    std::vector<void*> pinned_;  // Pinned buffers registered with decoder_; unpinned before close.
     int step_;
     FrameRange range_;
     long long lead_ = 0;
     std::atomic<bool> stopping_{false};
-    CancelToken stop_;  // set by close()
+    CancelToken stop_;  // Cancelled by close().
 };
 
 }  // namespace vml::vship_parts

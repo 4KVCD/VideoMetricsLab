@@ -1,7 +1,5 @@
-// What a command-line run names its files after (issue #33): --name's
-// template for each test video's files, and the same fields in the paths of
-// --json, --scores-csv and --log-file, so that a pipeline names a whole
-// run's files under its own scheme.
+// Output filename template expansion (issue #33) for `--name` and path options
+// (`--json`, `--scores-csv`, `--log-file`).
 #pragma once
 
 #include <ctime>
@@ -10,33 +8,30 @@
 
 namespace vml::cli {
 
-// A field's text, for one test video, or for the run in a path.
+// Placeholder values available for filename template expansion.
 struct NameFields {
-    std::optional<std::string> test;       // the test video's file name, without its extension
-    std::optional<std::string> reference;  // the reference's
-    std::string version;                   // the app's, "2.6"
-    std::string date;                      // the run's start, YYYYMMDD
-    std::string time;                      // and HHMMSS, local time
-    std::optional<std::string> sequence;   // the --batch row's sequence
+    std::optional<std::string> test;       // Test video filename stem (without extension).
+    std::optional<std::string> reference;  // Reference video filename stem.
+    std::string version;                   // App version (e.g. "3.2").
+    std::string date;                      // Run start date (YYYYMMDD, local time).
+    std::string time;                      // Run start time (HHMMSS, local time).
+    std::optional<std::string> sequence;   // Batch CSV `sequence` column value.
 };
 
-// The run's own fields (version, date, time), at local time `started`.
+// Populates run-level fields (`version`, `date`, `time`) from local time `started`.
 NameFields run_fields(const std::tm& started);
 
-// Why `name` cannot be --name's template, or nothing: a field that is not
-// one of {test}, {reference}, {version}, {date}, {time} and {sequence},
-// {sequence} without --batch (`batch`), a folder separator (it names files,
-// not folders), or a brace with no partner. "{{" and "}}" are a brace each.
+// Validates a `--name` template; returns an error message for unknown fields,
+// `{sequence}` without `--batch`, path separators, or unmatched braces (`{{`
+// and `}}` escape literal braces), or std::nullopt if valid.
 std::optional<std::string> name_template_error(const std::string& name, bool batch);
 
-// The fields of `text` (a path) that are none of the run's own, by name, the
-// first found: {test}, {reference} or {sequence}. Nothing when it has none.
+// Returns the first per-video placeholder (`{test}`, `{reference}`, or
+// `{sequence}`) found in `text`, or std::nullopt if none is present.
 std::optional<std::string> video_field_in(const std::string& text);
 
-// `text` with each field replaced by its text in `fields`, and "{{" and "}}"
-// by a brace. Braces that make no field are kept as they are (a path's own:
-// --name's are refused first, name_template_error), and so is a field
-// `fields` has no text for.
+// Expands known placeholders in `text` using `fields` and unescapes `{{`/`}}`.
+// Leaves unrecognized brace sequences and unset optional fields intact.
 std::string expand_names(const std::string& text, const NameFields& fields);
 
 }  // namespace vml::cli

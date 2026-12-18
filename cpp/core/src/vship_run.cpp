@@ -20,16 +20,15 @@ using namespace vship_parts;
 
 namespace vship_parts {
 
-// Where the pairs end in the reference's frames: the test video's end moved by the leads.
+// Reference-timeline end frame of the paired videos, accounting for alignment leads.
 long long pair_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted) {
     return std::max(0LL, options.pair_leads().pairs_end(source.estimated_frame_count(),
                                                         distorted.estimated_frame_count()));
 }
 
-// ------------------------------------------------------------------- a task
+// ------------------------------------------------------------------- Task execution
 
-// The metrics of `keys` that `device` does not calculate at the size the
-// videos are compared at (size_refusal), each with the reason.
+// Returns per-metric refusal reasons for any metric in `keys` exceeding `device`'s resolution cap.
 PerceptualFailures size_refusals(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                  const VshipDevice& device, const std::optional<CropBox>& source_crop,
                                  const std::optional<CropBox>& distorted_crop) {
@@ -39,9 +38,8 @@ PerceptualFailures size_refusals(const PerceptualRequest& request, const std::ve
             .first;
     PerceptualFailures refused;
     for (const std::string& key : keys) {
-        // CVVDP set to fill the display is calculated at the display's size,
-        // so a 1080p comparison on a 4K display would otherwise get through
-        // at the size that hangs Intel's GPU.
+        // Check CVVDP against its display-resized resolution so 1080p on a 4K display
+        // still respects Intel's GPU pixel limit.
         const std::optional<std::pair<int, int>> computed =
             key == "cvvdp" ? std::optional(cvvdp_computed_size(
                                  size, CvvdpSettings::from_parameters(nlohmann::json(request.cvvdp.parameters()))))
@@ -57,7 +55,7 @@ PerceptualFailures size_refusals(const PerceptualRequest& request, const std::ve
 
 namespace {
 
-// Scores one task's Vship metrics, in one pass or several.
+// Executes one task's Vship metrics across one or more passes, with solo retries on shared failure.
 class VshipTask {
 public:
     VshipTask(const PerceptualRequest& request, const std::vector<std::string>& keys, const VshipDevice& device,
@@ -87,8 +85,7 @@ private:
         return size_refusals(request_, keys_, device_, source_crop_, distorted_crop_);
     }
 
-    // Scores the metrics not `refused`, which are reported as failed with
-    // their reasons.
+    // Runs remaining metrics not in `refused`, attaching the refusal reasons to the final result or error.
     PerceptualTaskOutput run_without(const PerceptualFailures& refused) {
         for (const auto& [key, reason] : refused) {
             logger.warning(std::string(metric_definition(key).label) + " not started: " + reason);
@@ -107,7 +104,7 @@ private:
             output = run_vship_task(request_, keys, device_, {source_crop_, distorted_crop_}, together_, hooks_,
                                     cancel_, build_, make_pass_);
         } catch (const VshipPassesFailedError& error) {
-            // The others failed too. Each keeps its own reason.
+            // Merge refused metrics' reasons with the failures from the remaining metrics.
             PerceptualFailures reasons = error.failures();
             for (const auto& [key, reason] : refused) {
                 set_failure(reasons, key, reason);
@@ -148,11 +145,8 @@ private:
         return make_pass_(request_, plan, progress, hooks_.on_status, cancel_);
     }
 
-    // Scores the metrics in the passes vship_passes groups them into, then
-    // each metric that failed in a shared pass in a pass of its own. They
-    // share one pass only when Settings > GPU metrics says so: it decodes
-    // each video once for all of them, which is faster only on a very
-    // powerful GPU, and takes far more of the GPU's memory.
+    // Runs grouped passes from vship_passes(), then retries any metric that failed in a shared
+    // pass in its own solo pass (shared passes save decodes but use more VRAM).
     PerceptualTaskOutput run_passes() {
         const std::vector<std::vector<std::string>> passes =
             vship_passes(keys_, request_.options.n_subsample, together_);
@@ -179,8 +173,7 @@ private:
         return PerceptualTaskOutput{metrics_, source_crop_, distorted_crop_, frames_, failures_};
     }
 
-    // Scores each metric that failed in a shared pass in a pass of its own,
-    // numbered after the `passes_before` passes.
+    // Retries metrics that failed in a shared pass one-by-one, numbered after `passes_before`.
     void retry_alone(const std::vector<std::string>& shared, int passes_before) {
         const std::string labels = metric_labels(shared, " and ");
         logger.warning(labels + " failed in the GPU pass shared with the other metrics; calculating " +
@@ -201,11 +194,10 @@ private:
             alone.push_back({key});
         }
         run_groups(alone, passes_before, passes_before + static_cast<int>(shared.size()));
-        append(errors_, failed_before);  // the retries' own first
+        append(errors_, failed_before);  // Keep retry errors ahead of original shared-pass errors.
     }
 
-    // Runs `passes` as passes first + 1 onwards of `count`, keeping each
-    // one's scores, or its error as each of its metrics' failure.
+    // Runs `passes` sequentially (numbered from `first + 1` of `count`), collecting scores and failures.
     void run_groups(const std::vector<std::vector<std::string>>& passes, int first, int count) {
         for (std::size_t offset = 0; offset < passes.size(); ++offset) {
             const int number = first + static_cast<int>(offset);
@@ -231,7 +223,7 @@ private:
                 output = run_pass(group, progress);
             } catch (const std::exception& error) {
                 if (ends_the_run(error)) {
-                    throw;  // the same in every pass and on the CPU
+                    throw;  // Fatal input error; retrying other passes or CPU would fail identically.
                 }
                 if (cancel_.cancelled()) {
                     throw Cancelled();
@@ -255,10 +247,8 @@ private:
         }
     }
 
-    // Reports a pass's progress as the task's: after `done` units of the
-    // passes before it, with `left` passes of its length to go, this one
-    // included (they score the same frames). A retry's count follows the
-    // passes before it, so the task never goes from 100% back to 0%.
+    // Maps one pass's progress into cumulative task progress (`done` already completed, `left`
+    // equal-length passes remaining including this one) so retries stay monotonic.
     ProgressCallback pass_progress(std::size_t slot, long long done, int left) {
         return [this, slot, done, left](long long current, long long total, double fps) {
             reached_[slot] = current;
@@ -292,7 +282,7 @@ PerceptualTaskOutput vship_parts::run_vship_task(const PerceptualRequest& reques
     return VshipTask(request, keys, device, crops, together, hooks, cancel, build, make_pass).run();
 }
 
-// ----------------------------------------------------------------- public
+// ----------------------------------------------------------------- Public API
 
 bool is_perceptual_metric(std::string_view key) {
     return scorer_of(key) == MetricScorer::vship_or_cpu || is_vship_only(key);
@@ -302,8 +292,7 @@ bool is_vship_only(std::string_view key) { return scorer_of(key) == MetricScorer
 
 VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,
                          const std::vector<std::string>& keys) {
-    // Each video's lead (frame_range.h's with_leads): the frames stay the reference's, the test video's moved by the
-    // leads.
+    // Apply alignment leads in reference frame coordinates (with_leads).
     const Leads leads = options.pair_leads();
     const ComparedRange compared = options.compared_range();
     const bool looks_around =
@@ -311,7 +300,7 @@ VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, co
     FrameRange pass = frame_range(compared, source.fps, step, looks_around);
     FrameRange cvvdp = pass;
     if (std::ranges::find(keys, "cvvdp") != keys.end() && !compared.in_seconds()) {
-        // CVVDP scores whole seconds: those nearest a range of frames, decoded with the frames the others compare.
+        // CVVDP requires whole seconds; union its rounded-second range into the pass decode range.
         cvvdp = frame_range(cvvdp_seconds(compared, source.fps, source.estimated_frame_count(),
                                           distorted.estimated_frame_count(), leads),
                             source.fps, step, true);
@@ -329,7 +318,7 @@ std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string
         }
         return passes;
     }
-    // One per set of frames scored, in the order each set first appears.
+    // Group metrics sharing the same subsampling step, preserving order of first appearance.
     std::vector<int> steps;
     for (const std::string& key : keys) {
         const int step = perceptual_step(key, n_subsample);

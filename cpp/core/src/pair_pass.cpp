@@ -1,6 +1,5 @@
-// A pass over two videos' pictures, each decoded by the app (gpu_frames.h,
-// pair_pass.h): the pair's decode plans and checks, its two decoders, and the
-// loop that hands each pair of pictures to the scorer.
+// Paired in-app decoding pass (pair_pass.h): builds decode plans, opens both
+// decoders, skips pre-range frames, and feeds matched frame pairs to a scorer.
 
 #include "vml/pair_pass.h"
 
@@ -18,7 +17,7 @@ namespace vml {
 
 namespace {
 
-// The log of the decoding, as gpu_frames.cpp's (its name a constant: no state).
+// Shares the "vml.gpu_frames" logger name with gpu_frames.cpp.
 const app_log::Logger logger("vml.gpu_frames");
 
 }  // namespace
@@ -51,8 +50,8 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
 
 void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth) {
     if (plan.bit_depth < bit_depth) {
-        // FFmpeg repeats full-range luma's top bits only where it copies the planes, 4:2:0's: its scaler, which
-        // makes other chroma 4:2:0, shifts every sample
+        // FFmpeg repeats top bits for full-range 4:2:0 plane copies, while swscale
+        // (used to convert other chroma layouts to 4:2:0) left-shifts every sample.
         plan.widen = info.full_range() && plan.chroma == ChromaLayout::yuv420 ? widen_repeat : widen_shift;
     }
     if (plan.bit_depth > bit_depth) {
@@ -63,27 +62,23 @@ void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth) {
 
 namespace {
 
-// Thrown into the test video's pass over its first pictures when the
-// reference's ended or failed first: no pair can follow.
+// Internal signal thrown in test.skip() when the reference stream stops or fails first.
 struct ReferenceStopped {};
 
-// Passes over the test video's first `test_count` pictures and the
-// reference's first `reference_count` (score_frame_pairs; they differ by the
-// videos' leads), each on its own decoder at once, telling `on_skipped` how
-// far the slower one is, in pictures short of its count. False when either
-// video ends first. Should one fail or be cancelled, the other is stopped
-// before the error goes on.
+// Concurrently skips `test_count` frames on `test` and `reference_count` frames on
+// `reference` (which differ when leads are set), reporting progress of the slower stream
+// via `on_skipped`. Returns false if either video ends before its skip count; cancels
+// the peer stream if either fails or is cancelled.
 bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long test_count, long long reference_count,
                const CancelToken& cancel, const std::function<void(long long)>& on_skipped) {
-    // Progress counts the pictures of the longer pass over, the shorter one's
-    // as far along it.
+    // Report progress on the scale of the longer skip, shifting the shorter one to match.
     const long long count = std::max(test_count, reference_count);
     const auto scaled = [count](long long done, long long of) {
         return of >= count || of <= 0 ? done : done + (count - of);
     };
     std::atomic<long long> reference_skipped = 0;
-    std::atomic<bool> reference_stopped = false;  // it ended or failed before its count
-    CancelToken reference_cancel;                 // the reference's own, stopped with the test video's pass
+    std::atomic<bool> reference_stopped = false;  // set if reference ends or fails early
+    CancelToken reference_cancel;                 // cancelled if test stops or run is cancelled
     auto reference_skip = std::async(std::launch::async, [&] {
         try {
             const bool has = reference.skip(reference_count, reference_cancel,
@@ -106,24 +101,24 @@ bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long test_c
             }
         });
     } catch (const ReferenceStopped&) {
-        return reference_skip.get();  // false, or the reference's error
+        return reference_skip.get();  // returns false or rethrows reference's exception
     } catch (...) {
         reference_cancel.cancel();
         try {
-            static_cast<void>(reference_skip.get());  // only to wait for it
+            static_cast<void>(reference_skip.get());  // join before rethrowing test's error
         } catch (...) {
-            // The test video's error is the one to report.
+            // Prioritize the test video's error over the cancelled reference's.
         }
         throw;
     }
     if (!test_has) {
-        reference_cancel.cancel();  // the comparison ends with the test video
+        reference_cancel.cancel();  // test ended early, so no pairs can be scored
     }
     while (reference_skip.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
         if (cancel.cancelled()) {
-            reference_cancel.cancel();  // a cancel of the run while the reference is still passing over
+            reference_cancel.cancel();  // propagate cancellation while reference is still skipping
         } else if (test_has && on_skipped) {
-            on_skipped(reference_skipped.load());  // the reference catching up
+            on_skipped(reference_skipped.load());  // report reference catching up
         }
     }
     try {
@@ -136,17 +131,14 @@ bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long test_c
     }
 }
 
-// The frames per second since the first frame came, for the speed and time
-// left on the progress line. The wait for that frame is left out: it is the
-// decoders' start-up (the GPU VVC decoder's first run compiles its shaders
-// for tens of seconds), and spread over the few frames done it read as
-// "0.0 fps, 1:13:30 remaining" on a run that then took seconds. 0 (nothing
-// shown) until a frame has come after the first.
+// Computes steady-state FPS starting from the first delivered frame, excluding
+// decoder startup latency (e.g. tens of seconds of GPU VVC shader compilation)
+// that would otherwise skew early ETA estimates. Returns 0 until a second frame arrives.
 class FrameRate {
 public:
     using Clock = std::chrono::steady_clock;
 
-    // The first frame came at `now`, with `frames` counted; later calls do nothing.
+    // Records the timestamp and frame count of the first frame; subsequent calls are no-ops.
     void first(Clock::time_point now, long long frames) {
         if (!first_) {
             first_ = {now, frames};
@@ -165,7 +157,7 @@ private:
     std::optional<std::pair<Clock::time_point, long long>> first_;
 };
 
-// "1.2 s": a span of the pass's start for the log.
+// Formats a duration as "1.2 s" for startup timing logs.
 std::string seconds_text(std::chrono::steady_clock::duration span) {
     return format_fixed(std::chrono::duration<double>(span).count(), 1) + " s";
 }
@@ -183,29 +175,27 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     if (!release.reference) {
         release.reference = [&reference](int slot) { reference.release(slot); };
     }
-    // Progress counts the frames passed over to the range too, which can be
-    // most of the time a range late in a long video takes; a seek's are not.
-    // Each video passes over its own frames before the range: its lead too.
+    // Include decoded-and-skipped pre-range frames in progress totals (excluding
+    // frames bypassed by seeking), accounting for each stream's lead offset.
     const long long test_skip = test_frames(range).decode_start;
     const long long reference_skip = source_frames(range).decode_start;
     const long long skipped = std::max(test_skip - test.seeked_over(), reference_skip - reference.seeked_over());
     const long long whole = total_frames + skipped;
-    // The start of the pass is logged in steps (the decoders' first pictures,
-    // the first pair's scoring, the pairs until the first progress report
-    // after it), for a slow start to show where its time went.
+    // Log startup milestones (first decoded frames, first scored pair, first progress tick)
+    // to diagnose slow pass startups.
     auto started = std::chrono::steady_clock::now();
     FrameRate skip_rate;
     if ((test_skip > 0 || reference_skip > 0) &&
         !skip_both(test, reference, test_skip, reference_skip, cancel, [&](long long done) {
             if (on_progress) {
                 const auto now = std::chrono::steady_clock::now();
-                if (done > 0) {  // it is also called while the first frame is awaited
+                if (done > 0) {  // skip_both also invokes callback with 0 while waiting for first frame
                     skip_rate.first(now, done);
                 }
                 on_progress(done, whole, skip_rate.fps(now, done));
             }
         })) {
-        return;  // the videos end before the range
+        return;  // at least one video ended before reaching the start of the range
     }
     if (range.decode_start > 0) {
         const auto now = std::chrono::steady_clock::now();
@@ -216,8 +206,8 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         range.decode_end ? std::optional(*range.decode_end - range.decode_start) : std::nullopt;
     auto reported = std::chrono::steady_clock::now();
     FrameRate rate;
-    std::chrono::steady_clock::time_point first_pair;  // when the first pair came
-    bool start_logged = false;  // the pairs until the first report after the first pair
+    std::chrono::steady_clock::time_point first_pair;  // timestamp of first decoded pair
+    bool start_logged = false;  // whether the first post-pair progress milestone has been logged
     long long count = 0;
     while (!limit || count < *limit) {
         const std::optional<GpuFrameStream::Picture> test_picture = test.next(cancel);
@@ -232,10 +222,8 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         if (count == 0) {
             first_pair = std::chrono::steady_clock::now();
             if (on_progress) {
-                // The first pair is decoded: scoring starts now. The run times the
-                // pass's fps from its first report (job_runner), so this one must
-                // not wait for the interval below, or the frames scored meanwhile
-                // would count without their time.
+                // Emit an immediate 0-fps report when the first pair arrives so job_runner
+                // anchors pass FPS timing here rather than missing the first 250 ms of frames.
                 reported = first_pair;
                 on_progress(skipped, whole, 0.0);
             }
@@ -261,8 +249,7 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
             on_progress(skipped + count, whole_so_far(skipped + count, whole), rate.fps(now, skipped + count));
         }
     }
-    // The last frame is in (whole_so_far), with the frames since the last report: without them a pass shorter than
-    // the interval would end on the start's count, none scored, and no fps.
+    // Emit a final progress report so passes shorter than 250 ms still report their count and FPS.
     if (on_progress && count > 0) {
         on_progress(skipped + count, skipped + count, rate.fps(std::chrono::steady_clock::now(), skipped + count));
     }
@@ -273,12 +260,12 @@ std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
     std::vector<DecodePlan> plans =
         plan_pair(request.source, request.distorted, request.source_crop, request.distorted_crop, request.size,
                   request.bit_depth, luma_only, request.scale_algorithm, request.decoders);
-    if (request.vship != nullptr) {  // which reads each video's own chroma, whatever the others read
+    if (request.vship != nullptr) {  // VshipBeside needs each video's own chroma planes
         for (DecodePlan& plan : plans) {
             if (plan.chroma == ChromaLayout::yuv420) {
                 plan.luma_only = false;
             } else {
-                plan.keeps_own_chroma = !plan.scaled();  // of a scaled one VshipBeside takes nothing
+                plan.keeps_own_chroma = !plan.scaled();  // VshipBeside does not accept scaled non-4:2:0 frames
             }
         }
     }
@@ -307,8 +294,8 @@ StreamChoice plain_streams(const std::vector<DecodePlan>& plans, bool want_vvdec
 
 namespace {
 
-// The plans of a pass about to open its decoders, sought (plan_pair_seek) once on_vvdec_opening is called where
-// vvdec-vulkan decodes a video: PairStreams' first step, before either decoder opens.
+// Applies range seeking to `plans` (invoking on_vvdec_opening first if vvdec-vulkan
+// will be used) before PairStreams opens either decoder.
 std::vector<DecodePlan> sought_plans(const PairRequest& request, std::vector<DecodePlan> plans,
                                      const StreamChoice& choice) {
     if (choice.vvdec.any() && request.on_vvdec_opening) {

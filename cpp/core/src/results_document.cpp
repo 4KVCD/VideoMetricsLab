@@ -15,12 +15,12 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A file's path, or null for none.
+// Converts an optional path to a UTF-8 JSON string or null.
 Json path_or_null(const std::optional<std::filesystem::path>& path) {
     return path ? Json(platform::path_text(*path)) : Json(nullptr);
 }
 
-// The files the command line wrote, where there are any.
+// Attaches optional CLI-written output file paths to a video JSON entry.
 void add_files(Json& entry, const std::optional<std::filesystem::path>& csv,
                const std::optional<std::filesystem::path>& frames_json,
                const std::optional<std::filesystem::path>& run_file) {
@@ -76,7 +76,7 @@ void add_failures(Json& entry, const std::vector<ResultsFailure>& failures) {
         codes[failure.metric] = failure.code;
     }
     entry["failed_metrics"] = failed;
-    // Only where every code is known: the window knows none.
+    // Only emit failed_metric_codes when all failures carry machine codes (GUI runs omit them).
     if (std::none_of(failures.begin(), failures.end(), [](const ResultsFailure& f) { return f.code.empty(); })) {
         entry["failed_metric_codes"] = codes;
     }
@@ -90,7 +90,7 @@ void add_scores(Json& entry, const ResultsEntry& video) {
     entry["vmaf_model"] = result.model;
     entry["reference_crop"] = summary_crop_json(result.source_crop);
     entry["test_crop"] = summary_crop_json(result.distorted_crop);
-    Json scored = Json::object();  // in the app's order
+    Json scored = Json::object();  // preserve canonical metric order
     if (video.summaries != nullptr) {
         for (const MetricDefinition& metric : metrics()) {
             if (const auto found = video.summaries->find(std::string(metric.key)); found != video.summaries->end()) {

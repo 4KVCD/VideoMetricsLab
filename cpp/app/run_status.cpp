@@ -1,4 +1,4 @@
-// The run's display (run_status.h).
+// Live run status and progress-button rendering (run_status.h).
 #include "run_status.h"
 
 #include <QStringList>
@@ -23,8 +23,7 @@ namespace vml::app {
 
 namespace {
 
-// A tooltip's paragraph in rich text, its lines kept as they are (the
-// status line's wide gaps too).
+// Formats lines as an HTML paragraph preserving spacing (including status-line gaps).
 QString tooltip_lines(const QStringList& lines, const QString& style = {}) {
     QStringList escaped;
     for (const QString& line : lines) {
@@ -33,10 +32,8 @@ QString tooltip_lines(const QStringList& lines, const QString& style = {}) {
     return QStringLiteral("<p style=\"white-space:pre;%1\">%2</p>").arg(style, escaped.join(QStringLiteral("<br>")));
 }
 
-// A video's paragraph: its name in bold, and its lines under it, indented.
-// Progress lines stay whole, as on the Videos tab; a failure's reason,
-// which can name a path and how to fix it, wraps (at about 80 characters,
-// ProgressPanel).
+// Formats a video's tooltip section (bold name + indented lines).
+// Progress lines stay unwrapped; failure explanations wrap at ~80 columns (ProgressPanel).
 QString tooltip_video(const QString& name, const QStringList& lines, bool wrap = false) {
     QString html = QStringLiteral("<p style=\"white-space:pre; margin-bottom:0\"><b>%1</b></p>").arg(name.toHtmlEscaped());
     for (const QString& line : lines) {
@@ -47,25 +44,21 @@ QString tooltip_video(const QString& name, const QStringList& lines, bool wrap =
     return html;
 }
 
-// `ticks` without the planes' metrics (Y, U and V of the YUV metrics),
-// which come with their metric: for counting, as Add/remove metrics does.
+// Removes YUV plane keys from `ticks` so metric counts match Add/remove metrics.
 RunTicks listed_ticks(RunTicks ticks) {
-    // The metrics as Add/remove metrics counts them: a plane (Y, U, V of a
-    // YUV metric) comes with its metric, not as one of its own.
     for (auto& [row, keys] : ticks) {
         std::erase_if(keys, [](const std::string& key) { return metric_definition(key).is_plane(); });
     }
     return ticks;
 }
 
-// Each metric of a video that failed: those that failed for the same reason
-// together, by their names on the videos' lines.
+// Groups a row's failed metrics by shared failure reason, formatted for the ended tooltip.
 QStringList failed_metrics(const RowData& row_data) {
-    std::vector<std::pair<QString, std::vector<std::string>>> reasons;  // why, and the metrics' keys
+    std::vector<std::pair<QString, std::vector<std::string>>> reasons;  // (reason, metric keys)
     for (const MetricDefinition* metric : shown_metrics()) {
         const auto found = row_data.metric_failures.find(std::string(metric->key));
         if (metric->is_plane() || found == row_data.metric_failures.end()) {
-            continue;  // a plane fails with its metric, which says so
+            continue;  // Planes fail with their parent metric
         }
         const QString& why = found->second;
         auto same = std::find_if(reasons.begin(), reasons.end(), [&why](const auto& known) { return known.first == why; });
@@ -86,7 +79,7 @@ QStringList failed_metrics(const RowData& row_data) {
     return lines;
 }
 
-// What a video's lines say below its first one: its places', then its decoders', empty while nothing is known of them.
+// Collects secondary lines below a video's main progress line (backends, then decoder).
 QStringList below_of(const VideoWords& words) {
     QStringList lines;
     for (const std::string& place : words.places) {
@@ -98,8 +91,7 @@ QStringList below_of(const VideoWords& words) {
 }  // namespace
 
 RunStatus::RunStatus(Window window) : window_(std::move(window)) {
-    // A run's tick: once a second, its lines' new figures and the time it
-    // has taken.
+    // Refresh per-video figures and elapsed time once per second.
     tick_timer_.setInterval(1000);
     connect(&tick_timer_, &QTimer::timeout, this, [this] {
         draw_videos();
@@ -142,7 +134,7 @@ void RunStatus::paused(bool on) {
     if (on) {
         hold_ = Hold::paused;
     } else if (hold_ == Hold::paused) {
-        hold_ = counting_saved_ ? Hold::message : Hold::none;  // counting_saved's message
+        hold_ = counting_saved_ ? Hold::message : Hold::none;  // Restore counting_saved message if active
     }
     draw_videos();
     update();
@@ -166,13 +158,12 @@ void RunStatus::end() {
     badge_.end(window_.book.cancelled(), window_.book.counts(), ended_tooltip(), window_.ticks());
 }
 
-// The run counts its saved rows' frames now, its jobs ended: said on the
-// status line until it ends, unless it is being cancelled (or, while it is
-// paused, once it resumes).
+// Shows the saved-row frame-counting status message unless Cancel is already held
+// (if paused, it takes effect upon resume).
 void RunStatus::counting_saved(std::size_t count) {
     counting_saved_ = true;
     if (hold_ == Hold::message) {
-        return;  // Canceling...
+        return;  // Keep higher-priority hold message (e.g. Canceling...)
     }
     hold_message_ =
         ntr("Counting the frames of the {count} video scored already\xE2\x80\xA6",
@@ -192,15 +183,12 @@ void RunStatus::draw_videos() {
 }
 
 void RunStatus::update() {
-    // How much is running, and for how long. There is no time left for the
-    // whole queue: the videos' metrics run at very different speeds, in a
-    // CPU queue and a GPU queue that overlap, and a video not started has no
-    // speed of its own, so it would swing by minutes. Each video's own time
-    // left is on its line. No video is named here: each running video has
-    // its own line below, with its name.
+    // Display queue counts and elapsed time. Overall queue ETA is intentionally omitted
+    // because overlapping CPU/GPU queues and varying metric speeds make it swing wildly;
+    // per-video ETAs are shown on each video's own line below.
     if (hold_ == Hold::message) {
         window_.show_status(hold_message_);
-        show_badge();  // its panel's elapsed time too, under the message
+        show_badge();  // Keep the badge panel's elapsed time updating under the held message
         return;
     }
     const int running = window_.book.videos_in_progress();
@@ -217,11 +205,10 @@ QString RunStatus::queue_line() const {
 }
 
 QString RunStatus::running_tooltip() const {
-    // While the status line says something else (the counting of the saved
-    // rows' frames at the end, Canceling...): that, then the queue's line.
+    // Show any held status message (e.g. Canceling... or counting saved frames) above the queue line.
     QString html = hold_ == Hold::message ? tooltip_lines({hold_message_, queue_line()})
                                                  : tooltip_lines({queue_line()});
-    for (const int index : window_.book.progress().running) {  // in the order they started
+    for (const int index : window_.book.progress().running) {  // In start order
         if (window_.book.over(index)) {
             continue;
         }
@@ -237,16 +224,16 @@ QString RunStatus::running_tooltip() const {
 }
 
 QString RunStatus::ended_tooltip() const {
-    // Made once, as the run ends: its elapsed time would grow after it.
+    // Snapshotted once at run end so the elapsed time stays frozen afterward.
     QString html = tooltip_lines({window_.book.end_details(backup_count(), window_.clock())});
     for (const WindowRun::Job& job : window_.book.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
         if (!window_.row_index_of(row_data.get())) {
-            continue;  // removed during the run
+            continue;  // Row was removed during the run
         }
         QStringList lines;
         if (row_data->analysis_status == RowState::failed) {
-            lines.append(tr_message(row_data->status_detail.section("\n\n", 0, 0)));  // the video's reason
+            lines.append(tr_message(row_data->status_detail.section("\n\n", 0, 0)));  // Whole-row failure summary
         } else if (row_data->analysis_status == RowState::partly_failed) {
             lines = failed_metrics(*row_data);
         }
@@ -258,8 +245,7 @@ QString RunStatus::ended_tooltip() const {
 }
 
 void RunStatus::check_ticks_soon() {
-    // Only Done and Cancelled look, once per burst of table changes (a load
-    // changes many cells): when the window is next idle.
+    // Coalesce bursts of table edits into a single idle-time check when Done or Cancelled.
     const RunBadge::Phase phase = badge_.phase();
     if (ticks_check_due_ || window_.run_active() ||
         (phase != RunBadge::Phase::done && phase != RunBadge::Phase::cancelled)) {
@@ -287,8 +273,7 @@ void RunStatus::show_badge() {
                                       : ended ? badge_.ended_counts()
                                               : RunCounts{},
                                       window_.book.cancel_requested());
-    // Ready's details are made here only when asked for (as the button's
-    // panel is about to open) or as a run ends: not as ticks change.
+    // Build Ready tooltip lazily on demand (when the panel opens or a run ends), not on every tick change.
     QString tooltip = running ? running_tooltip()
                       : ended ? badge_.ended_tooltip()
                               : tooltip_lines({ready_tooltip(listed_ticks(window_.ticks()))});
@@ -316,9 +301,8 @@ QString RunStatus::with_backups(int index, const QString& detail) const {
 }
 
 int RunStatus::backup_count() const {
-    // The videos with every score whose rows show a backup method, for the
-    // run's end message: one that failed, wholly or partly, is counted as
-    // that, and its row names the backup method too.
+    // Count fully succeeded rows that used a backup method (failed/partly-failed rows are
+    // counted under failures instead, though their tooltips still mention the backup).
     const auto& backups = window_.book.progress().backups;
     return static_cast<int>(std::count_if(backups.begin(), backups.end(), [this](const auto& used) {
         const RowData* row_data = window_.book.job_row(used.first).get();
@@ -335,7 +319,7 @@ VideoWords RunStatus::words_of(int index, const VideoView& view) const {
 
 void RunStatus::draw_video(int index) {
     const std::optional<VideoView> view = window_.book.view(index, window_.clock());
-    if (!view) {  // it says what it does at once (JobRun::begin)
+    if (!view) {  // Show the video name until JobRun::begin reports the first stage
         window_.lines.set(index, {.name = window_.book.job_label(index)});
         return;
     }

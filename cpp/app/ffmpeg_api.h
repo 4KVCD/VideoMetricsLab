@@ -1,18 +1,13 @@
-// FFmpeg's headers as Video Compare's native playback uses them: the
-// bundled libraries (resources/tools/ffmpeg, scripts/build_ffmpeg_decoders.ps1,
-// which vendors these headers and what they include into native/ffmpeg by
-// reading this file). On Windows, Direct3D 11's video decoding and WASAPI
-// for the soundtrack; on macOS (scripts/build_ffmpeg_decoders_macos.sh, the
-// same headers), VideoToolbox's and CoreAudio.
+// Umbrella header for bundled FFmpeg libraries used by Video Compare's native playback
+// (vendored into native/ffmpeg by scripts/build_ffmpeg_decoders*.ps1/.sh).
+// On Windows: D3D11VA + WASAPI; on macOS: VideoToolbox + CoreAudio.
 #pragma once
 
-// The app's files include FFmpeg through this header, never its own headers
-// directly: for the include checker (clang-tidy's misc-include-cleaner), what
-// it includes is provided by this header.
+// App code includes FFmpeg only through this header so clang-tidy's include-cleaner treats it as
+// the canonical provider.
 // IWYU pragma: begin_exports
 #ifdef _WIN32
-// Direct3D 11's C++ header first: FFmpeg's D3D11VA header includes it, and
-// inside extern "C" its operators could not be declared.
+// Include C++ D3D11 header before extern "C" because libavutil/hwcontext_d3d11va.h includes it.
 #include <d3d11.h>
 #endif
 

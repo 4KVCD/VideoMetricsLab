@@ -50,9 +50,8 @@ QColor faded(QColor colour, double alpha) {
 
 namespace {
 
-// The progress button: its text, and under it a thin bar of how far the
-// run has got, in the accent, or both in the error colour or muted. Its
-// details are in its panel (ProgressPanel).
+// Tool button with a thin bottom progress bar colored by tone (accent, error,
+// or muted). Detailed progress lives in its attached ProgressPanel.
 class ProgressButton : public QToolButton {
 public:
     double fraction = 0.0;
@@ -60,7 +59,7 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override {
-        // QToolButton's own, its text in the tone's colour.
+        // Paint standard QToolButton with tone-tinted text, then overlay the bottom bar.
         const std::optional<QColor> colour = tone_colour();
         QStylePainter painter(this);
         QStyleOptionToolButton option;
@@ -91,9 +90,8 @@ private:
     }
 };
 
-// The update's badge: its text on a pill in the accent, or, after the warning
-// sign, in the warning banner's yellow (a recommended update) or the error
-// colour (an important one).
+// Pill-shaped update badge colored by UpdateKind (accent, warning yellow, or
+// error red) with a leading warning icon for recommended/important updates.
 class BadgeButton : public QToolButton {
 public:
     UpdateKind kind = UpdateKind::normal;
@@ -116,7 +114,7 @@ protected:
         path.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
         painter.fillPath(path, fill);
         if (kind == UpdateKind::recommended) {
-            painter.strokePath(path, theme::color("banner_border"));  // all a contrast theme's pill is seen by
+            painter.strokePath(path, theme::color("banner_border"));  // keeps pill visible in contrast themes
         }
         const QRect inside = rect().adjusted(side_room, 0, -side_room, 0);
         if (sign_room() > 0) {
@@ -131,7 +129,7 @@ protected:
     }
 
 private:
-    static constexpr int side_room = 12;  // beside the text, at each end
+    static constexpr int side_room = 12;  // horizontal padding at each end of the pill
 
     QColor fill_colour() const {
         switch (kind) {
@@ -145,7 +143,7 @@ private:
         return palette().highlight().color();
     }
     int sign_side() const { return fontMetrics().height(); }
-    // The warning sign and the gap after it.
+    // Width of the warning icon plus trailing gap (0 for normal updates).
     int sign_room() const { return kind == UpdateKind::normal ? 0 : sign_side() + 4; }
 };
 
@@ -177,16 +175,16 @@ TitleButtons::TitleButtons(QWidget* parent) : QWidget(parent) {
     theme_->setToolTip(app::tr("Theme"));
     theme_->setAccessibleName(app::tr("Theme"));
     if (glyph_font().isEmpty()) {
-        theme_->setText(QStringLiteral("\u25D0"));  // a circle half dark
+        theme_->setText(QStringLiteral("\u25D0"));  // half-filled circle fallback
     } else {
         size_glyphs();
-        theme_->setText(QStringLiteral("\uE790"));  // Color
+        theme_->setText(QStringLiteral("\uE790"));  // Segoe Fluent/MDL2 Color glyph
     }
-    // No arrow: the button is its glyph alone.
+    // Hide the menu dropdown indicator so only the icon is shown.
     theme_->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; width: 0; }"));
     theme_menu_ = new QMenu(theme_);
     modes_ = new QActionGroup(theme_menu_);
-    for (const auto& [name, value] : theme::theme_choices()) {  // Settings > Appearance's
+    for (const auto& [name, value] : theme::theme_choices()) {
         QAction* action = theme_menu_->addAction(name);
         action->setCheckable(true);
         action->setData(value);
@@ -197,8 +195,8 @@ TitleButtons::TitleButtons(QWidget* parent) : QWidget(parent) {
             }
         });
     }
-    // Below them, Settings > Appearance's looks, ticked as the themes are (no
-    // swatch: a checkable item's icon takes the place of its tick).
+    // Light and Dark look submenus (plain checkable items, since menu icons
+    // replace checkmarks on Qt).
     theme_menu_->addSeparator();
     for (const bool dark : {false, true}) {
         QMenu* looks = theme_menu_->addMenu(dark ? app::tr("Dark look") : app::tr("Light look"));
@@ -212,9 +210,8 @@ TitleButtons::TitleButtons(QWidget* parent) : QWidget(parent) {
             connect(action, &QAction::triggered, this, [this, dark, value] { emit look_chosen(dark, value); });
         }
     }
-    // The theme ticked is the one saved when the menu opens: Settings may
-    // have changed it meanwhile without changing the colours (the system's
-    // and the one it is now), which no palette change would tell.
+    // Sync checkmarks right before opening in case Settings changed the theme
+    // without triggering a palette change (e.g. OS default vs explicit match).
     connect(theme_menu_, &QMenu::aboutToShow, this, &TitleButtons::theme_menu_opening);
     theme_->setMenu(theme_menu_);
     row->addWidget(theme_);
@@ -229,7 +226,7 @@ void TitleButtons::size_glyphs() {
 }
 
 void TitleButtons::changeEvent(QEvent* event) {
-    if (event->type() == QEvent::FontChange) {  // a new text size: the glyph's too
+    if (event->type() == QEvent::FontChange) {  // rescale icon font for new text size
         size_glyphs();
         for (QWidget* button : findChildren<QToolButton*>()) {
             button->updateGeometry();
@@ -245,12 +242,12 @@ void TitleButtons::set_progress(const Progress& progress) {
     }
     const QString name = app::tr("Progress of the metrics being calculated: {state}", {{"state", progress.state}});
     if (progress_->accessibleName() != name) {
-        progress_->setAccessibleName(name);  // a change is announced: only when there is one
+        progress_->setAccessibleName(name);  // avoid redundant screen-reader announcements
     }
     if (progress_panel_->accessibleName() != name) {
         progress_panel_->setAccessibleName(name);
     }
-    progress_panel_->set_text(progress.details);  // drawn at once while it is open, sized to it
+    progress_panel_->set_text(progress.details);  // updates live if popup is open
     const double fraction = std::clamp(progress.fraction, 0.0, 1.0);
     if (button->fraction != fraction || button->tone != progress.tone) {
         button->fraction = fraction;
@@ -275,8 +272,7 @@ void TitleButtons::set_update(const QString& version, UpdateKind kind) {
 
 void TitleButtons::set_theme(const QString& theme, const QString& light_look, const QString& dark_look) {
     theme_value_ = theme;
-    // Each group's match ticked; an unknown setting, its first (the
-    // system's, Light's or Dark's own look).
+    // Check the matching action in each group, falling back to the first item.
     const auto tick = [](QActionGroup* group, const QString& value) {
         const QList<QAction*> actions = group->actions();
         const auto match = std::find_if(actions.begin(), actions.end(),

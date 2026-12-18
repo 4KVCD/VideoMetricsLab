@@ -1,5 +1,5 @@
-// The crops of a pair (crop_detect.h): where the test video's picture sits in the
-// source's, by their boxes or their pictures, and what is cut from each.
+// Pair crop placement (crop_detect.h): locates where the test video's picture
+// sits inside the source frame using detected boxes or content matching.
 
 #include "vml/crop_detect.h"
 
@@ -24,9 +24,8 @@ using namespace crop_parts;
 
 namespace crop_parts {
 
-// A pair's key for its decision (PlacementKey): the places weighed as the
-// test's picture, their count and a digest of them all (a shift's are 33);
-// nothing where a file cannot be identified (then nothing is kept).
+// Builds a cache key for a pair's content-placement decision using both files
+// and a digest of the candidate places. Returns nullopt if either file can't be stat'd.
 std::optional<PlacementKey> placement_key(const VideoInfo& source, const VideoInfo& test, const CropBox& test_picture,
                                           const std::vector<CropBox>& places) {
     std::optional<AnswerKey> source_key = answer_key(source, source.duration);
@@ -48,29 +47,19 @@ std::optional<PlacementKey> placement_key(const VideoInfo& source, const VideoIn
 
 namespace {
 
-// Where a pair's detected boxes leave the test video's picture
-// (`test_picture`: its box, or for Source only its frame but an odd line)
-// more than one place in the source's frame, or one the boxes alone do not
-// find (picture_placement.h); `test_crop` what the run cuts from the test.
+// Candidate source placements for a pair when detected boxes alone are ambiguous
+// or may be shifted by a few lines (picture_placement.h).
 struct Placing {
     CropBox test_picture;
     std::optional<CropBox> test_crop;
-    std::vector<CropBox> places;  // empty: the boxes decide alone
-    // The places are the source's box and its shifts (shifted_places): the box
-    // unless the pictures clearly show another, said nothing of otherwise.
+    std::vector<CropBox> places;  // empty when boxes alone determine the crops
+    // True when `places` are shifted_places around source_box (keep source_box unless pictures clearly pick a shift).
     bool shifts = false;
 };
 
-// Whether the test video may have been cut its picture's size a few lines off
-// the source's box (shifted_places), as its own black bars tell at no cost:
-// such an encode keeps that many lines of the source's bars on one edge, dark
-// lines in its frame where the source has picture. Its detection counted them
-// (BarFindings: the bars it cut, and the dark lines at the top or bottom its
-// rule passed over, under a hundredth of the height); more than thin_edge of
-// them past the test's picture (`test_picture`) on any edge says it may.
-// Unknown says it may too, and the pictures decide as before: no answer held
-// for the test (Source only detects none in it), one from too few pictures, or
-// one kept by a build before the passed-over lines were counted.
+// Cheap pre-check for whether the test video may have been cropped a few lines
+// off the source's picture: true if the test has > thin_edge dark lines (cut or
+// passed over) outside `test_picture` on any edge, or if findings are unavailable.
 bool may_be_shifted(const VideoInfo& test, const CropBox& test_picture, int test_width, int test_height) {
     const std::optional<CropAnswer> answer = held_crop_answer(test);
     if (!answer || !answer->findings || answer->findings->too_few || !answer->findings->passed_over) {
@@ -106,10 +95,8 @@ Placing placing_of(CropMode mode, const VideoInfo& source, const VideoInfo& test
     }
     placing.places = unscaled_places(source_width, source_height, test_width, test_height, source_box,
                                      placing.test_picture);
-    // The test's picture the source's box's size: an encode cut to the bars, or
-    // cut that size a few lines off them (a crop's offset mistyped), which the
-    // boxes alone would compare line against another line. Only where its
-    // edges show it may be: the usual encode, cut to the bars, decodes nothing.
+    // If the test picture matches source_box's size, check for a small crop
+    // offset (mistyped crop coordinates) only when test edge findings warrant it.
     if (placing.places.size() == 1 && may_be_shifted(test, placing.test_picture, test_width, test_height)) {
         std::vector<CropBox> shifts = shifted_places(source_width, source_height, test_width, test_height,
                                                      source_box, placing.test_picture);
@@ -118,8 +105,8 @@ Placing placing_of(CropMode mode, const VideoInfo& source, const VideoInfo& test
             placing.shifts = true;
         }
     }
-    // A scaled encode's whole frame is its picture: Source only's test picture
-    // always, Auto's when no bars were found in the test.
+    // For scaled encodes where the whole test frame is the picture (Source-only,
+    // or Auto with no test bars), consider scaled candidate placements.
     if (placing.places.empty() &&
         (mode == CropMode::source_only || test_box->is_noop(test_width, test_height))) {
         placing.places = scaled_places(source_width, source_height, test_width, test_height, source_box);
@@ -127,9 +114,7 @@ Placing placing_of(CropMode mode, const VideoInfo& source, const VideoInfo& test
     return placing;
 }
 
-// The part of the source's frame the test's frame shows where its picture
-// is `place`: unscaled, the test's frame around it; scaled, the place itself
-// (the test's whole frame its picture).
+// Returns the source-frame rectangle covered by the test frame for `place`.
 CropBox shown_by_the_test(const CropBox& place, const CropBox& test_picture, int test_width, int test_height) {
     if (place.w == test_picture.w && place.h == test_picture.h) {
         return CropBox{test_width, test_height, place.x - test_picture.x, place.y - test_picture.y};
@@ -137,25 +122,22 @@ CropBox shown_by_the_test(const CropBox& place, const CropBox& test_picture, int
     return place;
 }
 
-// What the pictures of place_by_content decide: nothing where none is kept
-// (they could not be decoded, and another try may decode them), and whether
-// the store keeps it.
+// Result of content-based placement: `decision` is nullopt if pictures couldn't
+// be decoded; `lasting` is true if the result should be persisted to disk.
 struct Decided {
     std::optional<Placement> decision;
     bool lasting = false;
 };
 
-// Which of the places the test's picture shows, from pictures of both videos
-// at a quarter, half and three quarters of the shorter one (the same frames
-// of each, as -ss counts from each file's start): place_shown. Throws Cancelled.
+// Decodes 3 frames (at 25%, 50%, 75% of the shorter video) from both videos in
+// parallel and picks the candidate in `placing.places` that matches best.
 Decided decide_by_content(const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& test,
                           const Placing& placing, const CancelToken& cancel,
                           const std::optional<std::string>& source_hwaccel,
                           const std::optional<std::string>& test_hwaccel, const std::string& scale_algorithm) {
     const double duration = std::min(source.duration, test.duration);
     const std::vector<double> times{duration / 4, duration / 2, duration * 3 / 4};
-    // Both videos' pictures at once, as detect_pair's previews: two decoders,
-    // in about half the time. Both are waited for before a cancel is thrown.
+    // Decode both videos concurrently (~2x faster); join before propagating cancellation.
     std::vector<LumaPicture> pictures[2];
     std::exception_ptr errors[2];
     const auto decode = [&](int index, const VideoInfo& info, const std::optional<std::string>& hwaccel) {
@@ -172,9 +154,8 @@ Decided decide_by_content(const std::string& ffmpeg, const VideoInfo& source, co
     decode(1, test, test_hwaccel);
     reference.join();
     cancel.throw_if_cancelled();
-    // Pictures that could not be decoded: not kept (another try may decode them), but among shifts (where the box
-    // stands without them) kept in this process: each later caller of the pair (alignment, the run, stills) would
-    // wait for the same slow decode again
+    // On decode failure, don't persist to disk; for shift checks, cache an
+    // inconclusive result in-memory so later callers don't repeat the slow decode.
     const Decided undecoded{placing.shifts ? std::optional<Placement>(std::in_place) : std::nullopt, false};
     for (const std::exception_ptr& error : errors) {
         if (!error) {
@@ -196,17 +177,13 @@ Decided decide_by_content(const std::string& ffmpeg, const VideoInfo& source, co
         logger.info("Black bars: the pictures to place the test video by could not be decoded");
         return undecoded;
     }
-    // Not kept between sessions where a GPU decoded them while its decoding was being found wrong (as detect_crop's
-    // answers): the run is made again on the CPU
+    // Don't persist across sessions if decoded on a GPU that was distrusted during the run.
     const bool spoiled = (source_hwaccel || test_hwaccel) && gpu_decoding_distrusted().has_value();
     return {place_shown(pictures[0], pictures[1], placing.test_picture, placing.places, placing.shifts), !spoiled};
 }
 
-// decide_by_content's decision, once per pair: kept in this process and in the
-// store (claim_placement), so that neither a later caller nor a later session
-// decodes the pictures again, and a caller deciding it now is waited for.
-// Nothing where the pictures do not say, or none can be had (a raw stream
-// without times, a video of unknown duration). Throws Cancelled.
+// Cached/deduplicated wrapper around decide_by_content. Returns nullopt if
+// either video is unseekable or pictures are inconclusive. Throws Cancelled.
 std::optional<std::size_t> place_by_content(const std::string& ffmpeg, const VideoInfo& source,
                                             const VideoInfo& test, const Placing& placing,
                                             const CancelToken& cancel,
@@ -405,8 +382,7 @@ std::optional<PictureShift> compared_picture_shift(CropMode mode, const VideoInf
         test.scaled_to || !test_crop) {
         return std::nullopt;
     }
-    // The sizes rule out nearly every pair, with no file looked at (the window asks for each finished row): a
-    // shifted encode's frame is smaller than the source's, and the lines of bars it kept were cut to compare it.
+    // Fast size/crop pre-filter before touching the cache (called per finished UI row).
     const auto [source_width, source_height] = source.frame_size();
     const auto [test_width, test_height] = test.frame_size();
     const bool smaller = test_width < source_width || test_height < source_height;

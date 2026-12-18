@@ -24,14 +24,9 @@ namespace vml::app::theme {
 
 namespace {
 
-// A drop-down the pointer is over: marked (vmlHover), so that the style
-// sheet lights its chevron wherever on it the pointer is. The sheet's own
-// :hover on the arrow is only the arrow's, and a :hover on the box itself
-// names the box's state, not the arrow's (Qt joins a selector's states).
-// One box at a time. Its own Leave does not always come (its open list
-// takes the mouse; seen on the test VM: a box chosen from stayed lit), so
-// the mark also goes when the pointer enters any other widget and is not
-// on the box, or the box is hidden.
+// Tracks the hovered QComboBox via the `vmlHover` dynamic property so QSS can highlight the
+// drop-down chevron whenever the cursor is anywhere over the box. Clears the mark on Leave, Hide,
+// or Enter of another widget (popup menus can swallow Leave events).
 class ComboHover : public QObject {
 public:
     using QObject::QObject;
@@ -77,8 +72,7 @@ private:
     QPointer<QComboBox> marked_;
 };
 
-// QComboBox::initStyleOption, which is protected: the option its own
-// paintEvent draws with.
+// Exposes protected QComboBox::initStyleOption.
 struct ComboOption : QComboBox {
     using QComboBox::initStyleOption;
 };
@@ -117,12 +111,8 @@ QString field_text(const QComboBox& combo, const QStyleOptionComboBox& option) {
     return combo.fontMetrics().elidedText(whole, Qt::ElideRight, std::max(0, combo_text_room(combo, option)));
 }
 
-// A drop-down too narrow for its text (a layout squeezed it below its own
-// width, a longer language, a larger text size) shows it cut with "…", and
-// whole in its tooltip, above the tooltip it has. Qt only clips it at the
-// field's edge, with no sign that anything is missing. Only such a box is
-// drawn here, as QComboBox::paintEvent draws it, with the shorter text;
-// every other is left to Qt. An editable one's text is its line edit's.
+// Elides non-editable QComboBox text with "…" when narrower than its content, and prepends the
+// full text to its tooltip (Qt otherwise clips silently at the edit-field edge).
 class ComboText : public QObject {
 public:
     using QObject::QObject;

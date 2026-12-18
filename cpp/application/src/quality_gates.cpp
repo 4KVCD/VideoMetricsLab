@@ -17,8 +17,7 @@ using Json = nlohmann::ordered_json;
 
 constexpr const char* no_weak_segments = "no weak segments";
 
-// The statistic of a metric's summary: its own, else (CVVDP, whose summary
-// has its score and the rest per second) its per-second scores'.
+// Looks up `statistic` on `summary`, falling back to `per_second` for CVVDP.
 std::optional<double> statistic_of(const Json& summary, const std::string& statistic) {
     if (summary.contains(statistic)) {
         return summary_number(summary.at(statistic));
@@ -29,7 +28,7 @@ std::optional<double> statistic_of(const Json& summary, const std::string& stati
     return std::nullopt;
 }
 
-// Why `video` has no score of `metric`: its failure, or its own error.
+// Returns the best available reason why `metric` was not scored for `video`.
 std::string why_not_scored(const GateVideo& video, const std::string& metric) {
     for (const auto& [key, reason] : video.failures) {
         if (key == metric) {
@@ -42,7 +41,7 @@ std::string why_not_scored(const GateVideo& video, const std::string& metric) {
     return "it was not scored";
 }
 
-// Every metric's key, in the registry's order, as --metrics lists them.
+// Comma-separated list of all metric keys in registry order.
 std::string metric_keys() {
     std::string keys;
     for (const MetricDefinition& metric : metrics()) {
@@ -114,7 +113,7 @@ std::vector<GateCheck> gate_checks(const GateVideo& video, const std::map<std::s
         const auto not_applicable = std::find_if(video.not_applicable.begin(), video.not_applicable.end(),
                                                  [&rule](const auto& item) { return item.first == rule.metric; });
         if (not_applicable != video.not_applicable.end()) {
-            check.why = not_applicable->second.why;  // passed: none, which does not fail the gate
+            check.why = not_applicable->second.why;  // Leave `passed` unset so N/A checks don't fail the gate.
             continue;
         }
         const auto found = summary.find(rule.metric);

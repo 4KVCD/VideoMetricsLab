@@ -1,5 +1,4 @@
-// What process_posix.cpp, http_posix.cpp and pipe_posix.cpp need of a pipe's
-// ends on Linux and macOS.
+// Shared POSIX pipe helpers for process_posix.cpp, http_posix.cpp, and pipe_posix.cpp.
 #pragma once
 
 #include <fcntl.h>
@@ -8,11 +7,9 @@
 
 namespace vml::platform {
 
-// pipe(), neither of whose ends survives into another program (close on
-// exec). On Linux the pipe is made so; elsewhere it is so a moment later,
-// and a program started meanwhile gets none of this process's descriptors
-// but those meant for it (ChildProcess::start). False, with errno set, where
-// none could be made.
+// Creates a pipe with FD_CLOEXEC set on both ends (atomically via pipe2 on
+// Linux; via fcntl on macOS, where ChildProcess::start also uses
+// POSIX_SPAWN_CLOEXEC_DEFAULT). Returns false with errno set on failure.
 inline bool make_private_pipe(int (&ends)[2]) {
 #ifdef __linux__
     return pipe2(ends, O_CLOEXEC) == 0;
@@ -27,10 +24,9 @@ inline bool make_private_pipe(int (&ends)[2]) {
 #endif
 }
 
-// A write to `writer` once its reader is gone fails (EPIPE) instead of ending
-// this process with SIGPIPE. Where a descriptor has no such flag (Linux), the
-// signal is ignored in the whole process; programs get it back
-// (posix_spawnattr_setsigdefault).
+// Configures `writer` so writing to a broken pipe returns EPIPE instead of
+// killing the process with SIGPIPE (uses F_SETNOSIGPIPE on macOS; ignores
+// SIGPIPE process-wide on Linux, with ChildProcess restoring SIGPIPE default).
 inline void fail_writes_without_reader([[maybe_unused]] int writer) {
 #ifdef F_SETNOSIGPIPE
     fcntl(writer, F_SETNOSIGPIPE, 1);

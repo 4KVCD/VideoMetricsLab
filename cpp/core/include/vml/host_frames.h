@@ -1,8 +1,5 @@
-// The app's decoders' pictures for scorers that read them in system memory
-// (PairScorer::add_planes): where the software decoder holds them, or
-// downloaded into a buffer. The VMAF passes whose pictures do not stay on the
-// GPU feed their scorers this way (score_decoded_v1 in vmaf_v1_pass.cpp,
-// score_decoded in gpu_vmaf.cpp).
+// Host-memory frame delivery from in-app decoders to scorers reading host
+// planes (PairScorer::add_planes), used when GPU handover is not active.
 #pragma once
 
 #include <cstdint>
@@ -15,28 +12,21 @@
 
 namespace vml {
 
-// One video's pictures: read where the software decoder holds them
-// (GpuFrameStream::gives_planes), or downloaded into a buffer of this one's,
-// which for NVIDIA's decoder is page-locked while this lives
-// (GpuFrameStream::pin): the GPU then copies a picture into it by itself,
-// where into pageable memory the driver copies it again on the CPU (a 4K
-// 10-bit frame: 5.3 ms). vvdec-vulkan's GPU copies them into the stream's
-// own imported buffer (GpuFrameStream::importable_buffer). Made after its
-// stream, so that it goes first.
+// Host-plane accessor for one GpuFrameStream: either lends software-decoder
+// planes directly or downloads GPU frames into a page-locked/imported host
+// buffer for fast DMA. Must be destroyed before its `stream`.
 class HostFrames {
 public:
-    // `plan` is the stream's.
     HostFrames(GpuFrameStream& stream, const DecodePlan& plan);
     ~HostFrames();
     HostFrames(const HostFrames&) = delete;
     HostFrames& operator=(const HostFrames&) = delete;
 
-    // Whether the pictures are downloaded, rather than read where they are.
+    // True if frames are downloaded into a buffer rather than lent in place.
     bool downloads() const { return !target_.empty(); }
 
-    // The planes of the slot's picture (its luma alone, for a plan of the luma
-    // alone), downloaded first where it is not read in place. They are valid
-    // until the slot is given back, or the next take.
+    // Returns FramePlanes for `slot` (downloading if needed); valid until the
+    // slot is released or the next take().
     FramePlanes take(int slot);
 
 private:
@@ -44,31 +34,27 @@ private:
     PackedFrame packed_;
     bool luma_only_ = false;
     std::vector<std::uint8_t> buffer_;
-    std::span<std::uint8_t> target_;  // where pictures are downloaded: buffer_, or the stream's importable buffer
+    std::span<std::uint8_t> target_;  // download destination (buffer_ or stream's importable buffer)
     bool pinned_ = false;
 };
 
-// Both videos' pictures, pair by pair, for a GPU scorer and the metrics
-// beside it: the two downloads at the same time where both are downloaded and
-// the decoders allow it (downloads_at_once), the source's on a side thread;
-// then the two scorers read the planes at the same time, the one beside on
-// the side thread.
+// Paired host-frame downloader and scorer dispatcher: overlaps dual downloads
+// when decoders allow (downloads_at_once), then feeds `gpu` and `beside`
+// concurrently on a side thread.
 class HostPairs {
 public:
-    // The plans are the streams'.
     HostPairs(GpuFrameStream& reference, const DecodePlan& reference_plan, GpuFrameStream& test,
               const DecodePlan& test_plan);
 
-    // Scores the pair in the slots with `gpu`, and with `beside` too where it
-    // is given. Without `test_read` (a frame neither scores), the test
-    // video's picture is not taken, and they are given no planes for it.
+    // Fetches both slots and submits them to `gpu` and optional `beside`.
+    // When `test_read` is false (unscored frame), skips fetching the test slot.
     void score(int reference_slot, int test_slot, PairScorer& gpu, PairScorer* beside, bool test_read = true);
 
 private:
     HostFrames reference_;
     HostFrames test_;
     bool at_once_ = false;
-    SideThread side_;  // last, so that it goes first: its jobs use the frames
+    SideThread side_;  // declared last so it joins before frames are destroyed
 };
 
 }  // namespace vml

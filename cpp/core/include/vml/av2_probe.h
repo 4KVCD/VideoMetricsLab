@@ -1,8 +1,5 @@
-// An AV2 video's details (VideoInfo), which ffprobe cannot read (av2_stream.h):
-// the size, depth, colour and film grain of its first picture, as splot
-// decodes it, and its frames' count and rate, from its temporal units. The
-// decoding runs in a process of its own (isolated.h, task "av2-probe"), as
-// the app's other native decoding does.
+// Probes AV2 files (unsupported by ffprobe) in an isolated child process using
+// splot to extract dimensions, bit depth, color tags, film grain, frame count, and fps.
 #pragma once
 
 #include <filesystem>
@@ -14,22 +11,17 @@
 
 namespace vml {
 
-// Whether `path` holds AV2 in a form the app reads (IVF, Matroska or WebM,
-// or Section 5 OBUs: av2_stream.h).
+// True if `path` is a supported AV2 container (IVF, Matroska/WebM, or Section 5 OBU).
 bool is_av2_file(const std::filesystem::path& path);
 
-// `path`'s details: codec "av2", format "ivf", "matroska" or "obu" (a
-// Section 5 stream, which has no times: a raw stream, read at the frame rate
-// it is given).
-// Throws ProbeError (ffprobe.h) when it cannot be read or decoded, and
-// Cancelled.
+// Probes `path` via isolated task "av2-probe" (codec "av2", format "ivf"/"matroska"/"obu").
+// Throws ProbeError on decode/read failure or Cancelled if cancelled.
 VideoInfo probe_av2(const std::filesystem::path& path, const CancelToken& cancel);
 
-// The probing process's side (isolated_tasks.cpp's task "av2-probe"): {"path"} in,
-// the details out (av2_info_from).
+// Isolated child-process handler for task "av2-probe" (`{"path"}` -> metadata JSON).
 nlohmann::json av2_probe_task(const nlohmann::json& request);
 
-// The VideoInfo av2_probe_task's result describes.
+// Converts `av2_probe_task()` JSON output into a VideoInfo.
 VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json& result);
 
 }  // namespace vml

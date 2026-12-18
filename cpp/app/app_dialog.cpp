@@ -36,7 +36,7 @@ AppDialog::AppDialog(QWidget* parent, const QString& title) : QDialog(parent) {
 #ifdef _WIN32
     if (TitleBar::wanted()) {
         bar_ = new TitleBar(this, true);
-        bar_->prepare();  // before the native window is made
+        bar_->prepare();  // Must run before the native window handle is created
         outer->addWidget(bar_);
     }
 #endif
@@ -45,12 +45,11 @@ AppDialog::AppDialog(QWidget* parent, const QString& title) : QDialog(parent) {
 }
 
 void AppDialog::showEvent(QShowEvent* event) {
-    // Read before QDialog::showEvent, which clears it: a dialog its maker
-    // has moved stays where it was put.
+    // Check before QDialog::showEvent clears WA_Moved so explicitly positioned dialogs stay put.
     const bool placed = testAttribute(Qt::WA_Moved);
 #ifdef _WIN32
     if (bar_ != nullptr) {
-        bar_->attach();  // the native window is made now
+        bar_->attach();  // Native window handle now exists
     }
 #endif
     QDialog::showEvent(event);
@@ -60,18 +59,15 @@ void AppDialog::showEvent(QShowEvent* event) {
 }
 
 void AppDialog::center_over_parent() {
-    // QDialog centres a dialog on its parent window's mapToGlobal(0, 0).
-    // A maximized window's corner lies a few pixels off its screen, and with
-    // another screen to its left or above, Qt 6.12 maps that point through
-    // the other screen's origin (-2,-2 came back as -928,-421 at 175 %): the
-    // dialog opened at the screen's top-left corner. The parent's frame
-    // geometry needs no mapping. Done after Qt's placement, which it replaces.
+    // Work around a Qt 6.12 multi-monitor bug where QDialog::adjustPosition maps a maximized
+    // parent's slightly off-screen origin (-2, -2) through an adjacent monitor with different DPI.
+    // Using frameGeometry() directly avoids the bad mapping.
     if (parentWidget() == nullptr) {
         return;
     }
     const QWidget* parent = parentWidget()->window();
     if (!parent->isVisible()) {
-        return;  // its geometry may not be its own yet: Qt's placement stands
+        return;  // Parent geometry may not be finalized yet; keep Qt's default placement
     }
     const QRect over = parent->frameGeometry();
     QScreen* screen = QGuiApplication::screenAt(over.center());
@@ -81,22 +77,20 @@ void AppDialog::center_over_parent() {
     if (screen == nullptr) {
         return;
     }
-    // On the parent's screen first, so the move is read at that screen's
-    // scale where the screens' scales differ (as Qt's placement does).
+    // Move to the target screen first so coordinates use that screen's DPI scale.
     if (QWindow* handle = windowHandle(); handle != nullptr && handle->screen() != screen) {
         handle->setScreen(screen);
     }
     const QRect free = screen->availableGeometry();
     QRect own = frameGeometry();
     own.moveCenter(over.center());
-    // Kept on the screen; a dialog taller or wider than it keeps its title
-    // bar and left edge in view.
+    // Clamp inside the screen while keeping the title bar and left edge visible if oversized.
     own.moveRight(std::min(own.right(), free.right()));
     own.moveBottom(std::min(own.bottom(), free.bottom()));
     own.moveLeft(std::max(own.left(), free.left()));
     own.moveTop(std::max(own.top(), free.top()));
     move(own.topLeft());
-    setAttribute(Qt::WA_Moved, false);  // centred again when shown again, as Qt does
+    setAttribute(Qt::WA_Moved, false);  // Re-center on subsequent show() calls, matching Qt default
 }
 
 bool AppDialog::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
@@ -156,8 +150,8 @@ QPixmap message_icon(MessageKind kind, int size, qreal ratio, const QColor& own_
     const bool triangle = kind == MessageKind::warning || kind == MessageKind::danger;
     const qreal line = std::max(1.5, size / 16.0);
 
-    // The shape: a circle, or a triangle with round corners for a warning;
-    // a light wash of the colour with a ring of it, or filled for danger.
+    // Circle for info/question/failure, rounded triangle for warning/danger;
+    // soft wash fill with solid outline, or solid fill for danger.
     QPainterPath shape;
     QRectF glyph_area;
     if (triangle) {
@@ -201,8 +195,7 @@ QPixmap message_icon(MessageKind kind, int size, qreal ratio, const QColor& own_
 
 namespace {
 
-// message_icon's warning, drawn when the icon is painted: in the colours
-// of the theme then, not of when the icon was made.
+// Paints message_icon's warning dynamically so it always matches the active theme.
 class WarningIconEngine : public QIconEngine {
 public:
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode /*mode*/, QIcon::State /*state*/) override {
@@ -233,10 +226,10 @@ void set_button_role(QPushButton* button, MessageButton::Role role) {
     }
 }
 
-// The message's dialog, its answer kept in `answer` as it closes.
+// Builds a message dialog that writes the user's selection into `answer` on close.
 AppDialog* make_message(QWidget* parent, const Message& message, MessageAnswer& answer, QCheckBox*& check) {
     auto* dialog = new AppDialog(parent, message.title);
-    dialog->layout()->setSizeConstraint(QLayout::SetFixedSize);  // as its text needs, not resized
+    dialog->layout()->setSizeConstraint(QLayout::SetFixedSize);  // Fit content without manual resizing
     auto* layout = new QVBoxLayout(dialog->body());
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(14);
@@ -288,7 +281,7 @@ AppDialog* make_message(QWidget* parent, const Message& message, MessageAnswer& 
     const int escape = message.escape_button >= 0 ? message.escape_button : static_cast<int>(buttons.size()) - 1;
     auto* bar = new QHBoxLayout;
     if (!message.details.isEmpty()) {
-        // Shown on asking, above the buttons, as QMessageBox's details were.
+        // Expandable details area above the button row.
         auto* details = new QPlainTextEdit(message.details);
         details->setReadOnly(true);
         details->setFixedHeight(theme::scaled(180));
@@ -319,7 +312,7 @@ AppDialog* make_message(QWidget* parent, const Message& message, MessageAnswer& 
         }
     }
     layout->addLayout(bar);
-    // Esc and the close button: Esc's answer.
+    // Map Esc and window close to the escape button index.
     QObject::connect(dialog, &QDialog::rejected, dialog, [&answer, escape] { answer.button = escape; });
     return dialog;
 }
@@ -337,8 +330,7 @@ MessageAnswer show_message(QWidget* parent, const Message& message) {
 }
 
 AppDialog* message_dialog(QWidget* parent, const Message& message, std::function<void(MessageAnswer)> answered) {
-    // The answer outlives this call: kept by the dialog, which deletes it
-    // with itself.
+    // Heap-allocate answer so it outlives this call; freed when the dialog is destroyed.
     auto* answer = new MessageAnswer;
     QCheckBox* check = nullptr;
     AppDialog* dialog = make_message(parent, message, *answer, check);
@@ -358,17 +350,16 @@ AppDialog* message_dialog(QWidget* parent, const Message& message, std::function
 ColorChoice choose_color(QWidget* parent, const QString& title, const QColor& initial, const QString& reset) {
     AppDialog dialog(parent, title);
     auto* layout = new QVBoxLayout(dialog.body());
-    // Qt's picker as a part of the dialog, its own buttons left out.
+    // Embed Qt's non-native colour picker without its built-in buttons.
     auto* picker = new QColorDialog(initial);
     picker->setWindowFlags(Qt::Widget);
     picker->setOptions(QColorDialog::DontUseNativeDialog | QColorDialog::NoButtons);
     layout->addWidget(picker);
-    // The picker is a dialog too: Esc or Enter inside it closes it alone,
-    // which would leave this one open and empty. Its answer is this one's.
+    // Forward Enter/Esc from the embedded QColorDialog so it doesn't close inside our dialog.
     QObject::connect(picker, &QDialog::accepted, &dialog, &QDialog::accept);
     QObject::connect(picker, &QDialog::rejected, &dialog, &QDialog::reject);
     auto* bar = new QHBoxLayout;
-    constexpr int reset_code = 2;  // done()'s, beside Accepted and Rejected
+    constexpr int reset_code = 2;  // Custom QDialog::done() code alongside Accepted/Rejected
     if (!reset.isEmpty()) {
         auto* back = new QPushButton(reset);
         back->setAutoDefault(false);

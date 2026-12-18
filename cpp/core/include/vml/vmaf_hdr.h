@@ -1,21 +1,8 @@
-// HDR VMAF: Netflix's HDR VMAF models, scored in the app's own process. Each
-// model asks for its pictures in ICtCp (PQ, BT.2020, limited range, 4:2:0,
-// 16 bits) at the display size it was trained on; the pictures the videos
-// give are converted to that first, with libvmaf's own conversion
-// (vmaf_picture_convert, zimg).
-//
-// libvmaf would convert them itself, but one picture after another on the
-// thread that hands them over, which took 87 % of a 4K run (11.5 fps on a
-// Core Ultra 9 285K). The converted pictures' features are calculated on
-// the GPU by VMAF v1's Vulkan engine (HDR VMAF has VMAF v1's four features,
-// with other options), which gives libvmaf's values; or, without it, by
-// libvmaf, which takes pictures already in the model's colours and size as
-// they are. Where the engine calculates all four, it converts the pictures
-// too, from a plan of libvmaf's (vmaf_picture_convert_gpu_plan: zimg's very
-// steps, filters and tables), giving libvmaf's samples bit for bit, which
-// is checked on the first frame. Otherwise HdrScorer converts them on
-// threads of its own, both videos' and several frames' at once, exactly as
-// libvmaf would.
+// In-process HDR VMAF scoring (Netflix HDR VMAF models). Converts inputs to
+// the model's ICtCp (PQ, BT.2020, limited 4:2:0 16-bit) display target and
+// extracts features via the Vulkan VMAF v1 engine (with GPU conversion verified
+// bit-exact on frame 0 against libvmaf's zimg conversion) or multithreaded CPU
+// zimg conversion + libvmaf fallback.
 #pragma once
 
 #include <libvmaf/picture.h>
@@ -39,9 +26,8 @@ class GpuFrameStream;  // gpu_frames.h
 struct GpuPlan;        // gpu_plan.h
 struct PairRequest;    // pair_pass.h
 
-// What an HDR VMAF model asks its pictures to be converted to (its JSON's
-// "conversion_target"): the colours, pixel format and bit depth, and the
-// short side of the display size (1080 or 2160).
+// Conversion target parsed from an HDR VMAF model's "conversion_target" JSON
+// (colour space, pixel format, bit depth, and display short-side: 1080 or 2160).
 struct HdrModelTarget {
     VmafColor colour{};
     VmafPixelFormat pixel_format = VMAF_PIX_FMT_UNKNOWN;
@@ -49,83 +35,53 @@ struct HdrModelTarget {
     unsigned display = 0;
 };
 
-// The target of the model in `file`. Throws LibvmafError when the file is
-// not an HDR VMAF model (no conversion target, or one the app does not read).
+// Reads the conversion target from `file`; throws LibvmafError if not a valid HDR VMAF model.
 HdrModelTarget hdr_model_target(const std::filesystem::path& file);
 
-// How a pair's pictures are coded, the source's and the test video's, for
-// libvmaf's conversion.
+// Source and distorted colour descriptors for libvmaf's HDR picture conversion.
 struct HdrColours {
     VmafColor source{};
     VmafColor distorted{};
 };
 
-// How HDR VMAF is scored (HdrScorer): a plan's part for it (GpuPlan::hdr).
+// HDR VMAF configuration embedded in GpuPlan::hdr.
 struct HdrPart {
     HdrColours colours{};
-    std::string model_file{};  // its model's file, UTF-8 (platform::path_from_text reads it)
-    int threads = 0;           // libvmaf's, where its features are on the CPU (at least 1 are used)
-    // The GPU its features go on where VMAF v1's engine can calculate them (Vulkan's number, -1 for the best one).
-    // Nothing, or an engine that cannot: libvmaf on the CPU.
+    std::string model_file{};  // UTF-8 path to the HDR model file
+    int threads = 0;           // libvmaf thread count for CPU feature fallback (>= 1)
+    // Vulkan GPU ordinal (-1 = auto) for GPU features/conversion; nullopt forces CPU.
     std::optional<int> gpu{};
-    bool speed_on_cpu = false;  // SpEED with libvmaf's CPU code all the same (GpuPlan::speed_on_cpu)
+    bool speed_on_cpu = false;  // run SpEED on CPU even when other features use GPU
 };
 
-// The colours of a pair as HDR VMAF reads them, or why it cannot score the
-// pair. The videos are read as the other metrics read them
-// (with_shared_colours: an untagged video takes the other's tags). The
-// transfer must say PQ: HDR VMAF is made for PQ video, and an HLG or SDR
-// video's score would mean nothing. With PQ, an untagged matrix or untagged
-// primaries are BT.2020's, as PQ video almost always is; matrices other than
-// BT.2020 NCL and BT.709, and primaries other than BT.2020, P3-D65 and
-// BT.709, are refused (libvmaf converts no others). Both are read in the
-// source's range: FFmpeg's chain brings the test video to it, and the app's
-// decoders decode only pairs of the same range (require_same_range).
+// Resolves HDR colour metadata for a pair (sharing missing tags via
+// with_shared_colours() and defaulting untagged PQ matrix/primaries to BT.2020),
+// or returns an error string if non-PQ or using unsupported matrix/primaries.
 std::variant<HdrColours, std::string> hdr_colours(VideoInfo source, VideoInfo distorted);
 
-// What each picture of a pair is converted to, the source's and the test
-// video's: libvmaf's own choice (its conversion_policy.c), so that it takes
-// them as they are. Both are scaled to the size the source's short side
-// scales to at the model's display size, the long side keeping its aspect
-// ratio (rounded to even); a picture already at the display size keeps its
-// size. Each picture's filter is its own: none when its size is kept,
-// bicubic to upscale, lanczos to downscale. Throws std::invalid_argument
-// where libvmaf refuses: a long side over 4x the display size, or two
-// pictures whose orientations or aspect ratios differ (beyond 2 pixels of
-// rounding).
+// Computes source and distorted conversion targets matching libvmaf's
+// conversion_policy.c (scaling short side to `model.display`, bicubic up /
+// lanczos down). Throws std::invalid_argument on >4x display size or aspect mismatch.
 std::array<VmafPictureConvertTarget, 2> hdr_targets(unsigned source_width, unsigned source_height,
                                                     unsigned distorted_width, unsigned distorted_height,
                                                     const HdrModelTarget& model);
 
-// Whether libvmaf takes `picture` as it is for `target` (its
-// vmaf_conversion_policy_picture_matches).
+// True if `picture` already satisfies `target` (vmaf_conversion_policy_picture_matches).
 bool picture_matches(const VmafPicture& picture, const VmafPictureConvertTarget& target);
 
-// The threads HdrScorer converts pictures on, for a PC with `cores` logical
-// cores. With the features on the CPU, a third of them (a picture's
-// conversion takes about a third of the CPU time its features take), at
-// least 1 and at most 12; with them on the GPU, where the conversion is all
-// the CPU does, two thirds, at least 1 and at most 16.
+// Chooses CPU conversion thread count for `cores` logical cores: 1/3 (1..12)
+// when features run on CPU, or 2/3 (1..16) when features run on GPU.
 int hdr_conversion_threads(unsigned cores, bool features_on_gpu);
 
-// Scores HDR VMAF of frame pairs given in order (PairScorer): on the GPU,
-// both pictures converted and scored by the Vulkan engine where it can (the
-// first pair's conversion held to libvmaf's, and a picture with every luma
-// code, with the CPU's conversion from there on at any difference);
-// otherwise both pictures copied into libvmaf pictures tagged with the
-// pair's colours, converted on hdr_conversion_threads threads, one frame on
-// each, each thread with its own conversion of each video, then given to the
-// features' scorer (the GPU's, else libvmaf) in their order.
+// PairScorer for HDR VMAF. Uses Vulkan GPU conversion + features when available
+// (verifying frame 0 and a full-ramp luma check bit-exact against zimg, falling
+// back to CPU conversion on any mismatch), otherwise multithreaded CPU conversion.
 class HdrScorer : public PairScorer {
 public:
-    // Frames of `width` x `height` at `bit_depth`, 4:2:0, scored as `how`
-    // says; every `n_subsample`th frame scored. The log says where the
-    // features are calculated and the pictures converted, and why. With
-    // `shared`, the decoder whose memory the GPU's scorer may share (the
-    // test video's, the source's decoder copying into it too): where the GPU
-    // converts the pictures, add_decoded's pairs are then copied there by the
-    // decoders, never through system memory. Throws LibvmafError, and
-    // std::invalid_argument for a size the model refuses (hdr_targets).
+    // Constructs a scorer for `width` x `height` 4:2:0 frames at `bit_depth`
+    // using `how` and `n_subsample`. If `shared` is provided and GPU conversion
+    // is active, add_decoded() copies frames directly on-GPU. Throws LibvmafError
+    // or std::invalid_argument (invalid target dimensions).
     HdrScorer(int width, int height, int bit_depth, const HdrPart& how, int n_subsample,
               GpuFrameStream* shared = nullptr);
     ~HdrScorer() override;
@@ -136,18 +92,14 @@ public:
     void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
     void add_planes(const FramePlanes& reference, const FramePlanes& distorted) override;
 
-    // Whether add_decoded's pairs reach the GPU without a download (made
-    // with `shared`, the GPU converting the pictures). Until the first pair's
-    // conversion check, which may turn it off.
+    // True if add_decoded() can copy directly on-GPU without host download.
     bool takes_decoded() const;
 
-    // One more pair held by the decoders: copied on the GPU where
-    // takes_decoded, else downloaded whole and given to add_planes. The first
-    // pair is downloaded either way, to check the GPU's conversion.
+    // Submits a decoded frame pair (copied on-GPU if takes_decoded(), else downloaded;
+    // frame 0 is always downloaded to verify GPU conversion bit-exactness).
     void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
 
-    // The frames scored (every n_subsample-th) and their scores under
-    // "vmaf_hdr", each kept to 6 decimals.
+    // Returns scored frame indices and "vmaf_hdr" scores rounded to 6 decimals.
     PairScores finish() override;
 
 private:
@@ -155,12 +107,8 @@ private:
     std::unique_ptr<State> state_;
 };
 
-// HDR VMAF of a plan with backend "hdr" (HdrScorer, made from
-// GpuPlan::hdr), both videos of `request` decoded in this
-// process as whole frames (PairStreams), as score_decoded_v1 (vmaf_v1_pass.h)
-// decodes them. Where the decoders and Vulkan share GPU memory and the GPU
-// converts the pictures, the decoders copy them there; otherwise they are
-// read in system memory. Throws as score_decoded_v1 does.
+// Executes an HDR VMAF plan using in-process PairStreams decoding (GPU-shared
+// copy when GPU conversion is active, otherwise host frames).
 PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan);
 
 }  // namespace vml

@@ -34,8 +34,7 @@ void SoundQueue::drop(std::size_t frames) {
     const std::size_t silent = std::min(frames, silent_frames_);
     silent_frames_ -= silent;
     start_ += (frames - silent) * frame_bytes_;
-    // The samples given are let go of only once they are half of them, not
-    // at every buffer.
+    // Compact the sample buffer lazily once more than half has been consumed.
     if (start_ > samples_.size() / 2) {
         samples_.erase(samples_.begin(), samples_.begin() + static_cast<std::ptrdiff_t>(start_));
         start_ = 0;

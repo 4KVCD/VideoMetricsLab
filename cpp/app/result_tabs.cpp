@@ -16,16 +16,14 @@
 #include "vml/options.h"
 #include "vml/still_pairs.h"
 
-// The text is app::tr's (i18n.h): inside a QObject, a bare tr() is Qt's own,
-// which shows the English.
+// Use app::tr (from i18n.h) rather than bare QObject::tr(), which falls back to English.
 namespace vml::app {
 
 std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_data,
                                                            const std::optional<VideoInfo>& reference) {
-    // One entry for a row, scored or not.
+    // Build a Video Compare entry for a row whether or not it has been scored.
     if (const std::shared_ptr<CompletedRun>& run = row_data.completed_run) {
-        // A finished run knows the geometry it really used, with the black
-        // bars it found.
+        // A completed run already has the exact geometry and detected black-bar crops.
         FrameComparison comparison = FrameComparison::from_result(run->result);
         comparison.source_info = reference ? *reference : run->result.source_info;
         comparison.distorted_info = row_data.video_info ? *row_data.video_info : run->result.distorted_info;
@@ -36,16 +34,15 @@ std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_da
                                     row_data.frame_identity};
     }
     if (!reference) {
-        return std::nullopt;  // nothing to compare against yet
+        return std::nullopt;  // No reference loaded yet
     }
     const VmafOptions& options = row_data.options;
     const std::optional<ResampleTarget>& resample = options.resample_test;
     if (!resample && !row_data.video_info) {
-        return std::nullopt;  // the test file has not been read yet
+        return std::nullopt;  // Test file probe has not finished yet
     }
-    // The crops a run applies are known only once it has run: auto
-    // detection measures the video. None and Manual are known now, so they
-    // are exact; auto is previewed uncropped, and says so.
+    // Auto-detected crops are only known after a run; preview auto-crop modes uncropped
+    // with a notice, while None and Manual crops are applied exactly.
     FrameComparison comparison;
     comparison.source_info = *reference;
     comparison.distorted_info = resample ? *reference : *row_data.video_info;
@@ -61,12 +58,12 @@ std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_da
     if (options.crop_mode == CropMode::manual) {
         try {
             comparison.source_crop = box_from_edges(options.manual_source_crop, comparison.source_info, "the source");
-            // A resolution test's test video is the source's own picture.
+            // Resolution tests compare the source against a resampled version of itself.
             comparison.distorted_crop =
                 resample ? comparison.source_crop
                          : box_from_edges(options.manual_test_crop, comparison.distorted_info, "the test video");
         } catch (const CropEntryError&) {
-            // Shown uncropped: the row's run says why the crop cannot be cut.
+            // Preview uncropped; running the row will report the invalid crop error.
             comparison.source_crop.reset();
             comparison.distorted_crop.reset();
         }
@@ -80,9 +77,8 @@ GraphPanel::Run graph_run_of(const std::shared_ptr<CompletedRun>& run) {
 }
 
 ResultTabs::ResultTabs(Window window) : window_(std::move(window)) {
-    // A metric chosen on any of the three tabs (Metric Graphs' is the one
-    // shown next time). Metric Graphs says one only when its own metric tab
-    // changes, which needs a scored line: none while the window is built.
+    // Keep metric selection in sync across the three result tabs. Metric Graphs only
+    // emits metric_changed once it has a scored line, so nothing fires during construction.
     connect(&window_.graph, &GraphPanel::metric_changed, this,
             [this](const QString& key) { metric_chosen(tab_graph, key.toStdString()); });
     connect(&window_.worst, &WorstFramesTab::metric_chosen, this,
@@ -92,10 +88,8 @@ ResultTabs::ResultTabs(Window window) : window_(std::move(window)) {
 }
 
 void ResultTabs::metric_chosen(int from, const std::string& key) {
-    // A metric chosen on Worst Frames or Video Compare, with Synchronize
-    // metric focus across tabs: Metric Graphs' too, and the one shown next
-    // time; then the other tab's (shown there where a line or the pair has
-    // it). Metric Graphs' own is remembered either way.
+    // Persist Metric Graphs' choice unconditionally; persist and propagate Worst Frames
+    // and Video Compare choices only when cross-tab metric sync is enabled.
     Settings& settings = window_.settings;
     if (from != tab_graph && !settings.sync_metric_across_tabs) {
         return;
@@ -103,7 +97,7 @@ void ResultTabs::metric_chosen(int from, const std::string& key) {
     settings.graph_metric = key;
     window_.settings_changed();
     if (from != tab_graph) {
-        window_.graph.set_preferred_metric(key);  // says it back (metric_changed) where a line shows it
+        window_.graph.set_preferred_metric(key);  // Emits metric_changed if a line has this metric
     }
     if (!settings.sync_metric_across_tabs) {
         return;
@@ -132,21 +126,16 @@ void ResultTabs::opened(int index) {
 }
 
 void ResultTabs::prepare_video_compare(int index) {
-    // Ctrl+Tab and Ctrl+Shift+Tab reach Video Compare from the tabs beside
-    // it without the pointer crossing its tab, so those tabs prepare its
-    // playback as the pointer over its tab does (released again if it is not
-    // opened within FrameComparePanel's release_after_ms): its first pair
-    // then comes about 125 ms after it opens rather than about 285 ms. Worst
-    // Frames is beside it since it became a tab, and its double-click opens
-    // a frame there; Metric Graphs, one tab further, opens frames there too.
+    // Pre-warm Video Compare playback when switching to adjacent tabs or tabs that jump
+    // into Video Compare (Worst Frames, Metric Graphs, Bitrate Viewer), since keyboard
+    // navigation bypasses tab hover. Playback releases automatically after release_after_ms.
     if (index == tab_graph || index == tab_worst_frames || index == tab_bitrate) {
         window_.compare.prepare_playback();
     }
 }
 
 void ResultTabs::sync_worst_frames() {
-    // The graph's lines, every row's result among them (sync_graph), as
-    // the tab's videos, and the frames highlighted there.
+    // Refresh Metric Graphs first so Worst Frames mirrors its current lines and highlighted range.
     sync_graph();
     GraphPanel& graph = window_.graph;
     std::vector<WeakFramesVideo> videos;
@@ -158,10 +147,8 @@ void ResultTabs::sync_worst_frames() {
 }
 
 void ResultTabs::sync_graph() {
-    // Every row's result on the graph. add_runs updates a line of the same
-    // identity rather than adding another, leaves one already showing its
-    // result alone, and brings the table up to date once, so this is safe at
-    // every visit to the tab.
+    // Sync every scored row to Metric Graphs. add_runs() updates matching identities in
+    // place and skips unchanged results, so calling this on every tab visit is cheap.
     std::vector<GraphPanel::Run> runs;
     for (const std::shared_ptr<RowData>& row_data : window_.rows) {
         if (const std::shared_ptr<CompletedRun>& run = row_data->completed_run) {
@@ -172,7 +159,7 @@ void ResultTabs::sync_graph() {
 }
 
 void ResultTabs::add_to_graph(const std::vector<std::shared_ptr<CompletedRun>>& runs) {
-    // The runs on the graph; the tab open stays.
+    // Add runs to Metric Graphs without switching the active tab.
     std::vector<GraphPanel::Run> lines;
     for (const std::shared_ptr<CompletedRun>& run : runs) {
         lines.push_back(graph_run_of(run));
@@ -182,10 +169,10 @@ void ResultTabs::add_to_graph(const std::vector<std::shared_ptr<CompletedRun>>& 
 
 void ResultTabs::show_in_video_compare(const std::string& identity, int frame, const WorstFrameList& list) {
     FrameComparePanel& compare = window_.compare;
-    sync_frame_compare();  // the rows' pairs as they are now
+    sync_frame_compare();  // Ensure Video Compare has the latest row pairs
     switch (compare.open_at(identity, frame)) {
     case FrameComparePanel::OpenAt::shown: {
-        // Worst frames' list, from the stop opened, to step through there.
+        // Attach the Worst Frames list starting at the selected frame so the user can step through it.
         const auto stop = std::find_if(list.stops.begin(), list.stops.end(),
                                        [frame](const WorstFrameList::Stop& each) { return each.frame == frame; });
         if (stop == list.stops.end()) {
@@ -196,10 +183,9 @@ void ResultTabs::show_in_video_compare(const std::string& identity, int frame, c
         window_.tabs.setCurrentIndex(tab_frame_compare);
         return;
     }
-    // Why the click did nothing, where the window says so (the tab bar's
-    // indicator, fading): no window to close.
+    // Show a non-blocking status notice explaining why the frame could not be opened.
     case FrameComparePanel::OpenAt::no_pair:
-        // A line added from a results file, or one whose row is gone.
+        // Occurs for imported graph lines or rows that were removed from the Videos tab.
         window_.notify_info(app::tr("Video Compare shows the videos of the Videos tab: this line's video is not one "
                                     "of them. Add it there to see its frames."));
         return;
@@ -212,13 +198,9 @@ void ResultTabs::show_in_video_compare(const std::string& identity, int frame, c
 }
 
 void ResultTabs::sync_frame_compare() {
-    // Every row of the table the tab can show, in the table's order: not
-    // only scored rows, on purpose. Seeing a source and an encode side by
-    // side is useful in itself: to check framing, to find a scene worth
-    // measuring, or to see whether an encode is the same content at all,
-    // before a feature-length calculation. Metric Graphs lists its lines in
-    // the table's order too: called after every change to the rows, this
-    // keeps both in step with it.
+    // Populate Video Compare with every displayable row (including unscored rows, so users
+    // can inspect framing or check alignment before running a long calculation), and align
+    // Metric Graphs' line order with the Videos table.
     frame_compare_sync_due_ = false;
     std::vector<FrameComparisonEntry> entries;
     std::vector<std::string> graph_order;
@@ -233,14 +215,13 @@ void ResultTabs::sync_frame_compare() {
     window_.compare.set_runs(std::move(entries));
     sync_video_looks();
     window_.graph.set_order(std::move(graph_order));
-    window_.rows_shown();  // the rows removed, reordered or given a new reference
+    window_.rows_shown();  // Notify listeners (e.g. RememberedVideos) of the updated row list
 }
 
 void ResultTabs::sync_video_looks() {
-    // The videos' looks follow the list: each row its slot, the reference
-    // gray. Each row by the path its line's look is asked by (color_path):
-    // its result's once scored; else its own path, or for a scale direction
-    // companion the video it compares the other way.
+    // Assign VideoColors slots in table order (reference gets gray) using the same path
+    // key each graph line looks up: result color_path once scored, media_path for
+    // scale-direction companions, or the row's own path otherwise.
     const RowsModel& rows = window_.rows;
     std::vector<std::filesystem::path> tests;
     for (const std::shared_ptr<RowData>& row_data : rows) {
@@ -258,8 +239,8 @@ void ResultTabs::sync_video_looks() {
 }
 
 void ResultTabs::sync_frame_compare_soon() {
-    // The looks at once: a lookup before the sync (a saved result found, a
-    // bitrate read) would otherwise give a slot by who asked first.
+    // Update video colors immediately so any saved-score or bitrate lookup before the
+    // deferred sync gets the right slot rather than first-come-first-served.
     sync_video_looks();
     if (frame_compare_sync_due_) {
         return;

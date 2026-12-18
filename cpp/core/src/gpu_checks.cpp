@@ -26,16 +26,13 @@
 namespace vml {
 namespace {
 
-// How many answers are kept: enough for each check on each GPU of a PC and a
-// driver switched back to, while the file stays a few KB.
+// Max cached GPU probe answers kept on disk (LRU cap).
 constexpr std::size_t kept_answers = 16;
 
-// Saves and deletions of this process, one at a time: the checks run on
-// threads of their own, and each save reads the file, adds to it and writes
-// it back.
+// Serializes read-modify-write access to gpu_checks.json across probe threads.
 std::mutex file_mutex;
 
-// A file's path, size and time written, or null when it cannot be read.
+// Returns [path, size, modified_ns] for `file`, or null if unreadable.
 nlohmann::json stamp(const std::filesystem::path& file) {
     const std::optional<platform::FileStamp> read = platform::file_stamp(file);
     return read ? nlohmann::json{platform::path_text(file), read->size, read->modified_ns} : nlohmann::json(nullptr);
@@ -73,9 +70,7 @@ nlohmann::json saved_answers(const std::filesystem::path& file) {
     return content["answers"];
 }
 
-// The environment variables that steer which GPUs and drivers the checks
-// use: the Vulkan loader's (VK_), the app's, the GPU makers' device lists,
-// and VMAF v1's test switches.
+// Collects environment variables that affect GPU/driver selection or test behavior.
 nlohmann::json steering_environment() {
     nlohmann::json values = nlohmann::json::array();
     for (const char* prefix : {"VK_", "VMAF_FAST_TEST_"}) {
@@ -110,11 +105,8 @@ nlohmann::json check_files() {
     return files;
 }
 
-// What the checks' answers depend on in this process, other than the check
-// itself: the app, its GPU files, the GPUs and their drivers, the
-// environment. Nothing where the GPUs and drivers cannot be told apart. Read
-// once: it holds no Vulkan or CUDA, only what the system lists, and up to
-// five checks ask for it.
+// Captures machine fingerprint (app build, GPU binaries, adapters, drivers,
+// Vulkan manifests, steering env vars) once per process without loading Vulkan/CUDA.
 const std::optional<nlohmann::json>& this_pc() {
     static const std::optional<nlohmann::json> pc = []() -> std::optional<nlohmann::json> {
         const std::optional<platform::GpuDriverFacts> facts = platform::gpu_driver_facts();
@@ -150,9 +142,8 @@ nlohmann::json vulkan_manifest_stamps(const std::vector<std::filesystem::path>& 
         add_library_paths(nlohmann::json::parse(in, nullptr, false), libraries);
         nlohmann::json library_stamps = nlohmann::json::array();
         for (const std::string& library : libraries) {
-            // A path with a folder is relative to the manifest's; a bare
-            // name is found by the system's search, and only its name is
-            // known.
+            // Relative paths with a directory are resolved against the manifest folder;
+            // bare library names are recorded as-is.
             const std::filesystem::path path = platform::path_from_text(library);
             library_stamps.push_back(path.has_parent_path() ? stamp(manifest.parent_path() / path)
                                                             : nlohmann::json(library));
@@ -184,8 +175,7 @@ bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer) {
 }
 
 std::optional<nlohmann::json> saved_gpu_check(const std::filesystem::path& file, const nlohmann::json& key) {
-    // Not while this process writes the file: on Windows, a file held open
-    // cannot be replaced, and the other check's pass would not be saved.
+    // Lock reads too so Windows doesn't reject atomic replacement while another thread reads.
     const std::lock_guard lock(file_mutex);
     for (const nlohmann::json& entry : saved_answers(file)) {
         if (entry.is_object() && entry.value("key", nlohmann::json()) == key && entry.contains("answer")) {
@@ -245,9 +235,8 @@ nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const
 }
 
 namespace {
-// Set once, never cleared: a check that found Vulkan working is never asked again in this process (only failures
-// are: forget_failed_gpu_vmaf_probe, forget_failed_v1_probe, Vship's stale failures). Atomic, read without a lock:
-// the GPU pass reads it as a task starts, while a probe may hold its own lock.
+// Monotonic process-wide flag set once any Vulkan probe succeeds; atomic so
+// scoring passes can read it lock-free while other probes hold their locks.
 std::atomic<bool> vulkan_proven_here{false};
 }  // namespace
 

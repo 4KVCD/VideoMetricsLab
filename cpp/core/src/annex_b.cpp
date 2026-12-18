@@ -1,6 +1,5 @@
-// H.264's NAL units read from an Annex B packet (annex_b.h): its
-// recovery points, whether a picture opens cleanly, what kind of keyframe a
-// packet holds, and the parameter sets of a configuration.
+// H.264/HEVC/VVC Annex B NAL unit parsing: recovery points, clean random-access
+// detection, keyframe classification, and avcC parameter-set extraction (annex_b.h).
 
 #include "vml/annex_b.h"
 
@@ -21,7 +20,7 @@ bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet) {
     bool exact = false;
     for_each_nal_unit(packet, NalCodec::h264, [&](const NalUnit& unit) {
         if (unit.type == h264_unit::slice || unit.type == h264_unit::idr_slice) {
-            return false;  // only an SEI before the picture's first slice is its own
+            return false;  // only SEIs preceding the first slice apply to this picture
         }
         if (unit.type != h264_unit::sei) {
             return true;
@@ -30,7 +29,7 @@ bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet) {
         const std::vector<std::uint8_t> rbsp = without_emulation_prevention(unit_bytes(packet, unit).subspan(1));
         for_each_sei_message(rbsp, [&](std::size_t type, Bytes message) {
             if (type != recovery_point) {
-                return type != 0x80;  // taken for the trailing bits, which end the messages
+                return type != 0x80;  // 0x80 marks rbsp_trailing_bits at end of SEI payload
             }
             found = true;
             BitReader bits(message);
@@ -50,7 +49,7 @@ std::string keyframe_kind(std::string_view codec, const std::vector<std::uint8_t
     if (!units) {
         return "keyframe";
     }
-    std::optional<int> slice;  // the picture's first, on any layer
+    std::optional<int> slice;  // first slice NAL type on any layer
     for_each_nal_unit(packet, *units, [&](const NalUnit& unit) {
         if (is_slice(*units, unit.type)) {
             slice = unit.type;
@@ -79,7 +78,7 @@ std::string keyframe_kind(std::string_view codec, const std::vector<std::uint8_t
 
 namespace {
 
-// The first slice of an H.264 packet's picture.
+// Classification of the first slice in an H.264 packet.
 struct FirstSlice {
     bool idr = false;
     bool intra = false;
@@ -95,8 +94,8 @@ FirstSlice h264_first_slice(Bytes packet) {
         if (unit.type != h264_unit::slice) {
             return true;
         }
-        // Its first slice's type (7.3.3: first_mb_in_slice, then slice_type): I (2, 7) or SI (4, 9). In its first
-        // bytes, so that the rest of a large slice is not read.
+        // Parse H.264 slice header (7.3.3: first_mb_in_slice, slice_type): I (2, 7) or SI (4, 9).
+        // Only the first 16 bytes are needed, avoiding copying large slice payloads.
         constexpr std::size_t header_bytes = 16;
         const Bytes start = packet.first(std::min(packet.size(), unit.at + 1 + header_bytes));
         const std::vector<std::uint8_t> rbsp = without_emulation_prevention(unit_bytes(start, unit).subspan(1));
@@ -141,7 +140,7 @@ std::span<const std::uint8_t> h264_sets_before_picture(std::span<const std::uint
     std::size_t end = packet.size();
     for_each_nal_unit(packet, NalCodec::h264, [&](const NalUnit& unit) {
         if (unit.type == h264_unit::slice || unit.type == h264_unit::idr_slice) {
-            end = unit.at - 3;  // its start code
+            end = unit.at - 3;  // exclude slice's 3-byte start code
             return false;
         }
         sps = sps || unit.type == h264_unit::sps;
@@ -157,17 +156,16 @@ bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
 
 std::vector<unsigned char> h264_parameter_sets(const std::vector<unsigned char>& extradata) {
     if (is_annex_b(extradata)) {
-        return extradata;  // a raw or MPEG-TS stream's
+        return extradata;  // already Annex B (raw or MPEG-TS)
     }
-    // avcC (ISO 14496-15): version 1, profile, compatibility, level, length
-    // size; then a count of SPS (low 5 bits), each a 2-byte length and its
-    // bytes; then a count of PPS, each the same.
+    // Parse ISO 14496-15 avcC: 5-byte header, then SPS list (count in low 5 bits)
+    // and PPS list (8-bit count), each entry prefixed by a 2-byte big-endian length.
     if (extradata.size() < 6 || extradata[0] != 1) {
         return {};
     }
     std::vector<unsigned char> sets;
     std::size_t at = 5;
-    for (const int count_mask : {0x1F, 0xFF}) {  // the SPS, then the PPS
+    for (const int count_mask : {0x1F, 0xFF}) {  // SPS list, then PPS list
         if (at >= extradata.size()) {
             return {};
         }

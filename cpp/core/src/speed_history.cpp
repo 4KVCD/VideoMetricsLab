@@ -20,7 +20,7 @@ namespace vml {
 
 namespace {
 
-// 2: samples carry their machine (1 had none: read as no history).
+// Format v2 tags each sample with its machine; v1 had no machine field and is ignored.
 constexpr int speeds_format = 2;
 
 bool is_plane(const std::string& key) {
@@ -34,10 +34,10 @@ double median(std::vector<double> values) {
     return values.size() % 2 == 1 ? values[middle] : (values[middle - 1] + values[middle]) / 2.0;
 }
 
-// The seconds a frame of `pixels` takes by `samples`: the median of those at the pixel count nearest to it, scaled by
-// the ratio of the two counts.
+// Estimates seconds per frame for `pixels` by taking the median of samples at the
+// closest resolution (by pixel-count ratio) and scaling linearly with pixel count.
 double scaled_to(const std::vector<SpeedSample>& samples, long long pixels) {
-    // The nearest pixel count by ratio (1080p is as far from 4K as 540p from 1080p).
+    // Compare resolutions in log space so 1080p is equidistant from 4K and 540p.
     long long nearest = 0;
     double distance = std::numeric_limits<double>::infinity();
     for (const SpeedSample& sample : samples) {
@@ -56,7 +56,7 @@ double scaled_to(const std::vector<SpeedSample>& samples, long long pixels) {
     return median(std::move(at_nearest)) * static_cast<double>(pixels) / static_cast<double>(nearest);
 }
 
-// What a pass is known by: each of its metrics with its place, in one order ("psnr:cpu vmaf:gpu").
+// Canonical pass identifier: sorted "metric:device" pairs (e.g., "psnr:cpu vmaf:gpu").
 std::string pass_key(std::vector<std::pair<std::string, Device>> metrics) {
     std::sort(metrics.begin(), metrics.end());
     std::string name;
@@ -126,7 +126,7 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
         }
         const std::string made_on = speed_machine(machine, pass.on);
         if (made_on.empty()) {
-            continue;  // on a device whose model isn't known: no speed to keep for it
+            continue;  // Unknown device model; cannot attribute this sample.
         }
         const double each = seconds / static_cast<double>(pass.frames) / static_cast<double>(keys.size());
         for (const std::string& key : keys) {
@@ -137,7 +137,7 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
 
 std::optional<double> SpeedHistory::seconds_per_frame(const std::string& key, Device on, long long pixels,
                                                       const MachineFacts& machine) const {
-    // Only this machine's samples: its device first, else its other device.
+    // Use only this machine's samples: prefer the requested device, fall back to the other.
     const Device other = on == Device::gpu ? Device::cpu : Device::gpu;
     const std::string here = speed_machine(machine, on);
     const std::string there = speed_machine(machine, other);
@@ -172,7 +172,7 @@ nlohmann::json SpeedHistory::to_json() const {
 nlohmann::json SpeedHistory::json_of(const Samples& from) {
     nlohmann::json samples = nlohmann::json::object();
     for (const auto& [which, kept] : from) {
-        // A metric and device's machines, one after another in one list.
+        // Flatten samples across machines into one array per (metric, device).
         nlohmann::json& list = samples[std::get<0>(which)][std::string(device_text(std::get<1>(which)))];
         if (!list.is_array()) {
             list = nlohmann::json::array();
@@ -186,15 +186,14 @@ nlohmann::json SpeedHistory::json_of(const Samples& from) {
 
 SpeedHistory SpeedHistory::from_json(const nlohmann::json& data) {
     SpeedHistory history;
-    // Anything else (another format, a value of the wrong type, a file cut
-    // short) reads as no history: the next run's samples start it again.
+    // Treat unsupported versions, malformed fields, or truncated files as empty history.
     if (!data.is_object() || !data.contains("format") || !data["format"].is_number_integer() ||
         data["format"].get<long long>() != speeds_format || !data.contains("samples") ||
         !data["samples"].is_object()) {
         return history;
     }
     read_into(history.samples_, data["samples"]);
-    if (data.contains("passes") && data["passes"].is_object()) {  // not from before they were kept
+    if (data.contains("passes") && data["passes"].is_object()) {  // Optional: absent in older v2 files.
         read_into(history.passes_, data["passes"]);
     }
     return history;
@@ -243,9 +242,9 @@ bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const
     if (added.empty()) {
         return false;
     }
-    // Only a history read, or a file not there, is written over: not one there that couldn't be read (held by
-    // antivirus or a backup), which would lose every sample, nor one of a later format than this version's, which it
-    // would cut down to its own. (One of an earlier format or damaged reads as none, and starts again.)
+    // Only overwrite speeds.json if it was readable or missing. Avoid clobbering an unreadable
+    // file (e.g., locked by antivirus) or downgrading a newer schema written by a later version.
+    // Older-format or corrupt files are treated as empty and rebuilt.
     const std::optional<std::string> text = platform::read_file(file);
     std::error_code unknown;
     if (!text && (std::filesystem::exists(file, unknown) || unknown)) {

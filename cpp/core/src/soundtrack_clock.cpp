@@ -9,9 +9,8 @@ std::optional<double> SoundtrackClock::poll(std::optional<double> reading, doubl
         reading_ms_.reset();
         return std::nullopt;
     }
-    // Don't carry on from the moment a poll saw the clock step: playback then
-    // falls up to a frame behind, and catches up by showing two frames at
-    // once.
+    // Extrapolate from the previous reported position rather than the time the clock stepped;
+    // otherwise playback falls up to a frame behind and catches up by jumping two frames at once.
     const double position = *reading;
     reading_ms_ = position - offset_ms_;
     if (playing_ && last_reading_ && position - *last_reading_ >= 5 && position - *last_reading_ < step_ms_) {
@@ -34,8 +33,7 @@ std::optional<double> SoundtrackClock::poll(std::optional<double> reading, doubl
 
 void SoundtrackClock::set_playing(bool playing) {
     if (playing != playing_) {
-        // Carried on from the position given before a pause, it would jump
-        // a whole step.
+        // Reset interpolation so resuming from pause does not jump forward by a full step.
         restart();
     }
     playing_ = playing;

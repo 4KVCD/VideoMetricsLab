@@ -101,7 +101,7 @@ void read_by_the_app(const VideoToRead& video, const std::string& decoder, const
         feed.emplace(video.info, luma, decoder, video.ffmpeg, video.ffprobe, cancel);
     } catch (const GpuFeedFailed& error) {
         if (error.gpu_decoder()) {
-            throw;  // its process crashed
+            throw;  // The decoder child process crashed.
         }
         throw GpuDecodeUnavailableError(error.what(), decoder);
     } catch (const FilmGrainRefusal& error) {
@@ -116,8 +116,8 @@ void read_by_the_app(const VideoToRead& video, const std::string& decoder, const
             prints.add(picture, plan.bit_depth, !video.info.full_range());
         }
     } catch (const platform::PipeError&) {
-        // Its process has ended already: finish() says why
-    }  // closed: a feeding still writing ends
+        // Decoder process already exited; finish() reports why.
+    }  // Closing the pipe signals any writer still running to stop.
     feed->finish();
     cancel.throw_if_cancelled();
     const std::vector<long long> fed = feed->fed_per_window();
@@ -130,7 +130,7 @@ void read_by_the_app(const VideoToRead& video, const std::string& decoder, const
 bool read_by_ffmpeg(const VideoToRead& video, const std::vector<FrameRun>& runs, const std::optional<RangeSeek>& seek,
                     const ReadSize& size, RunPrints& prints, const CancelToken& cancel) {
     std::string filters;
-    long long wanted = 0;  // the frames handed over, to_the_end where a run is
+    long long wanted = 0;  // Total frames to output, or to_the_end if any run is unbounded.
     for (const FrameRun& run : runs) {
         wanted = run.end == to_the_end || wanted == to_the_end ? to_the_end : wanted + run.length();
     }
@@ -151,8 +151,9 @@ bool read_by_ffmpeg(const VideoToRead& video, const std::vector<FrameRun>& runs,
     if (video.crop && !video.crop->is_noop(video.info.width, video.info.height)) {
         filters += video.crop->as_filter() + ",";
     }
-    // The app's decoders' filter, and the luma as it is then, as they give it: the prints of one check are all of one
-    // kind, whoever decodes (format=gray makes 10 bits 1.5 levels darker). RGB has no luma until it is made grey.
+    // Match the in-process decoders' scaling and native-depth luma extraction so fingerprints
+    // are comparable regardless of decoder (format=gray shifts 10-bit luma ~1.5 levels darker).
+    // RGB inputs have no luma plane and must be converted to gray.
     const bool as_it_is = crop_parts::luma_in_its_own_depth(video.info.pix_fmt);
     const int depth = as_it_is ? bit_depth(video.info.pix_fmt) : 8;
     filters += "scale=" + std::to_string(size.width) + ":" + std::to_string(size.height) +
@@ -166,7 +167,7 @@ bool read_by_ffmpeg(const VideoToRead& video, const std::vector<FrameRun>& runs,
     if (wanted != to_the_end) {
         command.insert(command.end(), {"-frames:v", std::to_string(wanted)});
     }
-    // Every decoded picture once: FFmpeg would otherwise fill gaps in the timestamps with copies.
+    // Output each decoded frame once without duplicating frames to fill timestamp gaps.
     command.insert(command.end(), {"-fps_mode", "passthrough", "-f", "rawvideo", "-"});
     logger.info("Alignment (" + std::string(seek ? "from a proved seek" : "from the start") +
                 "): " + python_list2cmdline(command));

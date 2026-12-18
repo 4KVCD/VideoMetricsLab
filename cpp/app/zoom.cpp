@@ -8,8 +8,8 @@ namespace vml::app {
 
 namespace {
 
-// `centre` (a fraction of the frame) kept so that a frame larger than the
-// view covers all of it; a smaller one is centred.
+// Clamps normalized `centre` so an oversized frame always fills the viewport
+// (or returns 0.5 to center a frame that fits inside `view`).
 double centred(double centre, double view, double size) {
     if (size <= view) {
         return 0.5;
@@ -64,7 +64,7 @@ bool Zoom::drag(double dx, double dy, Extent view, Extent frame, double ratio) {
 }
 
 QString percent_text(double factor) {
-    // To a tenth of a percent, and a whole number without its ".0".
+    // Format to one decimal place, stripping trailing ".0".
     return QString::fromStdString(format_general(python_round(factor * 100, 1)) + "%");
 }
 

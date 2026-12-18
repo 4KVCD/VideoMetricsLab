@@ -53,8 +53,7 @@ const std::vector<Language> all_languages = {
     {"nl", "Nederlands"},
 };
 
-// The language shown, and its catalog: each English text's translation, and
-// each counted text's forms. Set at the start (set_language), read after.
+// Active language and loaded translation tables (set once at startup via set_language).
 struct Catalog {
     QString language = "en";
     QHash<QString, QString> strings;
@@ -62,23 +61,19 @@ struct Catalog {
 };
 Catalog catalog;
 
-// Lines of the engine's messages translated so far (tr_message), from any
-// thread.
+// Thread-safe cache of translated core-engine message lines (tr_message).
 std::mutex translated_mutex;
 QHash<QString, QString> translated_lines;
 constexpr qsizetype translated_kept = 4096;
 
-// While an InEnglish lives on this thread.
+// Set while an InEnglish guard is active on the current thread.
 thread_local bool english_here = false;
 
-// Whether text is translated: a language other than English is shown, and
-// not for the log.
+// Returns true when translation is active (non-English catalog and not inside InEnglish).
 bool active() { return catalog.language != "en" && !english_here; }
 
-// The developers' long-text language (long_text_language): each text in
-// English, stretched by about two fifths and bracketed, so that a control
-// too narrow for a longer translation shows it, its closing bracket cut off.
-// Spaces and line breaks at either end stay outside the brackets.
+// Pseudo-locale transform for long_text_language: wraps non-whitespace content
+// in brackets and pads by ~40% with middle dots to catch clipped labels.
 QString stretched(const QString& text) {
     if (catalog.language != long_text_language || english_here) {
         return text;
@@ -99,12 +94,12 @@ QString stretched(const QString& text) {
            QString(std::max<qsizetype>(2, length * 2 / 5), QChar(0x00B7)) + QStringLiteral("]") + text.mid(end);
 }
 
-// A spec's parts: [[fill]align][sign][#][0][width][grouping][.precision][type].
+// Parsed Python format spec: [[fill]align][sign][#][0][width][grouping][.precision][type].
 struct Spec {
     QChar fill = ' ';
-    QChar align;  // '<', '>', '^', or none (the value's own)
+    QChar align;  // '<', '>', '^', or null (default for value type).
     int width = 0;
-    QChar grouping;  // ',' or '_', or none
+    QChar grouping;  // ',', '_', or null.
     int precision = -1;
     QChar type;
 };
@@ -122,7 +117,7 @@ Spec parse_spec(const QString& text) {
         spec.align = text[0];
         at = 1;
     }
-    // A sign, "#" and "0" are taken and dropped: no text of the window uses them.
+    // Consume and ignore sign/alternate-form flags (unused by UI strings).
     while (at < text.size() && (text[at] == '+' || text[at] == '-' || text[at] == ' ' || text[at] == '#')) {
         ++at;
     }
@@ -147,8 +142,7 @@ Spec parse_spec(const QString& text) {
     return spec;
 }
 
-// `digits` (a number's whole part, no sign) with `separator` every three
-// digits from the right.
+// Inserts `separator` every 3 digits from the right in an unsigned integer string.
 QString grouped(const QString& digits, QChar separator) {
     QString out;
     const qsizetype count = digits.size();
@@ -161,7 +155,7 @@ QString grouped(const QString& digits, QChar separator) {
     return out;
 }
 
-// A number's text with grouping applied to its whole part.
+// Applies thousands grouping to the integer part of a formatted number.
 QString with_grouping(const QString& text, QChar separator) {
     if (separator.isNull()) {
         return text;
@@ -198,8 +192,7 @@ QString format_double(double value, const Spec& spec) {
     return with_grouping(QString::fromStdString(text), spec.grouping);
 }
 
-// `text` padded with the spec's fill to its width; `numeric` values align
-// right unless the spec says otherwise.
+// Pads `text` to `spec.width` using `spec.fill` (right-aligned for numbers by default).
 QString padded(const QString& text, const Spec& spec, bool numeric) {
     const qsizetype missing = spec.width - text.size();
     if (missing <= 0) {
@@ -216,8 +209,8 @@ QString padded(const QString& text, const Spec& spec, bool numeric) {
     return QString(missing, spec.fill) + text;
 }
 
-// `text` formatted as Python's str.format(**values). A field that names no value (or a brace that opens none) gives
-// nothing, or with `keep_unknown` is left as it is.
+// Formats Python-style {field:spec} placeholders. Returns nullopt on unknown/unclosed
+// fields unless `keep_unknown` is true (which leaves them literal).
 std::optional<QString> format_fields(const QString& text, const Values& values, bool keep_unknown) {
     QString out;
     const qsizetype size = text.size();
@@ -243,7 +236,7 @@ std::optional<QString> format_fields(const QString& text, const Values& values, 
             const qsizetype colon = field.indexOf(':');
             QString name = colon < 0 ? field : field.left(colon);
             if (const qsizetype bang = name.indexOf('!'); bang >= 0) {
-                name.truncate(bang);  // !s: the value's text, as it is anyway
+                name.truncate(bang);  // Ignore conversion flags like !s.
             }
             const auto found = std::find_if(values.begin(), values.end(),
                                             [&name](const auto& value) { return value.first == name; });
@@ -278,15 +271,15 @@ Values named(std::span<const NamedValue> values) {
 
 std::span<const NamedValue> all(std::initializer_list<NamedValue> values) { return {values.begin(), values.size()}; }
 
-// `text` with its fields filled in; a field that names no value is left as
-// it is.
+// Formats `text`, leaving any unknown placeholders intact.
 QString formatted(const QString& text, const Values& values) { return *format_fields(text, values, true); }
 
-// --------------------------------------------------------------- core messages
-// The shapes of the engine's statuses and errors that the window shows, as templates. "{name}" matches any text, which
-// is itself translated when it is a message too. The window's tests hold their translations to reference/i18n.json.
+// ------------------------------------------------------------------ Core message templates
+// Templates for translating core-engine status/error messages in tr_message().
+// `{name}` captures arbitrary text, which is recursively translated if it matches
+// another template. Verified against reference/i18n.json by unit tests.
 const char* const templates[] = {
-    // --- why a video or a metric failed
+    // --- Scoring & comparison errors
     "{metrics} failed: {error}",
     "Canceled by user",
     "GPU scoring failed ({error}); the CPU retry failed too: {reason}",
@@ -500,8 +493,7 @@ const char* const templates[] = {
     "its pixel format or a color tag has no rawvideo equivalent for FFmpeg",
 };
 
-// Without a closing "...", "…" or full stop: the run line shows some
-// messages trimmed of theirs.
+// Strips trailing punctuation ("...", "…", ".", spaces) for template matching.
 QString bare(const QString& text) {
     static const QString closing = QStringLiteral(".…。 ");
     qsizetype end = text.size();
@@ -513,8 +505,7 @@ QString bare(const QString& text) {
 
 const QRegularExpression placeholder(QStringLiteral(R"(\{(\w+)\})"));
 
-// A regular expression matching a message of the shape of `template`, with a
-// named group for each placeholder.
+// Compiles a template string into an anchored regex with named capture groups.
 QRegularExpression pattern_of(const QString& shape) {
     const QString text = bare(shape);
     const QString ellipsis = QRegularExpression::escape(QStringLiteral("…"));
@@ -535,9 +526,8 @@ QRegularExpression pattern_of(const QString& shape) {
                               QRegularExpression::DotMatchesEverythingOption);
 }
 
-// The templates as patterns, the most specific first (the one with the most
-// fixed text), so that "Vship {metric} failed: {error}" is tried before
-// "{metrics} failed: {error}".
+// Compiled template patterns ordered most-specific first (most literal chars)
+// so "Vship {metric} failed: {error}" matches before "{metrics} failed: {error}".
 const std::vector<std::pair<QString, QRegularExpression>>& patterns() {
     static const std::vector<std::pair<QString, QRegularExpression>> ordered = [] {
         std::vector<QString> shapes = message_templates();
@@ -553,8 +543,7 @@ const std::vector<std::pair<QString, QRegularExpression>>& patterns() {
     return ordered;
 }
 
-// One line of an engine message in the window's language, or the line as
-// it came.
+// Translates a single core-engine message line (exact lookup, then template match).
 QString translate_line(const QString& line) {
     if (line.trimmed().isEmpty()) {
         return line;
@@ -565,8 +554,7 @@ QString translate_line(const QString& line) {
             return *found;
         }
     }
-    // (The long-text language's catalog is every key as itself: English,
-    // stretched as tr() stretches it.)
+    // For en-XL, catalog.strings maps every key to itself so stretched() wraps it.
     const auto translation_of = [](const QString& key) -> std::optional<QString> {
         const auto found = catalog.strings.constFind(key);
         return found != catalog.strings.constEnd() ? std::optional<QString>(*found) : std::nullopt;
@@ -575,9 +563,7 @@ QString translate_line(const QString& line) {
     if (const std::optional<QString> found = translation_of(line)) {
         out = stretched(*found);
     } else {
-        // Matched without its closing "..." or full stop. The ending is put
-        // back in the translation's own form, or left off if the line had
-        // none.
+        // Match without trailing punctuation, then restore or drop the ending to match input.
         const QString trimmed = bare(line);
         const QString ending = line.mid(trimmed.size());
         for (const auto& [shape, pattern] : patterns()) {
@@ -609,7 +595,7 @@ QString translate_line(const QString& line) {
     return out;
 }
 
-// tr(): with no values, the text is not formatted at all: its braces stay as they are.
+// Implements tr(): skips placeholder parsing when `values` is empty so literal braces stay intact.
 QString translated(const QString& text, std::span<const NamedValue> values) {
     QString shown = text;
     if (active()) {
@@ -618,7 +604,7 @@ QString translated(const QString& text, std::span<const NamedValue> values) {
     return values.empty() ? shown : formatted(shown, named(values));
 }
 
-// ntr().
+// Implements ntr().
 QString counted(const char* singular, const char* plural, long long count, std::span<const NamedValue> values) {
     const QString key = QString::fromUtf8(singular);
     QString text = count == 1 ? key : QString::fromUtf8(plural);
@@ -754,7 +740,7 @@ QString windows_language() {
 
 namespace {
 
-// `code`'s catalog as its file has it; none where it cannot be read.
+// Reads `resources/translations/<code>.json`; returns nullopt if missing or invalid.
 std::optional<Catalog> read_catalog(const QString& code) {
     Catalog read;
     read.language = code;
@@ -802,11 +788,9 @@ QString set_language(const QString& code) {
     const bool known = std::any_of(all_languages.begin(), all_languages.end(),
                                    [&code](const Language& language) { return language.code == code; });
     if (code == long_text_language) {
-        // English, stretched (stretched), for every text a translation has:
-        // a catalog's keys, each its own translation, so that an engine's
-        // message a catalog lists whole (tr_message) is stretched too, not
-        // only the templates. Every catalog has every key
-        // (scripts/i18n_catalog.py check): the first that can be read.
+        // Populate an identity catalog (English -> English) from any complete
+        // translation file plus message_templates() so stretched() wraps every
+        // translatable string and engine message.
         chosen.language = code;
         for (const Language& language : all_languages) {
             if (language.code == "en") {

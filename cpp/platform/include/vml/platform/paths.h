@@ -1,5 +1,4 @@
-// Paths and files: their text, the folders and programs the system names, and
-// what it says of a file.
+// Cross-platform path conversion, file metadata, PATH lookup, and disk I/O helpers.
 #pragma once
 
 #include <chrono>
@@ -14,115 +13,101 @@
 
 namespace vml::platform {
 
-// The user's home folder: USERPROFILE on Windows, HOME elsewhere.
+// Returns the user's home directory (USERPROFILE or HOMEDRIVE+HOMEPATH on Windows; HOME on POSIX).
 std::filesystem::path home_directory();
 
-// Whether the file `path` is open elsewhere in a way that keeps it from
-// being replaced (Windows: opened without leave to delete it, as
-// std::ifstream opens a file), so that it may be once closed. False for a
-// file read-only, one not the user's to change, or none there; and on other
-// systems, which replace a file open elsewhere.
+// Returns true if `path` is currently locked by another process without delete
+// sharing on Windows (e.g. an open std::ifstream), preventing atomic replacement.
+// Returns false for read-only/inaccessible/missing files and always on POSIX.
 bool open_elsewhere(const std::filesystem::path& path);
 
-// Waits until what was written to `file` is on the disk itself, where a power
-// cut leaves it, not only in the system's memory. Why it may not be there
-// (disk_failed says which kind of reason); none once it is.
+// Flushes written data for `file` to durable storage (FlushFileBuffers on
+// Windows, F_FULLFSYNC/fsync on macOS, fsync on Linux). Returns an empty
+// error_code on success; use disk_failed() to distinguish real I/O failures.
 std::error_code flush_to_disk(const std::filesystem::path& file);
 
-// Whether `error`, flush_to_disk's, says that the disk could not take the
-// file: it is full or over the user's quota, writing to it failed, or it is
-// gone. Any other is a system or a drive (a network's, a virtual one) that
-// does not flush when asked: the file is written as well as it can be there.
+// Returns true if a flush_to_disk() error indicates a real storage failure
+// (disk full, quota exceeded, I/O error, or removed device) rather than a
+// filesystem or network volume that simply does not support flushing.
 bool disk_failed(const std::error_code& error);
 
-// A program's file name on this system: "ffmpeg.exe" on Windows, "ffmpeg"
-// elsewhere.
+// Returns platform executable filename ("ffmpeg.exe" on Windows, "ffmpeg" on POSIX).
 std::string executable_name(std::string_view name);
 
-// A shared library's file name on this system: "libvmaf.dll" on Windows,
-// "libvmaf.so" on Linux, "libvmaf.dylib" on macOS, for "libvmaf".
+// Returns platform shared library filename ("libvmaf.dll", "libvmaf.so", or "libvmaf.dylib").
 std::string shared_library_name(std::string_view name);
 
-// The program `name`, looked for in the current folder and then each folder on the PATH on Windows (with PATHEXT's
-// extensions), on the PATH elsewhere. Nothing when it is not found.
+// Searches PATH directories for executable `name` (applying PATHEXT on Windows;
+// intentionally skips the current directory so an untrusted local binary is not
+// picked up). Returns std::nullopt if not found.
 std::optional<std::filesystem::path> find_on_path(std::string_view name);
 
-// A file's time (last_write_time's) on the system clock, converted exactly:
-// the same file time always gives the same system time, as an index that
-// compares a file's time with the one it recorded needs.
+// Converts a filesystem file_time_type to system_clock::time_point deterministically
+// (avoiding two-clock jitter so index timestamp comparisons stay exact).
 std::chrono::system_clock::time_point system_time(std::filesystem::file_time_type time);
 
-// Whether a file picker is told to keep a path picked through a link as
-// picked: macOS's panel (and Qt's own on Linux) otherwise gives the file the
-// link points to. Not on Windows, where being told would make a picked .lnk
-// shortcut come back as the shortcut itself, and a path through a junction
-// is kept as picked anyway.
+// Returns true on platforms where file dialogs should preserve symlink paths
+// instead of resolving targets (macOS and Linux). False on Windows so .lnk
+// shortcuts still resolve (junction paths are preserved by Windows automatically).
 bool file_pickers_keep_links();
 
-// When a file was last written, in nanoseconds since 1970, a symbolic link's being the file's it leads to; nothing when
-// it cannot be read.
+// Returns a file's last-modification time in nanoseconds since the Unix epoch
+// (following symlinks), or std::nullopt if unreadable.
 std::optional<long long> modified_ns(const std::filesystem::path& file);
 
-// A file as it is now: what tells it from another put in its place under the
-// same name.
+// File size and modification timestamp used to detect in-place file replacement.
 struct FileStamp {
     std::uintmax_t size = 0;
     long long modified_ns = 0;
     auto operator<=>(const FileStamp&) const = default;
 };
-// `file`'s, or nothing when it cannot be read.
+// Returns the FileStamp for `file`, or std::nullopt if unreadable.
 std::optional<FileStamp> file_stamp(const std::filesystem::path& file);
-// The key of what the app keeps of `file` while it runs: its path and stamp
-// (never saved: the saved scores have file_identity).
+// Returns an in-memory cache key combining path, size, and mtime (not persisted;
+// saved scores use file_identity() instead).
 std::string file_key(const std::filesystem::path& file);
 
-// Whether `path` is on a network drive (a mapped drive or a share's
-// \\server\share path on Windows; a volume macOS does not call local):
-// SQLite's write-ahead log needs memory shared on one computer, and is not
-// used there (saved_index.cpp). False where it cannot be told.
+// Returns true if `path` resides on a network volume (UNC share or mapped
+// remote drive on Windows; non-MNT_LOCAL volume on macOS). Used to disable
+// SQLite WAL mode on network filesystems (saved_index.cpp).
 bool on_network_drive(const std::filesystem::path& path);
 
-// The whole of a file, in one read, or nothing when it cannot be read. Read byte by byte through a stream, a 20 MB
-// picture of a 4K frame took 64 ms rather than 15.
+// Reads an entire file in a single allocation/read (4x faster than stream
+// iterators for 20 MB 4K stills: ~15 ms vs ~64 ms). Returns std::nullopt on error.
 std::optional<std::string> read_file(const std::filesystem::path& path);
 
-// A file name in the form the system compares names in: on Windows, whose
-// file systems ignore case, in lower case (every language's letters); on
-// macOS, whose file systems ignore how an accent is written, composed (NFC).
-// Elsewhere, as it is.
+// Normalizes a filename for OS-native equality comparison: case-folded on
+// Windows, NFC-composed on macOS, unchanged on Linux.
 std::string name_as_compared(std::string_view name);
 
-// A name in the form a person types it: on macOS, whose file systems keep or
-// give names decomposed (NFD: "e" and its accent apart), composed (NFC);
-// elsewhere, as it is. Text that is not UTF-8 is kept as it is.
+// Normalizes Unicode text to NFC on macOS (where APFS/HFS+ return NFD
+// decomposed names); unchanged on Windows/Linux or for invalid UTF-8.
 std::string composed_as_typed(std::string_view name);
 
-// A path as UTF-8 text, and back; the app keeps paths as UTF-8.
+// Converts between std::filesystem::path and UTF-8 strings.
 std::string path_text(const std::filesystem::path& path);
 std::filesystem::path path_from_text(std::string_view utf8);
 
-// A path pasted from the file manager, without the quotes Windows Explorer's
-// "Copy as path" puts around it (a pair; no Windows name holds a quote).
-// Elsewhere a quote is a name's own: `text` as it is.
+// Strips surrounding double quotes pasted from Windows Explorer's "Copy as path"
+// (no-op on POSIX, where quotes are valid filename characters).
 std::string_view pasted_path(std::string_view text);
-// Whether `text` is a Windows device path (\\?\, \\.\ or \??\ at its start,
-// with either slash), which Windows takes as it is written. Never elsewhere.
+// Returns true if `text` starts with a Windows device prefix (\\?\, \\.\, or \??\
+// with either slash). Always false on POSIX.
 bool is_device_path(std::string_view text);
 
-// `path` made absolute, from the working folder, as the window gives its videos: a video's path is recorded and read
-// again from other folders (the saved scores' context.json, which the window's Saved Results reads). Links are not
-// followed and ".." is kept. `path` as it is where it cannot be made absolute.
+// Resolves `path` against the current working directory without resolving
+// symlinks or collapsing ".." (so relative paths stored in context.json remain
+// valid when loaded from another directory). Returns `path` unchanged on error.
 std::filesystem::path absolute_path(const std::filesystem::path& path);
 
-// An existing file's path as a library that opens files with fopen() needs
-// it (libvmaf): on Windows in the ANSI code page, or, for a name with
-// letters the code page lacks, as its short 8.3 path, where the drive keeps
-// those; nothing when neither names it. Elsewhere, the path itself.
+// Converts an existing path for C libraries that open files via narrow fopen()
+// (such as libvmaf): uses the active ANSI code page on Windows, falling back to
+// the 8.3 short path for unrepresentable characters; returns std::nullopt if
+// neither works. Returns path.string() on POSIX.
 std::optional<std::string> fopen_path(const std::filesystem::path& path);
 
-// Opens a file to read its bytes with the C library (fread), any name it
-// has, from byte `offset` on (past 2 GB too); nothing when it cannot be
-// opened or has no such byte.
+// Opens `path` in binary read mode (supporting Unicode paths and >2 GB offsets)
+// and seeks to `offset`. Returns nullptr on failure.
 std::FILE* open_for_reading(const std::filesystem::path& path, std::int64_t offset = 0);
 
 }  // namespace vml::platform

@@ -90,15 +90,14 @@
 #include "widgets.h"
 #include "window_helpers.h"
 
-// The panel's text is app::tr's: inside a Q_OBJECT class, tr() is Qt's.
+// Use app::tr (from i18n.h) rather than QObject::tr(), which falls back to English.
 namespace vml::app {
 
 namespace {
 
 const app_log::Logger logger("vml.settings_panel");
 
-// The tooltip of Enable keyboard shortcuts, with some of the keys in use
-// (key_bindings.h) as the system names them (Cmd on the Mac).
+// Builds the tooltip for "Enable keyboard shortcuts" using live native key names (key_bindings.h).
 QString keyboard_shortcuts_tip() {
     const auto first = [](const char* id) {
         const std::vector<QKeySequence> keys = keys_for(id);
@@ -110,8 +109,7 @@ QString keyboard_shortcuts_tip() {
             some.append(keys);
         }
     }
-    // The first and the last tab's keys (Ctrl+1 ... Ctrl+8), the last from
-    // the key table, not named here.
+    // Discover the last tab-jump shortcut dynamically from key_actions() (e.g. Ctrl+1 ... Ctrl+8).
     const char* last_tab = nullptr;
     for (const KeyAction& action : key_actions()) {
         if (action.group == KeyGroup::tabs) {
@@ -126,19 +124,15 @@ QString keyboard_shortcuts_tip() {
                    "{next_section}, the graphs' keys and Video Compare's keys still work.",
                    {{"keys", some.join(QStringLiteral(", "))},
                     {"next_tab", native(next_tab_keys(false))},
-                    // Settings' sections, Metric Graphs' metrics (WindowShortcuts): on with the rest off.
+                    // Sub-tab navigation (Settings sections, Metric Graphs metrics) stays enabled.
                     {"next_section", native(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
                                          native(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}});
 }
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
-// Settings' sub-tabs, as tall as the page open rather than the tallest, so
-// a short page (General, Storage) does not scroll. Its minimum follows the
-// pages' size policies (the others' vertical one Ignored, SettingsPanel), but
-// QStackedLayout asks every page's height for a width, whatever its policy:
-// here the open page alone is asked, with the tabs and the frame added as
-// QTabWidget adds them.
+// QTabWidget subclass whose heightForWidth() queries only the active page instead of
+// the tallest page, preventing short tabs (General, Storage) from scrolling needlessly.
 class OpenPageTabs : public QTabWidget {
 public:
     int heightForWidth(int width) const override {
@@ -146,7 +140,7 @@ public:
         if (open == nullptr) {
             return QTabWidget::heightForWidth(width);
         }
-        // The pages' width, as QTabWidget works it out (tabs above).
+        // Compute available content width inside the tab widget frame.
         QStyleOptionTabWidgetFrame option;
         initStyleOption(&option);
         const QSize frame = style()->sizeFromContents(QStyle::CT_TabWidget, &option, QSize(0, 0), this);
@@ -157,8 +151,7 @@ public:
     }
 };
 
-// A folder box's `kept` folder (typed_folder's of its text), shown so in the
-// box, as it is saved.
+// Updates `edit` with the normalized `kept` path (from typed_folder) and returns it as UTF-8.
 std::string shown_as_kept(QLineEdit* edit, const QString& kept) {
     if (kept != edit->text()) {
         const QSignalBlocker held(edit);
@@ -167,9 +160,8 @@ std::string shown_as_kept(QLineEdit* edit, const QString& kept) {
     return kept.toStdString();
 }
 
-// Whether two folder settings name the same folder once kept as typed_folder
-// keeps them: a slash for a backslash, a separator at the end or the quotes
-// of "Copy as path" are no change.
+// True if two folder strings normalize to the same path via typed_folder()
+// (ignoring slash style, trailing separators, or surrounding quotes).
 bool same_folder(const std::string& one, const std::string& other) {
     return one == other || typed_folder(QString::fromStdString(one)) == typed_folder(QString::fromStdString(other));
 }
@@ -193,8 +185,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
             [this] { ask_and_delete(deletion_listing_->result()); });
     connect(&file_writes_, &FileWrites::became_idle, this, [this] { on_file_writes_idle(); });
     auto* layout = new QVBoxLayout(this);
-    // Shown while metrics are calculated (set_run_active).
-    // A tinted strip (the notice role), its text alone (set_run_active).
+    // Banner shown at the top while a scoring run locks folder/deletion controls.
     run_lock_note = new QLabel;
     run_lock_note->setObjectName("runLockNote");
     theme::set_role(run_lock_note, "notice");
@@ -202,16 +193,13 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     theme::style(run_lock_note, "color: {muted};");
     run_lock_note->hide();
     layout->addWidget(run_lock_note);
-    // Sub-tabs of related boxes rather than one long column (Notifications:
-    // settings_notifications.cpp). A page of one
-    // box is named after it (Storage, Weak segments), so "Settings > Storage
-    // > ..." still names a setting; its box drops the title the tab shows.
+    // Group settings into pill sub-tabs; single-box pages omit their redundant group title.
     sections = new OpenPageTabs;
     sections->setObjectName("settingsSections");
     sections->setDocumentMode(true);
-    keep_focus_on_tab_click(sections);  // a section clicked focuses none of its boxes
-    pass_ctrl_tab_up(sections);         // Ctrl+Tab: the window's tabs; Ctrl+PgDn and PgUp: these
-    theme::set_role(sections, "segmented");  // VML Modern: a row of pills
+    keep_focus_on_tab_click(sections);       // Clicking a section tab does not steal focus into a box
+    pass_ctrl_tab_up(sections);              // Ctrl+Tab switches main window tabs; Ctrl+PgDn/PgUp switches sections
+    theme::set_role(sections, "segmented");  // Pill-style tabs in VML Modern theme
     theme::set_role(sections->tabBar(), "segmented");
     const auto add_section = [this](const QString& name, std::initializer_list<QGroupBox*> boxes) {
         auto* page = new QWidget;
@@ -227,7 +215,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     };
     add_section(app::tr("General"),
                 {build_ffmpeg_box(), build_window_box(), build_compare_box(), build_transfer_box()});
-    // The keys and the mouse (key_bindings.h), and whether the shortcuts work.
+    // Keyboard shortcuts and mouse gesture bindings (key_bindings.h).
     sections->addTab(new ShortcutsPage(settings_, {keyboard_shortcuts, shortcuts_list_button}, [this] { on_edited(); }),
                      app::tr("Shortcuts"));
     sections->addTab(build_appearance_page(), app::tr("Appearance"));
@@ -236,7 +224,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     add_section(app::tr("Saved Results"), {build_saved_scores_box(), build_saved_results_box()});
     add_section(app::tr("Storage"), {build_storage_box(), build_reading_videos_box()});
     sections->addTab(build_notifications_page(), app::tr("Notifications"));
-    // The pages but the one open count for no height (OpenPageTabs).
+    // Ignore inactive pages' vertical size hints so OpenPageTabs sizes to the active page only.
     const auto fit_open_page = [this](int open) {
         for (int index = 0; index < sections->count(); ++index) {
             sections->widget(index)->setSizePolicy(
@@ -247,9 +235,8 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     fit_open_page(sections->currentIndex());
     connect(sections, &QTabWidget::currentChanged, this, fit_open_page);
     layout->addWidget(sections, 1);
-    new WheelPastValueBoxes(this);  // the wheel scrolls this page, never changes a setting
-    // The tools and saved results are filled in when the tab is shown
-    // (refresh_status).
+    new WheelPastValueBoxes(this);  // Prevent mouse wheel from accidentally changing spin/combo boxes while scrolling
+    // Tool status and saved-result counts are populated lazily in refresh_status().
 }
 
 SettingsPanel::~SettingsPanel() {
@@ -284,7 +271,7 @@ QGroupBox* SettingsPanel::build_ffmpeg_box() {
 QGroupBox* SettingsPanel::build_storage_box() {
     auto* storage_box = new QGroupBox(app::tr("Storage"));
     auto* storage_form = new QFormLayout(storage_box);
-    export_edit = new QLineEdit(export_folder_in_use(settings_.export_dir));  // as used
+    export_edit = new QLineEdit(export_folder_in_use(settings_.export_dir));  // Resolved active export folder
     export_edit->setPlaceholderText(app::tr("blank = Documents"));
     connect(export_edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     auto* browse_export = new QPushButton(app::tr("Browse"));
@@ -295,9 +282,7 @@ QGroupBox* SettingsPanel::build_storage_box() {
     export_row->addWidget(browse_export);
     storage_form->addRow(app::tr("Export folder:"), export_row);
 
-    // The colours every tab's graph saved as PNG is drawn in (Metric Graphs,
-    // the Bitrate Viewer, Worst Frames, BD-rate): light unless chosen
-    // otherwise, whatever the window shows.
+    // Color theme and optional background/text overrides for exported PNG graphs.
     const QString colors_tip =
         app::tr("The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. "
                 "A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog "
@@ -333,8 +318,7 @@ QGroupBox* SettingsPanel::build_storage_box() {
 
 
 
-    // Where each session's log goes: runs, steps and every failure in full,
-    // kept after the window that showed them is closed.
+    // Session log folder, Open, Copy log, and Export log controls.
     log_label = new QLabel(text_of(app_log::log_dir()));
     log_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     log_label->setToolTip(
@@ -365,25 +349,25 @@ QGroupBox* SettingsPanel::build_storage_box() {
 }
 
 QGroupBox* SettingsPanel::build_reading_videos_box() {
-    // The settings that read video files beyond what scoring them reads, each a goal with a muted line under
-    // it: why to tick or untick it, then what it reads and what that costs in time and in the saved results.
+    // Options that perform extra video reads beyond normal scoring, each paired with a
+    // muted explanation of its benefit and time/storage cost.
     auto* box = new QGroupBox(app::tr("Reading videos"));
     auto* layout = new QVBoxLayout(box);
     layout->addWidget(muted_note(app::tr("Each of these reads video files beyond what scoring them reads. For a long "
                                          "film, or one on a network share, that can take minutes.")));
-    // A box and its line, the line under the box's text; `indent` puts the pair under the box above it.
+    // Helper to pair a checkbox with an indented muted description (optionally nested under a parent option).
     const int text_indent = style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this) +
                             style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr, this);
     const auto add_choice = [this, layout, text_indent](QCheckBox* check, bool Settings::*setting, const QString& tip,
                                                          const QString& line, bool indent) {
-        // As rich text, which Qt wraps (a plain tooltip is one line however long)
+        // Convert to rich text so Qt wraps long tooltips.
         check->setToolTip(Qt::convertFromPlainText(tip, Qt::WhiteSpaceNormal));
         bind(check, setting);
         auto* muted = new QLabel(line);
         muted->setWordWrap(true);
-        // At the top of the height a wrapping label is given, not in its middle
+        // Top-align wrapped text rather than centering vertically.
         muted->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-        // Grayed with its box (the box under "Align test videos..." while that is off)
+        // Dim the description along with its checkbox when disabled.
         theme::style(muted, "QLabel {{ color: {muted}; }} QLabel:disabled {{ color: {dimmed}; }}");
         muted->setContentsMargins(text_indent, 0, 0, 0);
         auto* column = new QVBoxLayout;
@@ -449,7 +433,7 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
                 "2160p, depending on the PC, more on a network share. Stores no more than the box above. Off: such a "
                 "pair isn't aligned, and its row asks for a range within both videos, or where the clip starts."),
         true);
-    // Only with the box above: grayed, line and all, while it's off.
+    // Whole-video alignment only applies when content alignment is enabled.
     const auto follow_align = [this, whole_line] {
         align_whole_video->setEnabled(align_by_content->isChecked());
         whole_line->setEnabled(align_by_content->isChecked());
@@ -479,17 +463,13 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
 }
 
 QGroupBox* SettingsPanel::build_saved_scores_box() {
-    // How Saved Results shows a comparison's scores: where a metric has
-    // several, a card for the one used or for each (Settings::
-    // saved_score_versions); and the columns of its details panel
-    // (Settings::saved_details_columns).
+    // Saved Results display rules: version-selection rule, card layout, and details columns.
     auto* box = new QGroupBox(app::tr("Saved scores"));
     auto* layout = new QVBoxLayout(box);
     auto* versions = new QLabel(app::tr("When a metric has several saved scores:"));
     versions->setWordWrap(true);
     layout->addWidget(versions);
-    // Use: which of them (Settings::saved_score_pick), and for the newest,
-    // which device and engine first (pick_saved_score).
+    // Helper for bound string-valued combo boxes (pick rule, device priority, engine priority).
     const auto combo = [this](std::string Settings::*setting,
                               const std::vector<std::pair<QString, QString>>& choices) {
         auto* box = new QComboBox;
@@ -533,7 +513,7 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     use_row->addWidget(saved_engine);
     use_row->addStretch(1);
     layout->addLayout(use_row);
-    // Show: a card for the one used, or for each (Settings::saved_score_versions).
+    // Card display mode: one active card per metric vs one card per saved version.
     saved_versions_used = new QRadioButton(app::tr("One card per metric, saying how many are saved"));
     saved_versions_used->setToolTip(
         app::tr("The card shows the score used; the details panel, opened by the button over the scores, lists "
@@ -560,9 +540,7 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
                                        "metric and score, and:"));
     columns->setWordWrap(true);
     layout->addWidget(columns);
-    // Stacks of four, down then across: Median, StDev, Min, Max; the worst
-    // 10% to 0.1%; Score bands and how it was made (the user, 2026-11-25:
-    // the first two are cohorts).
+    // Arrange details-column checkboxes in 4-row vertical groups (basic stats, worst tails, metadata).
     auto* grid = new QGridLayout;
     const std::vector<std::string>& keys = saved_details_column_keys();
     for (int index = 0; index < static_cast<int>(keys.size()); ++index) {
@@ -596,8 +574,7 @@ void SettingsPanel::show_shortcuts_section() {
 }
 
 QGroupBox* SettingsPanel::build_saved_results_box() {
-    // Where saved results are kept, how many there are, clearing them, and
-    // when they are used (Settings > Saved Results; in Storage before).
+    // Cache folder location, summary count, index rebuild, scoped deletion, and reuse toggle.
     auto* saved_box = new QGroupBox(app::tr("Saved results"));
     auto* saved_form = new QFormLayout(saved_box);
     cache_edit = new QLineEdit(text_of(settings_.cache_dir));
@@ -626,10 +603,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     cache_summary->setWordWrap(true);
     saved_form->addRow("", cache_summary);
 
-    // The index the listings read (saved_index.h), made again from the
-    // folders: for what another program changed inside one. Folders added
-    // or deleted are seen by every listing, so the hint does not ask for it
-    // then.
+    // Rebuild the saved-results index from disk (needed only after external edits inside folders).
     rebuild_index_button = new QPushButton(app::tr("Rebuild index"));
     rebuild_index_button->setObjectName("rebuildSavedIndex");
     connect(rebuild_index_button, &QPushButton::clicked, this, [this] { rebuild_index(); });
@@ -639,9 +613,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     rebuild_row->addWidget(rebuild_index_button);
     rebuild_row->addWidget(rebuild_index_note, 1);
     saved_form->addRow("", rebuild_row);
-    // A WrappingLabel: a QLabel's height here, where it wraps (a narrow
-    // window, a longer language), was its guess for 80 characters a line,
-    // with gaps above and below its lines.
+    // Use WrappingLabel so wrapped height matches actual width without QLabel's 80-col vertical padding.
     auto* rebuild_hint = new WrappingLabel;
     rebuild_hint->setObjectName("rebuildSavedIndexHint");
     rebuild_hint->set_text(
@@ -651,10 +623,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     rebuild_index_button->setAccessibleDescription(rebuild_hint->full_text());
     saved_form->addRow("", rebuild_hint);
 
-    // Deleting them, one way for all of it (docs/ARCHITECTURE.md, "Removing
-    // and deleting"): every saved result, those not saved again for a while,
-    // or those of a stretch of dates; what that would be said under it,
-    // and the question before it the Saved Results tab's Delete... asks.
+    // Scoped deletion controls (all, older than N days, or date range) with live count preview.
     delete_scope = new QComboBox;
     delete_scope->setObjectName("deleteSavedScope");
     delete_scope->addItem(app::tr("Every saved result"), QVariant::fromValue(DeleteScope::all));
@@ -685,7 +654,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     delete_to->setObjectName("deleteSavedTo");
     delete_button = new QPushButton(app::tr("Delete..."));
     delete_button->setObjectName("deleteSavedResults");
-    theme::set_role(delete_button, "danger");  // files deleted, not to be undone
+    theme::set_role(delete_button, "danger");  // Destructive action
     connect(delete_button, &QPushButton::clicked, this, [this] { delete_saved_results(); });
     connect(delete_scope, &QComboBox::currentIndexChanged, this, [this] {
         show_delete_scope();
@@ -707,7 +676,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     saved_form->addRow(app::tr("Delete:"), delete_row);
     delete_preview = new QLabel;
     delete_preview->setObjectName("deleteSavedPreview");
-    delete_preview->setWordWrap(true);  // what was deleted and what could not be, in a longer language
+    delete_preview->setWordWrap(true);  // Allow wrapping for longer translated status lines
     theme::style(delete_preview, "color: {muted};");
     saved_form->addRow("", delete_preview);
     show_delete_scope();
@@ -716,17 +685,15 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     use_cache = new QCheckBox(app::tr("Reuse a saved result when a video is added again"));
     bind(use_cache, &Settings::use_cache);
     saved_form->addRow("", use_cache);
-    // Where the box that was here went: with the other settings that read video files.
+    // Pointer to the remux-recognition checkbox now grouped under Storage > Reading videos.
     saved_form->addRow(
         "", muted_note(app::tr("Recognizing remuxed test videos: Settings > Storage > Reading videos.")));
     return saved_box;
 }
 
 QWidget* SettingsPanel::build_export_choices() {
-    // A box for each kind of export, so that another kind is one more box;
-    // a box for each format the results and weak segments are written in;
-    // then as a .zip file or loose files. The right-click menus' exports and
-    // the one after each run alike.
+    // Item checkboxes, JSON/CSV format checkboxes, and ZIP vs loose-files selector
+    // shared by context-menu exports and after-run auto-exports.
     auto* exports = new QWidget;
     auto* row = new QHBoxLayout(exports);
     row->setContentsMargins(0, 0, 0, 0);
@@ -804,17 +771,16 @@ QWidget* SettingsPanel::build_export_choices() {
 }
 
 void SettingsPanel::show_export_choices() {
-    // Set without being taken as the user's edits here.
+    // Populate controls without firing edit signals.
     const QSignalBlocker edit_held(export_edit);
-    export_edit->setText(export_folder_in_use(settings_.export_dir));  // as used
+    export_edit->setText(export_folder_in_use(settings_.export_dir));  // Resolved active export folder
     show_value(export_item_boxes, settings_.export_items);
     show_value(export_format_boxes, settings_.export_formats);
     show_value(export_form, settings_.export_zip);
 }
 
 QWidget* SettingsPanel::build_quick_save_choices() {
-    // The formats each card's save button writes what it shows in (issue
-    // #224): a box for each, as Exports include has; graphs are images.
+    // Format checkboxes (JSON / CSV) for one-click Quick Save buttons (graphs always save as PNG).
     auto* quick = new QWidget;
     auto* row = new QHBoxLayout(quick);
     row->setContentsMargins(0, 0, 0, 0);
@@ -836,8 +802,7 @@ QWidget* SettingsPanel::build_quick_save_choices() {
 }
 
 QWidget* SettingsPanel::build_after_run_export() {
-    // Whether each video is exported (as Exports include say) once its run
-    // ends, and where.
+    // Toggle and destination selector for automatic post-run per-video exports.
     auto* after_run = new QWidget;
     auto* row = new QHBoxLayout(after_run);
     row->setContentsMargins(0, 0, 0, 0);
@@ -877,7 +842,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     profile_row->addWidget(new QLabel(app::tr("Profile:")));
     weak_profile = new QComboBox;
     weak_profile->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    // New and Rename ask for the name here, in the field (in_place_name.h).
+    // Inline name editor for New and Rename operations (in_place_name.h).
     weak_profile_name = new InPlaceName(weak_profile);
     profile_row->addWidget(weak_profile_name);
     auto* new_profile = new QPushButton(app::tr("New"));
@@ -906,11 +871,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     connect(weak_profile_delete, &QPushButton::clicked, this, [this] { on_weak_profile_delete_clicked(); });
     profile_row->addWidget(weak_profile_delete);
     profile_row->addWidget(build_profile_transfer_button());
-    // Clicked twice, as Start over: the line under the row says what the
-    // second click deletes. Another button, or another profile picked, lets
-    // go. It is the line a name typed in the field is refused on: the two
-    // never show at once (New and Rename let go), and the row keeps one
-    // line's room, not two.
+    // Two-click Delete guard sharing the inline validation line under the profile row.
     weak_profile_guard_ = new ClickTwice(this);
     weak_profile_delete_line = weak_profile_name->problem_line();
     weak_profile_guard_->show_line_in(weak_profile_delete_line);
@@ -919,9 +880,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     }
     profile_row->addStretch(1);
     layout->addLayout(profile_row);
-    // Why a name typed can't be used, and Delete's line while it is armed,
-    // under the row: the sentences don't fit beside the buttons
-    // (in_place_name.h).
+    // Validation errors and armed-Delete prompt appear below the row so long text never clips.
     layout->addWidget(weak_profile_name->problem_line());
     const auto shown_keys = [] {
         std::vector<std::string> keys;
@@ -938,7 +897,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
         if (filling_profiles_) {
             return;
         }
-        // The profile picked is the one in use; its rules are shown.
+        // Switch active profile and refresh the rules editor.
         settings_.weak_segment_profile = weak_profile->currentData().toString().toStdString();
         fill_weak_profiles();
         on_edited();
@@ -950,7 +909,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     });
     layout->addWidget(weak_segments);
 
-    // Exported with the rest: Settings > Storage > Exports include.
+    // Cross-reference to Storage > Exports include for weak-segment export control.
     auto* after_run_note = new QLabel(app::tr("Exported when ticked in Settings > Storage > Exports include."));
     theme::style(after_run_note, "color: {muted};");
     weak_segments->add_option_row(app::tr("Exports:"), after_run_note);
@@ -996,16 +955,16 @@ void SettingsPanel::fill_weak_profiles() {
                               text_of(profile.name));
     }
     weak_profile->setCurrentIndex(std::max(weak_profile->findData(text_of(in_use.name)), 0));
-    weak_profile_rename->setEnabled(!in_use.name.empty());  // Default keeps its name
-    weak_profile_delete->setEnabled(!in_use.name.empty());  // and is always there
-    weak_profile_guard_->disarm();  // the profile shown may be another
+    weak_profile_rename->setEnabled(!in_use.name.empty());  // Default profile cannot be renamed
+    weak_profile_delete->setEnabled(!in_use.name.empty());  // Default profile cannot be deleted
+    weak_profile_guard_->disarm();  // Disarm Delete after switching profiles
     weak_segments->set_remembered(in_use.rules.conditions);
     weak_segments->set_rules(in_use.rules);
 }
 
 namespace {
 
-// Why `name` can't name a profile among `others`: nothing where it can.
+// Validates a candidate weak-segment profile name against `others`; returns nullopt if valid.
 std::optional<QString> profile_name_problem(const std::vector<SegmentProfile>& others,
                                                            const QString& name) {
     if (segment_profile_name_free(others, name.toStdString())) {
@@ -1018,7 +977,7 @@ std::optional<QString> profile_name_problem(const std::vector<SegmentProfile>& o
 }  // namespace
 
 void SettingsPanel::new_weak_profile() {
-    // The name typed in the profile field, the list given back once it is.
+    // Prompt inline for a new profile name and clone the current rules into it.
     weak_profile_name->ask(
         QString(),
         [this](const QString& name) { return profile_name_problem(segment_profiles(settings_), name); },
@@ -1036,8 +995,7 @@ void SettingsPanel::load_weak_preset(std::string_view key) {
     if (preset == nullptr) {
         return;
     }
-    // Into the profile in use, Default too, as an edit of its rules: no
-    // profile is added (New... makes one first, from the rules shown).
+    // Overwrite the active profile's rules in place (including Default) without creating a new profile.
     store_segment_profile(settings_, segment_profile_in_use(settings_).name, preset->rules);
     fill_weak_profiles();
     on_edited();
@@ -1109,8 +1067,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     bind(default_gpu, &Settings::default_gpu_decode);
     defaults_layout->addWidget(default_gpu);
 
-    // Default metrics: all of them, in the two sections Add/remove metrics
-    // has, side by side, Specialized open (MetricList).
+    // Two-column MetricList (General-purpose and Specialized) for default checked metrics.
     auto* metrics_row = new QHBoxLayout;
     auto* metrics_label = new QLabel(app::tr("Default metrics:"));
     metrics_row->addWidget(metrics_label, 0, Qt::AlignTop);
@@ -1149,7 +1106,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     cvvdp_row->addStretch(1);
     defaults_layout->addLayout(cvvdp_row);
 
-    // The entries' data: Settings' film_grain_default values.
+    // Item data stores Settings::film_grain_default values.
     auto* grain_row = new QHBoxLayout;
     grain_row->addWidget(new QLabel(app::tr("Film grain:")));
     film_grain_default = new QComboBox;
@@ -1172,9 +1129,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
 QGroupBox* SettingsPanel::build_gpu_box() {
     auto* gpu_box = new QGroupBox(app::tr("GPU metrics"));
     auto* gpu_layout = new QVBoxLayout(gpu_box);
-    // The GPU to score on, where there is a choice (Settings::gpu): the
-    // entries' data is the text saved (gpu_choice_texts: the name, with its
-    // place where two GPUs have it), empty for automatic.
+    // Multi-GPU selector (shown only when >1 adapter is present or a saved choice exists).
     const std::vector<platform::GpuAdapter> adapters = platform::gpu_adapters();
     if (adapters.size() > 1 || !settings_.gpu.empty()) {
         auto* choice_row = new QHBoxLayout;
@@ -1189,7 +1144,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         for (const std::string& text : gpu_choice_texts(names)) {
             gpu_choice->addItem(QString::fromStdString(text), QString::fromStdString(text));
         }
-        // The entry of the GPU the saved text names, which may say it in other words
+        // Match saved GPU string (which may be a substring or legacy name) to an adapter entry.
         if (const auto found = settings_.gpu.empty() ? std::nullopt : chosen_among(names, settings_.gpu)) {
             gpu_choice->setCurrentIndex(static_cast<int>(*found) + 1);
         } else {
@@ -1208,12 +1163,12 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         gpu_layout->addLayout(choice_row);
     }
     if (vship_build_bundled(VshipBuild::stock)) {
-        // The entries' data: Settings' default_vship_build values.
+        // Item data stores Settings::default_vship_build values.
         auto* build_row = new QHBoxLayout;
         build_row->addWidget(new QLabel(app::tr("New videos use:")));
         vship_build_default = new QComboBox;
         add_vship_choices(*vship_build_default, bundled_vship_builds());
-        // Settings has the room the Options panel lacks: the whole text, not add_vship_choices' short box.
+        // Show full choice labels here (OptionsPanel uses a compact width).
         vship_build_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         vship_build_default->setToolTip(app::tr(
             "The Vship that calculates SSIMULACRA2, Butteraugli and CVVDP for newly added videos, and on the command "
@@ -1240,7 +1195,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
 }
 
 QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
-    // The entries' data: Settings' vvc_decode_on_gpu. CPU stays as it is in every language.
+    // Item data stores Settings::vvc_decode_on_gpu ("CPU" stays untranslated).
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(app::tr("VVC decoder:")));
     vvc_decoder = new QComboBox;
@@ -1262,13 +1217,12 @@ QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
 QGroupBox* SettingsPanel::build_compare_box() {
     auto* compare_box = new QGroupBox(app::tr("Video Compare"));
     auto* compare_layout = new QVBoxLayout(compare_box);
-    // A dropdown, not a spin box: 1 to 9 is one click away.
+    // Dropdown (1-9) instead of spin box so any value is one click away.
     decoded_videos = new QComboBox;
     for (int count = 1; count <= 9; ++count) {
         decoded_videos->addItem(QString::number(count), count);
     }
-    // As wide as its widest entry and no wider: a form row would otherwise
-    // stretch a one-digit dropdown across the window.
+    // Keep narrow (fit single digit instead of stretching across the box).
     decoded_videos->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     decoded_videos->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     decoded_videos->setToolTip(app::tr("How many test videos keep decoding while one is shown, so the "
@@ -1278,9 +1232,7 @@ QGroupBox* SettingsPanel::build_compare_box() {
                                        "(about 250 MB of RAM for 4K), plus the source. Takes effect "
                                        "immediately, even during playback."));
     bind(decoded_videos, &Settings::compare_decoded_videos);
-    // The dropdown first, at the left edge, with its label beside it, as the
-    // check boxes above sit. A form row would put the field wherever the
-    // label column ends.
+    // Place dropdown on the left before its label so it aligns with checkboxes above.
     auto* decoded_row = new QHBoxLayout;
     decoded_row->addWidget(decoded_videos);
     decoded_row->addWidget(new QLabel(app::tr("Number of test videos decoded simultaneously for fast switching "
@@ -1293,15 +1245,10 @@ QGroupBox* SettingsPanel::build_compare_box() {
 QGroupBox* SettingsPanel::build_window_box() {
     auto* window_box = new QGroupBox(app::tr("Window"));
     auto* window_layout = new QVBoxLayout(window_box);
-    // Each language in its own name, so it can be found by someone who
-    // cannot read the one the window is in.
+    // Display each language in its native name so users can find theirs from any locale.
     language = new QComboBox;
-    // Its list laid out with the first name's size for every name: put in
-    // its box, the combo box's font changes and Qt lays the list out again,
-    // which measured every name and so looked for the Chinese, Japanese,
-    // Korean and Thai fonts too (see below): a quarter of a second the first
-    // time and some 20 MB, as the Settings tab was first opened. They are
-    // looked for when the list is first opened.
+    // Use uniform item sizes so Qt doesn't measure every CJK/Thai entry on construction
+    // (which loads fallback system fonts, costing ~250 ms and ~20 MB RAM before the popup ever opens).
     if (auto* names = qobject_cast<QListView*>(language->view())) {
         names->setUniformItemSizes(true);
     }
@@ -1321,14 +1268,8 @@ QGroupBox* SettingsPanel::build_window_box() {
         language->addItem(item.name, item.code);
     }
     bind(language, &Settings::language);
-    // As wide as its widest name, measuring only the names the window's own
-    // font has the letters for, the one shown, and "Same as Windows", which
-    // is in the window's language. Measuring every name, as AdjustToContents
-    // does, makes Qt look for fonts for Chinese, Japanese, Korean and Thai,
-    // which reads every font on the PC: some 22 MB for as long as the app
-    // runs, though the list may never be opened. Those names are short.
-    // (QFontMetrics::inFontUcs4 would look for the fonts too; the raw font is
-    // the window's font alone.)
+    // Compute combo width from entries covered by the current QRawFont (plus item 0 and
+    // the active item) to avoid AdjustToContents triggering system-wide CJK/Thai font enumeration.
     language->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     language->setMinimumContentsLength(1);
     const QFontMetrics metrics = language->fontMetrics();
@@ -1355,8 +1296,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     language_row->addWidget(language);
     language_row->addStretch(1);
     window_layout->addLayout(language_row);
-    // Long names that differ only at their ends (an encode's CRF, its
-    // encoder) shortened where the window shows them.
+    // Video name shortening mode for Metric Graphs, Video Compare, and Worst Frames.
     video_names = new QComboBox;
     video_names->addItem(app::tr("What tells them apart"), "differs");
     video_names->addItem(app::tr("First and last characters"), "ends");
@@ -1406,7 +1346,7 @@ QGroupBox* SettingsPanel::build_window_box() {
         app::tr("The reference and the test videos, those still there. Resolution tests are not reopened."));
     connect(remember_videos, &QCheckBox::toggled, this, [this](bool on) {
         if (!on) {
-            // The paths are kept only while asked for (saved with the tick).
+            // Clear saved video paths immediately when the user turns remembering off.
             settings_.remembered_reference.clear();
             settings_.remembered_tests.clear();
         }
@@ -1432,15 +1372,13 @@ QGroupBox* SettingsPanel::build_window_box() {
                                     "they were."));
     bind(sync_metric, &Settings::sync_metric_across_tabs);
     window_layout->addWidget(sync_metric);
-    // The window's shortcut keys on or off (shortcuts.h), and their list,
-    // also F1.
+    // Keyboard shortcut enable toggle and reference-dialog button (placed atop ShortcutsPage).
     keyboard_shortcuts = new QCheckBox(app::tr("Enable keyboard shortcuts"));
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
     keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
     connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
-            [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // the keys changed
+            [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // Refresh tooltip on rebind
     bind(keyboard_shortcuts, &Settings::keyboard_shortcuts);
-    // Both shown at the top of the Shortcuts section (shortcuts_page.h).
     shortcuts_list_button = new QPushButton(app::tr("Keyboard shortcuts"));
     shortcuts_list_button->setObjectName("keyboardShortcuts");
     connect(shortcuts_list_button, &QPushButton::clicked, this, &SettingsPanel::shortcuts_requested);
@@ -1470,10 +1408,9 @@ void SettingsPanel::show_tools_status() {
 void SettingsPanel::refresh_status() {
     show_tools_status();
 
-    // Counted on a thread of its own; a count asked for later replaces one
-    // still running, whose answer is then never shown.
+    // Count saved results off the UI thread, cancelling any earlier in-flight count.
     counted_folder_ = cache_folder();
-    counting_cancel_.cancel();  // replaced: never shown
+    counting_cancel_.cancel();
     counting_cancel_ = CancelToken();
     counting_->setFuture(QtConcurrent::run([folder = counted_folder_, cancel = counting_cancel_] {
         return vml::cache_summary(folder, [&cancel] { return cancel.cancelled(); });
@@ -1483,7 +1420,7 @@ void SettingsPanel::refresh_status() {
 void SettingsPanel::fill_cvvdp_default_combo() {
     const QSignalBlocker blocker(cvvdp_default);
     cvvdp_default->clear();
-    cvvdp_default->addItem(automatic_cvvdp_label(), QString(""));  // saved as "", which no preset is called
+    cvvdp_default->addItem(automatic_cvvdp_label(), QString(""));  // Empty string denotes Automatic
     for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
         cvvdp_default->addItem(preset_label(preset), text_of(preset.name));
     }
@@ -1498,7 +1435,7 @@ SettingsPanel::DeleteScope SettingsPanel::deletion_scope() const {
 
 std::pair<std::optional<std::chrono::system_clock::time_point>, std::optional<std::chrono::system_clock::time_point>>
 SettingsPanel::deletion_range() const {
-    const auto at = [](const QDate& date) {  // the day's start, here
+    const auto at = [](const QDate& date) {  // Local midnight at start of `date`
         return std::chrono::system_clock::time_point(
             std::chrono::milliseconds(date.startOfDay().toMSecsSinceEpoch()));
     };
@@ -1508,7 +1445,7 @@ SettingsPanel::deletion_range() const {
     if (deletion_scope() == DeleteScope::between) {
         const QDate from = std::min(delete_from->date(), delete_to->date());
         const QDate to = std::max(delete_from->date(), delete_to->date());
-        return {at(from), at(to.addDays(1))};  // the last day whole
+        return {at(from), at(to.addDays(1))};  // Exclusive upper bound covers all of `to`
     }
     return {std::nullopt, std::nullopt};
 }
@@ -1525,17 +1462,11 @@ void SettingsPanel::show_delete_scope() {
 }
 
 void SettingsPanel::pulse_delete_preview() {
-    // Bold in the text's colour, then, after a moment, faded back to the
-    // muted line it is: each result of Delete... (what it deleted, or why
-    // it deleted nothing) drawn to the eye once (the user, 2026-11-25),
-    // without a window or a sound. The previews under it aren't.
-    // The look's text: the panel's, as the line's own style
-    // sheet makes its palette the muted colour.
+    // Briefly highlight deletion feedback in bold WindowText, then smoothly fade color
+    // and font weight back to muted regular over 2 seconds (after a 2-second hold).
+    // Read WindowText from the panel palette since delete_preview's stylesheet overrides its own.
     const QColor from = palette().color(QPalette::WindowText);
     const QColor to = theme::color("muted");
-    // Colour and weight together, bold to regular: the weight dropped in one
-    // step read as a snap, the colour's fade going unseen beside it (the
-    // user, 2026-11-25). Held a moment first, then two seconds of fade.
     const auto at = [this, from, to](double t) {
         const auto mix = [t](int a, int b) { return static_cast<int>(std::lround(a + (b - a) * t)); };
         const QColor colour(mix(from.red(), to.red()), mix(from.green(), to.green()), mix(from.blue(), to.blue()));
@@ -1560,12 +1491,12 @@ void SettingsPanel::pulse_delete_preview() {
 }
 
 void SettingsPanel::show_delete_preview() {
-    if (!deleted_note_.isEmpty()) {  // the count after a deletion: what it deleted, once
+    if (!deleted_note_.isEmpty()) {  // Show post-deletion result once before resuming normal preview
         delete_preview->setText(deleted_note_);
         deleted_note_.clear();
         return;
     }
-    // From the count, which reads each comparison's time and size at no cost.
+    // Derive preview counts from the already-loaded CacheSummary.
     const bool counted = counting_->isFinished() && counting_->future().resultCount() > 0 &&
                          counted_folder_ == cache_folder();
     if (!counted) {
@@ -1583,7 +1514,7 @@ void SettingsPanel::show_delete_preview() {
         }
     }
     if (deletion_scope() == DeleteScope::all) {
-        bytes = summary.bytes;  // the bitrate readings too
+        bytes = summary.bytes;  // Include cached bitrate readings when deleting everything
     }
     delete_preview->setText(count == 0 ? app::tr("No saved results in that range.")
                                        : ntr("Would delete {count} saved result, {size}.",
@@ -1597,12 +1528,11 @@ void SettingsPanel::delete_saved_results() {
         pulse_delete_preview();
         return;
     }
-    // Read first, off the window's thread: the question says how many of
-    // them can't be scored again, which each comparison's context tells.
+    // List comparisons off-thread (including unreadable saves and reference checks) so
+    // the confirmation dialog can report how many cannot be rescored.
     deletion_folder_ = cache_folder();
     delete_button->setEnabled(false);
     delete_preview->setText(app::tr("Counting the saved results..."));
-    // Those this app can't read too: the range deletes them with the rest.
     deletion_listing_->setFuture(QtConcurrent::run([folder = deletion_folder_, cancel = deletion_cancel_] {
         return list_saved_comparisons(
             folder, [&cancel] { return cancel.cancelled(); }, ReferenceCheck::now, UnreadableSaves::listed);
@@ -1641,23 +1571,18 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
     deletion.everything = everything;
     if (everything && counting_->isFinished() && counting_->future().resultCount() > 0 &&
         counted_folder_ == directory) {
-        deletion.bytes = counting_->result().bytes;  // the bitrate readings too
+        deletion.bytes = counting_->result().bytes;  // Include cached bitrate readings
     }
-    // A run may have started while it was asked: then nothing is deleted.
+    // Abort if cancelled or if a run/deletion started while the confirmation dialog was open.
     if (dialogs_.message(saved_deletion_message(deletion)).button != 0 || run_active_ || cleared_) {
         return;
     }
-    // Saved scores are written and deleted through the same queue, one after
-    // another. If a run just finished, its scores therefore land before they
-    // are deleted, rather than coming back after the user deleted them.
-    // `directory` is the folder the question just named: if the setting
-    // changes before the queue gets to this, it must not delete a folder the
-    // user was never asked about.
+    // Queue deletion on FileWrites so any pending score writes finish first, and capture
+    // `directory` by value so a later folder change never deletes the wrong directory.
     cleared_ = std::make_shared<std::optional<ClearedResults>>();
     if (everything) {
         file_writes_.submit(app::tr("delete saved results"), [directory, cleared = cleared_] {
-            // The black bars kept with the saved results go too: deleted,
-            // they start afresh.
+            // Also remove cached black-bar crop detections when clearing the whole cache.
             forget_crop_answers();
             std::error_code error;
             const std::filesystem::path black_bars = directory / black_bars_file;
@@ -1669,8 +1594,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
             *cleared = vml::clear_saved_results(directory);
         });
     } else {
-        // Exactly those the question counted: not those saved since, nor
-        // any whose time changed meanwhile.
+        // Delete only the exact comparisons shown in the confirmation prompt.
         file_writes_.submit(app::tr("delete saved results"), [directory, chosen, cleared = cleared_] {
             *cleared = vml::delete_and_count(directory, chosen);
         });
@@ -1683,8 +1607,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
 std::filesystem::path SettingsPanel::cache_folder() const { return cache_folder_of(settings_); }
 
 void SettingsPanel::rebuild_index() {
-    // Not disabled meanwhile (that would move the keyboard's focus to the
-    // next control): a second click while it reads is ignored.
+    // Ignore re-clicks while running rather than disabling the button (avoids shifting keyboard focus).
     if (rebuilding_->isRunning()) {
         return;
     }
@@ -1701,11 +1624,11 @@ void SettingsPanel::show_index_rebuilt() {
                    *read)
              : app::tr("The index could not be made in this folder; the saved results are read from their "
                        "folders."));
-    refresh_status();  // counted again, from the index as it is now
+    refresh_status();  // Recount from the newly rebuilt index
 }
 
 void SettingsPanel::show_cache_summary() {
-    // How many, their size, and the dates they were last saved between.
+    // Display comparison count, total size, and date span (initializing date pickers until edited).
     const CacheSummary summary = counting_->result();
     if (summary.saved.empty()) {
         cache_summary->setText(
@@ -1724,7 +1647,7 @@ void SettingsPanel::show_cache_summary() {
                                    : ntr("{count} saved result, {size}, saved {first} to {last}, in {directory}",
                                          "{count} saved results, {size}, saved {first} to {last}, in {directory}",
                                          summary.comparisons, values));
-        if (!dates_chosen_) {  // the dates to delete between start as the saved ones'
+        if (!dates_chosen_) {  // Default date-range pickers to the full saved span until edited
             const QSignalBlocker from_blocker(delete_from);
             const QSignalBlocker to_blocker(delete_to);
             const auto day = [](std::chrono::system_clock::time_point when) {
@@ -1740,17 +1663,14 @@ void SettingsPanel::show_cache_summary() {
 }
 
 void SettingsPanel::on_file_writes_idle() {
-    // Once the clearing has run: a write queued before it and finished just
-    // as it was asked for says the queue is idle too, too early.
+    // Wait until the entire write queue (including our deletion) has drained.
     if (!cleared_ || !file_writes_.idle()) {
         return;
     }
     const std::optional<ClearedResults> cleared = *cleared_;
     cleared_.reset();
     if (cleared) {
-        // Said beside Delete..., where it was asked for (docs/ARCHITECTURE.md,
-        // "Asking and telling the user"), until the count shown again replaces
-        // it with what the row would delete now.
+        // Show deletion outcome inline under Delete... until the next refresh replaces it.
         QStringList said;
         if (cleared->removed > 0 || cleared->failed.empty()) {
             said << ntr("Deleted {count} saved result.", "Deleted {count} saved results.", cleared->removed);
@@ -1761,7 +1681,7 @@ void SettingsPanel::on_file_writes_idle() {
         deleted_note_ = said.join(QStringLiteral(" "));
         delete_preview->setText(deleted_note_);
         pulse_delete_preview();
-    }  // else it failed, some perhaps deleted: the window says so (write_failed)
+    }  // On write failure, MainWindow reports it via FileWrites::write_failed
     refresh_status();
     emit saved_results_cleared();
 }
@@ -1814,7 +1734,7 @@ void SettingsPanel::bind(const std::map<std::string, QCheckBox*>& boxes, const s
         }
         for (const std::string& key : settings_.*setting) {
             if (!boxes.contains(key)) {
-                ticked.push_back(key);  // one a newer version has a box for
+                ticked.push_back(key);  // Preserve unrecognized keys from newer versions
             }
         }
         settings_.*setting = std::move(ticked);
@@ -1825,7 +1745,7 @@ void SettingsPanel::bind(const std::map<std::string, QCheckBox*>& boxes, const s
 }
 
 void SettingsPanel::on_edited(const std::function<void()>& change) {
-    const Settings before = settings_;  // to see what this edit changed
+    const Settings before = settings_;  // Snapshot to diff what changed
     if (change) {
         change();
     }
@@ -1833,13 +1753,10 @@ void SettingsPanel::on_edited(const std::function<void()>& change) {
     show_export_colors();
     emit decoded_videos_changed(settings_.compare_decoded_videos);
     apply_global_changes(before);
-    // Only the starting point for new rows; rows already in the table keep
-    // what they were given.
+    // Applies to newly added rows only; existing rows keep their per-row options.
     emit defaults_changed();
-    // Saved by the window, which also shows the change in its other views.
     host_.save();
-    // A folder saved before in another form (C:/ffmpeg/bin), kept now in
-    // typed_folder's, is the same folder: not checked or counted again.
+    // Skip re-probing FFmpeg or recounting cache if only path formatting changed.
     const bool ffmpeg_moved = !same_folder(settings_.ffmpeg_dir, before.ffmpeg_dir);
     if (ffmpeg_moved) {
         emit ffmpeg_folder_changed();
@@ -1851,9 +1768,7 @@ void SettingsPanel::on_edited(const std::function<void()>& change) {
 }
 
 void SettingsPanel::on_saved() {
-    // A change that shows only once the app starts again: the window offers
-    // to restart it now. Changed back (the language the app started in),
-    // none is needed: said with an empty `what`, which takes the note away.
+    // Notify MainWindow if a restart-required setting (language) changed, or clear the notice if reverted.
     const bool language_later = settings_.language != started_language_;
     const QString what =
         language_later ? app::tr("The new language shows when VideoMetricsLab is next started.") : QString();
@@ -1861,19 +1776,14 @@ void SettingsPanel::on_saved() {
         restart_said_ = what;
         emit restart_needed(what);
     }
-    // What happened, in the tab bar's indicator: the line at the tab's foot
-    // was easily missed (docs/ARCHITECTURE.md, "Asking and telling the user").
-    // After the restart's note is taken away, where a change went back: a
-    // done note doesn't replace a kept one.
+    // Report save on the tab-bar indicator (after clearing any reverted restart notice).
     say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
 }
 
 void SettingsPanel::read_typed_text() {
-    // The folders as they will be used, and shown so (typed_folder): the
-    // quotes of "Copy as path" failed every use, and Browse and Locate gave
-    // the same folder in different forms. A relative Export folder is taken
-    // in the one used while the box is blank, not wherever the app started.
-    if (!run_active_) {  // locked: what the run uses stays as it started (set_run_active)
+    // Normalize typed folder paths (stripping quotes from "Copy as path" and resolving
+    // relative export paths against default_export_folder()).
+    if (!run_active_) {  // Keep FFmpeg and cache folders frozen while a run is active
         settings_.ffmpeg_dir = shown_as_kept(ffmpeg_edit, typed_folder(ffmpeg_edit->text()));
         settings_.cache_dir = shown_as_kept(cache_edit, typed_folder(cache_edit->text()));
     }
@@ -1882,18 +1792,13 @@ void SettingsPanel::read_typed_text() {
 }
 
 void SettingsPanel::set_run_active(bool active) {
-    // The running jobs hold a copy of the settings taken as the run started,
-    // but these reach them anyway: the tools are looked for in the ffmpeg
-    // folder, and saved scores and black bars are written to the saved
-    // results' folder as each job ends. Every other setting takes effect for
-    // new videos, the next run or the next start.
-    // Set first: locking the box being typed in takes its focus, and its
-    // editingFinished then applies the rest of the panel, not the folder.
+    // Lock settings read live during a run (FFmpeg folder, saved-results folder, Delete, Import).
+    // Set run_active_ before disabling widgets so focus-out editingFinished skips folder commits.
     run_active_ = active;
     const QString why = active ? app::tr("Locked while metrics are calculated: the run uses it.") : QString();
     for (QWidget* widget : run_locked_) {
         widget->setEnabled(!active);
-        // Kept as a property: the widgets' own tooltips, if any, come back.
+        // Save/restore each widget's original tooltip around the locked state.
         if (active) {
             widget->setProperty("unlockedToolTip", widget->toolTip());
             widget->setToolTip(why);
@@ -1909,7 +1814,7 @@ void SettingsPanel::set_run_active(bool active) {
     }
     run_lock_note->setVisible(active);
     if (!active) {
-        commit_typed_folders();  // typed as the run started
+        commit_typed_folders();  // Apply any folder edits typed right as the run started
     }
 }
 
@@ -1929,24 +1834,23 @@ void SettingsPanel::apply_global_changes(const Settings& before) {
     }
     if (settings_.theme != before.theme || settings_.light_look != before.light_look ||
         settings_.dark_look != before.dark_look) {
-        // the window's changeEvent follows
+        // MainWindow's changeEvent handles repainting after theme::apply_theme.
         theme::apply_theme(text_of(settings_.theme), text_of(settings_.light_look), text_of(settings_.dark_look));
         if (accent_value.isEmpty()) {
-            set_accent(QString());  // the accent box shows the one in use now (the look's, or the system's)
+            set_accent(QString());  // Refresh displayed hex for the active look/system accent
         }
     }
-    // The accent at once, where the appearance is the app's (not a panel
-    // alone, in a test, where it would be every later test's style).
+    // Apply accent immediately only when global appearance is active (skip in isolated unit tests).
     if (settings_.accent_colour != before.accent_colour && theme::appearance_applied()) {
         theme::apply_appearance(theme::accent_of(settings_.accent_colour));
         if (accent_value.isEmpty()) {
-            set_accent(QString());  // the system's or the look's, now that the one chosen before is gone
+            set_accent(QString());  // Refresh displayed hex after clearing a custom accent
         }
     }
 }
 
 void SettingsPanel::show_export_colors() {
-    // The colours an export uses now.
+    // Update swatch icons and hex labels for the effective exported-graph colors.
     const theme::ChartColours colours = theme::export_chart_colours(
         settings_.export_graph_theme, settings_.export_graph_background, settings_.export_graph_text);
     const auto show = [](QPushButton* button, const QString& label, const QString& chosen, const QColor& colour) {
@@ -1965,8 +1869,7 @@ void SettingsPanel::show_export_colors() {
 }
 
 void SettingsPanel::choose_export_color(QPushButton* button, const QString& title) {
-    // Starts at the colour exports use now; Reset color goes back to the
-    // palette's own.
+    // Seed color dialog with the effective export color; "Reset color" clears the override.
     const bool background = button == export_background_button;
     const theme::ChartColours colours = theme::export_chart_colours(
         settings_.export_graph_theme, settings_.export_graph_background, settings_.export_graph_text);
@@ -2019,7 +1922,7 @@ void SettingsPanel::on_copy_log() {
 }
 
 void SettingsPanel::on_export_log() {
-    // A bare name: the dialog starts it in the Export folder (Dialogs::export_folder).
+    // Pass a bare filename so Dialogs::save_file defaults to the configured Export folder.
     const QString name =
         "VideoMetricsLab log " + QDateTime::currentDateTime().toString("yyyy-MM-dd HHmm") + ".zip";
     const QString path = dialogs_.save_file(app::tr("Export log"), name, app::tr("Zip archive (*.zip)"));
@@ -2038,7 +1941,7 @@ void SettingsPanel::on_export_log() {
         return;
     }
     logger.info("Log exported to " + path.toStdString());
-    host_.report_export({{path}, {}, {}});  // as any export says it: "Saved ..." and Open folder
+    host_.report_export({{path}, {}, {}});  // Report via standard export indicator ("Saved ..." + Open folder)
 }
 
 }  // namespace vml::app

@@ -1,11 +1,6 @@
-// How the Settings tab shows a setting in its control: show_value, for each
-// kind of control SettingsPanel::bind takes. It is no edit: the control's
-// signals are held back, so what depends on the control is set where it is
-// called.
-//
-// A value the control has no choice for (a newer version's, or one typed into
-// settings.json) is shown as it is, as a choice of its own. It stays saved
-// until the user picks another.
+// Helpers for populating SettingsPanel controls without emitting edit signals.
+// Unrecognized values (e.g. from a newer version or hand-edited settings.json)
+// are added dynamically as an extra choice so they are preserved until changed.
 #pragma once
 
 #include <QBoxLayout>
@@ -30,7 +25,7 @@
 
 namespace vml::app {
 
-// A note under controls, in the muted text colour.
+// Creates a wrapped, muted helper label for display under settings controls.
 inline QLabel* muted_note(const QString& text) {
     auto* note = new QLabel(text);
     note->setWordWrap(true);
@@ -38,13 +33,13 @@ inline QLabel* muted_note(const QString& text) {
     return note;
 }
 
-// What a choice of `value` is called where the control has none.
+// Display label for a persisted value not present in the control's predefined choices.
 inline QString unlisted_name(const std::string& value) {
     return app::tr("{name} (not found)", {{"name", QString::fromStdString(value)}});
 }
 inline QString unlisted_name(int value) { return QString::number(value); }
 
-// A setting as a drop-down's entries keep it in their data.
+// Converts a setting value into the QVariant stored in QComboBox item data.
 inline QVariant entry_data(const std::string& value) { return QString::fromStdString(value); }
 inline QVariant entry_data(int value) { return value; }
 
@@ -59,7 +54,7 @@ inline void show_value(QSpinBox* box, int value) {
     box->setValue(value);
 }
 
-inline void show_value(QComboBox* box, bool value) {  // its two entries' data: true and false
+inline void show_value(QComboBox* box, bool value) {  // Expects two items with bool data (true / false)
     const QSignalBlocker quiet(box);
     box->setCurrentIndex(box->findData(value));
 }
@@ -73,7 +68,8 @@ void show_value(QComboBox* box, const Value& value) {
     box->setCurrentIndex(box->findData(entry_data(value)));
 }
 
-// A row of buttons, one ticked, each with its choice in its "value" property.
+// Selects the button in `group` whose "value" property matches `value`, appending
+// a synthetic button of the same widget type if `value` is not in the group.
 inline void show_value(QButtonGroup* group, const std::string& value) {
     const QSignalBlocker quiet(group);
     const QString wanted = QString::fromStdString(value);
@@ -85,7 +81,7 @@ inline void show_value(QButtonGroup* group, const std::string& value) {
         (*shown)->setChecked(true);
         return;
     }
-    // After the last, and of its kind
+    // Append an unlisted choice button matching the group's button type.
     QAbstractButton* const last = buttons.back();
     QAbstractButton* own = nullptr;
     if (qobject_cast<QRadioButton*>(last) != nullptr) {
@@ -102,17 +98,16 @@ inline void show_value(QButtonGroup* group, const std::string& value) {
     own->setChecked(true);
 }
 
-// A box for each of some keys, ticked for those `values` has.
+// Updates a map of keyed checkboxes to match whether each key is present in `values`.
 inline void show_value(const std::map<std::string, QCheckBox*>& boxes, const std::vector<std::string>& values) {
     for (const auto& [key, box] : boxes) {
         show_value(box, std::find(values.begin(), values.end(), key) != values.end());
     }
 }
 
-// Calls `chosen` with the button newly ticked in `group`, however it was
-// ticked: a click, the keyboard, or a screen reader's toggle action
-// (VoiceOver's AXPress, Narrator's Toggle), which emits no buttonClicked.
-// The code's own ticks are made with the group's signals blocked.
+// Invokes `chosen` whenever a button in `group` becomes checked (using buttonToggled rather
+// than buttonClicked so screen-reader toggles like VoiceOver AXPress / Narrator Toggle work).
+// Programmatic updates via show_value() block signals and will not fire this callback.
 template <typename Chosen>
 void on_chosen(QButtonGroup* group, QObject* context, Chosen chosen) {
     QObject::connect(group, &QButtonGroup::buttonToggled, context,

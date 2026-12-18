@@ -37,9 +37,7 @@ using namespace v1_parts;
 
 namespace {
 
-// The features libvmaf's CPU extractors calculate when the GPU does not:
-// each with its extractor, and the start of the name libvmaf gives its
-// score.
+// CPU fallback extractors for features the GPU may not compute, with their output name prefixes.
 struct CpuExtractor {
     const char* feature;
     const char* extractor;
@@ -47,7 +45,7 @@ struct CpuExtractor {
 };
 constexpr std::array<CpuExtractor, 2> cpu_extractors{{{v1_cambi, "cambi", "cambi"},
                                                       {v1_speed, "speed_chroma", "speed_chroma_uv"}}};
-// The features the GPU always calculates, with the start of their names.
+// Features always computed on GPU, with their libvmaf output name prefixes.
 constexpr std::array<std::pair<const char*, const char*>, 2> gpu_features{
     {{v1_adm3, "integer_adm3"}, {v1_motion3, "integer_motion3"}}};
 
@@ -55,8 +53,7 @@ constexpr std::array<std::pair<const char*, const char*>, 2> gpu_features{
 
 namespace v1_parts {
 
-// Starts libvmaf's CPU extractors, with the model's options, for the
-// features the GPU does not calculate (`on_gpu`).
+// Registers libvmaf CPU extractors (with model options) for features not in `on_gpu`.
 void use_cpu_features(const Libvmaf& library, VmafContext* context, const ModelOptions& options,
                       const std::set<std::string>& on_gpu) {
     for (const CpuExtractor& wanted : cpu_extractors) {
@@ -70,7 +67,7 @@ void use_cpu_features(const Libvmaf& library, VmafContext* context, const ModelO
                 throw LibvmafError("Setting " + key + " failed");
             }
         }
-        // libvmaf takes the dictionary.
+        // libvmaf takes ownership of `dictionary`.
         check_libvmaf(library.use_feature(context, wanted.extractor, dictionary),
                       std::string("Starting ") + wanted.extractor);
     }
@@ -80,10 +77,8 @@ void use_cpu_features(const Libvmaf& library, VmafContext* context, const ModelO
 
 namespace {
 
-// Scores three small grey frame pairs with a context: 8-bit, untagged, or,
-// with `target` (a model's conversion target), pictures already in it,
-// which libvmaf takes as they are (an untagged picture it would refuse to
-// convert).
+// Scores 3 small uniform-gray frames to discover libvmaf's output feature names.
+// When `target` is set (HDR models), frames match the target format/color so libvmaf accepts them directly.
 void score_probe_pictures(const Libvmaf& library, VmafContext* context,
                           const std::optional<VmafPictureConvertTarget>& target) {
     const VmafPixelFormat format = target ? target->pix_fmt : VMAF_PIX_FMT_YUV420P;
@@ -104,7 +99,7 @@ void score_probe_pictures(const Libvmaf& library, VmafContext* context,
                 picture.color = target->color;
             }
             for (int plane = 0; plane < 3; ++plane) {
-                // A grey of 100 + index in 8 bits (the chroma's middle beyond 8 bits).
+                // Uniform gray (100 + index in 8-bit; neutral chroma midpoint for >8-bit).
                 const unsigned value = bits == 8     ? 100 + index
                                        : plane == 0 ? (100 + index) << (bits - 8)
                                                     : 1u << (bits - 1);
@@ -125,10 +120,9 @@ void score_probe_pictures(const Libvmaf& library, VmafContext* context,
     check_libvmaf(library.read_pictures(context, nullptr, nullptr, 0), "Finishing the probe");
 }
 
-// The names of the features a context has scores for. libvmaf has no call
-// that lists them, so they are read from its JSON output.
+// Extracts output feature names by writing libvmaf JSON to a temp file (no C API lists them).
 std::vector<std::string> output_names(const Libvmaf& library, VmafContext* context) {
-    // Made first, so that its short name can be found (libvmaf_path).
+    // Create the file first so libvmaf_path() can resolve its short path on Windows.
     const TempFile listing = TempFile::make<LibvmafError>(std::filesystem::temp_directory_path(), "vml-vmaf-v1-",
                                                           ".json", "A file for libvmaf's feature list could not be made.");
     const std::filesystem::path& file = listing.path();
@@ -143,16 +137,14 @@ std::vector<std::string> output_names(const Libvmaf& library, VmafContext* conte
     return names;
 }
 
-// What libvmaf converts the probe's pictures to with `model`: nothing, or,
-// for a model with a conversion target (HDR VMAF's), that target at the size
-// it gives the probe's.
+// Returns the probe conversion target for models with a conversion_target (HDR), else nullopt.
 std::optional<VmafPictureConvertTarget> probe_target(const std::filesystem::path& model) {
     bool converts = false;
     try {
         std::ifstream file(model, std::ios::binary);
         converts = nlohmann::json::parse(file).at("model_dict").contains("conversion_target");
     } catch (const std::exception&) {
-        return std::nullopt;  // model_options says what is wrong with the file
+        return std::nullopt;  // Invalid JSON; model_options() will report the actual error.
     }
     if (!converts) {
         return std::nullopt;
@@ -164,8 +156,7 @@ std::optional<VmafPictureConvertTarget> probe_target(const std::filesystem::path
 
 namespace v1_parts {
 
-// libvmaf builds both names from the options, so they are found by running
-// it on three small frames, once per model.
+// Discovers and caches libvmaf's option-dependent feature names for `model` via a 3-frame probe.
 const FeatureNames& feature_names(const std::filesystem::path& model) {
     static std::mutex mutex;
     static std::map<std::string, FeatureNames> found;
@@ -193,7 +184,7 @@ const FeatureNames& feature_names(const std::filesystem::path& model) {
             } else {
                 use_cpu_features(library, handles.context, options, {});
             }
-            // Without the model, no conversion: the 8-bit pictures.
+            // Without the model loaded, no conversion occurs; use plain 8-bit probe frames.
             score_probe_pictures(library, handles.context, with_model ? target : std::nullopt);
             listed = output_names(library, handles.context);
         }

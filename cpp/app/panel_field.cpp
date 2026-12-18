@@ -1,4 +1,3 @@
-// The Options panel's fields (panel_field.h).
 #include "panel_field.h"
 
 #include <algorithm>
@@ -12,7 +11,7 @@ namespace vml::app {
 
 namespace {
 
-// Manual's crop boxes in their columns' order.
+// Manual crop edges in Top, Bottom, Left, Right column order.
 constexpr std::array<int CropEdges::*, 4> crop_edges{&CropEdges::top, &CropEdges::bottom, &CropEdges::left,
                                                      &CropEdges::right};
 constexpr std::array<PanelField, 4> source_crop_fields{PanelField::manual_source_top, PanelField::manual_source_bottom,
@@ -20,7 +19,7 @@ constexpr std::array<PanelField, 4> source_crop_fields{PanelField::manual_source
 constexpr std::array<PanelField, 4> test_crop_fields{PanelField::manual_test_top, PanelField::manual_test_bottom,
                                                      PanelField::manual_test_left, PanelField::manual_test_right};
 
-// In metric_gpu_routes' order, which the asserts hold it to.
+// Ordered to match metric_gpu_routes (verified by static_asserts below).
 constexpr std::array<PanelField, 3> metric_route_fields{PanelField::cambi_on_gpu, PanelField::ciede2000_on_gpu,
                                                         PanelField::ms_ssim_on_gpu};
 static_assert(metric_route_fields.size() == metric_gpu_routes.size());
@@ -28,28 +27,25 @@ static_assert(metric_gpu_routes[0].choice == RouteChoice::cambi &&
               metric_gpu_routes[1].choice == RouteChoice::ciede2000 &&
               metric_gpu_routes[2].choice == RouteChoice::ms_ssim);
 
-// Where `field` is in `fields`; nothing where it isn't.
 template <std::size_t N>
 std::optional<std::size_t> index_in(const std::array<PanelField, N>& fields, PanelField field) {
     const auto found = std::find(fields.begin(), fields.end(), field);
     return found == fields.end() ? std::nullopt : std::optional(static_cast<std::size_t>(found - fields.begin()));
 }
 
-// A range's start or end typed (`field`) over `target`'s range.
+// Apply an edited range start or end to `target`, preserving its existing
+// unit/precision unless the panel uses a different unit (frames vs. time).
 void apply_range_edge(PanelField field, const VmafOptions& panel, VmafOptions& target, double reference_fps) {
     const bool start_edited = field == PanelField::range_start;
     const bool panel_in_frames = panel.range_unit == RangeUnit::frames;
     if ((target.range_unit == RangeUnit::frames) != panel_in_frames) {
-        // A row of the selection in the other unit (frames or a time): the whole range shown.
+        // Target row uses the other unit: adopt the panel's full range.
         target.set_compared_range(panel.compared_range());
     } else if (!panel_in_frames) {
-        // Times: the one edited, in milliseconds, and the row's other as it
-        // was (whole seconds, or milliseconds).
         long long start = target.range_time_ms(target.range_start);
         long long end = target.range_time_ms(target.range_end);
         (start_edited ? start : end) = panel.range_time_ms(start_edited ? panel.range_start : panel.range_end);
-        // A range in milliseconds (switched from frames) becomes whole seconds only where they hold the same
-        // frames; whole seconds typed stay whole seconds, as the command line's --range takes them.
+        // Preserve millisecond ranges converted from frames unless whole seconds match.
         if (target.range_unit == RangeUnit::milliseconds) {
             target.set_compared_range(time_range_at(start, end, reference_fps));
         } else {
@@ -62,11 +58,9 @@ void apply_range_edge(PanelField field, const VmafOptions& panel, VmafOptions& t
     }
 }
 
-// One side's lead (`field`), in frames or as a time. A time is where the test
-// starts, roughly: lining up finds both leads from it, so it clears the other
-// side's; the same time typed again keeps the frames found for it. Frames
-// typed say it exactly, so they clear the other side's time: what the panel
-// shows is what is scored.
+// Apply an edited source or test lead (exact frame count or approximate time).
+// Setting a timed lead clears the opposite side's lead (alignment computes both);
+// setting an exact frame count clears the opposite side's timed lead.
 void apply_lead(PanelField field, const VmafOptions& panel, VmafOptions& target) {
     const bool source = field == PanelField::source_lead_frames;
     long long& frames = source ? target.leads.source : target.leads.test;
@@ -183,7 +177,7 @@ bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target
         break;
     }
     case PanelField::range_in_frames:
-        break;  // switched by the window, row by row
+        break;  // Handled per-row by MainWindow::switch_range_unit_of_rows().
     case PanelField::range_start:
     case PanelField::range_end:
         apply_range_edge(field, panel, target, reference_fps);

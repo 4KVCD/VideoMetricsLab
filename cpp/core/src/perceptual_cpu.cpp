@@ -54,23 +54,19 @@ namespace {
 
 const app_log::Logger logger("vml.perceptual_cpu");
 
-// The pictures a GPU feed's process holds (grain_feed.h): its decoder's
-// pool of 4 and the one it downloads to.
+// Frames held by one GPU feed process: 4 decoder pool slots plus 1 download buffer.
 constexpr unsigned long long gpu_feed_pictures = 5;
 
-// The share of the free memory the workers may fill between them.
+// Fraction of available RAM that CPU perceptual workers may occupy together.
 constexpr double memory_share = 0.6;
 
-// How often the progress is reported at most, after the first pair: small
-// pictures are scored many times a second.
+// Minimum interval between progress updates after the first scored pair.
 constexpr std::chrono::milliseconds progress_interval{250};
 
-// The memory of one worker of the app's engines (in_app_schedule) besides
-// its engines' (Butteraugli::memory_bytes, Ssimulacra2::memory_bytes): its
-// copy of the pair, two 16-bit RGB pictures.
+// Per-worker frame buffer overhead beyond engine scratch memory: two RGB48 frames (6 bytes/px each).
 constexpr std::size_t in_app_picture_bytes_per_pixel = 12;
 
-// A program's output as text: its line endings (CR LF, or a lone CR) as LF, and bytes that are not UTF-8 replaced.
+// Normalizes CRLF/CR line endings to LF and replaces invalid UTF-8 bytes.
 std::string as_text(std::string_view output) {
     std::string text;
     text.reserve(output.size());
@@ -87,9 +83,9 @@ std::string as_text(std::string_view output) {
     return replace_invalid_utf8(text);
 }
 
-// ------------------------------------------------------------ the pictures
+// ------------------------------------------------------------ Frame filter chains
 
-// The crop filter that removes a video's black bars, if there are any.
+// Returns the crop filter if `crop` actually trims the frame, otherwise empty.
 std::vector<std::string> crop_filter(const std::optional<CropBox>& crop, const VideoInfo& info) {
     if (!crop || crop->is_noop(info.frame_size().first, info.frame_size().second)) {
         return {};
@@ -97,13 +93,9 @@ std::vector<std::string> crop_filter(const std::optional<CropBox>& crop, const V
     return {crop->as_filter()};
 }
 
-// The filters that crop a video's black bars, and scale it to `target`
-// when it is scaled; a video whose size changes is scaled to one size first
-// (size_changes.h). It is scaled in its own pixel format, as Vship's
-// pictures are, and converted to RGB only after its colour tags are set
-// (to_rgb): left to make the RGB itself, the scale filter would do so
-// before the tags are set, and convert an untagged HD source with BT.601's
-// matrix instead of BT.709's.
+// Builds crop and scale filters in the video's native pixel format (matching Vship).
+// RGB conversion happens later in to_rgb() after color tags are applied so untagged HD
+// videos are not converted with swscale's default BT.601 matrix.
 std::vector<std::string> prepare(const std::optional<CropBox>& crop, const VideoInfo& info,
                                  const std::optional<Size>& target, const std::string& scale_algorithm) {
     std::vector<std::string> filters;
@@ -118,7 +110,7 @@ std::vector<std::string> prepare(const std::optional<CropBox>& crop, const Video
                           ":flags=" + scale_algorithm);
     };
     if (info.resample_via) {
-        scale_to(*info.resample_via);  // a resolution test's picture: down, then back
+        scale_to(*info.resample_via);  // resolution test: downscale then upscale back
         scale_to(target.value_or(content_size(info, crop)));
     } else if (target) {
         scale_to(*target);
@@ -129,15 +121,9 @@ std::vector<std::string> prepare(const std::optional<CropBox>& crop, const Video
     return filters;
 }
 
-// The filters that convert a video to RGB with the matrix and range Vship
-// reads it with (colour.h). For an untagged video FFmpeg would choose
-// BT.601's matrix, where Vship takes an HD video as BT.709. The scale filter
-// converts it here, after the tags are set, rather than wherever FFmpeg's
-// format negotiation would put a conversion. accurate_rnd keeps an 8-bit
-// 4:2:0 or 4:2:2 video off swscale's table converter, which works in 8 bits
-// and comes out about 2 steps of 255 too dark: with it, the same picture
-// gives the same RGB in 8 bits as in 10 (and a deeper video's is unchanged),
-// so a pair of an 8-bit and a 10-bit video is not scored for that offset.
+// Converts frames to rgb48le using Vship's inferred color matrix and range (colour.h).
+// Explicit accurate_rnd bypasses swscale's 8-bit table fast path (~2/255 darker on 8-bit
+// 4:2:0/4:2:2), keeping 8-bit and 10-bit inputs aligned when compared together.
 std::vector<std::string> to_rgb(const VideoInfo& info) {
     std::vector<std::string> filters;
     if (const std::optional<VideoColour> colour = colour_of(info)) {
@@ -151,22 +137,19 @@ std::vector<std::string> to_rgb(const VideoInfo& info) {
     return filters;
 }
 
-// The filter chains of image_filtergraph, one per video: each from the
-// frames of its input to its lossless RGB48 pictures.
+// Builds per-video FFmpeg filter chains from decoded input frames to raw rgb48le.
 class ImageChains {
 public:
     ImageChains(const VideoInfo& source_info, const VideoInfo& distorted_info, const VmafOptions& options,
                 const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step)
-        // Read with the same colours as Vship reads them (with_shared_colours).
+        // Infer shared color tags to match Vship's color interpretation.
         : videos_(with_shared_colours(source_info, distorted_info)),
           source_crop_(source_crop),
           distorted_crop_(distorted_crop),
           scale_algorithm_(options.scale_algorithm),
           seeks_(options.range_seeks),
-          // Both videos' frames are first kept to those a range decodes
-          // (counted as decoded), then numbered at the test video's frame
-          // rate, so that the frames of both are paired; then sampled, so
-          // that the frames select drops are not cropped or scaled.
+          // Trim to the decoded range, renumber at the test video's frame rate for pairing,
+          // then subsample before cropping/scaling so dropped frames do no pixel work.
           range_(cpu_range(options, videos_.first, step)),
           numbering_(numbering_filters(frame_rate(videos_.second))) {
         const Size source_size = content_size(videos_.first, source_crop);
@@ -183,14 +166,13 @@ public:
         }
     }
 
-    // The test video's chain, from FFmpeg's stream `input` to the label
-    // `output`.
+    // Filter chain for the distorted (test) video from `input` to `output`.
     std::string distorted(const std::string& input, const std::string& output) const {
         return chain(input, output, distorted_crop_, videos_.second, distorted_target_, seeks_.distorted,
                      test_frames(range_));
     }
 
-    // The source's chain, likewise.
+    // Filter chain for the source (reference) video.
     std::string source(const std::string& input, const std::string& output) const {
         return chain(input, output, source_crop_, videos_.first, source_target_, seeks_.source,
                      source_frames(range_));
@@ -200,7 +182,7 @@ private:
     std::string chain(const std::string& input, const std::string& output, const std::optional<CropBox>& crop,
                       const VideoInfo& info, const std::optional<Size>& target,
                       const std::optional<RangeSeek>& seek, const FrameRange& own) const {
-        // `own`: this video's own frames of the range, moved by the leads (frame_range.h).
+        // `own`: this video's range adjusted for pair leads (frame_range.h).
         std::vector<std::string> filters;
         if (const std::optional<std::string> trim = range_trim_filter(own, seek)) {
             filters.push_back(*trim);
@@ -212,22 +194,19 @@ private:
         return "[" + input + "]" + join(filters, ",") + "[" + output + "]";
     }
 
-    std::pair<VideoInfo, VideoInfo> videos_;  // the source and the test video, with shared colours
+    std::pair<VideoInfo, VideoInfo> videos_;  // (source, distorted) with shared color tags
     std::optional<CropBox> source_crop_;
     std::optional<CropBox> distorted_crop_;
     std::string scale_algorithm_;
     RangeSeeks seeks_;
     FrameRange range_;
     std::vector<std::string> numbering_;
-    std::optional<Size> source_target_;     // the size the source is scaled to, if it is
-    std::optional<Size> distorted_target_;  // the size the test video is scaled to, if it is
-    std::vector<std::string> sample_;       // the filter keeping every step-th frame, if any
+    std::optional<Size> source_target_;     // scale target for source, if needed
+    std::optional<Size> distorted_target_;  // scale target for distorted, if needed
+    std::vector<std::string> sample_;       // select filter for subsampling (step > 1)
 };
 
-// The scores of a task's pairs, gathered from the threads that score them,
-// and the progress they make: pairs of `step` frames each, of about
-// `total_units` frames, at `rate_of` frames a second. The first failure is
-// kept, and stops the others.
+// Thread-safe collector for per-pair CPU metric scores, progress reporting, and first failure.
 class ScoreBook {
 public:
     ScoreBook(int step, long long total_units, ProgressCallback on_progress, std::function<double(long long)> rate_of)
@@ -235,8 +214,7 @@ public:
     ScoreBook(const ScoreBook&) = delete;
     ScoreBook& operator=(const ScoreBook&) = delete;
 
-    // Keeps pair `number`'s scores (each in the keys' order). The progress
-    // counts how many pairs are scored, in whatever order they finish.
+    // Stores scores for pair `number` (in metric key order) and throttles progress updates.
     void keep(long long number, std::vector<double> values) {
         const std::lock_guard lock(mutex_);
         if (by_pair_.size() <= static_cast<std::size_t>(number)) {
@@ -252,7 +230,7 @@ public:
         }
     }
 
-    // Keeps the first failure, and says the scoring is to stop.
+    // Records the first exception and signals all workers to stop.
     void fail(std::exception_ptr error) {
         const std::lock_guard lock(mutex_);
         if (!failure_) {
@@ -261,7 +239,7 @@ public:
         stop_ = true;
     }
 
-    // Set once the scoring is to stop (a failure).
+    // True once a worker has recorded a failure.
     const std::atomic<bool>& stopping() const { return stop_; }
 
     std::exception_ptr failure() const {
@@ -269,7 +247,7 @@ public:
         return failure_;
     }
 
-    // Each pair's scores, in the pairs' order, once every worker is done.
+    // Transfers collected per-pair scores once all workers have joined.
     std::vector<std::vector<double>> take() { return std::move(by_pair_); }
 
 private:
@@ -287,7 +265,7 @@ private:
 
 }  // namespace
 
-// ----------------------------------------------------------------- public
+// ----------------------------------------------------------------- Public API
 
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
                               std::optional<unsigned long long> free_memory) {
@@ -298,8 +276,7 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
         const auto columns = static_cast<std::size_t>(std::max(1, width));
         const auto rows = static_cast<std::size_t>(std::max(1, height));
         const auto budget = static_cast<std::size_t>(static_cast<double>(*free_memory) * memory_share);
-        // A worker's engines take memory by their threads (their scratch rows),
-        // which change as workers are taken away.
+        // Engine scratch memory scales with threads per worker, so recompute as workers decrease.
         const auto worker_bytes = [&](std::size_t threads) {
             std::size_t bytes = columns * rows * in_app_picture_bytes_per_pixel;
             for (const std::string& metric : metrics) {
@@ -318,9 +295,9 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
 double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width,
                                        Butteraugli* engine) {
     const std::size_t rows = width == 0 ? 0 : distortion_map.size() / width;
-    // The file's Ith value is in its row I / width counted from the bottom. Each cube is pow's, not x * x * x, which
-    // differs in the last bits, and the score must stay the one saved files and the tests have (first made with numpy).
-    // Its place takes a 32-bit division: many CPUs take several times as long for a 64-bit one, for every pixel.
+    // Map index i to bottom-to-top row order (matching original libjxl/numpy reference).
+    // Uses std::pow(..., 3.0) rather than x*x*x to stay bit-identical to saved numpy scores,
+    // and 32-bit division because 64-bit division per pixel is much slower on many CPUs.
     const auto cube = [distortion_map, width, columns = static_cast<std::uint32_t>(width), rows](std::size_t i) {
         const auto at = static_cast<std::uint32_t>(i);
         const float value = distortion_map[(rows - 1 - at / columns) * width + at % columns];
@@ -331,7 +308,7 @@ double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, st
         engine ? numpy_sum_in_parts(count, cube,
                                     [engine](std::size_t parts, const auto& fn) { engine->run_each(parts, fn); })
                : numpy_sum_of(count, cube);
-    // numpy's mean: its pairwise sum, divided by the count (NaN for none).
+    // Pairwise-summed mean matching numpy.mean (NaN if empty).
     const double mean = sum / static_cast<double>(count);
     return std::pow(mean, 1.0 / 3.0);
 }
@@ -345,7 +322,7 @@ FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int st
 }
 
 long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range) {
-    // The test video's end in the reference's frames (its leads: frame_range.h).
+    // Effective pair count after applying lead offsets (frame_range.h).
     const long long frames =
         range.leads.pairs_end(source.estimated_frame_count(), distorted.estimated_frame_count());
     return std::max(1LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
@@ -361,19 +338,15 @@ std::string image_filtergraph(const VideoInfo& source_info, const VideoInfo& dis
 
 namespace {
 
-// FFmpeg's decoder threads for a video file. Its default, a frame thread
-// per core up to 16, keeps a picture and a decoder's buffers per thread
-// (about 50 MB each at 4K) while the engines score far slower than even
-// 8 threads decode.
+// Cap FFmpeg decoder threads at 8: its default (up to 16) allocates ~50 MB/thread at 4K
+// while CPU perceptual scoring is far slower than 8 decode threads.
 constexpr const char* decoder_threads = "8";
 
-// The packets FFmpeg's muxer may queue. Its default, 8, is 8 whole pictures
-// (50 MB each at 4K) waiting while the app's pipe is full, which already
-// holds the frames read ahead (pipe_frames).
+// Cap muxer queue at 1 packet (default 8 wastes ~400 MB at 4K) because the app's
+// StreamReader pipe already buffers `pipe_frames` ahead.
 constexpr const char* muxer_queue_packets = "1";
 
-// FFmpeg's options for reading `video`: its feed's input where the app feeds
-// its pictures (grain_feed.h), else its file's, from `seek`.
+// Builds FFmpeg input arguments for `video`: either a fed pipe (grain_feed.h) or file input.
 std::vector<std::string> input_options(const VideoInfo& video, const std::optional<std::vector<std::string>>& fed,
                                        const std::optional<RangeSeek>& seek) {
     if (fed) {
@@ -384,8 +357,7 @@ std::vector<std::string> input_options(const VideoInfo& video, const std::option
     return input;
 }
 
-// The start of every FFmpeg command of these metrics. At watched_log_level:
-// the app reads FFmpeg's word that it rebuilt its filters.
+// Common FFmpeg prefix using watched_log_level so mid-stream resolution changes are detected.
 std::vector<std::string> command_start(const std::string& ffmpeg) {
     return {ffmpeg, "-nostdin", "-hide_banner", "-loglevel", watched_log_level, "-nostats", "-y"};
 }
@@ -399,7 +371,7 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<std::vector<std::string>>& distorted_fed,
     const std::optional<std::vector<std::string>>& source_fed) {
     const ImageChains chains(source, distorted, options, source_crop, distorted_crop, step);
-    const std::string input = "0:" + std::string(video_stream);  // each command's only input
+    const std::string input = "0:" + std::string(video_stream);  // each FFmpeg process has one input
     const auto command = [&ffmpeg](std::vector<std::string> reading, const std::string& graph,
                                    const std::string& pipe) {
         std::vector<std::string> made = command_start(ffmpeg);
@@ -417,8 +389,7 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
 
 namespace {
 
-// The one frame coverage (every how many frames) `keys`' metrics share;
-// throws when they differ.
+// Returns the shared subsampling step for `keys`, or throws if they differ.
 int common_step(const PerceptualRequest& request, const std::vector<std::string>& keys) {
     std::set<int> steps;
     for (const std::string& key : keys) {
@@ -430,19 +401,15 @@ int common_step(const PerceptualRequest& request, const std::vector<std::string>
     return *steps.begin();
 }
 
-// A video's colour tags as a refusal names them.
+// Formats a video's color tags for unsupported-color error messages.
 std::string colour_tags_text(const VideoInfo& video) {
     const auto tag = [](const std::string& value) { return value.empty() ? std::string("untagged") : value; };
     return "matrix " + tag(video.color_space) + ", transfer " + tag(video.color_transfer) + ", primaries " +
            tag(video.color_primaries) + ", range " + tag(video.color_range);
 }
 
-// The colours the source's and the test's pictures are scored with, each
-// read with its own tags, or with the other's where it has none
-// (with_shared_colours). Throws PerceptualRunError for tags the app cannot
-// read, as the GPU's Vship refuses them, naming each video read with such
-// tags (both where one took the other's: the command line lends them before
-// the request is made, so which video they came from is not known here).
+// Resolves color spaces for both videos (borrowing tags from the peer when untagged).
+// Throws PerceptualRunError if either video has unsupported color tags, matching Vship.
 std::pair<VideoColour, VideoColour> scored_colours(const VideoInfo& source, const VideoInfo& distorted) {
     const auto [source_read, distorted_read] = with_shared_colours(source, distorted);
     const std::optional<VideoColour> source_colour = colour_of(source_read);
@@ -459,19 +426,17 @@ std::pair<VideoColour, VideoColour> scored_colours(const VideoInfo& source, cons
     throw PerceptualRunError("SSIMULACRA2 and Butteraugli do not support the colors of " + refused + ".");
 }
 
-// ------------------------------------------------- scored in this process
+// ------------------------------------------------- In-process CPU scoring
 
-// How many frames each video's pipe holds: the one a worker copies and two
-// read ahead. FFmpeg waits once they are full, which holds it to the
-// scoring's pace.
+// Pipe ring capacity per video (1 frame being copied + 2 read ahead) for backpressure.
 constexpr std::size_t pipe_frames = 3;
 
-// The bytes of one 16-bit RGB picture of `width` x `height`.
+// Byte size of one rgb48le frame (6 bytes per pixel).
 std::size_t rgb48_bytes(int width, int height) {
     return static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6;
 }
 
-// What a task's pairs are scored with in this process.
+// Configuration for an in-process CPU perceptual scoring pass.
 struct InAppScoring {
     const std::vector<std::string>& keys;
     VideoColour source_colour;
@@ -481,17 +446,11 @@ struct InAppScoring {
     InAppSchedule schedule;
 };
 
-// The frame pairs of one CPU perceptual task, scored in this process by
-// the app's engines (cpu_pair_scorer.h), `scoring.schedule.workers` pairs at
-// a time. Two FFmpegs, one per video, write its pictures as raw 16-bit RGB
-// into pipes of the app's (rgb_stream_commands). Frame N of the test video
-// is paired with frame N of the source until either ends. Each worker takes
-// the next pair from the pipes, copies it into its own scorer, gives the
-// buffers back for FFmpeg's next frames, and scores it. A failure stops the
-// pipes, which ends both FFmpegs.
+// Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
+// `scoring.schedule.workers` threads using CpuPairScorer. Stops both pipes on failure.
 class InAppPairs {
 public:
-    // Opens the pipes and starts the workers, who wait for FFmpeg's frames.
+    // Starts both pipe readers and spawns worker threads.
     InAppPairs(const InAppScoring& scoring, ScoreBook& book)
         : scoring_(scoring),
           book_(book),
@@ -505,11 +464,11 @@ public:
                 workers_.emplace_back([this] { work(); });
             }
         } catch (...) {
-            fail(std::current_exception());  // no thread for another worker: the others stop
+            fail(std::current_exception());  // thread spawn failed: stop pipes and existing workers
         }
     }
 
-    // Stops what still runs: a run that threw before finish().
+    // Cleanup guard if an exception escapes before finish().
     ~InAppPairs() {
         stop_pipes();
         join_workers();
@@ -518,22 +477,21 @@ public:
     InAppPairs(const InAppPairs&) = delete;
     InAppPairs& operator=(const InAppPairs&) = delete;
 
-    // What the test video's FFmpeg (command 0) and the source's (1) write to.
+    // Pipe paths written to by command 0 (distorted) and command 1 (source).
     const std::string& test_pipe() const { return test_.path(); }
     const std::string& source_pipe() const { return source_.path(); }
 
-    // What command `command` inherits (run_ffmpeg_pair's take_descriptors).
+    // Returns inherited pipe writer descriptors for run_ffmpeg_pair().
     std::vector<int> take_descriptors(std::size_t command) {
         const int writer = reader(command).take_writer();
         return writer >= 0 ? std::vector<int>{writer} : std::vector<int>{};
     }
 
-    // Whether the app closed command `command`'s pipe while it still wrote.
+    // True if the app intentionally closed command's pipe before EOF (e.g. shorter peer ended).
     bool closed_by_app(std::size_t command) { return reader(command).stopped_while_reading(); }
 
-    // Once the FFmpegs have ended: waits for the workers, and returns the
-    // error of a pipe whose stream was not what FFmpeg writes (a frame cut
-    // short), if any.
+    // Joins workers and pipe readers after both FFmpeg processes exit; returns any
+    // framing/truncation error from the pipes.
     std::exception_ptr finish(bool ffmpeg_succeeded) {
         if (ffmpeg_succeeded) {
             test_.ffmpeg_ended();
@@ -555,7 +513,7 @@ public:
         return error;
     }
 
-    // How many pairs the workers took.
+    // Total number of frame pairs dispatched to workers.
     long long pairs() const { return handed_; }
 
 private:
@@ -581,9 +539,8 @@ private:
                 }
                 number = handed_++;
             }
-            // Copied outside the lock, so that the next worker can take its
-            // pair meanwhile; the buffers go back at once for FFmpeg's next
-            // frames.
+            // Copy outside the lock so another worker can pull the next pair immediately,
+            // then return the pipe buffers to FFmpeg right away.
             std::memcpy(scorer->test_samples(), test_frame->data(), frame_bytes_);
             std::memcpy(scorer->source_samples(), source_frame->data(), frame_bytes_);
             test_.release(test_frame);
@@ -597,10 +554,8 @@ private:
         }
     }
 
-    // The next pair, or false at the end of either video's frames, where
-    // the comparison ends: what FFmpeg still writes is dropped. A stream
-    // that is not what FFmpeg writes ends it too; finish() reports it.
-    // Called under pairs_mutex_.
+    // Pulls the next matched pair under pairs_mutex_; returns false when either stream
+    // ends (draining the remaining stream so FFmpeg exits cleanly).
     bool take_pair(std::vector<std::uint8_t>*& test_frame, std::vector<std::uint8_t>*& source_frame) {
         try {
             test_frame = test_.pull();
@@ -620,8 +575,7 @@ private:
         return true;
     }
 
-    // Keeps the first failure and closes the pipes, which ends both FFmpegs
-    // and every worker's wait for a frame.
+    // Records the first worker failure and closes both pipes to stop FFmpeg and workers.
     void fail(std::exception_ptr error) {
         book_.fail(std::move(error));
         stop_pipes();
@@ -646,23 +600,21 @@ private:
     StreamReader test_;
     StreamReader source_;
     std::mutex pairs_mutex_;
-    bool ended_ = false;              // either video's frames have ended
-    std::atomic<long long> handed_{0};  // how many pairs workers have taken
-    std::vector<std::thread> workers_;  // last: they use the rest
+    bool ended_ = false;                // set once either video reaches EOF
+    std::atomic<long long> handed_{0};  // pairs dispatched to workers
+    std::vector<std::thread> workers_;  // declared last so threads join before members destroy
 };
 
-// The scores of every pair of `commands` (the test video's FFmpeg and the
-// source's, made by `make_commands` for the pipes' paths), scored in this
-// process, as FFmpeg writes them. A write into the app's pipe that Windows
-// refused (refused_frame_write) is made again once. Throws Cancelled,
-// VideoSizeChanged and PerceptualRunError.
+// Runs the two FFmpeg extraction commands and scores all pairs in-process.
+// Retries once on transient Windows pipe write refusal (refused_frame_write).
+// Throws Cancelled, VideoSizeChanged, or PerceptualRunError.
 std::vector<std::vector<double>> score_in_app(
     const InAppScoring& scoring,
     const std::function<std::vector<std::vector<std::string>>(const std::string&, const std::string&)>& make_commands,
     const std::vector<std::filesystem::path>& videos, const std::function<std::unique_ptr<ScoreBook>()>& new_book,
     const std::filesystem::path& folder, const StatusCallback& on_status, const CancelToken& cancel) {
     for (bool retried = false;; retried = true) {
-        const std::unique_ptr<ScoreBook> book = new_book();  // a new progress for an attempt made again
+        const std::unique_ptr<ScoreBook> book = new_book();  // fresh progress book on retry
         InAppPairs pairs(scoring, *book);
         FfmpegOutcome outcome;
         try {
@@ -682,8 +634,7 @@ std::vector<std::vector<double>> score_in_app(
         const auto ffmpeg_errors = [&outcome] {
             return last_characters(python_strip(as_text(error_lines_of(outcome.errors))), 2000);
         };
-        // A scoring that failed closed the pipes, and so ended the FFmpegs:
-        // its failure is the cause.
+        // A worker failure closed the pipes and killed FFmpeg, so report it first.
         if (const std::exception_ptr failure = book->failure()) {
             std::rethrow_exception(failure);
         }
@@ -696,7 +647,7 @@ std::vector<std::vector<double>> score_in_app(
                 }
                 continue;
             }
-            // A frame cut short where FFmpeg failed is that failure.
+            // Ignore truncated pipe frames when FFmpeg itself failed.
             throw PerceptualRunError("FFmpeg could not prepare lossless perceptual-metric frames.", ffmpeg_errors());
         }
         if (stream_error) {
@@ -718,11 +669,11 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
     const auto total = static_cast<long long>(by_pair.size());
     std::vector<int> frames;
     std::vector<double> times;
-    std::vector<std::size_t> kept;  // the pairs in range
+    std::vector<std::size_t> kept;  // pair indices falling within [range.start, ...)
     for (long long index = 0; index < total; ++index) {
         const long long frame = range.decode_start + index * step;
         if (frame < range.start) {
-            continue;  // decoded for the subsampling's grid, before the range
+            continue;  // pre-range frame decoded only to align the subsampling grid
         }
         frames.push_back(static_cast<int>(frame));
         times.push_back(static_cast<double>(frame) / std::max(fps, 1.0));
@@ -735,8 +686,7 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
         for (const std::size_t pair : kept) {
             values.push_back(static_cast<float>(by_pair[pair][position]));
         }
-        // The colours are read as Vship reads them, with its Butteraugli
-        // 3-norm and display brightness.
+        // Record provenance matching Vship's color tags, Butteraugli 3-norm, and intensity target.
         std::map<std::string, std::string> parameters{
             {"intermediate", nlohmann::json("png/rgb48le").dump()},
             {"coverage_step", std::to_string(step)},
@@ -761,15 +711,14 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
 
 namespace {
 
-// A pass's GPU feeding failed (GpuFeedFailed), before the pass is made again with FFmpeg decoding the files: says
-// so (logged, and a status where the GPU's decoder itself failed), and notes what the pass's later runs are to know.
+// Logs and records a GPU feed failure before retrying the pass with FFmpeg software decoding.
 void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source, const VideoInfo& distorted,
                             const HardwareDecoding& fed, const StatusCallback& on_status) {
     if (error.kind() == DecodeFailure::timestamps_repeat) {
-        refuse_app_decoding(source.path, distorted.path, on_status);  // the pair's later passes too
+        refuse_app_decoding(source.path, distorted.path, on_status);  // skip app decoding in later passes too
     }
     if (!error.gpu_decoder()) {
-        // It did not start, or the file's reading failed: one line for each video it was to decode
+        // Startup or container read failure (not a GPU decoder fault): log per video.
         for (const auto& [info, accel] : {std::pair{&distorted, fed.distorted}, std::pair{&source, fed.source}}) {
             if (accel) {
                 logger.info(platform::path_text(info->path.filename()) +
@@ -780,13 +729,11 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
     }
     fall_back_to_ffmpeg(error, "The GPU's decoder failed for SSIMULACRA2/Butteraugli on the CPU", logger, on_status);
     if (!gpu_decoding_distrusted()) {
-        distrust_failed_decoder(error, on_status);  // a crash: the feeding process said nothing itself
+        distrust_failed_decoder(error, on_status);  // feed process crashed before marking decoder distrusted
     }
 }
 
-// run_cpu_perceptual_task's work in this process, with the black bars
-// `crops` found, and the videos `gpu_feed` names decoded by the GPU's decoder
-// (gpu_feeds).
+// Runs a CPU perceptual task in-process using pre-resolved `crops` and optional `gpu_feed`.
 PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                     const CropPair& crops, HardwareDecoding gpu_feed,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
@@ -803,8 +750,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         *seek = ffmpeg_range_seek(*video, own.decode_start, request.environment.ffmpeg, request.environment.ffprobe,
                                   cancel);
         if (*seek) {
-            // A range far into the video, which FFmpeg seeks to: a feed cannot, and would decode all before it.
-            // (A fed video is read from its start, and trimmed by its frames' numbers.)
+            // Disable GPU feed when FFmpeg can seek to a late range; feeds always decode from frame 0.
             fed->reset();
         }
     }
@@ -821,8 +767,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     };
     const auto [width, height] =
         compared_dimensions(source, distorted, options.scale_direction, source_crop, distorted_crop);
-    // The pipes' frames take their memory beside the workers', and so do the
-    // GPU feeds' processes: gpu_feed_pictures each, at 16 bits a sample at most: 3 bytes a pixel of 4:2:0, 6 of 4:4:4
+    // Subtract RGB pipe buffers and GPU feed frame pools (up to 3 B/px for 4:2:0, 6 B/px for 4:4:4)
+    // from available RAM before sizing worker count.
     std::optional<unsigned long long> free_memory = platform::available_memory();
     unsigned long long pipes = 2 * pipe_frames * rgb48_bytes(width, height);
     for (const auto& [info, accel] : {std::pair{&source, gpu_feed.source}, std::pair{&distorted, gpu_feed.distorted}}) {
@@ -849,20 +795,18 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     };
 
     std::vector<std::vector<double>> by_pair;
-    // Made again, with new pictures and progress, where a feeding's pictures from vvdec-vulkan failed
-    // (VvdecFeedFailed: vvdec-vulkan off then, so once), or a GPU's decoder's (GpuFeedFailed: then FFmpeg decodes
-    // those files, so once)
+    // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
     for (bool again = true; again;) {
         again = false;
         try {
-            // Before FFmpeg, which it outlives.
+            // Declared before FFmpeg runs so feed processes outlive FFmpeg.
             PairFeeds feeds(&source, &distorted, request.environment.ffmpeg, request.environment.ffprobe, cancel,
                             vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status, gpu_feed);
             const auto fed_input = [](const PictureFeed* feed) {
                 return feed != nullptr ? std::optional(feed->input_arguments()) : std::nullopt;
             };
             try {
-                // A folder of its own for the task's FFmpegs and pictures, deleted with them.
+                // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
                 const TempFolder folder = TempFolder::make<PerceptualRunError>(
                     "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
                 by_pair = score_in_app(
@@ -876,10 +820,10 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             } catch (const Cancelled&) {
                 throw;
             } catch (...) {
-                feeds.finish();  // a feeding that failed is why: its failure is the one to see
+                feeds.finish();  // surface feed failure as the root cause if one occurred
                 throw;
             }
-            feeds.finish();  // a fed video decoded in part is no score
+            feeds.finish();  // fail if a fed stream ended prematurely
         } catch (const VvdecFeedFailed& error) {
             report_vvdec_feed_failed(error, on_status);
             again = true;
@@ -898,7 +842,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             expected, total * step, range.decode_start, source.fps, step, range,
             compares_to_the_end(options, source, distorted), source, &distorted, request.environment.ffprobe, cancel)) {
         if (options.range_seeks.source || options.range_seeks.distorted) {
-            // A video really cut short, or a seek that gave less than it promised: from the start, to tell
+            // Retry from frame 0 without seeking to confirm whether the video is truly truncated.
             turn_off_range_seek(*short_reason);
             if (on_status) {
                 on_status(decoding_again_status(*short_reason));
@@ -915,17 +859,12 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
 
-// The videos of a CPU pass whose pictures come from a GPU's decoder, fed to
-// its FFmpegs (grain_feed.h), rather than from FFmpeg's decoding of their
-// files: each one GPU decoding is planned for as the other CPU passes plan it
-// (score_plan_as_planned), that the app
-// does not feed already (fed_to_ffmpeg) and whose pictures rawvideo carries
-// (feed_format_refusal). Asked for each pass, so that a GPU decoding found
-// wrong in one (gpu_decoding_distrusted) is not used in the next.
+// Selects which videos in a CPU perceptual pass should be decoded via GPU feeds (grain_feed.h).
+// Re-evaluated per pass so a GPU decoder distrusted by an earlier pass is not reused.
 HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallback& on_status) {
     const VideoInfo& source = request.source;
     const VideoInfo& distorted = request.distorted;
-    // A resolution test's scaling of the source and a video whose size changes are FFmpeg's
+    // Let FFmpeg decode resolution tests and mid-stream resolution changes directly.
     if (!request.options.gpu_decode || request.options.resample_test || gpu_decoding_distrusted() ||
         source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
         return {};
@@ -937,7 +876,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
             accel->reset();
         }
     }
-    // A pair whose first packets repeat timestamps: FFmpeg's, as in score_plan_as_planned
+    // Fall back to FFmpeg when packets repeat timestamps (matching score_plan_as_planned).
     if ((feeds.source || feeds.distorted) &&
         packets_repeat_timestamps(request.environment.ffprobe, source.path, distorted.path)) {
         logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
@@ -948,8 +887,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
     return feeds;
 }
 
-// What a "cpu-perceptual" task's process is given: without add_pair_facts, as the feeds were decided with them here
-// (gpu_feeds).
+// Serializes a "cpu-perceptual" isolated child request (gpu_feed already decided by gpu_feeds()).
 nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                 const CropPair& crops, const HardwareDecoding& gpu_feed) {
     nlohmann::json text = pair_json(request.environment, request.source, request.distorted, request.options, crops);
@@ -959,15 +897,14 @@ nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vec
     return text;
 }
 
-// score_cpu_task in this program's own process (isolated.h), in the app:
-// a crash in the engines then ends only that process, failing the task;
-// Pause holds that process and its FFmpegs at once, and Cancel ends them.
+// Runs score_cpu_task() in an isolated child process so engine crashes only fail this task,
+// and pause/cancel cleanly control the child and its FFmpeg processes together.
 PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                           const CropPair& crops, const HardwareDecoding& gpu_feed,
                                           const ProgressCallback& on_progress,
                                           const StatusCallback& on_status, const CancelToken& cancel) {
     PerceptualTaskOutput output;
-    // The process deals with a failure of vvdec-vulkan's pictures itself (VvdecFeedFailed).
+    // Child handles vvdec-vulkan feed failures internally (VvdecFeedFailed).
     bool vvdec_used = false;
     try {
         run_isolated(
@@ -977,7 +914,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
             [&](const nlohmann::json& result, const std::filesystem::path& folder) {
                 output = perceptual_output_from(result, folder);
             },
-            // Asked to stop by a Cancel where it decodes on a GPU
+            // Request cooperative stop on cancel when the child holds a GPU decoder.
             decodes_on_gpu(gpu_feed, request.source, request.distorted,
                            vvdec_wanted(request.options.gpu_decode, request.options.vvc_on_gpu))
                 ? ChildGpu::decoder
@@ -986,27 +923,24 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
         logger.error(join(keys, " and ") + " on the CPU failed: " + error.what());
         throw PerceptualRunError(error.what());
     } catch (const PerceptualRunError&) {
-        throw;  // the process's, with FFmpeg's last lines (ComparisonCutShortError too)
+        throw;  // preserve child's PerceptualRunError / ComparisonCutShortError with FFmpeg stderr
     } catch (const std::runtime_error& error) {
         if (ends_the_run(error)) {
-            throw;  // the process's, kept by run_isolated
+            throw;  // preserve run-ending exceptions reconstructed by run_isolated()
         }
-        throw PerceptualRunError(error.what());  // the process's own error, as its message
+        throw PerceptualRunError(error.what());  // wrap other child runtime errors
     }
     return output;
 }
 
-// The task's metrics scored, in a process of its own where a program to run
-// it is set; where the PC's memory refused SSIMULACRA2 and Butteraugli
-// together (memory_refused, memory_fit.h), each in a pass of its own, one
-// after the other. (in_app_schedule already takes workers away to fit the
-// memory free as the task starts.) The scores are the same: the same
-// frames, scored by the same engines.
+// Runs CPU perceptual metrics (isolated when configured). If running SSIMULACRA2 and
+// Butteraugli together hits an out-of-memory error, retries them sequentially in two passes
+// (producing identical scores).
 PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                             const CropPair& crops, const ProgressCallback& on_progress,
                                             const StatusCallback& on_status, const CancelToken& cancel) {
     const auto score = [&](const std::vector<std::string>& some, const ProgressCallback& progress) {
-        // Asked for each pass: a GPU decoding the one before found wrong is not used again
+        // Re-check per pass so a decoder distrusted by the first pass is not reused.
         const HardwareDecoding gpu_feed = gpu_feeds(request, on_status);
         return isolation_program()
                    ? score_cpu_task_apart(request, some, crops, gpu_feed, progress, on_status, cancel)
@@ -1044,9 +978,8 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
         throw std::invalid_argument("a CPU perceptual task takes SSIMULACRA2 and Butteraugli only");
     }
     validate_pair(request.source, request.distorted, request.options);
-    common_step(request, keys);  // before the black bars are looked for: one coverage for the task
-    // Colours the engines cannot read are refused before the black bars are
-    // looked for or a process is started (resampling keeps the tags).
+    common_step(request, keys);  // validate shared subsampling before black-bar detection
+    // Validate color tags early before black-bar detection or spawning processes.
     scored_colours(request.source, request.distorted);
     const CropPair found = crops ? *crops : perceptual_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
@@ -1064,7 +997,7 @@ nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::fil
     const PerceptualTaskOutput output = score_cpu_task(
         perceptual, request.at("keys").get<std::vector<std::string>>(), pair.crops,
         decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
-        isolated_stop_token());  // the parent's Cancel: asked where it decodes on a GPU, else ended (ChildGpu)
+        isolated_stop_token());  // cooperative stop token when GPU decoding, else parent terminates child
     return perceptual_output_json(output, folder);
 }
 

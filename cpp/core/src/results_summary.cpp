@@ -28,12 +28,11 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// How many dips' worst frames a summary lists ("worst_frames").
+// Maximum number of worst-dip frames included in each metric summary ("worst_frames").
 constexpr std::size_t summary_worst_frames = 10;
 
-// The statistics of `samples`, a metric's frames or CVVDP's seconds
-// (`unit`), added to `summary`: how many have a score, then the rest, each
-// null where none has, then the worst frames of its worst dips.
+// Populates summary statistics, threshold percentages, and worst-dip frames for `samples`
+// (`unit` is "frames" for per-frame metrics or "seconds" for CVVDP's timeline).
 void add_statistics(Json& summary, const ScoreSamples& samples, const MetricDefinition& definition,
                     const std::string& unit) {
     const std::vector<double> scores(samples.values.begin(), samples.values.end());
@@ -44,7 +43,7 @@ void add_statistics(Json& summary, const ScoreSamples& samples, const MetricDefi
     summary["stdev"] = statistic(stats.stdev);
     summary["min"] = statistic(stats.minimum);
     summary["max"] = statistic(stats.maximum);
-    // The worst are the low ones, or for Butteraugli the high ones.
+    // Worst frames are lowest scores, except lower-is-better metrics (e.g. Butteraugli).
     summary["worst_is"] = definition.direction == MetricDirection::lower_is_better ? "high" : "low";
     summary["worst_10_percent"] = statistic(stats.worst_10_percent);
     summary["worst_5_percent"] = statistic(stats.worst_5_percent);
@@ -61,8 +60,7 @@ void add_statistics(Json& summary, const ScoreSamples& samples, const MetricDefi
         }
         summary["percent_of_" + unit] = std::move(bands);
     }
-    // As three lists rather than a list of objects, so that the CSV gets a
-    // cell for each (flatten).
+    // Store as parallel arrays rather than objects so CSV flattening gives one cell per field.
     Json frames = Json::array();
     Json times = Json::array();
     Json worst_scores = Json::array();
@@ -81,10 +79,8 @@ void add_provenance(Json& summary, const MetricProvenance& provenance) {
     summary["version"] = provenance.implementation_version;
 }
 
-// `value`'s cells for the CSV, each named by its place in the JSON. A list
-// of objects (each display's CVVDP: cvvdp_displays) gives each item's
-// values columns of their own, numbered as in the JSON
-// ("cvvdp_displays.1.score"); any other list is one cell, its JSON.
+// Flattens a JSON value into (dotted-path, string) CSV cells. Arrays of objects
+// (e.g. cvvdp_displays) expand into indexed columns; other arrays serialize as JSON.
 void flatten(const Json& value, const std::string& name, std::vector<std::pair<std::string, std::string>>& cells) {
     if (value.is_object()) {
         for (const auto& [key, item] : value.items()) {
@@ -120,7 +116,7 @@ Json json_number(const std::optional<double>& value) {
 
 std::optional<double> summary_number(const Json& number) {
     if (number.is_string()) {
-        return python_float(number.get<std::string>());  // "inf" and "-inf"
+        return python_float(number.get<std::string>());  // handles "inf" and "-inf"
     }
     if (number.is_null()) {
         return std::nullopt;
@@ -137,8 +133,7 @@ const std::vector<std::string>& summary_statistics() {
 std::optional<Json> metric_summary(const ComparisonResult& result, const std::string& key) {
     const MetricDefinition& definition = metric_definition(key);
     if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
-        // A whole-video score (CVVDP's) is of every frame compared: it is not
-        // calculated on a subsample.
+        // Sequence metrics (CVVDP) always evaluate every frame without subsampling.
         Json summary{{"score", json_number(sequence->score)}, {"frames", result.compared_frame_count}};
         if (sequence->has_timeline()) {
             Json per_second = Json::object();
@@ -192,11 +187,10 @@ Json summary_crop_json(const std::optional<CropBox>& box) {
 
 namespace {
 
-// Text, or null where there is none.
+// Returns a JSON string or null if empty.
 Json text_or_null(const std::string& text) { return text.empty() ? Json(nullptr) : Json(text); }
 
-// The chroma subsampling an FFmpeg pixel format's name says: "4:2:0" for
-// yuv420p10le, nv12 and p010le; null where it does not say.
+// Infers chroma subsampling ("4:2:0", "4:2:2", "4:4:4", "4:0:0") from an FFmpeg pixel format.
 Json chroma_subsampling(const std::string& pix_fmt) {
     if (pix_fmt.find("420") != std::string::npos || pix_fmt.starts_with("nv12") || pix_fmt.starts_with("p01")) {
         return "4:2:0";
@@ -213,9 +207,8 @@ Json chroma_subsampling(const std::string& pix_fmt) {
     return nullptr;
 }
 
-// What the file is, as the probe found it: its size and bitrate, the
-// stream's format and colour, and what wrote and encoded it (issue #14), so
-// that a results file can be read against size on its own.
+// Adds file size, bitrate, stream format, color tags, and encoder metadata (issue #14)
+// so results JSON is self-contained for bitrate/quality analysis.
 void add_file_context(Json& entry, const VideoInfo& info) {
     std::error_code error;
     const std::uintmax_t size = std::filesystem::file_size(info.path, error);
@@ -231,8 +224,7 @@ void add_file_context(Json& entry, const VideoInfo& info) {
     entry["level"] = info.level > 0 ? Json(info.level) : Json(nullptr);
     entry["bit_depth"] = info.pix_fmt.empty() ? Json(nullptr) : Json(bit_depth(info.pix_fmt));
     entry["chroma_subsampling"] = chroma_subsampling(info.pix_fmt);
-    // As the app reads the video: its tags, or those given (--colour) or
-    // taken from the other video where it has none
+    // Effective color tags as read by the app (including --colour overrides and peer fallback).
     entry["colour"] = Json{{"range", text_or_null(info.color_range)},
                            {"matrix", text_or_null(info.color_space)},
                            {"transfer", text_or_null(info.color_transfer)},
@@ -253,8 +245,7 @@ void add_media(Json& entry, const VideoInfo& info) {
     entry["pixel_format"] = info.pix_fmt;
     entry["duration"] = info.duration;
     add_file_context(entry, info);
-    // Its film grain where its stream has some: the kinds, and how it was
-    // scored (and why without, where that was no choice).
+    // Include film-grain metadata when present, plus how it was scored (and any refusal reason).
     const FilmGrainScoring grain = effective_film_grain(info);
     if (grain.scoring != GrainScoring::none) {
         Json film_grain{{"kinds", film_grain_names(grain.kinds)},
@@ -273,7 +264,7 @@ std::string results_csv(const Json& document) {
     for (const Json& video : document.at("videos")) {
         std::vector<std::pair<std::string, std::string>> cells;
         if (const auto bitrate = video.find("bitrate"); bitrate != video.end() && bitrate->is_null()) {
-            // Not known: its columns empty, as every row has them, not a column of its own.
+            // Expand null bitrate into empty sub-columns so CSV schema stays uniform across rows.
             Json filled = video;
             for (const std::string& key : bitrate_stats_keys()) {
                 filled["bitrate"][key] = nullptr;

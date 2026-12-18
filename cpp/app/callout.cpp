@@ -30,20 +30,18 @@ QPointer<Callout>& open_callout() {
     return callout;
 }
 
-// Sizes, in pixels at 100 % text size (theme::scaled).
-constexpr int shadow = 8;    // room around the card for its shadow
-constexpr int arrow = 7;     // the arrow's height
-constexpr int radius = 6;    // the card's corners
-constexpr int pad_x = 14;    // the card's padding, sideways
-constexpr int pad_y = 12;    // and above and below
-constexpr int icon = 16;     // the "!" in a ring
-constexpr int icon_gap = 8;  // between it and the text
+// Layout metrics in logical pixels at 100% scale (scaled via theme::scaled).
+constexpr int shadow = 8;    // Margin around the card for drop shadow
+constexpr int arrow = 7;     // Pointer triangle height
+constexpr int radius = 6;    // Card corner radius
+constexpr int pad_x = 14;    // Horizontal card padding
+constexpr int pad_y = 12;    // Vertical card padding
+constexpr int icon = 16;     // Alert icon diameter
+constexpr int icon_gap = 8;  // Gap between icon and text
 
 QColor modern(const char* name) { return theme::modern_colour(name, theme::is_dark()); }
 
-// `text` with a break allowed inside any word too long for `width` (a long
-// file name with no spaces): a zero-width space every few characters, which
-// QLabel's wrapping breaks at.
+// Inserts zero-width spaces into words wider than `width` (e.g. long filenames) so QLabel can wrap them.
 QString breakable(const QString& text, const QFontMetrics& metrics, int width) {
     QString out;
     const QStringList words = text.split(QLatin1Char(' '));
@@ -66,14 +64,11 @@ QString breakable(const QString& text, const QFontMetrics& metrics, int width) {
     return out;
 }
 
-// An accent edge drawn over the window around a control (or a part of it)
-// while a callout is open. A child of the window, above its other children,
-// letting every click through; it follows the control as it moves or
-// resizes, and is hidden while the control is.
+// Click-through overlay drawing an accent-coloured focus ring around a widget (or sub-rect)
+// while a Callout is open; tracks moves, resizes, and visibility via event filters.
 class OutlineMark : public QWidget {
 public:
-    // `outside`: how far beyond the control's (or area's) edge the 2-pixel
-    // edge ends; 0 draws it just inside.
+    // `outside`: pixels to expand past the target rect (0 draws flush inside).
     OutlineMark(QWidget* target, std::function<QRect()> area, int outside)
         : QWidget(target->window()), target_(target), area_(std::move(area)), outside_(outside) {
         setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -135,11 +130,11 @@ private:
 Callout::Callout(QWidget* anchor, const QString& title, const QString& text, std::optional<Action> action)
     : PopupPanel(anchor->window()), anchor_(anchor) {
     setAttribute(Qt::WA_DeleteOnClose);
-    setAttribute(Qt::WA_TranslucentBackground);  // the arrow and the shadow around the card
+    setAttribute(Qt::WA_TranslucentBackground);  // Allows arrow and custom shadow outside card bounds
     setWindowFlag(Qt::FramelessWindowHint);
-    setWindowFlag(Qt::NoDropShadowWindowHint);  // its own, around the card and not its whole box
+    setWindowFlag(Qt::NoDropShadowWindowHint);  // Suppress native rectangular shadow; we paint our own
     setFrameShape(QFrame::NoFrame);
-    // Said to a screen reader as it opens: an alert, its title its name.
+    // Announce as an alert message to screen readers.
     set_accessible_role(this, QAccessible::AlertMessage);
     setAccessibleName(title);
     setAccessibleDescription(text);
@@ -167,8 +162,7 @@ Callout::Callout(QWidget* anchor, const QString& title, const QString& text, std
         button_->setObjectName("calloutAction");
         run_ = std::move(action->run);
         connect(button_, &QPushButton::clicked, this, [this] {
-            // Closed first, then the fix done: it may open a dialog or a
-            // panel of its own, which must not open under this popup.
+            // Close the popup before running the action so any dialog/panel it opens isn't underneath.
             QWidget* context = anchor_ != nullptr ? anchor_->window() : nullptr;
             std::function<void()> run = run_;
             close();
@@ -195,9 +189,7 @@ Callout* Callout::open(QWidget* anchor, const QString& title, const QString& tex
     }
     auto* callout = new Callout(anchor, title, text, std::move(action));
     open_callout() = callout;
-    // The anchor edged on its own border, as the mockups draw the button
-    // clicked; the controls to see to just outside theirs, or inside the
-    // part of one that is meant.
+    // Outline the anchor slightly outside its border, and related controls outside (or inside sub-rects).
     callout->outlines_.emplace_back(new OutlineMark(anchor, {}, theme::scaled(1)));
     for (Outlined& mark : outlined) {
         if (mark.widget != nullptr) {
@@ -259,8 +251,7 @@ void Callout::place() {
     const QPoint anchor_at = anchor_->mapToGlobal(QPoint(0, 0));
     const QRect room = anchor_->screen() != nullptr ? anchor_->screen()->availableGeometry() : QRect();
     const int gap = theme::scaled(2);
-    // Over the anchor, its card's left edge on the anchor's; under it where
-    // the screen has no room above.
+    // Place above the anchor, flipping below if there isn't room on screen.
     QPoint at(anchor_at.x() - margin, anchor_at.y() - gap - (height() - margin));
     if (room.isValid() && at.y() + margin < room.top()) {
         below_ = true;
@@ -271,8 +262,7 @@ void Callout::place() {
         const int leftmost = room.left() - margin;
         at.setX(std::clamp(at.x(), leftmost, std::max(leftmost, room.right() + 1 + margin - width())));
     }
-    // The arrow points into the anchor, near its leading end (a wide control
-    // is pointed at where its text starts), on the card's straight edge.
+    // Aim the arrow near the anchor's leading edge, clamped to the card's straight edge.
     const int point = anchor_at.x() + std::min(anchor_->width() / 2, theme::scaled(36)) - at.x();
     const int inset = margin + theme::scaled(radius) + tip;
     arrow_x_ = std::clamp(point, inset, std::max(inset, width() - inset));
@@ -307,7 +297,7 @@ void Callout::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QPainterPath card = shape();
-    // A soft shadow under the card, a little lower than it (the mockups').
+    // Soft multi-pass drop shadow slightly below the card.
     const int margin = theme::scaled(shadow);
     const qreal depth = theme::is_dark() ? 0.10 : 0.05;
     for (int i = margin; i >= 1; --i) {
@@ -320,7 +310,7 @@ void Callout::paintEvent(QPaintEvent* /*event*/) {
     painter.setPen(QPen(modern("border_strong"), 1));
     painter.setBrush(modern("raised"));
     painter.drawPath(card);
-    // The "!" in a ring of the accent, beside the title's first line.
+    // Accent-coloured "!" circle icon beside the first title line.
     const QColor accent = theme::accent_shown();
     const qreal size = theme::scaled(icon);
     const qreal line_height = title_->fontMetrics().height();

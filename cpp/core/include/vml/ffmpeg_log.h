@@ -1,5 +1,4 @@
-// FFmpeg's and ffprobe's log as a run reports it: without what differs from
-// one run of the same videos to the next.
+// Normalization of FFmpeg and ffprobe log output to strip per-run nondeterminism.
 #pragma once
 
 #include <string>
@@ -7,17 +6,13 @@
 
 namespace vml {
 
-// A line of FFmpeg's log with each context before it named without its
-// address ("[data @ 00000272b96cd040] " becomes "[data] "): the address
-// differs from run to run, the name says which part of FFmpeg spoke.
+// Strips pointer addresses from FFmpeg log context tags
+// (e.g., "[data @ 00000272b96cd040] " -> "[data] ").
 std::string without_log_addresses(std::string_view line);
 
-// FFmpeg's or ffprobe's output `text`, every line's contexts without their
-// addresses (without_log_addresses), without FFmpeg's last progress line
-// ("frame=... speed=...", its figures the run's), and the app's pipe names
-// without their process and random part (platform::without_pipe_ids): as it
-// goes into what a run reports, which two runs of the same videos must give
-// alike.
+// Normalizes FFmpeg/ffprobe output for deterministic reporting: strips context
+// addresses, trailing progress lines ("frame=... speed=..."), and per-process
+// random pipe IDs (platform::without_pipe_ids).
 std::string repeatable_ffmpeg_text(std::string_view text);
 
 }  // namespace vml

@@ -1,7 +1,6 @@
-// What Video Compare's Previous / Next worst step through (issue #24): a
-// metric's worst frames, or the weak segments, of the pair shown, and where
-// in them it is. No widget here: the panel shows the list and goes to its
-// stops (frame_compare_inspect.cpp).
+// State machine for Video Compare's Previous / Next worst navigation (#24).
+// Tracks the active worst-frames or weak-segments list and cursor position
+// without owning any UI widgets (driven by frame_compare_inspect.cpp).
 #pragma once
 
 #include <cstddef>
@@ -17,69 +16,58 @@ class WorstStepper {
 public:
     using Scores = std::shared_ptr<const ComparisonResult>;
 
-    // Worst Frames' list, at its `index`th stop, found in `scores`. Its
-    // metric is the one shown for its pair until one is chosen (prefer): the
-    // one preferred elsewhere stays as it was. It has stops.
+    // Adopts a list handed over from Worst Frames starting at `index`.
+    // Temporarily prioritizes the handed list's metric until prefer() is called.
     void hand_over(WorstFrameList list, std::size_t index, Scores scores);
-    // The list handed over is stepped through no more.
+    // Clears any handed-over and computed lists.
     void forget();
 
-    // The metric preferred, chosen here or on another tab; whether it was another.
+    // Sets the preferred metric key; returns true if the active preference changed.
     bool prefer(const std::string& key);
-    // How many worst frames a list made here has; whether it was another number.
+    // Sets the dip count for locally computed worst-frame lists; returns true if changed.
     bool set_count(std::size_t count);
     std::size_t count() const { return count_; }
-    // The rules of the weak segments of a list made here: the profile's in use.
+    // Sets the weak-segment rules for locally computed segment lists.
     void set_rules(SegmentRules rules);
-    // Weak segments, not worst frames.
+    // Switches between weak segments (`true`) and worst-frame dips (`false`).
     void set_segments(bool segments) { segments_ = segments; }
     bool segments() const { return segments_; }
 
-    // The metric a pair is stepped by: the one handed over or preferred where
-    // it has it, else its first; empty where it has none.
+    // Resolves the metric key to step by for `(identity, scores)`: handed metric,
+    // else preferred metric, else first scored metric (empty if none).
     std::string metric(const std::string& identity, const Scores& scores) const;
 
-    // The pair shown, the tab's frames ending at `last`: its list (find).
-    // Made again only where one of these changed, as it is asked at
-    // each frame shown, and on the same stop where that is still in it;
-    // whether it was made again. None where the pair has no scores.
+    // Ensures `list_` matches `(identity, scores, last)`, recomputing only on
+    // changes and preserving the current stop when still present. Returns true if rebuilt.
     bool show(const std::string& identity, const Scores& scores, long long last);
     const std::optional<WorstFrameList>& list() const { return list_; }
-    // Whether the list has no stops, and would have some but for `last`.
+    // True when `list_` is empty solely because all stops lie past `last`.
     bool all_past_end() const { return all_past_end_; }
-    // Where in it; none: not yet on a stop.
+    // Current stop index in `list_`, or nullopt if not yet positioned on a stop.
     const std::optional<std::size_t>& place() const { return place_; }
-    // The next stop (1) or the one before (-1), which is the place from now
-    // on; nothing at the ends. Not yet on one, Next goes to the first. By
-    // value: going there shows the pair again, which can make another list.
+    // Advances by `direction` (+1 or -1) and returns the new stop by value
+    // (safe if the caller triggers show() and rebuilds `list_`).
     std::optional<WorstFrameList::Stop> step(int direction);
 
 private:
-    // Whether the list handed over is `identity`'s, of `kind`.
     bool handed_for(const std::string& identity, WorstFrameList::Kind kind) const;
     void forget_list_made_here(WorstFrameList::Kind kind);
-    // The pair's list by `key`, without the stops past `last`: the one handed
-    // over where that is its pair, metric and kind's and has a stop left,
-    // else one made here: worst first (in the range the list handed over for
-    // the pair was found in), or the segments in time order.
+    // Reuses `handed_` if it matches `(identity, key, kind)` with stops <= `last`;
+    // otherwise computes a fresh list clipped to `[0, last]`.
     WorstFrameList find(const std::string& identity, const ComparisonResult& scores, const std::string& key,
                         long long last) const;
 
     std::optional<WorstFrameList> list_;
     std::optional<std::size_t> place_;
-    long long last_ = 0;  // list_'s stops are up to this frame
+    long long last_ = 0;  // upper frame bound applied to `list_`
     bool all_past_end_ = false;
-    // The list handed over, and where it was left: stepped through again when
-    // its pair and metric are shown again. The place is the stop itself (its
-    // frame; a segment's first and last), not its index, which the stops left
-    // out of list_ would shift.
+    // Handed-over list and its remembered stop (stored by value rather than
+    // index so clipped stops do not shift the cursor).
     std::optional<WorstFrameList> handed_;
     std::optional<WorstFrameList::Stop> handed_stop_;
-    bool follow_handed_ = false;  // its metric is shown for its pair
-    // The scores list_ and handed_ were found in: either is made again, or
-    // dropped, where the pair's scores change under the same identity. Weak,
-    // not raw: new scores can be allocated where freed ones were, and an
-    // address alone would then take them for the old.
+    bool follow_handed_ = false;  // prioritize `handed_->key` for its video
+    // Weak pointers to detect when a video's ComparisonResult is replaced under
+    // the same identity without risking address-reuse false matches.
     std::weak_ptr<const ComparisonResult> made_from_;
     std::weak_ptr<const ComparisonResult> handed_from_;
     std::string metric_key_;

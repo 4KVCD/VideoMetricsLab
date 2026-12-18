@@ -39,13 +39,11 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// An ID's least prefix: show's (one of 16^6 is enough to tell a few
-// thousand comparisons apart); delete's longer, so a typo deletes nothing.
+// Minimum hex prefix length for comparison IDs: 6 for `show` (16^6 space), 12 for `delete` to guard against typos.
 constexpr std::size_t show_prefix = 6;
 constexpr std::size_t delete_prefix = 12;
 
-// A path as two are compared: whole, its separators the system's, in the
-// case the system ignores.
+// Normalizes `path` with platform separators and case-folding for equality comparisons.
 std::string path_as_compared(std::filesystem::path path) {
     return platform::name_as_compared(platform::path_text(path.lexically_normal().make_preferred()));
 }
@@ -55,16 +53,14 @@ bool is_hex(const std::string& text) {
            std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
 }
 
-// The metrics `keys` that the reports can give, in the app's order: not a newer version's, of which this build does
-// not know whether higher is better.
+// Filters `keys` to metrics recognized by this build (ignoring metrics saved by newer versions) in registry order.
 std::vector<std::string> reported_metrics(const std::vector<std::string>& keys) {
     std::vector<std::string> ordered = in_metric_order(keys);
     std::erase_if(ordered, [](const std::string& key) { return find_metric(key) == nullptr; });
     return ordered;
 }
 
-// A result read back (saved, or a run file) as a compared video, its scores
-// all saved: what the reports take.
+// Wraps a loaded `ComparisonResult` (from cache or a run file) as a `TestVideo` for reporting.
 TestVideo video_of(ComparisonResult result) {
     TestVideo video;
     video.path = result.distorted;
@@ -77,7 +73,7 @@ TestVideo video_of(ComparisonResult result) {
     return video;
 }
 
-// The videos of one reference, as compare groups them.
+// Test videos grouped under a shared reference video.
 struct Group {
     VideoInfo source;
     std::vector<TestVideo> videos;
@@ -96,10 +92,8 @@ void add_to_groups(std::vector<Group>& groups, TestVideo video) {
     }
 }
 
-// The reports of `groups`, as compare gives them for scores it found saved:
-// the tables on standard output (or the JSON there for --json -), and the
-// files asked for (`output`). `read_from` says where the scores came from, in
-// the JSON. False when a file could not be written.
+// Prints score tables and writes requested exports (`output`) for `groups`, recording `read_from` in JSON.
+// Returns false if any output file failed to write.
 bool report_groups(OutputArguments output, const Settings& settings, std::vector<Group>& groups,
                    const std::string& read_from) {
     const Reporter reporter{[&output](const std::string& text) {
@@ -173,14 +167,13 @@ bool report_groups(OutputArguments output, const Settings& settings, std::vector
         written = write_segments_report(all, rules, python_path(*output.segments_report), "every video", reporter) &&
                   written;
     }
-    // One reference: its document; several: {"batch": [...]}, as compare --batch writes them.
+    // Single reference emits one results document; multiple references wrap them in `{"batch": [...]}` like `compare --batch`.
     const Json document = batch.size() == 1 ? batch.front() : Json{{"batch", batch}};
     return give_results(output, document, tables, reporter) && written;
 }
 
 std::string metrics_text(const SavedComparison& comparison) {
-    // A metric this build doesn't know (a score saved by a newer version
-    // sharing the folder) by its key, as the Saved Results tab lists it.
+    // Display unrecognized metric keys (saved by a newer version) as their raw key, matching the GUI.
     std::string text;
     for (const std::string& key : comparison.keys()) {
         const MetricDefinition* metric = find_metric(key);
@@ -199,7 +192,7 @@ void take_saved_segments_of_scores(OutputArguments& output, const Settings& sett
     try {
         left_out = take_saved_segments(output, settings, asked, &fallback);
     } catch (const std::invalid_argument& error) {
-        throw UsageError(error.what());  // as compare: the message, exit code 2
+        throw UsageError(error.what());  // Match `compare`: report error with exit code 2.
     }
     for (const std::string& condition : left_out) {
         message("note: --segments " + segments_source(output) + ": " + condition +
@@ -246,15 +239,14 @@ std::vector<const SavedComparison*> saved_named(const std::vector<SavedCompariso
 
 namespace {
 
-// The "videos" pick's question for this command, its Vship GPUs checked when first asked (a metric
-// with two or more saved scores, one made on the GPU), as a compare checks them.
+// Builds a `VideosWouldUse` resolver that probes Vship GPU availability lazily only when disambiguating cached scores.
 VideosWouldUse videos_would_use(const Settings& settings) {
     return VideosWouldUse(
         settings, [](VshipBuild build) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); });
 }
 
-// A saved comparison with each metric's score the one Settings' rule picks, as the window's Saved Results
-// has it (saved_scores_by_rule); each file read once, its first usable read passed to `used`.
+// Loads a saved comparison selecting each metric's score via `saved_scores_by_rule`, reading each file once
+// and notifying `used` for the first usable read of each chosen score file.
 std::optional<std::pair<ComparisonResult, std::string>> load_by_rule(
     const SavedComparison& comparison, const Settings& settings, VideosWouldUse& would_use,
     const std::function<void(const std::filesystem::path&)>& used = {}) {
@@ -271,12 +263,10 @@ std::optional<std::pair<ComparisonResult, std::string>> load_by_rule(
     return load_saved_comparison(comparison, chosen, read);
 }
 
-// saved relocate FROM TO: each saved comparison with a file under FROM, the
-// file at its path under TO checked, and those found the same rewritten
-// (none with --dry-run). Exit 0; 1 where one could not be written; 4 where
-// no saved comparison has a file under FROM.
+// Implements `saved relocate FROM TO`: verifies moved files under `TO` and rewrites cache paths unless `--dry-run`.
+// Exits 0 on success, 1 on write failure or zero verified rewrites, and 4 if no comparison matches `FROM`.
 int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>& all) {
-    // As absolute paths, as the plan takes them (a relative TO is of this folder).
+    // Convert FROM and TO to absolute paths as expected by `plan_relocation`.
     std::error_code ignored;
     const std::filesystem::path from = std::filesystem::absolute(python_path(arguments.items[0]), ignored);
     const std::filesystem::path to = arguments.items[1].empty()
@@ -332,14 +322,13 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
                planned.test.check == RelocationCheck::written_since;
     });
     if (written_since) {
-        // Its stream tells, where it was recorded: read by the app's Relocate
-        // with the setting on, or recorded as that file by a compare.
+        // Modified files can still be verified by stream hash via the GUI's Relocate dialog or `compare --test-remuxes on`.
         text += "A file written since can be checked by its stream: in the app's Saved Results > Relocate files... "
                 "with \"Recognize scored test videos even after they're remuxed\" on, or with `vml-cli compare "
                 "REFERENCE VIDEO --test-remuxes on` at its new path, which records it as the file scored; then run "
                 "this again.\n";
     }
-    // Nothing that could be rewritten is a relocation that failed at its job.
+    // Treat zero rewrites (or zero verifiable entries in `--dry-run`) as a failed relocation.
     failed = failed || (arguments.dry_run ? verified == 0 : count == 0);
     const Json json = saved_relocate_json(from, to, arguments.dry_run, plan, results);
     return write_answer(arguments.output.json_path, json, text) && !failed ? exit_ok : exit_failed;
@@ -372,7 +361,7 @@ ComparisonResult read_comparison(const std::string& item, const std::filesystem:
         throw std::runtime_error("its saved scores could not be read");
     }
     if (!settings.show_yuv_planes) {
-        // As saved show reports them (a run file holds what was asked for, and keeps it all).
+        // Hide auxiliary YUV planes unless enabled in Settings (run files keep every metric as recorded).
         drop_planes_of_scored_metrics(loaded->first.metric_results);
     }
     return std::move(loaded->first);
@@ -454,7 +443,7 @@ std::string table_text(const std::vector<std::vector<std::string>>& rows) {
     return text;
 }
 
-// saved audit: the reports of every saved comparison, as the window's Saved Results > Reports... gives them.
+// Implements `saved audit`: generates the Health Report and/or Report Card matching the GUI's Saved Results > Reports.
 int audit(const SavedArguments& arguments, const Settings& settings, const std::vector<SavedComparison>& all) {
     const std::string chosen = arguments.report.value_or("both");
     const AuditReport report = chosen == "health" ? AuditReport::health
@@ -468,10 +457,10 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
     options.would_use = &would_use;
     options.segments = segment_profile_in_use(settings).rules;
     options.speeds = &speeds;
-    // This PC's CPU and the GPU a run scores on (the settings' GPU, as compare's), which a speed was timed on or not.
+    // Use this machine's CPU and configured GPU to match speed-history entries for time estimates.
     options.machine = this_machine({}, {});
     options.device_of = [&settings](const std::string& key) { return metric_device(settings, key); };
-    // The comparisons --filter keeps, as the window audits the list its Filter shows.
+    // Apply `--filter` before auditing, matching the GUI's filtered audit behavior.
     std::vector<SavedComparison> audited;
     const SavedFilter filter(arguments.filter.value_or(""));
     for (const SavedComparison& comparison : all) {
@@ -533,10 +522,9 @@ std::optional<std::string> saved_outputs_refusal(const SavedArguments& arguments
     const OutputArguments& output = arguments.output;
     std::vector<OutputFile> outputs{{"--json", output.json_path}, {"--segments-report", output.segments_report}};
     if (arguments.action == "audit") {
-        outputs.emplace_back("--csv", output.csv);  // a file there, else the folder of one
+        outputs.emplace_back("--csv", output.csv);  // Accepts either a `.csv` file path or a destination folder.
     }
-    // Run files (report's patterns as it finds them), diff's runs, or saved show's IDs and videos' paths (a path
-    // only matched against the saved comparisons, but the user's file).
+    // Collect input paths (`report` globs, `diff` operands, or `saved` IDs/paths) to guard against overwriting them.
     std::vector<InputFile> inputs;
     if (arguments.action == "report") {
         for (const std::filesystem::path& item : expand_videos(arguments.items, std::nullopt)) {
@@ -569,8 +557,7 @@ int saved_rebuild(const std::filesystem::path& folder) {
                : exit_failed;
 }
 
-// The saved comparisons --filter keeps (the Saved Results tab's filter), as text, or as JSON to standard output
-// (--json -) or to a file as well.
+// Lists saved comparisons matching `--filter` as a text table and/or JSON.
 int saved_list(const SavedArguments& arguments, const std::vector<SavedComparison>& all) {
     std::vector<const SavedComparison*> shown;
     const SavedFilter filter(arguments.filter.value_or(""));
@@ -584,10 +571,10 @@ int saved_list(const SavedArguments& arguments, const std::vector<SavedCompariso
     return write_answer(json, document, json == "-" ? std::string() : saved_list_text(shown)) ? exit_ok : exit_failed;
 }
 
-// The comparisons saved delete or saved show names: each item's, each once, in the order named.
+// Deduplicated saved comparisons resolved from `saved show` or `saved delete` item arguments, in argument order.
 struct NamedComparisons {
     std::vector<const SavedComparison*> found;
-    bool missing = false;  // an item named none (said)
+    bool missing = false;  // True if at least one item matched no saved comparison (already logged).
 };
 
 NamedComparisons named_comparisons(const SavedArguments& arguments, const std::vector<SavedComparison>& all,
@@ -632,19 +619,17 @@ int saved_delete(const std::filesystem::path& folder, const NamedComparisons& na
     return named.missing ? exit_input : ok ? exit_ok : exit_failed;
 }
 
-// A saved comparison's scores as the run that saved them would report them, by the settings' rule; nothing where
-// they cannot be read.
+// Loads one saved comparison according to Settings' selection rule and wraps it as a `TestVideo`,
+// or returns std::nullopt if its scores cannot be read.
 std::optional<TestVideo> saved_video(const SavedComparison& comparison, const Settings& settings,
                                      VideosWouldUse& would_use, const std::filesystem::path& folder,
                                      SavedBitrateStats& bitrates) {
-    // Which file each metric's score came from (the first usable, the
-    // rule's pick first, as load_saved_comparison takes them): its time
-    // is the score details' "saved".
+    // Record the saved timestamp of the first usable file read per metric for score-summary reporting.
     std::map<std::string, std::chrono::system_clock::time_point> times;
     const auto used = [&comparison, &times](const std::filesystem::path& file) {
         for (const SavedScoreFile& saved : comparison.scores) {
             if (saved.file == file) {
-                times.try_emplace(saved.key, saved.saved);  // the first usable is the one used
+                times.try_emplace(saved.key, saved.saved);  // Keep the first usable file's timestamp.
             }
         }
     };
@@ -654,13 +639,12 @@ std::optional<TestVideo> saved_video(const SavedComparison& comparison, const Se
         return std::nullopt;
     }
     if (!settings.show_yuv_planes) {
-        // Saved with their metrics (with_planes); reported where the window shows them. Planes asked
-        // for by name, saved alone, stay.
+        // Hide auxiliary planes saved alongside composite metrics unless enabled in Settings; standalone planes stay.
         drop_planes_of_scored_metrics(loaded->first.metric_results);
     }
-    // The files' bitrate statistics as their bitrate was saved with the scores: the files are not read.
+    // Load cached bitrate statistics without reading the original video files.
     loaded->first.source_bitrate = saved_bitrate_stats(folder, comparison.folder, true, &bitrates);
-    // A resolution test's test video is the reference scaled: no file of its own.
+    // Resolution tests compare the reference against itself, so there is no separate distorted video file.
     if (!loaded->first.resample_target) {
         loaded->first.distorted_bitrate = saved_bitrate_stats(folder, comparison.folder, false, &bitrates);
     }
@@ -674,7 +658,7 @@ int saved_show(const SavedArguments& arguments, const Settings& settings, const 
     bool ok = true;
     std::vector<Group> groups;
     VideosWouldUse would_use = videos_would_use(settings);
-    SavedBitrateStats bitrates;  // each file's loaded once
+    SavedBitrateStats bitrates;  // Cache of loaded bitrate stats to avoid re-reading files.
     for (const SavedComparison* comparison : named.found) {
         std::optional<TestVideo> video = saved_video(*comparison, settings, would_use, folder, bitrates);
         if (!video) {
@@ -697,7 +681,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
         print_error(*wrong);
         return exit_usage;
     }
-    // The settings' folder, or --cache-dir's (compare's own)
+    // Resolve the cache folder from `--cache-dir` or Settings.
     const std::filesystem::path folder = saved_scores_use(arguments.profile, settings).folder;
     if (arguments.action == "rebuild") {
         return saved_rebuild(folder);
@@ -724,7 +708,7 @@ int report(const SavedArguments& arguments, const Settings& settings) {
     }
     std::vector<Group> groups;
     bool unread = false;
-    // Patterns (runs\*.metrics.json) as compare finds its test videos.
+    // Expand glob patterns (e.g. `runs\*.metrics.json`) the same way `compare` expands test videos.
     for (const std::filesystem::path& path : expand_videos(arguments.items, std::nullopt)) {
         if (const std::optional<std::string> nothing = found_nothing(path)) {
             print_error(platform::path_text(path) + ": " + *nothing);

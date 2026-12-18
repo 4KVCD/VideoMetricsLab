@@ -1,5 +1,5 @@
-// A line's statistics as Metric Graphs' table, its exports and the pictures
-// of its graphs show them.
+// Formatting and export helpers for per-series statistics shown in Metric Graphs,
+// exported tables, and rendered chart images.
 #pragma once
 
 #include <QString>
@@ -20,38 +20,32 @@ namespace vml::app {
 
 QString threshold_label(const Threshold& threshold);
 
-// A line's statistics as the table and the exported image show them: the
-// summary, then the share of its frames in each of the metric's score
-// bands. A line with no scored frame (every score NaN) has no value in any
-// of them: its statistics would read as zeros, and it has no frames to
-// share between the bands.
+// Formats summary statistics followed by threshold-band percentages.
+// Returns placeholder cells when `stats.count == 0` (all scores NaN).
 std::vector<QString> statistics_cells(const ScoreStats& stats, const MetricDefinition& metric);
 
-// The worst frames' tail shares, as the table heads them.
+// Worst-tail percentile column labels.
 inline constexpr std::array<const char*, 4> tail_shares{"10%", "5%", "1%", "0.1%"};
 
-// A line's statistics of frames `range` (issue #17), or of the whole video.
+// Computes statistics over `range` [first, last] (issue #17), or returns full-video `curve.stats`.
 ScoreStats statistics_of(const MetricCurve& curve, const MetricDefinition& metric,
                          std::optional<std::pair<int, int>> range);
 
-// A line drawn on a graph, with its statistics and, for a per-video metric
-// (CVVDP), its whole-video score: what the exports of the statistics hold.
+// Per-series statistics bundle for exports (includes whole-video score for sequence metrics like CVVDP).
 struct LineStatistics {
     QString label;
     VideoLook look;
     ScoreStats stats{};
     std::optional<double> whole{};
 };
-// `curve`'s, of `result`, for frames `range` or the whole video; a range has
-// no whole-video score.
+// Builds LineStatistics for `curve` over `range` (or whole video; `whole` is omitted when ranged).
 LineStatistics line_statistics(const MetricCurve& curve, const ComparisonResult& result,
                                const MetricDefinition& metric, std::optional<std::pair<int, int>> range,
                                const QString& label, const VideoLook& look);
 
-// The exported image's table, and the CSV's: its headings, and a row for
-// each line; empty without a line.
+// Builds an ExportTable (headers + per-series rows) for PNG/CSV export; empty if `lines` is empty.
 ExportTable export_table(const std::vector<LineStatistics>& lines, const MetricDefinition& metric);
-// The exported image's own title: the metric, with its notes, and the range.
+// Builds the exported chart title including infinity/frame-range notes.
 QString graph_title(const MetricDefinition& metric, std::optional<std::pair<int, int>> range = std::nullopt);
 
 }  // namespace vml::app

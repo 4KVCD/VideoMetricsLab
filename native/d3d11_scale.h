@@ -1,20 +1,9 @@
-// Scaling on the GPU for the decoders whose pictures are Direct3D 11 textures
-// (Intel's through oneVPL, AMD's through AMF): scale_filter.h's filters as a
-// compute shader on the decoded NV12/P010 texture, so only the scaled picture
-// comes to system memory.
+// D3D11 compute-shader scaler for Intel (oneVPL) and AMD (AMF) NV12/P010 textures,
+// reproducing `scale_filter.h` / FFmpeg libswscale bit-for-bit on the GPU so only scaled frames cross to CPU.
 //
-// The picture is scale_plane's, sample for sample, and so FFmpeg's scale
-// filter's: the same integer weights (made on the CPU by plane_filter and
-// handed to the shader) in the same integer arithmetic, along the rows into
-// swscale's 15-bit intermediate, then down the columns. The first pictures
-// are checked against the CPU's, which scales the rest if a driver's ever
-// differ (CheckedScaler).
-//
-// One picture: the decoded texture is copied on the GPU to a texture of the
-// same format the shader may read (a decoder's own often may not be), two
-// passes filter the luma plane and two the chroma plane (U and V together),
-// and the results are read back from staging textures. D3DCompiler_47.dll is
-// Windows' own (System32), loaded at run time.
+// `CheckedScaler` verifies the first `kChecked` GPU-scaled frames against CPU `scale_plane` and permanently
+// falls back to CPU scaling (recording a note) if any driver output differs.
+// Compiles HLSL at runtime via Windows' `d3dcompiler_47.dll` in System32.
 
 #pragma once
 
@@ -34,12 +23,8 @@ namespace gpu_scale {
 
 using Microsoft::WRL::ComPtr;
 
-// COMPONENTS: 1 for luma, 2 for chroma (U and V at once). FIRST: the pass
-// along the rows, from the picture to swscale's 15-bit intermediate (16-bit
-// samples shifted right by in_shift, 8-bit ones widened first if asked: 1
-// shifted, 2 with the top bits repeated); otherwise the pass down the
-// columns, from that to the output as scale_filter.h's column_sample makes
-// it (10-bit; or 8-bit, rows below simd_rows as swscale's SSE/AVX code).
+// HLSL compute shader compiled with `COMPONENTS` (1 = luma, 2 = interleaved UV) and `FIRST` (1 = horizontal pass
+// into 15-bit signed intermediate, 0 = vertical pass matching `scale_filter.h`'s rounding).
 const char kShader[] = R"(
 #if COMPONENTS == 1
 #define VALUE float
@@ -109,7 +94,7 @@ struct PassConstants {
     int32_t taps, limit, origin_x, origin_y;
     float scale;
     int32_t in_shift, widen, row_shift, ten_bit, simd_rows, out_shift, out_w, out_h;
-    int32_t unused[3];  // a constant buffer's size is a multiple of 16 bytes
+    int32_t unused[3];  // Pad to a 16-byte multiple as required by D3D11 constant buffers.
 };
 static_assert(sizeof(PassConstants) % 16 == 0, "Direct3D 11 refuses a constant buffer of any other size");
 
@@ -122,12 +107,12 @@ inline std::string hresult_text(const char *what, HRESULT hr) {
     return text;
 }
 
-// One plane's two passes: luma, or U and V together.
+// GPU resources and constant buffers for one plane's two-pass scaling (luma, or interleaved UV).
 struct PlanePasses {
     int components = 1;
     int in_w = 0, in_h = 0, out_w = 0, out_h = 0;
     PassConstants constants[2]{};
-    ComPtr<ID3D11ShaderResourceView> picture;  // this plane of the copy
+    ComPtr<ID3D11ShaderResourceView> picture;  // SRV for this plane of `copy_`.
     ComPtr<ID3D11Texture2D> mid, out, staging;
     ComPtr<ID3D11UnorderedAccessView> mid_write, out_write;
     ComPtr<ID3D11ShaderResourceView> mid_read;
@@ -138,7 +123,7 @@ struct PlanePasses {
 
 class Scaler {
 public:
-    // Made for the session's first picture: its device, format and size.
+    // Initializes shaders and textures from the session's first decoded texture.
     bool start(ID3D11Texture2D *picture, const Params &params, std::string &error) {
         p_ = params;
         wide_ = params.bit_depth > 8;
@@ -148,7 +133,7 @@ public:
             error = "the GPU has no Direct3D 11 compute shaders";
             return false;
         }
-        // The decoder uses this device from its own threads.
+        // Enable multithread protection because the decoder uses this D3D11 device from its own threads.
         if (FAILED(device_.As(&lock_))) {
             error = "the Direct3D device cannot be shared between threads";
             return false;
@@ -158,7 +143,7 @@ public:
             error = "this crop is scaled on the CPU";
             return false;
         }
-        // Loaded once, and kept.
+        // Load `d3dcompiler_47.dll` once for the process.
         static HMODULE compiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         compile_ = compiler ? reinterpret_cast<CompileFunction>(
                                   reinterpret_cast<void *>(GetProcAddress(compiler, "D3DCompile")))
@@ -184,9 +169,7 @@ public:
 
     bool started() const { return started_; }
 
-    // Scales `picture`'s slice (the crop's corner `offset_x`, `offset_y`
-    // further in, where a picture starts inside its texture) into `out`,
-    // laid out as scale_frame lays it out.
+    // Scales `picture`'s array `slice` (with texture sub-origin `offset_x`, `offset_y`) into packed planar `out`.
     bool scale(ID3D11Texture2D *picture, UINT slice, int offset_x, int offset_y, uint8_t *out, std::string &error) {
         D3D11_TEXTURE2D_DESC desc;
         picture->GetDesc(&desc);
@@ -273,8 +256,7 @@ private:
     D3D11_TEXTURE2D_DESC copy_desc_{};
     PlanePasses luma_, chroma_;
 
-    // The texture the pictures are copied to: the decoder's format and size,
-    // readable by a shader.
+    // Creates a shader-readable copy texture matching the decoder texture's dimensions and format.
     bool make_copy(ID3D11Texture2D *picture, std::string &error) {
         D3D11_TEXTURE2D_DESC desc;
         picture->GetDesc(&desc);
@@ -340,7 +322,7 @@ private:
                                            {"FIRST", first ? "1" : "0"},
                                            {nullptr, nullptr}};
         ComPtr<ID3DBlob> code, messages;
-        // D3DCOMPILE_OPTIMIZATION_LEVEL3
+        // Compile with D3DCOMPILE_OPTIMIZATION_LEVEL3 (`1 << 15`).
         HRESULT hr = compile_(kShader, strlen(kShader), "scale", macros, nullptr, "main", "cs_5_0", 1 << 15, 0, &code,
                               &messages);
         if (SUCCEEDED(hr))
@@ -354,9 +336,7 @@ private:
         return SUCCEEDED(hr);
     }
 
-    // One plane's passes, as scale_plane makes them: along the rows into an
-    // intermediate of the output width and the input height, then down the
-    // columns. `widen` and `simd` as scale_plane's.
+    // Builds textures, filter SRVs, constant buffers, and shaders for one plane's horizontal + vertical passes.
     bool make_plane(PlanePasses &plane, int w, int h, int ow, int oh, int widen, int simd, std::string &error) {
         plane.in_w = w;
         plane.in_h = h;
@@ -372,7 +352,7 @@ private:
         a.taps = first.taps;
         a.limit = w - 1;
         a.scale = wide_ ? 65535.0f : 255.0f;
-        a.in_shift = wide_ ? 6 : 0;  // P010 keeps its 10 bits at the top
+        a.in_shift = wide_ ? 6 : 0;  // P010 stores 10-bit samples in the upper bits.
         a.widen = widen;
         a.row_shift = ten_bit ? 9 : 7;
         a.out_w = ow;
@@ -438,7 +418,7 @@ private:
             ID3D11ShaderResourceView *views[3] = {first ? plane.picture.Get() : plane.mid_read.Get(),
                                                   plane.weights[pass].Get(), plane.starts[pass].Get()};
             ID3D11Buffer *constants[1] = {plane.constant_buffers[pass].Get()};
-            // The target first: the first pass's is the second's input.
+            // Unbind SRV slot 0 before binding the UAV target, since pass 0's UAV becomes pass 1's SRV.
             ID3D11ShaderResourceView *no_view[1] = {};
             context_->CSSetShaderResources(0, 1, no_view);
             context_->CSSetUnorderedAccessViews(0, 1, target, nullptr);
@@ -451,13 +431,11 @@ private:
     }
 };
 
-// A decoder's scaled pictures, each scaled as it is decoded into a buffer of its slot: on the GPU, and the first
-// kChecked on the CPU too, which must give the same picture. If the GPU cannot scale one, or its picture is not the
-// CPU's, the CPU scales that one and the rest (note says why). Used by the decoding thread, but for `copy` (a slot the
-// caller has) and the note.
+// Manages per-slot scaled frame buffers, running GPU scaling and verifying the first `kChecked` frames
+// byte-for-byte against CPU scaling before trusting the GPU for the rest of the stream.
 class CheckedScaler {
 public:
-    // Scaling from now on, as `params` say (kept by the decoder, and unchanged).
+    // Allocates per-slot output buffers and verification scratch for `params` (must outlive `CheckedScaler`).
     void start(const Params &params) {
         params_ = &params;
         on_gpu_ = true;
@@ -467,8 +445,7 @@ public:
 
     bool started() const { return params_ != nullptr; }
 
-    // A picture into its slot's buffer. `gpu(out, why)` scales it on the GPU with scale_texture, or says why not;
-    // `cpu(out)` on the CPU. False when the CPU could not (cpu has then failed the decoder).
+    // Scales into `slot`'s buffer via `gpu(out, why)` or falls back to `cpu(out)`, verifying the first `kChecked` frames.
     template <class Gpu, class Cpu>
     bool scale(int slot, Gpu gpu, Cpu cpu) {
         uint8_t *out = pictures_[static_cast<size_t>(slot)].data();
@@ -477,7 +454,7 @@ public:
             std::string why;
             scaled = gpu(out, why);
             if (!scaled) on_cpu_from_now(why);
-            // The tests' way to a GPU picture that is not the CPU's.
+            // Test hook (`cpu_scaling == 2`): flip 1 bit to exercise GPU-vs-CPU mismatch fallback.
             if (scaled && params_->cpu_scaling == 2) out[0] ^= 1;
         }
         if (!scaled) return cpu(out);
@@ -492,26 +469,26 @@ public:
         return true;
     }
 
-    // Scaler::scale, its shaders made for the first picture.
+    // Lazily initializes `gpu_` on the first frame and scales `picture` into `out`.
     bool scale_texture(ID3D11Texture2D *picture, UINT slice, int offset_x, int offset_y, uint8_t *out,
                        std::string &why) {
         return (gpu_.started() || gpu_.start(picture, *params_, why))
                && gpu_.scale(picture, slice, offset_x, offset_y, out, why);
     }
 
-    // The slot's picture into `host`.
+    // Copies `slot`'s pre-scaled frame into `host`.
     void copy(int slot, void *host) const {
         const std::vector<uint8_t> &picture = pictures_[static_cast<size_t>(slot)];
         memcpy(host, picture.data(), picture.size());
     }
 
-    // Why the CPU scales, when the GPU was meant to.
+    // Records why scaling fell back to CPU (returned by `nvf_scale_note`).
     void set_note(const std::string &why) {
         std::lock_guard<std::mutex> guard(note_lock_);
         note_ = why;
     }
 
-    // nvf_scale_note: the note into the caller's buffer, and its length.
+    // Implements `nvf_scale_note`: copies the fallback reason into `out` and returns its full length.
     int note_text(char *out, int size) {
         std::lock_guard<std::mutex> guard(note_lock_);
         copy_text(out, size, note_);
@@ -528,10 +505,10 @@ private:
 
     const Params *params_ = nullptr;
     bool on_gpu_ = false;
-    int checked_ = 0;  // pictures found the same as the CPU's
+    int checked_ = 0;  // Number of GPU frames verified identical to CPU output.
     Scaler gpu_;
-    std::vector<std::vector<uint8_t>> pictures_;  // slot -> scaled picture
-    std::vector<uint8_t> check_;                  // the CPU's, to compare
+    std::vector<std::vector<uint8_t>> pictures_;  // Per-slot scaled frame buffers.
+    std::vector<uint8_t> check_;                  // CPU reference buffer for verification.
     std::mutex note_lock_;
     std::string note_;
 };

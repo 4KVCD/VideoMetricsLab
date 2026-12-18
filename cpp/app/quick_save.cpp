@@ -71,7 +71,7 @@ std::vector<QuickFile> data_files(const QString& stem, const std::vector<std::st
 }
 
 QuickFile image_file(const QString& name, const std::function<QPixmap()>& image) {
-    // A QImage, which another thread may save; a QPixmap is the window's own.
+    // Convert to QImage on the UI thread since QPixmap is not thread-safe.
     return {name, [picture = image().toImage()](const QString& path) { return write_image_file(path, picture); }};
 }
 
@@ -134,7 +134,7 @@ ExportOutcome save_quick(const QString& folder, const std::vector<QuickFile>& fi
         return outcome;
     }
     std::error_code ignored;
-    std::filesystem::create_directories(path_of(folder), ignored);  // a folder chosen since deleted: made again
+    std::filesystem::create_directories(path_of(folder), ignored);  // Recreate if deleted since chosen.
     std::vector<QString> names;
     for (const QuickFile& file : files) {
         names.push_back(file.name);
@@ -153,14 +153,11 @@ ExportOutcome save_quick(const QString& folder, const std::vector<QuickFile>& fi
     return outcome;
 }
 
-// ------------------------------------------------------------ the Export button's icon
+// ----------------------------------------------------------- Export button icon
 
 namespace {
 
-// Sets `painter` up for a glyph drawn on `button` (the Export and save
-// buttons' icons): antialiased round-ended lines in the button's text color,
-// greyed when disabled, thickening with `rect`'s height, and no fill.
-// Returns that color, for the parts filled in it.
+// Configure `painter` with antialiased round strokes in `button`'s text colour.
 QColor use_button_ink(QPainter* painter, const QWidget* button, QIcon::Mode mode, const QRect& rect) {
     const QPalette colors = button != nullptr ? button->palette() : QPalette();
     const QColor ink =
@@ -181,9 +178,9 @@ public:
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
         painter->save();
         use_button_ink(painter, button_, mode, rect);
-        // A square at the left of `rect`: the rest is room before the text.
+        // Square glyph on the left of `rect`; remaining width pads before label text.
         const QRectF box = QRectF(rect.left(), rect.top(), rect.height(), rect.height()).adjusted(1.5, 1.0, -1.5, -1.5);
-        // The tray: open at the top, its sides a third of the height.
+        // Open-top tray.
         const qreal tray = box.top() + box.height() * 0.62;
         QPainterPath outline;
         outline.moveTo(box.left(), tray);
@@ -191,7 +188,7 @@ public:
         outline.lineTo(box.right(), box.bottom());
         outline.lineTo(box.right(), tray);
         painter->drawPath(outline);
-        // The arrow, rising out of it.
+        // Upward arrow rising out of the tray.
         const qreal middle = box.center().x();
         const qreal head = box.width() * 0.3;
         painter->drawLine(QPointF(middle, box.top()), QPointF(middle, box.top() + box.height() * 0.76));
@@ -213,14 +210,11 @@ private:
 
 QIcon export_icon(QWidget* button) { return QIcon(new ExportIconEngine(button)); }
 
-// ------------------------------------------------------------ the save button
+// ------------------------------------------------------------------ SaveButton
 
 namespace {
 
-// A save button's glyph (issue #261), drawn as the Export button's is: in
-// the button's text color, greyed when disabled, a square at the left of
-// the icon's size. A picture: a frame with hills and a sun. Data: a small
-// table, its heading row and a column line.
+// Vector glyph for SaveButton: landscape frame for images, table grid for data (#261).
 class SaveGlyphEngine : public DrawnIconEngine {
 public:
     SaveGlyphEngine(QWidget* button, SaveKind kind) : button_(button), kind_(kind) {}
@@ -231,8 +225,7 @@ public:
         const QRectF box = QRectF(rect.left(), rect.top(), rect.height(), rect.height()).adjusted(1.5, 2.0, -1.5, -2.0);
         painter->drawRoundedRect(box, 1.5, 1.5);
         if (kind_ == SaveKind::picture) {
-            // Solid hills and a sun, as a photo's icon: an outline hill read
-            // as a line chart at 16 px.
+            // Filled hills + sun (an outlined hill looked like a line chart at 16 px).
             QPainterPath hills;
             hills.moveTo(box.left(), box.bottom());
             hills.lineTo(box.left(), box.bottom() - box.height() * 0.12);
@@ -271,11 +264,11 @@ SaveButton::SaveButton(const QString& label, SaveKind kind, QWidget* parent) : Q
     setFocusPolicy(Qt::TabFocus);
     setText(label);
     setIcon(QIcon(new SaveGlyphEngine(this, kind)));
-    setIconSize(QSize(20, 16));  // the glyph is square at the left: the rest is room before the words
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // down to its glyph and arrow where room is short
+    setIconSize(QSize(20, 16));  // 16x16 glyph plus 4px gap before text.
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     setAccessibleName(label);
     connect(this, &QPushButton::clicked, this, [this] {
-        refresh();  // what it saves may have changed since it was last looked at
+        refresh();  // Re-check availability right before saving.
         if (isEnabled() && save) {
             save();
         }
@@ -306,26 +299,21 @@ QRect SaveButton::label_rect() const {
 }
 
 QSize SaveButton::sizeHint() const {
-    // The words and glyph as a push button sizes them, and the arrow if it
-    // has one.
     const QSize words = QPushButton::sizeHint();
     return {words.width() + arrow_width(), words.height()};
 }
 
 QSize SaveButton::minimumSizeHint() const {
-    // The glyph with a little room each side, and the arrow if it has one:
-    // no wider than the icon-only button it replaces needs, with its arrow.
     return {glyph_only_width + arrow_width(), sizeHint().height()};
 }
 
 bool SaveButton::shows_words() const {
-    // Its side padding gives way before its words do: a row a few pixels
-    // short keeps them.
+    // Give up side padding before collapsing to glyph-only mode.
     return width() >= sizeHint().width() - padding_given_up;
 }
 
 bool SaveButton::event(QEvent* event) {
-    // A disabled widget is still told of the pointer and asked its tooltip.
+    // Refresh on hover/tooltip/show (works even while disabled).
     if (event->type() == QEvent::Enter || event->type() == QEvent::ToolTip || event->type() == QEvent::Show) {
         refresh();
     }
@@ -341,7 +329,7 @@ void SaveButton::open_menu() {
     save_as(menu);
     if (!menu.isEmpty()) {
         setDown(true);
-        // Under it, from its start edge: its right in a right-to-left language.
+        // Align menu to the button's leading edge (right edge in RTL).
         QPoint at = mapToGlobal(QPoint(0, height()));
         if (isRightToLeft()) {
             at.rx() += width() - menu.sizeHint().width();
@@ -370,7 +358,7 @@ void SaveButton::contextMenuEvent(QContextMenuEvent* event) {
 }
 
 void SaveButton::mousePressEvent(QMouseEvent* event) {
-    // The arrow opens Save as... on the press, as a menu button does.
+    // Open Save as... on press in the arrow region (matching menu buttons).
     if (event->button() == Qt::LeftButton && arrow_rect().contains(event->position().toPoint())) {
         event->accept();
         open_menu();
@@ -380,8 +368,7 @@ void SaveButton::mousePressEvent(QMouseEvent* event) {
 }
 
 void SaveButton::keyPressEvent(QKeyEvent* event) {
-    // Alt+Down, as a drop-down opens its list; the menu key and Shift+F10
-    // come as a context menu (contextMenuEvent).
+    // Support Alt+Down (context menu key and Shift+F10 hit contextMenuEvent).
     if (event->key() == Qt::Key_Down && (event->modifiers() & Qt::AltModifier)) {
         open_menu();
         return;
@@ -390,9 +377,6 @@ void SaveButton::keyPressEvent(QKeyEvent* event) {
 }
 
 void SaveButton::paintEvent(QPaintEvent* /*event*/) {
-    // The button, its glyph and words beside the arrow (the style mirrors
-    // them in a right-to-left language); then the divider and the arrow, in
-    // the text's color (greyed when disabled).
     QStylePainter painter(this);
     QStyleOptionButton option;
     initStyleOption(&option);
@@ -401,19 +385,18 @@ void SaveButton::paintEvent(QPaintEvent* /*event*/) {
     const QRect label = label_rect();
     words.rect = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this) & label;
     if (shows_words() && width() < sizeHint().width()) {
-        // Short of its full width: the words take the padding's room.
+        // Reclaim side padding when narrower than full sizeHint().
         words.rect = isRightToLeft() ? label.adjusted(0, 0, -4, 0) : label.adjusted(4, 0, 0, 0);
     }
     if (!shows_words()) {
-        // The glyph alone, centered beside the arrow; the words stay its
-        // tooltip's and accessible name.
+        // Glyph-only fallback (tooltip and accessible name still hold the full label).
         words.text.clear();
         words.iconSize = QSize(16, 16);
         words.rect = label;
     }
     painter.drawControl(QStyle::CE_PushButtonLabel, words);
     if (!save_as) {
-        return;  // No Save as...: no arrow.
+        return;  // No dropdown arrow without Save as... actions.
     }
     const QColor ink = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
     painter.setRenderHint(QPainter::Antialiasing);

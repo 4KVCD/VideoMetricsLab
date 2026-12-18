@@ -1,4 +1,4 @@
-// What every system's ChildProcess shares.
+// Shared cross-platform ChildProcess and run_program() implementation.
 #include "vml/platform/process.h"
 
 #include <algorithm>
@@ -56,11 +56,11 @@ std::string error_tail(const std::string& kept) {
     }
     const std::size_t cut = kept.size() - error_tail_bytes;
     if (kept[cut - 1] == '\n') {
-        return kept.substr(cut);  // a line starts there
+        return kept.substr(cut);  // Already aligned on a line boundary.
     }
     const std::size_t line_end = kept.find('\n', cut);
     if (line_end == std::string::npos || line_end + 1 == kept.size()) {
-        return kept.substr(cut);  // the last line alone is longer
+        return kept.substr(cut);  // Single trailing line exceeds error_tail_bytes.
     }
     return kept.substr(line_end + 1);
 }
@@ -72,7 +72,7 @@ std::string universal_newlines(std::string_view text) {
         if (text[i] != '\r') {
             lines.push_back(text[i]);
         } else if (i + 1 == text.size() || text[i + 1] != '\n') {
-            lines.push_back('\n');  // a lone "\r"; one before "\n" goes
+            lines.push_back('\n');  // Convert lone '\r' to '\n'; drop '\r' before '\n'.
         }
     }
     return lines;
@@ -87,17 +87,15 @@ void keep_error_tail(std::string& kept, std::string_view written) {
 
 ProcessOutput run_program(const std::vector<std::string>& arguments, std::chrono::milliseconds timeout,
                           const ProcessOptions& options, const std::function<bool()>& stop) {
-    // A question with a time limit (a tool's version, a file's streams): at
-    // Idle priority on a busy PC it could take minutes and run out of time,
-    // which would be taken for a broken tool or file.
+    // Run timed probes (tool versions, ffprobe) at >= Normal priority so a busy
+    // CPU does not starve them into spurious timeouts.
     if (!arguments.empty()) {
         blocking_call(std::filesystem::path(arguments[0]).filename().string());
     }
     ProcessOptions question = options;
     question.at_least_normal_priority = true;
     ChildProcess child = ChildProcess::start(arguments, question);
-    // Read on a thread of its own, so that a program writing a lot is never
-    // held up by a full pipe while this one waits for it to end.
+    // Drain stdout on a dedicated thread so a full pipe never deadlocks the wait loop.
     std::string output;
     std::thread reader([&child, &output] {
         while (const std::optional<std::string> line = child.read_line()) {
@@ -125,7 +123,7 @@ ProcessOutput run_program(const std::vector<std::string>& arguments, std::chrono
             break;
         }
     }
-    result.exit_code = child.wait_untold();  // it has ended, or was ended: told at the start
+    result.exit_code = child.wait_untold();  // Already exited or terminated; blocking_call() was reported above.
     reader.join();
     result.standard_output = std::move(output);
     result.standard_error = child.standard_error();

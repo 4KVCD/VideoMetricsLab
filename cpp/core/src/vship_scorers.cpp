@@ -23,7 +23,7 @@ VshipScorers::VshipScorers(const VshipLibrary& library, const PerceptualRequest&
                           abort_};
     for (const std::string& key : plan.keys) {
         if (key == "cvvdp") {
-            // The display as a saved score says it was scored on: its identity's rounded values.
+            // Round-trip through parameters() so display values match cached score identity.
             cvvdp_ = CvvdpSettings::from_parameters(nlohmann::json(request.cvvdp.parameters()));
             cvvdp_lane_ = std::make_unique<CvvdpLane>(setup, *cvvdp_, request.source.fps, first_frame);
             continue;
@@ -96,7 +96,7 @@ void VshipScorers::give(long long pair, int source_slot, int distorted_slot) {
         pending_[pair] = {static_cast<int>(plan_.keys.size()), source_slot, distorted_slot};
     }
     const LaneJob job{pair, source_slot, distorted_slot};
-    // Each frame metric's lanes are dealt pairs in turn; CVVDP's one takes every pair.
+    // Round-robin pairs across each frame metric's lanes; CVVDP receives every pair in order.
     for (std::size_t metric = 0; metric < frame_keys_.size(); ++metric) {
         scores_.at(frame_keys_[metric])->reserve(pair);
         lanes_[metric * lanes_per_metric + static_cast<std::size_t>(pair) % lanes_per_metric]->give(job);
@@ -135,7 +135,7 @@ PassScores VshipScorers::scores(long long pairs, const PerceptualFailures& failu
 }
 
 std::string VshipScorers::build_name() const {
-    // The pass's build: `plan_.device` was found by Vship-fast where stock Vship calculates again what that failed
+    // Use plan_.build (plan_.device may reflect Vship-fast even during a stock Vship retry).
     return vship_build_name(plan_.build, library_.version_text());
 }
 

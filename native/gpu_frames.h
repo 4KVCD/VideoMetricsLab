@@ -1,17 +1,12 @@
-// What the frame decoder libraries of the app share (nvdec_frames.dll for
-// NVIDIA, vpl_frames.dll for Intel, amf_frames.dll and mf_frames.dll for AMD,
-// vvdecvk_frames.dll for VVC on the GPU, software_frames.dll for what FFmpeg
-// decodes in software). Each exports the C API of decoder_abi.h, so that the
-// app (cpp/core/src/gpu_frames.cpp) drives any of them the same way:
+// Common utilities shared by all native frame-decoder DLLs (`nvdec_frames`, `vpl_frames`, `amf_frames`,
+// `mf_frames`, `vvdecvk_frames`, `software_frames`), which all implement the C ABI in `decoder_abi.h`:
 //
 //   nvf_open(params) -> decoder, nvf_push(packet, pts) ... nvf_finish(),
 //   nvf_pop() -> (slot, pts) in display order, nvf_download(slot, host) or
-//   nvf_copy_luma(slot, device memory), nvf_release(slot), nvf_abort(),
+//   nvf_copy_luma(slot, device_ptr), nvf_release(slot), nvf_abort(),
 //   nvf_close(), nvf_error(), nvf_supports().
 //
-// And the CPU conversion the Intel and AMD libraries hand a picture over
-// with: their decoders give NV12/P010 in system memory, and the picture
-// Vship is given is planar.
+// Also provides CPU NV12/P010-to-planar conversion and band-parallel CPU scaling helpers.
 
 #pragma once
 
@@ -32,7 +27,7 @@
 #include "scale/scale_bands.h"
 #include "scale/scale_filter.h"
 
-// (A unit test that includes a library's code defines it without the export.)
+// Unit tests that include a decoder source directly predefine `NVF_API` without dllexport.
 #if defined(NVF_API)
 #elif defined(_WIN32)
 #define NVF_API extern "C" __declspec(dllexport)
@@ -42,35 +37,32 @@
 
 NVF_API int nvf_params_version() { return NVF_PARAMS_VERSION; }
 
-// `text` into the caller's buffer `out` of `size` bytes (nvf_open's and
-// nvf_error's), cut to fit; nothing where there is no buffer.
+// Copies `text` into `out` (truncated to `size` bytes, null-terminated); no-op if `out` is null or `size <= 0`.
 inline void copy_text(char *out, int size, const std::string &text) {
     if (out && size > 0) snprintf(out, size, "%s", text.c_str());
 }
 
 inline int out_width(const Params &p) { return p.out_w > 0 ? p.out_w : p.crop_w; }
 inline int out_height(const Params &p) { return p.out_h > 0 ? p.out_h : p.crop_h; }
-// Scaled in two steps, through via_w x via_h.
+// Returns true when two-step scaling (`crop -> via_w x via_h -> out_w x out_h`) is configured.
 inline bool two_steps(const Params &p) { return p.via_w > 0; }
 inline bool is_scaled(const Params &p) {
     return two_steps(p) || out_width(p) != p.crop_w || out_height(p) != p.crop_h;
 }
-// 16-bit samples handed back: 10-bit pictures, or widened 8-bit ones.
+// Returns true when output samples are 16-bit (10-bit input or widened 8-bit input).
 inline bool wide_out(const Params &p) { return p.bit_depth > 8 || p.widen; }
 
-// A video's format and how its decoding goes: nvf_info's, of the library that still has it (vvdec-vulkan's;
-// nothing calls it), and NVIDIA's own note of the first sequence's format.
+// Decoded stream metadata snapshot (used by `nvdec_frames` and `vvdecvk_frames`).
 struct Info {
     int coded_width, coded_height;
     int display_left, display_top, display_right, display_bottom;
     int bit_depth, chroma_format, progressive;
     int decode_surfaces;
     long long decoded, displayed, frame_bytes;
-    int scaled_on_gpu;   // the pictures are being scaled on the GPU
+    int scaled_on_gpu;  // Non-zero when scaling runs on the GPU.
 };
 
-// `two_steps_allowed`: the library scales in two steps (NVIDIA's, and
-// software_frames' for the software decoder and VideoToolbox).
+// Validates `Params` fields (`two_steps_allowed` enables `via_w`/`via_h` for NVIDIA and `software_frames`).
 inline bool params_valid(const Params &p, bool two_steps_allowed = false) {
     return (p.bit_depth == 8 || p.bit_depth == 10) && !(p.crop_x & 1) && !(p.crop_y & 1) && p.crop_w > 0
            && p.crop_h > 0 && p.pool >= 1 && (p.shift == 0 || p.shift == 6) && !(p.bit_depth == 8 && p.shift)
@@ -79,19 +71,18 @@ inline bool params_valid(const Params &p, bool two_steps_allowed = false) {
            && p.via_h >= 0 && (p.via_w > 0) == (p.via_h > 0) && (two_steps_allowed || !two_steps(p));
 }
 
-// What nvf_open refuses in `p`, or nullptr.
+// Returns a validation error message for `p`, or nullptr if valid.
 inline const char *params_problem(const Params &p, bool two_steps_allowed = false) {
     if (!params_valid(p, two_steps_allowed)) return "invalid decoder parameters";
     if (p.crop_x + p.crop_w > p.width || p.crop_y + p.crop_h > p.height) return "the crop is outside the picture";
     return nullptr;
 }
 
-// The rows of a chroma plane beside `rows` of luma, and its columns beside `columns`, `chroma` a ChromaFormat.
+// Returns chroma plane height or width for `ChromaFormat` `chroma`.
 inline int chroma_rows(int rows, int chroma) { return chroma == CHROMA_420 ? (rows + 1) / 2 : rows; }
 inline int chroma_columns(int columns, int chroma) { return chroma == CHROMA_444 ? columns : (columns + 1) / 2; }
 
-// The bytes of one picture handed back: the (scaled) crop's luma, then U and V (4:2:0, but for the pictures of
-// another ChromaFormat that nvf_open_stream's decoders keep so: `chroma`).
+// Returns the tightly packed byte size of one output frame (Y, plus U and V unless `luma_only`).
 inline size_t frame_bytes(const Params &p, int chroma = CHROMA_420) {
     size_t sample = wide_out(p) ? 2 : 1;
     size_t w = out_width(p), h = out_height(p);
@@ -101,14 +92,9 @@ inline size_t frame_bytes(const Params &p, int chroma = CHROMA_420) {
     return luma + 2 * cw * ch * sample;
 }
 
-// One row of 16-bit samples shifted from the decoder's alignment to the one
-// handed back, 8 at a time. Into a row 16-byte aligned (libvmaf's pictures
-// are) by streaming stores, which do not read the destination into the cache
-// first: a 4K picture (16 MB) is out of the cache before it is scored, and
-// on an iGPU the CPU's reads compete with the decoder's for the same memory.
-// True when it streamed: the caller fences once it is done (stream_fence).
-// Elsewhere than on x86 (the Mac's software_frames) plainly, which the
-// compiler vectorises, and never streamed.
+// Shifts one row of `w` 16-bit samples (`(src[i] >> down) << up`) using SSE2 on x86.
+// Uses non-temporal streaming stores when `dst` is 16-byte aligned to avoid cache pollution and
+// memory-bandwidth contention on iGPUs; returns true if streaming stores were used (caller must call `stream_fence()`).
 #if defined(__SSE2__) || defined(_M_X64)
 inline bool shift_row(const uint16_t *src, uint16_t *dst, size_t w, int down, int up) {
     const bool stream = (reinterpret_cast<uintptr_t>(dst) & 15) == 0;
@@ -126,7 +112,7 @@ inline bool shift_row(const uint16_t *src, uint16_t *dst, size_t w, int down, in
     return stream;
 }
 
-// The streamed rows are written before another thread reads them.
+// Ensures prior non-temporal streaming stores are globally visible before another thread reads them.
 inline void stream_fence() { _mm_sfence(); }
 #else
 inline bool shift_row(const uint16_t *src, uint16_t *dst, size_t w, int down, int up) {
@@ -137,15 +123,9 @@ inline bool shift_row(const uint16_t *src, uint16_t *dst, size_t w, int down, in
 inline void stream_fence() {}
 #endif
 
-// Copies the crop of a decoded NV12/P010 picture (the luma plane at `y`, U
-// and V interleaved at `uv`, rows `pitch` bytes apart) into `dst`, planes
-// packed. 10-bit samples sit in the top bits of 16 when `msb`, else in the
-// low ones; they are handed back in the top bits (shift 0, P016's layout,
-// which Vship reads as 16-bit) or the low ones (shift 6, yuv420p10le). The
-// samples are moved, never computed, except for 8-bit pictures widened to
-// 10 (Params::widen), which are made as FFmpeg makes them and NVIDIA's decoder
-// here does (its widen8 kernel): v << 2, in the low bits of 16, the luma's
-// top two bits repeated below when the video is full range.
+// Copies and deinterleaves a cropped NV12/P010 frame (`y`, interleaved `uv`, stride `pitch`) into tightly
+// packed planar `dst`. Handles 10-bit alignment (`msb` input -> `p.shift` output: 0 = P016 high bits,
+// 6 = yuv420p10le low bits) and 8-bit -> 10-bit widening (`p.widen`).
 inline void convert_frame(const Params &p, const uint8_t *y, const uint8_t *uv, size_t pitch, bool msb,
                           uint8_t *dst) {
     const size_t w = p.crop_w, h = p.crop_h, cw = (p.crop_w + 1) / 2, ch = (p.crop_h + 1) / 2;
@@ -188,7 +168,7 @@ inline void convert_frame(const Params &p, const uint8_t *y, const uint8_t *uv, 
         }
         return;
     }
-    // 16-bit samples: from the decoder's alignment to the one handed back.
+    // Align 10-bit samples from decoder layout (`msb`) to requested output layout (`p.shift`).
     const int down = msb ? 6 : 0, up = p.shift ? 0 : 6;
     uint16_t *out = reinterpret_cast<uint16_t *>(dst);
     bool streamed = false;
@@ -214,31 +194,28 @@ inline void convert_frame(const Params &p, const uint8_t *y, const uint8_t *uv, 
     }
 }
 
-// Scaling on the CPU, for Intel's and AMD's decoders: what their GPU scaling
-// (d3d11_scale.h) is checked against, and what scales where the GPU cannot.
-// The filters of scale_filter.h, made once, and the bands of rows a
-// picture is scaled in side by side (scale_bands.h), each with its scratch.
+// Precomputed swscale filters, per-band scratch buffers, and worker pool for CPU scaling
+// (also used as the reference check and fallback for Intel/AMD D3D11 GPU scaling in `d3d11_scale.h`).
 struct PlaneScaler {
     Filter luma_h, luma_v, chroma_h, chroma_v;
-    std::vector<ScaleScratch> scratch;     // a band's each
-    std::unique_ptr<BandWorkers> workers;  // the bands' threads, with more than one
+    std::vector<ScaleScratch> scratch;     // One scratch buffer per band.
+    std::unique_ptr<BandWorkers> workers;  // Persistent band worker pool when `scratch.size() > 1`.
 };
 
-// The bands a scaled picture is cut into: a quarter of the CPU's threads, up
-// to 4, as the decoder decodes on the rest (2 on a typical 8-thread PC).
+// Picks CPU scaling band count: `clamp(hw_threads / 4, 1, 4)` so decoders retain the remaining cores.
 inline int scale_bands() {
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 1, 4);
 }
 
-// The bands `s` scales a picture in, and their threads.
+// Allocates band scratch buffers and worker threads for `s`.
 inline void prepare_bands(PlaneScaler &s) {
     const int bands = scale_bands();
     s.scratch.resize(bands);
     if (bands > 1) s.workers = std::make_unique<BandWorkers>(bands);
 }
 
-// The scaler of pictures whose chroma is `chroma` (a ChromaFormat), before and after. False where a filter
-// cannot be made here (so large a downscale that swscale makes it in two steps): FFmpeg must scale the video.
+// Precomputes horizontal/vertical luma and chroma filters for `p` and `chroma`.
+// Returns false if the downscale ratio exceeds single-pass swscale limits (leaving scaling to FFmpeg).
 inline bool prepare_scaler(const Params &p, PlaneScaler &s, int chroma = CHROMA_420) {
     const int ow = out_width(p), oh = out_height(p);
     s.luma_h = plane_filter(p.crop_w, ow, p.scaler, false);
@@ -250,8 +227,7 @@ inline bool prepare_scaler(const Params &p, PlaneScaler &s, int chroma = CHROMA_
     return true;
 }
 
-// scale(scratch, first, last, chroma_first, chroma_last) for each band of a
-// picture's `rows` luma and `chroma_rows` chroma rows, side by side.
+// Runs `scale(scratch, luma_first, luma_last, chroma_first, chroma_last)` across all row bands in parallel.
 template <typename Scale>
 void in_bands(PlaneScaler &s, int rows, int chroma_rows, const Scale &scale) {
     const int bands = static_cast<int>(s.scratch.size());
@@ -266,27 +242,22 @@ void in_bands(PlaneScaler &s, int rows, int chroma_rows, const Scale &scale) {
     }
 }
 
-// How a plane's 8-bit samples are widened before they are scaled, as
-// FFmpeg's format filter widens them in front of its scale filter: shifted,
-// full-range luma (widen 2) with its top bits repeated.
+// Returns the `Widen` mode for a plane (`WIDEN_REPEAT` applies only to full-range luma).
 inline int plane_widen(const Params &p, bool chroma) {
     return !p.widen ? WIDEN_NONE : p.widen == 2 && !chroma ? WIDEN_REPEAT : WIDEN_SHIFT;
 }
 
-// How a plane's column pass is rounded (PlaneRounding), as the FFmpeg the
-// app runs rounds it (Params::rounding).
+// Returns `PlaneRounding` matching `p.rounding` for a plane of an `oh = luma_rows` output frame.
 inline PlaneRounding plane_rounding(const Params &p, int luma_rows, bool chroma) {
     return plane_rounding(p.rounding, luma_rows, chroma);
 }
 
-// The rows of a plane scaled with x86's SSE/AVX rounding, for the GPUs'
-// scalers, which round as FFmpeg's x86 builds or its C code do.
+// Returns the x86 SIMD row cutoff for GPU scalers (0 when C rounding is requested).
 inline int simd_rows(const Params &p, int luma_rows, bool chroma) {
     return p.rounding == ROUNDING_X86 ? simd_rows(luma_rows, chroma) : 0;
 }
 
-// convert_frame, scaled to the output size on the way, as NVIDIA's decoder
-// here scales.
+// Scales and deinterleaves a cropped NV12/P010 frame into tightly packed planar `dst` on the CPU.
 inline void scale_frame(const Params &p, PlaneScaler &s, const uint8_t *y, const uint8_t *uv, size_t pitch, bool msb,
                         uint8_t *dst) {
     const bool wide = p.bit_depth > 8, out_wide = wide_out(p);

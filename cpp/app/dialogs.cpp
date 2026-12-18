@@ -112,10 +112,7 @@ std::optional<CloseAnswer> ask_close_during_run(QWidget* parent) {
     return CloseAnswer{answer.checked};
 }
 
-// The file dialogs' options that keep a picked path as picked, through any
-// link, where the system's picker needs telling
-// (platform::file_pickers_keep_links: Qt's macOS panel sets NSOpenPanel's
-// resolvesAliases from DontResolveSymlinks).
+// Returns QFileDialog options that preserve symlinks on platforms where native pickers resolve them.
 QFileDialog::Options keeping_links() {
     return platform::file_pickers_keep_links() ? QFileDialog::Options(QFileDialog::DontResolveSymlinks)
                                                : QFileDialog::Options();

@@ -24,11 +24,10 @@ namespace {
 
 const app_log::Logger logger("vml.gpu_cpu_metrics");
 
-// What the engine answers for a metric or options it does not calculate.
+// Engine return code for an unsupported metric or option set.
 constexpr int unsupported_options = -4;
 
-// vv_create_v1's options of VMAF v1's ADM and motion, libvmaf's defaults:
-// unused, as the context calculates neither.
+// Placeholder ADM/motion parameters for vv_create_v1 (neither feature is enabled here).
 constexpr std::array<double, 9> unused_adm_motion{3.0, 1080, 0, 0.03125, 1.0, 0.0, 10000.0, 0, 0};
 
 bool has(const std::vector<std::string>& metrics, const std::string& key) {
@@ -209,24 +208,16 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
                                     (chroma_only ? vulkan_chroma_only_flag : 0),
                                 unused_adm_motion.data());
     };
-    // The decoders' pictures on the GPU. For a metric that reads the chroma,
-    // each decoder copies its picture's planes, where it can (copies_planes)
-    // and the engine takes the chroma there (shared_chroma). The test video's
-    // decoder is asked: the source's is one of the same kind, its memory
-    // shared. Not at an odd size, as V1Scorer's hand-over: the decoders' chroma
-    // planes are larger there.
+    // Enable GPU-to-GPU shared memory when dimensions are even (odd sizes have
+    // larger decoder chroma planes) and chroma sharing is supported if needed.
     const bool shares =
         shared != nullptr && !is_odd_size(width, height) &&
         (!cpu_metrics_read_chroma(metrics) || (engine.shared_chroma != nullptr && shared->copies_planes()));
-    // Each metric the engine refuses (one it lacks, or cambi.c refusing the
-    // options or the size) is left to libvmaf (`left_out`). `keys` are started
-    // together. In a shared context a refusal is only noted (`refused`): the
-    // context is then made again without sharing, which may start it.
+    // Metrics refused by the GPU engine are recorded in `left_out` for CPU fallback.
+    // On a shared context, any refusal or error marks `unusable` to retry via system memory;
+    // on an unshared context, any non-unsupported_options error (e.g. shader compile failure)
+    // marks the context unusable so remaining metrics start cleanly in a fresh context.
     std::string refused;
-    // The context is not to be used, so nothing more is started in it: a shared context lacks a metric, or a start
-    // failed (any answer but unsupported_options), maybe part-way: a shader the driver does not compile, no memory
-    // left. libvmaf-fast up to v1.4.1 would record the passes such a start had made, those without a shader too;
-    // later ones refuse every frame after it.
     bool unusable = false;
     const auto start = [&](std::vector<std::string> keys, auto&& begin) {
         std::erase_if(keys, [&](const std::string& key) { return !has(metrics, key) || has(left_out, key); });
@@ -396,13 +387,12 @@ void GpuMetricsScorer::add_decoded(const std::function<void(std::uint8_t*, std::
     std::uint8_t* reference_plane = nullptr;
     std::uint8_t* distorted_plane = nullptr;
     std::uint32_t stride = 0;
-    // The engine's next frame's memory, which its copy into the GPU reads once committed: the planes go straight
-    // there, rather than into libvmaf's picture and from there into this memory (add).
+    // Write directly into the engine's staging memory (bypassing libvmaf picture copies).
     s.check_pair(s.engine.staging(s.gpu, &reference_plane, &distorted_plane, &stride));
     if (stride == s.luma_row_bytes) {
         write(reference_plane, distorted_plane);
     } else {
-        // A width whose rows the engine pads to four bytes: written packed, then copied row by row.
+        // Engine pads rows to 4 bytes: decode packed first, then copy row-by-row.
         for (std::vector<std::uint8_t>& buffer : s.packed) {
             buffer.resize(s.luma_bytes);
         }
@@ -427,9 +417,8 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
         return;
     }
     const bool score = s.scores_next();
-    // Waits for the slot, then the copies, each done before it returns, as
-    // VulkanScorer's from NVIDIA's and AMD's decoders (vvdec-vulkan's
-    // pictures do not come here).
+    // Acquire a shared slot and copy only the planes needed by active metrics
+    // (source U/V occupy chroma slots 0/1, distorted U/V occupy slots 2/3).
     const SharedSlots::Next next = s.shared->next();
     if (s.shared_chroma) {
         // Each picture's planes in one copy on the GPU, those that a metric

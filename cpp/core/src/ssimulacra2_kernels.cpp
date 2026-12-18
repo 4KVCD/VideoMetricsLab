@@ -1,10 +1,8 @@
-// SSIMULACRA2's vector kernels (ssimulacra2_kernels.h), ported from libjxl
-// 0.12 (lib/jxl/enc_xyb.cc, lib/jxl/base/fast_math-inl.h, tools/gauss_blur.cc,
-// tools/ssimulacra2.cc; BSD licence, docs/THIRD_PARTY.md) with the same
-// Highway operations in the same order, so that every value rounds as in
-// libjxl. Highway compiles this file once per instruction set
-// (foreach_target.h includes it again for each) and HWY_DYNAMIC_DISPATCH
-// picks the best one for the CPU, as in libjxl.
+// Highway SIMD kernels for SSIMULACRA2 (ssimulacra2_kernels.h), ported from libjxl 0.12
+// (lib/jxl/enc_xyb.cc, lib/jxl/base/fast_math-inl.h, tools/gauss_blur.cc,
+// tools/ssimulacra2.cc; BSD license, docs/THIRD_PARTY.md). Operations are kept in libjxl's
+// exact order so rounding is bit-identical. foreach_target.h compiles this file once per
+// target ISA, and HWY_DYNAMIC_DISPATCH selects the best one at runtime.
 #include "ssimulacra2_kernels.h"
 
 #include <algorithm>
@@ -22,19 +20,17 @@ namespace hn = hwy::HWY_NAMESPACE;
 
 bool FusedMultiplyAdd() { return HWY_NATIVE_FMA != 0; }
 
-// libjxl's cube root plus `add` for non-negative x (CubeRootAndAdd): a first
-// guess from the exponent, three Newton steps for 1/cbrt(x), a last step,
-// then x * r^2 = cbrt(x).
+// Matches libjxl's CubeRootAndAdd for x >= 0: initial exponent-based guess, three
+// Newton iterations for 1/cbrt(x), a final refinement step, then x * r^2 + add.
 template <class D, class V>
 HWY_INLINE V CubeRootAndAdd(D df, V x, V add) {
     const hn::RebindToSigned<D> di;
-    const auto exponent_bias = hn::Set(di, 0x54800000);  // bits of 1.0 plus a third of them
-    const auto exponent_third = hn::Set(di, 0x002AAAAA);  // 1/3 shifted to the exponent
+    const auto exponent_bias = hn::Set(di, 0x54800000);  // Float bits of 1.0 * (4/3)
+    const auto exponent_third = hn::Set(di, 0x002AAAAA);  // 1/3 scaled to the IEEE-754 exponent field
     const V third = hn::Set(df, 1.0f / 3);
     const V four_thirds = hn::Set(df, 4.0f / 3);
     const V x_third = hn::Mul(third, x);
-    // Multiply the exponent by -1/3; 0 (exponent 0) would give a wrong guess
-    // and NaNs below, so its guess is 0.
+    // Approximate x^(-1/3) by scaling the exponent by -1/3; special-case 0 to avoid NaNs.
     const auto bits = hn::BitCast(di, x);
     const auto guess = hn::IfThenZeroElse(
         hn::Eq(bits, hn::Zero(di)), hn::Sub(exponent_bias, hn::Mul(hn::ShiftRight<23>(bits), exponent_third)));
@@ -54,8 +50,8 @@ void PositiveXybRow(const float* HWY_RESTRICT red, const float* HWY_RESTRICT gre
                     float* HWY_RESTRICT y_out, float* HWY_RESTRICT b_out, size_t count) {
     const hn::ScalableTag<float> d;
     using V = hn::Vec<decltype(d)>;
-    // One variable per matrix entry, as libjxl writes them: an SVE vector has
-    // no compile-time size, so Highway's SVE targets cannot make an array of them.
+    // Keep matrix entries in separate variables rather than an array because SVE vectors
+    // are sizeless and cannot be elements of a C++ array.
     const V m0 = hn::Set(d, opsin[0]);
     const V m1 = hn::Set(d, opsin[1]);
     const V m2 = hn::Set(d, opsin[2]);
@@ -82,8 +78,7 @@ void PositiveXybRow(const float* HWY_RESTRICT red, const float* HWY_RESTRICT gre
         // StoreXYB.
         const V x = hn::Mul(half, hn::Sub(mixed0, mixed1));
         const V y = hn::Mul(half, hn::Add(mixed0, mixed1));
-        // MakePositiveXYB, which libjxl compiles as plain scalar code: no
-        // fused multiply-add there.
+        // MakePositiveXYB: libjxl runs this as scalar code without FMA, so keep Mul + Add separate.
         hn::Store(hn::Add(hn::Sub(mixed2, y), hn::Set(d, 0.55f)), d, b_out + i);
         hn::Store(hn::Add(hn::Mul(x, hn::Set(d, 14.f)), hn::Set(d, 0.42f)), d, x_out + i);
         hn::Store(hn::Add(y, hn::Set(d, 0.01f)), d, y_out + i);
@@ -97,11 +92,9 @@ void MultiplyRow(const float* HWY_RESTRICT a, const float* HWY_RESTRICT b, float
     }
 }
 
-// libjxl's CreateRecursiveGaussian(1.5), as its official tools compute it:
-// the three filters (k = 1, 3, 5) of radius 5. mul_in, mul_prev and
-// mul_prev2 give four consecutive outputs of the recursion at once, from
-// four inputs and the two outputs before them; n2 and d1 are the
-// recursion's own two weights.
+// Precomputed coefficients from libjxl's CreateRecursiveGaussian(1.5) for its three
+// radius-5 filters (k = 1, 3, 5). mul_in/mul_prev/mul_prev2 advance 4 horizontal outputs
+// at once from 4 inputs and the 2 prior outputs; n2 and d1 are the vertical recursion weights.
 constexpr int kRadius = 5;
 alignas(16) constexpr float kMulIn[3][4] = {
     {0x1.c4fa84p-5f, 0x1.aecee8p-4f, 0x1.287a74p-3f, 0x1.5c87fap-3f},
@@ -118,26 +111,24 @@ alignas(16) constexpr float kMulPrev2[3][4] = {
 constexpr float kN2[3] = {0x1.c4fa84p-5f, -0x1.e1fd7ap-5f, 0x1.a8894ap-7f};
 constexpr float kD1[3] = {-0x1.e6f0e2p+0f, -0x1.2cf23p+0f, -0x1.1a6264p-53f};
 
-// FastGaussian1D, step for step. Its vectors are capped at 4 lanes: each
-// holds four consecutive outputs of a row.
+// Port of FastGaussian1D. Vectors are capped at 4 lanes (4 consecutive row outputs).
 using D4 = hn::CappedTag<float, 4>;
 using V4 = hn::Vec<D4>;
 constexpr ptrdiff_t N = kRadius;
 
-// The three filters' last two outputs (prev_1, prev_3, prev_5, then
-// prev2_1, prev2_3, prev2_5).
+// Previous two outputs for the three filters: [prev_1, prev_3, prev_5, prev2_1, prev2_3, prev2_5].
 template <class V>
 using Filters = V[6];
 
-// The outputs before the first whole step of four, and those after the last.
+// Range boundaries for the 4-wide vectorized middle loop.
 ptrdiff_t first_four(ptrdiff_t xsize) {
     const ptrdiff_t first_aligned = (N + 1 + 3) / 4 * 4;  // RoundUpTo(N + 1, 4)
     return std::min(first_aligned, xsize);
 }
 ptrdiff_t past_fours(ptrdiff_t xsize) { return xsize - N + 1 - 3; }
 
-// One output n alone (only lane 0 matters), reading zeros outside the row;
-// outputs before x = 0 only warm the filter up.
+// Advances one horizontal output n (only lane 0 is used), zero-padding outside [0, xsize).
+// Indices n < 0 only warm up the recursive state.
 HWY_INLINE void SingleStep(const float* HWY_RESTRICT in, float* HWY_RESTRICT out, ptrdiff_t xsize, ptrdiff_t n,
                            Filters<V4>& f) {
     const D4 d;
@@ -164,8 +155,7 @@ HWY_INLINE void SingleStep(const float* HWY_RESTRICT in, float* HWY_RESTRICT out
     if (n >= 0) out[n] = hn::GetLane(hn::Add(out_1, hn::Add(out_3, out_5)));
 }
 
-// The single steps before the whole steps of four; then every lane of the
-// filters holds lane 0's output, as the steps of four want.
+// Runs the leading scalar steps before the 4-wide loop, then broadcasts lane 0 across all lanes.
 void StartRow(const float* HWY_RESTRICT in, float* HWY_RESTRICT out, ptrdiff_t xsize, ptrdiff_t* n, Filters<V4>& f) {
     for (V4& v : f) v = hn::Zero(D4());
     *n = -N + 1;
@@ -173,14 +163,10 @@ void StartRow(const float* HWY_RESTRICT in, float* HWY_RESTRICT out, ptrdiff_t x
     for (V4& v : f) v = hn::Broadcast<0>(v);
 }
 
-// Steps of four outputs from n while n < end. Lane k adds input k's share
-// to each later output (the weights shifted by k lanes) and the two
-// previous outputs' shares; the last two outputs become the next step's
-// previous ones. In vectors of 8 lanes, each 128-bit block holds its own
-// row: the weights are repeated in both blocks, and Broadcast and
-// ShiftLeftLanes act within a block, so each block does the 4-lane
-// operations of its row. `sum_at(n)` gives the step's inputs (left + right),
-// `store_at(n, v)` takes its outputs.
+// Advances 4 horizontal outputs per iteration while n < end. In 8-lane (256-bit) vectors,
+// each 128-bit half holds an independent row: weights are duplicated across halves, and
+// Broadcast/ShiftLeftLanes operate in-lane. `sum_at(n)` returns left + right inputs;
+// `store_at(n, v)` stores the 4 outputs.
 template <class D, class SumAt, class StoreAt>
 HWY_INLINE void StepsOfFour(D d, ptrdiff_t* n, ptrdiff_t end, Filters<hn::Vec<D>>& f, const SumAt& sum_at,
                             const StoreAt& store_at) {
@@ -245,10 +231,9 @@ void BlurRow(const float* HWY_RESTRICT in, float* HWY_RESTRICT out, size_t width
     for (; n < xsize; ++n) SingleStep(in, out, xsize, n, f);
 }
 
-// BlurRow of two rows of the same width at once: where vectors have 8
-// lanes, row a in the lower 128-bit block and row b in the upper one (the
-// steps of four are bound by the arithmetic, so this nearly halves the
-// time); elsewhere one row after the other.
+// Horizontally blurs two same-width rows together. On 256-bit+ fixed-width targets,
+// packs row a in the low 128-bit half and row b in the high half (nearly halving runtime
+// since the 4-wide recurrence is compute-bound); falls back to sequential BlurRow elsewhere.
 void BlurRows2(const float* HWY_RESTRICT in_a, float* HWY_RESTRICT out_a, const float* HWY_RESTRICT in_b,
                float* HWY_RESTRICT out_b, size_t width) {
 #if HWY_MAX_BYTES >= 32 && !HWY_HAVE_SCALABLE
@@ -283,16 +268,11 @@ void BlurRows2(const float* HWY_RESTRICT in_a, float* HWY_RESTRICT out_a, const 
 #endif
 }
 
-// VerticalBlock for `steps` consecutive rows: each lane is one column, and
-// a vector's filter state stays in registers from one step to the next.
-// libjxl adds the zero row too (TwoInputs) or loads it alone (SingleInput);
-// so does this.
 using DF = hn::ScalableTag<float>;
 using VF = hn::Vec<DF>;
 
-// One vector of columns' filter state: the three filters' previous two
-// outputs, kept in `state`'s 6 rows (prev_1, prev2_1, prev_3, prev2_3,
-// prev_5, prev2_5) between calls.
+// Vectorized vertical filter state for one SIMD width of columns. Between calls, the 6
+// state rows (prev_1, prev2_1, prev_3, prev2_3, prev_5, prev2_5) live in `state`.
 struct ColumnFilters {
     VF y_n1_1, y_n2_1, y_n1_3, y_n2_3, y_n1_5, y_n2_5;
 
@@ -311,8 +291,7 @@ struct ColumnFilters {
         hn::Store(y_n1_5, d, state + 4 * count + i);
         hn::Store(y_n2_5, d, state + 5 * count + i);
     }
-    // One step: the filters' new outputs from the step's input; returns
-    // their sum, the output row's value.
+    // Advances all three filters by one row and returns their summed output.
     HWY_INLINE VF step(VF sum) {
         const DF d;
         const VF y1 = hn::MulAdd(hn::Set(d, kN2[0]), sum, hn::NegMulSub(hn::Set(d, kD1[0]), y_n1_1, y_n2_1));
@@ -324,16 +303,16 @@ struct ColumnFilters {
     }
 };
 
-// A step's input: libjxl adds the zero row too (TwoInputs) or loads the
-// bottom row alone (SingleInput); so does this.
+// Loads one step's vertical input: bottom alone during warm-up (SingleInput), or
+// top + bottom once top is in range (TwoInputs; bottom may be the zero row past EOF).
 HWY_INLINE VF ColumnInput(const float* top, const float* bottom, size_t i) {
     const DF d;
     const VF below = hn::Load(d, bottom + i);
     return top ? hn::Add(hn::Load(d, top + i), below) : below;
 }
 
-// VerticalBlock for `steps` consecutive rows: each lane is one column, and
-// a vector's filter state stays in registers from one step to the next.
+// Port of VerticalBlock for `steps` consecutive rows: each lane is one column, keeping
+// the filter state in registers across steps.
 void BlurColumnSteps(const float* const* tops, const float* const* bottoms, float* HWY_RESTRICT state,
                      float* const* outs, size_t steps, size_t count) {
     const size_t lanes = hn::Lanes(DF());
@@ -347,17 +326,14 @@ void BlurColumnSteps(const float* const* tops, const float* const* bottoms, floa
     }
 }
 
-// ---- The maps' sums ----
+// ---- Map summation ----
 //
-// libjxl's SSIMMap and EdgeDiffMap are scalar code. Here each pixel's terms
-// are computed in vectors for a chunk of the row, then added to the sums in
-// scalar code in the pixels' order. Each term rounds as libjxl's: in float
-// where libjxl computes in float, in double from its first double operation
-// on, and max as std::max (v unless v < 0, so NaN and -0 stay). Each sum
-// adds the same values in the same order.
-constexpr size_t kChunk = 256;  // pixels per chunk; its terms stay in the L1 cache
+// libjxl's SSIMMap and EdgeDiffMap are scalar. Here per-pixel terms are vectorized in
+// L1-sized chunks and then summed scalar-wise in pixel order to preserve exact rounding.
+// Float vs double promotion and MaxWithZero (preserving NaN and -0 like std::max) match libjxl.
+constexpr size_t kChunk = 256;  // Pixels per chunk (fits in L1 cache)
 
-// std::max(v, 0.0).
+// Vectorized std::max(v, 0.0), preserving NaN and -0.
 template <class D>
 HWY_INLINE hn::Vec<D> MaxWithZero(D d, hn::Vec<D> v) {
     const hn::Vec<D> zero = hn::Zero(d);
@@ -374,7 +350,7 @@ void AddSsimRow(const float* HWY_RESTRICT m1, const float* HWY_RESTRICT m2, cons
                 const float* HWY_RESTRICT s22, const float* HWY_RESTRICT s12, size_t width, float c2,
                 double* HWY_RESTRICT sums) {
     const hn::ScalableTag<double> dd;
-    const hn::Rebind<float, decltype(dd)> df;  // as many floats as dd has doubles
+    const hn::Rebind<float, decltype(dd)> df;  // Same lane count as dd
     const size_t lanes = hn::Lanes(dd);
     const auto one = hn::Set(dd, 1.0);
     const auto two = hn::Set(df, 2.0f);
@@ -392,7 +368,7 @@ void AddSsimRow(const float* HWY_RESTRICT m1, const float* HWY_RESTRICT m2, cons
             const auto mu11 = hn::Mul(mu1, mu1);
             const auto mu22 = hn::Mul(mu2, mu2);
             const auto mu12 = hn::Mul(mu1, mu2);
-            // As in libjxl: the square in float, the subtraction in double.
+            // Match libjxl precision: square in float, subtract from 1.0 in double.
             const auto diff = hn::Sub(mu1, mu2);
             const auto num_m = hn::DemoteTo(df, hn::Sub(one, hn::PromoteTo(dd, hn::Mul(diff, diff))));
             const auto num_s = hn::Add(hn::Mul(two, hn::Sub(hn::LoadU(df, s12 + x), mu12)), c2_vector);
@@ -430,7 +406,7 @@ void AddEdgeRow(const float* HWY_RESTRICT img1, const float* HWY_RESTRICT mu1, c
         const size_t count = std::min(kChunk, width - x0);
         for (size_t i = 0; i < count; i += lanes) {
             const size_t x = x0 + i;
-            // The differences in float, the rest in double.
+            // Match libjxl precision: abs-diff in float, remaining math in double.
             const auto test = hn::PromoteTo(dd, hn::Abs(hn::Sub(hn::LoadU(df, img2 + x), hn::LoadU(df, mu2 + x))));
             const auto source = hn::PromoteTo(dd, hn::Abs(hn::Sub(hn::LoadU(df, img1 + x), hn::LoadU(df, mu1 + x))));
             const auto d1 = hn::Sub(hn::Div(hn::Add(one, test), hn::Add(one, source)), one);

@@ -35,8 +35,7 @@ std::string sha256_hex(const std::string& text) {
     return hash.hexdigest();
 }
 
-// A provenance read back (provenance_from_dict); nothing for one of another
-// shape.
+// Parses MetricProvenance from JSON, returning nullopt if malformed.
 std::optional<MetricProvenance> provenance_from(const nlohmann::json& data) {
     if (!data.is_object()) {
         return std::nullopt;
@@ -50,11 +49,8 @@ std::optional<MetricProvenance> provenance_from(const nlohmann::json& data) {
 
 namespace {
 
-// The metadata saved with a score: the cache format, the kind of score, the
-// request it answers and the score's provenance (with the version that made
-// it, which the results name; no lookup reads it), and the pair's decoding
-// marks: the AV1 grain mark as the score itself says where it was kept from
-// an earlier result (av1_grain_dav1d), as the pair says for one made now.
+// Serializes score-file metadata JSON (format, kind, key, request identity, provenance,
+// and decoding validity marks).
 std::string metadata(const std::string& key, const char* kind, const MetricRequestSpec& spec,
                      const MetricProvenance& provenance, const DecodingMarks& marks,
                      const std::optional<bool>& av1_grain_mark) {
@@ -69,7 +65,7 @@ std::string metadata(const std::string& key, const char* kind, const MetricReque
     if (marks.lossless_h264) {
         data[exact_lossless_h264] = exact_lossless_h264_version;
     }
-    // A score this run made: as its pair; one it kept: as it was saved.
+    // Preserve an existing score's AV1 grain mark when re-saving; otherwise use pair marks.
     if (av1_grain_mark.value_or(marks.av1_grain || marks.av1_grain_unknown)) {
         data[av1_grain_dav1d] = av1_grain_dav1d_version;
     }
@@ -78,24 +74,20 @@ std::string metadata(const std::string& key, const char* kind, const MetricReque
 
 }  // namespace
 
-// The request whose file holds `spec`'s scores: a YUV metric's Y plane is
-// saved as the plain metric it equals (saved_as), one file for both.
+// Maps a Y-plane request to its plain metric key (saved_as) so both share one .npz file.
 MetricRequestSpec saved_spec(const MetricRequestSpec& spec) {
     MetricRequestSpec saved = spec;
     saved.key = std::string(saved_as(spec.key));
     return saved;
 }
 
-// The file named after `spec` itself, where a YUV metric's Y plane was
-// saved before it was filed as its plain metric (metric_path): still read.
+// Legacy path using `spec.key` directly (still checked when loading old Y-plane saves).
 std::filesystem::path own_metric_path(const std::filesystem::path& directory, const MetricRequestSpec& spec) {
     return directory / platform::path_from_text(spec.key + "_" + metric_identity_hash(spec) + ".npz");
 }
 
-// The request a perceptual score is saved under: the implementation that
-// made it, so that a CPU score never passes for a Vship GPU one, nor one
-// Vship build's for the other's. A score the run's other build made (Vship
-// 5.1.2 standing in for Vship-fast) is so kept for that build's requests.
+// Adjusts `spec` for storage: perceptual metrics record the actual implementation ID
+// that produced the score (so CPU, Vship-fast, and stock Vship 5.1.2 scores stay separate).
 MetricRequestSpec stored_spec(const MetricRequestSpec& spec, const MetricProvenance& provenance) {
     MetricRequestSpec stored = saved_spec(spec);
     if (spec.backend_id == "perceptual") {
@@ -106,9 +98,7 @@ MetricRequestSpec stored_spec(const MetricRequestSpec& spec, const MetricProvena
 
 namespace {
 
-// Whether a score of `key` is saved with its scores as calculated (the
-// "exact" array): PSNR's and SSIM's, the Y that PSNR YUV and SSIM YUV take
-// from the save to calculate only their U and V (JobRun's make_611).
+// PSNR and SSIM save full-precision double scores ("exact") so PSNR/SSIM YUV can reuse Y.
 bool saves_exact(const std::string& key) { return key == "psnr" || key == "ssim"; }
 
 }  // namespace
@@ -161,8 +151,7 @@ std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path) {
 
 namespace {
 
-// A saved timeline's arrays, or nothing if one is missing or their lengths
-// differ.
+// Extracts equal-length (frame, time, values) arrays from an NPZ map, or nullopt if invalid.
 std::optional<std::tuple<std::vector<int>, std::vector<double>, std::vector<float>>> timeline(
     const std::map<std::string, NpyArray>& arrays) {
     if (!arrays.contains("frame") || !arrays.contains("time") || !arrays.contains("values")) {
@@ -185,10 +174,8 @@ std::optional<std::tuple<std::vector<int>, std::vector<double>, std::vector<floa
     return converted;
 }
 
-// The score `record` holds, whatever request it answers, under the key
-// `key`. `with_exact`: a frame score with its scores as calculated too, where it
-// was saved with them. Nothing where its arrays are not those of its kind;
-// throws nlohmann::json::exception where its metadata has no kind or provenance.
+// Decodes a SavedScoreRecord into a FrameMetricResult or SequenceMetricResult under `key`.
+// Loads double-precision "exact" array only when `with_exact` is true.
 std::optional<LoadedMetric> decoded_score(const SavedScoreRecord& record, const std::string& key, bool with_exact) {
     const auto& [metadata, arrays] = record;
     const std::optional<MetricProvenance> provenance = provenance_from(metadata.at("provenance"));
@@ -205,7 +192,7 @@ std::optional<LoadedMetric> decoded_score(const SavedScoreRecord& record, const 
         auto& [frame, time, values] = *frames;
         FrameMetricResult result{key, std::move(frame), std::move(time), std::move(values), *provenance, marked};
         if (with_exact && arrays.contains("exact")) {
-            // A score saved before it had them, or cut short: none, the rounded scores stand alone.
+            // Ignore missing or length-mismatched exact arrays (older saves only have float32 values).
             if (std::optional<std::vector<double>> exact = npy_numbers(arrays.at("exact"));
                 exact && exact->size() == result.values.size()) {
                 result.exact = std::move(*exact);
@@ -269,7 +256,7 @@ std::optional<LoadedMetric> load_metric_file(const std::filesystem::path& path, 
     return record ? answer_of(*record, spec, marks) : std::nullopt;
 }
 
-// The comparison's score files of one metric, by name: <key>_<hash>.npz.
+// Lists all `<key>_*.npz` score files in `directory`, sorted by path.
 std::vector<std::filesystem::path> score_files(const std::filesystem::path& directory, const std::string& key) {
     std::vector<std::filesystem::path> paths;
     std::error_code error;
@@ -316,22 +303,20 @@ std::vector<FoundScore> matching_scores(const std::filesystem::path& directory, 
 
 namespace {
 
-// A score file's score as read_saved_score gives it, of a comparison whose
-// context.json says `pair`.
+// Decodes `record` for Saved Results browsing and marks whether it is outdated for `pair`.
 std::optional<SavedScore> saved_score_of(const SavedScoreRecord& record, const PairFacts& pair) {
     try {
         const nlohmann::json key = record.metadata.value("key", nlohmann::json());
         if (!current_format(record.metadata) || !key.is_string()) {
             return std::nullopt;
         }
-        // Without its scores as calculated: 8 bytes a frame that browsing uses nowhere.
+        // Skip loading "exact" (8 B/frame) since browsing/reporting only needs float32 values.
         std::optional<LoadedMetric> score = decoded_score(record, key.get<std::string>(), false);
         if (!score) {
             return std::nullopt;
         }
-        // The checks load_metric makes of any score, whatever is asked.
-        // Issue #133: without them, the tab showed, opened and exported
-        // scores the Videos tab calculates again.
+        // Apply the same validity checks as load_metric() so Saved Results doesn't display
+        // stale scores that the Videos tab would recalculate (issue #133).
         const bool outdated =
             !decoded_as_now(record.metadata, pair.marks) || stale_score(provenance_of(*score), pair);
         return SavedScore{std::move(*score), outdated};
@@ -359,7 +344,7 @@ std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
     try {
         const std::optional<SavedScoreRecord> record = read_score(file);
         if (!record || !current_format(record->metadata)) {
-            return std::nullopt;  // its context.json not read for it
+            return std::nullopt;  // skip reading context.json for invalid/old-format score files
         }
         const nlohmann::json context = read_json(file.parent_path() / "context.json").value_or(nlohmann::json());
         return saved_score_of(*record, pair_facts(context));
@@ -375,7 +360,7 @@ SavedScoreFileRead cache_parts::read_saved_score_file(const std::filesystem::pat
             read.score = saved_score_of(*record, pair);
             read.metadata = std::move(record->metadata);
         }
-    } catch (const std::exception&) {  // none of it
+    } catch (const std::exception&) {  // leave read empty on error
     }
     return read;
 }

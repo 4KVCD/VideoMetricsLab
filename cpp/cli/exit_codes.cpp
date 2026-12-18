@@ -6,7 +6,7 @@ namespace vml::cli {
 
 namespace {
 
-// Said once for every command that reads the settings (--settings FILE).
+// Shared description for commands that accept `--settings FILE`.
 #define VML_SETTINGS_FILE "the --settings file could not be read"
 
 constexpr ExitCodeFact compare[] = {
@@ -136,12 +136,11 @@ constexpr CommandExitCodes all[] = {
     {"settings", settings, "4, then 1"},
 };
 
-// `start` followed by `text`, broken into lines of at most `width` characters at spaces, each line after the
-// first starting with `indent`.
+// Word-wraps `text` after `start` to at most `width` columns, indenting continuation lines with `indent`.
 std::string wrapped(std::string start, std::string_view text, std::size_t width, std::string_view indent) {
     std::string out = std::move(start);
     std::size_t line = out.size();
-    bool fresh = out.empty() || out.back() == ' ';  // the next word needs no space before it
+    bool fresh = out.empty() || out.back() == ' ';  // True when the next word does not need a leading space.
     while (!text.empty()) {
         const std::size_t space = text.find(' ');
         const std::string_view word = text.substr(0, space);
@@ -177,7 +176,7 @@ const CommandExitCodes& exit_codes_of(std::string_view command) {
 
 std::string exit_codes_help(std::string_view command) {
     const CommandExitCodes& codes = exit_codes_of(command);
-    // A code a line: "  4    an input could not be read: ...", its text's further lines under its first.
+    // Format one entry per exit code ("  4    description..."), wrapping continuation lines beneath the description column.
     std::string text = "exit codes:\n";
     for (const ExitCodeFact& fact : codes.codes) {
         std::string number = "  " + std::to_string(fact.code);

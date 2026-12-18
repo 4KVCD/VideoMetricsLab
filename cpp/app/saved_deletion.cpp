@@ -25,7 +25,7 @@ SavedDeletion saved_deletion(const std::vector<SavedComparison>& comparisons, co
 }
 
 QString saved_size_text(std::uintmax_t bytes) {
-    // A comparison's scores are often under a megabyte (shown_size).
+    // Show KB for sub-megabyte comparisons and MB above 1 MB (shown_size).
     const ShownSize size = shown_size(bytes);
     return size.megabytes ? app::tr("{size:.1f} MB", {{"size", size.value}})
                           : app::tr("{size:.0f} KB", {{"size", size.value}});

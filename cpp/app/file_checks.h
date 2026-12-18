@@ -1,12 +1,8 @@
 #pragma once
 
-// What Video Compare knows of the files it shows: whether each is there, and
-// its identity for remembering its black bars. Read from the disk the first
-// time a file is asked about, then given from what was read, and read again
-// off the window's thread once that is refresh_seconds old. A file on a
-// network share that a run is reading can take 100-300 ms to answer, and
-// the tab asks about both of a pair's files as it is shown and hidden, and at
-// every frame played: each of those asks would stop the window that long.
+// Cached file-existence and identity lookup for Video Compare. Avoids blocking the GUI thread on
+// slow network shares during playback: serves cached facts and refreshes entries older than
+// `refresh_seconds` asynchronously via `reread`.
 
 #include <filesystem>
 #include <functional>
@@ -19,44 +15,32 @@ namespace vml::app {
 
 class FileChecks {
 public:
-    // A file as read from the disk.
     struct Facts {
         bool found = false;
-        // Its resolved path, size and time (platform::file_key); for one not
-        // found, its path. Black bars are remembered by it, so that a file
-        // replaced under the same name has its own found.
+        // Canonical path + size + mtime (platform::file_key), or raw path if missing.
+        // Used as the cache key for black-bar detection so overwritten files are re-detected.
         std::string identity;
         bool operator==(const Facts&) const = default;
     };
 
-    // How long what was read of a file is given before it is read again.
     static constexpr double refresh_seconds = 2.0;
 
-    // Reads a file's facts; any thread.
     using Read = std::function<Facts(const std::filesystem::path&)>;
-    // Has a file read again off the window's thread, then calls read_done
-    // on the window's thread, with its facts or with none (not read: the
-    // read was cancelled).
+    // Schedules an off-thread read and delivers the result (or std::nullopt if cancelled) to read_done().
     using Reread = std::function<void(const std::filesystem::path&)>;
     using Clock = std::function<double()>;
 
     explicit FileChecks(Reread reread, Read read = read_from_disk, Clock clock = {});
 
-    // `path`'s facts: what was read of it, or, for a file not known to be
-    // there, read now. One read over refresh_seconds ago is read again
-    // (reread); meanwhile it is given as it was. The window's thread only.
+    // Returns cached facts (triggering async refresh if stale) or reads synchronously on first miss.
+    // GUI-thread only.
     Facts facts(const std::filesystem::path& path);
 
-    // A reread's end; the window's thread only. A file found missing is
-    // forgotten, so the next ask looks for it at once.
+    // Completes an async reread (GUI-thread only). Missing files are evicted from the cache.
     void read_done(const std::filesystem::path& path, const std::optional<Facts>& facts);
 
-    // Whether `path` is known to be there, without asking the disk.
     bool known_found(const std::filesystem::path& path) const { return known_.contains(path); }
-    // For a file not known to be there: has it looked for off the window's
-    // thread (reread), once until read_done; found, the next ask gives it
-    // without a read on the window's thread. A file known to be there is
-    // left as it is. So that a file put back is seen while nothing asks.
+    // Triggers an async check for an unknown/missing file so restored files are discovered off-thread.
     void look_again(const std::filesystem::path& path);
 
     static Facts read_from_disk(const std::filesystem::path& path);

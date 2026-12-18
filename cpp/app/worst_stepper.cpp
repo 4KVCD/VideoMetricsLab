@@ -11,7 +11,7 @@ namespace vml::app {
 
 namespace {
 
-// Where `stop` is in `list`: a segment by its frames, a worst frame by its frame.
+// Finds `stop` in `list` (matching [first, last] for segments, or frame for dips).
 std::optional<std::size_t> place_of(const WorstFrameList& list, const WorstFrameList::Stop& stop) {
     const auto found = std::ranges::find_if(list.stops, [&](const WorstFrameList::Stop& each) {
         return list.kind == WorstFrameList::Kind::segments ? each.first == stop.first && each.last == stop.last
@@ -29,7 +29,7 @@ void WorstStepper::hand_over(WorstFrameList list, std::size_t index, Scores scor
     segments_ = list.kind == WorstFrameList::Kind::segments;
     handed_from_ = scores;
     handed_ = std::move(list);
-    list_.reset();  // made again from the one handed over
+    list_.reset();  // force rebuild from `handed_` on next show()
 }
 
 void WorstStepper::forget() {
@@ -83,9 +83,8 @@ std::string WorstStepper::metric(const std::string& identity, const Scores& scor
 
 bool WorstStepper::show(const std::string& identity, const Scores& scores, long long last) {
     if (handed_ && handed_->identity == identity && handed_from_.lock() != scores) {
-        // New scores for the pair (a run's next piece, saved scores read):
-        // the list handed over was found in the old ones. list_ stays, for
-        // the segment it is on.
+        // Scores changed under the same identity; discard stale handed-over list
+        // while keeping `list_` long enough to match the current segment below.
         handed_.reset();
         handed_stop_.reset();
         follow_handed_ = false;
@@ -101,8 +100,7 @@ bool WorstStepper::show(const std::string& identity, const Scores& scores, long 
     if (same_scores && last == last_) {
         return false;
     }
-    // Where it is stays: the stop itself, or, by another metric or in new
-    // scores, the same segment.
+    // Preserve current stop (or segment across metric switches) when rebuilding.
     std::optional<WorstFrameList::Stop> on;
     if ((same_scores || (same_kind && segments_)) && place_) {
         on = list_->stops[*place_];
@@ -110,7 +108,7 @@ bool WorstStepper::show(const std::string& identity, const Scores& scores, long 
     list_ = find(identity, *scores, key, last);
     all_past_end_ =
         list_->stops.empty() && !find(identity, *scores, key, std::numeric_limits<int>::max()).stops.empty();
-    // The list handed over goes on where it was left.
+    // Restore handed-over cursor position if applicable.
     place_ = handed_for(identity, kind) && handed_->key == key ? place_of(*list_, *handed_stop_) : std::nullopt;
     if (!place_ && on) {
         place_ = place_of(*list_, *on);
@@ -130,7 +128,7 @@ WorstFrameList WorstStepper::find(const std::string& identity, const ComparisonR
     } else if (segments_) {
         list = segment_list(identity, scores, handed ? handed_->rules : segment_rules_for(scores, rules_, key), key);
     } else {
-        // Only the frames the tab offers, within the range handed over.
+        // Intersect [0, last] with any handed-over frame range.
         std::pair<int, int> range{0, static_cast<int>(std::max(0LL, last))};
         if (handed && handed_->range) {
             range = {std::max(range.first, handed_->range->first), std::min(range.second, handed_->range->second)};
@@ -148,9 +146,7 @@ std::optional<WorstFrameList::Stop> WorstStepper::step(int direction) {
     }
     place_ = static_cast<std::size_t>(next);
     const WorstFrameList::Stop stop = list_->stops[*place_];
-    // Where the list handed over was left: its segments' place whatever the
-    // metric (the same segments), its worst frames' for its own metric; not
-    // by a stop of the list made in its place where all of its are past the end.
+    // Update handed_stop_ when stepping within the handed-over list's own stops.
     if (handed_for(list_->identity, list_->kind) && (segments_ || handed_->key == list_->key) &&
         place_of(*handed_, stop)) {
         handed_stop_ = stop;

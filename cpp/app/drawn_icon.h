@@ -1,7 +1,5 @@
-// The app's own icons drawn in code rather than loaded from a file (the
-// Export and save buttons' glyphs in quick_save.cpp, the style sheet's
-// chevrons in chevron_icons.cpp): their engines derive from DrawnIconEngine
-// and give only paint().
+// Base QIconEngine for procedurally painted icons (e.g. quick_save.cpp, chevron_icons.cpp).
+// Subclasses only need to implement paint().
 #pragma once
 
 #include <QIcon>
@@ -14,9 +12,7 @@
 
 namespace vml::app {
 
-// An icon engine whose pictures (QIcon::pixmap) are its paint() at the
-// screen's own pixels, sharp at any display scaling, on a clear background:
-// Qt's own pixmap() would leave the background unset.
+// Implements pixmap() and scaledPixmap() on a transparent high-DPI backing pixmap via paint().
 class DrawnIconEngine : public QIconEngine {
 public:
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {

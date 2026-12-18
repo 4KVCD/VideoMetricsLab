@@ -1,6 +1,5 @@
-// The window's metrics: which columns are shown, Add/remove metrics' panel,
-// and the ticks of the rows and the header. Their rules are RowMetrics'
-// (row_metrics.h).
+// Metric column visibility, the Add/remove metrics popup, and per-row/header
+// metric toggles (delegating metric selection rules to RowMetrics).
 #include "main_window.h"
 
 #include <QLabel>
@@ -18,7 +17,7 @@
 
 namespace vml::app {
 
-// ------------------------------------------------------------- the metrics
+// ------------------------------------------------------------------ Metrics
 
 void MainWindow::apply_metric_visibility() {
     long long shown = 0;
@@ -31,8 +30,8 @@ void MainWindow::apply_metric_visibility() {
     show_metric_route_rows();
 }
 
-// The Options panel's GPU/CPU rows of CAMBI, CIEDE2000 and MS-SSIM, for the metrics listed. The video table is
-// built before the panel, so the first call comes before it exists; the constructor calls this again after.
+// Syncs the Options panel's GPU/CPU route rows (CAMBI, CIEDE2000, MS-SSIM) to
+// visible metrics. Guarded because the table is built before options_panel_.
 void MainWindow::show_metric_route_rows() {
     if (options_panel_) {
         options_panel_->show_metric_route_rows([this](std::string_view key) { return metrics_.metric_shown(key); });
@@ -57,7 +56,7 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
         list->set_planes_shown(settings_.show_yuv_planes);
     };
     show_choices();
-    // The panel stays open as a run that waited starts: a tick then goes back.
+    // Revert toggles if a deferred run starts while the popup is open.
     connect(list, &MetricList::ticks_changed, this, [this, list, show_choices] {
         if (too_late_to_change()) {
             show_choices();
@@ -74,7 +73,7 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
     });
     QPushButton* default_order = panel->default_order_button();
     default_order->setEnabled(!settings_.metric_order.empty());
-    // A column dragged while the panel is open
+    // Track column drags made while the popup is open.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, default_order,
             [this, default_order] { default_order->setEnabled(!settings_.metric_order.empty()); });
     connect(default_order, &QPushButton::clicked, this, [this, default_order] {
@@ -85,9 +84,8 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
 }
 
 void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
-    // Hides or shows the metrics' columns as the panel's ticks say, keeping
-    // at least one shown, and saves the choice. The rows' own ticks stay as
-    // they are: they say what a row calculates of what is shown.
+    // Updates hidden_metrics_ and persists to settings (keeping at least one metric
+    // visible). Per-row checkboxes are preserved so re-showing a metric restores them.
     if (shown.empty() || run_active_) {
         return;
     }
@@ -108,37 +106,33 @@ void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
     hidden_metrics_ = std::move(hidden);
     settings_changed();
     apply_metric_visibility();
-    status_->check_ticks_soon();  // a hidden metric is not calculated: the ticks a run takes changed
+    status_->check_ticks_soon();  // Hidden metrics are excluded from runs.
     refresh_shown_metrics(more_shown);
 }
 
 void MainWindow::on_yuv_planes_toggled(bool shown) {
-    // Shows or hides the planes' columns, and saves the choice.
     settings_.show_yuv_planes = shown;
     settings_changed();
     apply_metric_visibility();
     refresh_shown_metrics(shown);
-    status_->check_ticks_soon();  // the planes a run asks for changed with them
+    status_->check_ticks_soon();
 }
 
 void MainWindow::refresh_shown_metrics(bool more_shown) {
-    // Every row's cells after columns were shown or hidden: what a run asks
-    // for has changed with them.
     std::vector<int> every_row;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         set_row_metrics(row);
         every_row.push_back(row);
     }
     if (more_shown) {
-        // Scores saved for the metrics while they were hidden come back.
+        // Reload saved scores so newly unhidden metrics populate immediately.
         reload_saved_scores(every_row);
     }
 }
 
 void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column, bool checked, bool set_default) {
-    // Turns one metric on or off for `rows`. `set_default` carries the choice
-    // to rows added later: true for the header shortcut, a statement about
-    // the whole table; false for a tick in one row's own cell.
+    // Toggles a metric for `rows`. `set_default` also updates defaults for new
+    // rows and persists to settings (true for header toggles, false for cell clicks).
     if (syncing_panel_ || run_active_) {
         return;
     }
@@ -168,8 +162,7 @@ void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column
         } else {
             default_options_.set_metric_enabled(key, checked);
         }
-        // Saved as the default too, the same setting as Settings > Default
-        // metrics.
+        // Mirror into Settings > Default metrics.
         *settings_.default_compute(key) = checked;
         settings_changed();
     }
@@ -178,11 +171,9 @@ void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column
 }
 
 void MainWindow::on_metric_ticked(int row, int column, bool checked) {
-    // It applies to every selected row when the clicked row is one of them,
-    // so ticking PSNR across a selection is one click; otherwise to the
-    // clicked row alone.
+    // Apply to all selected rows if `row` is part of the selection; otherwise just `row`.
     if (run_active_) {
-        set_row_metrics(row);  // nothing may change mid-run
+        set_row_metrics(row);  // Revert click during an active run.
         return;
     }
     const std::set<int> selected = videos_->selected_rows();
@@ -192,8 +183,7 @@ void MainWindow::on_metric_ticked(int row, int column, bool checked) {
 }
 
 void MainWindow::on_metric_column_toggled(int column, bool checked) {
-    // The header's shortcuts apply to every row. Not during a run, which owns
-    // them: the box the click flipped goes back.
+    // Header checkbox toggles all rows and updates defaults (reverted if a run is active).
     if (run_active_) {
         videos_->set_header_tick(column, !checked);
         return;

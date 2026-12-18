@@ -1,6 +1,5 @@
-// FFmpeg's framecrc listing: a line a packet or picture, after its header's lines ("#tb 0: 1/1000"). What a line holds
-// is given as its text: each reader turns the numbers it needs into numbers, and says itself what one that is none
-// means. Private to vml_core.
+// Parser for FFmpeg `framecrc` packet listings (header `#tb 0: N/D` followed by
+// per-packet CSV lines). Private to vml_core.
 #pragma once
 
 #include <array>
@@ -21,20 +20,19 @@ namespace vml::framecrc {
 // The timestamp FFmpeg writes for none (AV_NOPTS_VALUE).
 inline constexpr long long no_time = std::numeric_limits<long long>::min();
 
-// The next line of a listing; false after its last. FFmpeg ends each line with a line feed, so a last one without is
-// cut short (an FFmpeg ended early) and left out: without its "F=0x0" it would read as a keyframe's.
+// Reads the next complete LF-terminated line. Rejects a truncated final line
+// (without '\n') because a cut-off line missing "F=0x0" would look like a keyframe.
 inline bool next_line(std::istream& listing, std::string& line) {
     return std::getline(listing, line) && !listing.eof();
 }
 
-// One packet's line: "0, dts, pts, duration, size, 0xcrc", then its flags ("F=0x4") where they are not just
-// "keyframe", then its side data.
+// Parsed fields of a stream-0 packet line ("0, dts, pts, duration, size, 0xcrc [, F=flags]").
 struct Packet {
     std::string_view dts, pts, duration, size;
-    std::optional<std::string_view> flags;  // "0x4"; nothing for a keyframe without other flags
+    std::optional<std::string_view> flags;  // hex flags (e.g. "0x4"), or nullopt for plain keyframes
 };
 
-// The packet a whole line lists; nothing for a header's line or another stream's (every command here copies one).
+// Parses a stream-0 packet line; returns nullopt for headers or other streams.
 inline std::optional<Packet> packet_of(std::string_view line) {
     std::array<std::string_view, 6> fields;
     const auto next_field = [&line]() -> std::optional<std::string_view> {
@@ -84,8 +82,7 @@ inline std::optional<long long> time_in(std::string_view text) {
     return time == no_time ? std::nullopt : time;
 }
 
-// A number in base 16 as Python's int(text, 16) reads FFmpeg's flags and
-// checksums ("0x4"): its "0x" is optional.
+// Parses a base-16 integer with optional "0x" prefix (for FFmpeg flags/CRCs).
 inline std::optional<long long> hex_int(std::string_view text) {
     text = python_strip(text);
     if (text.starts_with("0x") || text.starts_with("0X")) {

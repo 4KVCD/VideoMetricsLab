@@ -1,7 +1,7 @@
-// The Video Compare tab: the source and a test video frame by frame, with zoom, a seek bar, the frame's scores and HDR
-// display handling. Still frames are made by FFmpeg, from the app's own decoder's pictures for VVC (frame_extract.h);
-// pairs that can play are played by a VideoCompareView (video_compare_view.h), and resolution tests and pairs that
-// cannot play show as still frames.
+// Video Compare tab: frame-by-frame and real-time synchronized playback comparison of source and
+// test videos with zoom, seek bar, per-frame scores, worst-frame stepping, looping, still export,
+// and HDR display handling. Playable pairs use VideoCompareView; resolution tests and unplayable
+// pairs fall back to FFmpeg/native still extraction (frame_extract.h).
 #pragma once
 
 #include <QElapsedTimer>
@@ -70,57 +70,36 @@ class KeyGuide;
 class PlayPauseButton;
 class TextPanel;
 
-// One video pair to choose from. `scores` are its run's, if it has one:
-// the frames of a pair are worth comparing whether or not anyone has
-// measured them.
+// One selectable source/test video pair (scores optional: unscored pairs can still be inspected).
 struct FrameComparisonEntry {
     std::string identity;
     QString label;
     FrameComparison comparison;
     std::shared_ptr<const ComparisonResult> scores;
-    // Its row in the Videos tab, which stays the same while `identity`
-    // changes with the scores the row gets or loses, so that the video
-    // being watched stays chosen; empty for none.
+    // Stable Videos-tab row key (survives `identity` changes when scores are added/cleared).
     std::string row;
 };
 
-// Seconds, M:SS or H:MM:SS(.sss) as seconds. Throws std::invalid_argument
-// with the message to show (translated) when it is not one.
+// Parses seconds, M:SS, or H:MM:SS(.sss) into seconds; throws std::invalid_argument on invalid text.
 double parse_timestamp(const QString& value);
 
-// The first frame of the loop around frame `centre`: `before` seconds
-// before it (at `fps`), at frame 0 at the earliest.
+// Loop range helpers around `centre` (clamped to [0, last - 1], minimum length 1 frame).
 long long loop_start(long long centre, double before, double fps);
-// Where playback looping around frame `centre` jumps back to once it shows
-// `frame`: the loop runs from `before` seconds before the centre to `after`
-// seconds after it (at `fps`), and ends a frame before `last` at the latest
-// (playback stops at the last frame). Its first frame when `frame` is past
-// its end; nothing while inside it.
 std::optional<long long> loop_restart(long long frame, long long centre, double before, double after, double fps,
                                       long long last);
-// The frames that loop plays, its first and last (loop_restart's): what
-// the loop row says and the timeline shades.
 std::pair<long long, long long> loop_frames(long long centre, double before, double after, double fps,
                                             long long last);
 
-// A still frame, fitted to the view or zoomed (the tab's one Zoom), dragged
-// with the mouse when larger than the view. Without one, a black screen
-// with a message and the tab's keys in large type (key_guide.h).
+// Still-frame viewer supporting shared Zoom, mouse pan, and empty/status message overlays.
 class FrameView : public QWidget {
     Q_OBJECT
 
 public:
     explicit FrameView(Zoom& zoom, QWidget* parent = nullptr);
 
-    // Shows a message instead of a frame, and the keys under it unless not
-    // `with_keys`.
     void set_message(const QString& message, bool with_keys = true);
-    // The message with nothing to compare, the screen in the theme's colours
-    // rather than black (video_surround.h), until a frame or another message.
     void show_empty(const QString& message);
-    // Shows a frame.
     void set_image(const QImage& image);
-    // Draws the frame again after the zoom changed.
     void zoom_changed();
     const QImage& image() const { return image_; }
 
@@ -133,24 +112,19 @@ protected:
 
 private:
     void fit_screen_text();
-    // The message's and the keys' colours: the theme's while empty_, else
-    // light on black.
     void show_look();
 
     Zoom& zoom_;
-    QWidget* screen_text_ = nullptr;  // the message and the keys
+    QWidget* screen_text_ = nullptr;
     QLabel* label_ = nullptr;
     KeyGuide* key_guide_ = nullptr;
-    bool empty_ = false;  // nothing to compare: the theme's colours (show_empty)
+    bool empty_ = false;
     QImage image_;
-    // The frame scaled down smoothly, at the size last drawn: a drag paints
-    // often, and scaling a 4K frame each time is slow.
-    QPixmap scaled_;
+    QPixmap scaled_;  // Cached smoothly-scaled pixmap at last paint size for fast panning
     FrameDrag drag_;
 };
 
-// Frames to extract (FrameComparePanel::extract_frames): each side asked
-// for, in turn.
+// Background still-frame extraction job.
 struct FrameExtractJob {
     int generation;
     std::string ffmpeg;
@@ -160,19 +134,15 @@ struct FrameExtractJob {
     PreviewColorSettings colors;
 };
 
-// Black-bar boxes for a pair's two videos; nothing for a side where none
-// could be found.
+// Detected black-bar crop boxes for a pair (std::nullopt = no crop).
 struct DetectedCrops {
     std::optional<CropBox> source;
     std::optional<CropBox> distorted;
 };
 
-// Black bars to detect (FrameComparePanel::detect_crops): each of a pair's
-// two files' own bars not known yet (`known_source`, `known_distorted`),
-// both at once; then the boxes the pair compares (`test_full_frame`: Source
-// only's: crops_of_files), which may need pictures of both videos decoded.
+// Background black-bar detection job for a pair's uncached sides.
 struct CropDetectJob {
-    using Known = std::optional<std::optional<CropBox>>;  // nothing: not known yet
+    using Known = std::optional<std::optional<CropBox>>;  // Outer nullopt = not yet detected
     std::string ffmpeg;
     VideoInfo source;
     VideoInfo distorted;
@@ -181,19 +151,15 @@ struct CropDetectJob {
     bool test_full_frame;
 };
 
-// Frame pairs to save as PNGs (Save stills, Frame pairs at times...;
-// FrameComparePanel::save_stills): for each, the reference's and the test
-// video's frame as Video Compare's stills show it, HDR converted to SDR (an
-// 8-bit PNG), at `size`, written by write_still_pair (both files or neither).
-// The pairs in order; a failure stops there, the pairs written before kept.
+// Background PNG still-pair export job (always HDR->SDR 8-bit PNG at `size`).
 struct StillSaveJob {
     std::string ffmpeg;
     FrameComparison comparison;
     std::vector<StillPair> pairs;
     std::filesystem::path folder;
     StillSize size = StillSize::compared;
-    PreviewColorMode mode;     // the tab's colour mode
-    std::string metric_score;  // a single pair's that is a worst frame ("VMAF 40.00"), else empty
+    PreviewColorMode mode;
+    std::string metric_score;  // Optional worst-frame label for single-pair exports
 };
 
 class FramePanelTest;

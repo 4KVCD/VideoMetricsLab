@@ -1,5 +1,5 @@
-// The window's reference video: choosing it, reading it with ffprobe, and what a new one changes in the rows already
-// listed.
+// Reference video selection, asynchronous probing, drag-and-drop handling, and
+// row invalidation when the reference changes.
 #include "main_window.h"
 #include "run_waits.h"
 #include "result_tabs.h"
@@ -26,7 +26,7 @@
 
 namespace vml::app {
 
-// ----------------------------------------------------------------- the source
+// ------------------------------------------------------------------ Reference video
 
 void MainWindow::on_browse_source() {
     const QString path =
@@ -39,9 +39,7 @@ void MainWindow::on_browse_source() {
 }
 
 void MainWindow::choose_source(const std::filesystem::path& path) {
-    // Read as the new reference (picked, dropped or typed in), without
-    // freezing the window, in place of one still being read; the box shows
-    // it once it is read (set_reference).
+    // Probes `path` asynchronously as the new reference (cancelling any prior probe).
     drop_opening_list_unless(path);
     stop_reading_reference();
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
@@ -51,9 +49,7 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     read->batch =
         start_read({text_of(path)}, StreamScan::every_codec,
                    {.probed = [this, read](const Probed& probed) { on_source_probed(read, probed); },
-                    // Read: what waits for the reference need not wait for its rate.
                     .lane_probed = [this, read] { on_source_lane_probed(read); },
-                    // Its rate comes after its details.
                     .rate_estimated =
                         [this, read](const RateEstimated& estimated) {
                             if (read == reference_read_) {
@@ -65,7 +61,7 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
 void MainWindow::stop_reading_reference() {
     waits_->drop();
     if (reference_read_) {
-        cancel_read(reference_read_->batch);  // its bitrate too, where only that is still to come
+        cancel_read(reference_read_->batch);  // Also cancels any trailing bitrate estimation.
         reference_read_.reset();
     }
 }
@@ -81,10 +77,8 @@ QString MainWindow::shown_source_path() const {
 }
 
 bool MainWindow::on_source_path_entered(bool asked) {
-    // A path typed or pasted into the reference box, read when Enter is
-    // pressed or the box is left. Quotes, as Explorer's "Copy as path" puts
-    // them, are taken off. Not as the window closes: the focus leaves the box
-    // as it hides, and a reading started then would outlive the window.
+    // Parses a path typed/pasted into the reference box (stripping surrounding
+    // quotes from Explorer's "Copy as path"). Ignored during runs or shutdown.
     if (run_active_ || closing_ || source_edit_->isReadOnly()) {
         return true;
     }
@@ -97,18 +91,16 @@ bool MainWindow::on_source_path_entered(bool asked) {
     }
     text = text.trimmed();
     const QString shown = shown_source_path();
-    // Compared as paths (c:/v.mkv is the same file as C:/V.MKV).
     if (text.isEmpty() || (!shown.isEmpty() && same_path(path_of(text), path_of(shown)))) {
         source_edit_->setText(shown);
         return true;
     }
     if (reading_reference() && same_path(path_of(text), reference_read_->path)) {
-        return true;  // already being read: editingFinished comes for Enter and again for leaving the box
+        return true;  // Already probing (editingFinished fires on both Enter and focus-out).
     }
     const std::filesystem::path path = path_of(text);
     if (!QFileInfo(text).isFile()) {
-        // Applied on Enter only. Leaving the box, say for another program to
-        // copy the rest of the path, keeps what was typed.
+        // Only reject on explicit commit (Enter or Calculate metrics); focus-out keeps partial edits.
         if (asked || source_edit_->hasFocus()) {
             source_edit_->setText(shown_source_path());
             notify_failed(app::tr("No such video: {file}", {{"file", QFileInfo(text).fileName()}}),
@@ -122,8 +114,8 @@ bool MainWindow::on_source_path_entered(bool asked) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-    // A file dropped on the reference box replaces the reference; the line
-    // edit's own drop would only paste the file's URL in as text.
+    // Handles Video Compare tab-hover pre-warming and file drops onto source_edit_
+    // (intercepting QLineEdit's default URL-paste behavior).
     const QEvent::Type type = event->type();
 #ifdef VML_NATIVE_PLAYBACK
     if (type == QEvent::MouseMove && watched == tabs_->tabBar() && !NativePool::loaded()) {
@@ -135,8 +127,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 #endif
     if (watched == source_edit_ && (type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::Drop)) {
         auto* drop = static_cast<QDropEvent*>(event);
-        // Found when the drag enters: a drag move comes with every mouse
-        // move, and each look at the files is a trip to the disk.
+        // Cache dropped paths on DragEnter/Drop to avoid stat'ing disk on every DragMove.
         if (type != QEvent::DragMove) {
             reference_drop_ = FillColumnTable::dropped_files(drop->mimeData());
         }
@@ -147,8 +138,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         drop->setDropAction(Qt::CopyAction);
         drop->accept();
         if (type == QEvent::Drop) {
-            // Chosen once the drop has returned, as a drop on the Videos
-            // table is (FillColumnTable::dropEvent, issue #202).
+            // Defer handling until dropEvent returns so Explorer is not blocked (issue #202).
             const QString path = reference_drop_.front();
             QTimer::singleShot(0, this, [this, path] {
                 if (run_active_) {
@@ -166,8 +156,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 QString MainWindow::video_dialog_dir(const QString& kind) const {
-    // The folder such a video last came from, while it still exists; else
-    // the other's; else the dialog's default.
+    // Returns the last directory used for `kind` if it exists, falling back to the other kind.
     const std::string& own = kind == "reference" ? settings_.last_reference_dir : settings_.last_test_dir;
     const std::string& other = kind == "reference" ? settings_.last_test_dir : settings_.last_reference_dir;
     for (const std::string* folder : {&own, &other}) {
@@ -183,7 +172,7 @@ void MainWindow::remember_video_dir(const QString& kind, const std::filesystem::
     const std::string folder = platform::path_text(path.parent_path());
     if (folder != setting) {
         setting = folder;
-        save_settings();  // a failure is left to the log: only the folder a picker opens in
+        save_settings();  // Failures are logged silently (non-critical dialog state).
     }
 }
 
@@ -193,19 +182,15 @@ void MainWindow::on_source_probed(const std::shared_ptr<ReferenceRead>& read, co
     }
     read->read = true;
     if (!probed.info) {
-        source_edit_->setText(shown_source_path());  // a path typed in that would not read
+        source_edit_->setText(shown_source_path());
         show_source_label();
-        // A run asked for since (F5 with the path typed) was asked of this
-        // reference: it does not start with the one before. Said by the
-        // failure above, not by drop's "the videos changed".
+        // Cancel any deferred run waiting on this reference without flashing a "videos changed" note.
         waits_->stop_all();
         notify_failed(app::tr("Could not read {file}", {{"file", name_of(path_of(probed.path))}}),
                       tr_message(probed.error));
         return;
     }
-    // A reference just read (chosen again too) has no film grain choice: a
-    // comparison file's being opened, Settings' default, or it is asked about
-    // at Calculate metrics.
+    // Apply comparison-list or Settings film-grain preference if the reference has selectable grain.
     VideoInfo reference = *probed.info;
     const std::optional<bool> held = opening_list_ && same_path(read->path, opening_list_->list.reference)
                                          ? opening_list_->list.reference_film_grain
@@ -219,8 +204,7 @@ void MainWindow::on_source_probed(const std::shared_ptr<ReferenceRead>& read, co
 }
 
 void MainWindow::forget_recalculations_unless(const std::filesystem::path& reference) {
-    // What a Recalculate forgot (RowData::forgotten_metrics) was the old
-    // pair's: kept only when `reference` is the same file again.
+    // Clear per-row forgotten-metric overrides unless the same reference file was re-selected.
     if (rows_.reference() && same_file(rows_.reference()->path, reference)) {
         return;
     }
@@ -231,16 +215,16 @@ void MainWindow::forget_recalculations_unless(const std::filesystem::path& refer
 
 void MainWindow::set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from) {
     const std::filesystem::path path = reference ? reference->path : std::filesystem::path();
-    if (from != ReferenceFrom::its_read) {  // (choose_source has done both for it)
+    if (from != ReferenceFrom::its_read) {  // choose_source() already stopped reads and checked opening_list_.
         stop_reading_reference();
-        drop_opening_list_unless(path);  // a comparison being opened goes with its reference
+        drop_opening_list_unless(path);
     }
     if (reference) {
         forget_recalculations_unless(path);
         rows_.set_reference(*reference);
     } else {
         rows_.clear_reference();
-        show_ready();  // in place of a "Reading..."
+        show_ready();
     }
     reference_frame_rate_asked_ = false;
     source_edit_->setText(shown_source_path());
@@ -251,12 +235,9 @@ void MainWindow::set_reference(const std::optional<VideoInfo>& reference, Refere
                                              {"bitrate", bitrate_string(*reference)},
                                              {"duration", QString::fromStdString(format_hms(reference->duration, 1))}}));
     }
-    check_rows_against_new_source(path);  // (and the Options panel: follow_reference_cvvdp)
-    // Video Compare lists unscored rows only once there is a reference, and
-    // the one remembered for the next start follows its list
-    // (ResultTabs::Window::rows_shown).
+    check_rows_against_new_source(path);
     result_tabs_->sync_frame_compare_soon();
-    bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
+    bitrate_viewer_follows_videos();
 }
 
 void MainWindow::show_source_label() {
@@ -272,20 +253,10 @@ void MainWindow::show_source_label() {
 }
 
 void MainWindow::check_rows_against_new_source(const std::filesystem::path& path) {
-    // The rows, after `path` became the reference: chosen, or taken from a
-    // saved run. A resolution test is made from the reference, while a test
-    // video is only compared with it, so a resolution test cannot outlive a
-    // change of reference.
+    // Drop synthetic resolution tests tied to the old reference, update automatic
+    // CVVDP displays, invalidate scores from different references, and reload cache.
     const std::vector<QString> dropped = remove_rows_owned_by_the_previous_source();
-    // Before the saved scores are looked up: they are found by the display.
-    follow_reference_cvvdp();
-    // Scores belong to a pair of videos: a new reference takes away every
-    // score measured against another, which would otherwise stand in the
-    // table as the new pair's, and keep a run from calculating it, and the
-    // state of every row without scores (how its run against the old one
-    // ended, failed or cancelled). Those measured against the very reference
-    // chosen stay, with its film grain as it is scored now: choosing it again
-    // confirms them.
+    follow_reference_cvvdp();  // Must run before cache lookup so CVVDP display keys match.
     std::vector<int> stale;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
@@ -296,9 +267,6 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
         }
     }
     invalidate_completed_results(stale);
-    // Every row is checked against the new reference: its Scaling cell
-    // depends on it, and its saved scores with the new reference are looked
-    // up off the window's thread (a long video's are several MB to read).
     std::vector<std::filesystem::path> paths;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         set_row_metrics(row);
@@ -309,10 +277,7 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
 }
 
 void MainWindow::say_what_the_previous_source_took(const std::vector<QString>& dropped) {
-    // The resolution tests `dropped`, the old reference's, and the ranges
-    // and leads that went with it (start_alignment_checks, as the scores
-    // above were taken away): in the footer, as the length note, until the
-    // table next changes.
+    // Summarizes resolution tests and ranges/leads removed by a reference switch in the footer note.
     QStringList notes;
     QStringList tips;
     if (!dropped.empty()) {
@@ -342,15 +307,8 @@ void MainWindow::say_what_the_previous_source_took(const std::vector<QString>& d
 }
 
 std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
-    // Removes the resolution tests and returns their names, bottom to top.
-    // Such a row has no test video of its own: it scales the reference down
-    // and back up, and its name, media details, widths and saved scores'
-    // identity all come from the reference chosen when it was added. Left in
-    // place after the reference changes, the row would describe one video
-    // while its job ran on another. They are removed rather than moved to the
-    // new reference: the widths offered depend on the reference's width, two
-    // moved rows could become the same test, and quietly changing what a row
-    // means is worse than saying it is gone.
+    // Removes synthetic resolution-test rows (whose target widths and identity
+    // depend on the previous reference) and returns their names.
     std::vector<QString> removed;
     std::set<int, std::greater<>> rows;
     std::vector<std::string> lines;
@@ -370,10 +328,7 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
 }
 
 void MainWindow::invalidate_completed_results(const std::vector<int>& rows) {
-    // The rows' scores go, with their state and its detail: the tooltip
-    // would otherwise say "Not calculated" over the old result's "240 scored
-    // frames; metrics: ...", or over a failure's reason.
-    // Their lines go from the graph too, all at once.
+    // Clears scores, status, and graph series for `rows` in one batch.
     std::vector<std::string> lines;
     std::vector<std::filesystem::path> paths;
     for (const int row : rows) {
@@ -387,7 +342,7 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows) {
         }
         row_data.completed_run.reset();
         if (row_data.options.resample_test) {
-            set_resample_row_info(row, *row_data.options.resample_test);  // no crop now until its next result
+            set_resample_row_info(row, *row_data.options.resample_test);  // Clear stale crop dimensions.
         }
         set_row_metrics(row);
     }
@@ -395,7 +350,7 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows) {
         graph_panel_->remove_by_identities(lines, paths);
         result_tabs_->sync_frame_compare();
     }
-    refresh_length_note();  // a row without scores is compared with the reference's length again
+    refresh_length_note();
 }
 
 void MainWindow::show_reading(const QString& text) {
@@ -404,9 +359,7 @@ void MainWindow::show_reading(const QString& text) {
 }
 
 void MainWindow::show_ready() {
-    // Only in place of the "Reading..." message: anything else on the status
-    // line is a message for the user, which a reader finishing a moment
-    // later must not overwrite.
+    // Only overwrite our own "Reading..." message; leave other status messages intact.
     const QString text = status_label_->full_text();
     if (text.isEmpty() || text == reading_text_) {
         show_status(app::tr("Ready."));
@@ -415,17 +368,17 @@ void MainWindow::show_ready() {
 
 void MainWindow::on_source_lane_probed(const std::shared_ptr<ReferenceRead>& read) {
     if (read != reference_read_) {
-        on_lane_probed();  // dropped, but perhaps the last read: what waits for them all goes on
+        on_lane_probed();  // Superseded probe may still be the last active read batch.
         return;
     }
-    read->read = true;  // also when it stopped without a result
-    remembered_->changed();  // not saved while it was read (RememberedVideos)
+    read->read = true;
+    remembered_->changed();  // Persist now that probing finished.
     add_listed_variants();
     if (!run_active_) {
         show_ready();
     }
     on_table_selection_changed();
-    // Not from inside this slot: a dialog's own event loop could end up back here.
+    // Defer modal frame-rate prompts out of the signal handler.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
 }
 

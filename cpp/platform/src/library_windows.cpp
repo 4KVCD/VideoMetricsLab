@@ -1,7 +1,7 @@
-// DynamicLibrary on Windows: LoadLibraryExW.
+// Windows DynamicLibrary implementation via LoadLibraryExW.
 #include "vml/platform/library.h"
 
-#include "text_windows.h"  // first: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <utility>
 
@@ -11,7 +11,7 @@ namespace vml::platform {
 
 namespace {
 
-// Windows' own words for an error code.
+// Formats a Win32 error code into a readable message.
 std::string message_for(DWORD code) {
     wchar_t* text = nullptr;
     const DWORD length = FormatMessageW(
@@ -28,9 +28,8 @@ std::string message_for(DWORD code) {
 }  // namespace
 
 DynamicLibrary::DynamicLibrary(const std::filesystem::path& path) : path_(path), path_text_(path_text(path)) {
-    // The libraries it needs are looked for in its own folder, then in the
-    // system's: not in the current folder or on the PATH, where another
-    // program's copy could be found first.
+    // Resolve dependencies from the DLL's own directory and default system dirs,
+    // excluding cwd and PATH to avoid picking up conflicting DLLs from other apps.
     const std::filesystem::path absolute = std::filesystem::absolute(path);
     handle_ = LoadLibraryExW(absolute.c_str(), nullptr,
                              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
@@ -43,8 +42,7 @@ DynamicLibrary DynamicLibrary::system(const std::string& name) {
     DynamicLibrary library;
     library.path_ = path_from_text(name);
     library.path_text_ = name;
-    // Only from the system folder, where a driver installs it: not from the
-    // app's folder, the current folder or the PATH.
+    // Restrict search to System32 so system/driver DLLs cannot be hijacked from cwd or PATH.
     library.handle_ = LoadLibraryExW(widen(name).c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (library.handle_ == nullptr) {
         throw LibraryError(name + " could not be loaded: " + message_for(GetLastError()));
@@ -79,8 +77,8 @@ DynamicLibrary::Function DynamicLibrary::find(const char* name) const {
 }
 
 bool DynamicLibrary::keep_loaded() const {
-    // Pinned: no FreeLibrary unloads it from now on. A module's handle is its
-    // address, which lies inside it.
+    // Pin the module in memory so FreeLibrary() can never unload it.
+    // On Windows, an HMODULE is the module's base address.
     HMODULE pinned = nullptr;
     return handle_ != nullptr &&
            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,

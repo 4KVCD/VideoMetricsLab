@@ -11,11 +11,11 @@ namespace vml::app {
 
 namespace {
 
-// How long the pointer waits for a frame of the screen that was asked for, in frames, should none come.
+// Maximum frames to wait for a ScreenFrameClock callback before timing out.
 constexpr int frames_without_a_frame = 3;
-// How long before a frame of the screen the pointer is reported. Measured at
-// 120 Hz on a busy PC: 97-100% of the frames got one report at 4 ms, against
-// 95-99% at 3 ms and 75-99% at 2 ms; the report takes about 0.8 ms.
+// Lead time before the next display frame to emit the coalesced hover position.
+// Tuned at 120 Hz under load (~0.8 ms report cost): 4 ms hit 97-100% of frames
+// vs 95-99% at 3 ms and 75-99% at 2 ms.
 constexpr int lead_ms = 4;
 
 }  // namespace
@@ -35,7 +35,7 @@ HoverPacer::HoverPacer(QWidget* over) : QObject(over), over_(over) {
 
 void HoverPacer::move(QPoint pos) {
     if (waiting_for_frame()) {
-        pending_ = pos;  // reported at this frame's time
+        pending_ = pos;  // Coalesce until the next frame's report window.
         return;
     }
     emit report(pos);
@@ -47,12 +47,9 @@ bool HoverPacer::waiting_for_frame() const {
 }
 
 void HoverPacer::ask_for_frame() {
-    // A mouse reports far more moves than a screen shows: each would repaint
-    // the readout, 500 times a second while the pointer sweeps the chart,
-    // keeping a core busy. So the pointer is reported once a frame of the
-    // screen. A timer cannot keep to that: it drifts against the frames, and a
-    // whole frame's wait (8.8 ms against a 120 Hz screen's 8.33) left 6-9% of
-    // them without a new position.
+    // Sync hover reports to ScreenFrameClock rather than a free-running timer:
+    // high-rate mice (~500 Hz) waste CPU repainting, while a fixed timer drifts
+    // against display vblank (missing 6-9% of frames at 120 Hz).
     ScreenFrameClock& clock = ScreenFrameClock::instance();
     const unsigned request = ++request_;
     asked_ = true;
@@ -60,7 +57,7 @@ void HoverPacer::ask_for_frame() {
     connect(
         &clock, &ScreenFrameClock::frame_started, this,
         [this, request] {
-            if (request == request_) {  // not one asked for before the pointer left
+            if (request == request_) {  // Ignore stale callback after forget().
                 on_frame();
             }
         },
@@ -71,14 +68,12 @@ void HoverPacer::ask_for_frame() {
 void HoverPacer::on_frame() {
     asked_ = false;
     if (!pending_) {
-        return;  // the pointer has stopped: its next move is reported at once
+        return;  // Pointer stopped; next move reports immediately.
     }
-    // The next frame is asked for now: asked for after the report, close to the
-    // frame's end, it can come a frame late (61-96% of a 120 Hz screen's frames
-    // got a report).
+    // Request the following frame before scheduling the timer; requesting after
+    // the report (near frame end) risks slipping a frame at 120 Hz.
     ask_for_frame();
-    // The report is made shortly before the next frame, so that the frame shows
-    // the pointer's newest position: made now, it would be nearly a frame old.
+    // Defer the report until shortly before the next frame so it uses the freshest position.
     pace_->start(std::max(0, frame_ms(*over_) - lead_ms));
 }
 

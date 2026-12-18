@@ -10,19 +10,19 @@ namespace vml {
 
 namespace {
 
-// HandBrake's numbers: luma below black (16) counts as black; a dark line's
-// mean is below 32 and each of its samples within 16 of that mean.
+// HandBrake auto-crop thresholds: clamp luma at 16 (video black); a line is
+// dark if its integer mean < 32 and every sample is within 16 of that mean.
 constexpr int black = 16;
 constexpr int dark_mean = 32;
 constexpr int even_within = 16;
 
-// Whether the `count` samples from `first`, `step` apart, make a dark line.
+// True if `count` samples starting at `first` with stride `step` form a dark line.
 bool dark_line(const std::uint8_t* first, std::ptrdiff_t step, int count) {
     long long sum = 0;
     for (int i = 0; i < count; ++i) {
         sum += std::max<int>(first[i * step], black);
     }
-    const int mean = static_cast<int>(sum / count);  // the integer mean, as HandBrake's
+    const int mean = static_cast<int>(sum / count);  // truncating integer mean (matching HandBrake)
     if (mean >= dark_mean) {
         return false;
     }
@@ -34,10 +34,8 @@ bool dark_line(const std::uint8_t* first, std::ptrdiff_t step, int count) {
     return true;
 }
 
-// The bar's lines from one edge: `is_dark(i)` for the i-th line in from it,
-// at most `limit`, from `border` in; where no bar begins past the border,
-// the lines before it decide (all dark: no bar, so that a thin dark line at
-// the edge is not cut; `passed_over`, where given, gets them).
+// Counts dark lines inward from one edge up to `limit`, starting past `border`
+// (ignoring thin dark borders <= `border` thick, recording them in `passed_over`).
 int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border, int* passed_over = nullptr) {
     int lines = border;
     while (lines < limit && is_dark(lines)) {
@@ -56,9 +54,8 @@ int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border, in
     return lines >= border ? 0 : lines;
 }
 
-// The luma's depth a Y4M colour token gives: 8 for "mono", 9 to 16 for
-// "mono9", "mono10", "mono12" and "mono16" (the depths FFmpeg's Y4M muxer
-// writes); 0 for any other, such as colour.
+// Parses bit depth from a Y4M monochrome colour token ("mono" -> 8,
+// "mono9"/"mono10"/"mono12"/"mono16" -> 9..16), or 0 for non-mono tokens.
 int mono_depth(std::string_view colour) {
     if (colour == "mono") {
         return 8;
@@ -88,7 +85,7 @@ std::optional<BarEdges> picture_edges(const LumaPicture& picture, BarEdges* pass
     edges.bottom = bar_lines(
         [&](int row) { return dark_line(luma + static_cast<std::ptrdiff_t>(height - 1 - row) * width, 1, width); },
         quarter_height, border, &passed.bottom);
-    // The columns between the bars found above and below
+    // Scan left/right bars only within the vertical span between top and bottom bars.
     const int rows = height - edges.top - edges.bottom;
     const std::uint8_t* first_row = luma + static_cast<std::ptrdiff_t>(edges.top) * width;
     if (rows > 0) {
@@ -130,13 +127,10 @@ CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded,
     for (std::vector<int>* edge : {&top, &bottom, &left, &right}) {
         std::sort(edge->begin(), edge->end());
     }
-    std::size_t index = counted.size() / 2;  // the median
-    // Bars ten or more lines thinner than an edge's median: four or more,
-    // and the video changes shape (HandBrake's 9-pixel threshold and switch
-    // count for fewer than 30 previews): the smallest bars, cutting no
-    // picture. Counted as HandBrake counts them, at the same place in the
-    // four sorted edges, not picture by picture: the most such bars on any
-    // one edge.
+    std::size_t index = counted.size() / 2;  // median
+    // HandBrake's mixed-aspect-ratio rule: if >=4 sorted positions are >=10 px
+    // thinner than the median on any edge, use the minimum crop (index 0) so
+    // wider scenes are never clipped.
     std::size_t thinner = 0;
     for (std::size_t x = 0; x < counted.size(); ++x) {
         if (top[x] < top[index] - 9 || bottom[x] < bottom[index] - 9 || left[x] < left[index] - 9 ||
@@ -166,9 +160,8 @@ CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded,
     if (findings != nullptr) {
         *findings = found;
     }
-    // Each edge rounded up to even, as HandBrake's EVEN() does (an odd bar's
-    // last line is cut with it); the box's size rounded down, so that an
-    // odd-sized frame's box stays inside it.
+    // Round each edge up to even (matching HandBrake's EVEN()) and crop width/height
+    // down to even so odd-sized frames stay in bounds.
     const auto even_up = [](int lines) { return lines + (lines & 1); };
     const int t = even_up(top[index]);
     const int b = even_up(bottom[index]);
@@ -179,8 +172,7 @@ CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded,
 
 Y4mLumaReader::Y4mLumaReader(std::function<std::size_t(void*, std::size_t)> read) : read_(std::move(read)) {}
 
-// A line of the stream without its "\n"; empty at the stream's end where
-// `at_start` (no byte read yet), else an error.
+// Reads a '\n'-terminated Y4M header line (returns empty on clean EOF when `at_start`).
 std::string Y4mLumaReader::line(bool at_start) {
     std::string text;
     char c = 0;
@@ -239,11 +231,10 @@ std::optional<LumaPicture> Y4mLumaReader::next() {
     const std::size_t samples = static_cast<std::size_t>(width_) * height_;
     LumaPicture picture{width_, height_, std::vector<std::uint8_t>(samples)};
     if (depth_ == 8) {
-        read_all(picture.luma.data(), samples);  // the samples are the luma at 8 bits
+        read_all(picture.luma.data(), samples);  // 8-bit luma copies directly
         return picture;
     }
-    // Deeper luma comes in 16-bit little-endian words, read into a buffer
-    // kept for the stream's next pictures and shifted down to 8 bits.
+    // >8-bit luma arrives as 16-bit little-endian words; right-shift down to 8-bit.
     words_.resize(samples * 2);
     read_all(words_.data(), words_.size());
     const int shift = depth_ - 8;

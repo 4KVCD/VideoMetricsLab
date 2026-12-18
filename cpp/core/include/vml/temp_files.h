@@ -1,11 +1,5 @@
-// The app's temporary files and folders, and the removal of those that runs left behind.
-//
-// A run removes its temporary files as it ends, however it ends. A program that is itself ended outright (End task, a
-// crash, a power cut) cannot, and the pictures of SSIMULACRA2 and Butteraugli on the CPU alone can take more than a
-// gigabyte. So each name is one of the app's prefixes, then the id of the process that made it (temp_prefix), and the
-// next run removes those whose process no longer runs (remove_leftovers). Names without a process id were made by
-// earlier versions: they are removed once nothing has changed them for a week, as Windows' Disk Cleanup removes
-// temporary files.
+// Atomic/durable file writes, PID-tagged temporary files/folders, and cleanup
+// of leftovers from crashed processes (or legacy un-tagged items older than 7 days).
 #pragma once
 
 #include <array>
@@ -19,92 +13,67 @@
 
 namespace vml {
 
-// The start of every temporary file or folder name the app uses.
+// All temporary file/folder name prefixes created by VideoMetricsLab.
 inline constexpr std::array<std::string_view, 10> temp_prefixes{
-    "videometricslab-perceptual-",  // the pictures of SSIMULACRA2 and Butteraugli on the CPU
-    "vml-isolated-",                // a process of its own's folder
-    "vmaf_run_",                    // FFmpeg's runs
+    "videometricslab-perceptual-",  // CPU SSIMULACRA2/Butteraugli frames
+    "vml-isolated-",                // isolated child process directory
+    "vmaf_run_",                    // FFmpeg runs
     "vmaf_gpu_run_",
     "vmaf_cpu_run_",
     "vmaf_xpsnr_run_",
     "vmaf_resample_",
-    "vml-vship-pts-",  // FFmpeg's frame timestamps for Vship
-    "vml-vmaf-v1-",    // libvmaf's list of features
-    "vml-keyframes-",  // FFmpeg's listing of a video's first keyframes (vml-cli inspect)
+    "vml-vship-pts-",  // FFmpeg frame timestamps for Vship
+    "vml-vmaf-v1-",    // libvmaf feature list
+    "vml-keyframes-",  // FFmpeg keyframe listing (`vml-cli inspect`)
 };
 
-// Writes the file `path` through a temporary file beside it, renamed over it once whole: a full disk or a crash leaves
-// what was there. `write` writes to the temporary file. Throws std::runtime_error saying why.
-// A file open for reading elsewhere is replaced once it is closed: the rename
-// is tried again for about 3 seconds (Windows refuses it until then). One
-// refused for another reason (read-only, or no leave to change it) fails at
-// once.
-// Folders missing on the way to `path` are made. A `path` a rename would not
-// replace as it is (a symbolic link, a file with other hard links, a device
-// such as NUL, a pipe) is written in place instead, as an ordinary write: a
-// failure there can leave part of the file.
-// The files the app and the command line write (results, exports, saved
-// scores, stills) go through here, what cannot be had again through
-// write_file_durably; the log is written as it goes.
+// Atomically writes `path` via a sibling temp file + rename (creating parent
+// directories). Retries up to ~3 s if the target is open for reading on Windows.
+// Symlinks, multi-hardlinked files, devices, and pipes are written in place.
+// Throws std::runtime_error on failure.
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write);
 
-// Renames the file or folder `from` to `to`, where nothing is. One open for
-// reading elsewhere (a folder: a file in it) is renamed once it is closed:
-// tried again for about 3 seconds, as write_file_whole does. Why it could not
-// be renamed, or none once it is.
+// Renames `from` to `to`, retrying up to ~3 s if a file is open elsewhere.
+// Returns an empty error_code on success.
 std::error_code rename_when_closed(const std::filesystem::path& from, const std::filesystem::path& to);
 
-// Waits, as rename_when_closed does, while the file `path` is open elsewhere
-// (platform::open_elsewhere). Whether it is not any more.
+// Polls up to ~3 s until `path` is no longer open elsewhere; returns true if closed.
 bool wait_until_closed(const std::filesystem::path& path);
 
-// write_file_whole of `bytes` as they are.
+// Overload of write_file_whole() writing raw `bytes`.
 void write_file_whole(const std::filesystem::path& path, std::string_view bytes);
 
-// The same for what cannot be had again (a saved score): `bytes` are on the
-// disk before they take `path`'s name, so that a power cut too leaves the old
-// file or the new one. Without it the name can reach the disk first, and the
-// file is then empty. A link, written in place, is on the disk once this
-// returns, but a power cut before then can leave part of it. Throws where the
-// disk could not take them (platform::disk_failed); a drive that does not
-// flush when asked is written to as write_file_whole does, which the log says
-// once. Waits for the disk: not where the window waits.
+// Durable variant of write_file_whole() (flushes to disk before rename) for
+// irreplaceable files such as saved scores. Logs once and falls back to
+// write_file_whole() on drives that do not support flush.
 void write_file_durably(const std::filesystem::path& path, std::string_view bytes);
 
-// write_file_durably for settings.json, which can hold keys: the file is the
-// user's alone (0600), from before anything is in it. And which must never be
-// left cut off or empty: no link is written through. A symbolic link stays
-// one, the file it leads to replaced by a temporary file beside that one; a
-// file with other hard links becomes one of its own, the other names keeping
-// what they held. `contents` gives the bytes, again before each new try of a
-// rename refused while the file is open elsewhere: what they are made from
-// may have changed meanwhile.
+// Durable, user-private (0600) atomic replacement for settings.json. Follows
+// symlinks to replace their target cleanly and breaks hard links. Re-invokes
+// `contents()` on each rename retry so concurrent edits are preserved.
 void replace_private_file(const std::filesystem::path& path, const std::function<std::string()>& contents);
 
-// `name`, one of temp_prefixes, followed by this process's id and a dash:
-// the start of a temporary file or folder name whose owner remove_leftovers
-// can find.
+// Prepends `<name><pid>-` so remove_leftovers() can detect dead owners.
 std::string temp_prefix(std::string_view name);
 
-// Removes the app's temporary files and folders in `folder` whose process no
-// longer runs, and those without a process id that nothing has changed for a
-// week. Leaves everything else, and anything it cannot remove (a file still
-// open). Returns how many it removed.
+// Deletes app-owned temp files/folders in `folder` whose owning PID is no longer
+// alive (or legacy un-tagged entries older than 7 days), ignoring locked items.
+// Returns the number of items removed.
 int remove_leftovers(const std::filesystem::path& folder);
 
-// A new folder in the system's temporary folder, named temp_prefix(prefix)
-// and a random number; nothing if none could be made in 100 tries.
+// Creates a randomly named directory in the system temp dir with `temp_prefix(prefix)`,
+// or nullopt after 100 failed attempts.
 std::optional<std::filesystem::path> make_temp_folder(std::string_view prefix);
 
-// A new, empty file in `folder`, named temp_prefix(prefix), a random number
-// and `suffix`; nothing if none could be made in 100 tries.
+// Creates a randomly named empty file in `folder` with `temp_prefix(prefix)` and `suffix`,
+// or nullopt after 100 failed attempts.
 std::optional<std::filesystem::path> make_temp_file(const std::filesystem::path& folder, std::string_view prefix,
                                                     std::string_view suffix);
 
-// A temporary folder that is deleted, with everything in it, when this is.
+// RAII temporary directory deleted recursively on destruction.
 class TempFolder {
 public:
-    // Makes the folder (make_temp_folder), or throws Error(failure).
+    // Creates a temp directory via make_temp_folder(), or throws `Error(failure)`.
     template <typename Error>
     static TempFolder make(std::string_view prefix, const std::string& failure) {
         std::optional<std::filesystem::path> made = make_temp_folder(prefix);
@@ -123,10 +92,10 @@ private:
     std::filesystem::path path_;
 };
 
-// A temporary file that is deleted when this is.
+// RAII temporary file deleted on destruction.
 class TempFile {
 public:
-    // Makes the file (make_temp_file), or throws Error(failure).
+    // Creates a temp file via make_temp_file(), or throws `Error(failure)`.
     template <typename Error>
     static TempFile make(const std::filesystem::path& folder, std::string_view prefix, std::string_view suffix,
                          const std::string& failure) {

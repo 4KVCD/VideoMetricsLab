@@ -146,15 +146,9 @@ void FfmpegPresence::recheck() {
 }
 
 void FfmpegPresence::check_in_background(Settings settings, bool supersedes, CheckDone done) {
-    // Off the window's thread: each tool is started, which takes about 0.1 s
-    // and on a busy PC up to tool_check_timeout. Checks may overlap (Return
-    // in Settings' folder, then Locate), and the window takes one result:
-    // a check of the folder asked for (Settings' field, Locate) supersedes
-    // the checks asked for before it, whose `done` still runs, for what it
-    // has to undo, with `latest` false. A download's trial check supersedes
-    // nothing, so that a download found unusable never hides a newer
-    // folder's result: it is taken only if usable, and then supersedes
-    // every check still running (downloaded).
+    // Run check_tools off the GUI thread. User-selected folder checks (`supersedes == true`)
+    // invalidate earlier in-flight checks; download trial checks do not, so a broken download never
+    // overwrites a newer folder selection.
     const std::optional<std::uint64_t> id = supersedes ? std::optional(++latest_check_) : std::nullopt;
     ++checks_running_;
     if (setup_ != nullptr) {
@@ -277,9 +271,8 @@ void FfmpegPresence::download() {
 }
 
 void FfmpegPresence::downloaded(const std::filesystem::path& folder) {
-    // Checked before it is kept: a download that does not run leaves the
-    // setting as it was. (Locate keeps the folder first, then checks: a
-    // folder the user chose is theirs to keep.)
+    // Validate downloaded binaries before updating Settings::ffmpeg_dir (unlike locate(), which
+    // saves the user-chosen folder immediately).
     Settings trial = window_.settings;
     trial.ffmpeg_dir = platform::path_text(normal_folder(folder));  // as Settings keeps a folder
     check_in_background(trial, false, [this, folder, kept = trial.ffmpeg_dir](const ToolsStatus& status, bool) {

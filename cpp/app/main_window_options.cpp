@@ -1,5 +1,4 @@
-// The window's Options panel part: the selected rows' settings shown in the panel, and each control the user edits
-// applied to them.
+// MainWindow Options panel handling: syncing selected rows' settings to the panel and applying edits back to rows.
 #include <QComboBox>
 #include <QLabel>
 #include <QMenu>
@@ -39,14 +38,14 @@
 #include "vml/model_select.h"
 #include "vml/vship.h"
 
-// The window's text is app::tr's, as in main_window.cpp.
+// Window text uses app::tr(), as in main_window.cpp.
 namespace vml::app {
 
 namespace {
 
-// The Options panel's fields a row cannot change. A resolution test has its
-// own scaling algorithm and scales in no direction; a "Test both" row's
-// direction is what its name says.
+// Returns true if `field` cannot be edited for `row`. Resolution tests fix
+// their scaling algorithm and have no scale direction; "Test both" rows pin
+// their scale direction.
 bool field_is_fixed_for(const RowData& row, PanelField field) {
     return (field == PanelField::scale_algorithm && row.options.resample_test) ||
            (field == PanelField::scale_direction && (row.options.resample_test || row.scale_direction_pinned));
@@ -55,10 +54,10 @@ bool field_is_fixed_for(const RowData& row, PanelField field) {
 }  // namespace
 
 void MainWindow::on_table_selection_changed() {
-    // Shows the selected rows' options in the Options panel.
+    // Show the selected rows' options in the Options panel.
     const std::set<int> rows = videos_->selected_rows();
-    // The same rows shown again, as background work ends: what is being typed
-    // in the panel for them stays.
+    // Preserve any in-progress text edits when re-showing the same rows (e.g.
+    // after background probing completes).
     const bool same_rows = std::vector<int>(rows.begin(), rows.end()) == panel_target_rows_;
     panel_target_rows_.assign(rows.begin(), rows.end());
     if (rows.empty()) {
@@ -71,10 +70,9 @@ void MainWindow::on_table_selection_changed() {
         syncing_panel_ = false;
         return;
     }
-    // A run owns these settings until it finishes. This is reached when
-    // background work finishes as well as when the user clicks a row. Don't
-    // enable the panel during a run: a change made there would be attached to
-    // a result calculated with the previous settings.
+    // Keep the panel disabled during a run so edits cannot be attached to
+    // results computed with the previous settings (this slot also runs when
+    // background work finishes).
     options_panel_->setEnabled(!run_active_);
     const RowData& first = *rows_[static_cast<std::size_t>(*rows.begin())];
     if (rows.size() == 1) {
@@ -91,9 +89,8 @@ void MainWindow::on_table_selection_changed() {
 }
 
 void MainWindow::write_panel_options(const VmafOptions& options) {
-    // Shows `options` in the panel, with the first selected row's metrics in
-    // the headings, without the handlers reading their own changes back as
-    // edits.
+    // Populate the panel with `options` and sync header metric checkboxes to
+    // the first selected row, suppressing edit handlers while updating.
     syncing_panel_ = true;
     const bool any_selected = !panel_target_rows_.empty();
     const RowData* first = any_selected ? rows_[static_cast<std::size_t>(panel_target_rows_.front())].get() : nullptr;
@@ -105,8 +102,7 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
         selected.push_back(options);
     }
     options_panel_->show_options(options, selected);
-    // Each time the selection, its rows or the reference change, as each
-    // of those shows the panel again.
+    // Refresh "Test both" availability whenever selection, rows, or reference change.
     options_panel_->show_test_both(test_both_refusal());
     const auto any_row_can_change = [this](PanelField field) {
         return panel_target_rows_.empty() || std::any_of(panel_target_rows_.begin(), panel_target_rows_.end(), [&](int row) {
@@ -132,7 +128,7 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
     }
     std::string preferred = first != nullptr ? first->cvvdp_preset : std::string();
     if (displays.empty()) {
-        // No video selected: what a new one starts with.
+        // No video selected: show the defaults that a new row starts with.
         const CvvdpPreset preset = new_row_cvvdp_preset();
         CvvdpSettings settings;
         settings.display = preset.settings.display;
@@ -146,7 +142,7 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
 }
 
 void MainWindow::show_panel_film_grain() {
-    // The selected rows' videos' film grain choice.
+    // Update the film grain control for the selected rows.
     const bool syncing = std::exchange(syncing_panel_, true);
     std::vector<FilmGrainVideo> videos;
     for (const int row : panel_target_rows_) {
@@ -159,9 +155,9 @@ void MainWindow::show_panel_film_grain() {
 }
 
 VmafOptions MainWindow::read_panel_options() const {
-    // The options the panel shows, with FFmpeg's metrics ticked in the
-    // table's column headings (PSNR and SSIM, libvmaf features, in the
-    // registry's order). The planes come with their metric's tick.
+    // Read options from the panel and merge FFmpeg-bound metric ticks from the
+    // table column headers (PSNR, SSIM, and libvmaf features in registry order;
+    // plane metrics follow their parent metric).
     VmafOptions options = options_panel_->read_options();
     for (const MetricDefinition& metric : metrics()) {
         if (!metric.ffmpeg_binding || metric.is_plane()) {
@@ -177,24 +173,21 @@ VmafOptions MainWindow::read_panel_options() const {
 }
 
 void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows) {
-    // Applies one edited control to the selected rows, or `rows` (apply_field:
-    // only that field). Nothing during a run, which owns these settings: a box
-    // being typed in commits its value when the panel is disabled.
+    // Apply one edited panel field to the selected rows (or `rows`). Ignored
+    // while a run owns these settings (disabling a text box commits its edit).
     if (syncing_panel_ || run_active_) {
         return;
     }
     const VmafOptions panel = read_panel_options();
     const double reference_fps = rows_.reference() ? rows_.reference()->fps : 0.0;
-    // New rows start with the choices last made here, so that several similar
-    // files need not each be set up from scratch; but not what describes one
-    // pair alone.
+    // Propagate non-pair-specific choices to defaults so subsequent rows start
+    // with the same settings.
     if (!describes_one_pair(field)) {
         apply_field(field, panel, default_options_, reference_fps);
     }
     remember_panel_choice(field, panel);
     if (field == PanelField::vship_build && !vship_probe_ready(panel.vship_build)) {
-        // Its GPU check, for the rows to say what it can calculate: a build
-        // other than the default is checked only when a row chooses it.
+        // Probe non-default Vship builds lazily when a row selects them.
         (void)QtConcurrent::run([build = panel.vship_build] { detect_vship_device(build, gpu_probes_token()); });
     }
     const bool unit_switched = field == PanelField::range_in_frames;
@@ -204,15 +197,14 @@ void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std
                       : apply_field_to_rows(field, panel, reference_fps, edited);
     bool filled = false;
     if (field == PanelField::crop_mode) {
-        // Manual chosen: the boxes each row's last run cut, to start from.
+        // When switching to Manual crop, seed manual boxes from each row's last run.
         for (const int row : applied) {
             filled = fill_manual_crops(*rows_[static_cast<std::size_t>(row)]) || filled;
         }
-        detect_bars_ahead();  // Black bars turned to Auto
+        detect_bars_ahead();  // Start background detection if crop mode switched to Auto.
     }
-    // Shown again where the rows now hold more than the edit: the crops
-    // filled in, the range in its new unit, or the other side's lead cleared
-    // by a lead as a time.
+    // Re-sync the panel when applying the field populated extra values (manual
+    // crop boxes, converted range units, or clearing the opposite lead).
     const bool lead = field == PanelField::source_lead_frames || field == PanelField::test_lead_frames;
     if (!panel_target_rows_.empty() && (filled || unit_switched || lead)) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
@@ -223,12 +215,11 @@ void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std
         set_row_black_bars(row);
     }
     reload_saved_scores(changed);
-    refresh_length_note();  // a range set or cleared
+    refresh_length_note();  // A range may have been set or cleared.
 }
 
 void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& panel) {
-    // VMAF's GPU/CPU choice, and the other metrics' own: the next session
-    // starts with the last choice.
+    // Persist GPU/CPU routing choices for future sessions.
     if (field == PanelField::vmaf_on_gpu) {
         settings_.default_vmaf_on_gpu = panel.vmaf_on_gpu;
         settings_changed();
@@ -243,7 +234,7 @@ void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& pane
 
 std::vector<int> MainWindow::apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,
                                                  const std::vector<int>& rows) {
-    // Those of `rows` that `field` changed, where a row can change it.
+    // Apply `field` to every row in `rows` that allows changing it; return modified rows.
     std::vector<int> applied;
     for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
@@ -256,9 +247,8 @@ std::vector<int> MainWindow::apply_field_to_rows(PanelField field, const VmafOpt
 
 std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double reference_fps,
                                                        const std::vector<int>& rows) {
-    // Another unit for the ranges of `rows`: the same part of the videos
-    // in it, at the reference's frame rate, or the range as it was typed
-    // where it is switched back with no edit; the panel then shows it.
+    // Convert compared ranges between frames and seconds at the reference FPS
+    // (restoring the previous value verbatim on an unedited round-trip).
     // Returns the rows whose range changed.
     std::vector<int> applied;
     for (const int row : rows) {
@@ -278,9 +268,9 @@ std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double re
 }
 
 void MainWindow::forget_scores_decided_by(PanelField field, const std::vector<int>& changed) {
-    // The `changed` rows' scores made with what `field` was. A model decides
-    // its own VMAF column's score only, and the Vship build Vship's metrics'
-    // scores: the rest stay.
+    // Invalidate scores in `changed` that depend on `field`. Fields that only
+    // affect specific metrics (e.g. VMAF model or Vship build) drop only those
+    // metrics' scores.
     const std::optional<std::vector<std::string>> decided = decided_metrics(field);
     if (!decided) {
         invalidate_completed_results(changed);
@@ -298,7 +288,7 @@ void MainWindow::forget_scores_decided_by(PanelField field, const std::vector<in
 }
 
 void MainWindow::on_model_changed(int index) {
-    // Sets the selected rows' VMAF model, asking for the file of a custom one.
+    // Set the selected rows' VMAF model, prompting for a .json file if Custom is chosen.
     if (syncing_panel_) {
         return;
     }
@@ -310,22 +300,22 @@ void MainWindow::on_model_changed(int index) {
     const QString path = dialogs_.open_file(app::tr("Select VMAF model file (.json)"), QString());
     const std::vector<int> rows = path.isEmpty() ? std::vector<int>() : rows_to_change(selected);
     if (rows.empty()) {
-        // Cancelled, or the rows gone or a run's: the model stays the one the
-        // selected rows have, and so do their scores.
+        // Cancelled, or the target rows are gone/locked by a run: revert the
+        // dropdown to the current rows' model without dropping scores.
         show_model_in_list(panel_target_rows_.empty()
                                ? default_options_.model_choice
                                : rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options.model_choice);
         return;
     }
-    // Chosen again: a video read meanwhile has the panel show the rows' own.
+    // Re-select Custom in case a background probe refreshed the panel while the dialog was open.
     show_model_in_list(custom_model_choice);
     options_panel_->custom_model_path = path.toStdString();
     on_panel_field_edited(PanelField::model, rows);
-    on_table_selection_changed();  // the rows selected now may be others
+    on_table_selection_changed();  // Selection may have changed while the dialog was open.
 }
 
 void MainWindow::show_model_in_list(std::string_view choice) {
-    // Not read back as the user's choice.
+    // Update the model dropdown without triggering an edit event.
     const std::vector<ModelChoice>& choices = vmaf_model_choices();
     const auto found = std::find_if(choices.begin(), choices.end(),
                                     [&choice](const ModelChoice& item) { return item.choice == choice; });
@@ -336,15 +326,13 @@ void MainWindow::show_model_in_list(std::string_view choice) {
 }
 
 void MainWindow::on_scale_direction_combo_changed(int index) {
-    // Sets which video the selected rows resize, or adds the other direction
-    // for "Test both".
+    // Set scale direction for selected rows, or add opposite-direction companion rows for "Test both".
     if (syncing_panel_) {
         return;
     }
     if (index == 2) {
-        // "Test both" is not a value a row can have: it is an action that adds
-        // a row for the other direction and leaves this row's direction as it
-        // is, so the dropdown goes back to that direction.
+        // "Test both" is an action rather than a row value: add a companion row
+        // for the opposite direction and restore the dropdown to this row's direction.
         add_opposite_scale_direction_rows(panel_target_rows_);
         if (!panel_target_rows_.empty()) {
             write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
@@ -352,7 +340,7 @@ void MainWindow::on_scale_direction_combo_changed(int index) {
         return;
     }
     on_panel_field_edited(PanelField::scale_direction);
-    // The row the other way is another one now: "Test both" may add it.
+    // Update "Test both" availability for the new scale direction.
     options_panel_->show_test_both(test_both_refusal());
 }
 
@@ -378,9 +366,8 @@ ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
 void MainWindow::take_entry(RowData& row_data, const ComparisonEntry& entry) {
     row_data.media_path = entry.media_path;
     row_data.options = entry.options;
-    // The entry's metric ticks and CVVDP display. Don't keep the defaults:
-    // where they leave CVVDP out, a video with CVVDP ticked would get a
-    // companion without it. The ticks FFmpeg calculates are in the options.
+    // Copy metric ticks and CVVDP settings from `entry` instead of keeping row
+    // defaults (FFmpeg-bound metric ticks live in `options`).
     row_data.extra_metric_keys.clear();
     for (const std::string& key : entry.metrics) {
         if (!metric_definition(key).ffmpeg_binding) {
@@ -396,36 +383,32 @@ void MainWindow::take_entry(RowData& row_data, const ComparisonEntry& entry) {
 }
 
 int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
-    // A row for `entry`, a variant of `row` a builder made (comparison_list.h):
-    // a made-up stand-in that compares the same file as `row` with the same
-    // choices, but for what the variant changes.
+    // Add a companion row for a variant `entry` derived from `row` (same media
+    // file and choices except for the variant's override).
     const std::shared_ptr<RowData> original = rows_[static_cast<std::size_t>(row)];
     const int new_row = add_table_row(entry.path);
     RowData& companion = *rows_[static_cast<std::size_t>(new_row)];
-    // It decodes the same file as the row it came from; what differs, the
-    // saved scores tell apart through the options, the display or the film
-    // grain.
+    // Decodes the same file as `row`; saved scores distinguish variants via
+    // options, CVVDP display, or film grain choice.
     take_entry(companion, entry);
-    // A frame rate entered for its file reaches it too (enter_frame_rate):
-    // not asked for it on its own as it is added.
+    // Any entered frame rate propagates from the original file (enter_frame_rate),
+    // so don't prompt separately for this companion.
     companion.frame_rate_asked = true;
     companion.video_info = original->video_info;
     if (entry.with_film_grain && companion.video_info) {
         companion.video_info->with_film_grain = entry.with_film_grain;
     }
     if (companion.options.resample_test) {
-        // A resolution test's display: what it scales the reference to, as its test's row.
+        // Resolution tests display their downscale/upscale target sizes.
         set_resample_row_info(new_row, *companion.options.resample_test);
     } else {
         set_row_info(new_row, std::optional<VideoInfo>(companion.video_info));
     }
-    // Drawn again with the copied choices: the row was drawn with the
-    // defaults when added.
+    // Redraw metric cells with the copied settings (add_table_row used defaults).
     set_row_metrics(new_row);
     start_cache_lookup({entry.path});
-    // The same pair as `row`: its check, under way or answered, is taken, and
-    // what a new reference would take from `row` it would take from this one.
-    // Last, as a common length may be set here and the scores looked up again.
+    // Inherit pairing and alignment state from `row` last, since sharing
+    // alignment may set a common range and trigger another cache lookup.
     companion.paired_with = original->paired_with;
     companion.given_range = original->given_range;
     if (rows_.reference()) {
@@ -436,29 +419,20 @@ int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
 }
 
 void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows) {
-    // For each of `rows` whose resolution differs from the reference's, adds
-    // a second row for the same test video with the other scale direction, so
-    // that "scale the source down" and "scale the test video up" can be run
-    // and compared side by side, rather than one picked and the other run
-    // again later.
+    // For each row whose resolution differs from the reference, add a companion
+    // row using the opposite scale direction so both can be compared side by side.
     if (!rows_.reference()) {
-        // Said over the drop-down "Test both" was picked from, once its list
-        // has closed: a popup opened while it closes would close with it.
+        // Defer the callout until the combo popup closes so it isn't dismissed with it.
         QTimer::singleShot(0, this, [this] { call_for_reference(options_panel_->scale_direction_combo); });
         return;
     }
     const InList in_list = [this](const std::filesystem::path& path) { return row_index_of_path(path).has_value(); };
     int added = 0;
-    // By value: adding rows does not change these, but the selection can.
+    // Iterate a copy because adding rows can change the selection.
     for (const int row : std::vector<int>(rows)) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        // None for a row not read yet, a resolution test (it scales the
-        // reference itself, in no direction), a row scoring another display
-        // (its own row is the one to test both ways), a companion already
-        // (the row it was made from is the other direction: without this,
-        // "Test both" on a companion adds a needless third row named
-        // "x [upscale-...] [downscale-...]"), a video of the reference's size
-        // (both directions are alike), or one added already.
+        // Skips unprobed rows, resolution tests, CVVDP display rows, existing
+        // companions, same-size videos, and already-listed companions.
         const RowAddition companion =
             opposite_direction_addition(entry_of(row_data), row_data.video_info, *rows_.reference(), in_list);
         if (companion.entry) {
@@ -467,8 +441,7 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
         }
     }
     if (added == 0) {
-        // The list shows "Test both" disabled, with why, when it would add
-        // nothing (test_both_refusal).
+        // "Test both" is disabled in the dropdown with a reason when nothing can be added.
         return;
     }
     notify_done(ntr("Added {count} row testing the opposite scaling direction -- check it and click Calculate "
@@ -501,17 +474,14 @@ QString MainWindow::test_both_refusal() const {
     return refusal != nullptr ? app::tr(refusal) : QString();
 }
 
-// --------------------------------------------------------------- CVVDP's display
+// ---------------------------------------------------------------- CVVDP display
 
 void MainWindow::apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
                              const std::optional<std::vector<int>>& rows, const std::optional<std::string>& preset_name,
                              std::optional<bool> automatic) {
-    // Gives the selected rows (or `rows`) new CVVDP settings, `change(old)`,
-    // and `preset_name` as the preset they were given; with `automatic`,
-    // whether their display follows the reference from now on. Only CVVDP's
-    // score depends on them: a row keeps every other score, loses a CVVDP
-    // score made for the old settings, and gets back one saved for the new
-    // ones, if there is one.
+    // Apply `change(old)` to the CVVDP settings of selected rows (or `rows`),
+    // optionally updating `preset_name` and `automatic`. Only CVVDP scores are
+    // invalidated and re-checked in the cache.
     if (syncing_panel_ || run_active_) {
         return;
     }
@@ -521,9 +491,8 @@ void MainWindow::apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettin
         const CvvdpSettings settings = change(row_data.cvvdp);
         if (row_data.cvvdp_display_of &&
             (automatic.value_or(false) || settings.display.identity() != row_data.cvvdp.display.identity())) {
-            // A row scoring another display (add_cvvdp_display_rows) keeps the
-            // display its name says, when its own row, selected with it, is
-            // given another; whether the video fills the display follows.
+            // CVVDP display companion rows keep their named display even when
+            // selected alongside their parent, though resize_to_display still applies.
             continue;
         }
         if (automatic) {
@@ -531,7 +500,7 @@ void MainWindow::apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettin
         }
         if (preset_name && *preset_name != row_data.cvvdp_preset) {
             row_data.cvvdp_preset = *preset_name;
-            set_row_metrics(row);  // the score's tooltip names the preset
+            set_row_metrics(row);  // Refresh tooltip to show the updated preset name.
         }
         if (settings.same_as(row_data.cvvdp)) {
             continue;
@@ -547,18 +516,16 @@ void MainWindow::apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettin
 }
 
 void MainWindow::on_cvvdp_preset_chosen(int index) {
-    // Gives the selected rows the display of the CVVDP preset chosen. The
-    // display only: "Scale the video to fill the display" is the video's own
-    // setting, which choosing a built-in preset must not switch off.
+    // Apply the chosen CVVDP preset's display to selected rows, preserving each
+    // row's own `resize_to_display` setting.
     if (syncing_panel_) {
         return;
     }
     const QVariant name = options_panel_->cvvdp_preset_combo->itemData(index);
     if (!name.isValid()) {
-        return;  // "Mixed" or "Custom", which are no preset
+        return;  // "Mixed" or "Custom" placeholder entries are not selectable presets.
     }
-    // "Automatic" (an empty name, which no preset has): the display follows
-    // the reference again.
+    // Empty item data represents "Automatic" (display follows the reference).
     const bool automatic = name.toString().isEmpty();
     const std::optional<CvvdpPreset> preset =
         automatic ? std::optional(automatic_cvvdp_preset(rows_.reference() ? &*rows_.reference() : nullptr))
@@ -575,7 +542,7 @@ void MainWindow::on_cvvdp_preset_chosen(int index) {
 }
 
 void MainWindow::on_cvvdp_resize_toggled(bool checked) {
-    // Sets "Scale the video to fill the display" on the selected rows.
+    // Toggle "Scale the video to fill the display" on the selected rows.
     apply_cvvdp([checked](const CvvdpSettings& old) {
         CvvdpSettings settings = old;
         settings.resize_to_display = checked;
@@ -584,7 +551,7 @@ void MainWindow::on_cvvdp_resize_toggled(bool checked) {
 }
 
 std::set<std::string> MainWindow::cvvdp_preset_names() const {
-    // The names of every CVVDP preset, built-in and saved.
+    // Return all CVVDP preset names (both built-in and user-defined).
     std::set<std::string> names;
     for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
         names.insert(preset.name);
@@ -593,9 +560,8 @@ std::set<std::string> MainWindow::cvvdp_preset_names() const {
 }
 
 void MainWindow::on_cvvdp_add_preset() {
-    // A new preset of the user's own, starting from the first selected row's
-    // display. Like every preset they save, it becomes the default for new
-    // videos: someone who tunes CVVDP will keep using it.
+    // Create a new user CVVDP preset seeded from the first selected row's
+    // display; saving makes it the default for newly added videos.
     if (panel_target_rows_.empty() || run_active_) {
         return;
     }
@@ -608,9 +574,8 @@ void MainWindow::on_cvvdp_add_preset() {
 }
 
 void MainWindow::on_cvvdp_edit_display() {
-    // Edits the first selected row's display. Saving can rename and update
-    // the user's preset it came from, or keep it as a new one; "Apply without
-    // saving" only changes the selected rows.
+    // Edit the first selected row's CVVDP display (update/rename an existing
+    // user preset, save as a new preset, or apply only to selected rows).
     if (panel_target_rows_.empty() || run_active_) {
         return;
     }
@@ -639,30 +604,24 @@ void MainWindow::on_cvvdp_edit_display() {
             rows, std::nullopt, false);
         return;
     }
-    // Once a run has started, only saved, so that what was typed is kept.
+    // If a run started while the dialog was open, still save the preset without modifying rows.
     save_cvvdp_preset(dialog, settings, dialog.action == "save" ? own : std::nullopt,
                       run_active_ ? std::vector<int>() : rows_.still_listed(selected));
 }
 
 void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const CvvdpSettings& settings,
                                    const std::optional<std::string>& replacing, const std::vector<int>& rows) {
-    // Saves the dialog's display as a user preset, and from the display
-    // editor gives it to `rows`, those selected as it opened. With
-    // `replacing`, the new preset takes its place, and so renames it. A new
-    // preset becomes the default for new videos, and a renamed default stays
-    // the default under its new name.
-    //
-    // "Add preset..." does not change the rows (`rows` empty): making
-    // a preset is not choosing it, and applying it would drop the selected
-    // video's CVVDP score.
+    // Save the dialog's display as a user preset and optionally apply it to
+    // `rows`. If `replacing` is set, replaces/renames that preset. New presets
+    // become the default for future videos; renaming the default updates it.
+    // "Add preset..." passes an empty `rows` so existing CVVDP scores aren't dropped.
     const std::string name = dialog.preset_name();
-    const CvvdpDisplay saved = dialog.display();  // a preset is a display, not the resize choice
+    const CvvdpDisplay saved = dialog.display();  // Presets store display parameters only, not resize_to_display.
     const bool same_display = saved.identity() == settings.display.identity();
-    const bool in_run = run_active_;  // as it is saved: one can still start under the question below
+    const bool in_run = run_active_;  // Capture before the confirmation dialog, during which a run could start.
     std::string presets = settings_.cvvdp_presets_json;
-    // The other videos using the preset being replaced, found before it
-    // changes. Don't update only the selected ones: the rest would keep the
-    // old values and show as "Custom", unasked.
+    // Find other rows using the replaced preset before modifying it so we can
+    // offer to update them instead of silently turning them into "Custom".
     std::vector<int> others;
     if (replacing && !in_run) {
         for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
@@ -680,8 +639,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
     try {
         settings_.cvvdp_presets_json = with_user_preset(presets, name, saved);
     } catch (const std::invalid_argument& error) {
-        // The dialog checked the name and the display: kept as a failure
-        // in the indicator, should one get past it.
+        // The dialog validates inputs, but report any error that slips through.
         notify_failed(app::tr("CVVDP preset not saved"), tr_message(QString::fromStdString(error.what())));
         return;
     }
@@ -697,11 +655,11 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
     if (!rows.empty()) {
         apply_cvvdp(with_saved_display, rows, name, false);
     }
-    bool refused = false;  // the other videos' change: said then, and not replaced by "Saved" below
+    bool refused = false;  // Avoid overwriting a "too late" notice with "Saved" below.
     if (!others.empty()) {
         const RowsModel::Held held = rows_.hold(others);
         if (same_display) {
-            // Renamed only: the videos keep their values, and the name.
+            // Rename only: update preset name on other rows without dropping scores.
             apply_cvvdp([](const CvvdpSettings& old) { return old; }, others, name);
         } else if (dialogs_.ask(
                        app::tr("CVVDP preset"),
@@ -718,15 +676,14 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
             }
         }
     }
-    // apply_cvvdp shows the panel again only when a row changed; a rename
-    // changes no row but does change the dropdown.
+    // Refresh the panel even if no row values changed (e.g. a rename updates the dropdown).
     if (!panel_target_rows_.empty()) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
     const QString quoted = QString::fromStdString(name);
     QString done;
     if (replacing && in_run && !same_display) {
-        // The videos keep the display they had, shown as Custom from now on.
+        // Existing rows keep their old display (now shown as Custom).
         done = app::tr("Saved your CVVDP preset \"{name}\". To use it for these videos, choose it after the run.",
                        {{"name", quoted}});
     } else if (replacing) {
@@ -747,8 +704,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
 }
 
 void MainWindow::on_cvvdp_delete_preset() {
-    // Deletes the user's chosen CVVDP preset: Delete preset was clicked
-    // twice (OptionsPanel), its line saying what the second click deletes.
+    // Delete the selected user CVVDP preset (confirmed by OptionsPanel's two-click guard).
     const QVariant chosen = options_panel_->cvvdp_preset_combo->currentData();
     const std::string name = chosen.isValid() ? chosen.toString().toStdString() : std::string();
     const std::optional<CvvdpPreset> preset =
@@ -759,7 +715,7 @@ void MainWindow::on_cvvdp_delete_preset() {
     const QString quoted = QString::fromStdString(name);
     settings_.cvvdp_presets_json = without_user_preset(settings_.cvvdp_presets_json, name);
     if (settings_.cvvdp_default_preset == name) {
-        settings_.cvvdp_default_preset.clear();  // Automatic
+        settings_.cvvdp_default_preset.clear();  // Fall back to Automatic.
     }
     settings_changed();
     if (!panel_target_rows_.empty()) {
@@ -769,14 +725,11 @@ void MainWindow::on_cvvdp_delete_preset() {
 }
 
 void MainWindow::on_cvvdp_other_display_requested() {
-    // A menu of every preset under the button; the one chosen is scored for
-    // the selected rows beside their own displays.
+    // Show a menu of all CVVDP presets to add companion display rows for the selected rows.
     if (panel_target_rows_.empty() || run_active_) {
         return;
     }
-    // A display that would add no row for any selected row is shown
-    // disabled, with why beside it. The menu opens with every display so,
-    // too: it says why there is nothing to add.
+    // Presets that cannot add any row are shown disabled with the reason.
     QMenu menu(this);
     const RowsModel::Held selected = rows_.hold(panel_target_rows_);
     const InList in_list = rows_in_list();
@@ -806,19 +759,15 @@ void MainWindow::on_cvvdp_other_display_requested() {
 }
 
 void MainWindow::add_cvvdp_display_rows(const std::vector<int>& rows, const CvvdpPreset& preset) {
-    // For each of `rows`, a row that scores CVVDP alone on `preset`'s display:
-    // the other metrics stay the row's own, calculated once. Its saved scores
-    // are its display's, as every row's, so a display added to a finished run
-    // calculates only that display.
+    // Add a companion row scoring only CVVDP on `preset`'s display for each
+    // eligible row in `rows`.
     const InList in_list = [this](const std::filesystem::path& path) { return row_index_of_path(path).has_value(); };
     int added = 0;
-    // By value: adding rows does not change these, but the selection can.
+    // Iterate a copy because adding rows can change the selection.
     for (const int row : std::vector<int>(rows)) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        // Whether the video fills the display stays the row's own. None for
-        // a row not read (yet: its display row would copy no video, and stay
-        // "Probe failed" when it is read), a display row already, the row's
-        // own display, or one added already.
+        // Preserves resize_to_display; skips unprobed rows, existing display
+        // companions, the row's own display, and already-listed companions.
         const RowAddition display_row =
             cvvdp_display_addition(entry_of(row_data), row_data.video_info.has_value(), preset, in_list);
         if (display_row.entry) {
@@ -828,26 +777,23 @@ void MainWindow::add_cvvdp_display_rows(const std::vector<int>& rows, const Cvvd
     }
     const QString display = preset_label(preset);
     if (added == 0) {
-        return;  // the menu shows such a display disabled, with why
+        return;  // Unusable presets are shown disabled in the menu.
     }
     notify_done(ntr("Added {count} row scoring CVVDP on {display} -- click Calculate metrics.",
                     "Added {count} rows scoring CVVDP on {display} -- click Calculate metrics.", added,
                     {{"display", display}}));
 }
 
-// ------------------------------------------------------------- film grain
+// ------------------------------------------------------------------ film grain
 
 std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vector<int>& rows, bool reference,
                                                                  bool with) {
-    // Scores the videos of `rows` (a resolution test's is the reference) and,
-    // with `reference`, the reference with their film grain or without. A
-    // row whose saved scores are now filed otherwise (its lookup token: "with"
-    // and no choice are the same scores) loses the scores it shows; returns
-    // those rows, to be looked up again.
+    // Set film grain scoring (`with`) for `rows` (and optionally the reference).
+    // Invalidates and returns paths of rows whose cache lookup token changed.
     std::vector<int> affected = rows;
     if (reference) {
         affected.resize(rows_.size());
-        std::iota(affected.begin(), affected.end(), 0);  // every row is compared with it
+        std::iota(affected.begin(), affected.end(), 0);  // Reference change affects every row.
     }
     const auto token = [this](int row) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
@@ -863,7 +809,7 @@ std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vect
         rows_.set_reference_film_grain(with);
         for (const std::shared_ptr<RowData>& row_data : rows_) {
             if (row_data->options.resample_test && row_data->video_info) {
-                take_film_grain(*row_data->video_info, *rows_.reference());  // its copy of the reference
+                take_film_grain(*row_data->video_info, *rows_.reference());  // Resolution tests mirror the reference.
             }
         }
         show_source_label();
@@ -873,7 +819,7 @@ std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vect
         if (!row_data.options.resample_test && row_data.video_info && film_grain_choosable(*row_data.video_info) &&
             !film_grain_twinned(row_data)) {
             row_data.video_info->with_film_grain = with;
-            set_row_info(row, row_data.video_info);  // its Media info tag
+            set_row_info(row, row_data.video_info);  // Refresh the Media info film-grain tag.
         }
     }
     std::vector<int> changed;
@@ -885,14 +831,13 @@ std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vect
         }
     }
     invalidate_completed_results(changed);
-    result_tabs_->sync_frame_compare();  // the viewers show the videos as they are scored
+    result_tabs_->sync_frame_compare();  // Keep viewers in sync with how videos are scored.
     return paths;
 }
 
 std::vector<std::filesystem::path> MainWindow::apply_film_grain_default() {
-    // Gives the videos with a film grain choice to make and none made yet
-    // (the reference too) Settings' default, unless it is to ask. Returns the
-    // rows whose saved scores are to be looked up again (choose_film_grain).
+    // Apply Settings' default film grain choice to any unchosen videos (and
+    // the reference), unless set to Ask. Returns paths needing cache re-lookup.
     const std::optional<bool> with = film_grain_default_choice(settings_.film_grain_default);
     if (!with) {
         return {};
@@ -913,10 +858,9 @@ std::vector<std::filesystem::path> MainWindow::apply_film_grain_default() {
 }
 
 void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>& paths) {
-    // A video added again: rather than nothing, a second row scored with the
-    // other film grain choice, to compare the video with its grain and without.
-    // Each answer is waited for in the dialog's own event loop, where a video
-    // being read can come in: the row is found again after it, by path.
+    // For duplicate video paths, offer to add a twin row scored with the
+    // opposite film grain choice. Re-look up each row by path after its modal
+    // dialog in case background probing changed row indices.
     if (run_active_) {
         return;
     }
@@ -924,8 +868,7 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
         if (!row) {
             return nullptr;
         }
-        // One the film grain twin builder takes (not a twin itself), and not
-        // a row that has one (film_grain_twinned).
+        // Eligible if not already a twin and no twin exists for this row yet.
         const RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
         ComparisonEntry entry = entry_of(row_data);
         const bool can =
@@ -935,7 +878,7 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
     for (const std::filesystem::path& path : paths) {
         const RowData* row_data = twinnable(row_index_of_path(path));
         if (row_data == nullptr) {
-            continue;  // as before: a video already listed is not added again
+            continue;  // Ignore already-listed videos that cannot be twinned.
         }
         const bool with = effective_film_grain(*row_data->video_info).scoring == GrainScoring::with;
         const QString question =
@@ -958,19 +901,18 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
 }
 
 void MainWindow::add_film_grain_twin(int row) {
-    // A row scoring `row`'s video with the other film grain choice. The
-    // video's own row is given its choice as it is scored now ("with" and no
-    // choice are the same scores), so that being asked at Calculate metrics
-    // cannot make the two alike.
+    // Add a companion row scoring `row` with the opposite film grain choice,
+    // explicitly locking the original row's current choice so a later prompt
+    // cannot make both rows identical.
     const RowData& original = *rows_[static_cast<std::size_t>(row)];
     ComparisonEntry entry = entry_of(original);
     const std::optional<ComparisonEntry> twin = film_grain_twin_entry(entry, *original.video_info);
     if (!twin) {
-        return;  // offered only for a row that can have one (offer_film_grain_twins)
+        return;  // Only offered for twinnable rows (offer_film_grain_twins).
     }
     start_cache_lookup(choose_film_grain({row}, false, *entry.with_film_grain));
     add_companion_row(row, *twin);
-    show_panel_film_grain();  // a selected original row's choice is now held
+    show_panel_film_grain();  // Original row's film grain choice is now locked.
     notify_done(app::tr("Added {name} again, scored with the other film grain choice -- check it and click "
                         "Calculate metrics.",
                         {{"name", name_of(entry.path)}}));
@@ -992,8 +934,7 @@ bool MainWindow::fill_manual_crops(RowData& row_data) {
         !options.manual_test_crop.none() || run == nullptr) {
         return false;
     }
-    // The boxes its last run cut, as the crops to start from: a correction is
-    // then a change of a line or two.
+    // Seed manual crop edges from the last run's detected boxes for easy tweaking.
     const ComparisonResult& result = run->result;
     if (result.source_crop) {
         options.manual_source_crop = edges_of_box(*result.source_crop, result.source_info);
@@ -1005,7 +946,7 @@ bool MainWindow::fill_manual_crops(RowData& row_data) {
 }
 
 void MainWindow::on_film_grain_chosen(bool with) {
-    // The Options panel's Film grain, for the selected rows.
+    // Apply the Options panel's film grain choice to the selected rows.
     if (syncing_panel_ || run_active_) {
         return;
     }

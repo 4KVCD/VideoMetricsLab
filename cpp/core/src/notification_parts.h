@@ -1,5 +1,4 @@
-// What notification_message.cpp shares with notification_services.cpp. Private to
-// vml_core.
+// Internal helpers shared between notification_message.cpp and notification_services.cpp (private to vml_core).
 #pragma once
 
 #include <optional>
@@ -9,8 +8,7 @@
 
 namespace vml::notification_parts {
 
-// notification_message.cpp: the statistic a field's suffix (notification_statistics)
-// names; nothing where there are no scores, or for another name.
+// Returns the named statistic from `stats` (matching notification_statistics()), or nullopt if empty/unknown.
 std::optional<double> statistic(const ScoreStats& stats, std::string_view name);
 
 }  // namespace vml::notification_parts

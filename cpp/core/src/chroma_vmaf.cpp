@@ -14,7 +14,7 @@ namespace vml {
 
 namespace {
 
-// The plane of a 4:2:0 picture (1 U, 2 V) that `key` scores.
+// Maps a chroma VMAF metric key to its 4:2:0 plane index (1 = U, 2 = V).
 int plane_of_key(const std::string& key) {
     if (key == vmaf_u_key) {
         return 1;
@@ -27,17 +27,17 @@ int plane_of_key(const std::string& key) {
 
 }  // namespace
 
-// One plane's VMAF, in a libvmaf context of its own.
+// Scores one chroma plane using its own grayscale libvmaf context.
 struct ChromaVmaf::Plane {
     Plane(const Libvmaf& from, std::string scored, int which) : library(from), key(std::move(scored)), index(which) {}
 
     const Libvmaf& library;
     std::string key;
-    int index = 1;  // the picture's plane: 1 U, 2 V
+    int index = 1;  // source plane index: 1 = U, 2 = V
     LibvmafHandles handles{library};
     unsigned count = 0;
     unsigned step = 1;
-    std::size_t row_bytes = 0;  // a chroma row's samples, in bytes
+    std::size_t row_bytes = 0;  // bytes per chroma row
 
     void add(const VmafPicture& reference, const VmafPicture& distorted) {
         PooledPair pair(library, handles.context);
@@ -47,7 +47,7 @@ struct ChromaVmaf::Plane {
         ++count;
     }
 
-    // This plane of `from` into the luma of `to`, a picture of its size.
+    // Copies this chroma plane from `from` into the luma plane of grayscale picture `to`.
     void copy(const VmafPicture& from, VmafPicture& to) const {
         const auto* source = static_cast<const std::uint8_t*>(from.data[index]);
         auto* target = static_cast<std::uint8_t*>(to.data[0]);
@@ -74,18 +74,17 @@ struct ChromaVmaf::Plane {
 };
 
 bool chroma_vmaf_fits_gpu(int bit_depth, const std::string& model) {
-    return bit_depth <= 10 && !gpu_models(true, false, model).empty();  // none for a model file
+    return bit_depth <= 10 && !gpu_models(true, false, model).empty();  // custom model files are CPU-only
 }
 
 ChromaVmaf::ChromaVmaf(int width, int height, int bit_depth, const std::string& model,
                        const std::vector<std::string>& keys, int n_subsample, int threads) {
     const Libvmaf& library = libvmaf();
-    const int chroma_width = width / 2;  // as libvmaf's 4:2:0 pictures hold them
+    const int chroma_width = width / 2;  // matches libvmaf's 4:2:0 chroma dimensions
     const int chroma_height = height / 2;
     const int cpu_threads = keys.empty() ? 0 : (std::max(0, threads) + static_cast<int>(keys.size()) - 1) /
                                                    static_cast<int>(keys.size());
-    // A pair for each thread and one being filled: a plane of a 4K picture is
-    // 4 MB at most.
+    // One pair per worker thread plus one in-flight (<= 4 MB per 4K chroma plane).
     const auto pictures = static_cast<unsigned>(2 * (std::max(1, cpu_threads) + 1));
     for (const std::string& key : keys) {
         auto plane = std::make_unique<Plane>(library, key, plane_of_key(key));

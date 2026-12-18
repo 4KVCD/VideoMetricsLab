@@ -20,15 +20,14 @@ namespace vml {
 
 namespace {
 
-// CUDA's driver API, as far as the uploads use it: part of NVIDIA's driver,
-// which libvmaf loads too. Its types as cuda.h declares them.
+// Minimal CUDA driver API declarations needed for frame uploads (matching cuda.h).
 using CudaResult = int;
 using CudaDevice = int;
 using CudaContext = struct CUctx_st*;
 using CudaStream = struct CUstream_st*;
 using CudaDevicePointer = unsigned long long;
 
-// CUDA_MEMCPY2D: a copy of a rectangle of memory, with CUDA's names.
+// Mirrors CUDA_MEMCPY2D layout and field names.
 struct CudaCopy2D {
     std::size_t srcXInBytes = 0;
     std::size_t srcY = 0;
@@ -52,7 +51,7 @@ constexpr unsigned memory_host = 1, memory_device = 2;  // CU_MEMORYTYPE_HOST, C
 constexpr unsigned host_alloc_portable = 1;              // CU_MEMHOSTALLOC_PORTABLE
 constexpr unsigned stream_non_blocking = 1;              // CU_STREAM_NON_BLOCKING
 
-// The driver's library and the functions of it the uploads call.
+// Dynamically loaded NVIDIA CUDA driver entry points used for frame uploads.
 struct CudaDriver {
     explicit CudaDriver(platform::DynamicLibrary loaded)
         : library(std::move(loaded)),
@@ -87,12 +86,11 @@ struct CudaDriver {
     CudaResult (*stream_destroy)(CudaStream stream);
     CudaResult (*copy_2d_async)(const CudaCopy2D* copy, CudaStream stream);
     CudaResult (*stream_synchronize)(CudaStream stream);
-    // Windows' drivers only: nullptr elsewhere.
+    // Windows-only; null on other platforms.
     CudaResult (*device_luid)(char* luid, unsigned* node_mask, CudaDevice device);
 };
 
-// The driver, loaded the first time it is asked for. Throws LibvmafError
-// when it cannot be (no NVIDIA driver).
+// Loads the CUDA driver library on first use, or throws LibvmafError if unavailable.
 const CudaDriver& cuda_driver() {
     try {
 #ifdef _WIN32
@@ -113,12 +111,12 @@ void check_cuda(CudaResult error, const std::string& what) {
     }
 }
 
-// The GPU address of a libvmaf picture's luma plane.
+// Returns the CUDA device pointer of a libvmaf picture's luma plane.
 std::uint64_t luma_address(const VmafPicture& picture) {
     return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(picture.data[0]));
 }
 
-// Copies `rows` rows of `row_bytes` from `plane` to `target`, rows packed.
+// Copies `rows` x `row_bytes` from `plane` into contiguous packed memory at `target`.
 void pack_plane(Plane plane, std::size_t rows, std::size_t row_bytes, std::uint8_t* target) {
     if (plane.stride == static_cast<std::ptrdiff_t>(row_bytes)) {
         std::memcpy(target, plane.data, rows * row_bytes);
@@ -132,19 +130,14 @@ void pack_plane(Plane plane, std::size_t rows, std::size_t row_bytes, std::uint8
 
 }  // namespace
 
-// Copies frames' luma from system memory into libvmaf's pictures on the GPU, through one page-locked buffer per side,
-// allocated once, on a CUDA stream of its own.
+// Uploads host luma planes into libvmaf GPU pictures via one reusable pinned staging buffer
+// per side on a dedicated non-blocking CUDA stream.
 //
-// This is faster than libvmaf's own handling of frames in system memory (a
-// pool of CPU pictures, each uploaded from pageable memory when it is read):
-// about 330 4K 10-bit pairs a second on an RTX 5090, against about 180.
-// libvmaf's page-locked pictures (HOST_PINNED) are no
-// faster, because each fetch allocates, locks and zeroes a new one, which
-// takes 9 ms per 4K pair.
+// Significantly faster than libvmaf's pageable host uploads (~330 vs ~180 4K 10-bit pairs/s
+// on an RTX 5090). libvmaf's own HOST_PINNED pool is no faster because it allocates, locks,
+// and zeroes a fresh buffer per fetch (~9 ms per 4K pair).
 //
-// It works in libvmaf's CUDA context, the primary context of its GPU, which
-// is made current around each use (Current) because the frames arrive on
-// the caller's thread.
+// Operates in libvmaf's primary CUDA context, pushed via RAII `Current` on the caller thread.
 class CudaUpload {
 public:
     CudaUpload(int width, int height, int sample, int device)
@@ -156,8 +149,7 @@ public:
         check_cuda(cu_.primary_retain(&context_, device_), "Taking the GPU");
         try {
             const Current current(*this);
-            // Non-blocking: waited for by itself, not with libvmaf's own work
-            // (which a wait for the whole context would wait for too).
+            // Non-blocking stream so synchronizing waits only on uploads, not on libvmaf's work.
             check_cuda(cu_.stream_create(&stream_, stream_non_blocking), "Starting the upload");
             for (void*& buffer : staging_) {
                 check_cuda(cu_.host_alloc(&buffer, luma_bytes(), host_alloc_portable),
@@ -173,7 +165,7 @@ public:
     CudaUpload(const CudaUpload&) = delete;
     CudaUpload& operator=(const CudaUpload&) = delete;
 
-    // libvmaf's CUDA context, current on this thread while this lives.
+    // RAII guard that pushes libvmaf's primary CUDA context onto the current thread.
     class Current {
     public:
         explicit Current(CudaUpload& upload) : cu_(upload.cu_) {
@@ -190,23 +182,21 @@ public:
         const CudaDriver& cu_;
     };
 
-    // The bytes of a luma plane, its rows packed, and of one of its rows.
+    // Packed byte sizes of a full luma plane and one row.
     std::size_t luma_bytes() const { return row_bytes_ * rows_; }
     std::size_t row_bytes() const { return row_bytes_; }
 
-    // The page-locked memory of `side` (0 the source, 1 the test video),
-    // to write a luma plane into, its rows packed, for send_staged.
+    // Returns the pinned staging buffer for `side` (0 = source, 1 = test) for send_staged().
     std::uint8_t* staging(int side) { return static_cast<std::uint8_t*>(staging_.at(static_cast<std::size_t>(side))); }
 
-    // Starts copying `luma` to the GPU picture at `address`, whose rows are
-    // `pitch` bytes apart. Call wait() before sending on the same side
-    // again. Only with Current alive.
+    // Packs `luma` into staging and queues an async 2D copy to GPU `address` (`pitch` bytes/row).
+    // Requires `Current` on stack; call wait() before reusing `side`.
     void send(int side, Plane luma, std::uint64_t address, std::int64_t pitch) {
         pack_plane(luma, rows_, row_bytes_, staging(side));
         send_staged(side, address, pitch);
     }
 
-    // As send, for a plane already written into staging(side).
+    // Queues an async 2D copy from data already written into staging(side).
     void send_staged(int side, std::uint64_t address, std::int64_t pitch) {
         CudaCopy2D copy;
         copy.srcMemoryType = memory_host;
@@ -220,15 +210,14 @@ public:
         check_cuda(cu_.copy_2d_async(&copy, stream_), "Uploading a frame");
     }
 
-    // Waits until the copies started have finished.
+    // Blocks until all queued async uploads finish.
     void wait() { check_cuda(cu_.stream_synchronize(stream_), "Uploading a frame"); }
 
-    // wait() where an error is already on its way: the copies' memory is
-    // not given back before they have ended.
+    // No-throw wait for error unwind paths so staging memory isn't freed while DMA is in flight.
     void wait_quietly() { cu_.stream_synchronize(stream_); }
 
 private:
-    // Frees the buffers and the stream, and releases the GPU's context.
+    // Synchronizes and frees the stream, pinned buffers, and primary context reference.
     void close() {
         if (context_ == nullptr) {
             return;
@@ -265,9 +254,7 @@ std::string cuda_library_build() { return "libvmaf-fast " + libvmaf_fast_version
 
 namespace {
 
-// CUDA's GPUs, in its order (CUDA_VISIBLE_DEVICES's, else the fastest
-// first), with their LUIDs where the driver says them (Windows'); none where
-// CUDA cannot start.
+// Enumerates CUDA GPUs in driver order (respecting CUDA_VISIBLE_DEVICES) with Windows LUIDs.
 std::vector<CudaGpu> cuda_gpus() {
     std::vector<CudaGpu> gpus;
     try {
@@ -290,7 +277,7 @@ std::vector<CudaGpu> cuda_gpus() {
                     std::memcpy(&gpu.luid, luid.data(), sizeof(gpu.luid));
                 }
             }
-            gpus.push_back(std::move(gpu));  // a place kept, so that the others keep their numbers
+            gpus.push_back(std::move(gpu));  // Preserve ordinal indexing even if a query failed.
         }
     } catch (const LibvmafError&) {
         // No NVIDIA driver: no CUDA GPUs.
@@ -325,8 +312,7 @@ CudaScorer::CudaScorer(int width, int height, int bit_depth,
         throw LibvmafError("the bundled libvmaf has no CUDA code");
     }
     const VmafConfiguration configuration{VMAF_LOG_LEVEL_ERROR, 0, step_, 0, 0};
-    // When vmaf_init fails it frees the context it made but leaves the
-    // pointer to it set, so the context is only kept once it has started.
+    // On failure, vmaf_init frees the context without clearing the pointer; assign only on success.
     VmafContext* context = nullptr;
     check_libvmaf(library_.init(&context, configuration), "Starting libvmaf");
     context_ = context;
@@ -336,7 +322,7 @@ CudaScorer::CudaScorer(int width, int height, int bit_depth,
             throw LibvmafError("the GPU chosen is not one CUDA lists");
         }
         device_ = *device;
-        // libvmaf takes CUDA's first GPU unless given a context on another.
+        // libvmaf defaults to CUDA device 0 unless given an explicit primary context.
         if (device_ != 0) {
             const CudaDriver& cu = cuda_driver();
             check_cuda(cu.init(0), "Starting CUDA");
@@ -347,14 +333,13 @@ CudaScorer::CudaScorer(int width, int height, int bit_depth,
             device_handle_ = handle;
             device_context_ = primary;
         }
-        // libvmaf keeps a copy of the state; the state itself, a few bytes,
-        // is never freed, as in libvmaf's own vmaf tool.
+        // libvmaf copies the state internally; the small VmafCudaState struct is intentionally
+        // leaked, matching libvmaf's own vmaf CLI.
         VmafCudaState* state = nullptr;
         check_libvmaf(library_.cuda_state_init(&state, VmafCudaConfiguration{device_context_}), "Starting CUDA");
         check_libvmaf(library_.cuda_import_state(context_, state), "Starting CUDA");
         for (const auto& [name, version] : models) {
-            // Loading a model can fail after making it, and leaves it set; it
-            // is then destroyed like a loaded one.
+            // model_load can fail after allocating `model`; register it first so close() frees it.
             VmafModel* model = nullptr;
             VmafModelConfig config{name.c_str(), 0};
             const int error = library_.model_load(&model, &config, version.c_str());
@@ -364,8 +349,7 @@ CudaScorer::CudaScorer(int width, int height, int bit_depth,
             check_libvmaf(error, "Loading the " + version + " model");
             check_libvmaf(library_.use_features_from_model(context_, model), "Setting up " + version);
         }
-        // libvmaf's pictures in GPU memory, filled by NVIDIA's decoder, or
-        // by the upload from frames in system memory.
+        // Preallocate GPU picture buffers filled either by NVDEC or CudaUpload.
         VmafCudaPictureConfiguration pictures{};
         pictures.pic_params.w = static_cast<unsigned>(width);
         pictures.pic_params.h = static_cast<unsigned>(height);
@@ -381,8 +365,7 @@ CudaScorer::CudaScorer(int width, int height, int bit_depth,
         close();
         throw;
     }
-    // A frame as FFmpeg writes it: the luma plane, then the chroma planes,
-    // whose size FFmpeg rounds up for an odd width or height.
+    // Packed YUV420 frame size matching FFmpeg's odd-dimension chroma rounding.
     frame_bytes_ = PackedFrame(width, height, bit_depth).bytes();
 }
 
@@ -435,9 +418,7 @@ void CudaScorer::add_planes(const FramePlanes& reference, const FramePlanes& dis
     CudaUpload& upload = *upload_;
     const CudaUpload::Current current(upload);
     add_pictures([&](VmafPicture& source, VmafPicture& test) {
-        // Both copies run at the same time, and the wait covers both. When
-        // one cannot start, the other's is waited for before its picture
-        // goes back to the pool.
+        // Queue both async uploads, then synchronize once; wait quietly on throw before releasing pictures.
         try {
             upload.send(0, reference[0], luma_address(source), source.stride[0]);
             upload.send(1, distorted[0], luma_address(test), test.stride[0]);
@@ -451,8 +432,7 @@ void CudaScorer::add_planes(const FramePlanes& reference, const FramePlanes& dis
 
 void CudaScorer::add_decoded(const Decoded& reference, const Decoded& distorted) {
     if (reference.copy && distorted.copy) {
-        // Both on the GPU: no upload, and NVIDIA's decoder makes the
-        // context current itself.
+        // Both frames are already on GPU; NVDEC manages its own CUDA context.
         add_pictures([&](VmafPicture& source, VmafPicture& test) {
             reference.copy(luma_address(source), source.stride[0]);
             distorted.copy(luma_address(test), test.stride[0]);
@@ -463,8 +443,7 @@ void CudaScorer::add_decoded(const Decoded& reference, const Decoded& distorted)
         throw LibvmafError("this scorer takes pictures in GPU memory only");
     }
     CudaUpload& upload = *upload_;
-    // A picture copied on the GPU, or written into the side's page-locked
-    // memory and uploaded from it.
+    // Either copy directly on GPU or stage into pinned host memory and upload.
     const auto give = [&upload](const Decoded& side, int index, VmafPicture& picture) {
         if (side.copy) {
             side.copy(luma_address(picture), picture.stride[0]);
@@ -521,8 +500,7 @@ CudaProbe probe_cuda() {
     }
     try {
         const char* version = libvmaf().version();
-        // Small frames with flat, smooth and textured areas, the test video's
-        // blurred, noisy and sharpened in turn: the Vulkan probe's own.
+        // Reuse the Vulkan probe's synthetic test frames (flat, smooth, and textured regions).
         constexpr int width = 256, height = 144;
         const VulkanProbeFrames frames = vulkan_probe_frames(8, 3, width, height);
         CudaScorer scorer(width, height, 8, {{"vmaf", "vmaf_v0.6.1"}});

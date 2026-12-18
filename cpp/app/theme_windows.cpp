@@ -1,5 +1,4 @@
-// What Windows asks of the window's look: its Text size and its contrast
-// theme's colours.
+// Windows OS accessibility queries: Text size scaling and high-contrast colors.
 #include "theme.h"
 
 #include <QColor>
@@ -16,9 +15,9 @@ double system_text_scale() {
     DWORD size = sizeof(percent);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", RRF_RT_REG_DWORD,
                      nullptr, &percent, &size) == ERROR_SUCCESS) {
-        return std::clamp(static_cast<double>(percent), 100.0, 225.0) / 100.0;  // Settings' range
+        return std::clamp(static_cast<double>(percent), 100.0, 225.0) / 100.0;  // Windows Settings range
     }
-    return 1.0;  // never set: 100 %
+    return 1.0;  // default 100% when unset
 }
 
 std::optional<SystemColours> system_contrast() {

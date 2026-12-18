@@ -20,7 +20,7 @@ namespace {
 constexpr int swatch_width = 32;
 constexpr int swatch_height = 16;
 
-// A swatch on the graph's background, drawn by `draw` at `ratio`.
+// Renders a swatch pixmap at `ratio` DPR over `background`.
 QPixmap swatch(qreal ratio, const QColor& background, const std::function<void(QPainter&)>& draw) {
     QPixmap pixmap(QSize(swatch_width, swatch_height) * ratio);
     pixmap.setDevicePixelRatio(ratio);
@@ -31,8 +31,7 @@ QPixmap swatch(qreal ratio, const QColor& background, const std::function<void(Q
     return pixmap;
 }
 
-// The scores' line, as the graph draws a stretch of it, its dashes too
-// (ChartWidget::draw_series).
+// Draws a sample score curve matching ChartWidget::draw_series (including dashes).
 void draw_line(QPainter& painter, const VideoLook& look) {
     QPen pen(look.color, 1.5);
     const std::vector<double> dashes = dash_pattern(look.dash);
@@ -45,7 +44,7 @@ void draw_line(QPainter& painter, const VideoLook& look) {
     painter.drawPolyline(points, static_cast<int>(std::size(points)));
 }
 
-// A worst frame's dot on it.
+// Draws a worst-frame marker dot.
 void draw_dot(QPainter& painter, const QColor& colour, QPointF at) {
     painter.setPen(Qt::NoPen);
     painter.setBrush(colour);
@@ -67,7 +66,7 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
     rows->setVerticalSpacing(6);
     layout->addLayout(rows);
 
-    // The graph's background, shading and cursor, as ChartWidget draws them.
+    // Use the active chart theme colors for background, highlight, and crosshair.
     const theme::ChartColours colours = theme::chart_colours();
     const qreal ratio = devicePixelRatioF();
     const auto add = [&](const QPixmap& pixmap, const QString& text) {
@@ -98,13 +97,13 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);
-                   p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);  // shaded twice, as the graph does
+                   p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);  // Double-shaded like the graph.
                    draw_line(p, graph.line);
                }),
         app::tr("Shaded twice: the weak segment selected in Weak segments."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
-                   // A frame selected has its dot on the line across.
+                   // Selected frame dot on the vertical crosshair.
                    draw_line(p, graph.line);
                    draw_dot(p, graph.selected_dot, {16.5, 8});
                    p.setPen(QPen(colours.crosshair, 1));
@@ -120,7 +119,7 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
         theme::style(note, "color: {muted};");
         layout->addWidget(note);
     }
-    setMaximumWidth(fontMetrics().averageCharWidth() * 56);  // the lines wrapped, not one long row
+    setMaximumWidth(fontMetrics().averageCharWidth() * 56);  // Wrap descriptions to a readable width.
 }
 
 void GraphLegend::open_under(QWidget* anchor) {

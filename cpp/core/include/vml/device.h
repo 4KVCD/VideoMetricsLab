@@ -1,8 +1,6 @@
-// The CPU or the GPU: where a metric is set to run (PerceptualBackends), where a
-// pass ran (PassTiming::on), what a speed was measured on (SpeedSample), a
-// task's queue and what it waits for (task_plan.h). Written as text only at
-// its boundaries, in the words it has always been written in: "cpu" and "gpu"
-// (the run record, the speed history, the child processes' requests).
+// Execution device enum (CPU or GPU) used for metric routing, pass timing,
+// speed history, and task scheduling. Serialized as "cpu" or "gpu" at I/O
+// boundaries (run records, speed history, and child-process requests).
 #pragma once
 
 #include <map>
@@ -17,10 +15,10 @@ namespace vml {
 
 enum class Device { cpu, gpu };
 
-// As files and logs write it: "cpu" or "gpu".
+// Serialized name for a Device ("cpu" or "gpu").
 constexpr std::string_view device_text(Device device) { return device == Device::gpu ? "gpu" : "cpu"; }
 
-// The device device_text() writes as `text`; nothing for other text.
+// Parses a Device name produced by device_text(), or std::nullopt.
 constexpr std::optional<Device> device_named(std::string_view text) {
     for (const Device device : {Device::cpu, Device::gpu}) {
         if (text == device_text(device)) {
@@ -30,8 +28,7 @@ constexpr std::optional<Device> device_named(std::string_view text) {
     return std::nullopt;
 }
 
-// JSON holds a device as its words (device_text), never as a number; reading
-// other text throws std::invalid_argument.
+// JSON serialization using "cpu"/"gpu" strings (throws std::invalid_argument on unknown text).
 inline void to_json(nlohmann::json& json, Device device) { json = device_text(device); }
 inline void from_json(const nlohmann::json& json, Device& device) {
     const std::string text = json.get<std::string>();
@@ -42,8 +39,7 @@ inline void from_json(const nlohmann::json& json, Device& device) {
     device = *named;
 }
 
-// Where SSIMULACRA2 and Butteraugli are each set to run (the GPU where not
-// given).
+// Per-metric device selection for SSIMULACRA2 and Butteraugli (defaults to GPU if absent).
 using PerceptualBackends = std::map<std::string, Device, std::less<>>;
 
 }  // namespace vml

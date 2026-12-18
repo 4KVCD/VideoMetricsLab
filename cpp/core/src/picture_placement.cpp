@@ -9,9 +9,9 @@ namespace vml {
 
 namespace {
 
-// One axis of unscaled_places: where the test's picture (`size` long, at
-// `test_start` in a test frame `test_frame` long) may start in the source's
-// frame (`source_frame` long), whose box is `box_size` long at `box_start`.
+// Computes candidate start offsets along one axis for unscaled_places() where the
+// test crop (`size` at `test_start` in `test_frame`) may align inside `source_frame`
+// around `source_box`.
 std::vector<int> picture_starts(int source_frame, int test_frame, int box_start, int box_size, int test_start,
                                 int size) {
     int first = 0;
@@ -27,11 +27,10 @@ std::vector<int> picture_starts(int source_frame, int test_frame, int box_start,
     } else {
         return {};
     }
-    // The test's whole frame within the source's: the encode was cut from it
+    // Keep the test frame within the source frame bounds.
     first = std::max(first, test_start);
     last = std::min(last, source_frame - test_frame + test_start);
-    // The lines cut from the source when the encode was made are even
-    // (FFmpeg's crop and HandBrake's round them so for 4:2:0)
+    // Step by 2 pixels (FFmpeg and HandBrake round 4:2:0 crop offsets to even lines).
     std::vector<int> starts;
     for (int start = first + ((first - test_start) & 1); start <= last; start += 2) {
         starts.push_back(start);
@@ -39,17 +38,14 @@ std::vector<int> picture_starts(int source_frame, int test_frame, int box_start,
     return starts;
 }
 
-// What one picture's samples are weighed by for one output sample, on one
-// axis: from `first` on, one weight each.
+// 1D resampling kernel weights starting at input sample `first`.
 struct Taps {
     int first = 0;
     std::vector<float> weights;
 };
 
-// The taps that scale `size` samples from `start` to `scaled` samples: each
-// output the average of the input it covers, partial samples weighed by the
-// part covered (an area filter), or, where the input is the smaller, the
-// input interpolated at its centre.
+// Builds 1D resampling taps from `size` samples at `start` to `scaled` samples:
+// area averaging when downscaling, linear interpolation when upscaling.
 std::vector<Taps> scaling_taps(int start, int size, int scaled) {
     std::vector<Taps> taps(static_cast<std::size_t>(scaled));
     const double step = static_cast<double>(size) / scaled;
@@ -78,7 +74,7 @@ std::vector<Taps> scaling_taps(int start, int size, int scaled) {
     return taps;
 }
 
-// `place` of `picture` scaled to `width` x `height`: rows first, then columns.
+// Separably scales `place` of `picture` to `width` x `height` (horizontal then vertical).
 std::vector<float> scaled_part(const LumaPicture& picture, const CropBox& place, int width, int height) {
     const std::vector<Taps> across = scaling_taps(place.x, place.w, width);
     const std::vector<Taps> down = scaling_taps(place.y, place.h, height);
@@ -109,10 +105,8 @@ std::vector<float> scaled_part(const LumaPicture& picture, const CropBox& place,
     return scaled;
 }
 
-// The mean absolute difference between `place` of `source` and `crop` of
-// `test`: every second sample of each second line where they are one size
-// (enough to tell places a line apart), else every sample of the crop against
-// the place scaled to it.
+// Mean absolute luma difference between `place` in `source` and `crop` in `test`:
+// 2x2 subsampled when sizes match, or full-resolution after scaling `place` otherwise.
 double difference(const LumaPicture& source, const CropBox& place, const LumaPicture& test, const CropBox& crop) {
     const auto test_sample = [&test, &crop](int x, int y) {
         return test.luma[static_cast<std::size_t>(crop.y + y) * test.width + crop.x + x];
@@ -140,9 +134,8 @@ double difference(const LumaPicture& source, const CropBox& place, const LumaPic
     return sum / (static_cast<double>(crop.w) * crop.h);
 }
 
-// Whether `crop` of `picture` has detail enough to tell places apart: its
-// luma's standard deviation (every second sample of each second line) at
-// least 2 levels. A dark or flat picture fits every place alike.
+// Returns true if `crop` has enough luma variance (stddev >= 2) to distinguish
+// candidate placements; flat or dark frames match every placement equally.
 bool has_detail(const LumaPicture& picture, const CropBox& crop) {
     constexpr double least_deviation = 2.0;
     double sum = 0;
@@ -200,8 +193,8 @@ std::vector<CropBox> shifted_places(int source_width, int source_height, int tes
         test_picture.h != source_box.h) {
         return {};
     }
-    // One axis: the starts other than the box's, the lines cut from the
-    // source even (as picture_starts), the test's frame within the source's.
+    // Candidate offsets along one axis other than `box_start`, stepping by 2 pixels
+    // within source frame bounds (matching picture_starts()).
     const auto others = [](int source_frame, int test_frame, int box_start, int test_start) {
         const int first = std::max(box_start - deepest_cut, test_start);
         const int last = std::min(box_start + deepest_cut, source_frame - test_frame + test_start);
@@ -228,7 +221,7 @@ std::optional<PictureShift> picture_shift(const CropBox& source_box, const CropB
     if (source_crop.w != test_crop.w || source_crop.h != test_crop.h || source_box.w <= 0 || source_box.h <= 0) {
         return std::nullopt;
     }
-    // The test's frame in the source's lines
+    // Position of the test frame's origin in source frame coordinates.
     const int left = source_crop.x - test_crop.x;
     const int top = source_crop.y - test_crop.y;
     PictureShift shift;
@@ -252,20 +245,20 @@ std::vector<CropBox> scaled_places(int source_width, int source_height, int test
         (test_width == source_width && test_height == source_height)) {
         return {};
     }
-    constexpr double whole_frame_rounding = 1.0;  // a whole frame scaled, its size rounded to even samples
-    constexpr double box_rounding = 2.0;          // a box scaled and rounded so, with a sample to spare
+    constexpr double whole_frame_rounding = 1.0;  // tolerance for a scaled whole frame rounded to even dimensions
+    constexpr double box_rounding = 2.0;          // tolerance for a scaled crop box rounded to even dimensions
     const double frame_error = shape_error(source_width, source_height, test_width, test_height);
     const double box_error = shape_error(source_box.w, source_box.h, test_width, test_height);
     if (box_error > box_rounding) {
         return {};
     }
-    if (frame_error <= whole_frame_rounding) {  // bars too thin to tell from the frame's shape alone
+    if (frame_error <= whole_frame_rounding) {  // bars too thin to distinguish from aspect ratio alone
         return {CropBox{source_width, source_height, 0, 0}, source_box};
     }
     if (box_error >= frame_error) {
         return {};
     }
-    // The box grown by a thin edge to one side, on either axis or both
+    // Try expanding the box by `thin_edge` on each side (either axis or both).
     struct Span {
         int start, size;
     };
@@ -294,13 +287,13 @@ std::vector<CropBox> scaled_places(int source_width, int source_height, int test
 std::optional<std::size_t> place_shown(const std::vector<LumaPicture>& source, const std::vector<LumaPicture>& test,
                                        const CropBox& test_crop, const std::vector<CropBox>& places,
                                        bool box_unless_each_shows) {
-    constexpr double clearly_least = 0.75;  // the least a quarter below the next
-    constexpr double clear_of_most = 0.5;   // and half the median, among more than two
+    constexpr double clearly_least = 0.75;  // best must be at least 25% below the runner-up
+    constexpr double clear_of_most = 0.5;   // and at most half the median when > 2 candidates
     if (places.empty() || source.size() != test.size()) {
         return std::nullopt;
     }
     std::vector<double> differences(places.size(), 0.0);
-    std::vector<std::size_t> each_least;  // each picture's own least, in order
+    std::vector<std::size_t> each_least;  // winning placement index for each detailed frame
     int pictures = 0;
     for (std::size_t index = 0; index < test.size(); ++index) {
         if (!inside(test_crop, test[index]) || !has_detail(test[index], test_crop)) {
@@ -332,7 +325,7 @@ std::optional<std::size_t> place_shown(const std::vector<LumaPicture>& source, c
     if (clear && box_unless_each_shows && chosen != 0 &&
         (pictures < 2 || std::any_of(each_least.begin(), each_least.end(),
                                      [chosen](std::size_t its) { return its != chosen; }))) {
-        return std::nullopt;  // not shown by each: the box
+        return std::nullopt;  // frames disagree on a non-default placement: keep default box
     }
     return clear ? std::optional(chosen) : std::nullopt;
 }

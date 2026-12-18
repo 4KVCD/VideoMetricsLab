@@ -1,13 +1,9 @@
-// ChildProcess on Linux and macOS: posix_spawnp with pipes, in a process
-// group of its own, so that terminate() ends the program and whatever it
-// started together (or, in a process that start_programs_in_this_group()
-// was called in, in that process's group, which its parent ends).
-//
-// However this process ends -- a crash or a Force Quit too -- the groups of
-// the programs it leaves running end with it, as a Windows job's programs
-// do: a reaper (a shell started with the first of them) is told of each
-// group as it starts and ends, and ends those still listed when this
-// process's end of their pipe closes, which the system does as it ends.
+// POSIX ChildProcess implementation via posix_spawnp.
+// Each child runs in its own process group so terminate() kills its entire
+// subtree (unless start_programs_in_this_group() was called in an isolated
+// worker). A helper `/bin/sh` reaper watches a pipe from this process and
+// SIGKILLs all active process groups if this process dies unexpectedly,
+// matching Windows Job Object KILL_ON_JOB_CLOSE semantics.
 #include "vml/platform/process.h"
 
 #include <fcntl.h>
@@ -42,7 +38,7 @@ namespace {
     throw ProcessError(what + " (" + std::strerror(error) + ")");
 }
 
-// A file descriptor, closed when it goes.
+// RAII wrapper for a POSIX file descriptor.
 class Descriptor {
 public:
     Descriptor() = default;
@@ -73,8 +69,7 @@ struct Pipe {
     Descriptor write;
 };
 
-// A pipe of this process's own: a program gets its copy of an end made in the
-// spawn.
+// Creates a private FD_CLOEXEC pipe; child inheritance is configured explicitly during spawn.
 Pipe make_pipe() {
     int ends[2];
     if (!make_private_pipe(ends)) {
@@ -83,13 +78,12 @@ Pipe make_pipe() {
     return Pipe{Descriptor(ends[0]), Descriptor(ends[1])};
 }
 
-// Whether programs join this process's group (start_programs_in_this_group).
+// If true, spawned children join this process's group (start_programs_in_this_group()).
 std::atomic<bool> programs_in_this_group{false};
 
-// The reaper's script: it keeps the groups it is told of ("+ID" a line, "-ID"
-// gone), and when its input ends ends those left. The signals a terminal or a
-// logout sends are ignored: only the end of its input ends it. POSIX sh, as
-// macOS's /bin/sh (bash) and Debian's (dash) both run it.
+// POSIX sh reaper script: reads "+<pgid>" / "-<pgid>" lines from stdin and
+// SIGKILLs all remaining process groups when stdin hits EOF (parent exited/crashed).
+// Ignores HUP/INT/TERM/PIPE so only stdin EOF triggers teardown.
 constexpr const char* reaper_script =
     "trap '' HUP INT TERM PIPE; groups=; "
     "while IFS= read -r line; do case $line in "
@@ -98,9 +92,9 @@ constexpr const char* reaper_script =
     "esac; done; "
     "for g in $groups; do kill -s KILL -- \"-$g\" 2>/dev/null; done";
 
-// This process's reaper: the write end of its input, never closed (its
-// closing must mean this process has ended), and its id. Not destroyed at
-// exit, when a program's destructor may still tell it of its group.
+// Process-wide reaper handle: `input` stays open until process exit so EOF
+// signals parent death. Intentionally leaked so late ChildProcess destructors
+// during shutdown can still unregister groups.
 struct Reaper {
     int input = -1;
     pid_t id = -1;
@@ -110,16 +104,14 @@ Reaper& reaper() {
     return *made;
 }
 
-// Starts the reaper, once; without it (no /bin/sh) programs start as before.
+// Spawns the reaper shell once; if `/bin/sh` fails, children still run without it.
 void start_reaper() {
-    // No other program gets an end: one holding the write end would keep the
-    // reaper from ever ending its groups.
+    // Keep both ends FD_CLOEXEC so no child holds the write end open after we exit.
     int ends[2];
     if (!make_private_pipe(ends)) {
         return;
     }
-    // A line that would wait fails at once (tell_reaper then ends the
-    // reaper), and one to a reaper gone fails instead of ending this process.
+    // Non-blocking + EPIPE so a stalled/dead reaper never blocks or kills us.
     fcntl(ends[1], F_SETFL, fcntl(ends[1], F_GETFL) | O_NONBLOCK);
     fail_writes_without_reader(ends[1]);
     posix_spawn_file_actions_t actions;
@@ -127,9 +119,8 @@ void start_reaper() {
     posix_spawn_file_actions_adddup2(&actions, ends[0], STDIN_FILENO);
     posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
-    // None of this process's other descriptors (another program's pipe would
-    // last as long as the reaper), in a group of its own, which a terminal's
-    // Ctrl+C or a program's group does not reach.
+    // Close all other fds and place the reaper in its own process group so
+    // terminal Ctrl+C or child group kills do not hit it.
     short flags = POSIX_SPAWN_SETPGROUP;
 #ifdef __APPLE__
     flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -142,7 +133,7 @@ void start_reaper() {
     posix_spawnattr_setpgroup(&attributes, 0);
     char shell[] = "/bin/sh";
     char option[] = "-c";
-    char* argv[] = {shell, option, const_cast<char*>(reaper_script), nullptr};  // not written to
+    char* argv[] = {shell, option, const_cast<char*>(reaper_script), nullptr};  // posix_spawn does not modify argv.
     pid_t id = -1;
     const int spawned = posix_spawn(&id, shell, &actions, &attributes, argv, environ);
     posix_spawn_file_actions_destroy(&actions);
@@ -156,36 +147,33 @@ void start_reaper() {
     reaper().id = id;
 }
 
-// Tells the reaper that the group `id` started ('+') or is gone ('-'); with
-// running_mutex held, so that it hears them in order. A line it cannot take
-// whole ends it: one lost could leave it a group that is gone, whose id
-// another process may then have.
+// Notifies the reaper that process group `id` started ('+') or ended ('-').
+// Must be called with running_mutex() held to preserve ordering. If a write
+// fails or is partial, kills the reaper so it cannot later kill a recycled PGID.
 void tell_reaper(char what, pid_t id) {
     Reaper& known = reaper();
     if (known.input < 0) {
         return;
     }
-    const std::string line = what + std::to_string(id) + "\n";  // shorter than PIPE_BUF: written whole or not
+    const std::string line = what + std::to_string(id) + "\n";  // < PIPE_BUF: atomic write.
     ssize_t written = -1;
     do {
         written = ::write(known.input, line.data(), line.size());
     } while (written < 0 && errno == EINTR);
     if (written != static_cast<ssize_t>(line.size())) {
-        kill(known.id, SIGKILL);  // never reaped here: its id stays ours
-        known.input = -1;         // left open: its end would end every group listed
+        kill(known.id, SIGKILL);  // Keep unreaped so its PID is not recycled.
+        known.input = -1;         // Keep pipe open so EOF does not trigger kills before SIGKILL lands.
     }
 }
 
-// How a program waitid found ended, rather than stopped (as macOS's waitid
-// says a program SIGSTOP stopped is, until SIGCONT).
+// Returns true if waitid() reported actual termination (not SIGSTOP, which
+// macOS waitid can report even with WEXITED).
 bool exited(const siginfo_t& info) {
     return info.si_code == CLD_EXITED || info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED;
 }
 
-// The programs started and not yet reaped, and whether each leads a group
-// of its own, for end_programs_now. Never destroyed, as the reaper: a
-// program let go of by a thread still waiting for it as this process exits
-// (run_isolated's child left to end on its own) is reaped through them.
+// Tracks live child PIDs -> own_group flag for end_programs_now(). Intentionally
+// leaked so detached threads reaping children during shutdown remain safe.
 std::mutex& running_mutex() {
     static std::mutex* const mutex = new std::mutex;
     return *mutex;
@@ -195,7 +183,7 @@ std::map<pid_t, bool>& running_programs() {
     return *running;
 }
 
-// An exit status as one number: the exit code, or minus the signal that ended the program.
+// Converts waitpid status to a single int: exit code (>= 0) or -signal (< 0).
 int exit_code_of(int status) {
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
@@ -210,24 +198,22 @@ int exit_code_of(int status) {
 
 struct ChildProcess::State {
     pid_t id = -1;
-    bool own_group = true;  // the leader of a group of its own, which signals reach as one
+    bool own_group = true;  // True when child leads its own process group.
     std::mutex wait_mutex;
     bool ended = false;
     int exit_code = -1;
-    // suspend() has stopped its process group, with `holds` calls not yet
-    // let go; `hold_mutex` guards both.
+    // Reference-counted suspend() state, guarded by `hold_mutex`.
     std::mutex hold_mutex;
     int holds = 0;
     bool stopped = false;
-    // The writing end of the program's standard input (stop_by_input), until
-    // ask_to_stop closes it; `asked` once it has, at `asked_time`. Guarded by hold_mutex.
+    // Write end of stop_by_input stdin pipe and ask_to_stop() timestamp (guarded by hold_mutex).
     Descriptor stop_input;
     bool asked = false;
     std::chrono::steady_clock::time_point asked_time;
     Descriptor output;
     std::string unread;
     bool output_ended = false;
-    int output_error = 0;  // output_error()
+    int output_error = 0;  // errno from failed stdout read (0 on clean EOF).
 
     std::thread error_reader;
     std::mutex error_mutex;
@@ -235,13 +221,10 @@ struct ChildProcess::State {
     std::string error_text;
     bool error_ended = false;
 
-    // Reaps the program if it has ended (or, with `block`, once it has).
-    // The leader of a group of its own takes the rest of its group with it:
-    // what it started and left running (FFmpeg, after a crash) is ended
-    // first, while its id, the group's, is still its own (not yet reaped).
-    // A program stopped (suspend) is not ended, though macOS's waitid says
-    // so too. Waiting holds no lock: suspend(), resume() and terminate() may
-    // be what lets it end.
+    // Reaps the child if it has exited (blocking until exit if `block` is true).
+    // Uses waitid(WNOWAIT) before reaping so orphaned grandchildren in the same
+    // process group can be SIGKILLed while the leader's PID/PGID cannot be recycled.
+    // Releases wait_mutex while blocking so suspend()/resume()/terminate() can proceed.
     bool reap(bool block) {
         std::unique_lock lock(wait_mutex);
         while (true) {
@@ -258,11 +241,11 @@ struct ChildProcess::State {
                 return ended;
             }
             if (waited < 0) {
-                finish(false, block);  // waitid cannot wait for it: waitpid says, as before
+                finish(false, block);  // Fall back to waitpid if waitid fails.
                 return ended;
             }
             if (!block) {
-                return false;  // running, or stopped
+                return false;  // Still running or SIGSTOPped.
             }
             lock.unlock();
             info = siginfo_t{};
@@ -270,16 +253,14 @@ struct ChildProcess::State {
                 waited = waitid(P_PID, static_cast<id_t>(id), &info, WEXITED | WNOWAIT);
             } while (waited < 0 && errno == EINTR);
             if (waited == 0 && info.si_pid == id && !exited(info)) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));  // stopped: again once it may run
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));  // macOS waitid returned for SIGSTOP.
             }
-            lock.lock();  // another thread may have reaped it meanwhile
+            lock.lock();  // Re-check `ended` in case another thread reaped it.
         }
     }
 
-    // Reaps the program, with wait_mutex held, once waitid saw it end
-    // (`seen`), or to learn what waitpid says (waiting, with `block`) when
-    // waitid could not wait. Its group is ended and the reaper told before
-    // the leader is reaped: until then its id cannot be another process's.
+    // Kills remaining process-group members, notifies the reaper, and reaps the
+    // child with waitpid() (caller must hold wait_mutex).
     void finish(bool seen, bool block) {
         if (seen && own_group) {
             kill(-id, SIGKILL);
@@ -289,26 +270,23 @@ struct ChildProcess::State {
         int status = 0;
         const int options = seen || block ? 0 : WNOHANG;
         pid_t done = waitpid(id, &status, options);
-        while (done < 0 && errno == EINTR) {  // a signal (Ctrl+C) came while it waited
+        while (done < 0 && errno == EINTR) {  // Retry if interrupted by a signal (e.g. Ctrl+C).
             done = waitpid(id, &status, options);
         }
         if (done == id || (done < 0 && errno == ECHILD)) {
-            // ECHILD: reaped by something else, and so no longer ours to signal.
+            // ECHILD: already reaped externally; no longer safe to signal.
             ended = true;
             exit_code = done == id ? exit_code_of(status) : -1;
             const std::lock_guard running_lock(running_mutex());
             running_programs().erase(id);
             if (!seen && own_group) {
-                tell_reaper('-', id);  // only now known to be gone
+                tell_reaper('-', id);  // Unregister now that we know the child exited.
             }
         }
     }
 
-    // Sends `signal` to the program's process group: the program and what it
-    // started, which may run on after the program itself has ended. Only
-    // while the program is not reaped (running, or ended and waiting to be
-    // reaped), when its id -- the group's -- cannot belong to another
-    // process. Whether it was sent.
+    // Sends `signal` to the child's process group (or PID if not own_group) while
+    // unreaped so the PID/PGID cannot have been recycled. Returns false if already reaped.
     bool signal_group(int signal) {
         const std::lock_guard lock(wait_mutex);
         if (ended) {
@@ -328,8 +306,7 @@ struct ChildProcess::State {
 };
 
 ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, const ProcessOptions& options) {
-    // The program's, or nobody's if it does not start: closed here at the
-    // end, whichever way this ends.
+    // Always close this process's copies of inherited_descriptors on return (success or throw).
     const struct InheritedDescriptors {
         const std::vector<int>& descriptors;
         ~InheritedDescriptors() {
@@ -344,14 +321,13 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     Pipe output = make_pipe();
     Pipe error = make_pipe();
 #ifdef F_SETPIPE_SZ
-    if (options.output_pipe_bytes > 0) {  // Linux: asked for; a size past the system's limit is refused
+    if (options.output_pipe_bytes > 0) {  // Best-effort pipe resize on Linux (clamped/rejected above pipe-max-size).
         const std::size_t bytes = std::min<std::size_t>(options.output_pipe_bytes, 1u << 30);
         fcntl(output.write.get(), F_SETPIPE_SZ, static_cast<int>(bytes));
     }
 #endif
 
-    // stop_by_input's pipe: close on exec as every pipe here, so only the program's copy (its standard input)
-    // outlives the spawn. Its write never waits, and fails rather than raising SIGPIPE once the program has gone.
+    // Optional stdin pipe for ask_to_stop(): non-blocking + EPIPE on write end.
     std::optional<Pipe> stop;
     if (options.stop_by_input) {
         stop = make_pipe();
@@ -372,11 +348,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     if (!folder.empty()) {
         posix_spawn_file_actions_addchdir_np(&actions, folder.c_str());
     }
-    // The program gets its three descriptors and none of the app's others,
-    // whatever their close-on-exec flag: given another program's pipe, it
-    // would make that program's output last as long as its own copy.
-    // A process group of its own, which terminate() ends as one, unless
-    // this process's own group holds the programs it starts.
+    // Close all unrelated file descriptors in the child so it cannot hold
+    // another child's pipes open. Place it in its own process group unless
+    // start_programs_in_this_group() was enabled.
     const bool own_group = !programs_in_this_group.load();
     if (own_group) {
         static std::once_flag started;
@@ -389,8 +363,8 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
         posix_spawn_file_actions_addinherit_np(&actions, descriptor);
     }
 #else
-    // These actions run in order: what is closed is closed around the
-    // inherited ones, which dup2 onto themselves then keeps past the exec.
+    // File actions execute in order: close every fd except inherited_descriptors,
+    // then dup2 each inherited fd onto itself to clear FD_CLOEXEC.
     std::vector<int> inherited = options.inherited_descriptors;
     std::sort(inherited.begin(), inherited.end());
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
@@ -409,9 +383,8 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
 #endif
     posix_spawnattr_t attributes;
     posix_spawnattr_init(&attributes);
-    // SIGPIPE as a program starts with it, whatever this process does with
-    // it (the command line ignores it, and an ignored signal is inherited):
-    // a program writing to a reader that has gone then ends, as it should.
+    // Restore default SIGPIPE handling in the child (ignored signals are inherited
+    // across exec, which would stop the child from exiting on broken pipe).
     sigset_t defaults;
     sigemptyset(&defaults);
     sigaddset(&defaults, SIGPIPE);
@@ -426,9 +399,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     }
     argv.push_back(nullptr);
     pid_t id = -1;
-    // This process's own environment, which nothing changes once it has
-    // started (vml/process_start.h): a setenv on another thread could free the
-    // `environ` the spawn is reading (EFAULT, "Bad address").
+    // Safe to pass `environ` because this process never mutates env vars after startup (vml/process_start.h).
     const int spawned = posix_spawnp(&id, argv.front(), &actions, &attributes, argv.data(), environ);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
@@ -449,7 +420,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
             tell_reaper('+', id);
         }
     }
-    // The program has its copies; ours must close, or the pipes never end.
+    // Close the child-side pipe ends in the parent so readers observe EOF when the child exits.
     output.write.reset();
     error.write.reset();
     if (stop) {
@@ -508,7 +479,7 @@ std::size_t ChildProcess::read(void* into, std::size_t bytes) {
     if (bytes == 0) {
         return 0;
     }
-    if (!state_->unread.empty()) {  // what read_line read ahead
+    if (!state_->unread.empty()) {  // Drain bytes buffered by an earlier read_line().
         return take_bytes(state_->unread, into, bytes);
     }
     while (!state_->output_ended) {
@@ -540,7 +511,7 @@ bool ChildProcess::wait_for(std::chrono::milliseconds timeout) {
         if (waited >= timeout) {
             return false;
         }
-        // Looked at closely at first: most are waited for as they end (ffprobe's answer read whole).
+        // Poll every 1 ms for the first 20 ms (most ffprobe calls exit right after stdout EOF), then 10 ms.
         std::this_thread::sleep_for(std::chrono::milliseconds(waited < std::chrono::milliseconds(20) ? 1 : 10));
     }
     return true;
@@ -558,14 +529,13 @@ bool ChildProcess::ask_to_stop() {
     }
     state_->asked = true;
     state_->asked_time = std::chrono::steady_clock::now();
-    // Every hold let go: a program held could not read the ask.
+    // Release all suspend holds so the child can wake up and read the stop signal.
     if (state_->stopped) {
         state_->signal_group(SIGCONT);
     }
     state_->stopped = false;
     state_->holds = 0;
-    // A line, then the end: a copy of the end that reached another process could hold off the end, never the line.
-    // It fails where the program has gone already, which is fine.
+    // Write a byte before closing so the child wakes up even if another fd copy delayed EOF.
     static constexpr char line[] = "stop\n";
     ssize_t written = 0;
     do {
@@ -581,11 +551,10 @@ std::optional<std::chrono::steady_clock::time_point> ChildProcess::asked_at() co
 }
 
 void ChildProcess::suspend() {
-    // Sent again each time: a process stopped already stays so, and one that
-    // joined the group since stops too.
+    // Re-send SIGSTOP on nested holds so newly spawned group members are also stopped.
     const std::lock_guard lock(state_->hold_mutex);
     if (state_->asked) {
-        return;  // it is stopping on its own, which held it could not
+        return;  // Already stopping gracefully; do not freeze it.
     }
     ++state_->holds;
     if (state_->signal_group(SIGSTOP)) {
@@ -596,7 +565,7 @@ void ChildProcess::suspend() {
 void ChildProcess::resume() {
     const std::lock_guard lock(state_->hold_mutex);
     if (state_->holds == 0 || --state_->holds > 0) {
-        return;  // not held, or still held by another
+        return;  // Not suspended, or another hold is still active.
     }
     if (state_->stopped) {
         state_->signal_group(SIGCONT);
@@ -604,8 +573,7 @@ void ChildProcess::resume() {
     state_->stopped = false;
 }
 
-// Lowering a program's niceness needs privileges here, so it ends at the
-// niceness it was given.
+// Raising process priority (lowering niceness) requires root privileges on POSIX.
 void ChildProcess::end_at_normal_priority() {}
 
 std::string ChildProcess::standard_error() {
@@ -619,8 +587,7 @@ int ChildProcess::process_id() const { return static_cast<int>(state_->id); }
 void start_programs_in_this_group() { programs_in_this_group = true; }
 
 void end_programs_now() {
-    // Not waiting for the lock: the process is ending, and a thread that
-    // holds it may be the one that will not come back.
+    // Try-lock only: we are exiting immediately and a stuck thread may hold the mutex.
     std::unique_lock lock(running_mutex(), std::try_to_lock);
     for (const auto& [id, own_group] : running_programs()) {
         kill(own_group ? -id : id, SIGKILL);

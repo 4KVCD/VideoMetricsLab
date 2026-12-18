@@ -1,4 +1,4 @@
-// FFmpeg's headers (native/ffmpeg), C's, as software_frames uses them.
+// C-linkage wrapper around the vendored FFmpeg headers (`native/ffmpeg`) used by `software_frames`.
 
 #pragma once
 

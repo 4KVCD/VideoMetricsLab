@@ -1,9 +1,9 @@
-// Starting programs (FFmpeg, ffprobe, the metric tools) and reading what they write.
+// Subprocess execution (FFmpeg, ffprobe, isolated workers) and pipe I/O.
 //
-// Every program is started without a console window. terminate() ends it
-// and every program it started. On Windows they also end with the app,
-// however the app ends: each program is in a job object that is closed with
-// the app.
+// Child processes launch without a console window. terminate() kills the child
+// and all of its descendants (via a Windows Job Object with KILL_ON_JOB_CLOSE
+// or a POSIX process group + reaper shell so children also die if this process
+// crashes).
 #pragma once
 
 #include <chrono>
@@ -19,165 +19,129 @@
 
 namespace vml::platform {
 
-// A program could not be started.
+// Thrown when a child process cannot be started.
 class ProcessError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// The program to start is not there: no such file where it was looked for.
+// Thrown when the target executable does not exist at the resolved path.
 class ProgramNotFound : public ProcessError {
 public:
     using ProcessError::ProcessError;
 };
 
-// How much of a program's standard error is kept: its end. FFmpeg can write
-// a warning for every frame of a long video, and what is used of it is its
-// last lines (an error's last 25), so keeping it all
-// would cost memory for nothing.
+// Maximum stderr tail retained per process (64 KB). Prevents unbounded memory
+// growth when FFmpeg logs per-frame warnings over long videos.
 inline constexpr std::size_t error_tail_bytes = 64 * 1024;
 
-// Adds what a program wrote to standard error to `kept`, which holds its
-// end: once `kept` reaches twice error_tail_bytes it is cut to the last
-// ones, so the cutting is rare.
+// Appends `written` to `kept`, trimming back to error_tail_bytes whenever
+// `kept` reaches 2 * error_tail_bytes to amortize copies.
 void keep_error_tail(std::string& kept, std::string_view written);
 
-// The end of `kept`: at most its last error_tail_bytes, from the start of a
-// line (cut mid-line only when one line is longer than that).
+// Returns at most the last error_tail_bytes of `kept`, aligned to a line
+// boundary unless the final line alone exceeds the limit.
 std::string error_tail(const std::string& kept);
 
-// `text` with every line ending made "\n" ("\r\n", and a lone "\r"): Windows programs end their lines with "\r\n",
-// which would otherwise stay inside the app's messages.
+// Normalizes "\r\n" and lone "\r" line endings in `text` to "\n".
 std::string universal_newlines(std::string_view text);
 
 struct ProcessOptions {
-    // The folder the program runs in; empty is ours.
+    // Working directory for the child; empty inherits this process's cwd.
     std::filesystem::path working_directory;
-    // How much the pipe of the program's standard output holds before the
-    // program waits for this process to read it; 0 is the system's size.
-    // On Linux it is asked for, and a size past the system's limit
-    // (/proc/sys/fs/pipe-max-size, 1 MiB unless raised) is refused, which
-    // leaves the system's size; macOS keeps its own size.
+    // Requested stdout pipe buffer size in bytes (0 uses OS default; capped by
+    // /proc/sys/fs/pipe-max-size on Linux and ignored on macOS).
     std::size_t output_pipe_bytes = 0;
-    // Called with each line of the program's standard error as it comes,
-    // without its line ending, on the thread that reads it. Its end is kept
-    // for standard_error() all the same.
+    // Optional streaming callback invoked on the stderr reader thread for each
+    // complete stderr line (without trailing newline); stderr tail is still kept.
     std::function<void(std::string_view)> on_error_line = nullptr;
-    // Descriptors the program inherits under their own numbers (only
-    // elsewhere than on Windows), beside its three: the app's others never go
-    // to it. They become the program's: this process's copies are closed once
-    // it has started or could not, so that their reader sees the end exactly
-    // when the program ends.
+    // Extra POSIX file descriptors inherited under their existing fd numbers
+    // (ignored on Windows). Closed in this process after spawn (or on failure)
+    // so the reader sees EOF exactly when the child exits.
     std::vector<int> inherited_descriptors = {};
-    // Started at normal priority where this process runs below it, rather
-    // than at this one's, on Windows; elsewhere a lowered priority cannot be
-    // raised again, and the program keeps this one's.
+    // On Windows, forces NORMAL_PRIORITY_CLASS if this process runs at Idle or
+    // Below Normal; no-op on POSIX (lowering niceness requires privileges).
     bool at_least_normal_priority = false;
-    // The program's standard input is a pipe this process keeps the writing
-    // end of, for ask_to_stop(), rather than nothing (NUL, /dev/null). That
-    // end is never handed to another program.
+    // Connects child stdin to a private pipe for graceful ask_to_stop()
+    // signaling instead of NUL / /dev/null.
     bool stop_by_input = false;
 };
 
-// A program run to its end: its exit code, everything it wrote to standard
-// output and the end of its standard error (its lines ended with "\n"), as
-// the bytes it wrote (UTF-8, for FFmpeg's tools).
+// Collected result of a completed run_program() call.
 struct ProcessOutput {
     int exit_code = -1;
     std::string standard_output;
     std::string standard_error;
-    bool timed_out = false;  // it was ended for taking too long
-    bool stopped = false;    // it was ended because the caller's `stop` said so
+    bool timed_out = false;  // Terminated after exceeding timeout.
+    bool stopped = false;    // Terminated because the caller's `stop` callback returned true.
 };
 
-// An exit code as text: on Windows the unsigned code the process ended with (3221225477 for an access violation, the
-// number people search for, not -1073741819); elsewhere as wait() gives it, minus the signal for a program a signal
-// ended.
+// Formats an exit code for logs/UI: unsigned 32-bit on Windows (e.g.
+// 3221225477 for 0xC0000005 access violation), signed on POSIX (negative = signal).
 std::string exit_code_text(int exit_code);
 
-// A running program, its standard output read line by line here and its
-// standard error collected in the background. Ended (with everything it
-// started) when this is destroyed.
+// Running subprocess with readable stdout and background-drained stderr.
+// Destroying kills the child and all of its descendants.
 class ChildProcess {
 public:
-    // Starts `arguments[0]` (a path, or a name found on the PATH) with the
-    // rest as its arguments. Throws ProcessError if it cannot be started.
+    // Spawns `arguments[0]` (path or PATH lookup) with `arguments[1..]`.
+    // Throws ProgramNotFound or ProcessError on failure.
     static ChildProcess start(const std::vector<std::string>& arguments, const ProcessOptions& options = {});
 
     ChildProcess(ChildProcess&&) noexcept;
     ChildProcess& operator=(ChildProcess&&) noexcept;
     ~ChildProcess();
 
-    // The next line of standard output without its line ending, or nothing
-    // once the program has closed it.
+    // Reads the next stdout line (without trailing \r\n or \n), or std::nullopt on EOF.
     std::optional<std::string> read_line();
 
-    // Reads up to `bytes` of standard output into `into`, for a program
-    // that writes data rather than lines: how many were read, 0 once the
-    // program has closed it.
+    // Reads up to `bytes` of raw stdout into `into`; returns bytes read (0 on EOF/error).
     std::size_t read(void* into, std::size_t bytes);
 
-    // Why standard output ended, once a read found its end: 0 when the
-    // program closed it, otherwise the system's error code for the read
-    // that failed while it was open (Windows' GetLastError, elsewhere errno).
+    // Returns the OS error code if stdout ended due to a read error (0 on clean EOF).
     int output_error() const;
 
-    // Fills `bytes` at `into` from standard output, straight into `into`,
-    // each read taking what has come so far, however much bigger than the
-    // pipe they are. How many were read: fewer only once the program has
-    // closed it.
+    // Loops read() until `bytes` are filled into `into` or stdout hits EOF.
     std::size_t read_full(void* into, std::size_t bytes);
 
-    // Waits for the program to end, and returns its exit code. Told as a
-    // blocking call (blocking_calls.h).
+    // Blocks until the child exits and returns its exit code (reported via blocking_call()).
     int wait();
 
-    // wait() without telling it as a blocking call, for a wait that is
-    // short by design: once wait_for has found the end, or after
-    // terminate().
+    // Like wait(), without reporting to blocking_call() (for waits expected to
+    // return immediately, e.g. after wait_for() returned true or after terminate()).
     int wait_untold();
 
-    // Waits up to `timeout`; true if the program has ended.
+    // Waits up to `timeout` for the child to exit; returns true if it exited.
     bool wait_for(std::chrono::milliseconds timeout);
 
-    // Ends the program, and every program it started.
+    // Force-kills the child and every descendant process it spawned.
     void terminate();
 
-    // Asks a program started with stop_by_input to stop on its own: writes a
-    // line to its standard input, then closes it. Every hold of suspend() is
-    // let go first, and later ones hold nothing: a program held could not
-    // read the ask. True once it has been asked (a program gone meanwhile
-    // too); false for a program with no such input, which the caller ends
-    // instead.
+    // Requests graceful shutdown of a child started with `stop_by_input` by
+    // resuming any suspend() holds, writing a line to stdin, and closing stdin.
+    // Returns true if asked (or already asked), false if `stop_by_input` was not set.
     bool ask_to_stop();
-    // When ask_to_stop first asked it; nothing before.
+    // Timestamp of the first ask_to_stop() call, or std::nullopt if never asked.
     std::optional<std::chrono::steady_clock::time_point> asked_at() const;
 
-    // Stops the program and every program it started from running, until a resume() of this call's own. Each call is a
-    // hold of its own, and the program runs again only once every hold is let go: the CPU metrics' flow control and the
-    // user's Pause each hold it, from their own threads, and neither lets go of the other's. A call while held stops
-    // what was started since: a launcher's program found after the first call would otherwise run on. On Windows each
-    // process of its job is suspended once, less the console host Windows gives a console program; Windows counts
-    // suspends, so these nest with any made elsewhere. Elsewhere its process group is sent SIGSTOP.
+    // Reference-counted suspension of the child and its descendants (each
+    // suspend() requires a matching resume(), allowing CPU flow-control and
+    // user Pause to nest independently). Re-suspends newly spawned descendants
+    // on Windows (excluding conhost.exe) or sends SIGSTOP to the process group
+    // on POSIX. Ignored once ask_to_stop() has been called.
     void suspend();
 
-    // Lets go of one hold of suspend(). The last lets every process
-    // suspend() stopped run again: on Windows the last suspended first, so
-    // that a program never runs under a stopped launcher; elsewhere its
-    // process group is sent SIGCONT.
+    // Releases one suspend() hold. When the last hold is released, resumes all
+    // suspended processes (LIFO on Windows so launchers resume after children;
+    // SIGCONT to the process group on POSIX).
     void resume();
 
-    // Raises a program running below Normal priority to Normal, for its end:
-    // an Idle program's exit (each of its threads runs its own) otherwise
-    // waits for the CPU behind every busier program, seconds on a loaded PC,
-    // while whoever waits for it to end waits too. Never lowers a priority;
-    // a program already gone is ignored. Only on Windows: elsewhere raising
-    // a priority needs privileges, and it does nothing.
+    // Raises an Idle or Below Normal child to Normal priority on Windows so its
+    // teardown is not starved behind busy normal-priority processes. No-op on POSIX.
     void end_at_normal_priority();
 
-    // The end of what the program wrote to standard error (error_tail), its
-    // lines ended with "\n" (universal_newlines), complete once it has ended
-    // (after wait()).
+    // Returns the normalized stderr tail (waits up to 5 s for the stderr reader
+    // thread to finish draining).
     std::string standard_error();
 
     int process_id() const;
@@ -188,33 +152,27 @@ private:
     std::unique_ptr<State> state_;
 };
 
-// From now on, the programs this process starts are ended, stopped and
-// resumed with it by whoever started it, as the programs a Windows process
-// starts are in its job: called by a process of its own (run_isolated's
-// child), whose parent ends it with what it started. Elsewhere than Windows
-// they then join this process's group instead of making their own, and
-// terminate(), suspend() and resume() reach the program alone. On Windows
-// it does nothing.
+// On POSIX, places subsequently spawned children in this process's own process
+// group (used by isolated worker processes so the parent's group kill reaches
+// grandchildren too). No-op on Windows where Job Objects handle hierarchy.
 void start_programs_in_this_group();
 
-// Ends at once every program this process started that is still running,
-// with what they started (end_process_now calls it before the process
-// ends: a Windows job does this by itself).
+// Immediately SIGKILLs all tracked child processes/groups (called by
+// end_process_now() on POSIX; no-op on Windows where Job Objects kill children).
 void end_programs_now();
 
-// Runs a program to its end and returns what it wrote. A program still
-// running after `timeout`, or once `stop` returns true (asked every 100 ms,
-// before the time is checked), is ended, and the result says which. Throws
-// ProcessError if it cannot be started.
+// Runs a program to completion, capturing stdout and stderr tail. Kills the
+// child if `timeout` expires or `stop` returns true (polled every 100 ms).
+// Throws ProgramNotFound or ProcessError if spawning fails.
 ProcessOutput run_program(const std::vector<std::string>& arguments, std::chrono::milliseconds timeout,
                           const ProcessOptions& options = {}, const std::function<bool()>& stop = nullptr);
 
-// run_program's result, or nothing when the program could not be started or
-// ran past `timeout`, for a question that then has no answer.
+// Runs `arguments` with `timeout`, returning std::nullopt if spawning fails or
+// the program times out.
 std::optional<ProcessOutput> finished_program(const std::vector<std::string>& arguments,
                                               std::chrono::milliseconds timeout);
 
-// Everything left on a process's standard output, up to its end.
+// Reads all remaining bytes from `process`'s stdout until EOF.
 std::string read_to_end(ChildProcess& process);
 
 }  // namespace vml::platform

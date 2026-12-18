@@ -20,7 +20,7 @@ void choose_gpu(const std::optional<std::string>& name) {
 
 namespace {
 
-// The GPUs of `names` named `name` (lower case), in the list's order.
+// Indices of entries in `names` matching lower-case `name`.
 std::vector<std::size_t> gpus_of_name(const std::vector<std::string>& names, const std::string& name) {
     std::vector<std::size_t> found;
     for (std::size_t index = 0; index < names.size(); ++index) {
@@ -31,7 +31,7 @@ std::vector<std::size_t> gpus_of_name(const std::vector<std::string>& names, con
     return found;
 }
 
-// "name #k" as the name and k (from 1); nothing for other text.
+// Parses "name #k" (1-based index); returns nullopt if not in that form.
 std::optional<std::pair<std::string, std::size_t>> name_and_place(const std::string& text) {
     const std::size_t mark = text.rfind(" #");
     if (mark == std::string::npos || mark + 2 == text.size() || text.size() - mark - 2 > 3) {
@@ -149,7 +149,7 @@ std::optional<int> chosen_cuda_device_among(const std::optional<std::string>& ch
     }
     const std::vector<CudaGpu> gpus = cuda_gpus();
     if (luid != 0 && std::any_of(gpus.begin(), gpus.end(), [](const CudaGpu& gpu) { return gpu.luid != 0; })) {
-        // By the card itself; none of CUDA's with its LUID: hidden from CUDA.
+        // Match by adapter LUID; if absent from CUDA's list, the GPU is hidden from CUDA.
         const auto same =
             std::find_if(gpus.begin(), gpus.end(), [luid](const CudaGpu& gpu) { return gpu.luid == luid; });
         return same != gpus.end() ? std::optional(static_cast<int>(same - gpus.begin())) : std::nullopt;

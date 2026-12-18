@@ -1,5 +1,4 @@
-// The videos the compare command reads before it plans its comparisons.
-// Private to the compare command's files.
+// Parallel video probing helper for `compare` (private to compare implementation).
 #pragma once
 
 #include <cstddef>
@@ -24,18 +23,14 @@
 
 namespace vml::cli {
 
-// Every comparison's reference and test videos, read ahead on the process's
-// reader (Session::videos), by the window's rules, rather than one after
-// another as each is reached: a read mostly waits for ffprobe and FFmpeg
-// runs, 0.05 to 0.5 s each. They are taken in the command's order
-// (plan_comparison, ComparisonPlanner::plan), so its messages, errors and
-// exit codes are those of reading each as it is reached, once every read and
-// rate sample has ended: planning copies the videos' details.
+// Probes all reference and test videos in parallel via Session::videos so
+// ffprobe/FFmpeg latencies overlap, while exposing results in CLI order so
+// errors, messages, and exit codes remain deterministic.
 class ComparisonReads {
 public:
     ComparisonReads(VideoReader& reader, const Comparisons& comparisons, const CompareArguments& arguments,
                     const Settings& settings, const ToolPaths& tools)
-        // --list: each entry holds its own choice (and the list the reference's)
+        // With --list, each entry carries its own film-grain setting.
         : grain_(arguments.list ? std::nullopt : film_grain_choice(arguments, settings)) {
         std::vector<std::filesystem::path> paths;
         const auto add = [this, &paths](const std::filesystem::path& path, std::string which) {
@@ -46,7 +41,7 @@ public:
             firsts_.push_back(videos_.size());
             add(comparison->reference, "The reference, " + platform::path_text(comparison->reference.filename()) + ",");
             for (const std::filesystem::path& test : comparison->tests) {
-                if (found_nothing(test)) {  // (ComparisonPlanner::plan says what was found)
+                if (found_nothing(test)) {  // Unmatched glob; reported by ComparisonPlanner::plan().
                     videos_.push_back({std::nullopt, test, {}});
                 } else {
                     add(test, platform::path_text(test.filename()));
@@ -56,16 +51,15 @@ public:
         ReadRules rules;
         rules.ffprobe = tools.ffprobe;
         rules.ffmpeg = tools.ffmpeg;
-        // The command waits for every video's facts before its run: a rate's sample read with the rest is one wave
-        // of ffprobes, not two.
+        // Sample bitrates in the same ffprobe wave since CLI waits for all probes before running.
         rules.rate_sample_now = true;
         rules.fps = arguments.fps;
         rules.size = arguments.size;
         rules.pix_fmt = arguments.pix_fmt;
-        rules.timestamps_repeat = true;  // asked again as each video's run starts: answered by then
+        rules.timestamps_repeat = true;  // Re-checked when each video starts scoring.
         reads_ = reader.read(std::move(paths), std::move(rules));
     }
-    // A command that ends early waits only for the reads under way, ended.
+    // Cancel and join any in-flight probes if `compare` exits early.
     ~ComparisonReads() {
         reads_->cancel();
         reads_->wait();
@@ -73,16 +67,15 @@ public:
     ComparisonReads(const ComparisonReads&) = delete;
     ComparisonReads& operator=(const ComparisonReads&) = delete;
 
-    // Comparison `comparison`'s reference, and its test video `test`, as
-    // the command reads them; ProbeError thrown where they could not be read.
+    // Returns probed reference or test video info (rethrows ProbeError on read failure).
     CommandRead reference(std::size_t comparison) { return take(firsts_[comparison]); }
     CommandRead test(std::size_t comparison, std::size_t test) { return take(firsts_[comparison] + 1 + test); }
 
 private:
     struct Video {
-        std::optional<std::size_t> read;  // its place among the reads; none for a test that finds nothing
+        std::optional<std::size_t> read;  // Index into `reads_`, or std::nullopt for unmatched globs.
         std::filesystem::path path;
-        std::string which;  // how its errors name it
+        std::string which;  // Label used in error messages.
     };
 
     CommandRead take(std::size_t index) {
@@ -102,22 +95,22 @@ private:
                               "them with --size, --pix-fmt and --fps, such as --size 1920x1080 --pix-fmt yuv420p10le "
                               "--fps 24000/1001.";
                 return taken;
-            }  // anything else is thrown on, as it was thrown
+            }  // Propagate all other exceptions (e.g. ProbeError).
         }
         if (read.info->frame_rate_unknown()) {
             taken.wrong = raw_stream_needs_fps(video.which, *read.info);
             return taken;
         }
         taken.info = read.info;
-        if (!is_raw_yuv(video.path)) {  // raw pictures have no film grain to score with or without
-            taken.info->with_film_grain = grain_;  // as film_grain_choice says
+        if (!is_raw_yuv(video.path)) {  // Raw YUV has no film grain metadata.
+            taken.info->with_film_grain = grain_;
         }
         return taken;
     }
 
     std::optional<bool> grain_;
-    std::vector<Video> videos_;         // each comparison's reference, then its test videos
-    std::vector<std::size_t> firsts_;   // where each comparison's videos start in videos_
+    std::vector<Video> videos_;        // Flattened list: each comparison's reference followed by its tests.
+    std::vector<std::size_t> firsts_;  // Start index of each comparison in `videos_`.
     std::shared_ptr<VideoReads> reads_;
 };
 

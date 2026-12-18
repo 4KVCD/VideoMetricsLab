@@ -1,4 +1,4 @@
-// VML Modern's style sheet, in the theme's colours or a contrast theme's.
+// Builds the VML Modern Qt stylesheet from theme tokens or Windows High Contrast colors.
 #include "theme.h"
 
 #include <QColor>
@@ -16,13 +16,13 @@ namespace vml::app::theme {
 
 namespace {
 
-// The sheet's names that are not modern_colours' (modern_style_sheet).
+// Stylesheet-only placeholder tokens not defined in modern_colours.
 const char* const sheet_own_names[] = {"accent",     "accent_text", "accent_hover", "accent_pressed",
                                        "accent_tint", "danger_tint", "hover_text",   "tint_text",
                                        "notice",      "choice_tint", "button",       "button_text",
                                        "danger_hover_text"};
 
-// `colour` at `alpha` (0 to 1) as a style sheet writes it.
+// Formats `colour` with `alpha` (0..1) as CSS rgba(...).
 QString rgba(const QColor& colour, double alpha) {
     return QStringLiteral("rgba(%1, %2, %3, %4)")
         .arg(colour.red())
@@ -31,17 +31,14 @@ QString rgba(const QColor& colour, double alpha) {
         .arg(alpha, 0, 'f', 2);
 }
 
-// The style sheet's image for a chevron pointing `up` or down in `colour`:
-// painted by the app's own icon engine (chevron_icons.cpp), not a file.
-// Named in the app's resources (":/"), where no file is looked for on disk:
-// a plain name sent Qt looking for it there under each image suffix, for
-// every rule naming it, as the window was styled.
+// Resource URL handled by ChevronIconEngine (chevron_icons.cpp) to draw colored combo/spin
+// arrows without hitting the filesystem during stylesheet evaluation.
 QString chevron_icon(bool up, const QColor& colour) {
     return QStringLiteral(":/chevron-%1-%2.vmlchevron").arg(up ? "up" : "down", colour.name(QColor::HexRgb).mid(1));
 }
 
-// Modern's style sheet, its {name}s filled in from `values` (the sheet's
-// own names: sheet_own_names) and, for the rest, `colour`'s modern_colours.
+// Substitutes `{token}` placeholders in the VML Modern QSS template using `values`
+// (sheet_own_names) and `colour` (modern_colours).
 QString filled_sheet(std::vector<std::pair<QString, QString>> values, const std::function<QColor(const char*)>& colour) {
     QString sheet = QStringLiteral(R"(
 QGroupBox { background: {card}; border: 1px solid {border}; border-radius: 10px; margin-top: 0; padding: 36px 12px 12px 12px; font-weight: 600; }
@@ -154,11 +151,11 @@ QWidget[vmlRole="toolbar"] { background: {raised}; border: 1px solid {border}; b
         values.emplace_back(name + "_disabled", chevron_icon(up, colour("disabled")));
     }
     for (const auto& [name, pair] : modern_colours) {
-        // #rrggbb, or #aarrggbb where see-through ("transparent"): name() alone drops the alpha.
+        // Emit #aarrggbb when translucent since QColor::HexRgb strips alpha.
         const QColor value = colour(name.toUtf8().constData());
         values.emplace_back(name, value.name(value.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb));
     }
-    // Longest names first: {card_alt} before {card}.
+    // Replace longest token names first so {card_alt} is not partially matched by {card}.
     std::sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
     for (const auto& [name, value] : values) {
         sheet.replace("{" + name + "}", value);
@@ -176,9 +173,7 @@ QString modern_style_sheet(bool dark, const QColor& accent) {
     const QColor accent_pressed = dark ? accent.darker(108) : accent.darker(118);
     const QString text = modern_colour("text", dark).name();
     const QString tint = rgba(accent, dark ? 0.26 : 0.20);
-    // Each of sheet_own_names; the text on a hover or a tint, a notice's and
-    // a chosen choice's tint, and a button's colours are those it had before
-    // contrast themes needed names of their own.
+    // Populate all sheet_own_names tokens for standard (non-contrast) light/dark themes.
     return filled_sheet(
         {
             {"accent", accent.name()},

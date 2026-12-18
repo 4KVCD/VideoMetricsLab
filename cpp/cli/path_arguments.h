@@ -1,5 +1,4 @@
-// The paths a command is given: read as Python reads them, the videos their
-// patterns find, and whether two name the same file.
+// CLI path normalization, glob expansion, and file-identity comparison helpers.
 #pragma once
 
 #include <filesystem>
@@ -11,34 +10,29 @@
 
 namespace vml::cli {
 
-// A path as Python's Path(text) gives it: the system's separators, repeated
-// separators and "." parts dropped, no separator at the end.
+// Normalizes `text` like Python's pathlib.Path(text): native separators,
+// collapsed redundant separators and "." components, and no trailing separator.
 std::filesystem::path python_path(const std::string& text);
 
 using platform::absolute_path;
 
-// A path resolved, as Python's path.resolve() resolves it: links followed, made
-// absolute; one that cannot be followed, only made absolute.
+// Resolves symlinks and makes `path` absolute (like Python's Path.resolve());
+// falls back to absolute_path() if symlink resolution fails.
 std::filesystem::path resolved_path(const std::filesystem::path& path);
 
-// A path resolved (links followed, made absolute) as text that is equal for
-// two paths of the same file, as Python compares path.resolve() with another:
-// on Windows ignoring case.
+// Returns a canonical string key for file equality (resolved_path(), case-folded on Windows).
 std::string resolved(const std::filesystem::path& path);
 
-// The test videos named, made absolute (absolute_path): each file as given,
-// and what each pattern finds, in name order; the reference and files
-// already listed are left out of what patterns find. A pattern that finds
-// nothing is kept, to be reported as a video not compared (found_nothing).
+// Expands test video paths and globs (in sorted name order), deduplicating
+// against `reference` and already-listed files. Unmatched glob patterns are
+// kept in the result so they can be reported via found_nothing().
 std::vector<std::filesystem::path> expand_tests(const std::vector<std::string>& patterns,
                                                 const std::filesystem::path& reference);
-// expand_tests for any command's videos: `excluded` (if any) left out of what
-// patterns find, as the reference is.
+// General video glob expansion, optionally excluding `excluded` from glob matches.
 std::vector<std::filesystem::path> expand_videos(const std::vector<std::string>& patterns,
                                                  const std::optional<std::filesystem::path>& excluded);
-// Why a path expand_videos gave is not read, if it is a pattern it kept
-// because the pattern found no file: ffprobe would only call it an invalid
-// argument.
+// Returns an error message if `path` is an unmatched glob preserved by
+// expand_videos(), or std::nullopt if it is a normal file path.
 std::optional<std::string> found_nothing(const std::filesystem::path& path);
 
 }  // namespace vml::cli

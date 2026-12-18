@@ -1,12 +1,8 @@
-// The Direct3D 11 devices the frame decoders decode on: amf_frames.cpp and
-// mf_frames.cpp (through amd_device.h), and vpl_frames.cpp.
+// D3D11 video-device creation helpers for AMD (`amf_frames.cpp`, `mf_frames.cpp`) and Intel (`vpl_frames.cpp`).
 //
-// Made with PREVENT_INTERNAL_THREADING_OPTIMIZATIONS. Without it the GPU's
-// driver starts threads of its own in this process at the lowest priority
-// (Intel's 24 to 48, from the first shader on), and releasing the device waits
-// for them. While other programs keep the CPU full (an encode, a build),
-// Windows does not let such threads run: closing Intel's decoder then took 5
-// to 32 s instead of 0.1 s.
+// Uses `D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`: without it, Intel's driver spawns
+// 24-48 lowest-priority background threads that starve when the CPU is busy (e.g. during an encode or build),
+// causing D3D11 device release on decoder close to block for 5-32 s instead of 0.1 s.
 
 #pragma once
 
@@ -14,7 +10,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
-// A device with video support on that GPU, or nullptr.
+// Creates a video-capable D3D11 device on `adapter`, or returns nullptr on failure.
 inline ID3D11Device *video_device(IDXGIAdapter1 *adapter) {
     ID3D11Device *device = nullptr;
     const UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
@@ -23,8 +19,7 @@ inline ID3D11Device *video_device(IDXGIAdapter1 *adapter) {
     return SUCCEEDED(made) ? device : nullptr;
 }
 
-// The same on the GPU Windows names `luid`, for a library that uses it from
-// threads of its own beside ours (oneVPL): each call waits for the others'.
+// Creates a multithread-protected D3D11 video device on the DXGI adapter matching `luid` (used by oneVPL).
 inline ID3D11Device *video_device_on(const LUID &luid) {
     IDXGIFactory1 *factory = nullptr;
     if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) return nullptr;

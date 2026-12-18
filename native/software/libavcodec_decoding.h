@@ -1,9 +1,6 @@
-// Decoding with libavcodec, in software or on the GPU (VideoToolbox on a Mac,
-// Vulkan on Windows): starting it, feeding it and taking its pictures.
+// libavcodec decoding helpers for CPU, macOS VideoToolbox, and Windows Vulkan engines.
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
 #pragma once
 
@@ -27,18 +24,10 @@
 
 namespace {
 
-// Whether libavcodec has reported an error since this decoder last looked,
-// which makes the run again through FFmpeg: one of this stream's own, or one
-// no decoder is known to have reported (it may be this stream's).
-//
-// Not the other video's (one process scores one pair): every error was
-// counted for every decoder, so a start at an H.264 Blu-ray's recovery point
-// failed both videos. Nor, before this stream's first picture, the errors
-// that only mark reference pictures: a decoder started at a recovery point is
-// told to drop pictures from before it, which it never had ("mmco: unref short
-// failure", once a start on an interlaced Blu-ray), and the pictures from it
-// on decode exactly (the recovery point says so: h264_opens_cleanly). A
-// picture FFmpeg finds damaged still fails (AV_FRAME_FLAG_CORRUPT).
+// Checks whether libavcodec reported an error for this stream (or an unattributed global/Vulkan error)
+// since the last check, failing `d` so scoring can fall back to FFmpeg.
+// Ignores pre-first-frame reference-marking errors ("mmco: ...") that occur normally at H.264 recovery points;
+// corrupt frames are still caught via `AV_FRAME_FLAG_CORRUPT`.
 bool error_reported(Decoder *d) {
     std::string said;
     bool failed = false;
@@ -65,8 +54,7 @@ bool error_reported(Decoder *d) {
     return true;
 }
 
-// Whether libavcodec's software picture of pixel format `format` is as the
-// video was opened: of its chroma format and bit depth.
+// Returns true if software `AVPixelFormat` matches the decoder's configured chroma format and bit depth.
 bool expected_format(const Decoder *d, int format) {
     const bool deep = d->params.bit_depth > 8;
     switch (d->format.chroma) {
@@ -80,7 +68,7 @@ bool expected_format(const Decoder *d, int format) {
 }
 
 #ifdef _WIN32
-// Whether libavcodec's picture is Vulkan's, a 10-bit 4:2:2 one of three images.
+// Returns true if `f` is a 3-image 10-bit 4:2:2 Vulkan frame (`AV_PIX_FMT_VULKAN` / `YUV422P10LE`).
 bool vulkan_422(const AVFrame *f) {
     if (f->format != AV_PIX_FMT_VULKAN || !f->data[0] || !f->hw_frames_ctx) return false;
     const AVVkFrame *images = reinterpret_cast<const AVVkFrame *>(f->data[0]);
@@ -89,8 +77,7 @@ bool vulkan_422(const AVFrame *f) {
 }
 #endif
 
-// A picture libavcodec has decoded (in d->frame), checked and queued for
-// nvf_pop. False when decoding has stopped.
+// Validates `d->frame`, moves it into a free slot, and queues it for `nvf_pop`. Returns false if stopped.
 bool deliver_frame(Decoder *d) {
     AVFrame *f = d->frame;
     if (error_reported(d)) {
@@ -105,8 +92,7 @@ bool deliver_frame(Decoder *d) {
     }
     if (d->engine == Engine::videotoolbox) {
 #ifdef __APPLE__
-        // Not decoded by VideoToolbox (libavcodec turned to software), or
-        // not as the video is scored: FFmpeg decodes it instead.
+        // Reject silent software fallback or unexpected VideoToolbox pixel formats so FFmpeg handles the stream.
         const std::optional<Failure> wrong =
             f->format != AV_PIX_FMT_VIDEOTOOLBOX || f->data[3] == nullptr
                 ? Failure{FAILURE_OTHER, "VideoToolbox did not decode a picture"}
@@ -130,7 +116,7 @@ bool deliver_frame(Decoder *d) {
         }
     }
     if (f->flags & AV_FRAME_FLAG_CORRUPT) {
-        // FFmpeg would conceal the damage, perhaps not as this version does.
+        // Error concealment can differ between bundled and user FFmpeg builds; fail over.
         g_av.av_frame_unref(f);
         d->fail("the decoder found an error in the video");
         return false;
@@ -150,7 +136,7 @@ bool deliver_frame(Decoder *d) {
     return queue_picture(d, slot, pts);
 }
 
-// Takes every picture libavcodec has ready. False when decoding has stopped.
+// Drains all ready frames from `d->codec_context`. Returns false if decoding stopped.
 bool receive_frames(Decoder *d) {
     while (true) {
         if (d->stopped()) return false;
@@ -164,8 +150,7 @@ bool receive_frames(Decoder *d) {
     }
 }
 
-// Sends one packet to libavcodec (null: drains it), taking pictures out
-// whenever it wants room. False when decoding has stopped.
+// Submits `packet` (or nullptr to flush) to `d->codec_context`, draining frames as needed. Returns false if stopped.
 bool send_packet(Decoder *d, const AVPacket *packet) {
     while (true) {
         if (d->stopped()) return false;
@@ -181,7 +166,7 @@ bool send_packet(Decoder *d, const AVPacket *packet) {
     }
 }
 
-// libavcodec's decoders by the codec numbers of decoder_abi.h.
+// Maps `decoder_abi.h` codec IDs to libavcodec software decoder names.
 const char *decoder_name(int codec) {
     switch (codec) {
     case CODEC_H264: return "h264";
@@ -195,8 +180,7 @@ const char *decoder_name(int codec) {
     }
 }
 
-// libavcodec's decoders VideoToolbox decodes through on a Mac, by the codec
-// numbers of decoder_abi.h (vt_codec_type's).
+// Maps `decoder_abi.h` codec IDs to libavcodec decoder names supported via macOS VideoToolbox.
 const char *videotoolbox_decoder_name(int codec) {
     switch (codec) {
     case CODEC_H264: return "h264";
@@ -208,9 +192,7 @@ const char *videotoolbox_decoder_name(int codec) {
     }
 }
 
-// libavcodec's get_format for the GPU's decoding: its pictures (`wanted`), or
-// none (the decoding fails, and another decoder takes the video) where
-// libavcodec offers only software ones.
+// `AVCodecContext::get_format` callback requiring hardware format `wanted` (failing rather than falling back to CPU).
 template <AVPixelFormat wanted>
 AVPixelFormat pick_hardware(AVCodecContext *, const AVPixelFormat *formats) {
     for (; *formats != AV_PIX_FMT_NONE; ++formats) {
@@ -219,7 +201,7 @@ AVPixelFormat pick_hardware(AVCodecContext *, const AVPixelFormat *formats) {
     return AV_PIX_FMT_NONE;
 }
 
-// Whether FFmpeg's libraries are bound with their hardware decoding, or why not.
+// Returns true if FFmpeg's hardware-context symbols were bound, or sets `why` on failure.
 bool hardware_bound(std::string &why) {
     std::lock_guard<std::mutex> lock(g_libraries_lock);
     if (g_av_ready && g_hardware_ready) return true;
@@ -227,8 +209,7 @@ bool hardware_bound(std::string &why) {
     return false;
 }
 
-// Whether a video of `p` is decoded here by FFmpeg's Vulkan decoder, or why
-// not: 10-bit ProRes, on a GPU whose Vulkan starts and hands pictures over.
+// Returns true if `p` can be decoded via FFmpeg's Vulkan decoder (Windows 10-bit ProRes only).
 bool decodes_with_vulkan(const Params &p, std::string &why) {
 #ifdef _WIN32
     if (!hardware_bound(why)) return false;
@@ -244,13 +225,8 @@ bool decodes_with_vulkan(const Params &p, std::string &why) {
 #endif
 }
 
-// Whether a video of `p` is decoded here by VideoToolbox, or why not: a
-// codec this Mac's hardware decodes, at 8 or 10 bits, as it is scored. The
-// film grain a stream describes is left out by VideoToolbox's H.264 and HEVC
-// (libavcodec adds H.274 grain to software pictures only), which is how a
-// video scored without its grain is decoded; one scored with it, or whose
-// grain is not known (FFmpeg's software decoding would add it), is
-// FFmpeg's, as is any AV1 video with grain (VideoToolbox may add AV1's).
+// Returns true if `p` can be decoded via macOS VideoToolbox (8/10-bit hardware codec with compatible film-grain handling:
+// VideoToolbox omits H.274 grain on H.264/HEVC, so streams scored with grain or AV1 streams with grain use CPU).
 bool decodes_with_videotoolbox(const Params &p, std::string &why) {
 #ifdef __APPLE__
     if (!hardware_bound(why)) return false;
@@ -274,14 +250,11 @@ bool decodes_with_videotoolbox(const Params &p, std::string &why) {
 #endif
 }
 
-// libavcodec's context for `codec`, its errors the decoder's own, and the
-// packet and frames it is fed and decodes into. False where any of them
-// could not be allocated.
+// Allocates the `AVCodecContext`, packet, receive frame, and per-slot frames, registering `d->own_errors`.
 bool allocate_codec_and_frames(Decoder *d, const AVCodec *codec) {
     d->codec_context = g_av.avcodec_alloc_context3(codec);
     if (d->codec_context) {
-        // Its errors told from the other video's (count_errors): its frame
-        // threads' copies of the context keep the opaque.
+        // Store `&d->own_errors` in `opaque` (inherited by frame-thread clones) so `count_errors` attributes logs per stream.
         d->codec_context->opaque = &d->own_errors;
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         g_streams.insert(&d->own_errors);
@@ -294,14 +267,7 @@ bool allocate_codec_and_frames(Decoder *d, const AVCodec *codec) {
     return allocated;
 }
 
-// FFV1's size, which its frames do not carry, and its configuration (a
-// version 3 stream's is not in its packets): the container's, as
-// ffmpeg.exe gives its decoder. ProRes's codec tag, which names its
-// profile. AV1's sequence header, from which libavcodec opens VideoToolbox
-// (its av1C), as the container gives it to ffmpeg. FFV1's and AV1's come
-// from `given`, the caller's parameters (the decoder's own keep no
-// extradata). Allocated as libavcodec frees it with the context, padded.
-// False where that allocation failed.
+// Copies container-level codec parameters (ProRes `codec_tag`, FFV1 dimensions/extradata, AV1 VideoToolbox `av1C`).
 bool give_container_config(Decoder *d, const Params &given) {
     if (given.codec == CODEC_PRORES) d->codec_context->codec_tag = d->format.codec_tag;
     const bool av1_videotoolbox = d->engine == Engine::videotoolbox && given.codec == CODEC_AV1;
@@ -322,11 +288,7 @@ bool give_container_config(Decoder *d, const Params &given) {
 }
 
 #ifdef __APPLE__
-// VideoToolbox's decoding, as `ffmpeg -hwaccel videotoolbox
-// -hwaccel_output_format videotoolbox_vld` asks for it: the pictures stay
-// VideoToolbox's (pick_hardware), never turned to software.
-// av_hwdevice_ctx_create's result: below 0 where VideoToolbox could not
-// start.
+// Configures `d->codec_context` for hardware-only VideoToolbox output (`AV_PIX_FMT_VIDEOTOOLBOX`).
 int start_videotoolbox(Decoder *d) {
     const int made = g_av.av_hwdevice_ctx_create(&d->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
     if (made < 0) return made;
@@ -337,9 +299,7 @@ int start_videotoolbox(Decoder *d) {
 #endif
 
 #ifdef _WIN32
-// Vulkan's decoding, as `ffmpeg -hwaccel vulkan -hwaccel_output_format vulkan`
-// asks for it, on the process's device (decodes_with_vulkan made it). False
-// (why) where it could not start.
+// Configures `d->codec_context` for hardware-only Vulkan output (`AV_PIX_FMT_VULKAN`) on the process GPU.
 bool start_vulkan(Decoder *d, std::string &why) {
     AVBufferRef *device = ffmpeg_vulkan(d->params.device, why);
     if (!device) return false;
@@ -353,19 +313,9 @@ bool start_vulkan(Decoder *d, std::string &why) {
 }
 #endif
 
-// The options libavcodec's decoder `name` opens with. FFmpeg's own
-// threading, as its decode in ffmpeg.exe has it; two frame threads for
-// VideoToolbox. VideoToolbox's pictures are decoded by the hardware, one at
-// a time, so more frame threads only hold them back: with "auto" (11 on an
-// M1 Pro) a 4K HEVC video's first picture came out after 13-14 packets,
-// 210 ms after a VMAF pass fed the first one; with two after 3-4, in
-// 116 ms. Whole passes took as long with two as with "auto" (within 1%:
-// VMAF on 1,200 pairs, SSIMULACRA2 on 600); with one, 1-3% longer, as each
-// packet then waits for the hardware in the thread that feeds it. ProRes's
-// threads share each picture's slices, as fast as a picture each (the
-// default) and without holding one for every thread: 110 MB against 422 on
-// 8 threads at 4K. Vulkan's decoding of it has two too: 600 4K pairs' VMAF
-// took 2.14 s against 2.41 with one (RTX 5090), and with four no less.
+// Builds decoder open options: `threads=2` for GPU decoders (avoids excessive buffering on VideoToolbox
+// and gives peak throughput on Vulkan ProRes), slice threading for CPU ProRes (110 MB vs 422 MB at 4K),
+// and `scoring_parse_delay` for `libvvdec`.
 AVDictionary *codec_options(const Decoder *d, const char *name) {
     AVDictionary *options = nullptr;
     g_av.av_dict_set(&options, "threads", decodes_on_gpu(d->engine) ? "2" : "auto", 0);
@@ -373,16 +323,14 @@ AVDictionary *codec_options(const Decoder *d, const char *name) {
         g_av.av_dict_set(&options, "thread_type", "slice", 0);
     }
     if (std::string(name) == "libvvdec") {
-        // One picture parsed ahead per thread, not VVdeC's 1.5 (scoring_parse_delay).
+        // Set VVdeC parse-ahead to 1 frame per thread instead of its 1.5x default (`scoring_parse_delay`).
         const std::string delay = std::to_string(scoring_parse_delay(std::thread::hardware_concurrency()));
         g_av.av_dict_set(&options, "parse_delay", delay.c_str(), 0);
     }
     return options;
 }
 
-// Starts libavcodec's decoder of the video, in software, with VideoToolbox or
-// with Vulkan, as `grain` says for its film grain; `given`: the caller's
-// parameters. False (why) where it cannot start.
+// Opens `d->codec_context` for CPU, VideoToolbox, or Vulkan decoding with `grain` film-grain policy.
 bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain, std::string &why) {
     d->errors_seen = g_ffmpeg_errors.load();
     const char *name = d->engine == Engine::videotoolbox ? videotoolbox_decoder_name(given.codec)
@@ -394,8 +342,7 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
         return false;
     }
     bool allocated = allocate_codec_and_frames(d, codec) && give_container_config(d, given);
-    // A video scored without its film grain: its parameters given as the
-    // frames' side data, not added (H.274's, AFGS1, and VVdeC's).
+    // Export film-grain SEI/OBU as side data instead of synthesizing it when scoring without grain.
     if (allocated && grain.export_grain) {
         d->codec_context->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
     }
@@ -423,8 +370,7 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
 }
 
 #ifdef __APPLE__
-// nvf_download's for an unscaled 4:2:0 picture VideoToolbox made: its NV12 or
-// P010 planes read where they are (videotoolbox_frames.h), as Intel's are.
+// Downloads an unscaled 4:2:0 VideoToolbox NV12/P010 frame directly into `host`.
 static int download_videotoolbox(Decoder *d, Slot &held, uint8_t *host) {
     const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(held.frame->data[3]));
     if (!planes.ok()) {

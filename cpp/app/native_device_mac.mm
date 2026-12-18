@@ -1,8 +1,6 @@
-// What Video Compare's native playback runs on, on macOS (native_device.h):
-// the bundled FFmpeg libraries, the Mac's GPU (Metal) with FFmpeg's
-// VideoToolbox device beside it, the pixel buffers pictures decoded in
-// software are written to, the scaler the source is scaled down with, and the
-// Metal shaders both it and the presenter draw with (native_metal.h).
+// macOS native playback backend (native_device.h): bundled FFmpeg loader,
+// Metal + VideoToolbox device, CVPixelBuffer pools, GPU area-filter scaler,
+// and Metal presentation/scaling shaders (native_metal.h).
 #include "native_device.h"
 
 #include "native_common.h"
@@ -33,11 +31,9 @@ namespace {
 
 const app_log::Logger logger("vml.native_playback");
 
-// The shaders (native_metal.h). The presenter's are native/d3d11_tonemap.cpp's,
-// the same arithmetic in the same order, for the YUV frames native playback
-// shows: its Draw constants are laid out as that cbuffer is. The scaler
-// gives each output pixel the average of the source it covers: taps spread
-// evenly over it, each read through the bilinear sampler.
+// Metal shaders for native_metal.h: presenter matches native/d3d11_tonemap.cpp's
+// HLSL arithmetic and Draw constant layout; scaler averages an evenly spaced
+// grid of bilinear taps over each output pixel's footprint.
 NSString* const shader_source = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -159,8 +155,7 @@ std::optional<std::string> load_ffmpeg_libraries() {
         return problem;
     }
     tried = true;
-    // Linked weakly by @rpath (cpp/app/CMakeLists.txt): loaded as the window
-    // started where they were found, else their functions are null.
+    // Weakly linked via @rpath (cpp/app/CMakeLists.txt); symbols are null if missing.
     constexpr std::array<const char*, 5> names{"libavutil.61.dylib", "libswresample.7.dylib", "libavcodec.63.dylib",
                                                "libavformat.63.dylib", "libswscale.10.dylib"};
     const std::filesystem::path folder = resource_folder() / "tools" / "ffmpeg";
@@ -181,7 +176,7 @@ std::optional<std::string> load_ffmpeg_libraries() {
         problem = "FFmpeg's libraries are not the version this app was built for";
         return problem;
     }
-    // FFmpeg says nothing on the window's console, as on Windows.
+    // Silence FFmpeg console logs, matching Windows.
     av_log_set_level(AV_LOG_QUIET);
     return problem;
 }
@@ -219,7 +214,7 @@ id<MTLLibrary> native_metal_library(id<MTLDevice> device, NSError** error) {
         return library;
     }
     MTLCompileOptions* options = [MTLCompileOptions new];
-    // As the HLSL's arithmetic: no fast-math reassociation.
+    // Disable fast-math reassociation to match the HLSL shader arithmetic.
     if (@available(macOS 15.0, *)) {
         options.mathMode = MTLMathModeSafe;
     } else {
@@ -238,11 +233,10 @@ id<MTLLibrary> native_metal_library(id<MTLDevice> device, NSError** error) {
     return library;
 }
 
-// The pixel buffer pools (take_buffer), and the scaler's pipelines.
+// Pooled CVPixelBuffers (take_buffer) and cached Metal scaling pipelines.
 struct NativeDevice::Pools {
     std::mutex mutex;
-    // Each with the turn it was last taken from (`turn`), for the least
-    // used to go first.
+    // Keyed by (width, height, ten_bit) with LRU counter for eviction.
     std::map<std::tuple<int, int, bool>, std::pair<CVPixelBufferPoolRef, std::uint64_t>> pools;
     std::uint64_t turn = 0;
     std::map<MTLPixelFormat, id<MTLRenderPipelineState>> scalers;
@@ -298,10 +292,8 @@ NativeDevice::~NativeDevice() {
 }
 
 std::vector<std::string> NativeDevice::gpu_decoders() const {
-    // The codecs FFmpeg's VideoToolbox decoders take, in the order Windows'
-    // self-test names them; not ProRes, which VideoToolbox decodes but in
-    // 4:2:2 or 4:4:4, which the presenter does not draw (videotoolbox_format:
-    // it is decoded in software).
+    // VideoToolbox codecs used by native playback (ProRes is omitted because
+    // VideoToolbox outputs 4:2:2/4:4:4, which falls back to software here).
     const std::array<std::pair<CMVideoCodecType, const char*>, 6> known{{
         {kCMVideoCodecType_H264, "H.264"},
         {kCMVideoCodecType_HEVC, "HEVC"},
@@ -310,9 +302,7 @@ std::vector<std::string> NativeDevice::gpu_decoders() const {
         {kCMVideoCodecType_VP9, "VP9"},
         {kCMVideoCodecType_MPEG2Video, "MPEG-2"},
     }};
-    // VP9's decoder (and AV1's, on the Macs with one) is a supplemental one,
-    // which counts as there only once registered, as libavcodec registers it
-    // before it decodes.
+    // Register supplemental VP9/AV1 decoders before querying hardware support.
     VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
     VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
     std::vector<std::string> found;
@@ -329,13 +319,8 @@ HeldPixelBuffer NativeDevice::take_buffer(int width, int height, bool ten_bit) {
     const auto key = std::make_tuple(width, height, ten_bit);
     auto found = pools_->pools.find(key);
     if (found == pools_->pools.end()) {
-        // A pool per size and format in use: a video decoded in software
-        // takes one, and a source scaled to the test videos' size another,
-        // each frame (as Windows' decoders keep an UploadTextures each). As
-        // many as twice the decoders the app runs at once are kept; past
-        // that the least used goes (the comparison changed), not all of them,
-        // which with five in turn made every frame's buffer anew. A pool's
-        // buffers still held outlive it. (The app runs up to ten decoders.)
+        // Keep up to 24 LRU pools (sized for up to 10 concurrent decoders plus
+        // scaled outputs); live buffers outlive an evicted pool.
         constexpr std::size_t kept_pools = 24;
         if (pools_->pools.size() >= kept_pools) {
             const auto oldest = std::min_element(pools_->pools.begin(), pools_->pools.end(),
@@ -367,8 +352,7 @@ HeldPixelBuffer NativeDevice::take_buffer(int width, int height, bool ten_bit) {
 }
 
 HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4>& crop, std::pair<int, int> size) {
-    // Metal's commands and passes are autoreleased, and a decoder's thread has
-    // no pool of its own: they would last as long as the thread.
+    // Decoder threads lack an outer autorelease pool; wrap Metal allocations here.
     @autoreleasepool {
         const std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> formats = plane_formats(picture);
         if (!formats || size.first <= 0 || size.second <= 0) {
@@ -385,8 +369,8 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
         if (library == nil) {
             return nullptr;
         }
-        // For the texture cache and the pipelines; let go before the wait for the
-        // GPU, as the presenter's drawing thread takes it for each frame.
+        // Hold device lock only for texture cache and pipeline setup; release
+        // before waitUntilCompleted so the presenter isn't blocked.
         std::unique_lock lock(mutex_);
         const auto pipeline = [&](MTLPixelFormat format) -> id<MTLRenderPipelineState> {
             __strong id<MTLRenderPipelineState>& made = pools_->scalers[format];
@@ -425,7 +409,7 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
                 release_held();
                 return nullptr;
             }
-            // The chroma plane has half the luma's pixels each way.
+            // Chroma plane is half luma resolution in both axes (4:2:0).
             const float shrink = plane == 0 ? 1.0f : 2.0f;
             const float width = static_cast<float>(CVPixelBufferGetWidthOfPlane(picture, plane));
             const float height = static_cast<float>(CVPixelBufferGetHeightOfPlane(picture, plane));

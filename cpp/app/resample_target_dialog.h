@@ -1,8 +1,6 @@
-// The form that adds a resolution test: a listed size, or a width or a height
-// typed, the other following from the reference's shape, and the scaling
-// algorithm of both steps. A test the reference has already is not offered:
-// its size is listed disabled, "already added" beside it, and a size typed
-// that it has says so under the boxes, with OK disabled.
+// Dialog for adding a resolution test: pick a preset size or enter a custom width/height
+// (aspect-locked to the reference) and choose the scaling algorithm. Already-added
+// combinations are marked disabled in the preset list and block OK when typed manually.
 #pragma once
 
 #include <functional>
@@ -23,28 +21,25 @@ namespace vml::app {
 
 class ResampleTargetDialog : public AppDialog {
 public:
-    // Whether the reference has a test of a target (its width and scaling
-    // algorithm) already.
+    // Predicate returning true if the given (width, scaler) target is already added.
     using Added = std::function<bool(const ResampleTarget&)>;
 
-    // `reference` is the reference's size, which has widths to test
-    // (resample_smallest_width), `scaler` the algorithm shown first, and
-    // `added` the tests it has (none: none).
+    // `reference` is the reference resolution (must allow downscaling per resample_smallest_width),
+    // `scaler` is the initial scaling algorithm, and `added` checks for duplicates.
     ResampleTargetDialog(Size reference, const std::string& scaler, QWidget* parent, Added added = {});
 
-    // The test chosen, with what is typed in a box not left yet.
+    // Returns the chosen target, committing any unconfirmed text in the spin boxes.
     ResampleTarget target() const;
 
 private:
     void show_size(Size size);
     void list_chosen(int index);
     void height_entered(int height);
-    // The listed sizes the scaling algorithm chosen has a test of already
-    // disabled, and the line and OK for the size shown.
+    // Updates disabled preset entries, the duplicate warning label, and the OK button.
     void show_added();
 
     Size reference_;
-    std::vector<ResampleTarget> listed_;  // the list's entries; "Custom" follows them
+    std::vector<ResampleTarget> listed_;  // Preset targets; "Custom" is appended after these
     Size shown_;
     QComboBox* sizes_;
     QSpinBox* width_;

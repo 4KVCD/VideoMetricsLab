@@ -1,5 +1,4 @@
-// VideoToolbox's part of planar_pictures.h: the crop of a 4:2:2 or 4:4:4
-// picture of two planes.
+// Crops a biplanar 4:2:2 (NV16/P210) or 4:4:4 (NV24/P410) VideoToolbox surface for `planar_pictures.h`.
 
 #pragma once
 
@@ -11,10 +10,8 @@
 
 namespace {
 
-// The crop `p` asks for of a picture of ChromaFormat `chroma`, 4:2:2 (NV16,
-// P210) or 4:4:4 (NV24, P410): the luma at `y`, its rows `pitch` bytes apart,
-// U and V interleaved at `uv`, `uv_pitch` apart; 10-bit samples in the top
-// bits of 16.
+// Returns a `CroppedPicture` view over biplanar 4:2:2 or 4:4:4 planes (`y`, interleaved `uv`);
+// 10-bit surfaces store samples in the upper 10 bits of each 16-bit word (right shift 6).
 CroppedPicture crop_biplanar(const Params &p, const uint8_t *y, size_t pitch, const uint8_t *uv, size_t uv_pitch,
                              int chroma) {
     const int sample = p.bit_depth > 8 ? 2 : 1, shift = p.bit_depth > 8 ? 6 : 0;

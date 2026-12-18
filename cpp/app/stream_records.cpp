@@ -31,11 +31,11 @@ void StreamRecords::add(std::filesystem::path base, std::filesystem::path test) 
 
 void StreamRecords::start_locked() {
     if (recording_ || paused_ || stopped_ || queue_.empty()) {
-        return;  // the thread under way takes it, or a resume does
+        return;  // Already running, paused, stopped, or empty
     }
     recording_ = true;
     if (thread_.joinable()) {
-        thread_.join();  // one that has emptied the queue and is ending
+        thread_.join();  // Join previous worker thread that finished draining
     }
     thread_ = std::thread([this] { record_all(); });
 }
@@ -86,15 +86,13 @@ void StreamRecords::record_all() {
             return;
         }
         try {
-            // Each file named as its stream is read: the test video, or its
-            // reference (minutes for a long one).
+            // Report each file (test video or reference) as its stream is hashed.
             record_streams(next.first, next.second, cancel, started);
         } catch (const std::exception&) {
-            // A background boundary: a record only, the scores are saved.
+            // Non-fatal background work; scores themselves are already persisted.
         }
         const std::lock_guard lock(mutex_);
-        // Read, or nothing to read: done. Cancelled by a pause: read again
-        // once resumed; by stop: the queue is gone already.
+        // Pop completed items; paused items stay at the front for retry on resume().
         if (!cancel.cancelled() && !queue_.empty() && queue_.front() == next) {
             queue_.pop_front();
         }

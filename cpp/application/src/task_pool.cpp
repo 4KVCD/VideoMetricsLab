@@ -18,9 +18,8 @@ TaskPool::~TaskPool() {
         ending_ = true;
     }
     wake_.notify_all();
-    // Taken under the lock and joined until none is left: a task still
-    // running may queue another (a batch's rate samples), and submit may
-    // then start a thread, which must be joined too.
+    // Swap and join in a loop because running tasks may enqueue follow-up work
+    // that spawns additional worker threads before the pool drains.
     while (true) {
         std::vector<std::thread> joining;
         {
@@ -49,8 +48,7 @@ void TaskPool::submit(std::function<void()> task, When when) {
         } else {
             (when == When::now ? now_ : later_).push_back(std::move(task));
         }
-        // A thread more only where the waiting ones are fewer than the tasks
-        // that could start.
+        // Spawn a new worker only if idle threads cannot cover startable tasks.
         if (waiting_ < startable() && threads_.size() < most_threads_) {
             threads_.emplace_back([this] { work(); });
             return;
@@ -72,14 +70,13 @@ void TaskPool::work() {
                 task = std::move(now_.front());
                 now_.pop_front();
             } else if (!later_.empty()) {
-                // Below most_later_, or ending: what is queued then runs
-                // whatever the limit, as nothing new will come.
+                // Eligible under most_later_, or draining during shutdown.
                 task = std::move(later_.front());
                 later_.pop_front();
                 later = true;
                 ++later_running_;
             } else {
-                return;  // ending, and nothing is left to run
+                return;  // Shutting down with no queued tasks remaining.
             }
         }
         try {
@@ -94,7 +91,7 @@ void TaskPool::work() {
                 const std::lock_guard lock(mutex_);
                 --later_running_;
             }
-            wake_.notify_one();  // a later task held back by the limit may start
+            wake_.notify_one();  // Unblock a queued `later` task waiting on the concurrency cap.
         }
     }
 }

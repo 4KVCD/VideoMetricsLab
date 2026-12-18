@@ -1,6 +1,5 @@
-// Says when the screen starts a new frame, for what should move once a frame
-// and in step with it, whatever the screen's refresh rate. A timer cannot: its
-// whole milliseconds drift against the screen's frames.
+// Display-refresh frame clock for animations that must step in sync with the monitor's
+// vsync rather than drifting on integer-millisecond QTimers.
 #pragma once
 
 #include <QObject>
@@ -16,20 +15,19 @@ class QWindow;
 
 namespace vml::app {
 
-// A frame of the screen `widget` is on, in whole milliseconds.
+// Returns one display frame interval in whole milliseconds for the screen hosting `widget`.
 int frame_ms(const QWidget& widget);
 
 class ScreenFrameClock : public QObject {
     Q_OBJECT
 
 public:
-    // The program's one clock. For the window's thread only.
+    // Process-wide singleton clock. Must be used on the UI thread only.
     static ScreenFrameClock& instance();
     ~ScreenFrameClock() override;
 
-    // Asks for frame_started at the next frame of the screen `window` is on.
-    // Nothing comes without a request, so that an idle window does no work.
-    // `window` may be null, where it has no native window yet: nothing comes.
+    // Requests a single frame_started() signal on the next vsync of `window`'s screen.
+    // On-demand so idle windows do no work; no-op when `window` is null.
     void request_frame(QWindow* window);
 
 signals:
@@ -41,7 +39,7 @@ private:
 #ifdef Q_OS_WIN
     void wait_for_frames();
 
-    std::thread waiter_;  // started at the first request
+    std::thread waiter_;  // Started lazily on the first request_frame() call
     std::mutex mutex_;
     std::condition_variable wake_;
     bool frame_wanted_ = false;

@@ -1,5 +1,4 @@
-// display_hdr.h on Windows (and Linux): the display configuration's HDR
-// state; no watch, a window's moves say the changes.
+// Windows/Linux DisplayHdr implementation; DisplayWatch is a no-op because Qt tracks screen changes.
 #include "display_hdr.h"
 
 #include <QWidget>

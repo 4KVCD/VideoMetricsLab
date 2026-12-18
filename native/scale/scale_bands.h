@@ -1,6 +1,5 @@
-// Threads that scale a picture's planes in bands of rows side by side
-// (scale_rows): FFmpeg's scale filter scales in slices on threads too, and
-// on one thread the CPU scaler holds back a decoder that decodes on many.
+// Persistent worker pool for scaling horizontal row bands in parallel (`scale_rows`), matching
+// FFmpeg's slice-threaded scaler so CPU scaling does not bottleneck multithreaded decoders.
 #pragma once
 
 #include <algorithm>
@@ -10,9 +9,8 @@
 #include <thread>
 #include <vector>
 
-// `count` - 1 threads of its own, kept for the decoder's life; the caller's
-// thread is the last band's. run() hands every thread one band and returns
-// once all are done.
+// Owns `count - 1` persistent worker threads; the calling thread executes the final band.
+// `run()` dispatches bands `0 .. count() - 1` in parallel and blocks until all finish.
 class BandWorkers {
 public:
     explicit BandWorkers(int count) {
@@ -35,7 +33,7 @@ public:
 
     int count() const { return static_cast<int>(threads_.size()) + 1; }
 
-    // work(band) for every band from 0 to count() - 1, side by side.
+    // Executes `work(band)` concurrently for every `band` in `[0, count())` and waits for completion.
     void run(const std::function<void(int band)> &work) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -80,8 +78,8 @@ private:
     bool stopping_ = false;
 };
 
-// The first output row of `band` of `bands` over `rows` rows: equal bands,
-// the first ones a row longer.
+// Returns the starting output row for `band` out of `bands` partitioning `rows`
+// (the first `rows % bands` bands receive one extra row).
 inline int band_start(int rows, int bands, int band) {
     return band * (rows / bands) + std::min(band, rows % bands);
 }

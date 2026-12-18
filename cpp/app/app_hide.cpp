@@ -1,4 +1,4 @@
-// app_hide.h on Windows and Linux, which hide no apps: no watch.
+// No-op AppHideWatch implementation for Windows and Linux (no OS-level app hiding).
 #include "app_hide.h"
 
 namespace vml::app {

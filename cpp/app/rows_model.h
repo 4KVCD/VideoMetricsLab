@@ -1,8 +1,6 @@
-// The Videos list's data: its rows, in the table's order, each with its
-// video, options and results, and the reference they are compared with. The
-// rules every copy of a video's details follows are here; the table that
-// shows the rows, and what the window does as they change, stay in the
-// window (main_window_rows.cpp, main_window_source.cpp).
+// Data model for the Videos table: test-video rows (in table order), their options,
+// alignment state, and results, plus the active reference video. UI updates and
+// orchestration stay in MainWindow (main_window_rows.cpp, main_window_source.cpp).
 #pragma once
 
 #include <QString>
@@ -30,72 +28,56 @@
 
 namespace vml::app {
 
-// A run's own line on Metric Graphs: a name no other run has.
+// Generates a unique identity string for a Metric Graphs line.
 std::string new_graph_identity();
 
-// A row's own entry in Video Compare.
+// Generates a unique identity string for an unscored row in Video Compare.
 std::string new_frame_identity();
 
-// A run's result on a row.
+// Completed (or in-progress partial) analysis result attached to a row.
 struct CompletedRun {
     ComparisonResult result;
-    // A video's result so far, during its run; its line is updated in place
-    // when the rest arrives.
+    // True while a run is still in progress; updated in place as remaining metrics arrive.
     bool partial = false;
-    // Its line on Metric Graphs, kept by a run that replaces it to update
-    // the same line (its colour and whether it is hidden stay).
+    // Stable Metric Graphs line identity preserved across re-runs so color and visibility persist.
     std::string graph_identity = new_graph_identity();
-    // Its name in saved runs and the graphs: the test video's, or the one a
-    // saved run or saved scores were given.
+    // Display label used in graphs and saved runs.
     QString label;
-    // Each metric column's score, and how many of its frames scored infinity
-    // (no difference from the reference found) of how many it has: worked out
-    // once, as a long video's take a while and its row is drawn again and
-    // again.
+    // Cached per-column aggregate scores and (+inf / total) frame counts to avoid recomputing on repaint.
     std::map<int, std::optional<double>> scores;
     std::map<int, std::pair<long long, long long>> identical;
-    // How it was made, for Export results (run_record.h): its run's facts
-    // and the run's record; none for saved scores (whose facts are the
-    // row's request as it is exported: saved_facts) or a saved run loaded.
+    // Provenance metadata for results export (null for cached or loaded runs).
     std::shared_ptr<const RunFacts> facts;
     std::shared_ptr<const RunRecord> record;
     bool from_saved_scores = false;
-    // With from_saved_scores, the metrics the saved scores held as they were
-    // found, before the row's own were kept beside them: those saved again
-    // with their frames once counted (MainWindow::resave_target_of).
+    // Metric keys originally loaded from saved scores before merging with row results,
+    // used when re-saving after frame counting (MainWindow::resave_target_of).
     std::vector<std::string> saved_keys;
-    // Its test video's shift off the reference's picture (compared_picture_shift), worked out once its run is
-    // whole, as it reads the black bars' store and the row is drawn again and again: unset until then.
+    // Cached picture-shift check (compared_picture_shift) once the run is complete;
+    // outer optional tracks whether it has been computed.
     mutable std::optional<std::optional<PictureShift>> picture_shift;
 };
 
-// One row of the test-video table: the video, its options and its results.
-// A test video whose length differs from the reference's, lined up with it
-// by content (pair_alignment.h; MainWindow::start_alignment_checks): the
-// check under way, or what it found, for the reference it was made against.
+// Content-based alignment state for a row whose duration differs from the reference
+// (see pair_alignment.h and MainWindow::start_alignment_checks).
 struct RowAlignment {
-    // put_off: cancelled for a run, not by the user's Cancel (stopped), and
-    // started again once the run ends.
-    // needs_whole_read: not lined up, as its videos can't be read from the
-    // middle and Settings' "Align by reading whole videos where needed" was
-    // off (WholeReadNeeded); checked again once that changes.
+    // put_off: paused for an active scoring run (resumes afterward), unlike user Cancel (stopped).
+    // needs_whole_read: stream is not seekable and Settings::align_whole_video is off.
     enum class State { checking, put_off, done, failed, stopped, needs_whole_read };
     State state = State::checking;
-    std::filesystem::path reference;  // the reference file it is of
-    int id = 0;                       // the check's: its answer is for the rows that hold it, an older one's dropped
+    std::filesystem::path reference;  // Reference file this alignment was computed against
+    int id = 0;                       // Request ID used to ignore stale callbacks
     int percent = 0;
-    std::optional<PairAlignment> found;  // done
-    QString error;                       // failed: why
-    CropChoice crops;                    // the black bars it was checked with
-    bool whole_reads = true;             // Settings' align_whole_video it was checked with
-    std::optional<long long> center;     // the place it was looked for around (a lead typed as a time)
-    // The range it set the row to, its common length (once: a range the user
-    // changes afterwards stays theirs).
+    std::optional<PairAlignment> found;  // Result when state == State::done
+    QString error;                       // Error text when state == State::failed
+    CropChoice crops;                    // Black-bar crops used during alignment
+    bool whole_reads = true;             // Settings::align_whole_video value used during alignment
+    std::optional<long long> center;     // Search center frame when derived from a typed lead time
+    // Common range applied by alignment (reverted only if the user has not edited it since).
     std::optional<ComparedRange> applied;
-    // The leads it set with that range (an offset: one video's first frames
-    // passed over), taken back with it.
+    // Frame leads applied alongside `applied` (reverted together).
     Leads applied_leads;
-    // Cancels the check once the last row that holds it goes, or lets go of it.
+    // Cancels the background alignment job when the last row referencing it drops the handle.
     struct Stopper {
         CancelToken cancel;
         ~Stopper() { cancel.cancel(); }
@@ -105,96 +87,67 @@ struct RowAlignment {
 
 struct RowData {
     std::filesystem::path path;
-    // The file actually decoded, when `path` is a made-up stand-in (a "Test
-    // both directions" companion row, a resolution test): the saved scores
-    // are looked up under it.
+    // Underlying file to decode and key saved scores by when `path` is a synthetic
+    // companion path (e.g. "Test both", resolution test, film-grain twin, CVVDP display).
     std::optional<std::filesystem::path> media_path;
     std::optional<VideoInfo> video_info;
-    // Whether its frame rate was asked for as it was added (a raw stream that
-    // stores none): after a Cancel, only Calculate metrics asks again.
+    // True once the user has been prompted for a raw stream's frame rate on add;
+    // after Cancel, only starting a calculation prompts again.
     bool frame_rate_asked = false;
     VmafOptions options;
-    // The reference its range and its leads in frames were set against, and
-    // that one's frame rate: they say how this video pairs with that one, so
-    // another reference file takes them away (settle_alignment). Nothing
-    // until the row has met a reference.
+    // Reference file and fps against which frame-based range/leads were set; changing
+    // the reference clears them via settle_alignment().
     struct PairedReference {
         std::filesystem::path path;
         double fps = 0.0;
     };
     std::optional<PairedReference> paired_with;
-    // The range the app set: the common length lining up found, or a saved
-    // run's or a comparison file's range. The row's range was typed by the
-    // user where it is another one; a typed range outlives its reference.
+    // App-supplied range (from alignment, saved run, or comparison list); any different
+    // value in options was user-entered and survives reference changes.
     std::optional<ComparedRange> given_range;
-    // The range before the Range unit was last switched, restored where the
-    // range is switched back with no edit (switch_range_unit).
+    // Range saved before toggling the Range unit so switching back without edits restores it losslessly.
     std::optional<ComparedRange> range_before_unit_switch;
-    // The metrics not run by FFmpeg that the row has ticked.
+    // Selected non-libvmaf metric keys (SSIMULACRA2, Butteraugli, CVVDP).
     std::set<std::string> extra_metric_keys;
-    // The display CVVDP models for this row: part of what a CVVDP score
-    // means, so part of its saved scores' identity.
+    // Target display parameters for CVVDP (part of the saved-score cache identity).
     CvvdpSettings cvvdp;
-    // CVVDP's scores saved for this comparison with other displays, for the
-    // CVVDP cell's tooltip while the row's own display has none.
+    // Saved CVVDP scores for other displays, shown in the empty CVVDP cell tooltip.
     std::vector<std::pair<CvvdpSettings, double>> cvvdp_elsewhere;
-    // The CVVDP preset the row was given, if any: only tells apart presets
-    // with the same display.
+    // Selected CVVDP preset name, used to distinguish presets with identical display parameters.
     std::string cvvdp_preset;
-    // Whether the row's display follows the reference, SDR or HDR (the
-    // Automatic default: automatic_cvvdp_preset), until it is given a
-    // display of its own.
+    // True when the CVVDP display tracks the reference's SDR/HDR state automatically.
     bool cvvdp_automatic = false;
     std::optional<RowState> analysis_status;
-    // An FFmpeg error, or how many frames a loaded result holds: shown on
-    // the file name, the one cell about the whole row.
+    // Row-level detail (e.g. FFmpeg error or loaded frame count) shown in the File name tooltip.
     QString status_detail;
-    // Why each metric failed on the last run, by key, for its red cell.
+    // Per-metric failure messages from the last run, keyed by metric key.
     std::map<std::string, QString> metric_failures;
-    // The scores of the row's last run; nothing before one.
+    // Most recent completed (or partial) run for this row.
     std::shared_ptr<CompletedRun> completed_run;
-    // Its entry in Video Compare while it has no run.
+    // Video Compare identity used before the row has a CompletedRun.
     std::string frame_identity = new_frame_identity();
-    // True only for a "Test both" companion row, whose scale direction was
-    // set on purpose to the direction the row stands for.
+    // True for "Test both" companion rows whose scale direction is fixed.
     bool scale_direction_pinned = false;
-    // For a row added to score a test video with the other film grain choice
-    // (synthetic_film_grain_variant_path): the path of the video's own row.
-    // Its choice is held, as its name says it, and so is the video's own
-    // row's while the twin is in the table (film_grain_twinned): the two
-    // always compare with and without.
+    // Parent row path for a film-grain twin row; locks both rows to opposite grain settings.
     std::optional<std::filesystem::path> film_grain_twin_of;
-    // The film grain choice a comparison file gave it (Open comparison),
-    // taken in place of Settings' default once it is read.
+    // Film-grain setting loaded from a comparison file, overriding Settings' default once probed.
     std::optional<bool> film_grain_from_list;
-    // For a row added to score CVVDP alone on another display
-    // (synthetic_cvvdp_display_variant_path): the path of the row it scores
-    // the display for, whose entry lists it in Export results.
+    // Parent row path for an extra CVVDP-display companion row (grouped under parent on export).
     std::optional<std::filesystem::path> cvvdp_display_of;
-    // The metrics (keys) a Recalculate forgot, by the recipe they were
-    // forgotten for (its identity's JSON), where another recipe's saved
-    // scores would answer them (load_result): Auto's for Source only, the
-    // whole videos' for a range, another scaling algorithm's or direction's
-    // where nothing is scaled. Never taken from those for that recipe, even
-    // once the new scores are saved (its own folder answers first then;
-    // emptied at the save, the set would let the others back in while the
-    // save is still being written); another range of the row still takes
-    // them. Cleared when the reference changes (forget_recalculations_unless).
-    // Not kept when the app closes: after a restart the other recipes' scores
-    // answer them again, which are the same scores.
+    // Metrics explicitly recalculated for a given recipe (keyed by identity JSON), preventing
+    // fallback saved-score lookups (e.g. whole-video or alternate-crop caches) from repopulating
+    // them during the session. Cleared on reference change; not persisted across restarts.
     std::map<std::string, std::set<std::string>> forgotten_metrics;
-    // Its length differs from the reference's: lined up by content, or being.
+    // Content-alignment state when the test video's duration differs from the reference.
     std::optional<RowAlignment> alignment;
 
-    // The file the saved scores are looked up under: the real file when the
-    // row's own path is a made-up stand-in.
+    // Returns the real media file path used for saved-score lookup (resolving synthetic paths).
     const std::filesystem::path& identity_path() const { return media_path ? *media_path : path; }
 };
 
-// The rows and the reference. Held by pointer: work that outlives a reorder
-// (a read, a run) finds its row by identity or by path, never by position.
-// Read like a vector of rows. `const` keeps the list as it is, not the rows:
-// callers edit a row's data in place through its pointer.
+// Owns the ordered list of RowData pointers and the active reference VideoInfo.
+// Async tasks identify rows by shared_ptr/weak_ptr or path rather than row index so
+// reordering is safe. `const` protects list structure; individual RowData entries remain mutable.
 class RowsModel {
 public:
     using Rows = std::vector<std::shared_ptr<RowData>>;
@@ -208,53 +161,41 @@ public:
     void append(std::shared_ptr<RowData> row) { rows_.push_back(std::move(row)); }
     void remove(std::size_t row) { rows_.erase(rows_.begin() + static_cast<std::ptrdiff_t>(row)); }
     void clear() { rows_.clear(); }
-    // Row i takes the place of row order[i]. False, and nothing moves, unless
-    // `order` names every row once and moves at least one.
+    // Reorders rows so new index `i` receives old row `order[i]`. Returns false if invalid or no-op.
     bool reorder(const std::vector<int>& order);
 
-    // Rows an action is about, held while it waits for an answer: by the rows themselves, as their numbers may
-    // name others by the time it comes.
+    // Weak handles to track a set of rows across asynchronous operations despite reorders/removals.
     using Held = std::vector<std::weak_ptr<RowData>>;
     Held hold(const std::vector<int>& rows) const;
-    // Where the rows held are now, in the order held; those gone left out.
+    // Resolves `held` back to current row indices in original order, omitting removed rows.
     std::vector<int> still_listed(const Held& held) const;
 
-    // The reference: none until one is read, and again when it is cleared.
+    // Active reference VideoInfo (nullopt when none is loaded).
     const std::optional<VideoInfo>& reference() const { return reference_; }
     void set_reference(VideoInfo info) { reference_ = std::move(info); }
     void clear_reference() { reference_.reset(); }
-    // Whether the reference is compared with its film grain (a VVC video's).
+    // Updates the VVC film-grain synthesis flag on the reference.
     void set_reference_film_grain(bool with);
-    // A raw reference stream's frame rate, entered (VideoInfo::set_frame_rate).
+    // Sets a user-entered frame rate on a raw reference stream.
     void set_reference_frame_rate(double frames_per_second);
 
-    // A bit rate sampled for a file (VideoReads' rate_estimated): every copy
-    // of the file's details takes it, as film grain twins and resolution
-    // tests share a file, a reference can also be a test video, and the
-    // results made from them carry their own copies. Says which copies the
-    // window shows changed: the reference, and the rows whose own video is
-    // the file.
+    // Applies a sampled bitrate estimate to every matching VideoInfo copy (reference, rows,
+    // and completed runs) and reports which visible items changed.
     struct RateTaken {
         bool reference = false;
         std::vector<std::size_t> rows;
     };
     RateTaken take_rate(const VideoInfo& estimate);
-    // A file's details, read again (vml::take_read_details), for every copy
-    // of that file: the reference's, its rows', and their results'. True
-    // when any copy changed.
+    // Merges freshly probed details into every matching VideoInfo copy; returns true if any changed.
     bool take_read_details(const VideoInfo& read);
-    // `info` takes the latest rate of its file: the reference's, or else the
-    // first row's of the same file. Unchanged for a file not in the list.
+    // Copies the latest known bitrate for `info.path` from the reference or first matching row.
     void take_current_rate(VideoInfo& info) const;
     void take_current_rates(ComparisonResult& result) const {
         take_current_rate(result.source_info);
         take_current_rate(result.distorted_info);
     }
-    // The files `row`'s scores are of, as the Bitrate Viewer is given a
-    // run's (BitratePanel::add_and_analyze): the reference first, then the
-    // file the row decodes, each as read now. A resolution test has no file
-    // of its own, and a row not read yet gives the reference alone; nothing
-    // without a reference.
+    // Returns the VideoInfos (reference, plus test file if applicable and probed) for `row`,
+    // used to feed BitratePanel::add_and_analyze(). Empty if no reference is loaded.
     std::vector<VideoInfo> scored_files(const RowData& row) const;
 
 private:

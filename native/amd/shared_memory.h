@@ -1,6 +1,5 @@
-// Memory of others that the decoders' pictures are copied into on the GPU: buffers other Vulkan devices export
-// (nvf_import_vulkan) and system memory made known to the GPU (nvf_pin). Both belong to the library (amf_frames.dll or
-// mf_frames.dll), not to a decoder: every decoder of the same library can copy into them.
+// Library-wide external memory registry for GPU hand-over (`nvf_import_vulkan` for external Vulkan buffers
+// and `nvf_pin` for host memory). Shared by all decoders within the same DLL (`amf_frames.dll` or `mf_frames.dll`).
 
 #pragma once
 
@@ -8,15 +7,14 @@
 
 #include "amd/vulkan_objects.h"
 
-// Vulkan's structures are made as {sType}, the rest zero.
+// Vulkan structs are zero-initialized using `{VK_STRUCTURE_TYPE_...}`.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
 namespace handover {
 
-// Memory another API exported (nvf_import_vulkan), known by the address handed back:
-// imports are told apart by bits 40 and up, so that offsets into one can be
-// added to it, as to a CUDA device pointer.
+// An imported external Vulkan buffer (`nvf_import_vulkan`). Each import gets a unique synthetic base in bits 40+
+// so callers can pass `base + offset` addresses just like CUDA device pointers.
 struct Import {
     unsigned long long base;
     VkDeviceSize size;
@@ -24,7 +22,7 @@ struct Import {
     OwnedBuffer buffer;
 };
 
-// System memory the GPU writes into (nvf_pin): pages around what was asked for.
+// Page-aligned host memory region mapped into Vulkan for direct GPU writes (`nvf_pin`).
 struct Pin {
     uintptr_t start;
     size_t size;
@@ -33,20 +31,16 @@ struct Pin {
     OwnedBuffer buffer;
 };
 
-// The imports and pins, which every decoder of this library uses. The lists are never deleted: what is left in them
-// when the process ends goes with it. Don't let static destructors free it: they run while the process unloads its
-// DLLs, and the graphics driver may be gone by then.
+// Library-wide import and pin registries, intentionally leaked at process exit so static destructors
+// never call into an already-unloaded graphics driver during DLL teardown.
 inline std::mutex g_registry;
 inline std::vector<Import> &g_imports = *new std::vector<Import>;
 inline std::vector<Pin> &g_pins = *new std::vector<Pin>;
 inline unsigned long long g_next_import = 1;
 
-// Imports another Vulkan device's export, Vulkan VMAF's (vv_export), as a
-// buffer the decoders copy into. The export is an opaque Win32 handle of a
-// dedicated allocation of `bytes`, from memory type `memory_type` of a device
-// whose deviceUUID and driverUUID are these (vv_shared_device). *address is
-// what nvf_copy_luma is given. Returns 0, or a negative error: -4 when the
-// exporter is another GPU or driver, which Vulkan does not import from.
+// Imports a dedicated Win32 Vulkan allocation (e.g. from Vulkan VMAF's `vv_export`) as a GPU copy destination.
+// Returns 0 on success (writing a synthetic `*address` for `nvf_copy_luma` and handle `*memory` for `nvf_unimport`),
+// or a negative error (-4 if the exporter's device/driver UUID does not match this Vulkan device).
 inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory_type, const uint8_t *device_uuid,
                          const uint8_t *driver_uuid, unsigned long long *address, void **memory) {
     Device &g = g_device;
@@ -85,8 +79,8 @@ inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory
     return 0;
 }
 
-// Frees an import, once no copy writes into it: the caller may give it back while copies it did not wait for are under
-// way (nvf_copy_luma_async), as when the other decoder of a pair fails. Where they do not end, it is left as it is.
+// Releases an import after waiting for in-flight async copies (`nvf_copy_luma_async`).
+// If copies are stuck (`!copies_ended()`), leaks the import rather than freeing memory the GPU may still write.
 inline void unimport(void *memory) {
     if (!copies_ended()) return;
     const unsigned long long base = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(memory));
@@ -98,7 +92,7 @@ inline void unimport(void *memory) {
     }
 }
 
-// The import holding [address, address + bytes): its buffer and the offset.
+// Looks up the imported buffer and byte offset covering `[address, address + bytes)`.
 inline bool find_import(unsigned long long address, unsigned long long bytes, VkBuffer &buffer, VkDeviceSize &offset) {
     std::lock_guard<std::mutex> lock(g_registry);
     for (const Import &imported : g_imports) {
@@ -111,16 +105,15 @@ inline bool find_import(unsigned long long address, unsigned long long bytes, Vk
     return false;
 }
 
-// System memory at `host` made known to the GPU, which then writes into it
-// itself (VK_EXT_external_memory_host): the whole pages around it, which must
-// be committed. 0, or a negative error (it is then copied into by the CPU).
+// Maps committed, writable host memory pages around `[host, host + bytes)` into Vulkan via
+// `VK_EXT_external_memory_host` for direct GPU writes. Returns 0 on success or a negative error (CPU copy fallback).
 inline int pin(const void *host, unsigned long long bytes) {
     Device &g = g_device;
     if (!g.device || !host || !bytes) return -1;
     const uintptr_t align = static_cast<uintptr_t>(g.host_alignment);
     const uintptr_t start = reinterpret_cast<uintptr_t>(host) & ~(align - 1);
     const uintptr_t end = (reinterpret_cast<uintptr_t>(host) + bytes + align - 1) & ~(align - 1);
-    for (uintptr_t at = start; at < end;) {  // every page of it committed and writable
+    for (uintptr_t at = start; at < end;) {  // Verify every page in the aligned range is committed and writable.
         MEMORY_BASIC_INFORMATION region;
         if (!VirtualQuery(reinterpret_cast<const void *>(at), &region, sizeof region) || region.State != MEM_COMMIT
             || !(region.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)))
@@ -137,7 +130,7 @@ inline int pin(const void *host, unsigned long long bytes) {
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.pNext = &external;
     info.size = pinned.size;
-    info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // (direct_copy's output too)
+    info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // Also written by `direct_copy`.
     if (g.vkCreateBuffer(g.device, &info, nullptr, pinned.buffer.put()) != VK_SUCCESS) return -4;
     VkMemoryRequirements requirements;
     g.vkGetBufferMemoryRequirements(g.device, pinned.buffer.get(), &requirements);
@@ -157,9 +150,8 @@ inline int pin(const void *host, unsigned long long bytes) {
     return 0;
 }
 
-// Takes back a pin. The copies into it were waited for; but once a batch did not end in its time (Device::stuck), the
-// GPU may still write there: the pin is then kept, so that the pages stay the GPU's until the process ends, and no
-// longer found (find_pin), as other memory may come to lie at this address.
+// Unpins host memory. If the GPU previously hung (`Device::stuck`), keeps the Vulkan mapping alive until
+// process exit while clearing its lookup fields so future allocations at the same address won't alias it.
 inline int unpin(const void *host) {
     std::lock_guard<std::mutex> lock(g_registry);
     for (size_t i = 0; i < g_pins.size(); ++i) {
@@ -175,7 +167,7 @@ inline int unpin(const void *host) {
     return -1;
 }
 
-// The pin holding [host, host + bytes): its buffer and the offset.
+// Looks up the pinned buffer and byte offset covering `[host, host + bytes)`.
 inline bool find_pin(const void *host, size_t bytes, VkBuffer &buffer, VkDeviceSize &offset) {
     const uintptr_t at = reinterpret_cast<uintptr_t>(host);
     std::lock_guard<std::mutex> lock(g_registry);

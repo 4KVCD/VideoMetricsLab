@@ -1,9 +1,5 @@
-// Stills: PNGs of the frames a run found worst, so that a person can look at
-// an automated run's failures without opening the window (the command line's
-// --stills). For each frame, the reference's and the test video's pictures as
-// the run compared them (cropped and scaled, HDR mapped to SDR as Video
-// Compare's Export frame as PNG makes them: frame_extract.h) and the two side
-// by side.
+// PNG frame-pair extraction for CLI `--stills` and `stills`, matching Video
+// Compare's cropped/scaled, HDR-to-SDR tone-mapped export (frame_extract.h).
 #pragma once
 
 #include <cstddef>
@@ -23,12 +19,9 @@
 
 namespace vml {
 
-// A pair to save stills of without a run (vml-cli stills; Video Compare's
-// Frame pairs at times... shows a pair the Videos tab has read): its two
-// files, how black bars are cut (as compare's), and how it is lined up:
-// the leads given, else by content where the lengths differ and `align`
-// (check_pair_alignment, with its saved results as the saved scores'
-// folder says), else from both starts.
+// Request to prepare an unscored pair for still extraction (CLI `stills`).
+// Uses explicit leads if provided, otherwise auto-aligns differing durations
+// when `align` is true, else pairs from frame 0.
 struct UnscoredPairRequest {
     std::string ffmpeg;
     std::string ffprobe;
@@ -36,51 +29,42 @@ struct UnscoredPairRequest {
     std::filesystem::path test;
     CropMode crops = CropMode::automatic;
     bool align = true;
-    bool whole_reads = true;  // PairAlignmentRequest::whole_reads (Settings::align_whole_video)
-    std::optional<long long> source_lead;  // either given: no alignment check, as compare's
+    bool whole_reads = true;               // Maps to Settings::align_whole_video.
+    std::optional<long long> source_lead;  // Providing either lead disables auto-alignment.
     std::optional<long long> test_lead;
     std::filesystem::path saved_folder;
     bool read_saved = true;
     bool save = true;
 };
 
-// A video of the pair that could not be read (its probe's error).
+// Thrown when probing either input video fails.
 class PairNotRead : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// The pair as Video Compare shows it: both videos read (each as the other's
-// colours where untagged: read_with_shared_colours), the reference scaled to
-// the test video's size, each video's lead, the frames it offers
-// (whole_video_frames). Its black bars are not looked for yet
-// (find_black_bars, which decodes the videos). `say` gets what the
-// alignment check says. Throws PairNotRead; std::invalid_argument where the
-// leads given leave no frames to pair; WholeReadNeeded where only reading a
-// video whole, which `whole_reads` turns off, would line them up; and
-// std::runtime_error for a pair whose frames can't be paired, or that
-// doesn't line up (its message says why).
+// Probes both videos (sharing colour tags if one is untagged), resolves leads
+// and frame count, and scales the reference to the test video's size. Does not
+// run black-bar detection yet (call find_black_bars()). Throws PairNotRead,
+// std::invalid_argument (leads leave zero frames), WholeReadNeeded, or
+// std::runtime_error (incompatible or unaligned pair).
 FrameComparison unscored_pair(const UnscoredPairRequest& request,
                               const std::function<void(const std::string&)>& say = {});
 
-// `comparison`'s black bars as compare cuts them for `crops`: each file's
-// own (none where it has no steady bars, or can't be sampled, as Video
-// Compare shows it whole), then the boxes the pair compares.
+// Detects and applies black-bar crop boxes to `comparison` for `crops`.
 void find_black_bars(FrameComparison& comparison, const std::string& ffmpeg, CropMode crops);
 
-// A frame to make stills of: where, and why (the metrics whose worst dips
-// it is the worst frame of, or the weak segment it is the worst frame of).
+// Selected frame target for still extraction.
 struct StillFrame {
     int frame = 0;
     double time = 0.0;
-    std::string from;                  // "worst" or "segment"
-    std::vector<std::string> metrics;  // the metrics that chose it, in the app's order
-    std::optional<double> score;       // the first of them's score there
-    std::optional<int> segment;        // for "segment": its index in weak_segments' list
+    std::string from;                  // "worst" or "segment".
+    std::vector<std::string> metrics;  // Metrics that selected this frame, in registry order.
+    std::optional<double> score;       // Score of `metrics.front()` at this frame.
+    std::optional<int> segment;        // Weak-segment index when `from == "segment"`.
 };
 
-// A frame's stills, as written: the reference's, the test
-// video's, and the two side by side.
+// Output PNG paths written for a single StillFrame.
 struct VideoStill {
     StillFrame frame;
     std::filesystem::path reference;
@@ -88,26 +72,21 @@ struct VideoStill {
     std::filesystem::path side_by_side;
 };
 
-// The frames of `result` to make stills of, in frame order:
-// - "worst": each metric's `count` worst dips (worst_frames, as --worst lists
-//   them), a frame two metrics chose once;
-// - "segment": the worst frame of each of the `count` weakest of the weak
-//   segments `rules` find (by the first condition's metric that has scores:
-//   its lowest score in the segment, or highest for a '>' condition).
+// Selects up to `count` frames from `result` in frame order:
+// - "worst": top `count` dips per metric (deduplicated across metrics).
+// - "segment": worst frame of the `count` weakest segments matching `rules`.
 std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::string& from, std::size_t count,
                                      const SegmentRules& rules);
 
-// The stills of `frames` of `result`'s videos, made with `ffmpeg`, written to
-// `folder` (which exists) as <file_stem>.frame<NNNNNN>.reference.png,
-// .test.png and .side-by-side.png, the names not already in `reserved` (which
-// gets them); each frame's added to `stills` as it is written. Throws
-// std::runtime_error at the first that cannot be made or written (the video
-// gone, FFmpeg's error), those before it kept.
+// Renders PNGs for `frames` into `folder` (`<stem>.frame<NNNNNN>.reference.png`,
+// `.test.png`, `.side-by-side.png`), avoiding collisions with `reserved` and
+// appending completed entries to `stills`. Throws std::runtime_error on the
+// first failure (earlier stills are kept).
 void write_video_stills(const ComparisonResult& result, const std::string& file_stem, const std::string& ffmpeg,
                         const std::vector<StillFrame>& frames, const std::filesystem::path& folder,
                         std::set<std::filesystem::path>& reserved, std::vector<VideoStill>& stills);
 
-// A video's stills as the results' JSON has them ("stills").
+// Serializes `stills` for the results JSON `"stills"` array.
 nlohmann::ordered_json stills_json(const std::vector<VideoStill>& stills);
 
 }  // namespace vml

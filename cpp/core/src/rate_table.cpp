@@ -26,7 +26,7 @@ namespace vml {
 
 namespace {
 
-// A cell's number, or why it is not one.
+// Parses a required numeric CSV cell, throwing with line and column context on error.
 double number_in(const std::string& cell, const std::string& column, std::size_t line) {
     const std::optional<double> value = python_float(cell);
     if (!value) {
@@ -36,7 +36,7 @@ double number_in(const std::string& cell, const std::string& column, std::size_t
     return *value;
 }
 
-// One encode from its row.
+// Parses one CSV row into a RateTable::Encode.
 RateTable::Encode encode_of(const CsvRow& row, const std::vector<std::string>& columns) {
     check_csv_width(row, columns.size());
     RateTable::Encode encode;
@@ -44,7 +44,7 @@ RateTable::Encode encode_of(const CsvRow& row, const std::vector<std::string>& c
         const std::string& column = columns[index];
         const std::string cell(python_strip(row.fields[index]));
         if (column.empty()) {
-            continue;  // a column without a name
+            continue;  // skip unnamed columns
         }
         if (column == "sequence") {
             encode.sequence = cell;
@@ -73,7 +73,7 @@ RateTable read_rate_table(std::string_view text, const std::string& name) {
         RateTable table;
         const std::vector<std::string> header = csv_columns(rows.front(), {"sequence", "kbps"});
         table.columns = header;
-        std::erase(table.columns, std::string());  // the unnamed ones, which encode_of skips too
+        std::erase(table.columns, std::string());  // drop unnamed columns (also skipped in encode_of)
         for (const MetricDefinition& metric : metrics()) {
             if (std::ranges::count(table.columns, metric.key) > 0) {
                 table.metric_keys.emplace_back(metric.key);
@@ -90,31 +90,28 @@ RateTable read_rate_table(std::string_view text, const std::string& name) {
 
 namespace {
 
-// A results document's video as an encode: none where it has no score of
-// the whole file to go with a bitrate.
+// Extracts a RateTable::Encode from one results-JSON video object, or nullopt if it
+// lacks a usable score/bitrate pair (e.g. failed, resolution test, variant, or unrated range).
 std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, const std::string& stat) {
     if (!video.is_object()) {
         return std::nullopt;
     }
     const std::string status = video.value("status", std::string("ok"));
     if (status != "ok" && status != "partial") {
-        return std::nullopt;  // failed or cancelled: no scores to go by
+        return std::nullopt;  // skip failed or cancelled entries
     }
-    // As rate_encode takes a run's: neither a resolution test (its test
-    // video is the reference, at the reference's bitrate) nor scores of a
-    // range (the bitrate is the whole file's: rate_of_scores), which every
-    // entry the app writes says (whole_file, resolution_test, or for one
-    // without them, written before, its settings, where known). Nor another
-    // row's take on the same file (variant_of: a film grain twin, a "Test
-    // both" companion, a further CVVDP display), whose own entry is the
-    // file's point: the same bitrate twice would make the curve wrong.
+    // Exclude entries that would distort BD-rate curves:
+    // - resolution tests (test video is the reference at reference bitrate)
+    // - range runs without a per-range scored_bit_rate (bitrate would be the whole file's)
+    // - variant rows (film-grain twin, "Test both" companion, extra CVVDP display)
+    //   which share the primary row's bitrate.
     const auto marked = [&video](const char* key) {
         const auto found = video.find(key);
         return found != video.end() && !found->is_null();
     };
     const auto whole = video.find("whole_file");
     const bool whole_said = whole != video.end() && whole->is_boolean();
-    // A part, rated by its own bitrate where the entry has it (scored_bit_rate, KI-31).
+    // Range runs are eligible if they recorded their own scored_bit_rate (KI-31).
     const auto part_rate = video.find("scored_bit_rate");
     const bool part_rated = part_rate != video.end() && part_rate->is_number() && part_rate->get<double>() > 0;
     if (whole_said && *whole == false && !part_rated) {
@@ -124,9 +121,7 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
         return std::nullopt;
     }
     if (const auto settings = video.find("settings"); settings != video.end() && settings->is_object()) {
-        // {"whole": true, ...} for the whole file; a part's has "whole": false. An entry's own
-        // whole_file says it first: a range of all of the test video's frames is its whole file
-        // (scores_cover_whole_test).
+        // Legacy fallback when whole_file is absent: check settings.range.whole.
         if (const auto range = settings->find("range"); !whole_said && !part_rated && range != settings->end() &&
                                                          range->is_object() && !range->value("whole", true)) {
             return std::nullopt;
@@ -172,8 +167,7 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
     return encode;
 }
 
-// The table of encodes read from a JSON file: its columns sequence, kbps
-// and each metric any encode has.
+// Builds a RateTable from JSON-derived encodes with columns: sequence, kbps, and present metrics.
 RateTable table_of_encodes(std::vector<RateTable::Encode> encodes) {
     RateTable table;
     table.columns = {"sequence", "kbps"};
@@ -205,13 +199,13 @@ RateTable read_rate_file(std::string_view text, const std::string& name, const s
     }
     std::vector<RateTable::Encode> encodes;
     try {
-        // Parsed once, a long video's run file being megabytes of per-frame
-        // scores; made readable as run files are (run_from_text).
+        // Parse once (long run files can be megabytes of per-frame scores),
+        // normalizing lone surrogates just like run_from_text().
         const nlohmann::json document = nlohmann::json::parse(python_json_readable(std::string(rest)));
         std::vector<const nlohmann::json*> documents;
         if (const auto batch = document.find("batch"); batch != document.end() && batch->is_array()) {
             for (const nlohmann::json& each : *batch) {
-                documents.push_back(&each);  // a reference that could not be read has no videos
+                documents.push_back(&each);  // unreadable references have no "videos" array and are skipped below
             }
         } else if (document.contains("videos")) {
             documents.push_back(&document);
@@ -229,10 +223,10 @@ RateTable read_rate_file(std::string_view text, const std::string& name, const s
                 }
             }
         } else {
-            // A run file: its one video.
+            // Single-video run file.
             const std::pair<ComparisonResult, std::string> run = run_from_json(document);
             if (const RateRefusal refusal = rate_refusal(run.first); refusal != RateRefusal::none) {
-                // Its one video's reason, as compare --scores-csv and the BD-rate tab say it
+                // Report the same refusal reason as `compare --scores-csv` and the BD-rate tab.
                 throw std::runtime_error(name + ": " + platform::path_text(run.first.distorted.filename()) +
                                          " not used: " + rate_refusal_reason(refusal));
             }
@@ -271,8 +265,8 @@ std::string rate_table_csv(const RateTable& table) {
         const auto cell = encode.text.find(column);
         return cell != encode.text.end() ? cell->second : std::string();
     };
-    // No byte order mark: a file for programs (bdrate, a script), which a
-    // mark's first column name trips; its text is ASCII but for file names.
+    // Omit UTF-8 BOM: this CSV is consumed by scripts and `bdrate`, where a BOM
+    // corrupts the first header column name.
     std::string text = csv_line(table.columns);
     for (const RateTable::Encode& encode : table.encodes) {
         std::vector<std::string> cells;
@@ -293,7 +287,7 @@ std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
     encode.sequence = platform::path_text(result.source.stem());
     encode.reference = platform::path_text(result.source);
     encode.kbps = static_cast<double>(bits_per_second) / 1000;
-    // A part's rate is of its video packets alone.
+    // Per-range bitrates are computed from video packets only, so skip whole-file warning.
     if (result.distorted_info.bit_rate_whole_file && !scored_test_frames(result)) {
         encode.whole_file_video = platform::path_text(result.distorted.filename());
     }

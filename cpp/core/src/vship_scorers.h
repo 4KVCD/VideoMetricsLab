@@ -1,6 +1,6 @@
-// Vship's metrics scored on the frames of two videos that something else decodes: each metric's lanes (vship_lanes.h),
-// the pairs they hold and the scores they give. Fed by a pass of Vship's own (vship_pass.cpp) or by VMAF's
-// (vship_beside.h). Private to vml_core.
+// Manages per-metric Vship worker lanes (vship_lanes.h), pending pair ref-counts, and
+// score collection. Fed by either VshipPass (vship_pass.cpp) or VshipBeside (vship_beside.h).
+// Private to vml_core.
 #pragma once
 
 #include <array>
@@ -28,16 +28,15 @@ namespace vml::vship_parts {
 
 class VshipScorers {
 public:
-    // Where the frames of one video are: each slot's planes, and whether they are addresses in Vship's GPU memory.
+    // Ring slot plane pointers for one video, and whether they reside in Vship GPU memory.
     struct Slots {
         Planes planes;
         bool on_device = false;
     };
 
-    // Starts the lanes of the metrics `plan.keys`, for the source's and the test video's frames (`videos`) in `slots`.
-    // `pair_done` is given a pair's two slots once every metric is done with them, on a lane's thread. `first_frame`
-    // is the first pair's frame in the source, which CVVDP's seconds are counted from. Everything it refers to
-    // outlives it.
+    // Launches worker lanes for `plan.keys` over `slots`. Invokes `pair_done` on a lane thread
+    // once all metrics finish a pair. `first_frame` is pair 0's source frame index (for CVVDP
+    // second boundaries). Referenced objects (`library`, `plan`) must outlive VshipScorers.
     VshipScorers(const VshipLibrary& library, const PerceptualRequest& request, const PassPlan& plan,
                  const std::array<VideoPlan, 2>& videos, std::array<Slots, 2> slots, long long first_frame,
                  std::function<void(int source_slot, int distorted_slot)> pair_done);
@@ -45,34 +44,31 @@ public:
     VshipScorers(const VshipScorers&) = delete;
     VshipScorers& operator=(const VshipScorers&) = delete;
 
-    // Why nothing is left to score: the first metric's error once all have failed; nothing before.
+    // Returns the first metric error once ALL metrics have failed; nullptr while any metric still runs.
     std::exception_ptr failure() const;
 
-    // Hands pair `pair` (they come in order, from 0) to each metric's lanes. One that has failed hands it back
-    // unscored, so that its slots are never kept.
+    // Dispatches sequential pair index `pair` to every metric's lane (failed lanes still release slots).
     void give(long long pair, int source_slot, int distorted_slot);
 
-    // Ends the lanes once they have scored what they were given.
+    // Drains all queued pairs and joins lane threads.
     void stop();
-    // Ends the lanes, the pairs they have not begun left unscored.
+    // Aborts remaining queued pairs immediately and joins lane threads.
     void abandon();
 
-    // Each failed metric's first error, in the order of the frame metrics, then CVVDP's. One failed lane fails its
-    // metric, because the other lane's frames alone would leave holes.
+    // Returns the first error per failed metric (frame metrics in order, then CVVDP).
+    // Any single failed lane fails its metric to avoid gaps in the timeline.
     std::vector<std::pair<std::string, std::exception_ptr>> errors() const;
 
-    // The scores of every one of the `pairs` pairs, and CVVDP's seconds, of the metrics that are not in `failures`;
-    // once stopped.
+    // Collects scores for `pairs` pairs (excluding metrics in `failures`); call after stop().
     PassScores scores(long long pairs, const PerceptualFailures& failures) const;
 
-    // The build that calculates them, as their provenance names it: Vship-fast, or stock Vship with the version it
-    // says.
+    // Provenance build name (Vship-fast or stock Vship with runtime library version).
     std::string build_name() const;
 
 private:
-    // One metric is done with pair `pair`.
+    // Decrements pending metric count for `pair` and invokes `pair_done_` when it reaches 0.
     void metric_done(long long pair);
-    // CVVDP's lane, if it has one, then the frame metrics'.
+    // Returns all active lanes (CVVDP first if present, followed by frame metric lanes).
     std::vector<Lane*> every_lane() const;
 
     struct Pending {
@@ -85,13 +81,13 @@ private:
     const PassPlan& plan_;
     const std::array<Slots, 2> slots_;
     const std::function<void(int, int)> pair_done_;
-    std::vector<std::string> frame_keys_;  // the metrics scored per frame: all but CVVDP
-    std::optional<CvvdpSettings> cvvdp_;   // with CVVDP, the display it models
+    std::vector<std::string> frame_keys_;  // Per-frame metrics (all except CVVDP)
+    std::optional<CvvdpSettings> cvvdp_;   // Active CVVDP display settings, if requested
     std::map<std::string, std::unique_ptr<ScoreArray>, std::less<>> scores_;
     std::atomic<bool> abort_{false};
     std::mutex mutex_;
-    std::map<long long, Pending> pending_;            // the pairs the lanes hold
-    std::vector<std::unique_ptr<MetricLane>> lanes_;  // each frame metric's, in turn
+    std::map<long long, Pending> pending_;            // In-flight pairs awaiting lane completion
+    std::vector<std::unique_ptr<MetricLane>> lanes_;  // Grouped by frame metric (lanes_per_metric each)
     std::unique_ptr<CvvdpLane> cvvdp_lane_;
 };
 

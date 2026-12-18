@@ -1,6 +1,5 @@
-// FFmpeg's processes (ffmpeg_process.h): one FFmpeg run to its end, or a
-// pair of them, watched for their progress, for Cancel and Pause, and for
-// a video whose size changes (WatchedFfmpeg, watched_ffmpeg.h).
+// FFmpeg subprocess runners (ffmpeg_process.h): single or paired processes with
+// progress parsing, cancel/pause support, and mid-stream size-change detection.
 
 #include "vml/ffmpeg_process.h"
 
@@ -26,9 +25,7 @@ namespace vml {
 
 namespace {
 
-// FFmpeg's -progress output, which writes each update as key=value lines:
-// the latest fps is reported with every frame= line, and the last frame
-// with the line that ends the last update.
+// Parses FFmpeg `-progress pipe:1` key=value lines and emits progress callbacks.
 class ProgressLines {
 public:
     void read(const std::string& line, long long total_frames, const ProgressCallback& on_progress) {
@@ -50,15 +47,14 @@ private:
     long long frames_ = 0;
 };
 
-// The options of an FFmpeg run in `folder` which inherits `inherited` (its
-// pipes' ends).
+// Builds ProcessOptions for running FFmpeg in `folder` with optional inherited fds.
 platform::ProcessOptions run_options(const std::filesystem::path& folder, std::vector<int> inherited = {}) {
     platform::ProcessOptions options{folder};
     options.inherited_descriptors = std::move(inherited);
     return options;
 }
 
-// `options` with FFmpeg's error lines told to `rebuild`.
+// Attaches the FilterRebuild stderr watcher to `options`.
 platform::ProcessOptions watched_by(const std::shared_ptr<FilterRebuild>& rebuild,
                                     platform::ProcessOptions options) {
     options.on_error_line = rebuild_watcher(rebuild);
@@ -78,9 +74,8 @@ WatchedFfmpeg::WatchedFfmpeg(const std::vector<std::string>& command, platform::
 
 namespace run_parts {
 
-// Runs one FFmpeg command, reporting its progress. Throws Cancelled, and
-// VideoSizeChanged when FFmpeg rebuilt its filters (it is ended then: what it
-// scores after is not the run's).
+// Runs one FFmpeg command and reports progress. Throws Cancelled, or
+// VideoSizeChanged if FFmpeg rebuilds its filtergraph mid-stream.
 FfmpegOutcome run_ffmpeg(const std::vector<std::string>& command, long long total_frames,
                          const ProgressCallback& on_progress, const CancelToken& cancel,
                          const std::filesystem::path& folder) {
@@ -97,8 +92,7 @@ FfmpegOutcome run_ffmpeg(const std::vector<std::string>& command, long long tota
     }
     const int code = ffmpeg.wait();
     cancel.throw_if_cancelled();
-    // Waits for the error output's end, and so its lines. As a failure gives
-    // it: without what differs from run to run.
+    // Collect normalized stderr after exit (stripping pointer addresses and pipe IDs).
     std::string errors = repeatable_ffmpeg_text(ffmpeg.standard_error());
     if (watched.rebuild()) {
         throw VideoSizeChanged(std::nullopt, watched.rebuild().size());
@@ -130,10 +124,8 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
     std::vector<char> ended_here(ffmpegs.size(), 0);  // ended because of the other, or Cancel
     std::mutex mutex;
     std::condition_variable changed;
-    // The FFmpegs that failed, in the order they did. The first is the
-    // cause, unless the app closed its pipe: once one video's frames stop,
-    // the app closes both, and the other FFmpeg can fail of that before the
-    // one that stopped them has ended.
+    // Track failures in order. Prefer the first failure whose pipe wasn't closed
+    // by the app (closing both pipes after one stream stops can cause a secondary failure).
     std::vector<std::size_t> failed;
     const auto read = [&](std::size_t index) {
         platform::ChildProcess& ffmpeg = ffmpegs[index]->process();
@@ -162,16 +154,14 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
             readers.emplace_back([&read, index] { read(index); });
         }
     } catch (const std::exception& error) {
-        // Each needs its reader: both are ended, which ends a reader that
-        // started, joined as this throws on.
+        // Terminate all children if reader thread creation fails so already-started readers exit.
         for (const std::unique_ptr<WatchedFfmpeg>& ffmpeg : ffmpegs) {
             ffmpeg->process().terminate();
         }
         throw platform::ProcessError(std::string("no thread to read its output: ") + error.what());
     }
     {
-        // Cancel ends both, and one failing ends the other: its frames would
-        // have nothing to be paired with.
+        // Terminate remaining processes on cancel, first failure, or filter rebuild.
         std::unique_lock lock(mutex);
         while (std::find(done.begin(), done.end(), 0) != done.end()) {
             changed.wait_for(lock, std::chrono::milliseconds(100));
@@ -198,21 +188,14 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
 }
 
 bool refused_frame_write(int exit_code, std::string_view ffmpeg_errors) {
-    // EINVAL as ChildProcess::wait gives FFmpeg's exit code on Windows
-    // (0xFFFFFFEA): a write that Windows refused for want of resources
-    // (ERROR_NO_SYSTEM_RESOURCES, 1450) reaches FFmpeg as EINVAL.
+    // Windows ERROR_NO_SYSTEM_RESOURCES (1450) reaches FFmpeg as EINVAL (-22 / 0xFFFFFFEA).
     constexpr int einval_exit_code = -22;
-    // What FFmpeg writes as it closes an output whose writes failed (each of
-    // the 39 refused writes logged under load had both lines).
     const bool windows_refused =
         exit_code == einval_exit_code &&
         (ffmpeg_errors.find("Error writing trailer: Invalid argument") != std::string_view::npos ||
          ffmpeg_errors.find("Error closing file: Invalid argument") != std::string_view::npos);
-    // On macOS and Linux the pipe is a socket pair, whose writes can fail
-    // with ENOBUFS when several FFmpegs write at once. Only the muxer's line
-    // counts: the same words on an input or a filter are no pipe of ours. Any
-    // exit code: FFmpeg exits with -ENOBUFS & 0xFF, 201 on macOS (55) and 151
-    // on Linux (105).
+    // On macOS/Linux, socket-pair writes under load can fail with ENOBUFS; match
+    // only the muxer line (exit code varies by OS: -ENOBUFS & 0xFF).
     const bool socket_refused =
         ffmpeg_errors.find("Error submitting a packet to the muxer: No buffer space available") !=
         std::string_view::npos;

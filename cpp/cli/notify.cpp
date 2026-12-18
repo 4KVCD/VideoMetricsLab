@@ -43,8 +43,7 @@ std::vector<NotifyLine> notify_run_end(const Settings& settings, const NotifiedR
                                 " minutes Settings > Notifications asks for"}};
         }
     }
-    // A service on without its keys, or with keys that cannot be read here,
-    // is said below (plan_notification).
+    // Services with missing, unreadable, or invalid credentials are reported individually below via `plan_notification`.
     const NotificationPlan plan = plan_notification(settings, run, utc_timestamp);
     std::vector<NotifyLine> lines;
     for (const std::string& name : plan.unreadable) {

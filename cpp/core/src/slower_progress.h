@@ -1,5 +1,5 @@
-// The progress and statuses of a run whose metrics are scored in parts side by side (plan_routing.cpp). Private to
-// vml_core.
+// Progress and status aggregation for metrics scored in parallel parts (plan_routing.cpp).
+// Private to vml_core.
 #pragma once
 
 #include <cstddef>
@@ -14,14 +14,14 @@
 
 namespace vml::run_parts {
 
-// Reports the progress of runs side by side, a run's parts, as one: that of whichever is behind, of those still going.
-// And each part's own, as a status (StatusKind::part_counts), where it has one.
+// Aggregates progress from parallel scoring parts into a single stream, reporting
+// the slowest active part overall while emitting per-part counts via StatusKind::part_counts.
 class SlowerProgress {
 public:
     SlowerProgress(ProgressCallback on_progress, std::size_t parts)
         : on_progress_(std::move(on_progress)), parts_(parts) {}
 
-    // The progress callback of run number `index`.
+    // Returns the progress callback for part `index`.
     ProgressCallback part(std::size_t index) {
         if (!on_progress_) {
             return nullptr;
@@ -35,8 +35,9 @@ public:
         };
     }
 
-    // The status callback of run number `index`, the one whose statuses are the whole's. Once it starts again, what
-    // it had reached says nothing: they are not reported until it counts. A start over is of its metrics, `keys`.
+    // Returns the status callback for the primary part `index` (whose statuses apply to
+    // the whole run). On restart, clears that part's cached progress until it reports again
+    // and tags the restart with its metric `keys`.
     StatusCallback statuses(std::size_t index, std::vector<std::string> keys, const StatusCallback& on_status) {
         if (!on_status) {
             return nullptr;
@@ -55,14 +56,15 @@ public:
             const std::lock_guard lock(mutex_);
             parts_[index].latest.reset();
             on_status(of_this_part);
-            // Until now the others were as far as the one behind; one that has counted its last says nothing more
+            // Re-emit each part's own count; a part that already finished won't emit another.
             for (const Part& part : parts_) {
                 tell_own_count(part);
             }
         };
     }
 
-    // That of a run beside it: only that its metrics start over, and why. The rest of what it says is the log's.
+    // Returns a status callback for a secondary part: forwards only restarts (and why),
+    // leaving its other statuses to the log.
     StatusCallback restarts(std::size_t index, std::vector<std::string> keys, const StatusCallback& on_status) {
         const StatusCallback all = statuses(index, std::move(keys), on_status);
         if (!all) {
@@ -78,7 +80,7 @@ public:
         };
     }
 
-    // `run`, run number `index`, after whose end, by a failure too, the progress is the others'.
+    // Wraps part `index` so its completion (or failure) removes it from the slowest-part tracking.
     template <class Run>
     auto ending(std::size_t index, Run run) {
         return [this, index, run = std::move(run)](const CancelToken& stop) {
@@ -100,9 +102,9 @@ private:
         double fps = 0;
     };
     struct Part {
-        std::vector<std::string> keys{};  // its metrics, and whom their count is told
+        std::vector<std::string> keys{};  // Metrics in this part, used when reporting part counts.
         StatusCallback on_status{};
-        std::optional<Progress> latest{};  // none until it counts, or counts again
+        std::optional<Progress> latest{};  // Empty until the first report (or after a restart).
         bool ended = false;
     };
 
@@ -121,11 +123,11 @@ private:
         }
     }
 
-    // Reports the one behind, once all that go on have counted. With mutex_ held, as a start over is told: a count from
-    // before it never comes after it.
+    // Reports the slowest active part once all running parts have reported at least once.
+    // Must be called with mutex_ held so pre-restart counts cannot overtake a restart notice.
     void report() {
         std::optional<Progress> behind;
-        // One whose last frame is in is over: another is behind, whatever their counts
+        // Treat a part that has reached its final frame as ahead of any part still in progress.
         const auto order = [](const Progress& run) { return std::pair(run.done == run.whole, run.done); };
         for (const Part& part : parts_) {
             if (part.ended) {

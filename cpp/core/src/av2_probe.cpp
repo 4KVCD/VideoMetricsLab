@@ -20,8 +20,8 @@ namespace vml {
 
 namespace {
 
-// ffprobe's names of H.273's colour primaries and transfer characteristics
-// (the matrix's: colour.h's ffmpeg_matrix_name).
+// ffprobe names for H.273 colour primaries and transfer characteristics
+// (matrix names live in colour.h's ffmpeg_matrix_name()).
 const std::map<int, std::string_view> primaries_names{
     {1, "bt709"},  {4, "bt470m"},    {5, "bt470bg"},  {6, "smpte170m"}, {7, "smpte240m"}, {8, "film"},
     {9, "bt2020"}, {10, "smpte428"}, {11, "smpte431"}, {12, "smpte432"}, {22, "jedec-p22"}};
@@ -36,12 +36,10 @@ std::string name_of(const std::map<int, std::string_view>& names, int code) {
     return found == names.end() ? std::string() : std::string(found->second);
 }
 
-// The first picture splot decodes from the stream's first units: its size,
-// depth, layout, colour and whether it carries a film grain model.
+// Decodes the first picture via splot to inspect dimensions, bit depth, chroma
+// layout, colour tags, and film-grain presence.
 nlohmann::json first_picture(const std::filesystem::path& path) {
-    // Missing (not built for this system), it is named as the software
-    // decoder's refusal names it, not by the loader's error and paths. Looked
-    // for at each probe: the library is loaded once, where it was first found.
+    // Check bundle presence before loading so missing builds produce a clean error.
     if (std::error_code ignored; !std::filesystem::is_regular_file(splot_library_path(), ignored)) {
         throw std::runtime_error("splot is not bundled");
     }
@@ -50,23 +48,22 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
         throw std::runtime_error(splot.problem);
     }
     const SplotCalls& api = splot.calls;
-    // One thread, one picture in flight: the first picture is all it decodes.
+    // Single thread / single frame in flight since we only decode frame 0.
     SplotSettings settings = splot_settings(api, true);
     settings.n_threads = 1;
     settings.max_frames_in_flight = 1;
-    av2::Reader reader(path);  // before splot starts: it throws for a file it cannot read
+    av2::Reader reader(path);  // validate file before opening splot
     void* context = nullptr;
     if (api.open(&context, &settings) != kSplotOk) {
         throw std::runtime_error("splot could not start");
     }
     SplotPicture picture{};
     int result = kSplotAgain;
-    // A picture comes out within a few units; a stream that gives none in 64
-    // is not decoded.
+    // Cap probe at 64 temporal units to avoid scanning corrupt streams endlessly.
     for (int units = 0; units < 64 && result == kSplotAgain; units++) {
         const std::optional<av2::TemporalUnit> unit = reader.next();
         if (!unit) {
-            // The end: splot gives the pictures it holds, waiting for them.
+            // EOF: flush buffered pictures.
             api.drain(context);
             result = api.get_picture(context, &picture);
             break;
@@ -74,7 +71,7 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
         const SplotDataProps props{unit->number, 0, 0};
         int sent = api.send_data(context, unit->data.data(), unit->data.size(), &props);
         if (sent == kSplotAgain) {
-            // Its queue is full: it waits for a picture, then takes the unit.
+            // Input queue full: pull a decoded picture, then retry send.
             result = api.get_picture(context, &picture);
             if (result != kSplotAgain) {
                 break;
@@ -85,7 +82,7 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
             result = sent;
             break;
         }
-        result = api.get_picture(context, &picture);  // EAGAIN at once where it has none yet
+        result = api.get_picture(context, &picture);  // returns kSplotAgain while buffering
     }
     nlohmann::json json;
     const bool got = result == kSplotOk;
@@ -116,13 +113,8 @@ nlohmann::json av2_probe_task(const nlohmann::json& request) {
     const std::filesystem::path path = platform::path_from_text(request.at("path").get<std::string>());
     av2::Reader reader(path, av2::Payloads::skipped);
     nlohmann::json result = first_picture(path);
-    // Each unit decodes one picture, shown once. An IVF frame's or a Matroska
-    // block's time is that of the first picture shown from it on, which is
-    // its first unit's own where no picture decoded before is still waiting
-    // to be shown: always at a closed-loop keyframe, and at the end of a
-    // stream as avmenc ends it.
-    // So many pictures after the first frame, in so many ticks, give the
-    // rate: up to the last keyframe after the first, else up to the last frame.
+    // Derive frame rate from container PTS span between frame 0 and the last
+    // closed-loop keyframe (where reorder buffers are flushed), else the last frame.
     long long units = 0, first_pts = 0, last_start = 0, last_pts = 0, key_start = 0, key_pts = 0;
     while (std::optional<av2::TemporalUnit> unit = reader.next()) {
         if (unit->index == 0) {
@@ -170,8 +162,7 @@ VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json&
         info.color_space = std::string(ffmpeg_matrix_name(colour->at(2).get<int>()).value_or(""));
         info.color_range = colour->at(3).get<int>() ? "pc" : "tv";
     }
-    // An IVF or Matroska file is timed: so many pictures in so many ticks of
-    // its time base. One picture alone says nothing: a tick each.
+    // Compute FPS and duration for timed containers (IVF/Matroska; fallback 1 tick for single-frame files).
     if (info.format_name != "obu") {
         const Rational base{result.at("time_base").at(0).get<long long>(),
                             result.at("time_base").at(1).get<long long>()};
@@ -197,7 +188,7 @@ VideoInfo probe_av2(const std::filesystem::path& path, const CancelToken& cancel
     nlohmann::json result;
     try {
         result = isolation_program() ? run_isolated("av2-probe", "splot", request, {}, cancel)
-                                     : av2_probe_task(request);  // the tests: no program to run it in
+                                     : av2_probe_task(request);  // unit tests without isolation helper
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception& error) {

@@ -1,19 +1,17 @@
-// vvdecvk_frames.dll: VVC decoded by vvdec-vulkan (github.com/4KVCD/vvdec-vulkan: the GPU's parse and
-// reconstruction), its pictures handed over on the GPU, with no copy by the CPU (vvdec_handover_*):
-// - into Vulkan VMAF's slots: the slots' memory is imported into the decoder's Vulkan device, and each picture's luma
-//   is copied there by a compute pass that signals the decoder's timeline semaphore, which Vulkan VMAF waits for
-//   (vv_commit_after);
-// - into host memory: Vship's frame buffers (memory Vship's device maps), and the app's own buffer of a stream for its
-//   CPU metrics, the engines reading host planes and the pictures fed to FFmpeg (GpuFrameStream::importable_buffer).
-//   nvf_pin imports each buffer into the decoder's device, and nvf_download copies a picture's Y, U and V (or its
-//   luma alone) straight into it on the GPU, returning once they are there.
-// The C API is gpu_frames.h's, as amf_frames.dll's hand-over has it.
+// vvdecvk_frames.dll: VVC GPU decoder backed by vvdec-vulkan (github.com/4KVCD/vvdec-vulkan),
+// handing decoded pictures directly over the GPU without CPU copies (vvdec_handover_*):
+// - To Vulkan VMAF slots: imports the slots' memory into the decoder's Vulkan device and copies
+//   luma (or Y/U/V) via a compute pass that signals the decoder's timeline semaphore for
+//   Vulkan VMAF to wait on (vv_commit_after).
+// - To host memory: imports Vship's mapped frame buffers or the app's own stream buffer
+//   (GpuFrameStream::importable_buffer) via nvf_pin, and copies Y/U/V (or luma) directly into it
+//   on the GPU via nvf_download.
+// Exposes the gpu_frames.h C API (same handover model as amf_frames.dll).
 //
-// What it takes (else nvf_open refuses, and the video is decoded another way): VVC, 8 or 10 bits, its pictures not
-// scaled or widened, no film grain added but H.274's, which the hand-over's copies add as VVdeC on the CPU adds it
-// (vvdec-vulkan v1.1). nvf_download takes only buffers pinned here: a handed-over frame's planes
-// may not be read (vvdec.h's hand-over). The decoder's calls (decode, copy, give back) run one at a time, under the
-// decoder's mutex.
+// Requirements (otherwise nvf_open refuses and decoding falls back): 8- or 10-bit VVC, no scaling
+// or bit-depth widening, and only H.274 film grain (synthesized by handover copies to match CPU
+// VVdeC). nvf_download requires buffers pinned via nvf_pin; decoded frames are not CPU-readable.
+// All vvdec calls (decode, copy, unref) are serialized by vvdec_lock.
 
 #include "frame_queue.h"
 #include "gpu_frames.h"
@@ -34,16 +32,16 @@
 
 namespace {
 
-// An imported buffer: what nvf_import_vulkan hands back is base (an address of its own, high bits only) plus an
-// offset into it.
+// Imported Vulkan buffer. nvf_import_vulkan returns a synthetic base (high bits only); callers
+// pass base + offset to identify a location within the buffer.
 struct Import {
     unsigned long long base;
-    void *buffer;  // vvdec_handover_import's
+    void *buffer;  // Handle from vvdec_handover_import
 };
 constexpr int kImportShift = 40;
-constexpr unsigned long long kHandOverWaitNs = 10'000'000'000ull;  // nvf_download's wait for a picture's copy: 10 s
+constexpr unsigned long long kHandOverWaitNs = 10'000'000'000ull;  // 10 s timeout for GPU copy completion
 
-// A host buffer pinned for nvf_download (vvdec_handover_import_host's)
+// Host buffer pinned for nvf_download via vvdec_handover_import_host.
 struct Pinned {
     const unsigned char *host;
     unsigned long long bytes;
@@ -55,24 +53,22 @@ struct Decoder : FrameQueue {
     Info info{};
     vvdecDecoder *dec = nullptr;
     vvdecAccessUnit *unit = nullptr;
-    std::mutex vvdec_lock;  // vvdec's calls, one at a time (vvdec.h's hand-over)
-    // The timeline semaphore's handle, exported once (under vvdec_lock): Vulkan lets a semaphore be exported as an
-    // NT handle only once, so every caller of nvf_timeline gets a duplicate of this one.
+    std::mutex vvdec_lock;  // Serializes all vvdec calls (required by vvdec handover API)
+    // Exported once under vvdec_lock: Vulkan only permits exporting a semaphore as an NT handle
+    // once, so nvf_timeline duplicates this handle for each caller.
     HANDLE timeline = nullptr;
 
-    // Under FrameQueue's mutex:
-    std::vector<vvdecFrame *> slots;  // the pictures held (null: free)
+    // Guarded by FrameQueue::mutex:
+    std::vector<vvdecFrame *> slots;  // Held pictures (nullptr = free)
     std::vector<Import> imports;
     std::vector<Pinned> pinned;
     unsigned long long next_import = 1;
 };
 
-// The process's vvdec-vulkan settings, before its first decoder, each unless already set: the GPU's parse
-// (VVDEC_GPU_PARSE=2), and the GPU (its Vulkan device index; a device below 0 leaves the choice to vvdec-vulkan, the
-// first discrete GPU, as the app's Vulkan VMAF picks). vvdec reads them once per process. The GPU's parse is the
-// faster at low bitrates (a 0.73 Mbps 4K encode: 371-381 against 72-74 fps with the CPU's), the slower at high ones
-// (a 4K QP 16 stream: 27 against 51 fps; a 1080p one at ~0.9 Mbps: 40 against 95). A GPU without an async compute
-// queue for the parse (Intel's) parses on the CPU (vvdec-vulkan's DecLib.cpp, gpuParsesAhead).
+// Configures process-wide vvdec-vulkan env vars once before the first decoder opens (unless already
+// set): enables GPU parsing (VVDEC_GPU_PARSE=2) and selects the Vulkan device index (device < 0
+// leaves selection to vvdec-vulkan, which picks the first discrete GPU). GPUs without an async
+// compute queue (e.g. Intel) automatically fall back to CPU parsing inside vvdec-vulkan.
 void set_environment(int device) {
     static std::once_flag once;
     std::call_once(once, [device] {
@@ -81,12 +77,11 @@ void set_environment(int device) {
     });
 }
 
-// A picture vvdec gave out, into a free slot (waiting for one), queued for nvf_pop; or given back at once when
-// decoding has stopped. Called with vvdec_lock held.
+// Places a decoded picture into a free slot (blocking until one opens) and queues it for nvf_pop,
+// or unrefs it immediately if stopped. Called with vvdec_lock held.
 void take_picture(Decoder *d, vvdecFrame *frame) {
     if (!frame) return;
-    // A stream that grows partway (a new sequence, or a picture scaled by its reference's rules): the copies are of
-    // the rectangle the params say, so a larger picture would give its top left corner with no error.
+    // Reject mid-stream resolution or bit-depth changes; handover copies use the initial params.
     const Params &p = d->params;
     if (static_cast<int>(frame->width) != p.width || static_cast<int>(frame->height) != p.height ||
         static_cast<int>(frame->bitDepth) != p.bit_depth) {
@@ -109,8 +104,7 @@ void take_picture(Decoder *d, vvdecFrame *frame) {
                 return;
             }
         }
-        // The pool is full: wait for a slot, letting the copies and the slots given back (which take vvdec_lock)
-        // happen meanwhile
+        // Pool full: release vvdec_lock while waiting so copy/release calls can proceed.
         d->vvdec_lock.unlock();
         d->changed.wait(guard);
         guard.unlock();
@@ -142,12 +136,12 @@ void destroy(Decoder *d) {
     delete d;
 }
 
-// What this decoder takes, or why not.
+// Validates whether vvdec-vulkan supports these parameters; returns an error reason or empty string.
 std::string refusal(const Params &p) {
     if (!params_valid(p)) return "invalid decoder parameters";
     if (p.codec != CODEC_VVC) return "vvdec-vulkan decodes VVC only";
     if (is_scaled(p) || p.widen) return "the hand-over does not scale or widen the pictures";
-    // Its chroma planes' rectangle is the crop's halved: whole chroma samples only
+    // 4:2:0 chroma crop coordinates are halved, so crop offsets and dimensions must be even.
     if (!p.luma_only && ((p.crop_x | p.crop_y | p.crop_w | p.crop_h) & 1))
         return "the hand-over copies whole 4:2:0 pictures, cropped at even positions and sizes only";
     if (p.film_grain != 0 && (p.film_grain_kinds & ~(GRAIN_H274 | GRAIN_H274_MODEL_1)))
@@ -176,7 +170,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     vvdec_params_default(&vp);
     vp.threads = -1;
     vp.gpu = 1;
-    vp.filmGrainSynthesis = grain_decoding(true, params->film_grain).apply_grain;  // as the CPU's VVdeC is told
+    vp.filmGrainSynthesis = grain_decoding(true, params->film_grain).apply_grain;  // Match CPU VVdeC grain policy
     vp.logLevel = VVDEC_SILENT;
     d->dec = vvdec_decoder_open(&vp);
     d->unit = vvdec_accessUnit_alloc();
@@ -189,12 +183,13 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     return d;
 }
 
-// One packet (Annex B, a whole access unit); its pictures reach nvf_pop in display order. Blocks while the pool is full.
+// Decodes one Annex B access unit; resulting frames queue for nvf_pop in display order.
+// Blocks while the slot pool is full.
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (d->stopped()) return status(d);
     std::lock_guard<std::mutex> lock(d->vvdec_lock);
-    if (size > d->unit->payloadSize) {  // the call allocates anew each time: a packet that fits needs no new one
+    if (size > d->unit->payloadSize) {  // Grow payload buffer only when needed; alloc always allocates fresh.
         vvdec_accessUnit_free_payload(d->unit);
         vvdec_accessUnit_alloc_payload(d->unit, size);
         if (!d->unit->payload) {
@@ -216,7 +211,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     return status(d);
 }
 
-// The end of the video: the pictures still held come out, then nvf_pop reports the end.
+// Flushes buffered pictures at end of stream, then signals EOF to nvf_pop.
 NVF_API int nvf_finish(void *handle) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->stopped()) {
@@ -239,9 +234,8 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 
 namespace {
 
-// Waits for the copy that signals `value`, outside the decoder's lock (vvdec_handover_wait_value may run beside its
-// calls), and not forever: a GPU that stops answering fails the picture. 0, or NVF_ERROR with the reason kept (the
-// wait leaves the decoder's error message alone: its code says why).
+// Waits for the GPU copy signaling `value` without holding vvdec_lock (safe to run concurrently
+// with vvdec calls). Fails the decoder on timeout or GPU error. Returns 0 or NVF_ERROR.
 int wait_for_copy(Decoder *d, uint64_t value) {
     const int waited = vvdec_handover_wait_value(d->dec, value, kHandOverWaitNs);
     if (waited == VVDEC_OK) return 0;
@@ -254,13 +248,13 @@ int wait_for_copy(Decoder *d, uint64_t value) {
 
 namespace {
 
-// The slot's picture, or null for no such slot. Called with the decoder's mutex held.
+// Returns the frame in `slot`, or nullptr if out of range or free. Called with d->mutex held.
 vvdecFrame *slot_frame(const Decoder *d, int slot) {
     return slot >= 0 && slot < static_cast<int>(d->slots.size()) ? d->slots[static_cast<size_t>(slot)] : nullptr;
 }
 
-// The buffer nvf_pin took that holds `bytes` from `at`, *offset being at's place in it; null for none. Called with the
-// decoder's mutex held.
+// Finds the pinned host buffer containing [at, at + bytes) and outputs its offset, or nullptr.
+// Called with d->mutex held.
 void *pinned_buffer(const Decoder *d, const unsigned char *at, unsigned long long bytes, unsigned long long *offset) {
     for (const Pinned &pinned : d->pinned) {
         if (at >= pinned.host && at + bytes <= pinned.host + pinned.bytes) {
@@ -271,8 +265,8 @@ void *pinned_buffer(const Decoder *d, const unsigned char *at, unsigned long lon
     return nullptr;
 }
 
-// The memory nvf_import_vulkan imported that `address` lies in, *offset being its place there; null for none. Called
-// with the decoder's mutex held.
+// Resolves a synthetic import address to its vvdec buffer and byte offset, or nullptr.
+// Called with d->mutex held.
 void *imported_buffer(const Decoder *d, unsigned long long address, unsigned long long *offset) {
     const unsigned long long base = address >> kImportShift << kImportShift;
     for (const Import &imported : d->imports) {
@@ -284,10 +278,10 @@ void *imported_buffer(const Decoder *d, unsigned long long address, unsigned lon
     return nullptr;
 }
 
-// The GPU's copy of the picture's crop into `buffer`: its luma alone to offsets[0] (luma_only), or its Y, U and V
-// planes to offsets[c], rows strides[c] bytes apart. 8-bit samples in a byte; 10-bit ones in two, in the low bits
-// (shift 6: as FFmpeg's yuv420p10le) or the top ones (shift 0: P016). *value: the timeline's value once the copy is
-// done. 0, or NVF_ERROR with the reason kept.
+// Dispatches a GPU compute copy of the cropped picture into `buffer` (luma only if `luma_only`,
+// else Y/U/V at offsets[c] with row strides[c]). 8-bit samples occupy 1 byte; 10-bit samples occupy
+// 2 bytes in either low bits (shift 6, yuv420p10le) or high bits (shift 0, P016). Writes the
+// timeline semaphore value signaled on completion to *value. Returns 0 or NVF_ERROR.
 int pack(Decoder *d, vvdecFrame *frame, void *buffer, const uint64_t offsets[3], const uint32_t strides[3],
          bool luma_only, uint64_t *value) {
     const Params &p = d->params;
@@ -307,9 +301,8 @@ int pack(Decoder *d, vvdecFrame *frame, void *buffer, const uint64_t offsets[3],
 
 }  // namespace
 
-// The slot's picture (frame_bytes' layout: the crop's Y, then U and V) copied by the GPU into a buffer nvf_pin took,
-// returning once it is there. One caller at a time (the copier thread). NVF_ERROR for a buffer not pinned here: the
-// pictures have no samples in host memory to copy from.
+// Copies the cropped picture (packed Y, U, V) on the GPU into a host buffer pinned via nvf_pin,
+// blocking until the copy completes. Returns NVF_ERROR if `host` was not pinned here.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
     void *buffer = nullptr;
@@ -324,7 +317,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
         d->fail("a picture asked for in memory the decoder did not pin, or of no slot");
         return NVF_ERROR;
     }
-    // The planes one after another, rows packed
+    // Contiguous planes with tightly packed rows.
     const Params &p = d->params;
     const int sample = p.bit_depth > 8 ? 2 : 1;
     const unsigned long long luma = static_cast<unsigned long long>(p.crop_w) * p.crop_h * sample;
@@ -339,8 +332,8 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
 
 namespace {
 
-// The slot's luma (its crop) into imported memory at `dst`, rows `dst_pitch` bytes apart; *value: the timeline's
-// value once it is there.
+// Copies the cropped luma plane into imported Vulkan memory at `dst` with stride `dst_pitch`;
+// writes the completion timeline value to *value.
 int copy_luma(Decoder *d, int slot, unsigned long long dst, long long dst_pitch, unsigned long long *value) {
     void *buffer = nullptr;
     unsigned long long offset = 0;
@@ -356,8 +349,7 @@ int copy_luma(Decoder *d, int slot, unsigned long long dst, long long dst_pitch,
     return pack(d, frame, buffer, offsets, strides, true, value);
 }
 
-// The slot's Y, U and V planes (its crop) into imported memory at addresses[c], all three in one import, rows
-// pitches[c] bytes apart; *value as copy_luma's.
+// Copies cropped Y, U, and V planes into imported memory (all three must lie in the same import).
 int copy_planes(Decoder *d, int slot, const unsigned long long *addresses, const long long *pitches,
                 unsigned long long *value) {
     bool found = true;
@@ -383,7 +375,7 @@ int copy_planes(Decoder *d, int slot, const unsigned long long *addresses, const
 
 }  // namespace
 
-// The slot's luma into imported memory, returning once it is there.
+// Copies the slot's luma into imported memory and waits for completion.
 NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long long dst_pitch) {
     Decoder *d = static_cast<Decoder *>(handle);
     unsigned long long value = 0;
@@ -391,14 +383,13 @@ NVF_API int nvf_copy_luma(void *handle, int slot, unsigned long long dst, long l
     return wait_for_copy(d, value);
 }
 
-// nvf_copy_luma, not waited for: *value is the timeline's value once the copy is done (nvf_timeline).
+// Asynchronous version of nvf_copy_luma; *value receives the timeline semaphore value to wait on.
 NVF_API int nvf_copy_luma_async(void *handle, int slot, unsigned long long dst, long long dst_pitch,
                                 unsigned long long *value) {
     return copy_luma(static_cast<Decoder *>(handle), slot, dst, dst_pitch, value);
 }
 
-// The slot's Y, U and V planes into imported memory (VMAF v1's luma and SpEED's chroma in one slot), returning once
-// they are there.
+// Copies the slot's Y, U, and V planes into imported memory and waits for completion.
 NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *addresses, const long long *pitches) {
     Decoder *d = static_cast<Decoder *>(handle);
     unsigned long long value = 0;
@@ -406,14 +397,14 @@ NVF_API int nvf_copy_planes(void *handle, int slot, const unsigned long long *ad
     return wait_for_copy(d, value);
 }
 
-// nvf_copy_planes, not waited for: *value as nvf_copy_luma_async's.
+// Asynchronous version of nvf_copy_planes; *value receives the timeline semaphore value to wait on.
 NVF_API int nvf_copy_planes_async(void *handle, int slot, const unsigned long long *addresses, const long long *pitches,
                                   unsigned long long *value) {
     return copy_planes(static_cast<Decoder *>(handle), slot, addresses, pitches, value);
 }
 
-// The decoder's timeline semaphore, which the copies signal, as an opaque Win32 handle the caller imports and closes.
-// Each caller (VMAF's and VMAF v1's Vulkan contexts) gets its own handle to the one export.
+// Returns a duplicated opaque Win32 handle to the decoder's timeline semaphore (caller closes it).
+// Each consumer imports its own duplicate of the single exported semaphore.
 NVF_API int nvf_timeline(void *handle, void **win32) {
     Decoder *d = static_cast<Decoder *>(handle);
     *win32 = nullptr;
@@ -428,8 +419,9 @@ NVF_API int nvf_timeline(void *handle, void **win32) {
     return 0;
 }
 
-// Vulkan VMAF's memory (vv_export's handle of `bytes`, from `memory_type` of the device with these UUIDs): *address
-// is what nvf_copy_luma is given, *memory what nvf_unimport frees. 0, or -4 for another GPU or driver.
+// Imports external Vulkan memory (matching device/driver UUIDs) for GPU handover copies.
+// Outputs a synthetic base address for nvf_copy_* and an opaque handle for nvf_unimport.
+// Returns 0 on success, -4 on GPU/driver mismatch, or -3 on import failure.
 NVF_API int nvf_import_vulkan(void *handle, void *win32_handle, unsigned long long bytes, unsigned memory_type,
                               const unsigned char *device_uuid, const unsigned char *driver_uuid,
                               unsigned long long *address, void **memory) {
@@ -468,13 +460,13 @@ NVF_API void nvf_unimport(void *handle, void *memory) {
     vvdec_handover_release(d->dec, memory);
 }
 
-// Imports a host buffer (Vship's frame memory) into the decoder's device for nvf_download: `host` and `bytes` aligned
-// as vvdec_handover_import_host asks. 0, or -1 when the decoder's device cannot take it.
+// Imports a host buffer (e.g. Vship frame memory) into the decoder's Vulkan device for nvf_download.
+// Returns 0 on success or -1 if import fails.
 NVF_API int nvf_pin(void *handle, void *host, unsigned long long bytes) {
     Decoder *d = static_cast<Decoder *>(handle);
     void *buffer = nullptr;
     {
-        std::lock_guard<std::mutex> lock(d->vvdec_lock);  // nvf_push may be decoding meanwhile
+        std::lock_guard<std::mutex> lock(d->vvdec_lock);  // Synchronize with concurrent nvf_push calls
         buffer = vvdec_handover_import_host(d->dec, host, bytes);
     }
     if (!buffer) return -1;
@@ -519,7 +511,7 @@ NVF_API void nvf_release(void *handle, int slot) {
 
 NVF_API void nvf_abort(void *handle) { static_cast<Decoder *>(handle)->abort(); }
 
-// Only once no other thread is in a call on this decoder.
+// Caller must ensure no other thread is inside a decoder call.
 NVF_API void nvf_close(void *handle) {
     if (handle) destroy(static_cast<Decoder *>(handle));
 }
@@ -534,7 +526,7 @@ NVF_API void nvf_info(void *handle, Info *out) {
     *out = d->info;
 }
 
-// Whether the decoder takes this video: VVC at 8 or 10 bits (the GPU is checked when it opens).
+// Reports whether this decoder supports the codec and bit depth (GPU capability is checked on open).
 NVF_API int nvf_supports(int, int codec, int bit_depth, int, int, char *error, int error_size) {
     if (codec != CODEC_VVC || (bit_depth != 8 && bit_depth != 10)) {
         copy_text(error, error_size, "vvdec-vulkan hands over 8- and 10-bit VVC only");

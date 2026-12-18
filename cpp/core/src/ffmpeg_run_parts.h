@@ -1,11 +1,6 @@
-// What ffmpeg_run.cpp shares with the files its work is split into:
-// ffmpeg_commands.cpp, which makes FFmpeg's commands and filter graphs,
-// score_logs.cpp, which reads the scores FFmpeg's libvmaf and xpsnr write,
-// ffmpeg_process.cpp (FFmpeg's processes), gpu_pass.cpp (the GPU's pass),
-// plan_routing.cpp (which pass scores each metric) and metric_places.cpp (where a
-// metric is scored).
-// Private to vml_core: in a namespace of its own, so that no name here meets
-// another file's own helper of the same name.
+// Shared internals for the scoring pipeline (ffmpeg_run.cpp, ffmpeg_commands.cpp,
+// score_logs.cpp, ffmpeg_process.cpp, gpu_pass.cpp, plan_routing.cpp,
+// metric_places.cpp). Private to vml_core.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -67,16 +62,12 @@ struct ParsedScores {
 // The times of frames numbered `frames`, at `fps` (0 where it is unknown).
 std::vector<double> times_of(const std::vector<int>& frames, double fps);
 
-// A ranged run's scores as a run over the whole videos gives them: the
-// frames it numbered from 0 at range.decode_start get their numbers in the
-// whole videos, and only those in range are kept (those before them were
-// decoded for the metrics that look back, the one after for VMAF's look
-// ahead), timed at `fps`.
+// Maps ranged-run frame indices back to whole-video frame numbers and trims
+// lead-in/look-ahead frames outside `range`.
 void keep_range(ParsedScores& scores, const FrameRange& range, double fps);
 
-// The metrics a run gives scores of, in the order a result has them (ParsedScores::order), which its saved run and its
-// tables keep: the oldest metrics first, then those added since, then the planes. Not VMAF YUV and its Y, made of
-// others' scores (JobRun::merged).
+// Canonical metric column order for ParsedScores::order (legacy metrics first,
+// then newer metrics, then per-plane metrics; excludes derived VMAF YUV / Y).
 inline constexpr std::array column_keys{
     "vmaf",       "psnr",          "ssim",          "xpsnr",         "vmaf_neg",      "vmaf_v1",
     "vmaf_hdr",   "psnr_yuv",      "psnr_yuv_mse",  "ssim_yuv",      "ms_ssim",       "ms_ssim_yuv",
@@ -98,9 +89,8 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
 
 // ---- ffmpeg_run.cpp
 
-// Vship's metrics a run asks its VMAF on the GPU to score beside it (VmafOptions::vship_beside), and the answer: their
-// scores, or why one has none. Once refused they are not asked for again in the run (gpu_plan): the caller has them
-// calculated in a pass of Vship's own.
+// Request/output carrier for Vship metrics piggybacked onto a GPU VMAF pass.
+// Once refused or scored, subsequent split passes won't retry them.
 struct VshipWish {
     std::vector<std::string> keys;
     CvvdpSettings cvvdp;  // the display CVVDP models
@@ -112,12 +102,8 @@ struct VshipWish {
     void refuse(const std::string& why);
 };
 
-// What every part of a run scores: the videos as they are compared (their
-// crops, and the size and depth compared at), how many frames, how they are
-// decoded, the token that cancels and pauses it, and the place its plan gave
-// the metrics that follow VMAF's (none: the GPU's check is asked,
-// run_engine_place). Each part's scores are timed at the test video's rate
-// (distorted.fps).
+// Shared parameters for all passes of a comparison run (crops, analysis size/depth,
+// frame count, decode plan, cancel token, engine placement, optional Vship piggyback).
 struct RunFrames {
     const RunEnvironment& environment;
     const VideoInfo& source;
@@ -202,21 +188,14 @@ FfmpegOutcome run_ffmpeg(const std::vector<std::string>& command, long long tota
 
 // ---- gpu_pass.cpp
 
-// The environment variable that, set to "ffmpeg", leaves VMAF on the CPU,
-// PSNR, SSIM and XPSNR to FFmpeg's filters instead of the app's own
-// libvmaf, to compare the two.
+// Set to "ffmpeg" to route CPU VMAF/PSNR/SSIM/XPSNR through FFmpeg filters for comparison.
 constexpr std::string_view cpu_metrics_variable = "VML_CPU_METRICS";
 
-// The scores the GPU's process leaves for its parent: the frame numbers,
-// then each metric's values in `order`, then the values as calculated of
-// those in `exact` (ParsedScores::exact), as this PC stores them.
+// Binary score exchange file written by isolated child processes (frames, float
+// metric arrays in `order`, then double `exact` arrays).
 constexpr const char* scores_file = "scores.bin";
 
-// The GPU's scores as the run's (gpu_scores); a plan's metrics' names
-// (metric_names); a pass watched for memory (score_watched)
-// and a plan scored (score_plan); a run's VMAF model (run_vmaf_model); the
-// app's CPU metrics' plan (cpu_metrics_plan); a CPU plan, and a plan on the GPU with the CPU as its
-// fallback (score_cpu_plan, score_on_gpu, run_on_gpu).
+// gpu_pass.cpp helpers: score conversion, memory-watched execution, and CPU/GPU plan runners.
 ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions& options, const FrameRange& range);
 std::string metric_names(const GpuPlan& plan);
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,

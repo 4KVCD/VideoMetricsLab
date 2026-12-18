@@ -54,9 +54,7 @@ struct PacketFreer {
     void operator()(AVPacket* packet) const { av_packet_free(&packet); }
 };
 
-// The video's file, read until `reader` is stopping. Not probed further
-// (avformat_find_stream_info): that decodes, and FFmpeg's own VVC decoder can
-// crash doing so (native_probe.h).
+// Opens container without calling avformat_find_stream_info (which decodes and can crash on VVC).
 std::unique_ptr<AVFormatContext, FormatCloser> open_file(const VideoInfo& info, const FrameTypeReader& reader) {
     AVFormatContext* format = avformat_alloc_context();
     if (format == nullptr) {
@@ -73,8 +71,7 @@ std::unique_ptr<AVFormatContext, FormatCloser> open_file(const VideoInfo& info, 
     return std::unique_ptr<AVFormatContext, FormatCloser>(format);
 }
 
-// The first video stream that is no attached picture, as ffprobe's -select_streams
-// V:0 (bitrate.cpp) picks it; every other stream is skipped.
+// Picks the first non-attached-picture video stream (matching ffprobe -select_streams V:0).
 AVStream* only_the_video(AVFormatContext& format) {
     AVStream* video = nullptr;
     for (unsigned index = 0; index < format.nb_streams; ++index) {
@@ -138,9 +135,7 @@ private:
     std::unique_ptr<AVCodecContext, CodecFreer> codec_;
 };
 
-// A packet's time as PacketList::finish takes ffprobe's: the decode time for a
-// packet without a presentation time, and `next_time`, after the packets before
-// it, for one with neither.
+// Resolves packet timestamp (PTS, falling back to DTS, then `next_time`), matching bitrate.cpp.
 double packet_time(const AVPacket& packet, double seconds_per_tick, double next_time) {
     if (packet.pts != AV_NOPTS_VALUE) {
         return static_cast<double>(packet.pts) * seconds_per_tick;

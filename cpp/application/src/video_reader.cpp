@@ -18,15 +18,9 @@ namespace vml {
 
 namespace {
 
-// The video at `path` as `rules` read it: a raw YUV file as pictures of the
-// size, pixel format and rate they give; any other video as ffprobe reads it
-// (its rate, where it states none, left for sampled_video_rate: `for_sample`),
-// a raw stream timed at the rules' rate, else at the one it stores, else at
-// none (VideoInfo::frame_rate_unknown); its first frames read, as the rules'
-// scan says, for its film grain and what decides its decoder
-// (scan_stream_start reads a timed stream: a raw stream's after its timing,
-// any other's beside probe_video's reads). Whether it is scored with its film
-// grain is its caller's choice, made after.
+// Probes `path` according to `rules`: handles raw YUV via explicit metadata,
+// probes containerized/raw bitstreams with ffprobe, resolves raw stream timing,
+// and runs scan_stream_start() for film grain and decoder flags.
 VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, const CancelToken& cancel,
                      ProbeForRateSample* for_sample) {
     if (is_raw_yuv(path)) {
@@ -34,7 +28,7 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
             throw RawYuvDetailsMissing();
         }
         VideoInfo info = probe_raw_yuv(path, *rules.size, *rules.pix_fmt, *rules.fps, rules.ffprobe, cancel);
-        info.film_grain = 0u;  // raw pictures carry no film grain message
+        info.film_grain = 0u;  // Raw YUV carries no film-grain metadata.
         return info;
     }
     const auto scans = [&rules](const VideoInfo& video) {
@@ -42,8 +36,8 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
         return !rules.ffmpeg.empty() &&
                (rules.scan == StreamScan::every_codec || codec == "h264" || codec == "vvc");
     };
-    // Beside the reads that follow the format's (probe_video), each a short program run: the scan, and the
-    // timestamps' question. Not for a raw stream, timed first (below), nor AV2, read by the app.
+    // Run initial-frame scan and early-timestamp check in parallel with
+    // probe_video's secondary reads (skipped for raw streams and AV2).
     std::optional<StreamStart> start;
     std::vector<AlongsideProbe> alongside;
     alongside.emplace_back([&](const VideoInfo& probed, const CancelToken& token) {
@@ -99,7 +93,7 @@ std::shared_ptr<VideoReads> VideoReads::start(TaskPool& pool, std::vector<std::f
     auto reads = std::make_shared<VideoReads>(Private{}, pool, std::move(paths), std::move(read), std::move(sample),
                                               std::move(listener));
     if (reads->results_.empty()) {
-        pool.submit([reads] { reads->settle(); }, TaskPool::When::now);  // told all_read, on the pool
+        pool.submit([reads] { reads->settle(); }, TaskPool::When::now);  // Fire all_read/done on the pool.
     }
     for (std::size_t i = 0; i < reads->results_.size(); ++i) {
         pool.submit([reads] { reads->read_next(); }, TaskPool::When::now);
@@ -125,9 +119,8 @@ void VideoReads::cancel() {
         cancelled_ = true;
     }
     cancel_token_.cancel();
-    // Ended on the pool, ahead of every other task: on this thread, all_read
-    // would reach a caller that cancels from the thread it is told on as a
-    // call within cancel(), before the reads told already.
+    // Finalize on the pool (front of queue) rather than inline so cancelling
+    // from a listener thread never re-entrantly invokes all_read() inside cancel().
     pool_.submit([self = shared_from_this()] { self->settle(); }, TaskPool::When::first);
 }
 
@@ -142,7 +135,7 @@ void VideoReads::read_next() {
     {
         const std::lock_guard lock(mutex_);
         if (cancelled_ || next_read_ >= results_.size()) {
-            return;  // a task queued for a video now read by another, or not to be read
+            return;  // Already claimed by another worker or cancelled.
         }
         index = next_read_++;
         ++running_;
@@ -151,7 +144,7 @@ void VideoReads::read_next() {
     try {
         read.info = read_(index, cancel_token_);
     } catch (...) {
-        read.failure = std::current_exception();  // Cancelled too, only once cancelled
+        read.failure = std::current_exception();  // Includes Cancelled when aborted.
     }
     bool tell_it = false;
     {
@@ -184,7 +177,7 @@ void VideoReads::sample_next() {
     try {
         estimate = sample_(index, cancel_token_);
     } catch (...) {
-        // Cancelled, or a failure of its own: the video keeps the rate it was read with.
+        // Ignore cancellation or sampling errors; the video keeps its probed bitrate.
     }
     bool tell_it = false;
     if (estimate) {
@@ -208,7 +201,7 @@ void VideoReads::sample_next() {
 void VideoReads::settle() {
     std::unique_lock lock(mutex_);
     if (done_ || running_ > 0) {
-        return;  // the last to end settles it
+        return;  // Defer settlement to the last active worker.
     }
     if (!all_read_told_) {
         if (!cancelled_ && reads_ended_ < results_.size()) {
@@ -216,7 +209,7 @@ void VideoReads::settle() {
         }
         all_read_told_ = true;
         if (listener_.all_read) {
-            ++running_;  // a cancel meanwhile waits for the call to end
+            ++running_;  // Hold settlement/cancellation until all_read() finishes.
             lock.unlock();
             tell(listener_.all_read);
             lock.lock();
@@ -239,7 +232,7 @@ void VideoReads::settle() {
     done_ = true;
     done_changed_.notify_all();
     if (listener_.done) {
-        lock.unlock();  // done_ is set: nothing settles the batch again, so the call needs no count
+        lock.unlock();  // `done_` prevents re-settlement, so no `running_` guard needed.
         tell(listener_.done);
     }
 }
@@ -257,14 +250,13 @@ void VideoReads::tell(const std::function<void()>& call) {
 
 // ----------------------------------------------------------------- VideoReader
 
+// Cap concurrent probes at 8 to avoid thrashing disk I/O.
 VideoReader::VideoReader() : pool_(std::clamp(std::thread::hardware_concurrency(), 1u, 8u)) {}
-// (A few at once: more only slow each other down reading the disk.)
 
 std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path> paths, ReadRules rules,
                                               VideoReads::Listener listener) {
-    // What a video's read leaves for its rate's sample: the file's stamp
-    // before the read (a file replaced since gives no sample), and what
-    // ffprobe read of it, so that the sample reads only its packets.
+    // Per-video state carried from stage 1 (probe) to stage 2 (bitrate sample),
+    // including the pre-read file stamp so replaced files are not sampled.
     struct Slot {
         std::optional<platform::FileStamp> stamp;
         ProbeForRateSample for_sample;
@@ -278,7 +270,7 @@ std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path>
         const std::filesystem::path& path = (*shared_paths)[index];
         slot.stamp = platform::file_stamp(path);
         VideoInfo info = read_video(path, *shared_rules, cancel, &slot.for_sample);
-        // A sample read with the rest (rate_sample_now) still leaves its rate an estimate: none is asked again.
+        // Skip stage-2 sampling if stage 1 already ran it (`rate_sample_now`).
         slot.wants_sample = !shared_rules->rate_sample_now && shared_rules->scan == StreamScan::every_codec &&
                             needs_rate_sample(info);
         return info;

@@ -1,7 +1,7 @@
-// This process on Windows.
+// Windows implementation of this_process.h (env vars, crash handler, process queries).
 #include "vml/platform/this_process.h"
 
-#include "text_windows.h"  // before the system's headers: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include <algorithm>
 #include <cctype>
@@ -40,8 +40,8 @@ std::vector<std::string> environment_starting_with(std::string_view prefix) {
     if (block == nullptr) {
         return found;
     }
-    // NAME=value strings one after another, ended by an empty one. Windows
-    // ignores the case of a name, so the prefix's case is ignored too.
+    // Environment block is NUL-separated "NAME=value" entries ending with double NUL;
+    // match `prefix` case-insensitively per Windows convention.
     for (const wchar_t* entry = block; *entry != L'\0'; entry += std::wcslen(entry) + 1) {
         std::string text = narrow(entry);
         const bool matches = text.size() > prefix.size() &&
@@ -60,8 +60,8 @@ std::vector<std::string> environment_starting_with(std::string_view prefix) {
 
 namespace {
 
-// Whether a crash ends this process at once (crash_quietly), once it is
-// reported (report_crashes_to).
+// If true (set by crash_quietly()), terminate immediately after logging a crash
+// instead of passing to Windows Error Reporting.
 bool quiet_crashes = false;
 
 }  // namespace
@@ -70,9 +70,9 @@ void crash_quietly() {
     quiet_crashes = true;
     SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #ifdef _MSC_VER
-    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);  // abort() without its message box
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);  // Suppress CRT abort() dialog.
 #ifdef _DEBUG
-    // A debug build's failed checks go to standard error, not to a dialog.
+    // Route CRT debug assertions/warnings to stderr instead of modal dialogs.
     for (const int report : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
         _CrtSetReportMode(report, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(report, _CRTDBG_FILE_STDERR);
@@ -83,7 +83,7 @@ void crash_quietly() {
 
 namespace {
 
-// The file crashes are reported in (report_crashes_to).
+// Append-only crash log file handle opened by report_crashes_to().
 HANDLE crash_file = INVALID_HANDLE_VALUE;
 
 void write_crash_text(const char* text) {
@@ -91,8 +91,8 @@ void write_crash_text(const char* text) {
     WriteFile(crash_file, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
 }
 
-// An address as the module it is in and its offset there
-// ("vmaf_vulkan.dll+0x1a2b3"), or as itself.
+// Formats `address` as "<module>+0x<offset>" (e.g. "vmaf_vulkan.dll+0x1a2b3")
+// or raw hex pointer if outside any loaded module.
 void describe_address(const void* address, char* out, std::size_t size) {
     HMODULE module = nullptr;
     char name[MAX_PATH] = "?";
@@ -109,9 +109,8 @@ void describe_address(const void* address, char* out, std::size_t size) {
     }
 }
 
-// Writes `headline`, the time and the thread, then the calling stack: from
-// `from` on when it is on the stack (an exception's address, past this
-// handler and Windows' own frames that called it), or all of it.
+// Appends timestamp, `headline`, thread ID, and stack trace to `crash_file`.
+// If `from` is found in the captured stack, trims handler/OS frames above it.
 void report_crash(const char* headline, const void* from = nullptr) {
     SYSTEMTIME now{};
     GetLocalTime(&now);
@@ -148,11 +147,10 @@ LONG WINAPI report_exception(EXCEPTION_POINTERS* exception) {
                   static_cast<unsigned long>(exception->ExceptionRecord->ExceptionCode), where);
     report_crash(headline, exception->ExceptionRecord->ExceptionAddress);
     if (quiet_crashes) {
-        // Ended now, with the exception's code as its exit code, as Windows
-        // would end it, without Windows' error reporting first.
+        // Exit immediately with the exception code without invoking Windows Error Reporting.
         TerminateProcess(GetCurrentProcess(), exception->ExceptionRecord->ExceptionCode);
     }
-    return EXCEPTION_CONTINUE_SEARCH;  // the process then ends as it would have
+    return EXCEPTION_CONTINUE_SEARCH;  // Proceed with normal crash termination.
 }
 
 void report_abort(int /*signal*/) { report_crash("Aborted"); }
@@ -172,21 +170,20 @@ bool report_crashes_to(const std::filesystem::path& file) {
 
 void end_process_now(int exit_code) {
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exit_code));
-    std::_Exit(exit_code);  // not reached
+    std::_Exit(exit_code);  // Unreachable; satisfies [[noreturn]].
 }
 
 int process_id() { return static_cast<int>(GetCurrentProcessId()); }
 
 bool process_running(int pid) {
     if (pid <= 0) {
-        return pid == 0;  // the System Idle Process
+        return pid == 0;  // System Idle Process.
     }
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
     if (process == nullptr) {
-        return GetLastError() == ERROR_ACCESS_DENIED;  // it runs, but is not ours to look at
+        return GetLastError() == ERROR_ACCESS_DENIED;  // Process exists under higher privileges.
     }
-    // A process that has ended can still be opened while a handle to it is
-    // open somewhere.
+    // Exited processes can still be opened while another handle remains open; check wait state.
     const bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
     CloseHandle(process);
     return running;
@@ -206,7 +203,7 @@ std::filesystem::path executable_path() {
             path.resize(length);
             return std::filesystem::path(path);
         }
-        path.resize(path.size() * 2);  // it was cut short
+        path.resize(path.size() * 2);  // Buffer too small; double and retry.
     }
 }
 

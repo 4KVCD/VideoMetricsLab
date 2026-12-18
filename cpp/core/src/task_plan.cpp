@@ -38,9 +38,8 @@ namespace vml {
 
 namespace job_parts {
 
-// The size frames are compared at, where it is known before the run: with
-// black bars kept, or cut as entered by hand. Pictures with their black bars
-// cut are always even-sized.
+// Returns the comparison dimensions when known before the run (no crop or manual crop);
+// auto-cropped dimensions are only known after black-bar detection.
 std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const VideoInfo& test,
                                                 const VmafOptions& options) {
     if (options.crop_mode == CropMode::none) {
@@ -52,14 +51,14 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
                                        box_from_edges(options.manual_source_crop, source, "the source"),
                                        box_from_edges(options.manual_test_crop, test, "the test video"));
         } catch (const CropEntryError&) {
-            // Not known: the run says why it cannot cut the crop.
+            // Unknown; the run itself will report the invalid crop error.
         }
     }
     return std::nullopt;
 }
 
-// Whether `metric_keys` has SSIMULACRA2 or Butteraugli set to the GPU (the GPU where not given), which run on the
-// CPU when their Vship build has none.
+// Returns true if `metric_keys` includes SSIMULACRA2 or Butteraugli configured for GPU
+// (default when unspecified), which fall back to CPU if no GPU Vship device is available.
 bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends) {
     return std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
         const auto chosen = perceptual_backends.find(key);
@@ -74,12 +73,10 @@ using namespace job_parts;
 
 namespace {
 
-// Which of a task's metrics that have a GPU route go to the Vulkan engine (cpu_plan, hdr_plan): CAMBI, CIEDE2000
-// and MS-SSIM where `options` set them to the GPU, VMAF YUV's U and V and HDR VMAF's features where VMAF's place
-// for the task is the GPU (`vmaf_on_vulkan`), each only where the engine scores VMAF here (`engine`: or its
-// check has not answered yet). `chroma_on_gpu`: the engine takes the U and V too. `engine_refused`: those of
-// CAMBI, CIEDE2000 and MS-SSIM set to the GPU that the engine will not take (gpu_metrics_of: CAMBI of an encode of
-// fewer bits or scaled up), which libvmaf calculates on the CPU.
+// Routing predicate for metrics that can run on the Vulkan engine (cpu_plan, hdr_plan):
+// CAMBI, CIEDE2000, and MS-SSIM when enabled on GPU and not refused by the engine
+// (e.g., CAMBI on lower-bit-depth or upscaled encodes), plus VMAF YUV chroma and HDR VMAF
+// features when VMAF runs on Vulkan (`vmaf_on_vulkan`) and `chroma_on_gpu` allows it.
 struct TaskRoutes {
     const VmafOptions& options;
     bool engine = false;
@@ -95,9 +92,8 @@ struct TaskRoutes {
     }
 };
 
-// CAMBI's options as the run will start it (cambi_options), from what is known before the run (plan_tasks): the
-// test video's crop where it is entered by hand, and the compared size `at` where it is known. Where it is not (black
-// bars found in the run), its bit depth alone: the scorer then decides the rest as it starts (CpuScorer).
+// Computes planned CAMBI options before the run using manual crop and known dimensions
+// (or bit depth alone when auto-crop is pending, leaving the rest to CpuScorer).
 std::vector<std::pair<std::string, std::string>> planned_cambi_options(const VideoInfo& source, const VideoInfo& test,
                                                                        const VmafOptions& options,
                                                                        std::optional<std::pair<int, int>> at,
@@ -107,7 +103,7 @@ std::vector<std::pair<std::string, std::string>> planned_cambi_options(const Vid
         try {
             crop = box_from_edges(options.manual_test_crop, test, "the test video");
         } catch (const CropEntryError&) {
-            // Not known: the run says why it cannot cut the crop (planned_size).
+            // Unknown; the run itself will report the invalid crop error (see planned_size).
         }
     }
     const CambiInput cambi = cambi_input(source, test, crop);
@@ -115,20 +111,18 @@ std::vector<std::pair<std::string, std::string>> planned_cambi_options(const Vid
     return cambi_options(cambi, width, height, depth);
 }
 
-// The metric `key` is part of when it is one that has a GPU route but runs on
-// the CPU (`routes`), or "" for any other. Those are heavy in CPU time and memory there:
-// alone at 4K on the Core Ultra 9 285K, VMAF took 5,603 MB on the CPU, CAMBI
-// 2,233 MB and CIEDE2000 1,250 MB, the CPU-only metrics 92 to 1,684 MB. VMAF YUV's U
-// and V make one metric.
+// Returns a grouping unit ID if `key` is a heavy GPU-capable metric running on CPU, or ""
+// otherwise. At 4K on a Core Ultra 9 285K, VMAF took 5,603 MB, CAMBI 2,233 MB, and CIEDE2000
+// 1,250 MB vs 92-1,684 MB for CPU-only metrics. VMAF YUV U and V share one unit ("vmaf_yuv").
 std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
     if (is_vmaf_model_key(key)) {
-        return key;  // in a CPU task's keys only: the GPU's task scores them on the GPU
+        return key;  // Only called for CPU task keys; GPU tasks score VMAF on GPU.
     }
     if (is_chroma_vmaf(key)) {
         return routes.on_vulkan(key) && routes.chroma_on_gpu ? "" : "vmaf_yuv";
     }
-    // MS-SSIM on the CPU stays with the other metrics of the CPU's task, as before its GPU route: libvmaf's helper
-    // threads split its pairs (cpu_threads), and a task of its own would decode the videos again.
+    // Keep CPU MS-SSIM in the main CPU task: libvmaf's helper threads parallelize pairs
+    // (cpu_threads), and splitting it out would require an extra decode pass.
     if (helpers_share_pairs(key)) {
         return "";
     }
@@ -138,9 +132,7 @@ std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
     return "";
 }
 
-// `keys` (in the registry's order) with the heavy metrics (heavy_cpu_unit)
-// after the first taken out: the keys left, whether they hold one, and the
-// keys of each other one.
+// Result of separating heavy CPU metric units beyond the first into their own tasks.
 struct HeavySplit {
     std::vector<std::string> kept;
     bool kept_heavy = false;
@@ -149,7 +141,7 @@ struct HeavySplit {
 
 HeavySplit split_heavy_units(const std::vector<std::string>& keys, const TaskRoutes& routes) {
     HeavySplit split;
-    std::vector<std::string> units;  // in the order they first come
+    std::vector<std::string> units;  // Encountered heavy units in order of first appearance.
     for (const std::string& key : keys) {
         const std::string unit = heavy_cpu_unit(key, routes);
         if (unit.empty()) {
@@ -184,9 +176,8 @@ bool plan_asks_vulkan_engine(const VmafOptions& options, const std::vector<std::
 
 namespace {
 
-// Whether VMAF's engine and Vship score in one process on `device`, as far as its maker says
-// (GpuDecoder::feeds_two_libraries). Apple's has no GpuVendor: its GPUs' names say it ("Apple M1 Pro"). A maker the
-// table does not know has not been tested.
+// Returns whether VMAF and Vship can share one process on `device` (GpuDecoder::feeds_two_libraries).
+// Apple GPUs lack a GpuVendor enum value and are identified by their "Apple " name prefix.
 bool takes_two_libraries(const VshipDevice& device) {
     if (device.build != VshipBuild::fast) {
         return false;
@@ -222,7 +213,7 @@ std::vector<FallbackNote> fallback_notes(const std::vector<std::pair<std::string
     std::vector<std::pair<std::string, std::vector<std::string>>> by_reason;
     for (const auto& [key, why] : failures) {
         if (!contains(calculated, key)) {
-            continue;  // a saved score: nothing moved to the CPU
+            continue;  // Already saved; not actually moved to CPU.
         }
         const auto same = std::find_if(by_reason.begin(), by_reason.end(),
                                        [&why](const auto& reason) { return reason.first == why; });
@@ -242,41 +233,33 @@ std::vector<FallbackNote> fallback_notes(const std::vector<std::pair<std::string
 
 namespace {
 
-// What plan_tasks decides once, for its steps.
+// Precomputed planning inputs shared across plan_tasks() stages.
 struct PlanContext {
-    int depth = 8;  // the bit depth the videos are compared at
-    // The size compared at, where VMAF's family is calculated and it is known before the run.
+    int depth = 8;  // Comparison bit depth
+    // Comparison dimensions when VMAF-family metrics are requested and size is known upfront.
     std::optional<std::pair<int, int>> size;
-    bool engine = true;         // the Vulkan engine scores here, or its check has not answered yet
-    bool chroma_on_gpu = true;  // the engine takes VMAF YUV's U and V (chroma_vmaf_fits_gpu)
+    bool engine = true;         // True if Vulkan engine is available (or probe not yet complete)
+    bool chroma_on_gpu = true;  // True if Vulkan engine supports VMAF YUV U/V (chroma_vmaf_fits_gpu)
 };
 
-// The metrics to calculate, in the registry's order: those asked for that have no saved score, with their
-// planes.
-//
-// A metric of three planes calculated here calculates its planes too,
-// asked for or not: they come from the same pass at no extra cost, and
-// saved (with_planes) they need no run when they are shown. VMAF YUV and
-// its Y are made from VMAF and its U and V (JobRun::merged), VMAF asked
-// for with them (with_metric_inputs): the U and V are calculated in their
-// place.
+// Returns uncached metrics to compute, in registry order, including dependent planes.
+// Multi-plane metrics compute all planes together at no extra cost so they are cached
+// together. VMAF YUV and its Y plane are assembled from VMAF + U/V (JobRun::merged),
+// so only U and V are scheduled directly.
 std::vector<std::string> keys_to_calculate(const PlanInputs& inputs) {
     const auto calculated = [&inputs](std::string_view key) {
         return contains(inputs.metric_keys, key) && !inputs.saved.has(std::string(key));
     };
     std::vector<std::string> keys;
-    for (const MetricDefinition& metric : metrics()) {  // the registry's order
+    for (const MetricDefinition& metric : metrics()) {  // Preserve registry order.
         const std::string key(metric.key);
         const bool asked = contains(inputs.metric_keys, key) || (metric.is_plane() && calculated(metric.plane_of));
         if (asked && !inputs.saved.has(key) && key != "vmaf_yuv" && key != "vmaf_yuv_y") {
             keys.push_back(key);
         }
     }
-    // PSNR YUV, PSNR YUV (MSE) and SSIM YUV whose Y is saved with its scores
-    // as calculated (PSNR's or SSIM's, or their Y's: the same scores) are
-    // made of it and their U and V, calculated alone (make_611): their
-    // scores are the same, without a pass over the luma. Only where the U
-    // and V are calculated here (saved, they are rounded).
+    // If exact (unrounded) luma scores are already saved for PSNR/SSIM YUV and U/V still
+    // need computing, skip re-running luma and combine via make_611 later.
     for (const PlanesMetric& metric : planes_metrics) {
         if (contains(keys, metric.key) && exact_luma(inputs.saved, metric.y) != nullptr && contains(keys, metric.u) &&
             contains(keys, metric.v)) {
@@ -298,10 +281,8 @@ PlanContext context_of(const PlanInputs& inputs, const std::vector<std::string>&
     return context;
 }
 
-// SSIMULACRA2 and Butteraugli chosen for the CPU make a task of their own,
-// in the CPU's queue: in Vship's task they would be calculated after its
-// GPU passes, holding the GPU meanwhile. CVVDP runs on the GPU only.
-// Returns Vship's task and the CPU's.
+// Splits perceptual metrics into a GPU Vship task and a CPU perceptual task so CPU-selected
+// SSIMULACRA2/Butteraugli don't occupy the GPU queue. CVVDP is GPU-only.
 std::pair<MetricTask, MetricTask> place_perceptual(const PlanInputs& inputs, const std::vector<std::string>& keys) {
     MetricTask vship{TaskKind::perceptual, {}};
     MetricTask perceptual_cpu{TaskKind::perceptual_cpu, {}};
@@ -313,25 +294,23 @@ std::pair<MetricTask, MetricTask> place_perceptual(const PlanInputs& inputs, con
             (cpu ? perceptual_cpu : vship).metric_keys.push_back(key);
         }
     }
-    // SSIMULACRA2 and Butteraugli on the CPU, set there or by Vship finding no GPU: one at a time in their task
-    // (MetricRouting::run_on_cpu).
+    // CPU SSIMULACRA2/Butteraugli (whether selected for CPU or falling back when Vship has no GPU)
+    // are heavy and run one at a time (MetricRouting::run_on_cpu).
     perceptual_cpu.heavy_cpu = true;
     vship.heavy_cpu =
         !inputs.gpu.vship && std::any_of(vship.metric_keys.begin(), vship.metric_keys.end(), is_vship_or_cpu);
     return {std::move(vship), std::move(perceptual_cpu)};
 }
 
-// FFmpeg's task and the GPU's: VMAF, NEG and v1 where scores_on_gpu places them, the rest of the metrics that are
-// not perceptual in FFmpeg's. FFmpeg's task notes the metrics the GPU's check moved to the CPU.
+// Partitions non-perceptual metrics into an FFmpeg/CPU task and a GPU VMAF task using
+// scores_on_gpu(), recording fallback notes for any GPU checks that failed.
 std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, const std::vector<std::string>& keys,
                                                     const PlanContext& context) {
     const VmafOptions& options = inputs.options;
     GpuModels on_gpu;
-    std::vector<std::pair<std::string, std::string>> check_failures;  // (key, why) of scores_on_gpu
+    std::vector<std::pair<std::string, std::string>> check_failures;  // (metric key, failure reason)
     if (has_vmaf_model_key(keys)) {
-        // Planned before the run, whose checks of the GPU have answered (the
-        // window waits for them, the command line asks as it starts): none
-        // of the run's to cancel.
+        // GPU probes have already completed before planning; use the non-run probe token.
         on_gpu = scores_on_gpu(contains(inputs.metric_keys, "vmaf"), contains(inputs.metric_keys, "vmaf_neg"),
                                options.model, options.vmaf_on_gpu, context.depth, context.size, gpu_probes_token(),
                                contains(inputs.metric_keys, "vmaf_v1"), options.model_v1, &check_failures,
@@ -342,7 +321,7 @@ std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, co
     MetricTask gpu{TaskKind::gpu_vmaf, {}};
     for (const std::string& key : keys) {
         if (is_perceptual_metric(key)) {
-            continue;  // place_perceptual's
+            continue;  // Handled by place_perceptual().
         }
         const bool scored_on_gpu = std::any_of(on_gpu.begin(), on_gpu.end(),
                                                [&key](const auto& model) { return model.first == key; });
@@ -351,15 +330,10 @@ std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, co
     return {std::move(ffmpeg), std::move(gpu)};
 }
 
-// CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV set to the GPU, where the Vulkan engine takes them, make a GPU pass
-// of their own (MetricTask::engine_lane), in the GPU's queue: on the GPU beside VMAF's or Vship's tasks only
-// where their weights and memory fit one pass (gpu_share.h), and the CPU-only metrics do not wait for them.
-// Each pass decodes the videos itself. One it cannot take as
-// known before the run (gpu_metrics_of: CAMBI with options it does not take, planned_cambi_options) stays with the
-// CPU-only metrics, counted as heavy there (engine_refused): in the lane libvmaf would calculate it on the CPU
-// while holding the GPU's queue. With VMAF on the CPU too: in its
-// task, in the CPU's queue, they would be on the GPU beside another video's or Vship's pass.
-// Returns the engine's task, its metrics taken from FFmpeg's, and the metrics the engine refused.
+// Extracts GPU-eligible CPU-family metrics (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM YUV) from
+// `ffmpeg` into a dedicated GPU engine lane (`MetricTask::engine_lane`) so they share the
+// GPU queue properly without blocking CPU-only metrics. Metrics the engine cannot accept
+// (e.g., CAMBI with unsupported options) stay in `ffmpeg` and are returned in `engine_refused`.
 std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInputs& inputs, const PlanContext& context,
                                                                  MetricTask& ffmpeg) {
     MetricTask engines{TaskKind::ffmpeg, {}};
@@ -376,7 +350,7 @@ std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInput
                 context.size ? context.size : planned_size(inputs.source, inputs.test, options);
             const std::vector<std::string> taken = gpu_metrics_of(
                 candidates, planned_cambi_options(inputs.source, inputs.test, options, at, context.depth));
-            for (const std::string& key : candidates) {  // in the registry's order
+            for (const std::string& key : candidates) {  // Preserve registry order.
                 if (contains(taken, key)) {
                     engines.metric_keys.push_back(key);
                     std::erase(ffmpeg.metric_keys, key);
@@ -386,25 +360,21 @@ std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInput
             }
         }
     }
-    // The metrics the plan sends to the GPU (MetricTask::gpu_planned): the engine lane's, and VMAF YUV's U and V
-    // where the engine scores them (plan_chroma).
+    // Record metrics planned for GPU execution (VMAF YUV U/V are added separately in plan_chroma).
     engines.gpu_planned = engines.metric_keys;
     return {std::move(engines), std::move(engine_refused)};
 }
 
-// Whether a pass that scores `key` on the CPU goes at its pace, far below VMAF's on the GPU, so that it never joins
-// VMAF's pass (share_decode_beside): the metrics with a GPU route that run on the CPU. Each alone at 4K on a Core
-// i7-10700, in frames a second: MS-SSIM 20, CIEDE2000 41, CAMBI 148; VMAF on that PC's RTX 3070 at least 298, and the
-// CPU-only metrics that do join it (PSNR, SSIM, XPSNR, PSNR-HVS) at least 312: its decoder sets their pace.
+// Returns true if `key` runs on CPU slowly enough to bottleneck GPU VMAF if paired in a
+// shared decode pass (4K i7-10700: MS-SSIM 20 fps, CIEDE2000 41, CAMBI 148 vs RTX 3070
+// VMAF >=298 and fast CPU metrics PSNR/SSIM/XPSNR/PSNR-HVS >=312).
 bool slow_on_cpu(const std::string& key, const TaskRoutes& routes) {
     return !heavy_cpu_unit(key, routes).empty() || (helpers_share_pairs(key) && !routes.on_vulkan(key));
 }
 
-// PSNR, SSIM, XPSNR and HDR VMAF beside VMAF on the GPU, from the GPU's decode, when both parts still run
-// (score_hdr_beside, score_gpu_and_cpu). The slow ones (slow_on_cpu) stay in FFmpeg's task: the one more decode of
-// the videos is little beside them, and the GPU's passes go at their own pace. Not metrics that cannot share its
-// pass: in the GPU's task they would decode the videos again while holding the GPU's queue. HDR VMAF does not change
-// which those are.
+// Moves fast CPU metrics (PSNR, SSIM, XPSNR, PSNR-HVS) and HDR VMAF into the GPU VMAF
+// task to share its decoded frames, leaving slow CPU metrics in `ffmpeg` so they don't
+// stall the GPU queue. Skips sharing if subsampling requires every frame for CPU metrics.
 void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string>& keys, const TaskRoutes& routes,
                          MetricTask& ffmpeg, MetricTask& gpu) {
     if (!inputs.share_decode || gpu.metric_keys.empty() ||
@@ -423,7 +393,7 @@ void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string
         return;
     }
     std::vector<std::string> scored;
-    for (const std::string& key : keys) {  // in the registry's order
+    for (const std::string& key : keys) {  // Preserve registry order.
         if (contains(gpu.metric_keys, key) || contains(beside, key)) {
             scored.push_back(key);
         }
@@ -433,9 +403,8 @@ void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string
     ffmpeg.metric_keys = std::move(slow);
 }
 
-// A task's metrics that have a GPU route but run on the CPU (heavy_cpu_unit), but the first, each in a task of
-// FFmpeg's own (heavy_cpu, and vmaf_on_cpu as `vmaf_on_cpu` says), taken from `task_keys`; and whether
-// `task_keys` kept one.
+// Splits additional heavy CPU metric units (beyond the first) out of `task_keys` into
+// standalone FFmpeg tasks marked `heavy_cpu`.
 struct HeavyTasks {
     bool kept_heavy = false;
     std::vector<MetricTask> apart;
@@ -454,8 +423,7 @@ HeavyTasks split_heavy(std::vector<std::string>& task_keys, const TaskRoutes& ro
     return split;
 }
 
-// VMAF YUV's U and V among `task_keys` are sent to the GPU (MetricTask::gpu_planned) where the engine scores
-// them (heavy_cpu_unit's routes: VMAF's place is the engine, with a model and at a depth it takes).
+// Marks VMAF YUV U and V in `task.gpu_planned` when the Vulkan engine will score them.
 void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bool vmaf_on_vulkan, bool chroma_on_gpu) {
     for (const char* key : {vmaf_u_key, vmaf_v_key}) {
         if (vmaf_on_vulkan && chroma_on_gpu && contains(task_keys, key)) {
@@ -464,9 +432,8 @@ void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bo
     }
 }
 
-// The video's tasks, those with metrics, in the order the queues take them. The GPU's queue takes a video's
-// tasks in this order: VMAF's, Vship's, then the engine's (the maintainer's choice), one that fits the pass before one
-// that does not (Scheduler::take_next).
+// Assembles non-empty tasks in queue priority order. On the GPU queue, tasks are ordered:
+// VMAF, Vship, then engine lane (Scheduler::take_next still prefers tasks that fit capacity).
 std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from_ffmpeg, MetricTask gpu,
                                  MetricTask vship, MetricTask engines, MetricTask perceptual_cpu) {
     std::vector<MetricTask> tasks;
@@ -487,24 +454,18 @@ std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from
 }  // namespace
 
 std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
-    // Each metric with a saved score is left out (the run's result takes the
-    // saved one). Where the others are calculated is decided from every
-    // metric asked for, saved or not, so that one calculated alone is
-    // calculated where it would be with the rest, and its score is the same:
-    // VMAF, NEG and v1 are placed together, on the GPU or not, as the run of
-    // the whole family would place them, and the CPU's task keeps its place
-    // (JobRun::execute_task).
+    // Exclude already-saved metrics from execution, but decide device placement from the full
+    // requested set so partial re-runs route identically and produce matching scores.
     const std::vector<std::string> keys = keys_to_calculate(inputs);
     const PlanContext context = context_of(inputs, keys);
     auto [vship, perceptual_cpu] = place_perceptual(inputs, keys);
     auto [ffmpeg, gpu] = place_vmaf_family(inputs, keys, context);
-    // The CPU's task keeps VMAF, NEG or v1 (a model file, say), and with it VMAF YUV's U and V and HDR VMAF.
+    // Keep VMAF YUV U/V and HDR VMAF on CPU whenever VMAF itself is routed to CPU.
     const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);
     auto [engines, engine_refused] = take_engine_lane(inputs, context, ffmpeg);
-    // At most one metric that has a GPU route but runs on the CPU in a task (heavy_cpu_unit): FFmpeg's task keeps
-    // the first with the CPU-only metrics, and each other one is calculated in a task of FFmpeg's own. The CPU's
-    // task with VMAF, NEG or v1 keeps VMAF YUV's U and V and HDR VMAF on the CPU (JobRun::execute_task), and so do
-    // the tasks split from it; CAMBI, CIEDE2000 and MS-SSIM go where they are set (TaskRoutes).
+    // Keep at most one heavy CPU-routed metric per FFmpeg task, splitting any additional ones
+    // into their own tasks. VMAF YUV U/V and HDR VMAF follow VMAF's CPU/GPU placement;
+    // CAMBI, CIEDE2000, and MS-SSIM follow their own GPU settings (TaskRoutes).
     const bool vmaf_on_vulkan = inputs.options.vmaf_on_gpu && context.engine && !vmaf_on_cpu;
     const TaskRoutes routes{inputs.options, context.engine, vmaf_on_vulkan, context.chroma_on_gpu, engine_refused};
     share_decode_beside(inputs, keys, routes, ffmpeg, gpu);
@@ -549,7 +510,7 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capa
     if (vmaf == tasks.end() || capacity == gpu_pass_alone || vmaf->gpu_cost.weight >= gpu_runs_alone_weight) {
         return tasks;
     }
-    // One process: its decoders and its device are there once.
+    // Subtract shared per-process overhead (decoders + GPU context) since both run in one process.
     const int process_mb = gpu_task_cost(true, {}, width, height, false, 0, deep).memory_mb;
     GpuCost& cost = vmaf->gpu_cost;
     int heaviest = cost.weight;

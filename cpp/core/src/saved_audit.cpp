@@ -26,8 +26,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A share of the reference's frames below which a comparison of the whole
-// videos counts as cut short (a run stopped, or a test video much shorter).
+// Fraction of reference frames below which a full-video comparison is flagged as partial.
 constexpr double whole_share = 0.9;
 
 void add_once(std::vector<std::string>& list, const std::string& text) {
@@ -41,7 +40,7 @@ bool is_plane(const std::string& key) {
     return metric != nullptr && metric->is_plane();
 }
 
-// Where a comparison's file is, `recorded` in its identity.json.
+// Classifies whether the video at `path` is missing, changed (stale), or matches `recorded`.
 AuditFile file_state(const std::filesystem::path& path, const cache_parts::SavedVideo& recorded) {
     std::error_code error;
     if (path.empty() || !std::filesystem::is_regular_file(path, error)) {
@@ -59,14 +58,14 @@ double number_at(const nlohmann::json& object, const char* name) {
     return value.is_number() ? value.get<double>() : 0.0;
 }
 
-// The range a recipe compared, as text ("10-30 s", "from 120 frames"); empty: the whole videos.
+// Formats a recipe's compared range (e.g. "10-30 s", "from 120 frames"); empty for whole video.
 std::string range_text(const nlohmann::json& recipe) {
     const double start = number_at(recipe, "range_start");
     const double end = number_at(recipe, "duration_limit");
     if (start <= 0 && end <= 0) {
         return {};
     }
-    // No unit saved: seconds (RangeUnit); any saved unit but frames shows as milliseconds.
+    // Absent range_unit defaults to seconds; any non-"frames" unit is milliseconds.
     const nlohmann::json unit_value = recipe.value("range_unit", nlohmann::json());
     const std::string unit = !unit_value.is_string()                                                ? "s"
                              : range_unit_named(unit_value.get<std::string>()) == RangeUnit::frames ? "frames"
@@ -78,7 +77,7 @@ std::string range_text(const nlohmann::json& recipe) {
     return number(start) + "-" + number(end) + " " + unit;
 }
 
-// What a score file's metadata says of how it was made, added to `row`.
+// Extracts build, implementation, compute device, and VMAF model metadata into `row`.
 void add_made(HealthRow& row, const nlohmann::json& metadata) {
     if (!metadata.is_object() || !metadata.contains("provenance")) {
         return;
@@ -110,7 +109,7 @@ AuditEstimate estimate(const std::vector<std::string>& keys, const AuditOptions&
     AuditEstimate estimate;
     for (const std::string& key : keys) {
         if (is_plane(key)) {
-            continue;  // calculated with its metric
+            continue;  // plane metrics are computed alongside their parent metric
         }
         const Device on = options.device_of ? options.device_of(key) : Device::gpu;
         const std::optional<double> each =
@@ -126,7 +125,7 @@ AuditEstimate estimate(const std::vector<std::string>& keys, const AuditOptions&
     return estimate;
 }
 
-// The starting condition taken where the rules have none on a metric scored.
+// Picks a fallback starting condition when `rules` has no condition matching scored metrics.
 SegmentRules rules_for(const SegmentRules& rules, const ComparisonResult& result) {
     SegmentRules used = rules;
     const std::vector<std::string> keys = result.metric_results.keys();
@@ -138,24 +137,23 @@ SegmentRules rules_for(const SegmentRules& rules, const ComparisonResult& result
 
 using LoadedComparison = std::optional<std::pair<ComparisonResult, std::string>>;
 
-// The pixels of the reference's pictures, as the comparison saved it (0: not known).
+// Total pixels per reference frame from `loaded` (0 if unknown).
 long long pixels_of(const LoadedComparison& loaded) {
     return loaded ? static_cast<long long>(loaded->first.source_info.width) * loaded->first.source_info.height : 0;
 }
 
-// Each score file of `comparison` read once into `reads`, and what each
-// says of how it was made, or of a metric of an older format (or unreadable)
-// or that would be calculated again, added to `row`.
+// Reads each unique score file in `comparison` once into `reads`, recording provenance,
+// older-format/unreadable metrics, and outdated metrics on `row`.
 void read_score_files(const SavedComparison& comparison, const nlohmann::json& context, HealthRow& row,
                       SavedScoreReads& reads) {
     const cache_parts::PairFacts pair = cache_parts::pair_facts(context);
     for (const SavedScoreFile& file : comparison.scores) {
         if (reads.contains(file.file)) {
-            continue;  // a YUV metric's Y, listed under two keys
+            continue;  // deduplicate Y-plane files shared under two metric keys
         }
         cache_parts::SavedScoreFileRead read = cache_parts::read_saved_score_file(file.file, pair);
         add_made(row, read.metadata);
-        if (!read.score) {  // of another format, or unreadable: cut short, empty, or with no score in it
+        if (!read.score) {  // older format, truncated, empty, or missing score data
             add_once(row.older_format, file.key);
         } else if (read.score->outdated) {
             add_once(row.outdated, file.key);
@@ -166,8 +164,7 @@ void read_score_files(const SavedComparison& comparison, const nlohmann::json& c
     row.outdated = in_metric_order(row.outdated);
 }
 
-// The Health Report's row of `comparison`, its score files read into
-// `reads` (each once: what the rule picks from, and what is loaded).
+// Builds the Health Report row for `comparison` and populates `reads` for reuse by card_row().
 HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& context,
                      const std::optional<cache_parts::SavedIdentity>& identity,
                      const LoadedComparison& loaded, const std::string& range, const AuditOptions& options,
@@ -210,15 +207,14 @@ HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& co
     for (const std::string& key : health.outdated) {
         add_once(rescore, key);
     }
-    // Scored again as it was: over the frames it compared (a range, a part).
+    // Estimate rescore time over the frames actually compared (range or full video).
     const long long frames = health.compared_frames > 0 ? health.compared_frames : health.reference_frames;
     health.rescore = estimate(rescore, options, pixels_of(loaded), frames);
     return health;
 }
 
-// Each metric's score added to `result` from the first of its files, in
-// load order, that is read and not outdated; the card scored when the
-// newest of them was.
+// Loads the first valid, non-outdated score file per metric into `result` in load order
+// and updates `card.scored` to the newest save timestamp.
 void add_saved_scores(ComparisonResult& result, const SavedComparison& comparison,
                       const std::map<std::string, std::filesystem::path>& chosen, const SavedScoreReads& reads,
                       CardRow& card) {
@@ -233,14 +229,14 @@ void add_saved_scores(ComparisonResult& result, const SavedComparison& compariso
                     metric.key = key;
                     result.metric_results.add(std::move(metric));
                 },
-                read->second->metric);  // copied: a Y plane's file is listed under two keys
+                read->second->metric);  // copy by value: Y-plane files can be loaded under two keys
             card.scored = std::max(card.scored.value_or(file->saved), file->saved);
             break;
         }
     }
 }
 
-// The Card's score and worst 1 % of each metric of `result` (not its planes).
+// Extracts headline score and worst 1% for each non-plane metric in `result`.
 std::vector<CardScore> card_scores(const ComparisonResult& result) {
     std::vector<CardScore> scores;
     for (const std::string& key : in_metric_order(result.metric_results.keys())) {
@@ -257,7 +253,7 @@ std::vector<CardScore> card_scores(const ComparisonResult& result) {
     return scores;
 }
 
-// The weak segments of `result` by the rules `segments`, counted in `card`.
+// Evaluates weak-segment rules on `result` and records counts and rule text on `card`.
 void count_weak_segments(CardRow& card, const ComparisonResult& result, const SegmentRules& segments) {
     const SegmentRules rules = rules_for(segments, result);
     if (rules.conditions.empty()) {
@@ -273,8 +269,7 @@ void count_weak_segments(CardRow& card, const ComparisonResult& result, const Se
     }
 }
 
-// The Report Card's row of `comparison`, its scores loaded from `reads` as
-// the rule picks them; `health` is its Health Report row.
+// Builds the Report Card row for `comparison` using pre-read score files from `reads`.
 CardRow card_row(const SavedComparison& comparison, LoadedComparison loaded, SavedScoreReads& reads,
                  const AuditOptions& options, const std::string& range, const HealthRow& health) {
     CardRow card;
@@ -292,8 +287,7 @@ CardRow card_row(const SavedComparison& comparison, LoadedComparison loaded, Sav
         card.scores = card_scores(result);
         count_weak_segments(card, result, options.segments);
     }
-    // Its metrics with a score the Card can show: one only of an older format, or that would be calculated
-    // again, is missing as much as one never scored.
+    // Only metrics with a valid, up-to-date score count as present; older/outdated ones count as missing.
     for (const SavedScoreFile& file : comparison.scores) {
         const auto read = reads.find(file.file);
         if (read != reads.end() && read->second && !read->second->outdated) {
@@ -301,13 +295,12 @@ CardRow card_row(const SavedComparison& comparison, LoadedComparison loaded, Sav
         }
     }
     card.pixels = pixels_of(loaded);
-    // A missing metric is scored over the frames the others were.
+    // Estimate fill time for missing metrics over the same frame count the existing ones compared.
     card.reference_frames = health.compared_frames > 0 ? health.compared_frames : health.reference_frames;
     return card;
 }
 
-// Each Health Report row given the IDs of the others saved for the same two
-// files.
+// Cross-links Health Report rows that refer to the same (reference, test) file pair.
 void mark_duplicates(SavedAudit& audit) {
     std::map<std::pair<std::string, std::string>, std::vector<std::size_t>> pairs;
     for (std::size_t i = 0; i < audit.health.size(); ++i) {
@@ -350,7 +343,7 @@ SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOpti
         }
     }
     audit_gaps(audit, options);
-    mark_duplicates(audit);  // the same two files saved more than once
+    mark_duplicates(audit);  // flag duplicate entries for the same file pair
     return audit;
 }
 
@@ -428,7 +421,7 @@ std::string score_text(const std::string& key, const std::optional<double>& valu
     return metric != nullptr ? metric->format_value(value) : format_general(*value);
 }
 
-// The metrics any row of the Card has scores of, in the metrics' order.
+// Returns all metric keys present across any Report Card row, in canonical metric order.
 std::vector<std::string> card_keys(const SavedAudit& audit) {
     std::vector<std::string> keys;
     for (const CardRow& row : audit.card) {
@@ -448,7 +441,7 @@ std::string estimate_text(const AuditEstimate& estimate) {
     if (!estimate.seconds) {
         return "unknown";
     }
-    std::string text = format_hms(std::ceil(*estimate.seconds));  // a part of a second is not none
+    std::string text = format_hms(std::ceil(*estimate.seconds));  // round up fractional seconds
     if (!estimate.unknown.empty()) {
         text += " + unknown (" + metric_names(estimate.unknown) + ")";
     }

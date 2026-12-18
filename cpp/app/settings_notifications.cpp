@@ -1,7 +1,5 @@
-// Settings > Notifications: a message when a run ends, to the services
-// (notifications.h: Pushover, Discord, Gotify, ntfy, Pushbullet, Slack,
-// Telegram, a webhook), when and how it is sent, each service's keys and how
-// they are stored, and the message's templates with a preview.
+// Settings > Notifications page: run-end triggers, service credentials and secret
+// storage (DPAPI encryption vs plain text), and notification message templates with preview.
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -44,9 +42,8 @@ namespace {
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
-// A template's editor: `lines` lines high with no scroll bar, plain text.
-// The height counts what surrounds the text too: the document's margin, the
-// frame and the viewport's margins (a fixed allowance cut the last line).
+// Plain-text template editor sized to display `lines` lines without scrollbars,
+// accounting for document margin, frame border, and contents margins.
 QPlainTextEdit* template_editor(const std::string& text, int lines) {
     auto* editor = new QPlainTextEdit(text_of(text));
     editor->setTabChangesFocus(true);
@@ -57,7 +54,7 @@ QPlainTextEdit* template_editor(const std::string& text, int lines) {
     return editor;
 }
 
-// What a field holds, for the Insert field menu.
+// Tooltip text describing available template placeholder fields.
 QString fields_help() {
     return app::tr(
         "Fields are filled in when the message is sent. In the title and the message: {outcome} how the run ended, "
@@ -81,7 +78,7 @@ void SettingsPanel::save_pending_edit() {
 QWidget* SettingsPanel::build_notifications_page() {
     test_notifier_ = new Notifier(this);
     connect(test_notifier_, &Notifier::sent, this, [this](const QString& service, const QString& error) {
-        // Each the latest word on its service: over its earlier failure.
+        // Replace any prior notification note for this service on the status indicator.
         const QString from = note_from::notification(service);
         if (error.isEmpty()) {
             say(app::tr("Notification sent to {service}.", {{"service", service}}), ExportIndicator::Note::done, from);
@@ -98,7 +95,7 @@ QWidget* SettingsPanel::build_notifications_page() {
     auto* page = new QWidget;
     auto* columns = new QHBoxLayout(page);
     auto* left = new QVBoxLayout;
-    // Keys first: Show keys is read as the services' key fields are made.
+    // Build Keys box first so `show_keys` exists when secret_edit() creates service fields.
     QGroupBox* keys = build_keys_box();
     for (QGroupBox* box : {build_notify_when_box(), build_services_box(), keys}) {
         left->addWidget(box);
@@ -177,7 +174,7 @@ QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled
     row->addWidget(note, 1);
     row->addWidget(test, 0, Qt::AlignTop);
     form->addRow(row);
-    // The list's tick and the page's box are one setting.
+    // Keep the service list checkbox synchronized with the page's "Send to ..." checkbox.
     QCheckBox* const box = enabled;
     connect(box, &QCheckBox::toggled, this, [this, service](bool checked) {
         for (int at = 0; at < notify_services->count(); ++at) {
@@ -197,7 +194,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     notify_services->setObjectName("notificationServices");
     service_pages = new QStackedWidget;
 
-    // A page's note: its words as they are (escaped), {link} a link.
+    // Builds HTML hint text, substituting `{link}` with an anchor tag when `url` is provided.
     const auto hint = [](const QString& words, const char* url = nullptr, const QString& shown = QString()) {
         QString html = words.toHtmlEscaped();
         if (url != nullptr) {
@@ -270,7 +267,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     ntfy_topic->setToolTip(app::tr("Anyone who knows a topic's name on a public server can read its messages: "
                                    "choose one that can't be guessed. Letters, digits, - and _, up to 64."));
     ntfy_token = secret_edit(settings_.ntfy_token);
-    if (secret_of(settings_.ntfy_token)) {  // else it says to enter it again
+    if (secret_of(settings_.ntfy_token)) {  // Preserve unreadable-secret placeholder if decryption failed
         ntfy_token->setPlaceholderText(app::tr("Only for a topic that needs one"));
     }
     ntfy_priority = new QComboBox;
@@ -322,7 +319,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     // Webhook
     webhook_url = secret_edit(settings_.webhook_url);
     webhook_header = secret_edit(settings_.webhook_header);
-    if (secret_of(settings_.webhook_header)) {  // else it says to enter it again
+    if (secret_of(settings_.webhook_header)) {  // Preserve unreadable-secret placeholder if decryption failed
         webhook_header->setPlaceholderText(app::tr("Optional: Authorization: Bearer ..."));
     }
     QWidget* webhook = service_page(
@@ -332,13 +329,13 @@ QGroupBox* SettingsPanel::build_services_box() {
                 "message and each test video's statistics. An http:// address sends it unencrypted: use it only on "
                 "your own network.")));
 
-    // Each service's page and its box, by the service's name.
+    // Map each service name to its stacked page widget and enable checkbox.
     const std::map<std::string_view, std::pair<QWidget*, QCheckBox*>> controls{
         {"Pushover", {pushover, pushover_enabled}},       {"Discord", {discord, discord_enabled}},
         {"Gotify", {gotify, gotify_enabled}},             {"ntfy", {ntfy, ntfy_enabled}},
         {"Pushbullet", {pushbullet, pushbullet_enabled}}, {"Slack", {slack, slack_enabled}},
         {"Telegram", {telegram, telegram_enabled}},       {"Webhook", {webhook, webhook_enabled}}};
-    std::vector<QCheckBox*> boxes;  // as the list's rows
+    std::vector<QCheckBox*> boxes;  // Indexed in lockstep with notify_services rows
     for (const std::string_view name : notification_services()) {
         const auto& [page, enabled] = controls.at(name);
         service_pages->addWidget(page);
@@ -353,8 +350,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     });
     connect(notify_services, &QListWidget::currentRowChanged, service_pages, &QStackedWidget::setCurrentIndex);
     notify_services->setCurrentRow(0);
-    // Every service in sight, with no scroll bar: as wide as the longest
-    // name with its box, as tall as all the rows.
+    // Size the list to show all services without scrollbars.
     notify_services->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     notify_services->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     notify_services->setFixedWidth(notify_services->sizeHintForColumn(0) + 2 * notify_services->frameWidth() +
@@ -374,8 +370,8 @@ QGroupBox* SettingsPanel::build_keys_box() {
     secret_storage->addItem(app::tr("As plain text in settings.json"), false);
     const bool can_encrypt = secrets_can_be_encrypted();
     if (!can_encrypt) {
-        // Only Windows can encrypt them for its user, for now.
-        secret_storage->setItemData(0, 0, Qt::UserRole - 1);  // disabled
+        // Only Windows supports per-user DPAPI encryption; disable that option elsewhere.
+        secret_storage->setItemData(0, 0, Qt::UserRole - 1);  // Disable item 0
     }
     if (can_encrypt) {
         bind(secret_storage, &Settings::notify_secrets_encrypted);
@@ -395,8 +391,7 @@ QGroupBox* SettingsPanel::build_keys_box() {
     row->addStretch(1);
     row->addWidget(show_keys);
     layout->addLayout(row);
-    // The keys stored as plain text are a warning: the app's glyph beside the
-    // note, which is in the attention colour (show_secret_note).
+    // Show a warning glyph and attention color when storing keys in plain text.
     auto* note_row = new QHBoxLayout;
     secret_glyph = new WarningGlyph;
     note_row->addWidget(secret_glyph, 0, Qt::AlignTop);
@@ -415,7 +410,7 @@ QGroupBox* SettingsPanel::build_message_box() {
     auto* presets = new QMenu(notify_presets);
     for (const NotificationPreset& preset : notification_presets()) {
         presets->addAction(preset.name, this, [this, preset] {
-            QWidget* const editing = last_template_;  // not the last one set here
+            QWidget* const editing = last_template_;  // Preserve active template target across programmatic updates
             notify_title->setText(text_of(preset.title));
             notify_message->setPlainText(text_of(preset.message));
             notify_video_line->setPlainText(text_of(preset.video_line));
@@ -443,8 +438,7 @@ QGroupBox* SettingsPanel::build_message_box() {
         const QString field = statistic == "mean" ? QString("{scores}") : QString("{scores.%1}").arg(statistic);
         video_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
     }
-    // A menu per metric, in the order shown; made again when the user moves
-    // a metric (the menus are video_fields' only child menus).
+    // Populate per-metric field submenus in display order and rebuild if metrics are reordered.
     const auto add_metric_fields = [this, video_fields] {
         for (const MetricDefinition* metric : shown_metrics()) {
             QMenu* metric_fields = video_fields->addMenu(text_of(std::string(metric->label)));
@@ -522,11 +516,11 @@ void SettingsPanel::read_notification_texts() {
     settings_.pushbullet_device = pushbullet_device->text().trimmed().toStdString();
     settings_.telegram_chat = telegram_chat->text().trimmed().toStdString();
     const bool encrypted = secret_storage->currentData().toBool();
-    // As the list says it, also where that is not what is saved: a settings.json from Windows may say "encrypted" on
-    // a system that cannot encrypt. A key typed there is stored as plain text, and must not be called encrypted.
+    // Persist the effective storage mode (a Windows settings.json copied to macOS/Linux
+    // cannot encrypt, so any newly typed key must be marked plain text).
     settings_.notify_secrets_encrypted = encrypted;
-    // Stored again only where it changed, or how it is to be stored did; one
-    // that cannot be read back here is kept until something is typed.
+    // Re-encode a secret only when its value or encryption mode changed; preserve an
+    // undecryptable secret from another user/PC until the user types a replacement.
     const auto store = [encrypted](std::string& stored, const QLineEdit* edit) {
         const std::string typed = edit->text().trimmed().toStdString();
         const std::optional<std::string> now = secret_of(stored);
@@ -566,9 +560,8 @@ void SettingsPanel::show_secret_note() {
                             "a copy of your profile, another program) can read these keys and send messages as "
                             "you. Choose \"Encrypted for this Windows user\" unless you need to copy them between "
                             "PCs."));
-    // Plain text a warning: the app's glyph, the text in the attention
-    // colour (it was the font's sign in the text's own colour). By name, as
-    // a sheet without a selector is a tooltip's too.
+    // Show warning glyph and attention color for plain-text storage; scope stylesheet
+    // by object name so it does not leak into tooltips.
     if (secret_glyph != nullptr) {
         secret_glyph->setVisible(!encrypted);
     }
@@ -589,7 +582,7 @@ void SettingsPanel::insert_notification_field(const QString& field) {
 
 void SettingsPanel::send_notification_test(const QString& service) {
     template_typing_->stop();
-    on_edited();  // what is typed now, saved
+    on_edited();  // Flush any typed edits before sending the test notification
     const NotificationPlan plan = plan_notification(
         settings_, sample_notified_run(app::tr("Test notification")),
         QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString(), service.toStdString());

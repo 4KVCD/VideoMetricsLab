@@ -24,7 +24,7 @@ namespace vml::cli {
 
 namespace {
 
-// The times asked for: each --at's list, then the file's, in order.
+// Parses all requested timestamps from `--at` arguments followed by `--at-file`, in order.
 std::vector<double> asked_times(const StillsArguments& arguments) {
     std::string text;
     for (const std::string& list : arguments.at) {
@@ -37,8 +37,8 @@ std::vector<double> asked_times(const StillsArguments& arguments) {
         }
         std::ostringstream read;
         read << file.rdbuf();
-        // As the window's Load from file reads it: a byte order mark dropped, wherever the --at lists put the
-        // file's text. UTF-16 (PowerShell 5's `>` writes it) is said, rather than its bytes printed as a time.
+        // Strip any UTF-8 BOM (matching the GUI's "Load from file") and reject UTF-16 files
+        // (e.g. written by PowerShell 5's `>` redirect) with a clear error.
         const std::optional<std::string> file_text = times_file_text(read.str());
         if (!file_text) {
             throw std::invalid_argument("The file of times is not UTF-8 text (it is UTF-16): " + *arguments.at_file);
@@ -52,8 +52,7 @@ std::vector<double> asked_times(const StillsArguments& arguments) {
     return times;
 }
 
-// A time as said back: H:MM:SS.mmm, or plain seconds for one too large for
-// it (format_hms's hours would overflow).
+// Formats `seconds` as H:MM:SS.mmm, or plain seconds if too large for `format_hms`'s hour counter.
 std::string time_said(double seconds) {
     if (seconds < 1e9) {
         return format_hms(seconds, 3);
@@ -66,8 +65,8 @@ std::string time_said(double seconds) {
 }  // namespace
 
 int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
-    // Ctrl+C ends it at once, FFmpeg with it (this process's job). A pair whose pictures are being made
-    // leaves no file; one being written can leave its reference's file alone, or a temporary file.
+    // Exit immediately on Ctrl+C (terminating child FFmpeg processes via this process's job object).
+    // An in-progress pair being written may leave a partial reference or temporary file behind.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
     const Settings& settings = chosen.settings;
     std::vector<double> times;
@@ -77,8 +76,7 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
         print_error(error.what());
         return exit_usage;
     }
-    // The folder before the videos are read and lined up (minutes for a film): one that can't be made
-    // is said at once.
+    // Create the output folder before probing and aligning (which can take minutes) so permission errors fail fast.
     const std::filesystem::path folder = absolute_path(python_path(arguments.out));
     std::error_code made;
     std::filesystem::create_directories(folder, made);
@@ -115,18 +113,17 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
     } catch (const PairNotRead& error) {
         print_error(error.what());
         return exit_input;
-    } catch (const std::invalid_argument& error) {  // leads that leave no frames to pair
+    } catch (const std::invalid_argument& error) {  // Leads leave zero overlapping frames.
         print_error(error.what());
         return exit_usage;
-    } catch (const WholeReadNeeded& error) {  // as the align command says it
+    } catch (const WholeReadNeeded& error) {  // Same wording as the `align` command.
         print_error(std::string("Not lined up: ") + error.what() + " (--align-whole-video on reads it).");
         return exit_failed;
     } catch (const std::exception& error) {
         print_error(error.what());
         return exit_failed;
     }
-    // Every time first: one that is no pair (past the frames compared, or before the test video's first
-    // frame) refuses them all, before any is saved.
+    // Validate all requested timestamps up front before writing any still pairs.
     std::vector<StillPair> pairs;
     for (const double seconds : times) {
         const std::optional<StillPair> pair = still_pair_at(comparison, seconds);
@@ -141,16 +138,16 @@ int stills_at(const StillsArguments& arguments, const ChosenSettings& chosen) {
         }
         if (std::none_of(pairs.begin(), pairs.end(),
                          [&pair](const StillPair& each) { return each.pair_frame == pair->pair_frame; })) {
-            pairs.push_back(*pair);  // a frame given twice: once
+            pairs.push_back(*pair);  // Deduplicate timestamps that map to the same frame.
         }
     }
-    // The black bars, once the times are known to be in the pair (finding them decodes the videos).
+    // Detect black bars only after all timestamps are validated, since detection decodes the videos.
     if (request.crops != CropMode::none) {
         say("Looking for black bars...");
         find_black_bars(comparison, tools->ffmpeg.path, request.crops);
     }
 
-    // As the window saves them: HDR mapped to SDR white, display-aware, with no display to follow.
+    // Match GUI still exports: display-aware HDR-to-SDR tone mapping without a live display profile.
     const PreviewColorSettings colors{PreviewColorMode::display_aware, std::nullopt, std::nullopt};
     const StillSize size = arguments.size == "native" ? StillSize::native : StillSize::compared;
     int index = 0;

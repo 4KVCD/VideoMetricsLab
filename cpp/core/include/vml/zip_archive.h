@@ -1,5 +1,5 @@
-// Writing a .zip file of files held in memory (the window's graph exports,
-// the logs to attach to a report).
+// Creates deflated `.zip` archives from in-memory file entries (used for GUI
+// graph/report exports and log bundles).
 #pragma once
 
 #include <filesystem>
@@ -9,9 +9,8 @@
 
 namespace vml {
 
-// `files` (each its name in the archive and its bytes, in this order),
-// deflated, as one .zip file at `destination`, replacing it. Throws
-// std::runtime_error, saying what failed, when it cannot.
+// Writes `files` as (archive_name, bytes) entries in order into a deflated
+// `.zip` at `destination`, replacing any existing file. Throws std::runtime_error on failure.
 void write_zip(const std::filesystem::path& destination, const std::vector<std::pair<std::string, std::string>>& files);
 
 }  // namespace vml

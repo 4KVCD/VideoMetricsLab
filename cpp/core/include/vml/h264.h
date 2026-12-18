@@ -1,10 +1,9 @@
-// H.264's NAL units (H.264 7.3.1 and table 7-1): the types the app reads a
-// stream by, and a unit's type from the byte of its header.
+// H.264 NAL unit types (ITU-T H.264 section 7.3.1, Table 7-1) and header parser.
 #pragma once
 
 namespace vml::h264_unit {
 
-constexpr int slice = 1;  // of a picture that is not an IDR one
+constexpr int slice = 1;  // non-IDR coded picture slice
 constexpr int idr_slice = 5;
 constexpr int sei = 6;
 constexpr int sps = 7;

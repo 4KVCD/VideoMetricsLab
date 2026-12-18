@@ -12,18 +12,16 @@ namespace {
 
 constexpr std::size_t print_pixels = static_cast<std::size_t>(keyframe_print_width) * keyframe_print_height;
 
-// A place this like is worth proving: a true one has 0.96 or more, other films' pictures reached 0.87 (200 cuts of
-// seven encodes of two films, 2026-12-10).
+// Minimum correlation to treat a candidate position as worth verifying (true matches >= 0.96; false positives <= 0.87).
 constexpr float worth_proving = 0.80F;
 constexpr std::size_t most_proven = 3;
 
-// A picture's spread in 8-bit levels: below the first it is flat (black, a plain card); between the two it has too
-// little to tell that another is not it.
+// Luma standard-deviation thresholds (8-bit): below `flat_below` is flat (black/solid card);
+// below `tells_from` has too little contrast to distinguish scenes reliably.
 constexpr double flat_below = 3.0;
 constexpr double tells_from = 6.0;
 
-// Fingerprints with their means taken out and their spreads made `unit`: the product of two is their correlation,
-// times unit squared. Whole numbers, which the compiler multiplies many at a time.
+// Zero-mean, unit-variance fingerprints scaled by `unit` into int16 for fast auto-vectorized dot products.
 constexpr double unit = 256.0;
 struct Pictures {
     std::vector<std::int16_t> values;
@@ -58,20 +56,20 @@ Pictures pictures_of(const std::vector<std::uint8_t>& luma) {
     return pictures;
 }
 
-// 0 to 1.
+// Normalized cross-correlation clamped to [0, 1].
 float likeness(const std::int16_t* a, const std::int16_t* b) {
-    int sum = 0;  // at most print_pixels * unit squared: 151 million
+    int sum = 0;  // Max magnitude: print_pixels * unit^2 (~151M), fits in 32-bit int.
     for (std::size_t k = 0; k < print_pixels; ++k) {
         sum += a[k] * b[k];
     }
     return std::clamp(static_cast<float>(sum / (unit * unit * static_cast<double>(print_pixels))), 0.0F, 1.0F);
 }
 
-// What the keyframes say of one place.
+// Aggregated keyframe similarity scores for one candidate start position.
 struct Said {
     float best = 0;
     float second = 0;
-    int keyframes = 0;  // those that tell
+    int keyframes = 0;  // Number of informative keyframes hitting this position.
 
     void add(float now) {
         second = std::max(second, std::min(best, now));
@@ -81,14 +79,14 @@ struct Said {
     float mean() const { return keyframes >= 2 ? (best + second) / 2 : best; }
 };
 
-// What one keyframe says of the clip's being at one place: whether it tells, and how like the two are.
+// Evidence from one keyframe against one clip frame: whether it is informative and its similarity score.
 struct Word {
     bool tells = false;
     float like = 0;
 };
 
-// Keyframe `j` against each of the clip's pictures: the likest within `near` of it, as the keyframes' times say only
-// about which frame they are. Flat against flat says nothing, flat against a picture says no.
+// Compares keyframe `j` against each clip frame, taking the best match within +/-`near` frames to tolerate
+// approximate keyframe timestamps. Flat-vs-flat is uninformative; flat-vs-textured scores 0.
 std::vector<Word> words_of(const Pictures& keyframes, std::size_t j, const Pictures& clip, long long near) {
     const auto count = static_cast<long long>(clip.count());
     std::vector<float> like(clip.count(), 0.0F);
@@ -127,7 +125,7 @@ KeyframePlaces::KeyframePlaces(const Fingerprints& clip, const KeyframePrints& k
     for (std::size_t j = 0; j < film.count(); ++j) {
         const long long frame = std::llround(keyframes.at[j] * fps);
         const std::vector<Word> words = words_of(film, j, pictures, std::llround(fps / 2));
-        // The places that put one of the clip's frames, `i`, on this keyframe
+        // Accumulate evidence for every start position that aligns clip frame `i` with this keyframe.
         for (long long i = std::max(0LL, frame - places + 1); i < std::min(clip_frames_, frame + 1); ++i) {
             if (const Word& word = words[static_cast<std::size_t>(i)]; word.tells) {
                 said[static_cast<std::size_t>(frame - i)].add(word.like);
@@ -166,7 +164,7 @@ std::vector<long long> KeyframePlaces::best(double apart) const {
 std::vector<double> KeyframePlaces::would_tell() const {
     const auto seconds = [this](long long frame) { return static_cast<double>(frame) / fps_; };
     std::vector<double> times;
-    long long next = 0;  // the grid's first point not taken
+    long long next = 0;  // Next grid index not yet emitted.
     for (const long long place : open_) {
         next = std::max(next, std::llround(std::ceil(seconds(place) / finest)));
         for (; static_cast<double>(next) * finest <= seconds(place + clip_frames_); ++next) {

@@ -13,9 +13,7 @@ namespace {
 using Matrix = std::array<std::array<double, 3>, 3>;
 using Chromaticity = std::pair<double, double>;
 
-// The CIE xy of the red, green and blue of each set of primaries the shader
-// converts from, by FFmpeg's names, all with D65 white. Others (SMPTE 431,
-// with DCI-P3's own white) are left to FFmpeg's converter.
+// CIE xy primaries supported by the native HDR shader (all D65 white; other primaries like DCI-P3 use FFmpeg).
 struct Primaries {
     std::string_view name;
     std::array<Chromaticity, 3> rgb;
@@ -26,8 +24,7 @@ constexpr std::array<Primaries, 3> primaries_table{{
     {"smpte432", {{{0.680, 0.320}, {0.265, 0.690}, {0.150, 0.060}}}},  // Display P3
 }};
 constexpr Chromaticity d65{0.3127, 0.3290};
-// In nits: the brightness mapped to SDR white, which is also HLG's display
-// peak; and SDR white.
+// Target peak luminance (also HLG display peak) and SDR diffuse white, in nits.
 constexpr double peak_nits = 1000.0;
 constexpr double white_nits = 100.0;
 
@@ -40,7 +37,7 @@ const Primaries* find_primaries(std::string_view name) {
     return nullptr;
 }
 
-// x = a^-1 b, by Gaussian elimination with partial pivoting.
+// Solves A * x = b via Gaussian elimination with partial pivoting.
 std::array<double, 3> solve(Matrix a, std::array<double, 3> b) {
     for (int column = 0; column < 3; ++column) {
         int pivot = column;
@@ -83,8 +80,7 @@ Matrix inverse(const Matrix& a) {
     return result;
 }
 
-// The matrix from linear RGB in `primaries` to CIE XYZ: each primary's XYZ
-// (Y = 1) as a column, scaled so that RGB 1, 1, 1 is D65 white.
+// Builds the 3x3 linear-RGB-to-CIE-XYZ matrix for `primaries` normalized so RGB (1,1,1) maps to D65.
 Matrix to_xyz(const Primaries& primaries) {
     Matrix columns{};
     for (int column = 0; column < 3; ++column) {
@@ -201,7 +197,7 @@ std::array<float, 12> yuv_to_rgb(std::string_view matrix, bool full_range, bool 
     }
     const double kg = 1 - kr - kb;
     const int bits = ten_bit ? 10 : 8;
-    const double code = ten_bit ? 65535.0 / 64 : 255.0;  // codes in a sampled value of 1
+    const double code = ten_bit ? 65535.0 / 64 : 255.0;  // Normalized 1.0 in texture-sampled integer codes (P010 uses top 10 bits).
     const int step = 1 << (bits - 8);
     double y0 = 0;
     double y_range = 0;

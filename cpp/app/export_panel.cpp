@@ -182,9 +182,7 @@ void ExportPanel::refresh() {
 }
 
 void ExportPanel::show_refusals() {
-    // Comparisons of different references can't be exported with graphs or
-    // weak segments: greyed while either is ticked, live as the boxes are
-    // (it was set only as the panel opened).
+    // Disable mixed-reference selection dynamically while graphs or weak segments are checked.
     const QString selection_refused =
         !shown_.selection_refused.isEmpty() ? shown_.selection_refused
         : needs_one_reference(settings_)    ? shown_.selection_mixed

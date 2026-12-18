@@ -15,10 +15,10 @@ namespace vml {
 using namespace alignment_parts;
 
 bool may_be_a_sample(double fps, long long reference_frames, long long test_frames, const AlignmentOptions& options) {
-    // Further from both ends than the offsets looked at can reach: only then could it be anywhere else.
+    // Only search across the reference if the test clip is too short to be reached from
+    // either end by normal offset search, and at most half the reference length (so a
+    // slightly trimmed or truncated encode isn't mistaken for an interior sample).
     const auto reach = static_cast<long long>(std::llround(options.max_offset_seconds * fps));
-    // And at most half its length: a cut or a truncated encode, close to the reference's length, isn't
-    // searched for across a film.
     return fps > 0 && test_frames > 0 && reference_frames > 0 && test_frames + 2 * reach < reference_frames &&
            2 * test_frames <= reference_frames;
 }
@@ -27,7 +27,8 @@ SamplePlaces find_in_reference(const std::string& ffmpeg, const VideoInfo& refer
                                const std::optional<CropBox>& reference_crop, const FingerprintSpansReader& read,
                                const FrameSpan& part, double fps, const AlignmentOptions& options,
                                const CancelToken& cancel, const std::function<void(double)>& progress) {
-    // Three keyframes asked for in the part's length; on one grid, so that the film's next clip needs few others.
+    // Choose a power-of-2 sampling grid (~3 keyframes per clip length, max 20 s) so
+    // consecutive clips from the same film reuse cached reference keyframes.
     const double length = static_cast<double>(part.max_frames) / fps;
     double every = KeyframePlaces::finest;
     while (every < 20.0 && 2 * every <= length / 3) {
@@ -37,8 +38,8 @@ SamplePlaces find_in_reference(const std::string& ffmpeg, const VideoInfo& refer
     for (int i = 0; i * every < reference.length_seconds(); ++i) {
         times.push_back(i * every);
     }
-    // The test's pictures meanwhile: the keyframes are decoded on the CPU. A frame more than the part's: the stretch
-    // of a short test that its proof reads (WholeReads), so that its frames are decoded once.
+    // Decode the test clip concurrently while reference keyframes decode on CPU.
+    // Request max_frames + 1 so WholeReads caches the entire short test clip in one pass.
     std::future<Fingerprints> part_read = std::async(std::launch::async, [&] {
         const FrameSpan one_more{part.first, part.max_frames + 1};
         return read(AlignSide::test, {one_more}, keyframe_print_width, keyframe_print_height, nullptr, {}, cancel)
@@ -62,7 +63,7 @@ SamplePlaces find_in_reference(const std::string& ffmpeg, const VideoInfo& refer
     SamplePlaces found;
     found.all_judged = !places.any_open();
     found.no_index = coarse.no_index;
-    // (less the second a place may be wrong by)
+    // Subtract 1 s tolerance for coarse keyframe placement error.
     for (const long long place : places.best(std::max(0.0, options.max_offset_seconds - 1.0))) {
         found.offsets.push_back(part.first - place);
     }

@@ -1,4 +1,4 @@
-// A variant's made-up path read back: what row of a video it stands for.
+// Parses synthetic variant paths back into the row variant they represent.
 #pragma once
 
 #include <filesystem>
@@ -8,19 +8,18 @@
 
 namespace vml {
 
-// What a variant's made-up path says it is of `file`, read back from a saved
-// run, which names its video by that path alone: the other scale direction, the
-// film grain twin, CVVDP on another display, or one of those of another.
+// Decoded variant attributes for a synthetic companion path derived from `file`
+// (scale-direction companion, film-grain twin, or extra CVVDP display).
 struct VariantKind {
-    std::optional<ScaleDirection> scale_direction;            // a "Test both directions" companion's
-    std::optional<std::filesystem::path> film_grain_twin_of;  // as ComparisonEntry's
+    std::optional<ScaleDirection> scale_direction;            // "Test both directions" companion
+    std::optional<std::filesystem::path> film_grain_twin_of;  // mirrors ComparisonEntry
     std::optional<std::filesystem::path> cvvdp_display_of;
 };
-// Nothing where `path` is `file` itself, whatever its name ends with, or no
-// path options.h's synthetic_..._variant_path functions make of it.
+// Decodes `path` relative to base `file`, returning nullopt if `path == file`
+// or does not match any synthetic variant suffix from options.h.
 std::optional<VariantKind> variant_kind(const std::filesystem::path& path, const std::filesystem::path& file);
 
-// Whether `path`'s name ends as a variant's, of whatever file.
+// True if `path` ends with a synthetic variant suffix.
 bool named_as_variant(const std::filesystem::path& path);
 
 }  // namespace vml

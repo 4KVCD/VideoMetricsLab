@@ -1,22 +1,9 @@
-// VideoToolbox's part of the software decoder library on macOS
-// (software/decoder.h's Engine::videotoolbox): which codecs the Mac's
-// hardware decodes, and the checks and locking of the pictures it makes.
+// macOS VideoToolbox hardware decoding helpers for `software_frames` (`Engine::videotoolbox`):
+// codec capability queries, pixel-format validation, and RAII `CVPixelBuffer` plane locking.
 //
-// The pictures are decoded by FFmpeg's libavcodec with its videotoolbox
-// hwaccel, in this process, as `ffmpeg -hwaccel videotoolbox` decodes them:
-// libavcodec turns the stream's parameter sets into VideoToolbox's format
-// description, hands the pictures back in display order, and asks
-// VideoToolbox for pictures of the displayed size, with the stream's
-// cropping applied (videotoolbox.c sets the buffers' width and height to
-// the codec context's, the cropped size, and zeroes the frames' crop). Each
-// picture is a CVPixelBuffer in IOSurface memory, of two planes (NV12 or P010;
-// NV16, P210, NV24 or P410 of 4:2:2 and 4:4:4), which the CPU reads where it
-// is: on a Mac's unified memory the download is the only copy.
-//
-// It is one library with the software decoder, not one of its own, as both
-// drive the same libavcodec in the same process, and libavcodec's log
-// callback, through which the decoders' errors are counted, is one for the
-// process.
+// Driven via FFmpeg's `videotoolbox` hwaccel in the same library as software decoding so both share
+// libavcodec's process-wide log callback. VideoToolbox returns biplanar IOSurface `CVPixelBuffer`s
+// (NV12/P010, NV16/P210, NV24/P410) in unified memory, avoiding an extra GPU-to-CPU copy.
 
 #pragma once
 
@@ -32,25 +19,19 @@
 #include "frame_queue.h"
 #include "gpu_frames.h"
 
-// VideoToolbox's codec type for a codec of decoder_abi.h; 0 for one it is
-// not asked for (the app's GPU decoders take H.264, HEVC and AV1; Apple's
-// takes VP9 too), or that has one for each profile (ProRes).
+// Maps `decoder_abi.h` codec IDs to VideoToolbox `CMVideoCodecType` (0 for unsupported codecs or profile-split ProRes).
 inline CMVideoCodecType vt_codec_type(int codec) {
     switch (codec) {
     case CODEC_H264: return kCMVideoCodecType_H264;
     case CODEC_HEVC: return kCMVideoCodecType_HEVC;
-    case CODEC_VP9: return kCMVideoCodecType_VP9;  // Apple silicon decodes it
-    case CODEC_AV1: return kCMVideoCodecType_AV1;  // M3 and later decode it
+    case CODEC_VP9: return kCMVideoCodecType_VP9;  // Supported on Apple silicon.
+    case CODEC_AV1: return kCMVideoCodecType_AV1;  // Supported on M3 and later.
     default: return 0;
     }
 }
 
-// Whether this Mac's hardware decodes `codec`. VP9's and AV1's decoders are
-// supplemental ones, which VTIsHardwareDecodeSupported knows only once they
-// are registered; libavcodec registers them when it starts decoding, after
-// this check, so they are registered here first (as the app's
-// codecs_this_mac_decodes does). ProRes's four 4:2:2 profiles are decoded by
-// the Macs with a ProRes engine (not a plain M1), known without registering.
+// Returns true if this Mac's hardware decodes `codec` (registering supplemental VP9/AV1 decoders first
+// so `VTIsHardwareDecodeSupported` recognizes them; ProRes checks all four 4:2:2 profiles).
 inline bool vt_hardware_decodes(int codec) {
     static std::once_flag registered;
     std::call_once(registered, [] {
@@ -67,7 +48,7 @@ inline bool vt_hardware_decodes(int codec) {
     return type != 0 && VTIsHardwareDecodeSupported(type);
 }
 
-// VideoToolbox's two-plane pixel formats of a ChromaFormat and depth: the samples are the same in both.
+// Expected video-range and full-range biplanar `CVPixelBuffer` formats for a chroma layout and bit depth.
 struct VtFormats {
     OSType video_range, full_range;
 };
@@ -89,13 +70,7 @@ inline VtFormats vt_formats(int chroma, int bit_depth) {
                             kCVPixelFormatType_420YpCbCr8BiPlanarFullRange};
 }
 
-// What is wrong with a picture VideoToolbox made for a video of `p` and
-// ChromaFormat `chroma`, or nothing. Each check keeps a picture from being
-// scored as something it is not: another size (scaled, or cropped otherwise
-// than the stream says), another depth, or another chroma format. The range
-// (video or full) is the stream's, and the samples are the same either way.
-// 4:2:0's download copies both planes with one pitch (gpu_frames.h's
-// convert_frame), which VideoToolbox's NV12 and P010 buffers have.
+// Validates a VideoToolbox `CVPixelBuffer` against expected format, dimensions, and (for 4:2:0) matching plane pitches.
 inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Params &p, int chroma) {
     const OSType format = CVPixelBufferGetPixelFormatType(buffer);
     const VtFormats expected = vt_formats(chroma, p.bit_depth);
@@ -122,12 +97,11 @@ inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Pa
     return std::nullopt;
 }
 
-// The failure where a picture's planes cannot be locked (VtPlanes::ok).
+// Failure message when `VtPlanes` cannot lock a `CVPixelBuffer`.
 inline constexpr const char *VT_UNREADABLE = "a picture of VideoToolbox's could not be read";
 
-// A picture's planes, locked for reading while this lives: the luma at `y`,
-// its rows `pitch` bytes apart, and U and V interleaved at `uv`, `uv_pitch`
-// apart. 10-bit samples sit in the top bits of 16, as Intel's decoder's do.
+// RAII read-only lock exposing a biplanar `CVPixelBuffer`'s luma (`y`) and interleaved chroma (`uv`) planes.
+// 10-bit surfaces store samples in the upper 10 bits of each 16-bit word.
 class VtPlanes {
 public:
     explicit VtPlanes(CVPixelBufferRef buffer) : buffer_(buffer) {

@@ -1,18 +1,6 @@
-// The main window: the user picks a reference video and one or more test videos, sets the options for each, runs the
-// metrics, and browses and compares the results.
-//
-// The test videos are a table: each row shows the file, its media
-// information and its scores. Each row has its own VmafOptions (crop
-// handling, model, GPU decoding and so on), not one setting shared by all.
-//
-// The rows' data and the reference are a RowsModel (rows_model.h).
-// Besides this file's: the Options panel (main_window_options.cpp); runs,
-// the ticked videos' metrics calculated with their progress and the scores
-// shown in the table (main_window_run.cpp); the saved scores, looked up for
-// each row, saved as a run goes and forgotten by Recalculate
-// (main_window_saved_scores.cpp); run files imported and exported
-// (main_window_run_files.cpp); and the tab change (main_window_graph.cpp),
-// the result tabs kept in step by ResultTabs (result_tabs.h).
+// Main application window: manages reference/test video rows (RowsModel),
+// per-row VmafOptions, scoring runs, saved-score lookups, run/comparison files,
+// and result tabs (ResultTabs). Implementation is split across main_window*.cpp.
 #pragma once
 
 #include <QElapsedTimer>
@@ -125,63 +113,45 @@ class VideoColors;
 class VideoLines;
 class WindowShortcuts;
 
-// Lining up by content's rules for one row (main_window_alignment.cpp),
-// against the reference chosen (none: nothing chosen).
-// Whether `row_data`'s range is still the one its alignment check set, in
-// either unit (frames at `fps`, the reference's): alignment_range_set the
-// range alone, alignment_range_kept its leads too.
+// Content-alignment helpers (main_window_alignment.cpp).
+// alignment_range_set checks whether the row's range (in either unit at `fps`)
+// still matches what alignment applied; alignment_range_kept also checks leads.
 bool alignment_range_set(const RowData& row_data, double fps);
 bool alignment_range_kept(const RowData& row_data, double fps);
-// Whether the row's pair is to be checked: its length alone differs from the
-// reference's (with Settings' align_by_content), or a lead typed as a time
-// asks for a check around it.
+// Returns true when `row_data` should be checked by content alignment (duration
+// mismatch with align_by_content enabled, or a time-entered lead).
 bool alignment_due(const RowData& row_data, const std::optional<VideoInfo>& reference, bool align_by_content);
-// Settings' align_by_content and align_whole_video.
 struct AlignmentSettings {
     bool by_content = true;
     bool whole_video = true;
 };
-// What start_alignment_checks does for one row, as settle_alignment says.
+// Action plan returned by settle_alignment() for one row.
 struct AlignmentStep {
-    // The row's range or leads changed: those of another reference taken away, or the range a check set
-    // around another place.
-    bool cleared = false;
-    // What another reference took away, for the window to say; not where lining up had set the range and
-    // the leads together, as it finds both again.
+    bool cleared = false;  // Range or leads were cleared due to reference/setting change.
+    // Range/leads discarded by a reference switch (omitted if alignment will rediscover them).
     struct Lost {
         std::optional<ComparedRange> range;
         Leads leads;
     };
     std::optional<Lost> lost;
-    bool start = false;  // a check to start
-    bool apply = false;  // the common length found, to apply as the row's range
+    bool start = false;  // Start a new background alignment check.
+    bool apply = false;  // Apply the already-found common length as the row's range.
 };
-// The row's check brought in line with the reference and settings now: one
-// of another reference, other black bars, another place or other whole reads
-// forgotten; one no longer due dropped; during a run (`run_active`), one
-// under way put off until its end. Says what is left to do.
-// Where the reference is another file than the row's range and leads were set
-// against (RowData::paired_with), the leads in frames go, whoever set them,
-// and the range where the app set it. A range the user typed stays, and so
-// does a lead typed as a time, which is lined up around again.
+// Reconciles a row's alignment state with the current reference, settings, and
+// run state (clearing stale/former-reference state, deferring checks during a
+// run, and reporting what start_alignment_checks() should do next).
 AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>& reference,
                                AlignmentSettings settings, bool run_active);
-// The check of `from`, under way or with its answer, taken by `row_data`, a row
-// of the same file (a variant: another scale direction, film grain choice or
-// display), so that the pair is checked once. Only where it asks the same:
-// the same reference, black bars, place and whole reads. A row with the range
-// and leads the answer set keeps them as its answer's; one with neither is
-// given them next (settle_alignment); one with its own range or leads takes
-// nothing. Whether it was taken.
+// Shares an existing alignment check/result from `from` to a variant row `row_data`
+// of the same file when reference, crops, lead center, and whole_video match.
 bool share_alignment(const RowData& from, RowData& row_data, const VideoInfo& reference, bool whole_video);
 
-// The rows in the order `list` lists them (`row_of`: a path's row, as the
-// window finds it), each once, then the rows it does not list in their order.
+// Returns row indices ordered to match `list`, followed by any unlisted rows in existing order.
 std::vector<int> listed_order(const ComparisonList& list,
                               const std::function<std::optional<int>(const std::filesystem::path&)>& row_of,
                               int row_count);
 
-// The window's tabs.
+// Main window tab indices.
 enum Tab : int {
     tab_videos,
     tab_graph,
@@ -193,61 +163,44 @@ enum Tab : int {
     tab_settings
 };
 
-// How the window keeps the PC from sleeping while a run goes on
-// (platform::keep_system_awake). The tests put a stand-in in its place, so
-// that no test holds the real request.
+// Overrides the sleep-prevention hook (platform::keep_system_awake) for tests.
 void set_keep_awake(std::function<bool(bool awake)> keep_awake);
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    // With the settings the program read as it started (main.cpp), so that
-    // they are read once, and the process's Session (session.h), which must
-    // outlive the window. `tools_checked`: check_tools of those settings,
-    // begun as the program started, the start's check (FfmpegPresence).
+    // `session` must outlive MainWindow; `tools_checked` is the async startup ffmpeg/ffprobe probe.
     MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked = {});
-    // Stops the videos still being read, whose answers are then dropped
-    // (tasks_), and ends a run, waiting for it: a thread must not outlive
-    // its window.
+    // Cancels pending background tasks and waits for any active run to stop.
     ~MainWindow() override;
 
-    // Asks GitHub for its releases, which nothing waits for, and offers the
-    // newest when it is newer and not skipped. Called once, when the app
-    // starts (main.cpp): the window never calls it itself, so building a
-    // window never uses the network.
+    // Fires one non-blocking GitHub release check (called once by main.cpp, never by tests).
     void check_for_updates();
 
-    // Sizes the window takes from its widgets' size hints when it is built,
-    // taken again: called by main once VML Modern's style sheet is set,
-    // after the window is built (theme::SheetHeld), so that they are the
-    // sheet's (its headings' padding and weight): the Videos table's
-    // starting column widths and BD-rate's results table. Before the window
-    // is shown: the column widths are the starting ones again.
+    // Recomputes style-dependent table column widths after VML Modern's stylesheet is applied (main.cpp).
     void fit_to_style();
 
 protected:
     void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
-    // The app's title bar's messages (TitleBar::native_event), on Windows.
+    // Forwards Windows custom title-bar messages to TitleBar::native_event().
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
     void showEvent(QShowEvent* event) override;
 
 public:
-    // Shown: on Windows, its place from the last close set exactly
-    // (TitleBar::apply_place).
+    // Applies exact saved window placement on Windows when first shown (TitleBar::apply_place).
     void setVisible(bool visible) override;
 
 private:
-    friend class CantStartTest;      // the "Can't start yet" tests (tests/app)
-    friend class WindowAskingTest;   // what is asked while the window's work goes on (tests/app)
-    friend class WindowTest;         // the settings file, once saved (tests/app/test_window.h)
-    friend class WindowCloseUnseen;  // a close with no run, held by slow work (tests/app)
-    friend class WindowCloseRemembered;  // a close as the remembered videos are reopened (tests/app)
+    friend class CantStartTest;
+    friend class WindowAskingTest;
+    friend class WindowTest;
+    friend class WindowCloseUnseen;
+    friend class WindowCloseRemembered;
 
-    // What the panels ask of the window (main_window_hosts.h): one adapter
-    // per panel, all made before the panels (hosts_).
+    // Host adapters bridging MainWindow to child panels (main_window_hosts.h).
     class ChartExports;
     class GraphHost;
     class BitrateHost;
@@ -256,11 +209,8 @@ private:
     class SettingsHost;
     struct PanelHosts;
 
-    // ------------------------------------------------------------ the window
+    // ------------------------------------------------------------------ UI construction & lifecycle
     void build_ui();
-    // build_ui's parts, in the order it calls them: the status line, laid
-    // out in `root` under FFmpeg's banner row (FfmpegPresence), then each
-    // tab's page.
     void build_status_row(QVBoxLayout* root);
     void build_videos_tab();
     void build_graph_tab();
@@ -270,181 +220,95 @@ private:
     void build_bd_rate_tab();
     void build_saved_results_tab();
     void build_settings_tab();
-    // Settings' Export folder, read at each export: every save dialog starts there.
     std::function<std::string()> export_dir_setting() const;
-    // The constructor's parts: the settings that decide the session, in the
-    // log; and the window's place and size as Settings remember them.
     void log_settings() const;
     bool restore_geometry();
     QWidget* build_files_panel();
-    // build_files_panel's parts.
     void add_reference_row(QBoxLayout* layout);
     QHBoxLayout* build_table_heading();
-    // The test videos' table (videos_), its signals to the window's
-    // handlers.
     void build_test_table();
-    // The metrics in `order` (keys of metrics that are not planes) in every
-    // list, saved; the registry's order saved as none.
     void apply_metric_order(std::vector<std::string> order);
     std::vector<QWidget*> add_file_buttons(FlowLayout* buttons);
     QWidget* build_run_panel();
     void theme_changed();
     void apply_theme_colours();
     void close_when_idle();
-    // closeEvent's steps. Whether the close goes on: false where a run was
-    // to be stopped and the user kept it running.
     bool ask_close_during_run(QCloseEvent* event);
-    // The first close: the window's work told to stop.
     void start_closing();
-    // Whether the close is held (the event ignored) for work, a write or a
-    // notification still to end; the window closes itself once they have.
     bool hold_close(QCloseEvent* event);
-    // The window's place and size and the videos, kept where Settings ask.
     void remember_on_close();
     void restart_if_asked();
-    // Whether work the window started off its thread is still to end, or a GPU process a Cancel asked to stop is
-    // still closing its GPU work (the app's end would end it mid-close: isolated.h's ChildGpu).
+    // True if background tasks, file writes, or cancelled GPU child processes are still winding down.
     bool working() const;
     void show_status(const QString& text);
-    // What an action did, in the tab bar's indicator (docs/ARCHITECTURE.md,
-    // "Asking and telling the user"): fading, or kept in the failure colour
-    // until clicked. The videos' lines keep what is going on.
+    // Transient/persistent status notifications in the tab-bar ExportIndicator.
     void notify_done(const QString& text);
-    // notify_done once the settings are saved; not where they could not be, which settings_changed has said.
     void notify_when_saved(const QString& text);
-    // Why an action did nothing, plain and fading ("...nothing to run.");
-    // `from`, its sender (note_from), replaces that sender's own failure.
     void notify_info(const QString& text, const QString& from = {});
-    // A menu, a dialog or a file picker waits for its answer in an event loop of its own, in which videos are
-    // read, rows come, go and change places, and a run that waited starts. What an action checked before it is
-    // checked again once the answer is in, through these (its rows held by RowsModel::hold).
-    //
-    // Whether it is too late to change the videos, the reference or their saved scores: a run is on (said), or the
-    // window is closing.
+    // Guards against state changes (runs starting, rows removed) while a modal
+    // menu/dialog ran a nested event loop.
     bool too_late_to_change();
-    // Where the rows held are now, those gone left out; none when it is too late to change them.
     std::vector<int> rows_to_change(const RowsModel::Held& held);
-    // A question whose Yes changes them: whether Yes, in time.
     bool ask_to_change(const QString& title, const QString& text);
-    // Offers to restart the app for a setting that shows only then (`what`
-    // says which); during a run, a note kept in the title bar instead.
+    // Offers a restart for settings that require it (or shows a title-bar note during a run).
     void offer_restart(const QString& what);
-    QString restart_note_;  // the kept note of a restart to make, taken away if the setting goes back
-    bool restart_on_close_ = false;  // Restart now chosen: started again as the window closes
-    // Settings imported (Settings > General > Import settings): restarted as
-    // for Restart now, without saving the window's place, size and videos
-    // over the settings imported.
-    bool restart_for_import_ = false;
-    // The restarted app's VML_DEV_LANGUAGE (the dev tools' next language): an
-    // empty one removes it; none leaves it as this app has it. Given to the
-    // restarted app alone: this process's environment is never changed
-    // (vml/process_start.h).
+    QString restart_note_;
+    bool restart_on_close_ = false;
+    bool restart_for_import_ = false;  // Skip saving geometry/videos over freshly imported settings.
+    // Override for VML_DEV_LANGUAGE passed only to the restarted child process (empty clears it).
     std::optional<QString> restart_dev_language_;
-    dev::Overlay* dev_overlay_ = nullptr;  // with VML_DEV=1 only
-    int dev_fake_step_ = 0;                // the faked state next (next_fake_state)
-    // The next run started is faked (dev_tools.h): taken by start_run.
-    FakeRun fake_run_{};                // none
-    bool dev_fake_run_active_ = false;  // the run under way is a faked one
-    QPointer<FfmpegSetupDialog> dev_fake_setup_;  // the faked "can't start" setup, while it is shown
-    // A failure, kept until clicked; `details`, where set, the whole reason
-    // in its tooltip (a file that would not import, a video that would not
-    // read).
+    dev::Overlay* dev_overlay_ = nullptr;  // Only when VML_DEV=1.
+    int dev_fake_step_ = 0;
+    FakeRun fake_run_{};
+    bool dev_fake_run_active_ = false;
+    QPointer<FfmpegSetupDialog> dev_fake_setup_;
     void notify_failed(const QString& text, const QString& details = {}, const QString& from = {});
-    // Where an edit of settings_ was made: the Settings panel shows its own.
     enum class SettingsEditedIn { window, settings_panel };
-    // Every edit of settings_ ends here: where they differ from those last
-    // given to the writer (given_settings_), or the last save failed, saved
-    // (save_settings), a failure said in the indicator, and each view that shows a changed setting shown
-    // again, once.
-    // `imported`: the settings taken from an imported file, written whether
-    // they changed here or not.
+    // Persists changed settings asynchronously and refreshes affected views.
     void settings_changed(SettingsEditedIn where = SettingsEditedIn::window,
                           const std::set<std::string>& imported = {});
-    // settings_ given to the writer as they are, which saves them off this
-    // thread: alone, for the saves that say a failure their own way (the
-    // FFmpeg folder, the folders last opened) or store state rather than an
-    // edit (closing).
     void save_settings(const std::set<std::string>& imported = {});
-    // Calls `then` on this thread once the settings are saved, with the
-    // failure where they could not be; never once the window is closing.
     void when_settings_saved(std::function<void(const SettingsWriter::Failure&)> then);
-    // settings_changed, waited for (the import of a settings file, which
-    // restarts the app): whether they were saved. A failure is said.
     bool save_settings_now(const std::set<std::string>& imported);
-    // The window closing: where its last save failed, says that settings
-    // were lost, unless they are only the window's place.
     void say_unsaved_settings();
 
-    // ---------------------------------------------------------- the settings
+    // ------------------------------------------------------------------ Settings & defaults
     VmafOptions options_from_settings() const;
-    // Whether Settings' CVVDP default is Automatic: no preset chosen, or the
-    // one chosen gone.
     bool cvvdp_default_automatic() const;
-    // The preset a new row starts with: Settings' default, or with Automatic
-    // the reference's display (the SDR one before a reference is chosen).
     CvvdpPreset new_row_cvvdp_preset() const;
-    // Gives every row whose display follows the reference (cvvdp_automatic)
-    // the display of the reference now chosen.
     void follow_reference_cvvdp();
-    // Takes the Settings tab's defaults for newly added videos. Rows already
-    // in the table keep what they were given.
+    // Applies updated Settings defaults to new rows only (existing rows keep their options).
     void on_default_settings_changed();
 
-    // The Settings tab's panel, built the first time it is wanted: its tab
-    // opened, one of its sections asked for, or a theme chosen in the title
-    // bar. Its hundreds of controls took a tenth of the window's start-up.
+    // Lazily constructed on first visit to Settings (or theme switch) to speed up startup (~10%).
     SettingsPanel& settings_panel();
-    // The tab bar's corner (Export) right after the tab bar in the Tab
-    // order, and the status line's indicator after every tab's own controls.
     void put_tab_order_ends();
-
-    // Sets up the saved scores' services as settings_ say now (session_).
     void use_saved_scores_settings();
-
-    // The title buttons (title_buttons.h), made with the window: in VML Modern
-    // in the app's title bar where the window has one, else at the tab bar's
-    // right end.
     void make_title_buttons();
-    // The title bar's theme menu ticked as Settings has the theme and looks.
     void show_theme_in_title();
-    // The ticked videos and the metrics a run would calculate for each.
     RunTicks run_ticks() const;
 
-    // ------------------------------------------------------------ the source
+    // ------------------------------------------------------------------ Reference video
     void on_browse_source();
     void choose_source(const std::filesystem::path& path);
-    // The reference being read, if any, not waited for any longer, nor by a
-    // run that waits: its answers are not taken.
     void stop_reading_reference();
-    // A comparison being opened is of its own reference: one other than
-    // `reference` drops what it has still to add.
     void drop_opening_list_unless(const std::filesystem::path& reference);
     QString shown_source_path() const;
-    // A path typed into the reference box read as the reference (Enter, or
-    // the box left; `asked`: as Enter, by Calculate metrics). False where it
-    // is no file, which was then said.
     bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
-    // A read of the reference: the last one begun (reference_read_), whose
-    // answers alone are taken.
+    // Tracks the active asynchronous probe of the selected reference video.
     struct ReferenceRead {
         std::filesystem::path path;
-        std::optional<int> batch = std::nullopt;  // its number (start_read)
-        bool read = false;  // its details have come, or will not: only the bitrate may still
+        std::optional<int> batch = std::nullopt;
+        bool read = false;  // True once probe details arrived (bitrate estimation may still run).
     };
-    // The reference chosen is still to be read.
     bool reading_reference() const { return reference_read_ && !reference_read_->read; }
-    // Its read still has answers a run waits for.
     bool awaiting_reference() const { return reference_read_ && reading_videos(reference_read_->batch); }
     void on_source_probed(const std::shared_ptr<ReferenceRead>& read, const Probed& probed);
     void forget_recalculations_unless(const std::filesystem::path& reference);
-    // Where a reference comes from: its own read, a run file, or (none) the
-    // window started over.
     enum class ReferenceFrom { its_read, run_file, start_over };
-    // The one way the reference changes: what is kept or shown of it, and
-    // each row's scores, follow. A read of another is stopped first: its
-    // answer would replace this one and take the scores away.
+    // Single entry point for changing the active reference (cancels any prior probe and updates rows).
     void set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from);
     void check_rows_against_new_source(const std::filesystem::path& path);
     void invalidate_completed_results(const std::vector<int>& rows);
@@ -453,11 +317,9 @@ private:
     std::vector<QString> remove_rows_owned_by_the_previous_source();
     void say_what_the_previous_source_took(const std::vector<QString>& dropped);
 
-    // ----------------------------------------------------- the test videos
+    // ------------------------------------------------------------------ Test videos & alignment
     int add_table_row(const std::filesystem::path& path);
     void set_row_metrics(int row);
-    // A row's detail for its scores: how many frames were scored, and which
-    // metrics ("{count} scored frames; metrics: VMAF, PSNR").
     QString scores_detail(const ComparisonResult& result) const;
     void refresh_row_state(int row);
     void set_row_black_bars(int row, bool probe_failed = false);
@@ -469,194 +331,98 @@ private:
     void add_test_videos(const std::vector<std::filesystem::path>& paths);
     void on_add_resample_test();
     void add_resample_test(const ResampleTarget& target);
-    // Whether the reference has a resolution test of `target` (its width and
-    // scaling algorithm) in the list already.
     bool resample_test_added(const ResampleTarget& target) const;
-    // A resolution test's row for `entry` (resolution_test_entry's): with
-    // `whole_entry`, all of its choices (a comparison file's), else only its
-    // target, the rest a new row's.
     void add_resample_row(const ComparisonEntry& entry, bool whole_entry);
     void set_resample_row_info(int row, const ResampleTarget& target);
-    // How the window's videos are read: with the tools Settings find, the
-    // first frames as `scan` says, and nothing a file does not record.
     ReadRules read_rules(StreamScan scan) const;
     void start_media_probe(const std::vector<std::filesystem::path>& paths);
-    // Starts reading `paths` as `scan` says (read_batches_), with `answers`;
-    // returns the read's number, by which it is found while it runs.
     int start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers);
-    // `answers` as read `batch` gives them: its state in read_batches_ kept,
-    // and a run waiting for the videos told (reads_progressed).
     ReadAnswers batch_answers(int batch, ReadAnswers answers);
-    // Whether any read, or read `batch`, still reads videos (not only their
-    // rates); and that read cancelled, if it still runs.
     bool reading_videos() const;
     bool reading_videos(std::optional<int> batch) const;
     void cancel_read(std::optional<int> batch);
-    // Every read and lookup stopped, ending the programs reading videos.
     void stop_background_reads();
     void on_probed(const Probed& probed);
-    // A read has read every video's details (its rates may still be
-    // coming), or a lookup has ended.
     void on_lane_probed();
-    // Starts the black-bar detection a run would wait for, of each video read whose
-    // Black bars detect them, in the background (main_window_rows.cpp).
     void detect_bars_ahead();
     void on_rate_estimated(const RateEstimated& estimated);
     void on_source_lane_probed(const std::shared_ptr<ReferenceRead>& read);
-    // The current rate of `info`'s file, as the reference or a row has it
-    // now, into `info`; unchanged when no row or reference is that file.
     void set_row_bitrate(int row, const VideoInfo& info);
-    // Asks the frame rate of the videos just added that have none (raw streams
-    // that store none), and of the reference.
     void ask_new_frame_rates();
-    // The warning on Calculate metrics' line of the test videos whose length
-    // is not the reference's (none: no warning), and each one's Media info
-    // mark, found again from the rows and the reference as they are now:
-    // after videos are added or removed, a new reference, a range edited, or
-    // a run.
-    // `whole` false: the note alone, for a check's progress (its rows' cells and the checks as they were).
+    // Refreshes the duration-mismatch/alignment footer note and row marks (`whole = false` updates progress text only).
     void refresh_length_note(bool whole = true);
-    bool length_note_plain_ = false;  // the length note says only what went well (refresh_length_note)
-    // Lining up by content (main_window_alignment.cpp, KI-28): each row whose
-    // length alone differs from the reference's (alignment_due) is checked
-    // in the background, once for that reference; a check of another
-    // reference, or for a row now not due, is stopped. Called from
-    // refresh_length_note, as the rows and the reference change.
+    bool length_note_plain_ = false;
+    // Content-based alignment checks (main_window_alignment.cpp).
     void start_alignment_checks();
     bool alignment_due(const RowData& row_data) const;
-    // Takes the check of another row of the same file where it asks the same (share_alignment).
     void start_alignment_check(const std::shared_ptr<RowData>& row_data);
-    // The check `id`'s, for every row that holds it.
     void on_alignment_progress(int id, double share);
     void on_alignment_ended(int id, const std::optional<PairAlignment>& found, const QString& error, bool cancelled,
                             bool whole_read_needed = false);
     std::vector<std::shared_ptr<RowData>> rows_checked_by(int id) const;
-    // Its common length set as the row's range, its scores looked up again.
     void apply_common_length(int row, const ComparedRange& range, const Leads& leads);
-    // "Score the common length anyway" clicked for `asked`: `range` set for it, and for the rows of the
-    // same pair (its variants) whose check was as unsure.
     void score_common_length_anyway(const RowData& asked, const ComparedRange& range);
-    // What the length note and the Media info cell say of a row's alignment;
-    // empty where it has none for this reference.
     QString alignment_line(const RowData& row_data) const;
-    // The same line, and what kind of thing it says: a check under way, what went well (said plainly), or a
-    // warning.
     struct AlignmentNote {
         enum class Kind { none, checking, good, warning };
         QString text;
         Kind kind = Kind::none;
     };
     AlignmentNote alignment_note(const RowData& row_data) const;
-    // Whether the row's range is still the one its check set, in either unit.
     bool alignment_range_kept(const RowData& row_data) const;
     QString alignment_mark(const RowData& row_data) const;
-    // Whether a row's alignment is of this reference and still checked.
     bool being_aligned(const RowData& row_data) const;
-    // The checks of `checked` rows stopped (Cancel while a run waited for
-    // them) are started again: a click on Calculate metrics asks for them.
     void restart_stopped_alignments(const std::vector<int>& checked);
-    // Cancel while a run waits for the checks of `checked` rows stops them.
     void stop_alignments(const std::vector<int>& checked);
-    // A checked row whose alignment is not sure: said over Calculate metrics,
-    // with "Score the common length anyway" where that is safe. Whether one was.
     bool call_for_alignment(const std::vector<int>& checked);
-    // Why a pair isn't lined up when that needs whole reads, turned off (RowAlignment::State::needs_whole_read).
     QString whole_read_note() const;
-    // Why a row whose alignment found no common length is not compared; empty otherwise.
     QString alignment_refusal(const RowData& row_data) const;
-    // Whether the row's range is the one its alignment set, whatever its leads now are.
     bool alignment_range_set(const RowData& row_data) const;
-    // By how much a row's video is longer (above 0) or shorter than the
-    // reference, where a run of the whole videos needs their lengths to
-    // match and they do not (durations_match); nothing otherwise (no range
-    // end, not scored yet, both lengths known).
     std::optional<double> length_mismatch(const RowData& row_data) const;
-    // A row's Media info cell: the app's warning glyph and, in its tooltip,
-    // its length against the reference's, where length_mismatch says so.
     void mark_row_length(int row);
-    // The same for the reference (`reference`) and `videos`, and enters the
-    // answers. False once one is cancelled.
     bool ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos);
     void enter_frame_rate(const std::filesystem::path& path, double fps);
     void enter_reference_frame_rate(const std::filesystem::path& path, double fps);
-    // What shows the Videos list elsewhere brought in step with it, whoever
-    // changed it (VideosTable::list_changed). A row's contents, the reference
-    // and the scores are told by what changes them.
     void on_list_changed(VideosTable::ListChange change);
-    // Rows dragged within the table, and a heading clicked: the rows
-    // moved or sorted, but not during a run.
     void on_rows_dragged(const QList<int>& rows, int target);
     void on_header_clicked(int column);
     std::optional<int> row_index_of_path(const std::filesystem::path& path) const;
     void on_remove_distorted();
-    // Removes `rows` (indexes into rows_) and their CVVDP display rows, and
-    // their lines from Metric Graphs: Remove selected's, a row's remove mark's.
     void remove_distorted_rows(std::set<int, std::greater<>> rows);
     void on_remove_all_distorted();
-    // The footer's note: Start over's line while it is armed
-    // (click_twice_), else the length note.
     void show_footer_note();
-    // The rows all removed, and (Start over) the reference cleared too: the
-    // window as it starts, but for its settings.
     void remove_all_rows();
-    // The Bitrate Viewer follows the Videos list, as Metric Graphs' lines do
-    // (BitratePanel::follow_videos): a run's file no longer the reference,
-    // a test video or a file a row's scores are of leaves it; with
-    // `everything` (Start over), every file leaves.
     void bitrate_viewer_follows_videos(bool everything = false);
     void on_start_over();
     void on_table_selection_changed();
     void on_highlight_toggled(bool on);
 
-    // ----------------------------------------------------------- the metrics
-    // The facts of `row_data`'s saved scores, shown as `shown`.
+    // ------------------------------------------------------------------ Metrics
     std::shared_ptr<const RunFacts> saved_facts(const RowData& row_data, const ComparisonResult& shown) const;
     void apply_metric_visibility();
     void show_metric_route_rows();
-    // Add/remove metrics' panel (MetricsPanel), its top left at `top_left`,
-    // or its top right at `top_right` (under the button).
-    // `anchor`: the button that opened it, whose next click closes it.
     void show_metrics_panel(const QPoint& top_left, std::optional<QPoint> top_right = std::nullopt,
                             QWidget* anchor = nullptr);
-    // The panel's ticks changed: `shown` are the metrics whose columns show.
     void on_metrics_shown_changed(const std::set<std::string>& shown);
-    // The panel's switch for the planes' columns: its own handling, as the
-    // planes are not among the metrics it shows or counts.
     void on_yuv_planes_toggled(bool shown);
-    // Every row's cells after metric columns were shown or hidden; with
-    // `more_shown`, their saved scores looked up again.
     void refresh_shown_metrics(bool more_shown);
     void apply_metric_selection(const std::vector<int>& rows, int column, bool checked, bool set_default);
-    // A metric's tick box clicked in `row` (VideosTable::metric_ticked):
-    // for every selected row when `row` is one of them, else for it alone;
-    // during a run, the box goes back.
     void on_metric_ticked(int row, int column, bool checked);
     void on_metric_column_toggled(int column, bool checked);
 
-    // ------------------------------------------------------ the saved scores
+    // ------------------------------------------------------------------ Saved scores
     std::filesystem::path cache_folder() const;
     AnalysisRequest analysis_request_of(const RowData& row_data, bool with_their_planes = false) const;
-    // Whether a lookup started (none with saved scores off, no reference, or
-    // the window closing).
     bool start_cache_lookup(const std::vector<std::filesystem::path>& paths);
-    // The lookup of the rows only their whole test stream can tell for a
-    // remux (lookups_' due rows), after the others; and its end.
     void start_stream_check();
     void cancel_stream_check();
     void on_stream_check_finished(bool was_current);
-    // A stream being read said on the status line (only while no run uses
-    // it), and taken down once done if it is still what the line says.
     void show_stream_status(const QString& text);
     void end_stream_status();
     void reload_saved_scores(const std::vector<int>& rows);
-    // lookups_.interrupt(), and the stream status taken down with the stream
-    // check it cancels.
     std::vector<std::filesystem::path> interrupt_lookups();
     void on_cache_lookup_finished(bool was_current);
-    // What to look up for `row_data` in the saved scores.
     SavedScoresQuery saved_scores_query(const RowData& row_data) const;
-    // Starts `lookup` (look_up_saved_scores) as a task with `answers`;
-    // `finished` runs once its last answer has come (lookups_' Start).
     CancelToken start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished);
     void on_saved_found(const SavedScoresFound& found);
     void on_other_displays_found(const OtherDisplaysFound& found);
@@ -666,12 +432,10 @@ private:
     void drop_metric_results(int row, const std::vector<std::string>& keys);
     QString cvvdp_elsewhere_note(const RowData& row_data) const;
 
-    // ------------------------------------- the Options panel (main_window_options.cpp)
+    // ------------------------------------------------------------------ Options panel (main_window_options.cpp)
     void write_panel_options(const VmafOptions& options);
     VmafOptions read_panel_options() const;
-    // For the selected rows, or `rows`.
     void on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows = std::nullopt);
-    // on_panel_field_edited's steps.
     void remember_panel_choice(PanelField field, const VmafOptions& panel);
     std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,
                                          const std::vector<int>& rows);
@@ -680,20 +444,11 @@ private:
     void on_model_changed(int index);
     void show_model_in_list(std::string_view choice);
     void on_scale_direction_combo_changed(int index);
-    // `row_data` as a comparison list entry, for the variant builders
-    // (comparison_list.h), which the command line's test videos follow too.
     static ComparisonEntry entry_of(const RowData& row_data);
-    // The other way: `entry`'s choices given to `row_data` (its file, options,
-    // metric ticks, CVVDP display, the rows it is a variant of).
     static void take_entry(RowData& row_data, const ComparisonEntry& entry);
     int add_companion_row(int row, const ComparisonEntry& entry);
     void add_opposite_scale_direction_rows(const std::vector<int>& rows);
-    // Whether a row of a path is in the list, for row_additions.h: the
-    // paths as they are now, found at once (as row_index_of_path finds one).
     InList rows_in_list() const;
-    // Why "Test both" would add nothing for the selected rows (translated),
-    // or empty where it adds a row, or there is no reference (its click
-    // says so).
     QString test_both_refusal() const;
     void apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
                      const std::optional<std::vector<int>>& rows = std::nullopt,
@@ -704,58 +459,36 @@ private:
     std::set<std::string> cvvdp_preset_names() const;
     void on_cvvdp_add_preset();
     void on_cvvdp_edit_display();
-    // Saves the dialog's display as a preset, `replacing` one of the user's, and gives it to `rows` (none: only
-    // saved).
     void save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const CvvdpSettings& settings,
                            const std::optional<std::string>& replacing, const std::vector<int>& rows);
     void on_cvvdp_delete_preset();
-    // "Also score CVVDP on...": offers the presets, and for the one chosen
-    // adds a row to each of `rows` scoring CVVDP alone on it.
     void on_cvvdp_other_display_requested();
     void add_cvvdp_display_rows(const std::vector<int>& rows, const CvvdpPreset& preset);
-    // The film grain choice (VideoInfo::with_film_grain), main_window_options.cpp.
     std::vector<std::filesystem::path> choose_film_grain(const std::vector<int>& rows, bool reference, bool with);
     std::vector<std::filesystem::path> apply_film_grain_default();
-    // Offers, for each of `paths` already in the table whose video has film
-    // grain to choose, to add it again with the other choice.
     void offer_film_grain_twins(const std::vector<std::filesystem::path>& paths);
     void add_film_grain_twin(int row);
-    // Whether `row_data`'s film grain choice is held: a twin row, or the row a
-    // twin in the table was made from.
     bool film_grain_twinned(const RowData& row_data) const;
-    // Fills a Manual row's crops, where none is entered yet, from the boxes
-    // its last run cut; whether it filled any.
     bool fill_manual_crops(RowData& row_data);
     void on_film_grain_chosen(bool with);
     void show_panel_film_grain();
-    // The reference's line under its path: its media info, bitrate, length,
-    // and its film grain in the tooltip.
     void show_source_label();
 
-    // ---------------------------------------- the tab change (main_window_graph.cpp)
-    // The tab opened brought up to date (the result tabs by ResultTabs).
+    // ------------------------------------------------------------------ Tab switch (main_window_graph.cpp)
     void on_tab_changed(int index);
 
-    // ------------------------ comparison files (main_window_comparison_file.cpp)
+    // ------------------------------------------------------------------ Comparison files (main_window_comparison_file.cpp)
     void on_save_comparison();
-    // The rows as a comparison list, with the metrics shown ticked, its
-    // paths absolute: what Save comparison writes.
     ComparisonList list_of_rows() const;
     void on_open_comparison();
     void open_comparison(const std::filesystem::path& file);
-    // Shows the metrics `list` asks for that Add/remove metrics hides, and
-    // says which: the window calculates only the metrics it shows.
     void show_metrics_of(const ComparisonList& list);
-    // The videos among files dropped on the window; a comparison file
-    // dropped alone is opened.
     std::vector<std::filesystem::path> videos_of_drop(const QStringList& paths);
     void add_listed_variants();
 
-    // -------------------------------------- saved runs (main_window_run_files.cpp)
+    // ------------------------------------------------------------------ Run files (main_window_run_files.cpp)
     void on_load_saved_run();
     void load_saved_run(const std::filesystem::path& path);
-    // The row of `path` that an imported run replaces removed, and its line
-    // from Metric Graphs.
     void remove_replaced_row(const std::filesystem::path& path);
     void adopt_source_from_run(const ComparisonResult& result);
     void read_details_of_loaded_run(const ComparisonResult& result);
@@ -763,57 +496,35 @@ private:
     bool offer_to_switch_source(const ComparisonResult& result, const std::filesystem::path& chosen);
     bool offer_to_take_reference_film_grain(const ComparisonResult& result);
 
-    // -------------------------------- the tab bar's corner, the developers' tools
-    // The tab bar's right end (the indicator; VML Modern's title buttons
-    // where the window has no title bar of its own), made once.
+    // ------------------------------------------------------------------ Tab corner & dev tools
     void build_tab_corner();
-    // The developers' tools (dev_tools.h, main_window_dev.cpp), with VML_DEV=1.
     void add_dev_tools();
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
 
-    // ---------------------------------------------------- the run (main_window_run.cpp)
-    // asked: Calculate metrics clicked or F5 pressed; false for a run that
-    // waited and now starts by itself (the reference box is not read then).
+    // ------------------------------------------------------------------ Scoring runs (main_window_run.cpp)
+    // `asked`: true for direct user click/F5; false when auto-starting after deferred waits.
     void on_run_clicked(bool asked);
-    // on_run_clicked's parts.
     bool ready_to_run(const RowsModel::Held& ticked);
     void show_already_scored(const std::vector<int>& checked);
-    // What stops a click, said over the control clicked (`anchor`), with
-    // its fix (Callout): from the Videos tab, which a shortcut from another
-    // tab switches to.
     Callout* call_out(QWidget* anchor, const QString& title, const QString& text,
                       std::optional<Callout::Action> action = std::nullopt,
                       std::vector<Callout::Outlined> outlined = {});
-    // No reference: Browse..., the Reference box edged.
     void call_for_reference(QWidget* anchor);
-    // No row checked (Check all, the tick boxes edged), or no row at all
-    // (Add files).
     void call_for_checks();
     void check_all_rows();
-    // Checked row `row` has no metric to calculate: Add/remove metrics, its
-    // row edged.
     void call_for_metrics(int row);
     std::optional<std::vector<VmafJob>> plan_jobs(const std::vector<int>& rows,
                                                   std::vector<std::shared_ptr<RowData>>& job_rows);
     std::variant<VmafJob, QString> job_for(const RowData& row_data) const;
-    // The rows at table positions `rows`.
     std::vector<std::shared_ptr<RowData>> rows_at(const std::vector<int>& rows) const;
     void begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                    long long already_scored);
     void start_run(std::vector<VmafJob> jobs);
-    // A run that only counts its saved rows' frames, every checked row having
-    // its scores.
     void start_count_run(const std::vector<int>& checked);
-    // Where the run's job `row_data` saves its scores, as the run starts: none
-    // for a raw stream's reference or a raw YUV file, which the saved scores
-    // cannot know again.
     std::optional<SaveTarget> save_target_of(const RowData& row_data) const;
-    // Where a saved row's result `run` is saved again once its frames are
-    // counted: as save_target_of, with only the metrics its saved scores held.
     std::optional<SaveTarget> resave_target_of(const RowData& row_data, const CompletedRun& run) const;
-    // Each event of the run, on the window's thread, to its handler.
     void on_run_event(const RunEvent& event);
     void on_job_scores(const run_events::JobScores& scores);
     void on_scores_withdrawn(const run_events::ScoresWithdrawn& withdrawn);
@@ -821,22 +532,9 @@ private:
     void on_saved_counted(const run_events::SavedCounted& counted);
     bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
     bool confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows);
-    // Starts waiting for the GPU checks the run needs, unless they are done:
-    // true while they are not, the run then starting by itself.
     bool wait_for_gpu_checks(const std::vector<int>& checked);
-    // The checked rows' and the reference's film grain choices, made before
-    // the run: Settings' default, or asked. False when the run does not start
-    // now: the question was cancelled, or the saved scores of rows whose
-    // choice changed are looked up first (the run then starts by itself).
     bool settle_film_grain(const std::vector<int>& checked);
-    // The frame rates the checked rows and the reference still lack, asked for
-    // before the run. False when the question was cancelled: the run does not start.
     bool settle_frame_rates(const std::vector<int>& checked);
-    // Whether the run waits for videos still being read: the reference, or a
-    // checked row's video (being_read: one its read has still to answer
-    // for), videos_awaited of them, said beside the buttons (waits_);
-    // reads_progressed starts the run once none is left. checked_being_read:
-    // whether any of them is still read (else they are lined up).
     bool wait_for_reads(const std::vector<int>& checked);
     bool being_read(const RowData& row_data) const;
     int videos_awaited(const std::vector<int>& checked) const;
@@ -845,73 +543,40 @@ private:
     void refresh_metric_cells();
     void on_vship_checked();
     void set_run_ui_active(bool active);
-    // Called from the writes' thread: locks run `run`'s saved-scores folders.
     void add_run_folders(int run, std::vector<std::filesystem::path> folders, bool all);
     void on_cancel_clicked();
     void on_pause_toggled(bool paused);
-    // Pause unticked and named so, as a run starts or ends: no pause or
-    // resume told (its toggled blocked).
     void reset_pause_button();
     void on_job_started(int index);
-    void mark_job_over(int index, bool cut = false);  // `cut` short by the run's cancel
+    void mark_job_over(int index, bool cut = false);
     void on_video_changed(int index, VideoState state);
     std::optional<int> row_index_of(const RowData* row_data) const;
     void on_result_updated(int index, const ComparisonResult& result);
-    // `failures`: the metrics that failed beside the result's (a video
-    // partly failed), known to the row before it is exported.
     std::optional<int> on_job_finished(int index, const ComparisonResult& result, bool final = true,
                                        const MetricFailures& failures = {});
-    // The run's record, completed as the run ends (WindowRun::complete_record).
     void complete_run_record();
-    // This machine, with the FFmpeg the window found.
     MachineFacts current_machine() const;
-    // on_job_finished's part.
     std::shared_ptr<CompletedRun> make_completed_run(const RowData& row_data, const ComparisonResult& result,
                                                      const QString& label, bool final);
     void on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
                                  const QString& stderr_tail, const MetricFailures& failures);
     void on_job_failed(int index, const QString& message, const QString& stderr_tail);
-    // Once its video's run has ended: what `row_data`'s result holds is all there is, also where the scores that
-    // came during the run were withdrawn and none came in their place.
     static void settle_result(const RowData& row_data);
-    // Settings > Storage > After each run (WindowExports::export_automatically)
-    // once `row_data`'s entry is whole: a video's own row, or the
-    // row a CVVDP display row scores for (its entry lists the display's
-    // scores), exported once it and each display row of its in the run have
-    // ended. Until then it waits in auto_export_waiting_, which the run's
-    // end exports as they are (a display that failed or was cancelled).
+    // Triggers Settings > Storage > After each run once a video and all of its CVVDP display variants finish.
     void export_when_whole(const RowData& row_data);
-    // Sends the run's notification, where Settings > Notifications asks for
-    // one, and says how it went in the status bar and log.
-    // `not_started`: the rows a cancelled run never reached.
     void notify_run_end(const std::set<const RowData*>& not_started);
-    // The run has ended, its saves written. In one order for every run: its rows are settled, the run is let go, and
-    // with it its jobs and the results they carry, then the window is unlocked and told how it went. So whatever that
-    // shows or starts finds no run.
     void on_run_ended();
-    // on_run_ended's parts: the rows of its jobs that did not finish, with those a cancelled run never reached given
-    // back; and what it says at the end, of a run of jobs and of one that only counted (start_count_run).
     std::set<const RowData*> settle_rows();
     void tell_run_ended(const std::set<const RowData*>& not_started);
     void tell_count_ended();
 
     Settings settings_;
-    Settings given_settings_;  // as settings_writer_ was last given them, and the views show them (settings_changed)
+    Settings given_settings_;  // Last snapshot sent to settings_writer_.
     SettingsWriter settings_writer_;
-    // The process's (session.h): the saved scores' services, set up from
-    // settings_ as they change (use_saved_scores, recognise_test_remuxes)
-    // and from the FFmpeg found (FfmpegPresence).
     Session& session_;
-    // The Videos list's rows, in the table's order, and the reference.
     RowsModel rows_;
-    // The videos remembered for the next start (Settings), made before the
-    // window is built: building it may already change the videos.
     std::unique_ptr<RememberedVideos> remembered_;
-    // The reads of videos under way (start_read), by number, each until its
-    // last answer; and whether every video of it has been read (its lane
-    // taken), after which it only samples rates, which nothing waits for.
-    // The videos it has still to answer for (as start_read was given them):
-    // what a run waits for (being_read).
+    // Active video probe batches; once `lane_taken` is true, only non-blocking bitrate sampling remains.
     struct ReadBatch {
         std::shared_ptr<VideoReads> reads;
         bool lane_taken = false;
@@ -919,154 +584,87 @@ private:
     };
     std::map<int, ReadBatch> read_batches_;
     int next_read_batch_ = 0;
-    // The videos whose saved scores are looked up again once their probe
-    // lane ends: reading them changed what the scores are filed under.
     std::vector<std::filesystem::path> probed_lookups_;
-    std::shared_ptr<ReferenceRead> reference_read_;  // none once a reference came another way (set_reference)
-    // A comparison file being opened: its variants and resolution tests wait
-    // until the reference and their videos are read (add_listed_variants),
-    // and what could not be added is said then. Gone with the rows, the
-    // reference, or another reference chosen meanwhile.
+    std::shared_ptr<ReferenceRead> reference_read_;
+    // Deferred comparison-list state waiting for probes to finish before adding variants (add_listed_variants).
     struct OpeningList {
         ComparisonList list;
         std::vector<std::filesystem::path> not_added;
     };
     std::optional<OpeningList> opening_list_;
-    QStringList reference_drop_;  // the files a drag over the reference box carries
-    QString reading_text_;        // the status line's "Reading..." while it shows
+    QStringList reference_drop_;
+    QString reading_text_;
     bool run_active_ = false;
-    // Counts runs: a run's saved-scores folders, told later, are its own (set_run_ui_active), and a menu open
-    // before a run and answered after it is told (show_table_menu).
     int run_number_ = 0;
-    bool defaults_changed_in_run_ = false;  // Settings' defaults changed during a run: applied as it ends
-    // A place or size remembered on its own was fitted inside the screen
-    // before the window had its frame: fitted again, by its frame, once it
-    // is first shown (setVisible).
-    bool fit_frame_due_ = false;
+    bool defaults_changed_in_run_ = false;
+    bool fit_frame_due_ = false;  // Re-clamp remembered geometry to screen once native frame exists.
     bool closing_ = false;
-    // Closing with no run to stop: the window is invisible while the app's own work winds down (closeEvent).
-    bool closing_unseen_ = false;
-    // When that close began (clock_): still busy unseen_close_limit_s later,
-    // the window is shown again and says it is finishing up.
+    bool closing_unseen_ = false;  // Window hidden while non-run background work finishes closing.
     double closing_since_ = 0.0;
     static constexpr double unseen_close_limit_s = 1.0;
-    // How long a close waits where it begins for the settings' save, a few
-    // milliseconds' work: Windows ending the session can end the app before
-    // the held close comes back. One that takes longer (the file held by
-    // another program) goes on while the close is held.
     static constexpr std::chrono::milliseconds settings_save_wait = std::chrono::seconds(1);
-    // Since the window was first asked to close: a notification still being
-    // sent holds the close this long at most (notification_close_wait_ms).
     QElapsedTimer close_clock_;
     static constexpr qint64 notification_close_wait_ms = 3000;
-    bool asking_frame_rates_ = false;           // a frame rate question is open
-    bool reference_frame_rate_asked_ = false;   // RowData::frame_rate_asked, for the reference
-    // Whether Vship-fast's metrics were last found to run on 5.1.2 here
-    // (on_vship_checked).
+    bool asking_frame_rates_ = false;
+    bool reference_frame_rate_asked_ = false;
     bool vship51_in_use_ = false;
     bool syncing_panel_ = false;
-    bool theme_refresh_due_ = true;  // until the window is built
+    bool theme_refresh_due_ = true;
     std::optional<std::tuple<bool, unsigned, unsigned>> theme_applied_;
-    // The contrast theme's colours when the theme was last applied: turning
-    // one on or off, or changing it, changes no palette the app set.
     std::optional<theme::SystemColours> contrast_applied_;
 
-    // What a newly added row starts with: each row's own settings are edited
-    // in the Options panel.
     VmafOptions default_options_;
-    // What Settings gave default_options_ last (options_from_settings): an
-    // edit there changes only what it changed (on_default_settings_changed).
-    VmafOptions settings_options_;
+    VmafOptions settings_options_;  // Last snapshot derived from Settings for diffing on_default_settings_changed().
     std::set<std::string> default_extra_metric_keys_;
     std::set<std::string> hidden_metrics_;
-    // The rules of the rows' metrics, over rows_, hidden_metrics_ and settings_.
     RowMetrics metrics_{rows_, hidden_metrics_, settings_};
-    // The Videos tab's table, the only code that changes rows_ (made by
-    // build_ui). Before the members that call into it (the run, its status
-    // and waits, the tasks), so that it outlives them.
+    // Declared before run/status/tasks members so videos_ outlives them.
     std::unique_ptr<VideosTable> videos_;
-    QTimer rows_removed_timer_;  // rows were removed: the other tabs follow once the window is idle
+    QTimer rows_removed_timer_;
 
-    // The Options panel, the rows it edits (the selected ones, top to
-    // bottom), and the GPUs found here, which it offers.
     OptionsPanel* options_panel_ = nullptr;
     std::vector<int> panel_target_rows_;
     std::vector<GpuVendor> detected_gpu_vendors_;
-    // Opens the CVVDP display editor and waits for it (exec); the tests
-    // answer it in its place, as a user would.
-    std::function<int(CvvdpDisplayDialog&)> run_cvvdp_dialog_;
-    // The other dialogs that wait for the user, which the tests answer in
-    // the user's place.
+    std::function<int(CvvdpDisplayDialog&)> run_cvvdp_dialog_;  // Overridden in tests.
     Dialogs dialogs_;
-    // FFmpeg's presence: the tools used, the banner and FFmpeg's setup.
     std::unique_ptr<FfmpegPresence> ffmpeg_;
 
-    // The lookups of saved scores under way, and which answers still apply
-    // (they were for the reference and settings when asked). The stream
-    // check runs once the others are in (start_stream_check): nothing waits
-    // for it, and a run cancels it.
     SavedLookups lookups_{[this](SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished) {
         return start_lookup(std::move(lookup), std::move(answers), std::move(finished));
     }};
-    // The status line's text about a stream being read, to be taken down
-    // when the reading ends if nothing replaced it.
     QString stream_status_;
     FileWrites* file_writes_ = nullptr;
-    // Made with file_writes_ and the indicator, before the panels (their save
-    // buttons ask it); destroyed after the members whose ends may export.
-    ExportIndicator* export_indicator_ = nullptr;  // laid out by build_ui, in the status line
-    // What the exports export, made by build_ui once its panels and the
-    // Export button are. Before exports_, so that it outlives it: the
-    // document an export prepares asks it the files' bitrate.
+    ExportIndicator* export_indicator_ = nullptr;
+    // Declared before exports_ so window_exports_ outlives export documents that query it.
     std::unique_ptr<WindowExports> window_exports_;
     std::unique_ptr<Exports> exports_;
-    // Test streams read after their scores are saved: shared with the writes
-    // that queue them, which can outlive the window's other members.
     std::shared_ptr<StreamRecords> stream_records_;
 
-    // The run under way, or the last one: under way until it is let go
-    // (on_run_ended). Its bookkeeping (jobs, counts, clock, record, how far
-    // each video has got) is run_book_'s.
     std::unique_ptr<ComparisonRun> run_;
     WindowRun run_book_;
-    // Rows whose after-run export waits for their CVVDP display rows (export_when_whole).
     std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
-    // Seconds on a steady clock; a clock of their own in the tests.
-    std::function<double()> clock_;
+    std::function<double()> clock_;  // Steady clock in seconds (overridden in tests).
 
     QuietTabWidget* tabs_ = nullptr;
-    int shown_tab_ = tab_videos;  // the tab open before on_tab_changed's (the window opens on Videos)
+    int shown_tab_ = tab_videos;
     QGroupBox* files_box_ = nullptr;
     QLineEdit* source_edit_ = nullptr;
     QPushButton* source_browse_button_ = nullptr;
     QLabel* source_info_label_ = nullptr;
     QPushButton* metrics_button_ = nullptr;
-    QLabel* metrics_count_label_ = nullptr;  // "x of y shown", beside metrics_button_
+    QLabel* metrics_count_label_ = nullptr;
     QPushButton* remove_all_button_ = nullptr;
-    QPushButton* remove_selected_button_ = nullptr;  // locked during a run, the rows' remove marks with it
+    QPushButton* remove_selected_button_ = nullptr;
     QPushButton* start_over_button_ = nullptr;
-    // Beside them: an armed button's line, else what a new reference took
-    // away (removed_note_).
     QLabel* footer_note_ = nullptr;
-    // The test videos that do not last as long as the reference: a warning
-    // on Calculate metrics' line, which it stops (show_footer_note).
     WarningNote* run_notice_ = nullptr;
     QString length_note_;
     QString length_note_tip_;
-    // Calculate metrics refused every ticked video ("Nothing calculated"):
-    // on that line instead of the length note, until the button is clicked
-    // again or the videos change.
     QString refused_note_;
     QString refused_note_tip_;
-    // What the last reference chosen took away, as it was the old
-    // reference's (resolution tests, videos' ranges and leads): said until
-    // the table next changes.
     QString removed_note_;
     QString removed_note_tip_;
-    // The videos whose range or lead went with it, each with which, for
-    // that note.
     QStringList lost_pairings_;
-    // Start over is clicked twice (click_twice.h).
     ClickTwice* click_twice_ = nullptr;
     QCheckBox* highlight_check_ = nullptr;
     std::vector<QWidget*> file_action_widgets_;
@@ -1076,64 +674,41 @@ private:
     QPushButton* load_button_ = nullptr;
     QPushButton* add_files_button_ = nullptr;
     QPushButton* add_resample_button_ = nullptr;
-    // The window's keyboard shortcuts and the list of its keys (F1), made by
-    // build_ui once their buttons are.
     std::unique_ptr<WindowShortcuts> shortcuts_;
-    // The result tabs kept in step with the Videos list, made by build_ui
-    // once Metric Graphs, Worst Frames and Video Compare are.
     std::unique_ptr<ResultTabs> result_tabs_;
-    // The panels' answers (PanelHosts), made before the panels.
     std::unique_ptr<PanelHosts> hosts_;
-    // The videos' colours, shared by the graphs, and Metric Graphs.
     VideoColors* video_colors_ = nullptr;
     GraphPanel* graph_panel_ = nullptr;
     WorstFramesTab* worst_tab_ = nullptr;
     FrameComparePanel* frame_compare_panel_ = nullptr;
     BitratePanel* bitrate_panel_ = nullptr;
     BdRatePanel* bd_rate_panel_ = nullptr;
-    // The update check, and the newer release it offers (update_offer.h).
     UpdateOffer* update_offer_ = nullptr;
-    TitleBar* title_bar_ = nullptr;          // Windows: the window's own title bar
-    TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons
-    // The line beside the buttons that says a waiting run will start (waits_).
+    TitleBar* title_bar_ = nullptr;
+    TitleButtons* title_buttons_ = nullptr;
     WaitingNote* reads_note_ = nullptr;
-    // Saved Results, and the Settings tab.
     SavedResultsPanel* saved_results_panel_ = nullptr;
-    // Built when first wanted (settings_panel()): nullptr until then. What
-    // only shows the settings in it waits, as building it reads them.
-    SettingsPanel* settings_panel_ = nullptr;
+    SettingsPanel* settings_panel_ = nullptr;  // Lazily created by settings_panel().
     ScrollingPage* settings_page_ = nullptr;
-    // The test videos' card's save button (issue #224).
     SaveButton* videos_save_ = nullptr;
-    // The tab bar's right end (build_tab_corner).
     QWidget* tab_corner_ = nullptr;
-    // The Export button there (its panel: window_exports_).
     QPushButton* tab_export_button_ = nullptr;
-    // Graph exports waiting for their bitrate (export_queue.h).
     ExportQueue* export_queue_ = nullptr;
-    ElidedLabel* status_label_ = nullptr;  // the status line's left part (show_status)
-    VideoLines* video_lines_ = nullptr;  // the running videos, under the Run button
-    // What the window shows of a run (made before the window is built), and
-    // its end told to the notification services. After run_book_ and
-    // video_lines_, which they read: they go first.
+    ElidedLabel* status_label_ = nullptr;
+    VideoLines* video_lines_ = nullptr;
+    // Declared after run_book_ and video_lines_ so they are destroyed first.
     std::unique_ptr<RunStatus> status_;
     std::unique_ptr<RunNotifications> notifications_;
-    // What a run asked for waits for before it starts (the videos read, the
-    // saved scores, the GPU checks), made by build_ui once its buttons are.
     std::unique_ptr<RunWaits> waits_;
-    // The alignment checks, one at a time: each reads both videos at two
-    // places at once, and a share serving a long reference takes few readers.
-    // Before tasks_, so that it outlives them: tasks_ goes first and cancels
-    // its checks, so a check still queued never runs and one under way ends
-    // its FFmpeg, rather than the pool running them to the end as it goes.
+    // Single-threaded pool for content alignment; declared before tasks_ so tasks_
+    // cancels queued/running checks before the pool joins.
     TaskPool alignment_pool_{1};
-    BlackBarsAhead bars_ahead_;  // the detections detect_bars_ahead starts
-    // Last, so that it goes first: no read's or lookup's answer reaches a
-    // window being destroyed.
+    BlackBarsAhead bars_ahead_;
+    // Declared last so all background callbacks are cancelled and dropped first on destruction.
     BackgroundTasks tasks_;
     int next_alignment_id_ = 0;
-    bool alignment_setting_ = true;  // Settings' align_by_content as last followed
-    bool alignment_whole_setting_ = true;  // and its align_whole_video
+    bool alignment_setting_ = true;
+    bool alignment_whole_setting_ = true;
 };
 
 }  // namespace vml::app

@@ -47,16 +47,15 @@ std::string SelfTestReport::text() const {
 
 namespace {
 
-// Whether the program runs from a packaged build or from the build folder.
+// True when running from a packaged release bundle rather than a build directory.
 bool packaged() { return packaged_resource_folder().has_value(); }
 
-// FFmpeg and ffprobe, where the settings say or on the PATH.
+// Verifies FFmpeg/ffprobe availability and optional zscale filter support.
 void check_ffmpeg(SelfTestReport& report, const Settings& settings) {
     const ToolsStatus tools = check_tools(settings);
     if (tools.ok()) {
         report.ok("ffmpeg " + format_version(tools.ffmpeg.version) + " and ffprobe");
-        // Only HDR video converted to SDR (Video Compare's stills and FFmpeg
-        // playback) needs it: no score does.
+        // zscale is only needed for HDR-to-SDR preview stills and FFmpeg playback, not scoring.
         if (ffmpeg_has_zscale(tools.ffmpeg.path) == false) {
             report.warn(missing_zscale_text() + " (" + tools.ffmpeg.path + ")");
         }
@@ -67,13 +66,12 @@ void check_ffmpeg(SelfTestReport& report, const Settings& settings) {
     }
 }
 
-// Video Compare's native playback.
+// Verifies Video Compare's native playback libraries, GPU decoders, and presenter.
 void check_native_playback(SelfTestReport& report) {
-    // What plays the videos without it: ffmpeg.exe on Windows.
+    // Fallback program name (e.g. ffmpeg.exe on Windows).
     const std::string ffmpeg_program = platform::executable_name("ffmpeg");
 #ifdef VML_NATIVE_PLAYBACK
-    // Native playback: FFmpeg's libraries, the GPU's decoders and the
-    // presenter.
+    // Native playback stack: bundled FFmpeg DLLs, hardware decoders, and HDR presenter.
 #ifdef _WIN32
     const std::string decoding = "Direct3D 11";
     const std::string drawing = "Direct3D 11";
@@ -97,7 +95,7 @@ void check_native_playback(SelfTestReport& report) {
         } catch (const std::exception& error) {
             report.warn("no " + drawing + " device, videos play through " + ffmpeg_program + ": " + error.what());
         }
-        // A VVC video's H.274 film grain is VVdeC's, decoded as it is scored.
+        // VVC H.274 film grain synthesis requires libvvdec in the bundled FFmpeg libraries.
         if (avcodec_find_decoder_by_name("libvvdec") == nullptr) {
             report.warn("Video Compare shows VVC videos without their H.274 film grain: these FFmpeg libraries "
                         "have no VVdeC (libvvdec)");
@@ -127,9 +125,8 @@ void check_native_playback(SelfTestReport& report) {
 }
 
 void check_qt(SelfTestReport& report, const QApplication& app) {
-    // Which Qt platform plugin, style and image formats loaded: the packaged
-    // build ships a trimmed Qt, and if a piece were missing Qt would quietly
-    // fall back to a plain style or refuse an image format.
+    // Report loaded Qt platform plugin, style, and image formats to catch missing plugins
+    // in trimmed packaged builds.
     std::vector<std::string> formats;
     for (const QByteArray& format : QImageReader::supportedImageFormats()) {
         formats.push_back(format.toStdString());
@@ -137,8 +134,7 @@ void check_qt(SelfTestReport& report, const QApplication& app) {
     std::sort(formats.begin(), formats.end());
     report.ok(std::string("Qt ") + qVersion() + " on '" + QGuiApplication::platformName().toStdString() +
               "', style '" + app.style()->name().toStdString() + "', images: " + join(formats, ", "));
-    // The update check asks GitHub over HTTPS, through a TLS plugin of Qt's
-    // (tls/): without one it fails without a word but a line in the log.
+    // Update checks require a Qt TLS backend to reach GitHub over HTTPS.
     if (const QString backend = QSslSocket::activeBackend(); !backend.isEmpty() && QSslSocket::supportsSsl()) {
         report.ok("HTTPS for the update check (Qt's TLS backend '" + backend.toStdString() + "')");
     } else {
@@ -146,9 +142,7 @@ void check_qt(SelfTestReport& report, const QApplication& app) {
     }
 }
 
-// The GPU metrics' own decoders: each GPU maker's, Windows' only
-// (scripts/build_gpu_frames.ps1), and the software one
-// (scripts/build_software_frames_macos.sh on macOS).
+// Verifies in-process GPU and software frame-decoder shared libraries.
 void check_frame_decoders(SelfTestReport& report) {
 #ifdef _WIN32
     for (const std::string_view backend : {nvidia_decoder, intel_decoder, amd_decoder}) {
@@ -161,7 +155,7 @@ void check_frame_decoders(SelfTestReport& report) {
             report.ok(maker + " frame decoder for the GPU metrics (" + name + ")");
         }
     }
-    // vvdec-vulkan, VVC's decoder on the GPU (Settings' "VVC decoder: GPU"), Windows' only.
+    // Windows-only vvdec-vulkan GPU VVC decoder.
     if (const std::optional<std::string> why = decoder_unavailable_reason(vvdec_decoder)) {
         report.warn("VVC decoder on the GPU unavailable (" + *why + "); VVdeC decodes VVC on the CPU");
     } else {
@@ -170,8 +164,7 @@ void check_frame_decoders(SelfTestReport& report) {
     }
 #endif
 #ifdef __APPLE__
-    // VideoToolbox's decoding in the scoring process, through the app's FFmpeg
-    // libraries and the software decoder's library.
+    // VideoToolbox decoding via the bundled FFmpeg and software_frames libraries.
     if (const auto [codecs, why] = decoder_codecs(apple_decoder); !codecs.empty()) {
         report.ok("Apple frame decoder for the GPU metrics (VideoToolbox, " +
                   platform::shared_library_name("software_frames") + "): " + join(codecs, ", "));
@@ -179,8 +172,7 @@ void check_frame_decoders(SelfTestReport& report) {
         report.warn("Apple frame decoder unavailable (" + why + "); FFmpeg's pipes carry VideoToolbox's pictures");
     }
 #endif
-    // The software decoder uses the app's FFmpeg libraries (tools/ffmpeg) and
-    // dav1d beside them, so the codecs it reports say whether those load too.
+    // software_frames links against bundled FFmpeg and dav1d, so its codec list verifies all of them.
     const std::string software = platform::shared_library_name("software_frames");
     const auto [codecs, why] = software_codecs();
     if (!codecs.empty()) {
@@ -192,8 +184,7 @@ void check_frame_decoders(SelfTestReport& report) {
 }
 
 void check_isolation(SelfTestReport& report) {
-    // The GPU libraries run in processes of their own (isolated.h): each is
-    // this program started again.
+    // Verify isolated subprocess spawning (used to sandbox GPU libraries).
     try {
         const CancelToken cancel;
         const nlohmann::json child = run_isolated("process-id", "a child process", nlohmann::json::object(),
@@ -204,12 +195,11 @@ void check_isolation(SelfTestReport& report) {
     }
 }
 
-// Vship's metrics (with each bundled build), VMAF and VMAF v1 on the GPU.
+// Probes bundled Vship builds, GPU VMAF, and GPU VMAF v1 backends.
 void check_gpu_metrics(SelfTestReport& report) {
-    // Checked anew, not answered by an earlier start: a user runs the
-    // self-test to know how the GPU does now. What passes is saved again.
+    // Bypass cached probe results so self-test always reflects the live GPU state.
     forget_gpu_checks();
-    // HIP's and CUDA's only on their makers' GPUs: elsewhere they cannot load.
+    // Only probe HIP on AMD GPUs and CUDA on NVIDIA GPUs.
     std::optional<GpuVendor> maker;
     for (const VshipBuild build : bundled_vship_builds()) {
         if ((build == VshipBuild::hip && maker != GpuVendor::amd) ||
@@ -258,12 +248,11 @@ SelfTestReport self_test(const QApplication& app, const Settings& settings) {
 
 int run_self_test(const QApplication& app, const Settings& settings, bool quiet) {
     const SelfTestReport report = self_test(app, settings);
-    // Both printed and saved: a packaged build has no console to print to,
-    // and an automated check has no one to close a dialog.
+    // Print to stdout and save to file (GUI-subsystem builds have no console; CI runs with --quiet).
     std::fputs((report.text() + "\n").c_str(), stdout);
     std::optional<std::filesystem::path> destination = Settings::file().parent_path() / "self-test.txt";
     try {
-        // A text file's last line ends too (the macOS build prints it).
+        // Include trailing newline for clean terminal output on macOS/Linux.
         write_file_whole(*destination, report.text() + "\n");
     } catch (const std::runtime_error&) {
         destination.reset();

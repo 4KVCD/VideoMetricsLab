@@ -14,7 +14,7 @@ namespace vml {
 
 namespace {
 
-// libvmaf's handles, released however a run ends.
+// RAII guard for a libvmaf context and model handle.
 struct ContextAndModel {
     const Libvmaf& library;
     VmafContext* context = nullptr;
@@ -30,10 +30,7 @@ struct ContextAndModel {
     }
 };
 
-// A model's scores for frames, predicted by libvmaf from `features`, the
-// model loaded by `load` (which gets the model's handle to set and its
-// configuration, and returns libvmaf's answer). `model_name` is for
-// messages.
+// Predicts per-frame VMAF scores from imported `features` using the model loaded by `load`.
 std::vector<double> predict(const std::function<int(VmafModel**, VmafModelConfig*)>& load,
                             const std::string& model_name, const std::vector<unsigned>& frames,
                             const std::vector<FeatureValues>& features) {
@@ -46,17 +43,14 @@ std::vector<double> predict(const std::function<int(VmafModel**, VmafModelConfig
     const Libvmaf& library = libvmaf();
     ContextAndModel handles{library};
     const VmafConfiguration configuration{VMAF_LOG_LEVEL_ERROR, 0, 1, 0, 0};
-    // When vmaf_init fails it frees the context it made but leaves the
-    // pointer to it set, so the context is only kept once it has started.
+    // vmaf_init() frees the context on error but leaves the out-pointer non-null; only store it on success.
     VmafContext* context = nullptr;
     check_libvmaf(library.init(&context, configuration), "Starting libvmaf");
     handles.context = context;
-    // Loading a model can fail after making it, and leaves it set; it is
-    // then destroyed like a loaded one.
+    // model_load() may allocate and leave `handles.model` non-null even on failure, so RAII must destroy it.
     VmafModelConfig model_config{"vmaf", 0};
     check_libvmaf(load(&handles.model, &model_config), "Loading the " + model_name + " model");
-    // These calls are made for every frame, so what failed is only put into
-    // words when one does.
+    // Avoid formatting error strings on the hot per-frame path.
     const auto check_frame = [](int error, const char* what, unsigned frame) {
         if (error != 0) {
             check_libvmaf(error, what + std::to_string(frame));
@@ -93,7 +87,7 @@ PooledPair::PooledPair(const Libvmaf& library, VmafContext* context, Fetch fetch
     : library_(library), context_(context) {
     check_libvmaf(fetch(context_, &reference), "Taking a picture");
     if (const int error = fetch(context_, &distorted); error != 0) {
-        library_.picture_unref(&reference);  // no destructor runs for a pair that is not made
+        library_.picture_unref(&reference);  // Release `reference` since ~PooledPair() will not run if ctor throws.
         check_libvmaf(error, "Taking a picture");
     }
 }
@@ -106,9 +100,9 @@ PooledPair::~PooledPair() {
 }
 
 void PooledPair::score(unsigned index) {
-    held_ = false;  // before the call: libvmaf takes both, even when it fails
+    held_ = false;  // Clear before the call: vmaf_read_pictures() consumes both refs even on failure.
     if (const int error = library_.read_pictures(context_, &reference, &distorted, index); error != 0) {
-        check_libvmaf(error, "Scoring frame " + std::to_string(index));  // its words made only here, not for every frame
+        check_libvmaf(error, "Scoring frame " + std::to_string(index));  // Format message only on error.
     }
 }
 
@@ -124,8 +118,7 @@ LibvmafHandles::~LibvmafHandles() {
 void LibvmafHandles::start(int threads, int n_subsample) {
     const VmafConfiguration configuration{VMAF_LOG_LEVEL_ERROR, static_cast<unsigned>(std::max(0, threads)),
                                           static_cast<unsigned>(std::max(1, n_subsample)), 0, 0};
-    // When vmaf_init fails it frees the context it made but leaves the
-    // pointer to it set, so the context is only kept once it has started.
+    // vmaf_init() frees the context on error but leaves the out-pointer non-null; only store it on success.
     VmafContext* made = nullptr;
     check_libvmaf(library.init(&made, configuration), "Starting libvmaf");
     context = made;
@@ -155,7 +148,7 @@ VmafModel* load_vmaf_model(const Libvmaf& library, std::string_view model, const
     }
     if (error != 0) {
         if (loaded != nullptr) {
-            library.model_destroy(loaded);  // a load that fails can leave it made
+            library.model_destroy(loaded);  // model_load may leave a handle allocated on error.
         }
         check_libvmaf(error, "Loading the model " + std::string(model));
     }
@@ -185,9 +178,8 @@ Libvmaf::Libvmaf(const std::filesystem::path& path)
       write_output(library.function<decltype(write_output)>("vmaf_write_output")),
       picture_alloc(library.function<decltype(picture_alloc)>("vmaf_picture_alloc")),
       set_helper_threads(library.function<decltype(set_helper_threads)>("vmaf_set_helper_threads")) {
-    // VmafPicture gained its colour field with vmaf_picture_convert (Netflix/vmaf
-    // 0497a0f2). A library without that function lays its pictures out
-    // without the field, as the app's headers do not.
+    // ABI check: VmafPicture gained its color field alongside vmaf_picture_convert (Netflix/vmaf 0497a0f2).
+    // Reject older DLLs whose VmafPicture struct layout would mismatch our headers.
     if (library.find("vmaf_picture_convert") == nullptr) {
         throw LibvmafError(platform::path_text(path) +
                            " is older than the libvmaf-fast VideoMetricsLab was built with (it has no "

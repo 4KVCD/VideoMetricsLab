@@ -1,8 +1,7 @@
-// The videos' looks on the graphs, a colour and a line style each: one per video, the same on Metric Graphs, the
-// Bitrate Viewer, Worst Frames and every exported graph. A video's look comes from its place in the Videos list (its
-// slot), so the same list gives the same looks every session; past the palette's colours, the same colours again
-// dashed, then dotted, then dash-dotted. The reference is gray. A look picked by hand on a video's square is kept by
-// its path (Settings' graph_video_looks) and wins over its slot's.
+// Consistent video color and line-style assignments shared across Metric Graphs,
+// Bitrate Viewer, Worst Frames, and exported graphs. Slots follow the Videos list
+// order (cycling solid -> dashed -> dotted -> dash-dot once the palette wraps);
+// the reference is gray. Manual per-path overrides persist in Settings::graph_video_looks.
 #pragma once
 
 #include <QColor>
@@ -27,120 +26,101 @@ class QWidget;
 
 namespace vml::app {
 
-// The palettes' colours, given out by slot. Standard: seaborn's "deep" with
-// its gray (which read as "no colour") replaced by a teal; gray is the
-// reference's. Color-blind safe: Okabe and Ito's, without its black.
+// Palettes indexed by slot: Standard is seaborn "deep" with gray replaced by teal
+// (gray is reserved for the reference); Color-blind safe is Okabe-Ito without black.
 inline constexpr std::array<const char*, 10> series_palette{"#4C72B0", "#DD8452", "#55A868", "#C44E52", "#8172B2",
                                                             "#937860", "#DA8BC3", "#1F9E89", "#CCB974", "#64B5CD"};
 inline constexpr std::array<const char*, 7> colorblind_palette{"#E69F00", "#56B4E9", "#009E73", "#F0E442",
                                                                "#0072B2", "#D55E00", "#CC79A7"};
 inline constexpr const char* reference_color = "#8C8C8C";
 
-// A line's style.
+// Graph line dash styles.
 enum class LineDash { solid, dashed, dotted, dash_dot, long_dash };
 inline constexpr std::array<LineDash, 5> line_dashes{LineDash::solid, LineDash::dashed, LineDash::dotted,
                                                      LineDash::dash_dot, LineDash::long_dash};
-// Its name in settings.json ("solid", "dashed", "dotted", "dash_dot", "long_dash"), and back (none: not one).
+// Serializes/parses LineDash names for settings.json ("solid", "dashed", "dotted", "dash_dot", "long_dash").
 const char* dash_name(LineDash dash);
 std::optional<LineDash> dash_named(const std::string& name);
-// The pattern, on and off in turn, in widths of the line (empty: solid).
+// Returns alternating dash/gap lengths in multiples of pen width (empty for solid).
 std::vector<double> dash_pattern(LineDash dash);
 
-// A video's look.
+// Color and dash style assigned to a video series.
 struct VideoLook {
     QColor color;
     LineDash dash = LineDash::solid;
     bool operator==(const VideoLook&) const = default;
 };
 
-// Settings' graph_palette: "standard" or "colorblind".
+// Palette selector corresponding to Settings::graph_palette ("standard" or "colorblind").
 enum class GraphPalette { standard, colorblind };
 GraphPalette graph_palette_named(const std::string& name);
-// The look of slot `slot` (from 0) in `palette`: its colour, dashed past the
-// palette's colours, dotted past twice as many, dash-dotted past three
-// times, then solid again.
+// Computes the color and dash style for 0-based `slot` in `palette`.
 VideoLook slot_look(GraphPalette palette, std::size_t slot);
 
-// A look as a small picture: a square of its colour for a solid line, its
-// dashes drawn in its colour otherwise; for the tables' squares and the
-// exported graphs' keys. `size` in pixels of the mouse, at `ratio`.
+// Renders a color/dash swatch for table legends and exported graph keys (`size` in logical px).
 QPixmap look_swatch(const VideoLook& look, int size, qreal ratio = 1.0);
 void paint_look_swatch(QPainter& painter, const QRectF& square, const VideoLook& look);
 
-// The window's video looks, changed on the window's thread only.
+// Manages video color/dash slot assignments and user overrides on the UI thread.
 class VideoColors : public QObject {
     Q_OBJECT
 
 public:
     explicit VideoColors(QObject* parent = nullptr);
 
-    // A video's key: its full path, in one case on Windows, whose paths are
-    // either.
+    // Canonicalized path key (lowercased with backslashes on Windows).
     static QString path_key(const std::filesystem::path& path);
-    // The video's look: the one picked for it, else the reference's gray,
-    // else its slot's (given the lowest free slot the first time, if the
-    // Videos list hasn't given it one).
+    // Returns the effective look for `path` (manual pick > reference gray > assigned slot).
     VideoLook look_for(const std::filesystem::path& path);
     QColor for_path(const std::filesystem::path& path) { return look_for(path).color; }
 
-    // The Videos list: its reference, and its test videos in order. A video
-    // in it keeps its slot while it stays; one new to it takes the lowest
-    // free slot, in the list's order; one gone frees its slot. Videos not in
-    // the list (a run file imported, a saved result opened, a file added to
-    // the Bitrate Viewer by hand, a bundle's saved results) take a slot no
-    // listed video holds; one a listed video needs is given up, and the
-    // video takes another when next asked.
+    // Synchronizes slots with the Videos list: existing listed videos keep their slots,
+    // new ones take the lowest free slots in list order, and removed ones release theirs.
+    // Unlisted videos (imports, saved results) yield any slot claimed by a listed video.
     void set_list(const std::optional<std::filesystem::path>& reference,
                   const std::vector<std::filesystem::path>& tests);
     void set_palette(GraphPalette palette);
     GraphPalette palette() const { return palette_; }
 
-    // The looks picked by hand, as settings.json keeps them
-    // (graph_video_looks): a JSON array of {"path", "color", "dash"}, the
-    // newest last, at most most_picked of them.
+    // Persisted manual overrides (JSON array of {"path", "color", "dash"}, newest last, capped at most_picked).
     static constexpr std::size_t most_picked = 300;
     void load_picked(const std::string& json);
     std::string picked_json() const;
 
-    // Picks a video's colour or line (nothing: keeps the other), or forgets
-    // both (back to its slot's).
+    // Sets a manual color and/or dash override (nullopt keeps existing), or clears both.
     void pick(const std::filesystem::path& path, std::optional<QColor> color, std::optional<LineDash> dash);
     void forget_pick(const std::filesystem::path& path);
     bool picked(const std::filesystem::path& path) const { return picked_.contains(path_key(path)); }
 
-    // The menu a video's square opens: Color..., the five lines (its own
-    // ticked), and Back to its own. Filled into `menu`, for the tests;
-    // choose() shows it at the pointer.
+    // Populates or displays the swatch context menu (Color..., line styles, Back to its own).
     void fill_menu(QMenu& menu, const std::filesystem::path& path, QWidget* parent);
     void choose(const std::filesystem::path& path, QWidget* parent);
 
 signals:
-    // Any video's look changed: the views ask for theirs again.
+    // Emitted whenever any video's effective color or dash changes.
     void looks_changed();
-    // A look picked or forgotten: the settings save picked_json().
+    // Emitted when manual picks change and need to be persisted to Settings.
     void picks_changed();
 
 private:
     struct Picked {
         std::optional<QColor> color;
         std::optional<LineDash> dash;
-        long long order = 0;  // newer picks are larger
+        long long order = 0;  // Monotonic sequence for LRU eviction in trim_picked()
     };
-    // The lowest slot no listed video holds (and, unless `listed_only`, no
-    // other video either).
+    // Returns the lowest unused slot index (ignoring unlisted videos when `listed_only` is true).
     std::size_t free_slot(bool listed_only = false) const;
     void trim_picked();
     GraphPalette palette_ = GraphPalette::standard;
     std::map<QString, std::size_t> slots_;
-    std::set<QString> listed_;  // the keys whose slot the Videos list gave
+    std::set<QString> listed_;  // Path keys currently owned by the Videos list
     QString reference_;
     std::map<QString, Picked> picked_;
     long long next_order_ = 0;
 };
 
-// Draws a table's colour squares, and says when one is clicked (only the
-// square, not the tick box or the name). The square's place is the style's
-// own, so it follows the style, the display's scale and the scrolling.
+// Item delegate that emits clicked(row) only when the user clicks the decoration swatch
+// (ignoring clicks on the checkbox or label), using QStyle's decoration rect.
 class ColorSwatchDelegate : public QStyledItemDelegate {
     Q_OBJECT
 

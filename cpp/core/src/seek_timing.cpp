@@ -40,9 +40,8 @@ double seek_seconds(const VideoInfo& info, long long frame, double fps, std::opt
 
 namespace {
 
-// A framecrc listing's packets, and its time base in seconds (0 where it has
-// none). A packet without a time (a VC-1 stream's in Matroska: every pts) has
-// nothing there.
+// Parsed packet timestamps and time base (seconds/tick) from a framecrc listing.
+// Missing timestamps (e.g. VC-1 PTS in Matroska) are represented as nullopt.
 struct ListedTimes {
     struct Packet {
         std::optional<long long> dts, pts;
@@ -74,19 +73,13 @@ ListedTimes listed_times(std::string_view listing) {
 }  // namespace
 
 double keyframe_lead_from_listing(std::string_view listing) {
-    // At most 10 s. A real lead is an open GOP's leading pictures: about
-    // 0.1 s for B-frames, 1.2 s for VVenC's random access (32 frames). A
-    // longer one is timestamps gone wrong, and believed it would start the
-    // seek that much earlier (min(seconds, lead) in seek_point: from the
-    // video's start) and decode everything up to the frame, minutes deep into
-    // a film. 10 s leaves room for a long GOP's leading pictures while
-    // costing a wrong listing only seconds of decoding.
+    // Cap keyframe lead at 10 s: real open-GOP leads are ~0.1 s (B-frames) to ~1.2 s
+    // (32-frame VVenC RA); bogus timestamps must not pull seeks all the way back to 0.
     constexpr double most = 10.0;
     const ListedTimes listed = listed_times(listing);
     double lead = 0.0;
     for (const auto& [dts, pts, keyframe] : listed.packets) {
-        // One without both times says nothing; nor does one shown before it
-        // is decoded. Subtracted as doubles: no pair overflows.
+        // Skip packets missing either timestamp or with pts <= dts; subtract in double to avoid overflow.
         if (!dts || !pts || *pts <= *dts) {
             continue;
         }
@@ -116,8 +109,7 @@ std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
     long long longest = 0;
     int keyframes = 0;
     for (const auto& [dts, pts, keyframe] : listed.packets) {
-        // Its decoding time, the one an MPEG-TS or MPEG-PS seek finds it by;
-        // its presentation time where it has none.
+        // Prefer DTS (what MPEG-TS/PS seeks index by), falling back to PTS.
         const std::optional<long long> time = dts ? dts : pts;
         if (!time) {
             continue;
@@ -135,16 +127,15 @@ std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
     if (keyframes < 2 || listed.time_base <= 0) {
         return std::nullopt;
     }
-    // The interval the listing ends in is at least as long as its part listed.
+    // Include the trailing partial interval after the last keyframe in the listing.
     longest = std::max(longest, *last - *previous);
     return static_cast<double>(longest) * listed.time_base;
 }
 
 namespace {
 
-// FFmpeg's framecrc listing of `path`'s video run with `options` (after its
-// input) and `input_options` (before it), read whole; "" where FFmpeg cannot
-// read it. Throws Cancelled once `cancel` ends it.
+// Runs FFmpeg `-f framecrc -` with optional input/output flags and returns stdout
+// (or empty string on failure). Throws Cancelled if cancelled.
 std::string framecrc_listing(const std::string& ffmpeg, const std::filesystem::path& path,
                              std::vector<std::string> options, const CancelToken& cancel,
                              std::vector<std::string> input_options = {}) {
@@ -170,13 +161,10 @@ bool seeks_to_any_packet(const VideoInfo& info) { return info.format_name == "mp
 
 namespace {
 
-// seek_timing's, kept for each file.
+// Process-wide cache for seek_timing() keyed by file stamp and container seek mode.
 std::mutex timings_mutex;
 std::map<std::string, SeekTiming> timings;
 
-// Kept by the file's path, size and time: a file written again is read
-// again. And by how its container seeks, read again with the file's details
-// (a saved run's are read after its first stills may be asked for).
 std::string timing_key(const VideoInfo& info) {
     return platform::file_key(info.path) + (seeks_to_any_packet(info) ? "|any" : "|key");
 }
@@ -201,20 +189,14 @@ SeekTiming seek_timing(const std::string& ffmpeg, const VideoInfo& info, const C
             return found->second;
         }
     }
-    // FFmpeg's framecrc lists each packet copied as "stream, dts, pts, ...",
-    // in the time base its "#tb 0: N/D" line gives.
+    // Inspect the first 200 packets via framecrc to measure DTS/PTS lead and keyframe spacing.
     const std::string packets = framecrc_listing(ffmpeg, path, {"-c", "copy", "-frames:v", "200"}, cancel);
     SeekTiming timing;
     timing.lead = keyframe_lead_from_listing(packets);
     const bool any_packet = seeks_to_any_packet(info);
     if (packets_lack_pts(packets) || any_packet) {
-        // The first picture as FFmpeg decodes it, on the times -ss seeks by
-        // (the file's start taken off, as without -copyts), in the file's own
-        // time base, not rounded to the frame rate. An MPEG-TS's or MPEG-PS's
-        // pictures read from its start are timed from its video's start
-        // (read_origin): a capture cut mid-GOP decodes its first picture at
-        // its first keyframe, frames after its first packet, which the
-        // metrics count as frame 0.
+        // Decode 1 frame in demux time base to find the exact PTS of frame 0 (needed when
+        // packets lack PTS or for MPEG-TS/PS captures cut mid-GOP).
         const std::optional<double> first = first_picture_from_listing(framecrc_listing(
             ffmpeg, path, {"-frames:v", "1", "-fps_mode", "passthrough", "-enc_time_base:v", "demux"}, cancel));
         timing.first_picture = first && any_packet ? std::optional<double>(read_origin(info) + *first) : first;
@@ -225,40 +207,31 @@ SeekTiming seek_timing(const std::string& ffmpeg, const VideoInfo& info, const C
     if (any_packet) {
         std::optional<double> interval = keyframe_interval_from_listing(packets);
         if (!interval) {
-            // A keyframe interval longer than the packets listed (x264's
-            // default is 250 frames): its first three keyframes alone, the
-            // other packets dropped by a bitstream filter, none decoded.
+            // Keyframe interval > 200 packets (e.g. x264 default 250): scan first 3 keyframes
+            // without decoding using the noise bitstream filter.
             interval = keyframe_interval_from_listing(framecrc_listing(
                 ffmpeg, path, {"-c", "copy", "-bsf:v", "noise=drop=not(key)", "-frames:v", "3"}, cancel));
         }
-        // The frame is shown before the next keyframe is, at most its lead
-        // after that keyframe is decoded; a tenth of a second more for the
-        // times' rounding. Without two keyframes, from the start.
+        // Seek early by max keyframe interval + open-GOP lead + 0.1 s rounding margin
+        // (or from start if fewer than 2 keyframes exist).
         timing.reach = interval ? *interval + timing.lead + 0.1 : std::numeric_limits<double>::infinity();
         logger.info(platform::path_text(path.filename()) + ": its container seeks to any packet; frames are sought " +
                     (interval ? format_fixed(timing.reach, 3) + " s early" : std::string("from its start")));
     }
-    // A file FFmpeg cannot read this way (nothing found) is not read again either.
+    // Cache empty results too so unreadable files are not re-probed repeatedly.
     const std::lock_guard lock(timings_mutex);
     timings.emplace(key, timing);
     return timing;
 }
 
 SeekPoint seek_point(double seconds, double lead, double reach, double origin) {
-    // FFmpeg's command line already seeks a video with B-frames 3/23 s
-    // (0.13 s) earlier, enough for a lead up to 0.1 s. A longer one (VVenC's
-    // random access, an open GOP of 32 frames: 1.2 s) lands -ss on the
-    // keyframe after the frame, whose leading frames, the frame among them,
-    // cannot be decoded from it: this seeks that much earlier, and the trim
-    // filter drops the frames before the frame. An MPEG-TS's or MPEG-PS's
-    // seek lands on any packet, and decoding starts at the next keyframe:
-    // `reach` (SeekTiming's) earlier lands it before the frame's.
+    // FFmpeg's -ss already backs up ~0.13 s for B-frames (covering leads <= 0.1 s).
+    // For larger open-GOP leads (e.g. VVenC 1.2 s) or packet-seeking containers (MPEG-TS/PS),
+    // seek early by max(lead, reach) and trim the extra leading frames.
     constexpr double allowance = 0.1;
     const double early = std::min(seconds, std::max(lead > allowance ? lead : 0.0, reach));
-    // A seek before the video's first picture (an MPEG-TS whose sound starts
-    // first) times the pictures from that picture, not from the file's start:
-    // there, from the start, timed from `origin`. A tenth of a second to
-    // spare, as the change of clocks comes at about the first picture's time.
+    // In MPEG-TS/PS where audio precedes video, seeking before the first video frame shifts
+    // FFmpeg's output timestamps to start at `origin`; fall back to seeking from 0.
     constexpr double spare = 0.1;
     if (origin > 0.0 && seconds - early < origin + spare) {
         return {0.0, std::max(0.0, seconds - origin)};
@@ -267,9 +240,8 @@ SeekPoint seek_point(double seconds, double lead, double reach, double origin) {
 }
 
 double read_origin(const VideoInfo& info) {
-    // Seen with FFmpeg 9.1: an MPEG-TS's or MPEG-PS's pictures read from
-    // before its video's first are timed from that first one (0), with -ss 0
-    // or none; a Matroska's or MP4's from the file's start.
+    // FFmpeg 9.1 times MPEG-TS/PS frames from video start_offset when reading from 0,
+    // whereas MKV/MP4 time them from container start (0).
     return seeks_to_any_packet(info) ? info.start_offset : 0.0;
 }
 
@@ -280,12 +252,8 @@ SeekTiming seek_timing_at(const std::string& ffmpeg, const FrameComparison& comp
     if (!seeks_to_any_packet(info) || !std::isfinite(timing.reach) || comparison.fps <= 0 || frame < 0) {
         return timing;
     }
-    // The reach is the longest keyframe interval among the video's first
-    // packets; a later one can be longer (x264's scene cuts: 25 to 250
-    // frames). Where decoding will start is asked of FFmpeg: the first packet
-    // it copies from the seek, the keyframe after it. Past the frame, the
-    // reach is doubled, three times at most, then the video is read from its
-    // start.
+    // Verify that the keyframe landed on in MPEG-TS/PS is at or before `frame` (later GOPs
+    // can be longer than the first 200 packets); double `reach` up to 3 times, else decode from 0.
     const double seconds = seek_seconds(info, frame, comparison.fps, timing.first_picture);
     for (int tries = 0; tries < 4; ++tries) {
         const SeekPoint start = seek_point(seconds, timing.lead, timing.reach, read_origin(info));
@@ -295,9 +263,9 @@ SeekTiming seek_timing_at(const std::string& ffmpeg, const FrameComparison& comp
         const std::string copied = framecrc_listing(ffmpeg, info.path, {"-c", "copy", "-frames:v", "1"}, cancel,
                                                     {"-ss", format_fixed(start.seek, 9)});
         if (copied.empty()) {
-            return timing;  // FFmpeg could not read it: as without the check
+            return timing;  // probe failed: keep initial reach estimate
         }
-        // In seconds after the seek; nothing where no keyframe follows it.
+        // Seconds after the seek point; nullopt if no keyframe follows.
         const std::optional<double> keyframe = first_picture_from_listing(copied);
         if (keyframe && *keyframe <= start.skip + 0.5 / comparison.fps) {
             return timing;

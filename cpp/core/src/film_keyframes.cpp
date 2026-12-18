@@ -30,8 +30,7 @@ namespace {
 
 using Print = std::vector<std::uint8_t>;
 
-// A picture's luma, cut to `crop`, as a fingerprint: each value the mean of its part of the picture, in the full
-// range as the clip's are.
+// Downsamples a cropped keyframe luma plane into a full-range fingerprint grid.
 Print print_of(const KeyframePicture& picture, const std::optional<CropBox>& crop, bool limited) {
     const CropBox box = crop.value_or(CropBox{picture.width, picture.height, 0, 0});
     const bool deep = picture.depth > 8;
@@ -57,11 +56,11 @@ Print print_of(const KeyframePicture& picture, const std::optional<CropBox>& cro
     return print;
 }
 
-// What has been read of one film, the last one asked for: the clips of a run are cut from one reference.
+// Process-local cache for the most recently queried reference film's keyframes.
 struct KeptFilm {
     std::string key;
-    std::set<long long> asked;            // in milliseconds
-    std::map<long long, Print> keyframes;  // by their times, in microseconds
+    std::set<long long> asked;            // requested timestamps in milliseconds
+    std::map<long long, Print> keyframes;  // decoded keyframes by PTS in microseconds
 };
 std::mutex kept_mutex;
 KeptFilm& kept_film() {
@@ -77,7 +76,7 @@ public:
         : ffmpeg_(ffmpeg), film_(film), crop_(crop), times_(times), cancel_(cancel), progress_(progress) {}
 
     std::map<long long, Print> run() {
-        // Each worker its own part of the film, in order, so that it seeks onwards
+        // Partition timestamps into contiguous slices so each worker seeks forward only.
         const std::size_t count = times_.size();
         const std::size_t workers = std::min<std::size_t>(crop_parts::keyframe_preview_jobs(film_), count);
         std::vector<std::future<void>> working;
@@ -152,7 +151,7 @@ private:
         }
     }
 
-    // The keyframe an FFmpeg of its own lands on, already small; its showinfo filter tells its time.
+    // Fallback: decode and downscale one keyframe via FFmpeg, reading PTS from showinfo.
     void read_by_ffmpeg(double time) {
         if (cancel_.cancelled()) {
             return;

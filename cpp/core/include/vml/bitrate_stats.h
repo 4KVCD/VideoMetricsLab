@@ -1,9 +1,5 @@
-// A video's bitrate statistics, the Bitrate Viewer's table's figures of the
-// whole stream: its length, frames, bytes, and its average, lowest and
-// highest bitrate (the lowest and highest per second). One block, written
-// the same way into every report that has it: the results JSON (each
-// video's and the reference's "bitrate"), the score summary, saved runs, and
-// the command line's bitrate --json.
+// Shared whole-stream bitrate summary statistics and JSON serialization used
+// across results JSON, score summaries, run files, and `vml-cli bitrate --json`.
 #pragma once
 
 #include <map>
@@ -18,33 +14,28 @@ namespace vml {
 struct BitrateData;
 
 struct BitrateStats {
-    double duration_s = 0;  // the stream's length, from its first packet's start to its last's end
-    long long frames = 0;   // its packets: one a frame
-    long long bytes = 0;    // the video stream's bytes, without the container's
+    double duration_s = 0;    // stream duration from first packet start to last packet end
+    long long frames = 0;     // packet/frame count
+    long long bytes = 0;      // video stream payload bytes (excluding container overhead)
     double average_kbps = 0;
-    double minimum_kbps = 0;  // the lowest one-second bitrate
-    double maximum_kbps = 0;  // the highest
+    double minimum_kbps = 0;  // lowest 1-second bin bitrate
+    double maximum_kbps = 0;  // highest 1-second bin bitrate
 
     bool operator==(const BitrateStats&) const = default;
 };
 
-// The statistics of `data`'s packets.
 BitrateStats bitrate_stats(const BitrateData& data);
 
-// The block: {"duration_s", "frames", "bytes", "average_kbps",
-// "minimum_kbps", "maximum_kbps"}, kb/s to a tenth (the rates come from
-// float bins, exact to a tenth at film bitrates and no finer); null for none
-// (not read, or it could not be).
+// Serializes `stats` to JSON (rates rounded to 0.1 kbps matching float bin precision), or null.
 nlohmann::ordered_json bitrate_stats_json(const std::optional<BitrateStats>& stats);
 
-// The block's keys, in its order.
+// Ordered JSON field names for a BitrateStats object.
 const std::vector<std::string>& bitrate_stats_keys();
 
-// The block read back; nothing for null or a block of another shape.
+// Deserializes a BitrateStats JSON block, or nullopt if null/invalid.
 std::optional<BitrateStats> bitrate_stats_from_json(const nlohmann::json& block);
 
-// Statistics already worked out from saved bitrates, by the file's content
-// (its sampled hash, bitrate_store.h) and its size and time.
+// Session cache mapping (sampled hash + size/mtime key) to computed BitrateStats.
 using SavedBitrateStats = std::map<std::string, std::optional<BitrateStats>>;
 
 }  // namespace vml

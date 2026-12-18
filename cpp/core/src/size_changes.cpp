@@ -20,13 +20,13 @@ namespace {
 
 const app_log::Logger logger("vml.size_changes");
 
-// What was found of a video that changes partway.
+// Mid-stream format or resolution change recorded for a video.
 struct Change {
-    bool tested_at_its_own_size;  // as a test video: scaled to its own size, not to size_change_target
+    bool tested_at_its_own_size;  // When used as test video: scale to own size instead of size_change_target
     bool keeps_its_size;          // VideoInfo::keeps_its_size
 };
 
-// The videos found to change, by their keys (platform::file_key).
+// Videos known to change mid-stream, keyed by platform::file_key.
 struct Noted {
     std::mutex mutex;
     std::map<std::string, Change, std::less<>> changes;
@@ -37,10 +37,9 @@ Noted& noted() {
     return videos;
 }
 
-// Notes how `video` changes partway, for this process's runs of it
-// as it is now (file_key): an encode made again under its name is not taken
-// for the one found to change.
-// What is noted first stays: a run marked by the note has not looked again.
+// Records how `video` changes mid-stream for this process, keyed by file_key so
+// a re-encoded file at the same path isn't misidentified. The first observation
+// wins because subsequent runs already have the workaround applied.
 void note_change(const std::filesystem::path& video, Change change) {
     std::string key = platform::file_key(video);
     Noted& videos = noted();
@@ -48,7 +47,7 @@ void note_change(const std::filesystem::path& video, Change change) {
     videos.changes.try_emplace(std::move(key), change);
 }
 
-// How `video` was found to change partway, if it was.
+// Returns the recorded mid-stream change for `video`, if any.
 std::optional<Change> noted_change(const std::filesystem::path& video) {
     const std::string key = platform::file_key(video);
     Noted& videos = noted();
@@ -66,7 +65,7 @@ bool filters_rebuilt(std::string_view ffmpeg_line) {
 }
 
 std::optional<std::pair<int, int>> rebuilt_size(std::string_view ffmpeg_output) {
-    // "... changed to yuv420p(tv, smpte170m), 640x360, unspecified alpha"
+    // Example: "... changed to yuv420p(tv, smpte170m), 640x360, unspecified alpha"
     const std::size_t at = ffmpeg_output.find(rebuild_words);
     if (at == std::string_view::npos) {
         return std::nullopt;
@@ -89,7 +88,7 @@ void FilterRebuild::note(std::string_view ffmpeg_line) {
         height_ = size->second;
         size_known_ = true;
     }
-    rebuilt_ = true;  // last: whoever sees it sees the size
+    rebuilt_ = true;  // Publish last so readers observing rebuilt_ also see the size.
 }
 
 std::optional<std::pair<int, int>> FilterRebuild::size() const {
@@ -101,16 +100,15 @@ std::function<void(std::string_view)> rebuild_watcher(std::shared_ptr<FilterRebu
 }
 
 std::string error_lines_of(std::string_view error_output) {
-    // FFmpeg's levels, each written after a line's context ("[in#0 @ 0x...]
-    // [error] ..."); the first that a line has is its own.
+    // FFmpeg log levels, appearing after the context prefix ("[in#0 @ 0x...] [error] ...").
+    // The earliest level tag on a line determines its severity.
     static constexpr std::array<std::string_view, 9> levels{"[quiet] ", "[panic] ",   "[fatal] ",
                                                             "[error] ", "[warning] ", "[info] ",
                                                             "[verbose] ", "[debug] ", "[trace] "};
-    static constexpr std::size_t shown = 4;  // "-loglevel error" shows the levels up to "[error] "
+    static constexpr std::size_t shown = 4;  // Matches "-loglevel error" (quiet through error).
     std::string kept;
-    // A line without a level goes on the message before it (a metadata
-    // value's later lines in FFmpeg's description of its input), or, before
-    // any, is not FFmpeg's log at all, and may say why it failed.
+    // Lines without a level tag inherit the previous line's severity (e.g., multiline
+    // metadata dumps), or are kept if they appear before any tagged line.
     bool keeping = true;
     while (!error_output.empty()) {
         const std::size_t end = error_output.find('\n');
@@ -135,7 +133,7 @@ std::string error_lines_of(std::string_view error_output) {
             kept.append(line.substr(0, at)).append(line.substr(at + levels[level].size()));
         }
     }
-    // As a failure gives it: without what differs from run to run.
+    // Strip run-varying details (pointers, paths) to match failure output.
     return repeatable_ffmpeg_text(kept);
 }
 
@@ -182,12 +180,13 @@ SizeChangeMarks::SizeChangeMarks(VideoInfo& source, VideoInfo& test) : source_(s
 
 std::optional<std::string> SizeChangeMarks::after(const VideoSizeChanged& changed, const std::string& scale_algorithm) {
     if (const std::optional<std::filesystem::path>& video = changed.video()) {
-        // A video against itself has two FFmpegs of one path: the one not marked yet rebuilt.
+        // When comparing a video against itself, both FFmpeg processes share the same path;
+        // attribute the rebuild to whichever side has not been marked yet.
         const bool the_test = *video == test_.path && (!test_.scaled_to || *video != source_.path);
         VideoInfo* rebuilt = the_test ? &test_ : *video == source_.path ? &source_ : nullptr;
         if (rebuilt != nullptr) {
             if (rebuilt->scaled_to) {
-                return std::nullopt;  // its FFmpeg rebuilt them though it was told to keep them
+                return std::nullopt;  // Already marked, yet FFmpeg still rebuilt the filter graph.
             }
             if (rebuilt == &test_) {
                 test_guessed_ = false;
@@ -196,14 +195,14 @@ std::optional<std::string> SizeChangeMarks::after(const VideoSizeChanged& change
         }
     }
     if (!test_.scaled_to) {
-        test_guessed_ = !source_.scaled_to;  // with the source marked, only the test is left to rebuild
+        test_guessed_ = !source_.scaled_to;  // If source is already marked, only test can have rebuilt.
         return mark(test_, changed.new_size(), scale_algorithm);
     }
     if (!source_.scaled_to) {
-        // With the test video marked, it was the source.
+        // Test is already marked, so the source must be the one that changed.
         std::string found = mark(source_, changed.new_size(), scale_algorithm);
         if (test_guessed_) {
-            test_.scaled_to.reset();  // tried again: it is marked once it rebuilds with the source marked
+            test_.scaled_to.reset();  // Clear the earlier guess; test will be marked if it still rebuilds.
             test_.keeps_its_size = false;
             test_guessed_ = false;
             logger.info(platform::path_text(test_.path.filename()) + ": scored at its own size again; it is " +
@@ -216,7 +215,7 @@ std::optional<std::string> SizeChangeMarks::after(const VideoSizeChanged& change
 
 void SizeChangeMarks::finished() const {
     if (source_.scaled_to) {
-        // As a test video later, it is scaled to its reference.
+        // If this source is later used as a test video, scale it to its reference.
         note_change(source_.path, {.tested_at_its_own_size = false, .keeps_its_size = source_.keeps_its_size});
     }
     if (test_.scaled_to) {

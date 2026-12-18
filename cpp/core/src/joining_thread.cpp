@@ -23,7 +23,7 @@ std::vector<JoiningThread> start_threads(std::size_t count, const std::function<
                            std::string(what) + ": " + std::to_string(threads.size()) + " of " + std::to_string(count) +
                                " threads started: " + error.what());
         } catch (const std::exception&) {
-            // No memory for the line: the work goes on without it.
+            // Ignore allocation failure when logging.
         }
     }
     return threads;

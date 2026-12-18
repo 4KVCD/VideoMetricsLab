@@ -1,4 +1,4 @@
-// A comparison's settings: which of FFmpeg's metrics to calculate, and how (a row's settings in the window).
+// Per-comparison options (metrics, models, scaling, crop, range, leads, and GPU routing).
 #pragma once
 
 #include <array>
@@ -21,24 +21,15 @@
 
 namespace vml {
 
-// The two special model choices: "Auto" (the 4K model for a 4K comparison)
-// and a custom model file.
+// Sentinel model choices for Auto resolution selection and custom model files.
 inline constexpr std::string_view auto_model_choice = "__auto__";
 inline constexpr std::string_view custom_model_choice = "__custom__";
 
-// A resolution test's scaling algorithm (one of `scalers`) unless another is chosen, and the
-// one written nowhere: a test with it has the identity, path and saved files
-// tests had before they had a choice (the Options scaler, bicubic by default;
-// a test saved with another is told apart by its saved scale_algorithm).
+// Default resolution-test scaler (omitted from legacy identities/filenames).
 inline constexpr std::string_view default_resample_scaler = default_scaler;
 
-// What a resolution test scales the reference down to (and back up from): a
-// width, the height following from the reference's shape, and a label
-// ("1080p"); and the scaling algorithm of both steps, which makes the test
-// video, so it is part of what the test is (VmafOptions::scale_algorithm
-// does not apply to it). A resolution test has no second file: both videos
-// are made from the reference during the run, to see what a resolution
-// alone costs.
+// Resolution-test target: downscales the source to `width` (aspect-preserving)
+// and back up using `scaler` to measure scaling loss without a second file.
 struct ResampleTarget {
     int width = 0;
     std::string label;
@@ -47,61 +38,38 @@ struct ResampleTarget {
     bool operator==(const ResampleTarget&) const = default;
 };
 
-// The resolution tests offered, largest first.
+// Standard resolution-test targets (largest first) and custom-width helper.
 const std::vector<ResampleTarget>& resample_target_choices();
-// The test of a width typed: the listed one of that width, with its saved
-// scores, or one named by its width alone, as the height depends on the black
-// bars found in the run ("1002w").
 ResampleTarget resample_target_of_width(int width);
 
-// A made-up path that stands for a second run of the same test video with the other scale direction. Both directions
-// can then be rows of their own, side by side, without one taking the other's saved scores or graph line.
+// Synthetic row paths and suffixes so a single video can appear in multiple
+// rows with distinct scale directions, film-grain modes, or CVVDP displays
+// without colliding in saved scores or graphs.
 std::filesystem::path synthetic_scale_direction_variant_path(const std::filesystem::path& distorted,
                                                              ScaleDirection direction);
-
-// What that path adds to the video's name: " [upscale-distorted-to-source]"
-// or " [downscale-source-to-distorted]".
 std::string_view scale_direction_variant_suffix(ScaleDirection direction);
 
-// A made-up path that stands for a second row of the same test video scored
-// with the other film grain choice ("film [without film grain].mkv"), so that
-// the video can be scored with its film grain and without it side by side.
 std::filesystem::path synthetic_film_grain_variant_path(const std::filesystem::path& distorted, bool with_film_grain);
-
-// What that path adds to the video's name: " [with film grain]" or
-// " [without film grain]".
 std::string_view film_grain_variant_suffix(bool with_film_grain);
 
-// A made-up path that stands for a row scoring CVVDP alone, on another
-// display, for the row of `row_path` ("film [CVVDP on 65-inch TV].mkv"), so
-// that a video's CVVDP on several displays sits side by side. Characters a
-// file name cannot hold are replaced in the display's name: it only names.
 std::filesystem::path synthetic_cvvdp_display_variant_path(const std::filesystem::path& row_path,
                                                            const std::string& display);
-
-// The path of the row `path` scores another display for, when it is a
-// synthetic_cvvdp_display_variant_path; nothing otherwise.
+// Extracts the parent row path from a synthetic CVVDP display variant path, or std::nullopt.
 std::optional<std::filesystem::path> cvvdp_display_variant_parent(const std::filesystem::path& path);
 
-// Which bundled Vship build calculates SSIMULACRA2, Butteraugli and CVVDP on
-// the GPU: Vship-fast, which computes as libjxl and pycvvdp do, or stock Vship:
-// its Vulkan build (5.1.2), or for a GPU whose Vulkan driver has problems its HIP
-// (5.1.1, AMD) or CUDA (5.1.2, NVIDIA) build. Vship-fast's scores differ slightly
-// and are saved and reused apart; stock Vship's three share theirs, as one.
+// Bundled Vship backend build: Vship-fast (Vulkan, matching libjxl/pycvvdp) or
+// stock Vship (Vulkan 5.1.2, HIP 5.1.1, CUDA 5.1.2). Vship-fast scores are
+// cached separately from stock Vship's three builds.
 enum class VshipBuild { fast, stock, hip, cuda };
 inline constexpr std::array<VshipBuild, 4> vship_builds{VshipBuild::fast, VshipBuild::stock, VshipBuild::hip,
                                                         VshipBuild::cuda};
 
-// A build as settings, run files and the command line name it: "vship-fast",
-// "vship", "vship-hip" or "vship-cuda"; and back, any other text being Vship-fast.
+// Serialized tokens ("vship-fast", "vship", "vship-hip", "vship-cuda") and log labels.
 std::string_view vship_build_value(VshipBuild build);
 VshipBuild vship_build_from(std::string_view value);
-// A build's name for the log: "Vship-fast", "Vship 5.1.2", "Vship 5.1.1 HIP" or
-// "Vship 5.1.2 CUDA".
 std::string_view vship_build_label(VshipBuild build);
 
-// Where FFmpeg starts reading each video of a ranged run (ffmpeg_range_seek,
-// gpu_frames.h); none: at the video's start.
+// Optional verified start seeks for each video in a ranged run.
 struct RangeSeeks {
     std::optional<RangeSeek> source;
     std::optional<RangeSeek> distorted;
@@ -109,19 +77,14 @@ struct RangeSeeks {
     bool operator==(const RangeSeeks&) const = default;
 };
 
-// Which of FFmpeg's on/off metrics a comparison asks for: those switched on
-// by an option of their own (FfmpegMetricBinding::bool_option, "compute_"
-// and the key: VMAF, NEG, XPSNR, CAMBI ... and the planes of the YUV
-// metrics), one bit each at the metric's place in the registry (metrics()).
-// Not PSNR and SSIM, which are libvmaf features (VmafOptions::extra_features).
-// VMAF alone by default.
+// Bitset of boolean-switched metrics (FfmpegMetricBinding::bool_option), indexed
+// by position in metrics() (PSNR and SSIM live in VmafOptions::extra_features).
+// Defaults to VMAF on only.
 class MetricSwitches {
 public:
     MetricSwitches();
 
-    // Whether metric `key`, or `metric` (an entry of metrics()), is on, and
-    // switching it. Each throws std::logic_error for a metric with no option
-    // of its own.
+    // Queries or toggles a switched metric (throws std::logic_error for non-switched metrics).
     bool on(std::string_view key) const;
     bool on(const MetricDefinition& metric) const;
     void set(std::string_view key, bool on);
@@ -134,96 +97,74 @@ private:
 };
 
 struct VmafOptions {
-    std::string model = "version=vmaf_v0.6.1";  // the FFmpeg model= value a run uses
-    // What the user chose, from which `model` is worked out.
+    std::string model = "version=vmaf_v0.6.1";  // resolved libvmaf `model=` value
+    // User's model selection used to compute `model`.
     std::string model_choice = std::string(auto_model_choice);
     std::string custom_model_path;
-    std::vector<std::string> extra_features;  // libvmaf features: "name=psnr", "name=float_ssim"
-    int n_threads = 0;                        // 0: let the app decide (every core)
+    std::vector<std::string> extra_features;  // libvmaf features, e.g. "name=psnr", "name=float_ssim"
+    int n_threads = 0;                        // 0 = auto (all cores)
     int n_subsample = 1;
     std::string scale_algorithm = std::string(default_scaler);
     ScaleDirection scale_direction = ScaleDirection::source_to_distorted;
-    // The on/off metrics asked for (VMAF, NEG, XPSNR, CAMBI ... and the
-    // planes); PSNR and SSIM are in extra_features. metric_enabled and
-    // set_metric_enabled read and set either.
+    // Boolean-switched metrics (use metric_enabled() / set_metric_enabled() for all FFmpeg metrics).
     MetricSwitches switches;
-    // VMAF v1's own model: what the user chose, and what a run worked it out
-    // to be ("path=<file>").
+    // VMAF v1 and HDR VMAF model choices and resolved `path=<file>` values.
     std::string model_choice_v1 = std::string(auto_model_choice);
     std::string model_v1;
-    // HDR VMAF's (Netflix's HDR models, which convert both videos to ICtCp
-    // first), the same way.
     std::string model_choice_hdr = std::string(auto_model_choice);
     std::string model_hdr;
-    // The range compared, in range_unit (RangeUnit): from range_start to
-    // range_end, the first second, frame or millisecond past it; range_end 0
-    // compares to the videos' end. Both 0: the whole videos.
+    // Half-open compared range [range_start, range_end) in `range_unit` (0 = EOF).
     long long range_start = 0;
     long long range_end = 0;
     RangeUnit range_unit = RangeUnit::seconds;
-    // Both videos are decoded on the GPU where they can be (each falls back
-    // to software on its own).
+    // Enable GPU hardware video decoding (with per-video software fallback).
     bool gpu_decode = true;
-    // A VVC video decoded on the GPU by vvdec-vulkan where the GPU metrics can take its pictures there
-    // (Settings::vvc_decode_on_gpu; only with gpu_decode, vvdec_wanted).
+    // Enable vvdec-vulkan GPU VVC decoding (requires `gpu_decode`).
     bool vvc_on_gpu = false;
     GpuVendor gpu_vendor = GpuVendor::automatic;
-    // VMAF v0.6.1, NEG and v1 on the GPU when a GPU can score them.
+    // Run VMAF v0.6.1, NEG, and v1 on the GPU when available.
     bool vmaf_on_gpu = true;
-    // CAMBI, CIEDE2000 and MS-SSIM (MS-SSIM YUV with it) on the Vulkan engine's GPU where it scores them, each
-    // chosen apart from VMAF (on_gpu_chosen). Their scores agree with the CPU's, so the choice is no part of a
-    // comparison's identity.
+    // Independent GPU/CPU toggles for Vulkan-offloadable CPU-route metrics
+    // (scores match CPU, so excluded from comparison identity).
     bool cambi_on_gpu = true;
     bool ciede2000_on_gpu = true;
     bool ms_ssim_on_gpu = true;
     VshipBuild vship_build = VshipBuild::fast;
     CropMode crop_mode = CropMode::automatic;
-    // The crops entered by hand, used with CropMode::manual only: what is cut
-    // from each video (none: its full frame).
+    // Manual edge crops (used only when crop_mode == CropMode::manual).
     CropEdges manual_source_crop;
     CropEdges manual_test_crop;
-    // When set, a resolution test (ResampleTarget) instead of a comparison
-    // of two files.
+    // When set, runs a single-file resolution test instead of comparing two files.
     std::optional<ResampleTarget> resample_test;
-    // Not a choice of the user's: set where a run hands its two videos to FFmpeg.
+    // Internal: verified range seeks populated by the runner.
     RangeSeeks range_seeks;
-    // Nor this: the metrics of Vship's that this task's VMAF on the GPU is asked to score beside it, from the pictures
-    // it decodes (MetricTask::vship_beside). A wish: the result has their scores, or why one has none in its
-    // metric_failures. It is none of requested_metrics().
+    // Internal: Vship metrics piggybacking on GPU VMAF's decode pass (not in requested_metrics()).
     std::vector<std::string> vship_beside;
-    CvvdpSettings cvvdp_beside;  // the display CVVDP models there (VmafJob::cvvdp)
-    // Each video's lead. Frames stay the reference's: the range, the
-    // scores, the graphs and the frames shown (frame_range.h's with_leads,
-    // FrameComparison). At most one is above 0 as content alignment sets
-    // them (alignment.h); both 0: frame N with frame N, as always. Part of
-    // the comparison's identity where above 0 (ComparisonRecipe).
+    CvvdpSettings cvvdp_beside;  // CVVDP display model for `vship_beside`
+    // Exact leading frames skipped per video (part of ComparisonRecipe when non-zero).
     Leads leads{};
-    // A lead given as a time (seconds, above 0), at most one: where the test starts in the reference (a sample
-    // cut from it, the reference's), or how far into the test the reference's start comes, roughly. The pair
-    // is lined up by content around it (PairAlignmentRequest::center), which sets the leads above to the
-    // frame. Not part of the comparison's identity: the leads found are.
+    // Approximate lead times (seconds) used to center content alignment search
+    // (not part of comparison identity; resolved into `leads`).
     double source_lead_near = 0.0;
     double test_lead_near = 0.0;
 
     ComparedRange compared_range() const { return {range_start, range_end, range_unit}; }
-    // A range of time, from `start` to `end` in milliseconds (time_range_of).
     void set_time_range(long long start_ms, long long end_ms) {
         set_compared_range(time_range_of(start_ms, end_ms));
     }
-    // The range `range`, in its unit.
     void set_compared_range(const ComparedRange& range) {
         range_start = range.start;
         range_end = range.end;
         range_unit = range.unit;
     }
-    // A time of this range (range_start or range_end, not of frames) in milliseconds.
+    // Converts a time-based range bound (seconds or ms) to milliseconds.
     long long range_time_ms(long long value) const {
         return range_unit == RangeUnit::milliseconds ? value : value * 1000;
     }
     CropChoice crop_choice() const { return CropChoice(crop_mode, manual_source_crop, manual_test_crop); }
-    // The leads the videos are paired with: none in a resolution test, which has one video.
+    // Effective pairing leads (always zero in resolution tests).
     Leads pair_leads() const { return resample_test ? Leads{} : leads; }
-    // The offset (test minus reference) a lead given as a time centres lining up on, at `fps`; nothing without.
+    // Converts approximate lead time into a frame-offset search center (test - source), or std::nullopt.
     std::optional<long long> lead_center(double fps) const {
         if (source_lead_near > 0 && fps > 0) {
             return -std::llround(source_lead_near * fps);
@@ -233,25 +174,20 @@ struct VmafOptions {
         }
         return std::nullopt;
     }
-    // The keys of FFmpeg's metrics these options ask for, in the registry's
-    // order.
+    // Enabled FFmpeg/libvmaf metric keys in registry order.
     std::vector<std::string> requested_metrics() const;
-    // Whether these options ask for one of FFmpeg's metrics.
     bool metric_enabled(std::string_view key) const;
-    // Turns one of FFmpeg's metrics on or off. Throws std::invalid_argument
-    // for a metric that is not FFmpeg's.
+    // Enables or disables an FFmpeg/libvmaf metric (throws std::invalid_argument otherwise).
     void set_metric_enabled(std::string_view key, bool enabled);
-    // These options asking, of the metrics they ask for, only for those `wanted`.
+    // Returns a copy with only the metrics matching `wanted` enabled.
     VmafOptions with_only(const std::function<bool(const std::string& key)>& wanted) const;
-    // Whether metric `key` is set to the GPU: CAMBI, CIEDE2000 and MS-SSIM (with MS-SSIM YUV and its planes) by
-    // their own choice, every other one by VMAF's (vmaf_on_gpu), which VMAF YUV and HDR VMAF follow.
+    // Returns whether `key` is configured to run on the GPU.
     bool on_gpu_chosen(std::string_view key) const;
 
     bool operator==(const VmafOptions&) const = default;
 };
 
-// The GPU/CPU choices apart from VMAF's, which metrics follow by their MetricDefinition::route_choice: each one and its
-// option (Settings keeps the default as default_<option>).
+// Mapping from RouteChoice to the corresponding VmafOptions GPU-toggle member.
 struct MetricGpuRoute {
     RouteChoice choice;
     bool VmafOptions::*on_gpu;
@@ -262,15 +198,11 @@ inline constexpr std::array<MetricGpuRoute, 3> metric_gpu_routes{{
     {RouteChoice::ms_ssim, &VmafOptions::ms_ssim_on_gpu},
 }};
 
-// The metrics switched on by a MetricSwitches bit of their own (VMAF, VMAF
-// NEG, XPSNR, CAMBI ...), in the registry's order: not PSNR and SSIM (libvmaf
-// features, in extra_features), and not the planes, which come with their
-// metric's tick (MetricDefinition::plane_of).
+// Non-plane metric keys controlled by MetricSwitches (excludes PSNR/SSIM and planes).
 const std::vector<std::string_view>& switched_metrics();
 
-// The metrics `options` and `extra` (the metrics FFmpeg does not calculate)
-// tick, in the registry's order: a plane with its metric, as it has no tick
-// of its own (the registry lists a metric before its planes).
+// All enabled metric keys across `options` and `extra` (perceptual metrics),
+// including child planes, in registry order.
 std::vector<std::string> ticked_metrics(const VmafOptions& options, const std::set<std::string>& extra);
 
 }  // namespace vml

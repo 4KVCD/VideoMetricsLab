@@ -25,13 +25,11 @@ namespace {
 
 const app_log::Logger logger("vml.vmaf_gpu");
 
-// A queue of frame buffers between two threads. nullptr in it says that no
-// more will come.
+// Channel passing frame buffers between reader and consumer threads; nullptr signals EOF/stop.
 using BufferQueue = Channel<std::vector<std::uint8_t>*>;
 
-// Fills `size` bytes at `into` from the pipe (read_full). False at the
-// stream's end before the first byte; throws FramesCutError when it ends
-// inside them.
+// Reads `size` bytes into `into`. Returns false on clean EOF before the first byte;
+// throws FramesCutError on a partial read mid-frame.
 bool read_exactly(platform::InboundPipe& pipe, std::uint8_t* into, std::size_t size) {
     const std::size_t filled = pipe.read_full(into, size);
     if (filled == size) {
@@ -59,19 +57,19 @@ struct StreamReader::State {
         }
     }
 
-    std::string name;  // what the pipe's path ends in: "distorted", "reference"
+    std::string name;  // Pipe suffix for logging ("distorted" or "reference")
     platform::InboundPipe pipe;
     std::size_t frame_bytes;
     Framing framing;
-    // The frame being paired and those read ahead.
+    // Frame buffers currently paired plus read-ahead slots.
     std::vector<std::vector<std::uint8_t>> buffers;
-    BufferQueue free;    // buffers to read into; nullptr: stop reading frames
-    BufferQueue pixels;  // frames read; nullptr: the end
+    BufferQueue free;    // Available buffers to fill; nullptr tells the reader to stop.
+    BufferQueue pixels;  // Filled frames ready for pull(); nullptr signals EOF.
     std::atomic<bool> stopped{false};
-    std::atomic<bool> connected{false};  // the wait for a writer is over (InboundPipe::connect)
-    std::atomic<bool> finished{false};   // the reading thread has ended
+    std::atomic<bool> connected{false};  // True once InboundPipe::connect() has returned.
+    std::atomic<bool> finished{false};   // True once the reader thread has exited its loop.
     std::atomic<bool> stopped_while_reading{false};
-    std::exception_ptr error;            // set before the final nullptr in pixels
+    std::exception_ptr error;            // Captured before pushing the final nullptr to pixels.
     std::thread thread;
 };
 
@@ -91,8 +89,8 @@ int StreamReader::take_writer() { return state_->pipe.take_writer(); }
 
 void StreamReader::start() { state_->thread = std::thread([this] { read_frames(); }); }
 
-// The stream is a header line, "YUV4MPEG2 W.. H.. ...\n", then for each frame
-// a "FRAME\n" line and the frame's planes, packed.
+// Reads a YUV4MPEG2 stream: header line ("YUV4MPEG2 ...\n"), followed by "FRAME\n"
+// and packed plane bytes for each frame.
 void StreamReader::read_yuv4mpeg_frames() {
     State& s = *state_;
     std::string header;
@@ -122,8 +120,7 @@ void StreamReader::read_yuv4mpeg_frames() {
     }
 }
 
-// The stream is the frames, one after the other: it ends between two, and a
-// frame cut short is FFmpeg's failure (read_exactly).
+// Reads back-to-back raw frames; a truncated frame throws FramesCutError via read_exactly().
 void StreamReader::read_raw_frames() {
     State& s = *state_;
     while (!s.stopped) {
@@ -150,8 +147,7 @@ void StreamReader::read_frames() {
             } else {
                 read_yuv4mpeg_frames();
             }
-            // The comparison may end before this video does: what FFmpeg
-            // still writes is read and dropped, so that it can finish.
+            // If the comparison ended early, drain remaining pipe data so FFmpeg can exit cleanly.
             std::vector<std::uint8_t> spare(4 * 1024 * 1024);
             while (!s.stopped) {
                 try {
@@ -159,13 +155,12 @@ void StreamReader::read_frames() {
                         break;
                     }
                 } catch (const LibvmafError&) {
-                    break;  // the tail, shorter than the buffer
+                    break;  // Final partial chunk smaller than spare.size().
                 }
             }
         }
     } catch (const FramesCutError& error) {
-        // Which video's FFmpeg stopped mid-frame, for the log: the run
-        // reports the FFmpeg that failed.
+        // Log which stream truncated mid-frame; the caller reports the failing FFmpeg process.
         logger.info("The " + s.name + " pipe: " + error.what());
         s.error = std::current_exception();
     } catch (...) {
@@ -180,7 +175,7 @@ std::vector<std::uint8_t>* StreamReader::pull() {
     State& s = *state_;
     std::vector<std::uint8_t>* frame = s.pixels.get();
     if (frame == nullptr) {
-        s.pixels.put(nullptr);  // the end, for the next pull too
+        s.pixels.put(nullptr);  // Re-enqueue EOF sentinel for any subsequent pull().
         if (s.error) {
             std::rethrow_exception(s.error);
         }
@@ -195,9 +190,7 @@ void StreamReader::drop_rest() { state_->free.put(nullptr); }
 void StreamReader::ffmpeg_ended() {
     State& s = *state_;
     s.pipe.no_writer_will_come();
-    // Again until the reading thread has gone past waiting for a writer,
-    // which it does a moment after it starts: for a named pipe, opened now
-    // and read only after that.
+    // Retry briefly in case the reader thread has not yet entered connect() on the named pipe.
     for (int attempt = 0; attempt < 200 && s.thread.joinable() && !s.connected && !s.finished; ++attempt) {
         s.pipe.no_writer_will_come();
         if (s.connected || s.finished) {

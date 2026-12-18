@@ -1,6 +1,5 @@
-// The soundtrack Video Compare's native playback is timed by: the source video's, across switches between test videos,
-// played by the app itself (FfmpegSoundtrack: FFmpeg's libraries decode it and WASAPI plays it). Its clock, the samples
-// the sound device has played, times the frames.
+// Reference-video soundtrack player and master playback clock for Video Compare
+// (decodes via FFmpeg; outputs via WASAPI on Windows, AudioQueue on macOS).
 #pragma once
 
 #include <QString>
@@ -19,38 +18,33 @@ struct AVChannelLayout;
 
 namespace vml::app {
 
-// The soundtrack as the playback pool uses it.
+// Abstract soundtrack interface consumed by NativePool.
 class Soundtrack {
 public:
     virtual ~Soundtrack() = default;
-    // Its clock (ms from the video's first frame), carried on between the
-    // clock's steps; nothing while it has none.
+    // Interpolated playback clock (ms from first frame), or nullopt if unavailable.
     virtual std::optional<double> poll() = 0;
-    // The clock's own last reading, to judge lag by.
+    // Raw uninterpolated device clock reading (ms) for lag detection.
     virtual std::optional<double> reading_ms() const = 0;
-    // Whether it is ready to play from where it was last sought.
+    // True once prerolled for the latest seek.
     virtual bool ready() const = 0;
-    // Why it cannot play, if it cannot.
+    // Reason audio is unavailable, if failed.
     virtual std::optional<playback::NoSound> failed() const = 0;
-    // It cannot play: it stops.
     virtual void set_failed(const playback::NoSound& why) = 0;
-    // To be tried again after a failure that may pass (its preroll timed
-    // out): it plays once sought and ready.
+    // Clear a transient failure (e.g. preroll timeout) so the next seek/Play retries.
     virtual void clear_failed() = 0;
     virtual int offset_ms() const = 0;
-    // Where the source's first frame is on the file's timeline, so that its
-    // clock counts from it; it seeks to `position_ms` again with it.
+    // Align audio clock to the source's first-frame file offset and re-seek to `position_ms`.
     virtual void set_offset(int first_ms, int position_ms) = 0;
     virtual void set_playing(bool playing) = 0;
     virtual void seek(int position_ms) = 0;
-    // Muted (false), its clock still runs.
+    // Mute/unmute output (clock keeps advancing when muted).
     virtual void set_enabled(bool enabled) = 0;
 };
 
 class FfmpegSoundtrack : public Soundtrack {
 public:
-    // The soundtrack of the video at `path`, from `start_ms`; muted unless
-    // `enabled`.
+    // Play audio from `path` starting at `start_ms` (muted if `!enabled`).
     FfmpegSoundtrack(std::filesystem::path path, int start_ms, bool enabled);
     ~FfmpegSoundtrack() override;
     FfmpegSoundtrack(const FfmpegSoundtrack&) = delete;
@@ -69,59 +63,48 @@ public:
     void set_enabled(bool enabled) override;
 
 private:
-    // The soundtrack played on the thread (native_soundtrack.cpp).
     class Player;
 
     void run();
-    // It cannot play: its clock goes too, so that the frames follow the wall
-    // clock rather than a clock that stopped. With the lock held.
+    // Record failure and clear `clock_ms_` (caller holds `mutex_`) so video falls back to wall clock.
     void fail_locked(const playback::NoSound& why);
-    // Whether the thread is to stop (FFmpeg's reading asks it too).
     bool stopping() const;
     static int interrupted(void* self);
 
     std::filesystem::path path_;
 
-    // Shared with the thread.
+    // State shared with worker thread.
     mutable std::mutex mutex_;
     std::condition_variable changed_;
     bool stop_ = false;
-    std::optional<double> wanted_ms_;  // a seek (the file's timeline) to make
+    std::optional<double> wanted_ms_;  // Pending seek target on file timeline.
     bool want_playing_ = false;
     bool enabled_ = true;
     bool ready_ = false;
     std::optional<playback::NoSound> failed_;
-    // The clock's last reading on the file's timeline (ms), once it has one.
-    std::optional<double> clock_ms_;
+    std::optional<double> clock_ms_;   // Latest device clock reading on file timeline (ms).
 
-    // The window's side: the clock's positions, counted from the source's
-    // first frame.
+    // UI-thread clock state relative to source's first frame.
     SoundtrackClock clock_;
 
     std::thread thread_;
 };
 
 #ifdef __APPLE__
-// The sound device's side on macOS (native_soundtrack.cpp), for its tests.
+// macOS CoreAudio channel-mapping and latency helpers (exposed for tests).
 
-// The channels the soundtrack is played in on a device whose channels carry
-// these CoreAudio labels (AudioChannelLabel), in its order: those labels, for
-// three to eight channels each with a speaker FFmpeg names; none -- stereo,
-// as a stereo device is played -- for any other (unlabelled channels, as
-// the Mac's own devices have, a speaker FFmpeg has no name for, more than
-// eight).
+// Filter CoreAudio channel labels to 3-8 known FFmpeg speakers; returns empty
+// (fall back to stereo) for unlabelled, unknown, duplicate, or >8-channel layouts.
 std::vector<unsigned> soundtrack_output_labels(const std::vector<unsigned>& device_labels);
 
-// FFmpeg's channel (AVChannel) for a CoreAudio speaker label; -1 for none.
+// Map a CoreAudio AudioChannelLabel to AVChannel, or -1 if unsupported.
 int ffmpeg_channel_of(unsigned label);
 
-// The resampler's output layout for a queue in these channels
-// (soundtrack_output_labels): the speakers in the device's order, or stereo
-// for none. The caller uninitialises it (av_channel_layout_uninit).
+// Build a custom AVChannelLayout matching `output` labels (or stereo if empty).
+// Caller must free with av_channel_layout_uninit().
 void soundtrack_output_layout(const std::vector<unsigned>& output, AVChannelLayout* layout);
 
-// How far behind the sound queue's clock the sound is heard: the device's
-// and its output stream's latencies, in frames at the device's `rate`.
+// Combined device + stream output latency in milliseconds at `rate` Hz.
 double output_latency_ms(unsigned device_frames, unsigned stream_frames, double rate);
 #endif
 

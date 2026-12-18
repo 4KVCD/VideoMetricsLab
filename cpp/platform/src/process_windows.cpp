@@ -1,14 +1,9 @@
-// ChildProcess on Windows: CreateProcessW with pipes, in a job object of its
-// own.
+// Windows ChildProcess implementation via CreateProcessW and Job Objects.
 //
-// Each program is put in a job object that ends every process in it when
-// the job's last handle closes (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE). The
-// handle is the app's alone, so the program and whatever it starts end with
-// the app, however the app ends, and terminate() ends them together.
-//
-// Only the program's own pipe ends are handed down to it (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). Handed down by plain
-// inheritance, two programs started at the same moment could each take a copy of the other's pipe, and a reader would
-// then wait for an end of output that never comes.
+// Each child runs in a Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+// so terminate() and parent exit/crash kill the child and all descendants together.
+// Uses PROC_THREAD_ATTRIBUTE_HANDLE_LIST so each child inherits only its own stdio
+// handles, preventing concurrent spawns from leaking pipe handles across children.
 #include "vml/platform/process.h"
 
 #include <algorithm>
@@ -31,7 +26,7 @@ namespace vml::platform {
 
 namespace {
 
-// A Windows handle, closed when it goes.
+// RAII wrapper for a Win32 HANDLE (treats INVALID_HANDLE_VALUE as null).
 class Handle {
 public:
     Handle() = default;
@@ -63,10 +58,9 @@ private:
     throw ProcessError(what + " (Windows error " + std::to_string(GetLastError()) + ")");
 }
 
-// One argument quoted as the Microsoft C run-time reads a command line back
-// into arguments (CommandLineToArgvW): in double quotes when it has a space,
-// a tab or a quote or is empty, with its quotes and the backslashes before
-// them escaped.
+// Quotes one argument using Microsoft CRT CommandLineToArgvW rules: wraps in
+// double quotes if empty or containing whitespace/quotes, and escapes quotes
+// and any immediately preceding backslashes.
 std::wstring quote_argument(const std::wstring& argument) {
     if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
         return argument;
@@ -78,12 +72,12 @@ std::wstring quote_argument(const std::wstring& argument) {
             ++backslashes;
             continue;
         }
-        // Backslashes count double before a quote, which itself is escaped.
+        // Double backslashes immediately before a quote, then escape the quote itself.
         quoted.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
         quoted.push_back(c);
         backslashes = 0;
     }
-    quoted.append(backslashes * 2, L'\\');  // before the closing quote
+    quoted.append(backslashes * 2, L'\\');  // Escape trailing backslashes before closing quote.
     quoted.push_back(L'"');
     return quoted;
 }
@@ -99,13 +93,13 @@ std::wstring command_line(const std::vector<std::string>& arguments) {
     return line;
 }
 
-// A pipe whose write end is handed to the program.
+// Anonymous pipe whose write end is inheritable by the child process.
 struct Pipe {
     Handle read;
     Handle write;
 };
 
-// `bytes` is how much it holds; 0 is the system's size.
+// Creates a pipe with requested buffer size `bytes` (0 = OS default).
 Pipe make_pipe(std::size_t bytes = 0) {
     SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE read = nullptr;
@@ -114,12 +108,12 @@ Pipe make_pipe(std::size_t bytes = 0) {
         fail("a pipe could not be made");
     }
     Pipe pipe{Handle(read), Handle(write)};
-    // Only the write end goes to the program.
+    // Keep the parent's read end non-inheritable.
     SetHandleInformation(pipe.read.get(), HANDLE_FLAG_INHERIT, 0);
     return pipe;
 }
 
-// A job object that ends its processes when its last handle closes.
+// Creates a Job Object configured to kill all member processes on last-handle close.
 Handle make_job() {
     Handle job(CreateJobObjectW(nullptr, nullptr));
     if (!job) {
@@ -133,10 +127,9 @@ Handle make_job() {
     return job;
 }
 
-// The ids of the processes in `job`, in the order they joined it: the
-// program, then what it started.
+// Returns PIDs currently in `job` in join order (root child first, then descendants).
 std::vector<DWORD> job_processes(HANDLE job) {
-    // The two counts, then room for far more ids than a program starts.
+    // Header + room for up to ~254 PIDs, far more than any child subtree spawns.
     std::vector<ULONG_PTR> buffer(256);
     auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(buffer.data());
     if (!QueryInformationJobObject(job, JobObjectBasicProcessIdList, list,
@@ -151,8 +144,7 @@ std::vector<DWORD> job_processes(HANDLE job) {
     return ids;
 }
 
-// Whether the process is a console host (conhost.exe), which Windows starts
-// for each console program: it does no work, so it is not suspended.
+// Returns true if `process` is conhost.exe (skipped during suspend).
 bool is_console_host(HANDLE process) {
     wchar_t path[MAX_PATH];
     DWORD length = MAX_PATH;
@@ -164,15 +156,15 @@ bool is_console_host(HANDLE process) {
     return CompareStringOrdinal(name.data(), static_cast<int>(name.size()), L"conhost.exe", -1, TRUE) == CSTR_EQUAL;
 }
 
-// ntdll's NtSuspendProcess or NtResumeProcess, which suspend or resume every thread of a process at once (Windows
-// documents no call that does); nullptr if ntdll lacks it.
+// Looks up ntdll's undocumented NtSuspendProcess / NtResumeProcess (Windows has
+// no public process-wide suspend API); returns nullptr if unavailable.
 using ProcessCall = LONG(WINAPI*)(HANDLE);
 ProcessCall ntdll_call(const char* name) {
     const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (ntdll == nullptr) {
         return nullptr;
     }
-    // Through void (*)(), which any function type may be cast from and to.
+    // Cast through void (*)() to silence compiler warnings on FARPROC casts.
     return reinterpret_cast<ProcessCall>(reinterpret_cast<void (*)()>(GetProcAddress(ntdll, name)));
 }
 
@@ -181,34 +173,30 @@ ProcessCall ntdll_call(const char* name) {
 struct ChildProcess::State {
     Handle process;
     Handle job;
-    Handle output;  // the program's standard output, read by read_line
+    Handle output;  // Child stdout read handle.
     DWORD id = 0;
-    std::string unread;  // read from the pipe, not yet given as lines
+    std::string unread;  // Buffered stdout bytes read ahead by read_line().
     bool output_ended = false;
-    int output_error = 0;  // output_error()
-    // Marks the output ended after a read that gave nothing (`succeeded`:
-    // ReadFile's answer). A pipe the program closed fails with
-    // ERROR_BROKEN_PIPE, which is no error here.
+    int output_error = 0;  // Win32 error code on failed read (0 on clean EOF).
+    // Marks stdout ended after a 0-byte or failed ReadFile() call.
+    // ERROR_BROKEN_PIPE is normal EOF when the child closes stdout.
     void end_output(BOOL succeeded) {
         const DWORD error = succeeded ? ERROR_SUCCESS : GetLastError();
         output_ended = true;
         output_error = error == ERROR_BROKEN_PIPE ? 0 : static_cast<int>(error);
     }
-    // The processes suspend() has suspended, each once, in that order. The
-    // handles keep their ids from going to other processes meanwhile.
-    // `holds` counts the suspend() calls not yet let go; `hold_mutex` guards
-    // both.
+    // Processes suspended by suspend() in suspension order (open handles pin
+    // their PIDs against recycling) and nested hold count, guarded by hold_mutex.
     std::mutex hold_mutex;
     int holds = 0;
     std::vector<std::pair<DWORD, Handle>> suspended;
-    // The writing end of the program's standard input (stop_by_input), until
-    // ask_to_stop closes it; `asked` once it has, at `asked_time`. Guarded by hold_mutex.
+    // Write end of stop_by_input stdin pipe and ask_to_stop() timestamp (guarded by hold_mutex).
     Handle stop_input;
     bool asked = false;
     std::chrono::steady_clock::time_point asked_time;
 
-    // Standard error, read on a thread of its own so the program never
-    // waits on a full pipe; its end is kept (keep_error_tail).
+    // Background thread draining stderr into error_text (capped by keep_error_tail)
+    // so a verbose child never blocks on a full stderr pipe.
     std::thread error_reader;
     std::mutex error_mutex;
     std::condition_variable error_ended_signal;
@@ -229,16 +217,15 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     if (arguments.empty()) {
         throw ProcessError("no program to start");
     }
-    // The job first: the program starts in it.
+    // Create the Job Object first so CreateProcessW attaches the child atomically.
     Handle job = make_job();
     Pipe output = make_pipe(options.output_pipe_bytes);
     Pipe error = make_pipe();
     Handle input;
     Handle stop_input;
     if (options.stop_by_input) {
-        // Made with neither end inheritable, and only the program's end made so: this process's end must never
-        // reach another program (one started at the same moment, or a restart through QProcess), whose copy would
-        // keep the pipe open after ask_to_stop closed it.
+        // Create both ends non-inheritable, then mark only the child's read end
+        // inheritable so our write end cannot leak to concurrent child spawns.
         SECURITY_ATTRIBUTES own{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
         HANDLE read = nullptr;
         HANDLE write = nullptr;
@@ -259,9 +246,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
         }
     }
 
-    // The three handles the program is given, and no others; and its job, which Windows puts it in as it is
-    // created. (Started suspended and put in its job afterwards, a program started just as this process was ended,
-    // by end_process_now on a Ctrl+C while the videos are read, stayed outside any job, suspended for good.)
+    // Restrict handle inheritance to the three stdio handles and attach the
+    // Job Object atomically at creation (avoiding the CREATE_SUSPENDED race
+    // where end_process_now() on Ctrl+C could leave a suspended orphan outside the job).
     HANDLE handed_down[3] = {input.get(), output.write.get(), error.write.get()};
     HANDLE jobs[1] = {job.get()};
     SIZE_T list_size = 0;
@@ -287,8 +274,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     std::wstring line = command_line(arguments);
     const std::wstring folder = options.working_directory.empty() ? std::wstring() : options.working_directory.wstring();
     PROCESS_INFORMATION started{};
-    // Without a priority class Windows starts it at this process's if that
-    // is Idle or Below normal, else at Normal.
+    // By default Windows inherits Idle/Below Normal priority; override to Normal when requested.
     DWORD flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
     if (options.at_least_normal_priority) {
         const DWORD own = GetPriorityClass(GetCurrentProcess());
@@ -301,9 +287,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     const DWORD start_error = made ? ERROR_SUCCESS : GetLastError();
     DeleteProcThreadAttributeList(attributes);
     if (!made) {
-        // As Python's OSError says it, which the callers' messages carry:
-        // "[WinError 2] The system cannot find the file specified" when
-        // FFmpeg is not where it was looked for.
+        // Format like Python's OSError ("[WinError 2] The system cannot find the file specified").
         std::string reason = std::system_category().message(static_cast<int>(start_error));
         while (!reason.empty() && (reason.back() == '.' || std::isspace(static_cast<unsigned char>(reason.back())))) {
             reason.pop_back();
@@ -321,7 +305,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     state->job = std::move(job);
     state->stop_input = std::move(stop_input);
 
-    // The program has its copies; ours must close, or the pipes never end.
+    // Close parent's copies of child write ends so readers observe EOF when the child exits.
     output.write.reset();
     error.write.reset();
     state->output = std::move(output.read);
@@ -373,7 +357,7 @@ std::size_t ChildProcess::read(void* into, std::size_t bytes) {
     if (bytes == 0) {
         return 0;
     }
-    if (!state_->unread.empty()) {  // what read_line read ahead
+    if (!state_->unread.empty()) {  // Drain bytes buffered by an earlier read_line().
         return take_bytes(state_->unread, into, bytes);
     }
     if (state_->output_ended) {
@@ -417,7 +401,7 @@ bool ChildProcess::ask_to_stop() {
     }
     state_->asked = true;
     state_->asked_time = std::chrono::steady_clock::now();
-    // Every hold let go, the last suspended first (as resume() does): a program held could not read the ask.
+    // Release all suspend holds (LIFO, matching resume()) so the child can read the stop signal.
     if (resume_process != nullptr) {
         for (auto done = state_->suspended.rbegin(); done != state_->suspended.rend(); ++done) {
             resume_process(done->second.get());
@@ -425,9 +409,8 @@ bool ChildProcess::ask_to_stop() {
     }
     state_->suspended.clear();
     state_->holds = 0;
-    // A line, then the end: a copy of the end that reached another process could hold off the end, never the line.
-    // Nothing else is written to the pipe, so the write does not wait. It fails where the program has gone
-    // already, which is fine.
+    // Write a line before closing so the child wakes up even if EOF were delayed;
+    // pipe is otherwise empty so WriteFile never blocks (fails harmlessly if child exited).
     static constexpr char line[] = "stop\n";
     DWORD written = 0;
     WriteFile(state_->stop_input.get(), line, sizeof line - 1, &written, nullptr);
@@ -444,7 +427,7 @@ void ChildProcess::suspend() {
     static const ProcessCall suspend_process = ntdll_call("NtSuspendProcess");
     const std::lock_guard lock(state_->hold_mutex);
     if (state_->asked) {
-        return;  // it is stopping on its own, which held it could not
+        return;  // Already stopping gracefully; do not freeze it.
     }
     ++state_->holds;
     if (suspend_process == nullptr) {
@@ -456,7 +439,7 @@ void ChildProcess::suspend() {
             continue;
         }
         Handle process(OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id));
-        // The id may have gone to another process since the job listed it.
+        // Re-verify job membership in case the PID was recycled after enumeration.
         BOOL in_job = FALSE;
         if (!process || !IsProcessInJob(process.get(), state_->job.get(), &in_job) || !in_job ||
             is_console_host(process.get())) {
@@ -472,7 +455,7 @@ void ChildProcess::resume() {
     static const ProcessCall resume_process = ntdll_call("NtResumeProcess");
     const std::lock_guard lock(state_->hold_mutex);
     if (state_->holds == 0 || --state_->holds > 0) {
-        return;  // not held, or still held by another
+        return;  // Not suspended, or another hold is still active.
     }
     if (resume_process != nullptr) {
         for (auto done = state_->suspended.rbegin(); done != state_->suspended.rend(); ++done) {
@@ -483,8 +466,8 @@ void ChildProcess::resume() {
 }
 
 void ChildProcess::end_at_normal_priority() {
-    // CreateProcess's handle has every right, PROCESS_SET_INFORMATION too.
-    // A program already gone fails both calls, which is fine: it has ended.
+    // Handle from CreateProcessW includes PROCESS_SET_INFORMATION; calls fail
+    // harmlessly if the process has already exited.
     const DWORD priority = GetPriorityClass(state_->process.get());
     if (priority == IDLE_PRIORITY_CLASS || priority == BELOW_NORMAL_PRIORITY_CLASS) {
         SetPriorityClass(state_->process.get(), NORMAL_PRIORITY_CLASS);
@@ -493,16 +476,15 @@ void ChildProcess::end_at_normal_priority() {
 
 std::string ChildProcess::standard_error() {
     std::unique_lock lock(state_->error_mutex);
-    // Once the program has ended its error output ends with it, unless a
-    // program it started still holds the pipe: then what came is enough.
+    // Wait up to 5 s for stderr EOF (guards against a grandchild holding the pipe open).
     state_->error_ended_signal.wait_for(lock, std::chrono::seconds(5), [this] { return state_->error_ended; });
     return universal_newlines(error_tail(state_->error_text));
 }
 
 int ChildProcess::process_id() const { return static_cast<int>(state_->id); }
 
-void start_programs_in_this_group() {}  // a job holds them already
+void start_programs_in_this_group() {}  // Handled by Windows Job Objects.
 
-void end_programs_now() {}  // their jobs end them as this process ends
+void end_programs_now() {}  // Handled by JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
 
 }  // namespace vml::platform

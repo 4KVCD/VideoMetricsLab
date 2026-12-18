@@ -52,10 +52,9 @@ namespace {
 
 // ------------------------------------------------------------------- colours
 
-// The note for a video read without colour tags: that it was read as SDR
-// (colour.h's video_colour's guess), as HDR10 without its tags is too, with
-// the colour matrix the pair is read with (with_shared_matrix): its own, the
-// other video's, or the reference's guess. `source` is the reference.
+// Builds a note for a video without colour tags, explaining that it was assumed to be SDR (via
+// colour.h's `video_colour` and `with_shared_matrix`), using its own matrix, the other video's
+// matrix, or a resolution-based guess from the reference (`source`).
 std::string guessed_colour_note(const VideoInfo& info, const std::string& which, const VideoInfo& source,
                                 const VideoInfo& distorted) {
     const bool reference = &info == &source;
@@ -72,12 +71,11 @@ std::string guessed_colour_note(const VideoInfo& info, const std::string& which,
            "is HDR10, give --colour pq-bt2020.";
 }
 
-// The note for HDR video whose CVVDP modelled the SDR display chosen as the
-// app's default in Settings, or nothing.
+// Returns a note when HDR video is scored by CVVDP with an SDR display preset inherited from Settings.
 std::optional<std::string> sdr_display_note(const CompareArguments& arguments, const VideoInfo& source,
                                             const TestVideo& video, const std::vector<CvvdpDisplayChoice>& displays) {
     const std::optional<VideoColour> colour = colour_of(source);
-    // (a list names its displays: nothing to advise)
+    // A comparison list specifies its own displays, so no advisory note is needed.
     if (std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") == video.metrics.end() || arguments.list ||
         !arguments.cvvdp_displays.empty() || displays.empty() || displays.front().second.display.hdr || !colour ||
         !colour->hdr()) {
@@ -89,9 +87,8 @@ std::optional<std::string> sdr_display_note(const CompareArguments& arguments, c
            " (or another HDR preset, or Automatic in the app's Settings) models an HDR one.";
 }
 
-// The window's warning before SSIMULACRA2 or Butteraugli on the CPU for a
-// long video (MainWindow::confirm_long_cpu_perceptual), as a note: the run
-// goes on, as nothing is asked on the command line.
+// Formats the GUI's long CPU perceptual-scoring warning (`MainWindow::confirm_long_cpu_perceptual`)
+// as a non-blocking CLI note.
 std::string long_cpu_run_note(const LongCpuRun& run) {
     std::string metrics;
     for (const std::string& key : run.keys) {
@@ -104,23 +101,22 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
            " of scoring on a 24-core CPU. Not recommended for over 10 minutes; --range scores a part.";
 }
 
-// Adds the job that calculates what `video` asks for, less what is saved under `cache_folder` (when `use_saved`; a
-// saved comparison's files are recorded there when `save`), looked for with `stream_reads`; with everything saved,
-// takes the saved result and adds none. `setup` is pair_setup's (pair_job.h).
+// Queues a scoring job for `video` covering any requested metrics not already cached under `cache_folder`
+// (when `use_saved` is true). When `save` is true, updates file-location records for older cache entries.
+// If every requested metric is already cached, populates `video.result` directly and queues nothing.
+// `setup` comes from `pair_setup` (pair_job.h).
 void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const PerceptualBackends& backends,
            const CvvdpSettings& cvvdp, bool use_saved, bool save, const std::filesystem::path& cache_folder,
            StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
-    // The request the window makes for a row: what the saved scores are
-    // looked up and saved under, so that the window and vml-cli find each other's.
+    // Build the same request key the GUI uses so CLI and GUI share cached scores.
     const auto on_vship = [&backends](const std::string& key) {
         const auto chosen = backends.find(key);
         return is_perceptual_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
     };
     if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
         std::ranges::any_of(video.metrics, on_vship)) {
-        // Vship-fast's probe, started with the run (start_gpu_checks),
-        // answered first: where only 5.1.2 found a GPU, the request asks for
-        // 5.1.2's scores (vship_build_in_use), which is what is calculated.
+        // Wait for the Vship-fast probe started by `start_gpu_checks` before building the request:
+        // if only Vship 5.1.2 found a GPU, `vship_build_in_use` switches the request to 5.1.2.
         detect_vship_device(VshipBuild::fast, gpu_probes_token());
     }
     video.request = analysis_request(video.options, video.metrics, backends, cvvdp, source, *video.info);
@@ -128,7 +124,7 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Per
         analysis_request(video.options, with_planes(video.metrics), backends, cvvdp, source, *video.info).metrics;
     std::optional<ComparisonResult> saved;
     if (use_saved) {
-        // With PSNR YUV's and SSIM YUV's Y, which let them calculate their U and V alone (keep_exact_lumas).
+        // Also load cached Y planes for PSNR YUV and SSIM YUV so U and V can be computed alone (`keep_exact_lumas`).
         std::vector<MetricRequestSpec> lumas;
         std::copy_if(video.saved_metrics.begin(), video.saved_metrics.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
@@ -136,26 +132,22 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Per
                                      video.request.metrics, video.request.perceptual_backends, lumas, {},
                                      &stream_reads)) {
             saved = std::move(found->first);
-            // The videos as read now, as the window takes them
-            // (on_saved_found): saved scores keep fewer details (the lead-in
-            // the frame counts follow from), and an older version may have
-            // taken the whole file's bitrate. A resolution test's test video
-            // is the reference.
+            // Refresh metadata from the current probe (matching the GUI's `on_saved_found`): older
+            // cache entries lack lead-in metadata or stored container bitrate instead of stream bitrate.
+            // For resolution tests, the test video is the reference itself.
             saved->source_info.take_current_reading(source);
             saved->distorted_info.take_current_reading(*video.info);
-            // Saved by an older version: its files recorded now, so that it
-            // is found when they move (not with --no-save).
+            // Backfill file paths for cache entries saved by an older version so they survive file moves (skipped with --no-save).
             if (save) {
                 record_saved_files(cache_folder, source.path, video.saved_path(), video.request.recipe, &stream_reads);
             }
         }
     }
-    // The saved scores the run keeps, by the window's rule.
+    // Filter cached scores using the same rules as the GUI.
     MetricResultSet kept;
     if (saved) {
-        // A metric set to the GPU keeps a CPU score only without a GPU the
-        // video's Vship build can use; the probe runs only if a score needs
-        // that answer.
+        // A GPU-configured metric reuses a cached CPU score only if no GPU is available for this Vship build;
+        // the probe runs lazily only when a cached score actually requires that check.
         const VshipBuild build = video.options.vship_build;
         kept = kept_scores(
             *saved, video.request.metrics, video.metrics, backends,
@@ -163,10 +155,9 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Per
             colour_tags(source, *video.info));
     }
     if (std::all_of(video.metrics.begin(), video.metrics.end(), [&kept](const std::string& key) { return kept.has(key); })) {
-        // Everything asked for is saved: nothing to run, as the window runs
-        // nothing for a row that has its scores.
+        // All requested metrics are cached: reuse them directly without queuing a job.
         video.result = std::move(saved);
-        drop_planes_not_in(video.result->metric_results, video.metrics);  // a Y loaded for keep_exact_lumas
+        drop_planes_not_in(video.result->metric_results, video.metrics);  // Drop extra Y planes loaded for keep_exact_lumas.
         video.from_cache = true;
         RunFacts facts;
         facts.settings = VideoSettings{source, *video.info, setup.options, video.metrics, backends, cvvdp};
@@ -192,9 +183,8 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Per
 
 }  // namespace
 
-// `info` with the colours --colour gives, when it has no colour tags of its
-// own: the transfer, primaries and matrix, as ffprobe names them. A matrix
-// it does say is kept.
+// Applies --colour overrides (transfer, primaries, and matrix in ffprobe naming) when `info` has no
+// colour tags of its own. Preserves an existing colour matrix tag if present.
 VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour) {
     if (!colour || has_colour_tags(info)) {
         return info;
@@ -218,8 +208,8 @@ VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& 
     return info;
 }
 
-// The note for a video whose result scaled one picture to the other's by a
-// few lines (near_miss_crop): crops a few lines apart. None otherwise.
+// Returns a note if one video was scaled by only a few lines to match the other (`near_miss_crop`),
+// indicating slightly mismatched crops. Returns std::nullopt otherwise.
 std::optional<std::string> near_miss_note(const TestVideo& video) {
     if (!video.result) {
         return std::nullopt;
@@ -238,9 +228,8 @@ std::optional<std::string> near_miss_note(const TestVideo& video) {
            "If the test video was cropped otherwise, give both crops: --source-crop and --test-crop T:B:L:R";
 }
 
-// The note for a video whose encode was cut a few lines off the reference's
-// picture (compared_picture_shift): what it kept of the bars and lacks of the
-// picture, side by side. None otherwise.
+// Returns a note if the test video's crop was shifted by a few lines relative to the reference
+// (`compared_picture_shift`), detailing which black-bar lines were kept and which picture lines are missing.
 std::optional<std::string> shifted_crop_note(const TestVideo& video) {
     if (!video.result || video.options.resample_test) {
         return std::nullopt;
@@ -271,8 +260,7 @@ std::optional<std::string> shifted_crop_note(const TestVideo& video) {
 
 namespace {
 
-// The note for a video read with the other's colour tags, `lender`'s
-// (with_shared_colours).
+// Builds a note explaining that an untagged video borrowed its colour tags from `lender` (`with_shared_colours`).
 std::string taken_colour_note(const VideoInfo& lender, const std::string& which, const std::string& other) {
     return which + " has no colour tags, so it was taken to have " + other + "'s (transfer " + lender.color_transfer +
            ", primaries " + lender.color_primaries +
@@ -280,7 +268,7 @@ std::string taken_colour_note(const VideoInfo& lender, const std::string& which,
            "those.";
 }
 
-// Whether looking for `video`'s film grain failed (scan_stream_start).
+// Returns true if film-grain detection (`scan_stream_start`) failed on a codec that can carry film grain.
 bool film_grain_not_known(const VideoInfo& video) {
     const std::string codec = ascii_lower(video.codec_name);
     return !video.film_grain && (codec == "h264" || codec == "hevc" || codec == "vvc" || codec == "av1");
@@ -290,11 +278,8 @@ bool film_grain_not_known(const VideoInfo& video) {
 
 namespace {
 
-// What the command could ask for when the two videos last differently: the
-// end that compares to the shorter video's end, its last second partial
-// (end_second_of), from the range's start where it has one (a range with
-// no end is all it can have here), or any part of both. A range of frames
-// ends at the shorter video's last frame.
+// Suggests CLI flags (--duration, --range, or --frames) to compare up to the shorter video's end
+// when reference and test durations differ.
 std::string different_durations_hint(const VideoInfo& source, const VideoInfo& test, const ComparedRange& range) {
     if (source.fps <= 0 || source.duration <= 0 || test.duration <= 0) {
         return " Here: --duration SECONDS, --range START-END or --frames FIRST-LAST.";
@@ -304,7 +289,7 @@ std::string different_durations_hint(const VideoInfo& source, const VideoInfo& t
         return " Here: --frames " + std::to_string(range.start) + "-" + std::to_string(shorter_frames - 1) +
                " compares to the shorter video's last frame.";
     }
-    // The range's start as --range reads it: whole seconds, or seconds to the millisecond (11.5).
+    // Format range start as --range expects: whole seconds or decimal seconds down to milliseconds.
     std::string start = std::to_string(range.start);
     if (range.in_milliseconds()) {
         std::string decimals = std::to_string(1000 + range.start % 1000).substr(1);
@@ -342,7 +327,7 @@ std::optional<VideoInfo> ComparisonPlanner::read_test(const std::filesystem::pat
         video.error_code = codes::unreadable;
         return std::nullopt;
     }
-    try {  // the crops given, refused before anything runs where they cannot be cut
+    try {  // Reject invalid manual crops before queuing any jobs.
         box_from_edges(source_crop, source_, "the reference");
         box_from_edges(test_crop, *video.info, platform::path_text(path.filename()));
     } catch (const CropEntryError& error) {
@@ -350,7 +335,7 @@ std::optional<VideoInfo> ComparisonPlanner::read_test(const std::filesystem::pat
         command_wrong = error.what();
         return std::nullopt;
     }
-    // Read once: each way it is compared is a video of its own from here.
+    // Remove the temporary entry now that probing succeeded; each comparison variant gets its own TestVideo.
     VideoInfo info = *std::move(video.info);
     videos.pop_back();
     return info;
@@ -361,12 +346,12 @@ void ComparisonPlanner::plan(const std::filesystem::path& path, const std::funct
     const std::optional<VideoInfo> info =
         read_test(path, read, arguments_.source_crop.value_or(CropEdges{}), arguments_.test_crop.value_or(CropEdges{}));
     if (!info) {
-        list.entries.push_back(entry_for(path));  // compared again, it is refused again
+        list.entries.push_back(entry_for(path));  // Keep in the list so replaying it reports the same refusal.
         return;
     }
     for (ComparisonEntry& entry : entries_of(path, *info)) {
-        // The film grain choice it is read with (--film-grain, else Settings'),
-        // held by the entry, so that the list is scored alike on any computer.
+        // Persist the resolved film-grain setting (--film-grain or Settings) in the entry so the list
+        // produces identical comparisons on any machine.
         if (!entry.with_film_grain) {
             entry.with_film_grain = info->with_film_grain;
         }
@@ -392,8 +377,7 @@ void ComparisonPlanner::add_and_plan(const ComparisonEntry& entry, const VideoIn
 
 void ComparisonPlanner::plan_listed(const ComparisonEntry& entry, const VideoInfo* info,
                                     const std::optional<std::string>& width_note, const std::string& ffmpeg) {
-    // (a resolution test's CVVDP on another display is still a resolution
-    // test: it is the display entry, planned with the test it is for)
+    // A CVVDP display variant of a resolution test is still handled as a display entry paired with its parent test.
     if (entry.cvvdp_display_of) {
         plan_other_display(entry, ffmpeg);
     } else if (entry.options.resample_test) {
@@ -406,7 +390,7 @@ void ComparisonPlanner::plan_listed(const ComparisonEntry& entry, const VideoInf
 void ComparisonPlanner::plan_list(const ComparisonList& given, const std::function<CommandRead(std::size_t)>& read,
                                   const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg) {
     list = given;
-    std::map<std::filesystem::path, std::optional<VideoInfo>> infos;  // each video's, as read once
+    std::map<std::filesystem::path, std::optional<VideoInfo>> infos;  // Cached probe results per unique video path.
     for (const ComparisonEntry& entry : given.entries) {
         const VideoInfo* info = nullptr;
         if (!entry.options.resample_test && !entry.cvvdp_display_of) {
@@ -423,7 +407,7 @@ void ComparisonPlanner::plan_list(const ComparisonList& given, const std::functi
                 }
             }
             if (!found->second) {
-                continue;  // its video is not compared, said once
+                continue;  // Probe already failed and recorded an error for this video.
             }
             info = &*found->second;
         }
@@ -438,8 +422,7 @@ ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) 
     entry.metrics = asked_;
     entry.backends = backends_;
     if (displays_.empty()) {
-        // Automatic: the reference's display, once it is read as compared
-        // (with the test video's colour tags where it has none).
+        // Automatic display selection defers until the reference has any borrowed colour tags applied.
         entry.cvvdp_automatic = true;
         entry.cvvdp.resize_to_display = arguments_.cvvdp_fill;
     } else {
@@ -449,12 +432,9 @@ ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) 
     return entry;
 }
 
-// The comparisons of `info`'s video: its own, and with --scale-to both a
-// video of another size also the other way, and with --film-grain both a
-// video whose grain can be scored either way also with the other choice
-// (each way of both, with both), as the window's "Test both directions"
-// and film grain twin rows: in the order compared, its own, its twin, the
-// other direction, that one's twin.
+// Expands a test video into all requested comparison entries: the base entry, plus opposite scale
+// direction (--scale-to both) and/or opposite film-grain mode (--film-grain both), matching the GUI's
+// "Test both directions" and film-grain twin rows in order: base, base twin, opposite, opposite twin.
 std::vector<ComparisonEntry> ComparisonPlanner::entries_of(const std::filesystem::path& path, const VideoInfo& info) {
     std::vector<ComparisonEntry> entries{entry_for(path)};
     if (arguments_.scale_to == "both") {
@@ -480,9 +460,7 @@ std::vector<ComparisonEntry> ComparisonPlanner::entries_of(const std::filesystem
 
 namespace {
 
-// What `entry`'s name adds to its file's, as the reports name it: the other
-// scale direction's, then the other film grain choice's (" [without film
-// grain]").
+// Builds the report suffix identifying a variant entry (scale direction, then film-grain twin).
 std::string variant_suffix(const ComparisonEntry& entry) {
     std::string variant;
     if (entry.scale_direction_pinned) {
@@ -494,7 +472,7 @@ std::string variant_suffix(const ComparisonEntry& entry) {
     return variant;
 }
 
-// `video` is not compared, `entry`'s comparison being refused with `why`.
+// Records `video` as refused with reason `why`, appending a duration-mismatch hint when applicable.
 void refuse(TestVideo& video, const ComparisonEntry& entry, const std::string& why) {
     video.error = why;
     video.error_code = codes::not_comparable;
@@ -526,7 +504,7 @@ VmafOptions with_queued_part(VmafOptions options, const VmafOptions& asked, cons
     return options;
 }
 
-// Plans `entry`, its video read as `info`.
+// Plans `entry` using its already-probed metadata `info`.
 void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo& info, const std::string& ffmpeg) {
     TestVideo& video = videos.emplace_back();
     video.path = entry.identity_path();
@@ -536,9 +514,8 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
     }
     video.variant = variant_suffix(entry);
     video.source = source_;
-    // Each video keeps its own tags, as the window keeps them: the engine
-    // reads an untagged one with the other's (with_shared_colours), and its
-    // scores are saved under its own.
+    // Keep each video's original tags so scores are cached under them; the engine borrows tags from
+    // the other video at scoring time (`with_shared_colours`).
     if (!arguments_.colour) {
         if (!has_colour_tags(*video.info) && has_colour_tags(source_)) {
             video.colours_taken = "the test video";
@@ -546,9 +523,8 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
             video.colours_taken = "the reference";
         }
     }
-    // A raw test stream's scores are saved under the rate it was read at
-    // (ComparisonRecipe::test_rate); a raw reference's are not, nor a raw YUV
-    // file's, read at a size and pixel format the saved scores do not know.
+    // Raw test streams cache under their assumed rate (`ComparisonRecipe::test_rate`), but raw
+    // references, raw YUV files (size/pix_fmt not in the cache key), and --colour overrides are not cached.
     video.save_scores = !arguments_.colour && !source_.timed_raw && video.info->format_name != "rawvideo";
     note_argument_use(*video.info);
     test_video_read_ = true;
@@ -557,8 +533,8 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
     }
     std::optional<ComparisonEntry> aligned;
     const bool aligning = arguments_.align.value_or(settings_.align_by_content);
-    // Leads given in frames (--source-lead, --test-lead) say how the two line up: no check. A lead given as a
-    // time says roughly where: checked around it, whatever the lengths and --align, as asked.
+    // Exact frame leads (--source-lead/--test-lead) skip alignment checks; time-based leads trigger
+    // a search centered around the given time regardless of duration match or --align.
     const bool near = entry.options.lead_center(source_.fps).has_value();
     if (progress_ != nullptr && !entry.options.resample_test &&
         (near ? entry.options.compared_range().whole()
@@ -579,8 +555,7 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
 
 std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video, const ComparisonEntry& entry,
                                                                 const std::string& ffmpeg) {
-    // Said as it starts (the check may take a while: whole films are read where their frames'
-    // numbers cannot be proved from a seek); what it found is said as the video's note or error.
+    // Emit progress before starting because alignment may read whole videos if seeks cannot prove frame numbers.
     const std::string name = name_of(video.path);
     progress_->message(name + ": " + alignment_check_note(source_, *video.info));
     if (progress_->jsonl()) {
@@ -600,7 +575,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     request.center = entry.options.lead_center(source_.fps);
     request.gpu_decode = entry.options.gpu_decode;
     request.gpu_vendor = entry.options.gpu_vendor;
-    // Ends with the check, whichever way: back outside the run.
+    // RAII guard marking the run stage as active while alignment runs.
     struct InRun {
         std::atomic<RunStage>* stage;
         explicit InRun(std::atomic<RunStage>* at) : stage(at) {
@@ -618,7 +593,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     };
     try {
         if (cancel_.cancelled()) {
-            throw Cancelled();  // cancelled during an earlier video's check: no more
+            throw Cancelled();  // Cancelled during an earlier video's alignment check; stop immediately.
         }
         const InRun in_run(stage_.get());
         const PairAlignment found = check_pair_alignment(request, cancel_);
@@ -632,7 +607,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
                               {"message", found.message},
                               {"from_saved", found.from_saved}});
         }
-        // What it found is the video's note or error, said with the others' once they are planned.
+        // Record the alignment outcome as a video note or error for later reporting.
         if (found.common) {
             ComparisonEntry common = entry;
             common.options.set_compared_range(*found.common);
@@ -641,13 +616,13 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
             return common;
         }
         video.error = found.message + lead_hint(found.alignment);
-        // Not sure, but what matched matched from the start: the user may score the common length.
+        // Alignment was inconclusive, but matched frames started at frame 0; suggest scoring the common prefix.
         if (const std::optional<ComparedRange> anyway =
                 common_length_range(found.alignment, source_, *video.info)) {
             video.error += " On the command line: --frames 0-" + std::to_string(anyway->end - 1) + ".";
         }
     } catch (const Cancelled&) {
-        // Cancelled (Ctrl+C, --timeout): this video is not compared, and the run that follows ends at once.
+        // Cancelled via Ctrl+C or --timeout; skip this video and let the run exit.
         video.error = "Its length differs from the reference's, and lining them up was cancelled.";
     } catch (const WholeReadNeeded& error) {
         video.error = std::string("Its length differs from the reference's, and it isn't lined up: ") + error.what() +
@@ -664,13 +639,12 @@ void ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
     const Size reference(source_.width, source_.height);
     const ComparisonEntry base = entry_for(source_.path);
     for (const auto& [width, scaler] : arguments_.resolution_tests) {
-        // As the window's dialog takes a width: even, within the widths
-        // this reference can have, which may not be the one typed.
+        // Clamp requested width to an even value within the reference's valid range, matching the GUI dialog.
         const ResolutionTest test = resolution_test_entry(base, source_, width, scaler);
         const ComparisonEntry& entry = test.entry;
         if (std::ranges::any_of(list.entries,
                                 [&entry](const ComparisonEntry& other) { return other.path == entry.path; })) {
-            continue;  // another width given that is tested at the same one
+            continue;  // Another requested width clamped to the same tested width.
         }
         std::optional<std::string> width_note;
         if (test.tested != width) {
@@ -699,8 +673,7 @@ void ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry, const
     if (width_note) {
         video.note(codes::resolution_test_width, *width_note);
     }
-    // Saved as the reference's own scores are kept: not those read with
-    // --colour, nor of a raw stream or raw YUV file.
+    // Match reference caching rules: skip saving for --colour overrides, raw streams, and raw YUV files.
     video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
     if (!choose_metrics(video, entry)) {
         return;
@@ -724,7 +697,7 @@ std::vector<TestVideo*> ComparisonPlanner::job_targets() {
 
 bool ComparisonPlanner::choose_metrics(TestVideo& video, const ComparisonEntry& entry) const {
     add_film_grain_notes(video);
-    video.metrics = with_metric_inputs(entry.metrics);  // VMAF with VMAF YUV, which is made from its score
+    video.metrics = with_metric_inputs(entry.metrics);  // Include VMAF when VMAF YUV needs its luma score.
     leave_out_unavailable(video, entry.options);
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";
@@ -738,12 +711,9 @@ bool ComparisonPlanner::choose_metrics(TestVideo& video, const ComparisonEntry& 
     return true;
 }
 
-// The metrics of `video` that cannot be calculated with `options` left out
-// (metric_unavailable), each as its reason is told: CVVDP's (--subsample
-// above 1, no GPU its Vship build can use) a failure of the run where it was
-// asked for by name, a note where the settings tick it; HDR VMAF's (a pair
-// that is not PQ, a resolution test) "not applicable", however it was asked
-// for: the other metrics are the video's (metric_not_applicable).
+// Removes metrics that cannot run with `options` (`metric_unavailable`). CVVDP unavailability
+// (subsampling or no GPU) is a failure when requested explicitly, or a note when inherited from Settings.
+// HDR VMAF on non-PQ content or resolution tests is always marked not applicable without failing the video.
 void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOptions& options) const {
     const auto vship_usable = [](VshipBuild build) {
         return detect_vship_device(build, gpu_probes_token()).first.has_value();
@@ -786,9 +756,7 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
     }
 }
 
-// What the reader should know about how the colours were read, where a
-// perceptual metric depends on them: a video's taken from the other video,
-// or guessed.
+// Adds notes explaining borrowed or guessed colour tags when any perceptual metric is enabled.
 void ComparisonPlanner::add_colour_notes(TestVideo& video) const {
     if (arguments_.colour ||
         std::none_of(video.metrics.begin(), video.metrics.end(), [](const std::string& key) {
@@ -798,7 +766,7 @@ void ComparisonPlanner::add_colour_notes(TestVideo& video) const {
     }
     const struct {
         const VideoInfo* info;
-        const VideoInfo* lender;  // the other video
+        const VideoInfo* lender;  // The other video in the pair.
         const char* which;
         const char* other;
     } sides[] = {{&video.source, &*video.info, "the reference", "the test video"},
@@ -812,11 +780,11 @@ void ComparisonPlanner::add_colour_notes(TestVideo& video) const {
     }
 }
 
-// Film grain asked for but left out (FilmGrainScoring::why_without).
+// Adds notes when film-grain detection failed or requested film grain was omitted (`FilmGrainScoring::why_without`).
 void ComparisonPlanner::add_film_grain_notes(TestVideo& video) const {
     const std::pair<const VideoInfo*, const char*> sides[] = {{&video.source, "the reference"},
                                                               {&*video.info, "the test video"}};
-    // A resolution test's test video is the reference.
+    // Resolution tests compare the reference against itself, so only inspect the reference once.
     for (const auto& [info, which] : std::span(sides).first(video.resample_test ? 1 : 2)) {
         if (film_grain_not_known(*info)) {
             video.note(codes::film_grain_unknown, std::string("the film grain of ") + which +
@@ -880,19 +848,15 @@ std::vector<std::string> ComparisonPlanner::unused_argument_notes() const {
     return notes;
 }
 
-// Queues the job that compares `video`, checked against the reference first,
-// unless everything is saved. `ffmpeg` is asked which decoders this PC has,
-// where a video may be decoded on the GPU. Throws when the two videos cannot
-// be compared as asked.
+// Validates `video` against its reference and queues a scoring job unless all metrics are cached.
+// `ffmpeg` is used to probe available GPU decoders when needed. Throws if the pair cannot be compared.
 void ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& asked, const ComparisonEntry& entry,
                                    const std::string& ffmpeg) {
     video.options = options_for_metrics(entry.options, video.metrics);
-    // Its options with the model resolved go to the job; video.options
-    // (none) stay what its saved scores are looked up by.
+    // Pass options with resolved models to the job; keep `video.options` unresolved for cache lookup.
     PairSetup setup = pair_setup(video.source, *video.info, video.options, video.metrics, ffmpeg);
     const bool cvvdp = std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") != video.metrics.end();
-    // By the reference as it is read here: with the test video's tags where
-    // it has none, or --colour's.
+    // Pick the automatic CVVDP display from the reference as read (including any borrowed or --colour tags).
     const CvvdpDisplayChoice display = entry.cvvdp_automatic
                                            ? display_for({}, video.source, entry.cvvdp.resize_to_display)
                                            : CvvdpDisplayChoice(entry.cvvdp_preset, entry.cvvdp);
@@ -910,11 +874,8 @@ void ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& aske
     }
 }
 
-// CVVDP on a further display (cvvdp_display_entry): a comparison of its own,
-// of CVVDP alone, named and saved as the video of the entry it is for, where
-// that one's CVVDP is queued (not where it failed or left CVVDP out), and over
-// the same part of it. One that cannot be compared as asked says so, and fails
-// alone.
+// Plans an additional CVVDP-only display comparison (`cvvdp_display_entry`) linked to its parent entry
+// (skipped if the parent failed or omitted CVVDP), reusing the parent's aligned range/leads.
 void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const std::string& ffmpeg) {
     const auto parent = cvvdp_queued_.find(*entry.cvvdp_display_of);
     if (parent == cvvdp_queued_.end()) {
@@ -938,7 +899,7 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const s
         other.options = options_for_metrics(
             with_queued_part(entry.options, parent->second.asked, parent->second.queued), other.metrics);
         PairSetup setup = pair_setup(other.source, *other.info, other.options, other.metrics, ffmpeg);
-        setup.share_decode = false;  // CVVDP alone: nothing decoded for another metric to share
+        setup.share_decode = false;  // CVVDP runs alone here, so there is no other metric to share decode with.
         queue(other, other.source, std::move(setup), entry.backends, entry.cvvdp, reads_saved(other), save_,
               cache_folder_, stream_reads_, jobs);
     } catch (const std::exception& error) {

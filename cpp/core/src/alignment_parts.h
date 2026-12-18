@@ -1,6 +1,5 @@
-// What the files of alignment.h, alignment_reader.h and aligner.h share. Private to
-// vml_core: in a namespace of its own, so that no name here meets another file's own
-// helper of the same name.
+// Shared internal helpers for alignment.h, alignment_reader.h, and aligner.h.
+// Private to vml_core.
 #pragma once
 
 #include <functional>
@@ -22,7 +21,7 @@ inline std::string time_text(long long frame, double fps) {
 
 inline bool trusted(const WindowMatch& match) { return match.verdict == WindowMatch::Verdict::trusted; }
 
-// alignment_matching.cpp: frames of a read as a read of them alone gives them.
+// Defined in alignment_matching.cpp: extracts a frame slice from a cached read.
 std::optional<Fingerprints> cut_frames(const Fingerprints& whole, long long first, long long end,
                                        const std::function<bool(const Fingerprints&)>& enough = nullptr);
 

@@ -20,13 +20,12 @@
 namespace vml {
 namespace {
 
-// H.273's transfer codes that libjxl's tools treat as absolute light.
+// H.273 transfer codes treated as absolute luminance by libjxl.
 constexpr int pq_transfer = 16;
 constexpr int hlg_transfer = 18;
 
-// The engines' reading of a picture tagged with `colour`. Every colour that
-// video_colour gives has one (jxl_linear.cpp covers all its transfers and
-// primaries).
+// Builds the linear-RGB converter for `colour` (jxl_linear.cpp covers all
+// transfers and primaries returned by video_colour).
 JxlLinearRgb reading_of(const VideoColour& colour) {
     std::optional<JxlLinearRgb> reading =
         JxlLinearRgb::make(colour.transfer, colour.primaries, Ssimulacra2::fused_multiply_add());
@@ -37,14 +36,13 @@ JxlLinearRgb reading_of(const VideoColour& colour) {
     return *reading;
 }
 
-// What the run says when the engines cannot get the memory a picture size
-// needs, when they are built or as a thread's rows grow while scoring.
+// Error reported when allocation fails during setup or per-thread scratch growth.
 PerceptualRunError out_of_memory(std::size_t width, std::size_t height) {
     return PerceptualRunError("There is not enough memory to score " + std::to_string(width) + "x" +
                               std::to_string(height) + " pictures with SSIMULACRA2 or Butteraugli.");
 }
 
-// What the run says when an engine's thread cannot start.
+// Error reported when worker threads cannot be created.
 PerceptualRunError no_thread(const std::system_error& error) {
     return PerceptualRunError(std::string("SSIMULACRA2 or Butteraugli could not start its threads: ") + error.what());
 }
@@ -53,11 +51,10 @@ PerceptualRunError no_thread(const std::system_error& error) {
 
 float butteraugli_intensity_of(const VideoColour& source, const VideoColour& test) {
     if (!source.hdr() && !test.hdr()) {
-        // The app ran the tool with --intensity_target for SDR pairs.
+        // SDR pairs use the configured intensity target (matching --intensity_target).
         return static_cast<float>(butteraugli_intensity_nits);
     }
-    // Without it, the tool takes the first picture's (the source's) for PQ
-    // and HLG, and 80 otherwise (butteraugli_main.cc).
+    // HDR pairs match butteraugli_main.cc: use the source's target for PQ/HLG, else 80 nits.
     if (source.transfer == pq_transfer || source.transfer == hlg_transfer) {
         return reading_of(source).intensity_target();
     }
@@ -67,7 +64,7 @@ float butteraugli_intensity_of(const VideoColour& source, const VideoColour& tes
 double as_printed_by_ssimulacra2(double score) {
     std::array<char, 64> printed{};
     std::snprintf(printed.data(), printed.size(), "%.8f", score);
-    // Windows prints a NaN as "-nan(ind)", which is no number to python_float
+    // Windows formats NaN as "-nan(ind)", which python_float rejects.
     const std::optional<double> rounded = python_float(printed.data());
     if (!rounded || !std::isfinite(*rounded)) {
         throw PerceptualRunError(std::string("ssimulacra2 did not produce a numeric score: ") + printed.data());
@@ -88,9 +85,7 @@ struct CpuPairScorer::State {
         return as_printed_by_ssimulacra2(ssimulacra2->score(source.data(), test.data(), width * 3));
     }
 
-    // Butteraugli's score as the tool route takes it from the tool's map
-    // file, which holds the bottom row first: the order sets the 3-norm's
-    // last bits.
+    // Accumulate 3-norm bottom-to-top to match libjxl's PFM map order down to the last bit.
     double butteraugli_score() {
         const std::vector<float>& map = butteraugli->distortion_map(source.data(), test.data(), width * 3);
         return butteraugli_norm3_top_row_first(std::span<const float>(map), width, &*butteraugli);
@@ -141,7 +136,7 @@ std::vector<double> CpuPairScorer::score() {
             values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score() : s.butteraugli_score());
         }
     } catch (const std::bad_alloc&) {
-        throw out_of_memory(s.width, s.height);  // a thread's scratch rows could not grow
+        throw out_of_memory(s.width, s.height);  // per-thread scratch growth failed
     }
     return values;
 }

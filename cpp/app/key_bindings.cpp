@@ -41,15 +41,12 @@ MouseBindings& mouse_in_use() {
 
 bool window_wide(KeyGroup group) { return group == KeyGroup::window || group == KeyGroup::tabs; }
 
-// Whether keys of the two groups would work in one place.
+// Returns true if two groups have overlapping scopes (same group or either is window-wide).
 bool same_place(KeyGroup one, KeyGroup other) { return one == other || window_wide(one) || window_wide(other); }
 
-// `bindings` without a key two actions would share where both work, or one
-// refused: a default a later version gave a key the user bound elsewhere, or
-// a settings file edited by hand. Two actions with one key would have Qt fire
-// neither. The user's own keys are kept first, in the table's order; then
-// the others' defaults, less a key taken, which leaves that action changed.
-// Each key left out is logged.
+// Resolves conflicts and refused keys in `bindings` (e.g. after a new default
+// collides with a user binding, or a hand-edited settings.json). User overrides
+// win over defaults; any default stripped from an action becomes an explicit override.
 KeyBindings without_clashes(KeyBindings bindings) {
     std::vector<std::pair<KeyGroup, QKeySequence>> kept;
     const auto taken = [&kept](KeyGroup group, const QKeySequence& keys) {
@@ -90,11 +87,8 @@ KeyBindings without_clashes(KeyBindings bindings) {
 }  // namespace
 
 const std::vector<KeyAction>& key_actions() {
-    // Windows' usual keys where there is one (Ctrl+O to open, F1 for help,
-    // Ctrl+, for settings), F5 to start as Visual Studio and many encoders
-    // do, with Shift+F5 to stop it and F6 beside it to pause. Video Compare:
-    // a player's (Space, the arrows); frame steps on , and . as mpv's; the
-    // worst frames on Page Up and Page Down, as a player's chapters.
+    // Standard desktop conventions (Ctrl+O, F1, Ctrl+,), IDE/encoder run keys
+    // (F5/Shift+F5/F6), and mpv-style Video Compare bindings (Space, arrows, ','/'.', PgUp/PgDn).
     static const std::vector<KeyAction> all{
         {"add_videos", KeyGroup::window, N_("Add files"), {key(Qt::CTRL | Qt::Key_O)}},
         {"choose_reference", KeyGroup::window, N_("Choose the reference"), {key(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}},
@@ -193,8 +187,7 @@ QString group_text(KeyGroup group) {
 }
 
 QString group_where(KeyGroup group) {
-    // The graphs' keys work once a graph has the focus, on three tabs; the
-    // other headings say where theirs work.
+    // Only Graphs spans multiple tabs and needs a scope subtitle.
     return group == KeyGroup::graphs
                ? app::tr("Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached "
                          "with Tab")
@@ -203,10 +196,8 @@ QString group_where(KeyGroup group) {
 
 std::vector<FixedKey> fixed_keys() {
     const auto text = [](std::initializer_list<QKeySequence> keys) { return keys_text(std::vector(keys)); };
-    // Worst Frames' lists take both Return and the keypad's Enter: named as
-    // the Shortcuts page's own text names the key in each language ("press
-    // Enter or F2"), which Qt's key names don't always match (German's
-    // "Enter" against the page's "Eingabe").
+    // Use our own translated "Enter" rather than Qt's key name so it matches
+    // the Shortcuts page text in every language (e.g. German "Eingabe").
     const QString enter = app::tr("Enter");
     return {
         {KeyGroup::window, text({next_tab_keys(false), next_tab_keys(true)}), app::tr("Next or previous tab")},
@@ -240,7 +231,7 @@ bool matches(const QKeyEvent& event, std::string_view id) {
     const auto has = [&keys](Qt::KeyboardModifiers held, Qt::Key key) {
         return std::find(keys.begin(), keys.end(), QKeySequence(QKeyCombination(held, key))) != keys.end();
     };
-    // A symbol Shift types (+ on many layouts) as the symbol alone too.
+    // Also match Shift+symbol (e.g. '+' on US layouts) against the bare symbol binding.
     const bool symbol = code > Qt::Key_Space && code <= Qt::Key_AsciiTilde && !(code >= Qt::Key_A && code <= Qt::Key_Z) &&
                         !(code >= Qt::Key_0 && code <= Qt::Key_9);
     return has(modifiers, code) || (symbol && modifiers.testFlag(Qt::ShiftModifier) &&
@@ -264,8 +255,7 @@ KeyBindings parse_key_bindings(const std::string& json) {
                 text.is_string() ? QKeySequence::fromString(QString::fromStdString(text.get<std::string>()),
                                                             QKeySequence::PortableText)
                                  : QKeySequence();
-            // One combination of a key Qt knows (it reads nonsense as
-            // Key_unknown, or as several).
+            // Require a single recognized key combination and cap at 2 bindings per action.
             if (keys_read.count() != 1 || keys_read[0].key() == Qt::Key_unknown || keys.size() == 2) {
                 logger.warning("Key bindings: a key of " + item.key() + " left out");
                 continue;
@@ -290,8 +280,7 @@ std::string key_bindings_json(const KeyBindings& bindings) {
 }
 
 const std::vector<MouseGesture>& mouse_gestures() {
-    // A player's: the wheel steps; Ctrl and the wheel zoom. A click does
-    // nothing unless given something.
+    // Default Video Compare gestures: wheel steps frames, Ctrl+wheel zooms, single click unbound.
     static const std::vector<MouseGesture> all{
         {"click", ""},                     {"double_click", "zoom_toggle"},  {"middle", "show_source"},
         {"wheel_up", "previous_frame"},    {"wheel_down", "next_frame"},     {"ctrl_wheel_up", "zoom_in"},
@@ -317,9 +306,8 @@ QString gesture_text(std::string_view id) {
 }
 
 const std::vector<std::string>& mouse_actions() {
-    // The worst frames' are given to no gesture by default, nor is
-    // Play/Pause: a click on it can't go with an action on the double-click
-    // (mouse_bindings_without_clash), and the double-click zooms.
+    // All Video Compare actions (leading "" = Nothing). Worst-frame actions and
+    // play_pause have no default gesture (play_pause on click clashes with double-click zoom).
     static const std::vector<std::string> all = [] {
         std::vector<std::string> actions{""};
         for (const KeyAction& action : key_actions()) {
@@ -396,24 +384,20 @@ QString refused_key(const QKeySequence& keys, KeyGroup group) {
     const Qt::KeyboardModifiers modifiers = combination.keyboardModifiers();
     const int code = combination.key();
     const QString named = keys.toString(QKeySequence::NativeText);
-    // The window's own: moving the focus and between tabs, closing,
-    // pressing, the menus' keys (the graphs', the tables' and the Save
-    // buttons' context menus; Alt+Down opens a Save button's or a drop-down's
-    // list), the system's window keys, the text boxes' editing keys, and the
-    // developers' keys (dev_tools.h, a branch of their own).
+    // Reserve navigation, dialog, context-menu, system, editing, and dev-tool keys.
 #ifdef Q_OS_MACOS
-    // Command (Qt's Control there) with Q quits, W closes, H hides, M minimizes.
+    // Command (Qt::ControlModifier on macOS) + Q/W/H/M are system window actions.
     const bool system_key = modifiers == Qt::ControlModifier &&
                             (code == Qt::Key_Q || code == Qt::Key_W || code == Qt::Key_H || code == Qt::Key_M);
 #else
-    // Alt+F4 closes the window, Alt+Space opens its window menu.
+    // Alt+F4 closes the window; Alt+Space opens the system window menu.
     const bool system_key = modifiers == Qt::AltModifier && (code == Qt::Key_F4 || code == Qt::Key_Space);
 #endif
     const bool own_key = code == Qt::Key_Tab || code == Qt::Key_Backtab || code == Qt::Key_Escape ||
                          code == Qt::Key_Return || code == Qt::Key_Enter || code == Qt::Key_Menu || system_key ||
                          (modifiers == Qt::ShiftModifier && code == Qt::Key_F10) ||
                          (modifiers == Qt::AltModifier && code == Qt::Key_Down) ||
-                         // Settings' sections, Metric Graphs' metrics (pass_ctrl_tab_up)
+                         // Sub-tab navigation (Settings sections, Metric Graphs metrics).
                          (modifiers == Qt::ControlModifier && (code == Qt::Key_PageDown || code == Qt::Key_PageUp)) ||
                          std::any_of(dev::keys().begin(), dev::keys().end(),
                                      [&keys](const dev::Key& key) { return key.keys == keys; });
@@ -427,9 +411,8 @@ QString refused_key(const QKeySequence& keys, KeyGroup group) {
     if (own_key || editing_key) {
         return app::tr("{keys} is kept for the window itself.", {{"keys", named}});
     }
-    // A plain key everywhere in the window would be taken from the text
-    // boxes; Video Compare's keys give way to a text box with the focus, and
-    // the graphs' work only while a graph has it.
+    // Require Ctrl/Alt/Meta for non-function keys outside Video Compare and Graphs
+    // so global/table shortcuts do not hijack text input.
     const bool plain = (modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0;
     const bool function_key = (code >= Qt::Key_F1 && code <= Qt::Key_F35) || code == Qt::Key_Delete ||
                               code == Qt::Key_Insert || code == Qt::Key_Pause;

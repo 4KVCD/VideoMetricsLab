@@ -1,10 +1,7 @@
-// The command line's reading of its strings (arguments.h):
-//
-// Read as Python's argparse reads them, which the scripts people have rely
-// on: the same option strings (abbreviations, --option=value, -mVALUE, -qv),
-// arguments ("--", negative numbers), order of reading and of errors, and
-// messages.
-// Private to vml_cli.
+// Python argparse-compatible CLI argument parser (internal to vml_cli).
+// Supports unambiguous long-option abbreviations, `--option=value`, `-mVALUE`,
+// bundled short flags (`-qv`), `--` separator, negative numbers, and matching
+// error ordering and messages for script compatibility.
 #pragma once
 
 #include <functional>
@@ -18,55 +15,52 @@
 
 namespace vml::cli::argparse {
 
-// A wrong command line: argparse's ArgumentError. The message is what
-// follows "error: ".
+// Parse failure (equivalent to Python argparse.ArgumentError); `message` follows "error: ".
 struct ArgumentError {
     std::string message;
 };
 
-// Help or the version, to be printed (the program then exits with 0).
+// Early-exit output for `--help` or `--version` (caller prints and exits 0).
 struct Printed {
     std::string text;
 };
 
-// How many strings an action takes (argparse's nargs).
+// Argument arity (matching Python argparse `nargs`).
 enum class Nargs {
-    none,         // a flag
-    one,          // a value
-    one_or_more,  // a positional's list
-    command,      // a command and the strings after it, for its own parser
+    none,         // Boolean flag (0 values).
+    one,          // Single value.
+    one_or_more,  // Positional list (`+`).
+    command,      // Subcommand name plus all remaining tokens for its parser.
 };
 
-// What an argument is called and takes: what describe says of it.
+// Metadata describing one option or positional argument (also exposed via `describe`).
 struct Argument {
-    // Its option strings ("-m", "--metrics"), or a positional's one name.
+    // Option flags (e.g. {"-m", "--metrics"}) or a single positional name.
     std::vector<std::string> names;
     bool positional = false;
     Nargs nargs = Nargs::one;
     bool required = false;
-    bool hidden = false;      // taken, but left out of the help on purpose (an old option kept for scripts)
-    bool repeatable = false;  // an option given more than once keeps each value (not the last alone)
-    // The words it takes: its action refuses any other, naming these; empty for any value.
+    bool hidden = false;      // Accepted for backward compatibility, omitted from --help.
+    bool repeatable = false;  // Accumulates values across repeated occurrences instead of overwriting.
+    // Allowed enum values (empty means any string is accepted).
     std::vector<std::string> choices;
 
-    // Its name in messages: "-m/--metrics", or "REFERENCE".
+    // Display name for error messages (e.g. "-m/--metrics" or "REFERENCE").
     std::string name() const { return join(names, "/"); }
-    bool takes_value() const { return !positional && nargs == Nargs::one; }  // an option that is not a flag
+    bool takes_value() const { return !positional && nargs == Nargs::one; }  // Value-taking option (not a flag).
 };
 
 struct Action : Argument {
-    // Converts the action's strings, checks them, and keeps the value.
-    // Throws ArgumentError.
+    // Validates, converts, and stores parsed string(s). Throws ArgumentError on invalid input.
     std::function<void(const std::vector<std::string>&)> take;
 };
 
 struct Parser {
-    std::vector<Action> actions;  // in the order they were added
-    // Pairs of options that cannot be given together, by their first
-    // option strings.
+    std::vector<Action> actions;  // Stored in registration order.
+    // Mutually exclusive option pairs, identified by each option's first flag name.
     std::vector<std::pair<std::string, std::string>> exclusive;
-    // Sets of options of which one must be given, checked after the required
-    // arguments ("one of the arguments --at --at-file is required").
+    // Option groups requiring at least one member (checked after required args,
+    // e.g. "one of the arguments --at --at-file is required").
     std::vector<std::vector<std::string>> one_required;
 
     const Action* option(const std::string& name) const {
@@ -79,14 +73,13 @@ struct Parser {
     }
 };
 
-// Reads `strings` with `parser`, as argparse's parse_known_args does, and
-// returns the strings that are none of its. Throws ArgumentError, and
-// Printed (from a help or version action).
+// Parses `strings` like Python's parse_known_args(), returning unrecognized
+// tokens. Throws ArgumentError on invalid usage or Printed on --help/--version.
 std::vector<std::string> parse_known(const Parser& parser, const std::vector<std::string>& strings,
                                      GivenArguments* given = nullptr);
 
-// The value the last `option` among `strings` has, as parse_known reads
-// options, even where the rest does not parse; nothing where it has none.
+// Scans `strings` for the last value passed to `option` even if other tokens
+// fail to parse; returns std::nullopt if `option` was not given.
 std::optional<std::string> last_value(const Parser& parser, const std::vector<std::string>& strings,
                                       const std::string& option);
 

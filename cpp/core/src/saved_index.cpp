@@ -29,13 +29,9 @@ namespace vml {
 
 namespace {
 
-// The form of the index's tables (PRAGMA user_version): raised with every
-// change to them. An index of an older form is made again from the folders:
-// it holds nothing they do not. 2: each folder's changes counted
-// (folder_state), not only marked. 3: a recipe kept for every context.json
-// that is a JSON object, as the lookups read it, not only for those the
-// app reads (record). 4: a comparison's saved time leaves identity.json out
-// (dates_saved_comparison).
+// SQLite PRAGMA user_version schema version; bumps trigger an automatic rebuild from disk.
+// v2: per-folder change counters (folder_state); v3: store recipe for any JSON-object
+// context.json; v4: exclude identity.json from comparison saved timestamp.
 constexpr int index_form = 4;
 
 constexpr const char* schema = R"(
@@ -72,36 +68,20 @@ CREATE TABLE folder_state(
 ) WITHOUT ROWID;
 )";
 
-// What folder_state keeps of each folder that was changed: `stamp` counts
-// every changing() and changed(), so that a listing which read the folder
-// in between knows its reading is older and does not write it (the change's
-// own changed() writes the newer one). `open` counts the changes begun and
-// not yet told to the index (changing() without changed(): one going on, or
-// cut short by a crash): the folder is read again at every listing until
-// they are, or until `since` (when the last began) is a day old.
-//
-// A listing reads the folders outside the write lock (a first reading of a
-// large cache on a network share takes minutes, and every save would wait
-// for it); changed() reads its folder under it, so that of two changes of
-// one folder the last told writes the newest reading.
+// folder_state tracks concurrent edits: `stamp` increments on every changing()/changed()
+// so a concurrent scan won't overwrite newer writes; `open` counts in-flight writes
+// (re-read on every listing until cleared or `since` is older than stale_mark, i.e. crash).
+// Listings scan disk outside the write lock to avoid blocking saves on slow network shares,
+// while changed() reads under the write lock so the final writer always wins.
 constexpr auto stale_mark = std::chrono::hours(24);
 
-// How long one use of the index (a listing, a change) waits in all for
-// other processes' locks before giving up (the folders are then read, or
-// the change left to the marker): a first reading of a large cache writes
-// for a few seconds at a time. In all: SQLite's waits at each statement and
-// the retries at opening (index_of) draw on it together; each its own 30 s
-// made one listing under a held lock take 243 s.
+// Total busy-wait budget per listing/write operation across SQLite busy handler and open retries.
 constexpr auto wait_budget = std::chrono::seconds(30);
 
-// The same for a lookup (records), which only reads: a writer's lock does
-// not stop it, only a commit's or a stuck process's exclusive one, and the
-// files can answer instead. Waiting the 30 s held up a row's saved scores
-// that long (the second Fable pass on #285 item 3).
+// Shorter busy-wait budget for read-only lookups (records()): fall back to direct file reads quickly.
 constexpr auto lookup_wait = std::chrono::seconds(2);
 
-// How many comparisons a first reading writes in one transaction: what was
-// read is kept should it be stopped, and other processes get their turn.
+// Transaction batch size during initial indexing so progress persists on cancel and writers aren't starved.
 constexpr std::size_t batch = 500;
 
 struct SqliteError : std::runtime_error {
@@ -118,7 +98,7 @@ void check(sqlite3* db, int result) {
 
 void exec(sqlite3* db, const char* sql) { check(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr)); }
 
-// A prepared statement, finalized when it goes.
+// RAII wrapper for a sqlite3_stmt.
 class Statement {
 public:
     Statement(sqlite3* db, const char* sql) : db_(db) { check(db, sqlite3_prepare_v2(db, sql, -1, &statement_, nullptr)); }
@@ -134,7 +114,7 @@ public:
         check(db_, sqlite3_bind_int64(statement_, index, number));
         return *this;
     }
-    // Whether a row came.
+    // Steps the statement; returns true if a row is available.
     bool step() {
         const int result = sqlite3_step(statement_);
         check(db_, result);
@@ -144,7 +124,7 @@ public:
         step();
         reset();
     }
-    // Ready to run again, with new values bound.
+    // Resets and clears bindings for reuse.
     void reset() {
         sqlite3_reset(statement_);
         sqlite3_clear_bindings(statement_);
@@ -161,9 +141,7 @@ private:
     sqlite3_stmt* statement_ = nullptr;
 };
 
-// A transaction that writes (taking the write lock at once, so that two
-// processes never both read and then both wait to write), rolled back
-// unless committed.
+// RAII IMMEDIATE write transaction (acquires write lock upfront to avoid deadlocks).
 class Transaction {
 public:
     explicit Transaction(sqlite3* db) : db_(db) { exec(db, "BEGIN IMMEDIATE"); }
@@ -193,27 +171,23 @@ std::chrono::system_clock::time_point time_of(std::int64_t us) {
         std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::microseconds(us)));
 }
 
-// A comparison's folder as read for the index.
+// Folder contents scanned from disk for insertion into the index.
 struct ReadFolder {
     IndexedComparison comparison;
     std::string recipe;
     std::string identity;
-    // Every file of it read: where one there could not be (held open by
-    // another program: an antivirus scan, a backup, OneDrive), what was read
-    // is not written, and the folder is read again at the next listing.
-    // Written, it stood for good: a comparison left out, a reference that
-    // any file at its path passed for.
+    // False if any file/stat failed transiently (e.g. antivirus/backup lock);
+    // incomplete reads are not committed so the next listing retries them.
     bool complete = true;
 };
 
-// The comparison in `folder`; nothing where it has no context.json (not a
-// comparison, or gone).
+// Scans `folder` for indexing; returns nullopt if context.json is absent.
 std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(folder / "context.json", error)) {
         if (error && error != std::errc::no_such_file_or_directory) {
             ReadFolder unread;
-            unread.complete = false;  // not known whether it is there
+            unread.complete = false;  // stat error: cannot tell whether context.json exists
             return unread;
         }
         return std::nullopt;
@@ -222,8 +196,7 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     IndexedComparison& comparison = read.comparison;
     bool unread = false;
     comparison.name = platform::path_text(folder.filename());
-    // As list_saved_comparisons and cache_summary read a folder: its files'
-    // sizes and times from the directory's entries, its scores by name.
+    // Gather file sizes, timestamps, and score files matching list_saved_comparisons().
     std::filesystem::directory_iterator file(folder, error);
     for (; !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
         std::error_code not_known;
@@ -246,7 +219,7 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
             comparison.scores.push_back({name, std::move(*key), when, bytes});
         }
     }
-    unread = unread || error;  // its files not listed to the end
+    unread = unread || error;  // directory iteration stopped early
     const std::optional<nlohmann::json> json = cache_parts::read_json(folder / "context.json", unread);
     const std::optional<std::pair<ComparisonResult, std::string>> context =
         json ? cache_parts::comparison_of(*json) : std::nullopt;
@@ -256,8 +229,7 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
         comparison.source = platform::path_text(context->first.source);
         comparison.distorted = platform::path_text(context->first.distorted);
     }
-    // As the lookups read it (metric_cache.cpp's read_comparison): from any
-    // context.json that is a JSON object, whether or not the app reads it.
+    // Record recipe for any JSON-object context.json (matching metric_cache_lookup).
     if (json && json->is_object()) {
         read.recipe = json->value("recipe", nlohmann::json()).dump();
     }
@@ -271,29 +243,24 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     return read;
 }
 
-// An index's database, open for one use: each listing and each change
-// opens it and closes it after (0.2 ms on a RAM drive; 4 ms with a write on
-// an SSD, the log written back on closing), so that no file of it stays
-// open while nothing uses it (a cache folder deleted or moved, a test's
-// folder).
-// What one use of the index has waited for other processes' locks so far.
+// Tracks cumulative busy-wait time across SQLite lock retries for one short-lived DB handle
+// (opened per operation and closed immediately so cache folders are never held locked).
 struct Waits {
     std::chrono::steady_clock::duration budget = wait_budget;
     std::chrono::steady_clock::duration waited{};
-    // Waits `pause` if the budget allows: whether it did.
+    // Sleeps for `pause` if within budget; returns false if budget would be exceeded.
     bool wait(std::chrono::milliseconds pause) {
         if (waited + pause > budget) {
             return false;
         }
         const auto start = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(pause);
-        waited += std::chrono::steady_clock::now() - start;  // a sleep can last longer than asked
+        waited += std::chrono::steady_clock::now() - start;  // measure actual sleep duration
         return true;
     }
 };
 
-// SQLite's busy handler: as its own busy timeout waits (short steps first),
-// within the use's budget.
+// SQLite busy callback using stepped backoff within `Waits::budget`.
 int wait_for_lock(void* waits, int count) {
     static constexpr int steps_ms[] = {1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100};
     const int step = count < static_cast<int>(std::size(steps_ms)) ? steps_ms[count] : 100;
@@ -316,16 +283,11 @@ void remove_files(const std::filesystem::path& file) {
     }
 }
 
-// The marker beside the index that a change could not be written to it:
-// the next listing that can use the index reads every folder (then removes
-// it). An empty file, which can be made where the index's journal cannot
-// (a disk all but full). While a listing reads them, it renames the marker
-// to a reading marker of its own (`.reading.<process>-<random>`): a change
-// that fails meanwhile makes a new marker, which a listing reading at the
-// same time takes under its own name. With one shared name, each listing
-// removed the other's, and one stopped half-way lost the failed change.
+// Stale-index marker files: created as an empty file when an index write fails so the
+// next listing rescans all folders. Each listing renames it to a unique `.reading.<pid>-<rand>`
+// marker so concurrent failures or listings don't clobber each other's markers.
 constexpr std::string_view stale_name = "saved_results.stale";
-constexpr std::string_view reading_prefix = "saved_results.stale.reading";  // the fixed name of before too
+constexpr std::string_view reading_prefix = "saved_results.stale.reading";  // matches legacy fixed name too
 
 std::filesystem::path stale_marker(const std::filesystem::path& base) {
     return base / platform::path_from_text(std::string(stale_name));
@@ -337,8 +299,7 @@ std::filesystem::path own_reading_marker(const std::filesystem::path& base) {
                                            "-" + std::to_string(random()));
 }
 
-// The reading markers beside the index: of listings going on, or stopped
-// before they read every folder.
+// Lists any in-progress or leftover `.reading.*` markers in `base`.
 std::vector<std::filesystem::path> reading_markers(const std::filesystem::path& base) {
     std::vector<std::filesystem::path> found;
     std::error_code error;
@@ -351,8 +312,7 @@ std::vector<std::filesystem::path> reading_markers(const std::filesystem::path& 
     return found;
 }
 
-// Whether a change the index could not take may not be read in yet: its
-// marker, or a listing's reading marker, is there (or `base` can't be read).
+// Returns true if any stale or reading marker exists in `base` (or `base` is unreadable).
 bool marked_stale(const std::filesystem::path& base) {
     std::error_code error;
     for (std::filesystem::directory_iterator entry(base, error);
@@ -365,11 +325,8 @@ bool marked_stale(const std::filesystem::path& base) {
     return static_cast<bool>(error);
 }
 
-// A change of the folders under `base` that the index could not take (it
-// could not be opened or written: read-only, held open by another program,
-// the disk full): left for the next listing, which reads every folder.
-// Where there is no index, there is nothing to tell: its first listing reads
-// every folder anyway.
+// Drops a stale marker beside an existing index when an update fails, forcing a full
+// rescan on the next listing (no-op if no index file exists yet).
 void stale(const std::filesystem::path& base) {
     std::error_code error;
     if (!std::filesystem::exists(saved_index::file(base), error)) {
@@ -380,26 +337,17 @@ void stale(const std::filesystem::path& base) {
                    "A change could not be written to the saved results' index; the next listing reads every folder");
 }
 
-// Whether the database `path` is in write-ahead-log mode (its header's
-// bytes 18 and 19 are 2): as an earlier build made it on a local drive.
+// Returns true if the SQLite file header indicates WAL journal mode (bytes 18/19 == 2).
 bool in_wal_mode(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     char header[20] = {};
     return file.read(header, sizeof header) && (header[18] == 2 || header[19] == 2);
 }
 
-// Opens the index's database and makes its tables where it has none (or of
-// another form). Throws SqliteError.
-//
-// A rollback journal, wherever the index is used from. A write-ahead log
-// needs memory shared by every process that uses the database, which a
-// network drive cannot give: the PC that holds a shared cache would use one
-// and another PC reaching it over the network could not, and the journal's
-// mode, switched at each open, failed opens and writes at once ("database
-// is locked", "disk I/O error") and lost changes (the maintainer's check on
-// #286). One an earlier build made with a write-ahead log is changed to a
-// rollback journal on a local drive; over the network it is not used (the
-// folders are read) until then.
+// Opens or initializes the SQLite index database. Always uses DELETE rollback journal
+// mode (not WAL) because WAL requires shared memory and breaks when a cache is accessed
+// concurrently from local + network-share machines (#286). Refuses WAL databases on
+// network drives and converts legacy local WAL databases back to DELETE mode.
 sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
     const std::filesystem::path path = saved_index::file(base);
     const bool wal = in_wal_mode(path);
@@ -413,14 +361,10 @@ sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
     check(db, opened);
     sqlite3_busy_handler(db, wait_for_lock, &waits);
     if (wal) {
-        // Takes the database to itself for a moment: where another process
-        // has it open, it stays as it is this time (still on this PC only).
+        // Convert legacy local WAL database to rollback journal mode.
         exec(db, "PRAGMA journal_mode=DELETE");
     }
-    // Every commit on the disk before it returns: changing()'s mark must be
-    // there before the change it marks, so that a power loss after the
-    // change cannot lose the mark and leave the row out of date for good. A
-    // save commits twice; deleting many, twice in all.
+    // FULL sync ensures changing() marks hit disk before folder edits begin.
     exec(db, "PRAGMA synchronous=FULL");
     exec(db, "PRAGMA foreign_keys=ON");
     const auto form = [db] {
@@ -428,15 +372,13 @@ sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
         return version.step() ? version.number(0) : 0;
     };
     const std::int64_t found = form();
-    // A file this user may read but not write (another user's on a shared
-    // folder): SQLite opens it read-only, and every change would be lost from
-    // it while listings went on answering from it.
+    // Refuse read-only DBs so listings don't serve stale data while writes silently fail.
     if (sqlite3_db_readonly(db, "main") == 1) {
         throw std::runtime_error("the index file cannot be written");
     }
     if (found != index_form) {
         Transaction transaction(db);
-        const std::int64_t now = form();  // another process may have made it meanwhile
+        const std::int64_t now = form();  // re-check under lock in case another process migrated it
         if (now != index_form) {
             if (now > index_form) {
                 throw std::runtime_error("the index is of a newer version of VideoMetricsLab");
@@ -451,8 +393,7 @@ sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
     return owned.release();
 }
 
-// The index of `base` opened; with `create`, made where there is none.
-// Nothing where it cannot be used (said in the log).
+// Opens the index for `base` (creating it if `create`), returning nullptr on failure.
 std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
                                 std::chrono::steady_clock::duration budget = wait_budget) {
     std::error_code error;
@@ -460,8 +401,7 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
     if (!create && !std::filesystem::exists(status)) {
         return nullptr;
     }
-    // Marked read-only (its attribute): not opened, which would wait for
-    // SQLite's retries at each listing and each save.
+    // Bail out immediately on read-only index files instead of burning the SQLite busy timeout.
     if (std::filesystem::exists(status) &&
         (status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none) {
         app_log::write(app_log::Level::warning, "vml.saved_index",
@@ -475,18 +415,13 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
         try {
             index->db = open_database(base, index->waits);
         } catch (const SqliteError& failed) {
-            // Another process taking the database to itself as it is opened
-            // (changing its journal: SQLite says so at once, without its busy
-            // wait), tried again a few times; within the same budget, so a
-            // lock held longer (where SQLite has waited already) is not
-            // waited for again.
+            // Retry transient SQLITE_BUSY during open (e.g. journal mode switch) within budget.
             if (failed.code == SQLITE_BUSY && ++busy <= 5 &&
                 index->waits.wait(std::chrono::milliseconds(100 * busy))) {
                 --attempt;
                 continue;
             }
-            // A damaged file: it holds nothing the folders do not, so it is
-            // made again (once).
+            // Recreate a corrupt index once (all data is reconstructible from disk folders).
             if (attempt == 0 && (failed.code == SQLITE_CORRUPT || failed.code == SQLITE_NOTADB)) {
                 app_log::write(app_log::Level::warning, "vml.saved_index",
                                std::string("The saved results' index was damaged and is made again: ") + failed.what());
@@ -507,8 +442,7 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
     return index->db ? std::move(index) : nullptr;
 }
 
-// A folder's row as `read` (none: gone, or no comparison). Its folder_state
-// is left to the caller.
+// Replaces or deletes a folder's rows in comparison/record/score (caller manages folder_state).
 void write_folder(sqlite3* db, const std::string& name, const std::optional<ReadFolder>& read) {
     Statement remove(db, "DELETE FROM comparison WHERE name = ?1");
     remove.bind(1, name).run();
@@ -529,8 +463,7 @@ void write_folder(sqlite3* db, const std::string& name, const std::optional<Read
         .bind(8, us_of(comparison.saved))
         .bind(9, static_cast<std::int64_t>(comparison.bytes))
         .run();
-    // What its context.json and identity.json record of its recipe and
-    // files, kept apart: a listing reads none of it.
+    // Store recipe and identity JSON in a separate table so UI listings don't scan them.
     const std::int64_t id = sqlite3_last_insert_rowid(db);
     Statement record(db, "INSERT INTO record(comparison, recipe, identity) VALUES (?1, ?2, ?3)");
     record.bind(1, id).bind(2, read->recipe).bind(3, read->identity).run();
@@ -545,10 +478,10 @@ void write_folder(sqlite3* db, const std::string& name, const std::optional<Read
     }
 }
 
-// The folders with a change begun and not yet told to the index (open).
+// Folders currently marked with open > 0 in folder_state.
 struct OpenMarks {
     std::unordered_set<std::string> all;
-    std::vector<std::string> stale;  // begun a day ago or more (a crash's), or not read whole
+    std::vector<std::string> stale;  // marks older than stale_mark (crashed writes) or incomplete reads
 };
 
 OpenMarks read_open_marks(sqlite3* db, std::int64_t stale_before) {
@@ -564,8 +497,7 @@ OpenMarks read_open_marks(sqlite3* db, std::int64_t stale_before) {
     return marks;
 }
 
-// The names of the comparisons' folders under `root`. Nothing where it could
-// not be listed to the end.
+// Lists all non-hidden comparison subdirectory names under `root`, or nullopt on I/O error.
 std::optional<std::set<std::string>> list_folder_names(const std::filesystem::path& root) {
     std::set<std::string> folders;
     std::error_code error;
@@ -576,7 +508,7 @@ std::optional<std::set<std::string>> list_folder_names(const std::filesystem::pa
             continue;
         }
         std::string name = platform::path_text(entry->path().filename());
-        if (!name.starts_with('.')) {  // .deleted, .replaced: what a delete or a save moved aside
+        if (!name.starts_with('.')) {  // ignore staging directories (.deleted, .replaced)
             folders.insert(std::move(name));
         }
     }
@@ -586,7 +518,7 @@ std::optional<std::set<std::string>> list_folder_names(const std::filesystem::pa
     return folders;
 }
 
-// The names of the comparisons the index has a row of.
+// Returns all folder names currently present in the comparison table.
 std::set<std::string> indexed_names(sqlite3* db) {
     std::set<std::string> indexed;
     Statement rows(db, "SELECT name FROM comparison");
@@ -596,7 +528,7 @@ std::set<std::string> indexed_names(sqlite3* db) {
     return indexed;
 }
 
-// The folders to drop from the index: those with a row and no folder now.
+// Returns indexed (or stale-marked) folder names that no longer exist on disk.
 std::vector<std::string> gone_folders(const std::set<std::string>& indexed, const std::set<std::string>& folders,
                                       const std::vector<std::string>& stale_marks) {
     std::vector<std::string> gone;
@@ -605,9 +537,7 @@ std::vector<std::string> gone_folders(const std::set<std::string>& indexed, cons
             gone.push_back(name);
         }
     }
-    // And a folder marked by no change still going on (a crash's mark, or
-    // one not read whole), removed by hand and not indexed: its mark, which
-    // nothing else would drop.
+    // Also clean up stale folder_state marks for unindexed folders deleted externally.
     for (const std::string& name : stale_marks) {
         if (!folders.contains(name) && !indexed.contains(name)) {
             gone.push_back(name);
@@ -616,12 +546,8 @@ std::vector<std::string> gone_folders(const std::set<std::string>& indexed, cons
     return gone;
 }
 
-// A change the index could not take (stale): every folder read. The marker
-// is taken for this reading under its own name; it and the reading markers
-// there now (other listings', which it reads every folder after) are removed
-// by finished(), once it has read them all. Nothing is removed when it goes
-// without (a listing stopped, or an error): its markers stay, for the next
-// listing to read every folder for.
+// Claims any stale marker under a unique `.reading.*` filename so a full rescan runs;
+// removes claimed and pre-existing reading markers only when finished() is called.
 class StaleReading {
 public:
     explicit StaleReading(const std::filesystem::path& base) : noted_(reading_markers(base)) {
@@ -630,20 +556,19 @@ public:
             own_ = own_reading_marker(base);
             std::filesystem::rename(stale_marker(base), own_, marked);
             if (marked) {
-                own_.clear();  // left as it is: the next listing takes it
+                own_.clear();  // rename failed: leave marker for the next listing
             }
         }
-        // Asked again where it was not taken: a marker left as it is, or
-        // made since it was looked for, is read for now too.
+        // Rescan if we claimed a marker, found pre-existing reading markers, or a new marker appeared.
         everything_ = !own_.empty() || !noted_.empty() || std::filesystem::exists(stale_marker(base), marked);
     }
     StaleReading(const StaleReading&) = delete;
     StaleReading& operator=(const StaleReading&) = delete;
 
-    // Whether every folder is read.
+    // True if a full rescan of all folders is required.
     bool everything() const { return everything_; }
 
-    // Every folder read: the markers it read them for removed.
+    // Deletes all markers covered by this completed full rescan.
     void finished() const {
         std::error_code ignored;
         for (const std::filesystem::path& reading : noted_) {
@@ -655,31 +580,27 @@ public:
     }
 
 private:
-    std::vector<std::filesystem::path> noted_;  // the reading markers there before
-    std::filesystem::path own_;                 // the marker taken for this reading, if any
+    std::vector<std::filesystem::path> noted_;  // pre-existing reading markers
+    std::filesystem::path own_;                 // marker claimed by this rescan, if any
     bool everything_ = false;
 };
 
-// Drops from the index the folders `gone`: only where no change of it is
-// going on and it is still gone, under the write lock (a change marks the
-// folder there before it makes it again).
+// Removes deleted folders from the index under the write lock, skipping any with an
+// active (non-stale) write in progress or that reappeared on disk.
 void drop_gone(sqlite3* db, const std::filesystem::path& root, const std::vector<std::string>& gone,
                std::int64_t stale_before) {
     if (gone.empty()) {
         return;
     }
     Transaction transaction(db);
-    // A change going on: marked, and begun less than a day ago. A mark
-    // older (a crash's) or not read whole does not keep a folder gone
-    // by hand: its comparison stayed listed for good.
+    // Active write: open > 0 and started within stale_mark (stale/crashed marks don't block drops).
     Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0 AND since >= ?2");
     Statement forget(db, "DELETE FROM folder_state WHERE name = ?1");
     for (const std::string& name : gone) {
         const bool going_on = changing.bind(1, name).bind(2, stale_before).step();
         changing.reset();
         std::error_code unknown;
-        // A change of it going on, or saved again meanwhile (its own
-        // changed() writes it), or not known (a share dropping out).
+        // Skip if actively changing, recreated, or unreachable (e.g. dropped network share).
         if (going_on || std::filesystem::exists(root / platform::path_from_text(name), unknown) || unknown) {
             continue;
         }
@@ -689,17 +610,12 @@ void drop_gone(sqlite3* db, const std::filesystem::path& root, const std::vector
     transaction.commit();
 }
 
-// The folders a listing reads, written to the index a batch at a time: what
-// was read is kept should the listing be stopped, and other processes get
-// their turn.
-//
-// Each folder read has its stamp (folder_state) taken just before it is
-// read: its row is written only where the stamp is the same when it is
-// written, so that a change made meanwhile, which writes its own, is never
-// overwritten by this older reading.
+// Batches disk reads and commits them to the index in chunks of `batch` folders.
+// Captures each folder's folder_state stamp before reading and skips committing if
+// the stamp changed meanwhile so concurrent writes are never clobbered.
 class FolderReads {
 public:
-    // `count`: how many folders it will read.
+    // `count`: total folders scheduled to be read.
     FolderReads(sqlite3* db, const std::filesystem::path& root, const std::set<std::string>& indexed,
                 const OpenMarks& marks, std::int64_t stale_before, std::size_t count)
         : db_(db),
@@ -709,18 +625,14 @@ public:
           stale_before_(stale_before),
           many_(count > batch),
           current_(db, "SELECT stamp FROM folder_state WHERE name = ?1"),
-          // A crash's mark (begun a day ago or more), read now as it was
-          // left: settled, unless a change of it has begun since (`since`
-          // newer).
+          // Clear stale/crashed open marks once successfully re-read (unless a newer write began).
           settle_(db, "UPDATE folder_state SET open = 0 WHERE name = ?1 AND open > 0 AND since < ?2"),
-          // A folder not read whole, marked as changed() marks one (`since` 0).
+          // Mark incomplete reads with since = 0 so the next listing retries them.
           unread_(db,
                   "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
                   "DO UPDATE SET stamp = stamp + 1, open = max(open, 1), "
                   "since = CASE WHEN open > 0 THEN since ELSE 0 END") {
-        // Many to read (a first reading, every folder for the marker): the
-        // stamps all taken at once, before any of them is read (one each
-        // took 10% longer at 20,000).
+        // Bulk-load stamps upfront for large scans (~10% faster at 20,000 folders).
         if (many_) {
             stamps_.reserve(count);
             Statement rows(db, "SELECT name, stamp FROM folder_state");
@@ -732,7 +644,7 @@ public:
     FolderReads(const FolderReads&) = delete;
     FolderReads& operator=(const FolderReads&) = delete;
 
-    // Reads the folder `name`; a batch full is written.
+    // Scans `name` from disk and flushes when the batch fills.
     void read(const std::string& name) {
         std::int64_t stamp = 0;
         if (!many_) {
@@ -746,7 +658,7 @@ public:
         }
     }
 
-    // Writes what was read and is not written yet.
+    // Commits all buffered folder reads in one transaction.
     void flush() {
         if (read_.empty()) {
             return;
@@ -762,7 +674,7 @@ public:
 private:
     struct Read {
         std::string name;
-        std::int64_t stamp;  // before it was read
+        std::int64_t stamp;  // folder_state stamp captured before reading disk
         std::optional<ReadFolder> folder;
     };
 
@@ -772,14 +684,12 @@ private:
         return stamp;
     }
 
-    // Writes one folder's reading, inside flush()'s transaction.
+    // Commits one folder inside flush()'s transaction.
     void write(const std::string& name, std::int64_t stamp, const std::optional<ReadFolder>& folder) {
         if (stamp_now(name) != stamp) {
-            return;  // changed since it was read: that change writes it
+            return;  // concurrent write happened since we read disk: skip
         }
-        // Deleted since it was read: where it had a row, its stamp has
-        // changed (the row forgotten); where it had none, only the
-        // folder can tell.
+        // Skip inserting a brand-new folder that was deleted between disk read and commit.
         std::error_code unknown;
         if (folder && stamp == 0 && !std::filesystem::exists(root_ / platform::path_from_text(name), unknown) &&
             !unknown) {
@@ -787,10 +697,7 @@ private:
         }
         const bool marked = marks_.all.contains(name);
         if (folder && (!folder->complete || unknown)) {
-            // Not all of it read: its row (if any) as it was, read again
-            // next time. A row nothing marks (every folder read for a
-            // change the index could not take, whose marker then goes)
-            // is marked, or it would stand for good.
+            // Incomplete read: preserve existing row and mark unread so next listing retries.
             if (indexed_.contains(name) && !marked) {
                 unread_.bind(1, name).run();
             }
@@ -807,28 +714,18 @@ private:
     const std::set<std::string>& indexed_;
     const OpenMarks& marks_;
     std::int64_t stale_before_;
-    bool many_;  // its stamps taken at once (stamps_)
+    bool many_;  // true when stamps_ was bulk-loaded upfront
     Statement current_;
     Statement settle_;
     Statement unread_;
     std::unordered_map<std::string, std::int64_t> stamps_;
-    std::vector<Read> read_;  // read, not written yet
+    std::vector<Read> read_;  // buffered reads awaiting flush()
 };
 
-// Brings the index in line with the folders under `base`: reads each
-// comparison new or with a change not yet told, and drops those gone. One
-// listing of the folder of comparisons, of their names only: what changed inside a
-// comparison's folder, this app and vml-cli write to the index as they
-// change it (saved_index::changed). A folder's time cannot tell: on NTFS,
-// a folder's listing gives its subfolders' times as they were when the
-// subfolders were made, and asking each subfolder its own took 210 ms for
-// 20,000. Whether it got to the end (not stopped).
-//
-// A folder gone is dropped only where no change of it is going on and it is
-// still gone (drop_gone); a folder read is written only where no change of
-// it was made meanwhile (FolderReads). Only the folders with a change going
-// on are loaded whole: every saved comparison keeps a row, and loading
-// 20,000 made each warm listing 11-16 ms slower.
+// Reconciles the SQLite index with `base/v2/` using a single directory-name listing
+// (app/CLI writes update the index directly via changed(); per-folder stat on NTFS
+// would add ~210 ms at 20k folders). Drops missing folders safely and indexes new or
+// open-marked folders in batches. Returns false if cancelled via `stopped`.
 bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std::function<bool()>& stopped) {
     sqlite3* db = index.db;
     const std::filesystem::path root = base / cache_parts::format_folder;
@@ -836,10 +733,7 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     const OpenMarks marks = read_open_marks(db, stale_before);
     const std::optional<std::set<std::string>> folders = list_folder_names(root);
     if (!folders) {
-        // v2 not opened (access denied, a share dropping out) or its listing
-        // cut short: the index as it is. Taking every folder not listed for
-        // deleted dropped them all, to be read again at the next listing
-        // (callers find out first whether there is a v2 at all).
+        // Unreadable v2/ (e.g. dropped network share): keep index intact rather than wiping it.
         return true;
     }
     const std::set<std::string> indexed = indexed_names(db);
@@ -856,7 +750,7 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     for (const std::string& name : to_read) {
         if (stopped && stopped()) {
             reads.flush();
-            return false;  // the markers left for the next listing
+            return false;  // preserve stale markers for the next listing
         }
         reads.read(name);
     }
@@ -906,12 +800,8 @@ void warn(const std::exception& failed) {
                    std::string("The saved results' index could not be read or written: ") + failed.what());
 }
 
-// What to do with `failed`, thrown while `index` of `base` was used: where
-// SQLite found the file damaged (SQLITE_CORRUPT, SQLITE_NOTADB), from any
-// statement, the file is deleted, to be made again from the folders (it
-// holds nothing they do not), and this says so: opening reads little more
-// than the header, so a damaged table was found only here, and every
-// listing read the folders from then on. Otherwise it is logged.
+// Deletes the index file if `failed` is SQLITE_CORRUPT/SQLITE_NOTADB (detected mid-query)
+// so the next listing rebuilds it cleanly; otherwise logs a warning and returns false.
 bool deleted_as_damaged(const std::exception& failed, const std::filesystem::path& base,
                         std::unique_ptr<Index>& index) {
     const auto* sqlite = dynamic_cast<const SqliteError*>(&failed);
@@ -922,15 +812,13 @@ bool deleted_as_damaged(const std::exception& failed, const std::filesystem::pat
     }
     app_log::write(app_log::Level::warning, "vml.saved_index",
                    std::string("The saved results' index was damaged and is made again: ") + failed.what());
-    index.reset();  // closed first: an open file is not deleted
+    index.reset();  // close DB handle before unlinking files on Windows
     remove_files(saved_index::file(base));
     return true;
 }
 
-// Tells the index of the comparison folders `folders` (all under one base)
-// of a change of them: `work` (given the Index) writes it. Where there is no
-// index, or one that cannot be used or written, the change is left for the
-// next listing (stale); a damaged one is deleted, to be made again by it.
+// Runs `work` on the index for `folders`'s cache base; falls back to a stale marker
+// (or deletes a corrupt DB) if the index cannot be updated.
 template <typename Work>
 void change_index(const std::vector<std::filesystem::path>& folders, Work work) {
     if (folders.empty()) {
@@ -939,13 +827,13 @@ void change_index(const std::vector<std::filesystem::path>& folders, Work work) 
     const std::filesystem::path base = folders.front().parent_path().parent_path();
     std::unique_ptr<Index> index = index_of(base, false);
     if (!index) {
-        stale(base);  // none yet (nothing to do: the first listing reads every folder), or not usable
+        stale(base);  // no-op if index doesn't exist yet; otherwise marks stale for next listing
         return;
     }
     try {
         work(*index);
     } catch (const std::exception& failed) {
-        if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
+        if (!deleted_as_damaged(failed, base, index)) {  // corrupt DB deleted -> next listing rebuilds
             stale(base);
         }
     }
@@ -961,18 +849,14 @@ std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem:
                                                           const std::function<bool()>& stopped) {
     std::error_code error;
     if (!std::filesystem::is_directory(base / cache_parts::format_folder, error)) {
-        // There but not reached (a junction or link whose target is away: an
-        // unplugged drive), or not known: nothing listed now, the index kept,
-        // as for a listing cut short. Emptied, it read every folder again
-        // once they were back.
+        // Broken symlink/junction (e.g. unplugged drive) or stat error: keep index intact.
         std::error_code unknown;
         const std::filesystem::file_status link =
             std::filesystem::symlink_status(base / cache_parts::format_folder, unknown);
         if (error || unknown || std::filesystem::exists(link)) {
             return std::vector<IndexedComparison>{};
         }
-        // Nothing saved (or all of it deleted): an index there is emptied,
-        // none is made.
+        // v2/ genuinely absent (cache empty/cleared): clear existing index without creating one.
         if (std::unique_ptr<Index> index = index_of(base, false)) {
             try {
                 Transaction transaction(index->db);
@@ -984,7 +868,7 @@ std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem:
         }
         return std::vector<IndexedComparison>{};
     }
-    // A damaged one found as it is read is made again, once.
+    // Retry once if corruption is discovered mid-query and the index is deleted.
     for (int attempt = 0; attempt < 2; ++attempt) {
         std::unique_ptr<Index> index = index_of(base, true);
         if (!index) {
@@ -1024,17 +908,13 @@ void changed(const std::filesystem::path& folder) { changed(std::vector<std::fil
 
 void changed(const std::vector<std::filesystem::path>& folders) {
     change_index(folders, [&folders](Index& index) {
-        // Read under the write lock (folder_state above): another change of
-        // the same folder, told before or after, then never leaves an older
-        // reading in its place.
+        // Read folders under the write lock so concurrent edits serialize cleanly.
         Transaction transaction(index.db);
         Statement told(index.db,
                        "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 0, 0) ON CONFLICT(name) "
                        "DO UPDATE SET stamp = stamp + 1, open = max(open - 1, 0)");
-        // Not all read (a file held open by another program): the row as it
-        // was, and the folder left marked, to be read by the next listing
-        // (`since` 0: settled as soon as it is read whole, unless another
-        // change of it is still going on, whose own changed() reads it).
+        // Incomplete read (locked file): keep existing row and leave marked (since = 0)
+        // so the next listing retries once unlocked.
         Statement unread(index.db,
                          "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
                          "DO UPDATE SET stamp = stamp + 1, open = CASE WHEN open > 1 THEN open - 1 ELSE 1 END, "
@@ -1049,10 +929,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
             }
             write_folder(index.db, name, read);
             told.bind(1, name).run();
-            // Gone (a Delete): nothing more of it is kept, unless another
-            // change of it is still going on. A listing that read it before
-            // does not write its reading back: the folder is gone when it
-            // writes (bring_up_to_date).
+            // Drop folder_state for deleted folders once no concurrent edits remain.
             std::error_code unknown;
             if (!read && !std::filesystem::exists(folder, unknown) && !unknown) {
                 forget.bind(1, name).run();
@@ -1064,8 +941,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
 
 std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
                                                   const std::vector<std::string>& names, const CancelToken& cancel) {
-    // A change the index could not take (its marker): any row may be older
-    // than its folder until a listing has read every folder again.
+    // Skip the index if a stale marker is present (rows may lag disk until next listing).
     if (marked_stale(base)) {
         return std::nullopt;
     }
@@ -1074,16 +950,8 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
         return std::nullopt;
     }
     try {
-        // Read only, the index as it is: what the app and vml-cli change
-        // they tell it as they change it (changed()), and a folder it does
-        // not have yet (made by another program) the caller reads from its
-        // files. Bringing it in line first (a listing's work) made a lookup
-        // wait behind another process's write. Only rows that stand for
-        // their folder now: not those of a folder with a change begun and
-        // not yet told (a save going on, one cut short, a file that could
-        // not be read), which the caller reads from the files, as the walk
-        // does. One read transaction: the rows and the marks seen as of one
-        // moment.
+        // Read-only snapshot query (no bring_up_to_date write lock): returns only settled rows
+        // (open == 0); callers fall back to disk for unindexed or currently-editing folders.
         exec(index->db, "BEGIN");
         struct Done {
             sqlite3* db;
@@ -1096,7 +964,7 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
             "record.comparison = comparison.id LEFT JOIN folder_state ON folder_state.name = comparison.name "
             "WHERE coalesce(folder_state.open, 0) = 0";
         if (names.size() > 64) {
-            // Many (a session's first lookup): one pass over them all.
+            // Bulk scan for large lookup batches (e.g. first lookup of a session).
             const std::set<std::string> wanted(names.begin(), names.end());
             Statement rows(index->db, select.c_str());
             while (!cancel.cancelled() && rows.step()) {
@@ -1115,14 +983,13 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
         }
         return found;
     } catch (const std::exception& failed) {
-        deleted_as_damaged(failed, base, index);  // made again by the next listing
+        deleted_as_damaged(failed, base, index);  // corrupt DB deleted for next listing to rebuild
         return std::nullopt;
     }
 }
 
 std::optional<int> rebuild(const std::filesystem::path& base, const std::function<bool()>& stopped) {
-    // The rows emptied, the marks of changes not yet told kept; a damaged
-    // file deleted, and made again by the listing.
+    // Clear indexed rows (preserving open folder_state marks) then rescan via comparisons().
     if (std::unique_ptr<Index> index = index_of(base, false)) {
         try {
             Transaction transaction(index->db);

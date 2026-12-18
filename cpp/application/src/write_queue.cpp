@@ -9,7 +9,7 @@ namespace vml {
 WriteQueue::~WriteQueue() {
     wait_for_writes();
     if (thread_.joinable()) {
-        thread_.join();  // it ends once the queue is empty
+        thread_.join();  // Worker exits once the queue empties.
     }
 }
 
@@ -18,11 +18,11 @@ void WriteQueue::submit(std::function<void()> write, Done done) {
     writes_.emplace_back(std::move(write), std::move(done));
     ++pending_;
     if (writing_) {
-        return;  // the thread takes it after those before it
+        return;  // Existing worker thread will drain this item.
     }
     writing_ = true;
     if (thread_.joinable()) {
-        thread_.join();  // the last thread, which has run out of writes
+        thread_.join();  // Join the previous worker that already drained and exited.
     }
     thread_ = std::thread([this] { write_all(); });
 }

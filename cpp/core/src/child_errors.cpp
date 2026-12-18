@@ -1,4 +1,4 @@
-// A child's error on its way to its parent: as JSON, and thrown again.
+// Serializing child-process exceptions to JSON and rethrowing them in the parent.
 
 #include "isolated_parts.h"
 
@@ -25,15 +25,10 @@ using namespace isolated_parts;
 
 namespace isolated_parts {
 
-// A child's error as its message says it (child_error_json, the child's side), and that message's error thrown in
-// the parent (throw_child_error). These keep their type, which the parent's run answers: a video's size changing
-// (VideoSizeChanged: the run is made again), with the video and the new size where they were known; a film grain
-// refusal (FilmGrainRefusal, which the parent's fallbacks pass on rather than trying another route), with whether
-// the app's decoder failed; a pass whose metrics did not fit (MemoryShort), in the GPU's memory or the PC's; one
-// whose metrics beside VMAF failed on the GPU (GpuMetricsFailed); one whose GPU decoder was found wrong
-// (GpuDecodingWrong); a video that ends early (ComparisonCutShortError);
-// and a perceptual pass that failed (PerceptualRunError, as which Vship's errors, derived from it, arrive too), with
-// FFmpeg's last lines. Any other error is a std::runtime_error with its text.
+// Serializes known exception types so the parent can handle them by type
+// (VideoSizeChanged, FilmGrainRefusal, MemoryShort, GpuMetricsFailed,
+// GpuDecodingWrong, ComparisonCutShortError, PerceptualRunError); unknown
+// exceptions become std::runtime_error.
 nlohmann::json child_error_json(const std::exception& error) {
     if (const auto* changed = dynamic_cast<const VideoSizeChanged*>(&error)) {
         nlohmann::json message = {{"error", error.what()}, {"size_changed", true}};
@@ -57,7 +52,7 @@ nlohmann::json child_error_json(const std::exception& error) {
     if (dynamic_cast<const GpuDecodingWrong*>(&error) != nullptr) {
         return {{"error", error.what()}, {"gpu_decoding_wrong", true}};
     }
-    if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {  // before its base
+    if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {  // check before base PerceptualRunError
         return {{"error", error.what()}, {"cut_short", true}};
     }
     if (const auto* failed = dynamic_cast<const PerceptualRunError*>(&error)) {

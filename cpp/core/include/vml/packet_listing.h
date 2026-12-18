@@ -1,8 +1,6 @@
-// A video's packets as an ffprobe packet listing prints them (-show_packets
-// with -show_entries packet=...), read in this process by the software
-// decoder's libavformat where it reads them as ffprobe does: no program
-// started. The callers keep their ffprobe commands for what is left to
-// ffprobe, and read both the same way, as ffprobe's text.
+// In-process packet listing via the bundled software decoder's libavformat,
+// formatting output identically to `ffprobe -show_packets` without spawning a
+// subprocess (falls back to ffprobe on unsupported containers/queries).
 #pragma once
 
 #include <cstdint>
@@ -17,78 +15,55 @@
 
 namespace vml {
 
-// The software decoder library's own types (native/packet_facts.h): one packet, the streams listed, and an
-// ffprobe packet listing's options.
+// Re-exported native packet inspection types from native/packet_facts.h.
 using ::PacketFacts;
 using ::PacketQuery;
 using ::PacketStreams;
 
-inline constexpr long long no_timestamp = INT64_MIN;  // FFmpeg's AV_NOPTS_VALUE
-// FFmpeg's AV_PKT_FLAG_KEY, _CORRUPT and _DISCARD
+inline constexpr long long no_timestamp = INT64_MIN;  // FFmpeg AV_NOPTS_VALUE
+// FFmpeg AV_PKT_FLAG_KEY, AV_PKT_FLAG_CORRUPT, AV_PKT_FLAG_DISCARD.
 inline constexpr int packet_flag_key = 0x1, packet_flag_corrupt = 0x2, packet_flag_discard = 0x4;
 
-// How software_list_packets went: every packet given; left to ffprobe (why
-// says why); stopped by `stop` or by `sink`.
+// Result of in-process packet listing: completed, declined (fall back to ffprobe), or stopped.
 enum class PacketsRead { read, refused, stopped };
 
-// The packets an ffprobe packet listing with `query`'s options lists for
-// `path`, read in this process by the software decoder's libavformat as
-// fftools/ffprobe.c reads them: no program started, no text. `sink` gets
-// them in batches, in the file's order; false stops. `stop` is asked
-// between packets. Refused where ffprobe would fail (it is asked then, for
-// its own error) or where FFmpeg here might read the file otherwise:
-// `format_name` (ffprobe's name of its format; empty: not known, then
-// Matroska, MP4 and MPEG-TS only) not the demuxer here, a stream FFmpeg
-// here has no parser for, every stream or a seek asked of a file other
-// than Matroska or MP4, libavformat not bundled, or VML_SOFTWARE_DECODE
-// set to ffmpeg (nvf_list_packets in native/software_frames.cpp).
+// Streams PacketFacts batches for `path` in file order via bundled libavformat
+// (returning false from `sink` or true from `stop` aborts). Returns `refused`
+// with `why` when the container/query is unsupported or VML_SOFTWARE_DECODE=ffmpeg.
 PacketsRead software_list_packets(const std::filesystem::path& path, const std::string& format_name,
                                   const PacketQuery& query, const std::function<bool()>& stop,
                                   const std::function<bool(const PacketFacts*, int)>& sink, std::string& why);
 
-// An ffprobe packet listing's options, as its command gives them.
+// Equivalent of an `ffprobe -show_packets` command's options.
 struct PacketListing {
-    // -select_streams: none (every stream), v:0 or V:0
+    // Stream selection (`-select_streams`: all, v:0, or V:0).
     PacketStreams streams = PacketStreams::first_video_not_picture;
-    // false: no_stream_analysis() (-probesize 32 -analyzeduration 0)
+    // False matches no_stream_analysis() (`-probesize 32 -analyzeduration 0`).
     bool analysed = true;
-    // ffprobe_command_start's -export_side_data film_grain
+    // Passes `-export_side_data film_grain` (matching ffprobe_command_start).
     bool film_grain_option = true;
-    // -read_intervals, one interval as the app writes them ("[S]%[+][#]E",
-    // S and E in seconds), or none: the whole file
+    // Optional `-read_intervals` specification ("[S]%[+][#]E", empty = full file).
     std::string read_intervals;
-    // -show_entries packet=..., in any order (ffprobe prints them in its
-    // own): stream_index, pts, pts_time, dts, dts_time, duration,
-    // duration_time, size, pos, flags
+    // Requested `-show_entries packet=...` fields (printed in ffprobe's canonical order).
     std::vector<std::string> entries;
-    // -of compact=p=0:nk=0 ("key=value|..."), else -of csv=p=0 ("value,...")
+    // True for `-of compact=p=0:nk=0`, false for `-of csv=p=0`.
     bool compact = false;
 };
 
-// `listing`'s options as nvf_list_packets takes them: its interval as
-// ffprobe's parse_read_interval reads it (av_parse_time's microseconds).
-// Nothing for an interval or entry the app does not write.
+// Converts `listing` into a native PacketQuery, or std::nullopt if unsupported.
 std::optional<PacketQuery> packet_query(const PacketListing& listing);
 
-// A packet's line as `listing` has ffprobe print it (show_packet in
-// fftools/ffprobe.c): times as print_time gives them (seconds, "%f" in the
-// C locale; N/A for none, and for a duration of 0), timestamps N/A where
-// none, pos N/A where unknown, flags K, D and C, and a separator at the end
-// where the packet carries side data (its list, empty). Written into
-// `line`, which is returned.
+// Formats one PacketFacts into `line` matching `ffprobe`'s CSV or compact
+// output (C-locale seconds, "N/A" for missing/0-duration fields, K/D/C flags).
 const std::string& packet_line(const PacketFacts& packet, const PacketListing& listing, std::string& line);
 
-// The lines `listing` has ffprobe print for `path`, each given to `on_line`
-// as it is read here (software_list_packets; `format_name`: ffprobe's name
-// of the file's format, or empty where not known). How it went: read;
-// refused, left to ffprobe (logged with why); or stopped by `stop` or by
-// `on_line` returning false.
+// Reads `path` in-process and delivers each formatted ffprobe line to `on_line`.
 PacketsRead list_packets_here(const std::filesystem::path& path, const std::string& format_name,
                               const PacketListing& listing, const std::function<bool()>& stop,
                               const std::function<bool(std::string_view)>& on_line);
 
-// Every line list_packets_here gives, each ended by '\n' (as ffprobe's
-// output is read); nothing where the listing is left to ffprobe or stopped.
+// Convenience wrapper collecting all lines from list_packets_here() into one
+// newline-delimited string, or std::nullopt if refused or stopped.
 std::optional<std::string> packets_listed_here(const std::filesystem::path& path, const std::string& format_name,
                                                const PacketListing& listing, const std::function<bool()>& stop);
 

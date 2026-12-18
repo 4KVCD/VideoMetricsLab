@@ -24,14 +24,14 @@ using Json = nlohmann::ordered_json;
 
 Json number_or_null(const std::optional<double>& value) { return value ? Json(*value) : Json(nullptr); }
 
-// An encode on the curve: what it was made with, its rate and its score.
+// Single encode point on the RD curve.
 struct TargetPoint {
     double setting = 0;
     double kbps = 0;
     double score = 0;
 };
 
-// A gap's stable word in the JSON.
+// Maps BdRateGap to its stable JSON `why_code`.
 const char* gap_code(BdRateGap gap) {
     switch (gap) {
         case BdRateGap::too_few_points:
@@ -57,7 +57,6 @@ Json point_json(const TargetPoint& point) {
 TargetAnswers target_answers(const TargetQuestion& question, const RateTable& table) {
     TargetAnswers answers;
     const bool by_rate = question.by == "kbps";
-    // The sequences, in name order, with their encodes' points.
     std::map<std::string, TargetSequence> sequences;
     std::map<std::string, std::size_t> unscored;
     std::map<std::string, std::size_t> unset;
@@ -164,7 +163,7 @@ bool same_reference(const ComparisonResult& old_result, const ComparisonResult& 
 
 SegmentMatch match_segments(const std::vector<WeakSegment>& old_segments,
                             const std::vector<WeakSegment>& new_segments) {
-    // Groups by union-find over the old segments then the new ones.
+    // Group overlapping old/new segments via union-find (indices 0..old-1, then old..old+new-1).
     const std::size_t count = old_segments.size() + new_segments.size();
     std::vector<std::size_t> parent(count);
     std::iota(parent.begin(), parent.end(), std::size_t{0});
@@ -183,7 +182,7 @@ SegmentMatch match_segments(const std::vector<WeakSegment>& old_segments,
         }
     }
     SegmentMatch match;
-    std::map<std::size_t, SegmentMatch::Remaining> groups;  // by root, in the old segments' order
+    std::map<std::size_t, SegmentMatch::Remaining> groups;  // Root -> group, ordered by first appearance.
     std::vector<std::size_t> order;
     for (std::size_t at = 0; at < count; ++at) {
         const std::size_t group = root(at);
@@ -222,7 +221,7 @@ Json run_json(const ComparisonResult& result, const std::string& item) {
                 {"fps", result.fps}};
 }
 
-// A statistic's number in a summary, if it has it.
+// Extracts a numeric statistic from a metric summary JSON, if present.
 std::optional<double> stat_of(const std::optional<Json>& summary, const std::string& stat) {
     return summary && summary->contains(stat) ? summary_number(summary->at(stat)) : std::nullopt;
 }
@@ -283,7 +282,7 @@ Json diff_json(const ComparisonResult& old_result, const std::string& old_item, 
     std::vector<WeakCondition> new_left_out;
     const SegmentRules old_rules = scored_rules(old_result.metric_results, rules, &old_left_out);
     const SegmentRules new_rules = scored_rules(new_result.metric_results, rules, &new_left_out);
-    // By the conditions on metrics each has scores for, as compare's
+    // Evaluate each run using only conditions for metrics it actually has.
     const std::vector<WeakSegment> old_segments = weak_segments(old_result, old_rules);
     const std::vector<WeakSegment> new_segments = weak_segments(new_result, new_rules);
     const SegmentMatch match = match_segments(old_segments, new_segments);

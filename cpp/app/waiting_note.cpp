@@ -16,13 +16,13 @@ namespace vml::app {
 
 namespace {
 
-constexpr int ring = 14;  // the ring's size, at 100 % text size (theme::scaled)
+constexpr int ring = 14;  // spinner diameter in pixels at 100% text scale (theme::scaled)
 
 }  // namespace
 
 WaitingNote::WaitingNote(QWidget* parent) : QWidget(parent), label_(new QLabel), turn_(new QTimer(this)) {
     setObjectName("waitingNote");
-    // A status line, said as it changes (show_text).
+    // Expose as a status bar for screen-reader announcements in show_text().
     set_accessible_role(this, QAccessible::StatusBar);
     label_->setTextFormat(Qt::PlainText);
     auto* layout = new QHBoxLayout(this);
@@ -78,13 +78,13 @@ void WaitingNote::hideEvent(QHideEvent* event) {
 void WaitingNote::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    // The strip: the accent, faint, over what is behind it (the mockup's tint).
+    // Accent-tinted pill background.
     QColor tint = theme::accent_shown();
     tint.setAlphaF(theme::is_dark() ? 0.14f : 0.12f);
     painter.setPen(Qt::NoPen);
     painter.setBrush(tint);
     painter.drawRoundedRect(QRectF(rect()), theme::scaled(4), theme::scaled(4));
-    // The ring: its track in the border colour, a quarter of it in the accent, turning.
+    // Border-colored track ring with a rotating 90-degree accent arc.
     const qreal size = theme::scaled(ring);
     const qreal line = std::max(2.0, size / 7.0);
     const QRectF box(theme::scaled(10) + line / 2, (height() - size) / 2 + line / 2, size - line, size - line);

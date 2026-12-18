@@ -16,8 +16,8 @@ FilmGrainScoring effective_film_grain(const VideoInfo& info) {
     }
     result.kinds = *info.film_grain;
     result.scoring = info.with_film_grain.value_or(true) ? GrainScoring::with : GrainScoring::without;
-    // Grain added in part is not what viewers see either: a video with any
-    // grain nothing here adds is scored without all of it, whatever is chosen.
+    // Disable all grain synthesis if any present grain type cannot be synthesized
+    // here (partial grain synthesis would not match viewer output).
     const std::string codec = ascii_lower(info.codec_name);
     const bool h274 = (result.kinds & (film_grain_h274 | film_grain_h274_model_1)) != 0;
     if (h274 && codec != "vvc") {
@@ -96,9 +96,7 @@ std::optional<std::string> film_grain_identity(const VideoInfo& info) {
         return std::nullopt;
     }
     if (grain.scoring == GrainScoring::without) {
-        // Grain some route added before: FFmpeg H.274's model 0 at 8 bits,
-        // AFGS1 outside H.264 and AV1's; GPU decoders AV1's, or not. AV2's,
-        // which splot adds unless told not to, is marked left out too.
+        // Mark grain as omitted whenever any scoring route would otherwise synthesize it.
         const bool h274_8_bit = (grain.kinds & film_grain_h274) != 0 && bit_depth(info.pix_fmt) == 8;
         const bool afgs1_added = (grain.kinds & film_grain_afgs1) != 0 && ascii_lower(info.codec_name) != "h264";
         const bool added = h274_8_bit || afgs1_added || (grain.kinds & (film_grain_av1 | film_grain_av2)) != 0;
@@ -113,21 +111,15 @@ std::optional<std::string> film_grain_identity(const VideoInfo& info) {
     if ((grain.kinds & film_grain_av1) == 0) {
         return std::string(score_identity::film_grain_afgs1);
     }
-    // Every route on every system adds AV1's grain as dav1d does: dav1d,
-    // FFmpeg's libdav1d, CUDA and QSV decoding, and NVIDIA's, Intel's and
-    // AMD's decoders in the app (the same scores frame for frame); a Mac sends
-    // it to dav1d (grain_needs_software_decoding). Windows' scores made before
-    // the choice existed added it alike. A Mac's then may hold VideoToolbox's:
-    // they are kept apart by the scores' av1_grain_dav1d mark
-    // (score_validity.h), not here.
+    // All routes synthesize AV1 grain identically to dav1d (macOS routes AV1
+    // grain to dav1d; pre-v2.3 VideoToolbox scores are distinguished by av1_grain_dav1d).
     return std::nullopt;
 }
 
 std::optional<std::string> film_grain_route_identity(const VideoInfo& info) {
 #ifndef _WIN32
-    // Grain not known (a scan that failed) went to VideoToolbox, which leaves
-    // AV1's out, in a Mac's runs made before 2.3 (a run file's): never the
-    // same as AV1's added.
+    // Pre-v2.3 macOS runs sent unscanned AV1 to VideoToolbox (which omits grain),
+    // so tag AV1-with-grain explicitly on non-Windows to keep them distinct.
     const FilmGrainScoring grain = effective_film_grain(info);
     if (grain.scoring == GrainScoring::with && (grain.kinds & film_grain_av1) != 0 &&
         (grain.kinds & film_grain_av2) == 0 && !only_the_app_adds(grain)) {

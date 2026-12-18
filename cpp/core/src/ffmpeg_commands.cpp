@@ -1,7 +1,5 @@
-// FFmpeg's commands and filter graphs for a run (ffmpeg_commands.h): libvmaf's
-// and xpsnr's options, each video's filters before the two are paired, and
-// the commands of a run, of a resample test and of a run whose videos are
-// decoded by FFmpegs of their own.
+// FFmpeg command and filter-graph builders (ffmpeg_commands.h): libvmaf/xpsnr
+// options, per-video filter chains, pair runs, resample tests, and stream pipes.
 #include "vml/ffmpeg_commands.h"
 
 #include <sstream>
@@ -23,21 +21,17 @@ namespace {
 
 using namespace run_parts;
 
-// Separates the filter graphs of a run that has more than one; each becomes
-// a -filter_complex of its own, ending in [graph0], [graph1].
+// Delimiter between separate -filter_complex graphs (mapped as [graph0], [graph1], ...).
 constexpr char graph_separator = '\n';
 
-// libvmaf's options: its log, the models, threads, subsampling, extra
-// features (PSNR, SSIM) and frame sync. FFmpeg's filter-graph parser cannot
-// take a Windows path with its drive letter's colon, so FFmpeg runs in the
-// log's folder and every file is named by its bare name.
+// Builds libvmaf filter options. FFmpeg runs with cwd set to the log folder so
+// bare filenames avoid Windows drive-letter colon escaping issues.
 std::vector<std::string> libvmaf_options(const VmafOptions& options, const std::string& log_name,
                                          const std::string& model, unsigned cores) {
     std::string model_value = model;
     const std::optional<std::filesystem::path> v1_file = v1_model_file(options);
     if (options.switches.on("vmaf_neg") || v1_file) {
-        // Each model gets a name, so each has its own scores in the log
-        // ("\\:" is a colon escaped for the filter graph).
+        // Assign explicit names when combining multiple models ("\\:" escapes colons in filtergraphs).
         std::vector<std::string> models;
         if (options.switches.on("vmaf")) {
             models.push_back(model_value + "\\\\:name=vmaf");
@@ -52,8 +46,7 @@ std::vector<std::string> libvmaf_options(const VmafOptions& options, const std::
     }
     std::vector<std::string> made{"log_path=" + log_name, "log_fmt=json",
                                   uses_vmaf_model(options) ? "model=" + model_value : "model=''"};
-    // libvmaf runs on one thread unless told otherwise, so "Auto" is every
-    // core (or this job's share of them, set before the run).
+    // libvmaf defaults to 1 thread unless n_threads is specified; "Auto" uses all assigned cores.
     made.push_back("n_threads=" + std::to_string(options.n_threads > 0 ? options.n_threads : static_cast<int>(cores)));
     if (options.n_subsample > 1) {
         made.push_back("n_subsample=" + std::to_string(options.n_subsample));
@@ -67,16 +60,15 @@ std::vector<std::string> libvmaf_options(const VmafOptions& options, const std::
     return made;
 }
 
-// FFmpeg's xpsnr filter on the two videos, the source first: it weights
-// each block's error by its first input's activity, which must be the
-// original's.
+// Builds FFmpeg's xpsnr filter; source must be the first input because block
+// activity weights are computed from input 0.
 std::string xpsnr_filter(const std::string& source_label, const std::string& test_label,
                          const std::string& xpsnr_log_name) {
     return "[" + source_label + "][" + test_label + "]xpsnr=stats_file=" + xpsnr_log_name + ":" +
            join(framesync_opts(), ":");
 }
 
-// The end of the filter graph: XPSNR and libvmaf.
+// Builds the tail of the filter graph (XPSNR and/or libvmaf).
 std::string libvmaf_stage(const VmafOptions& options, const std::string& log_name, const std::string& model,
                           const std::optional<std::string>& xpsnr_log_name, unsigned cores) {
     if (options.requested_metrics().empty()) {
@@ -89,9 +81,8 @@ std::string libvmaf_stage(const VmafOptions& options, const std::string& log_nam
     }
     std::vector<std::string> chains;
     if (options.switches.on("xpsnr") && xpsnr_log_name) {
-        // xpsnr takes [main] and libvmaf needs it too, but a label can be
-        // taken once: without this split, FFmpeg silently gives libvmaf the
-        // wrong stream (one video against itself: VMAF 100 for every frame).
+        // Split [main] because a filtergraph pad can only be consumed once;
+        // reusing it directly causes FFmpeg to silently compare a stream against itself.
         chains.emplace_back("[" + main_label + "]split=2[main_xpsnr][main_vmaf]");
         chains.push_back(xpsnr_filter(ref_label, "main_xpsnr", *xpsnr_log_name) + "[xref]");
         main_label = "main_vmaf";
@@ -102,15 +93,15 @@ std::string libvmaf_stage(const VmafOptions& options, const std::string& log_nam
     return join(chains, ";");
 }
 
-// The hardware decoders that hand frames over in system memory themselves
-// when no output format is given (QSV's still hands over its surfaces).
+// Returns true if `hwaccel` downloads frames to system memory automatically
+// when no -hwaccel_output_format is passed (QSV still outputs HW surfaces).
 bool decoder_downloads(const std::optional<std::string>& hwaccel) {
     const GpuDecoder* decoder = hwaccel ? decoder_of_hwaccel(*hwaccel) : nullptr;
     return decoder && decoder->ffmpeg_downloads;
 }
 
-// The -hwaccel options for one input of a run with several graphs: where the
-// decoder can, it downloads each picture once and every graph gets that copy.
+// Builds -hwaccel args for split-graph runs: omit -hwaccel_output_format when
+// the decoder can download once to system memory for all graphs to share.
 std::vector<std::string> split_hwaccel_args(const std::optional<std::string>& hwaccel) {
     if (decoder_downloads(hwaccel)) {
         std::vector<std::string> args{"-hwaccel", *hwaccel};
@@ -120,8 +111,7 @@ std::vector<std::string> split_hwaccel_args(const std::optional<std::string>& hw
     return hwaccel_args(hwaccel);
 }
 
-// The options after the inputs: the graphs and the outputs (a range's frames
-// are kept by each chain's head, video_chains).
+// Builds post-input FFmpeg arguments (-filter_complex/-lavfi, progress, null outputs).
 std::vector<std::string> output_args(const std::string& filtergraph) {
     std::vector<std::string> graphs;
     std::stringstream lines(filtergraph);
@@ -144,19 +134,12 @@ std::vector<std::string> output_args(const std::string& filtergraph) {
     return {"-lavfi", filtergraph, "-progress", "pipe:1", "-nostats", "-f", "null", "-"};
 }
 
-// Each video's filters before the two are paired: a range's frames kept
-// (first, so that the frames are counted as decoded, as a run over the whole
-// videos numbers them), downloaded from its GPU
-// decoder if need be (in a run of several graphs, a decoder that downloads
-// its pictures itself does it once for all of them), cropped, converted to
-// the analysis format (the deeper video's) and, for a test video of the
-// other range, to the source's range (VideoInfo::full_range), scaled to the
-// compared size, for a resolution test's test video scaled down and back up
-// (VideoInfo::resample_via, as build_resample_filtergraph does), and its frames
-// numbered.
+// Per-video pre-comparison filter chains: range trim, optional hwdownload,
+// size-change scale, crop, format/range normalization, comparison scaling,
+// optional resample round-trip, and frame numbering.
 struct VideoChains {
-    std::vector<std::string> test;    // the test video's (input 0)
-    std::vector<std::string> source;  // the source's
+    std::vector<std::string> test;    // distorted video (input 0)
+    std::vector<std::string> source;  // reference video (input 1)
 };
 
 VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options,
@@ -171,17 +154,14 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
     const auto scaled_to = [&options](int width, int height) {
         return "scale=" + std::to_string(width) + ":" + std::to_string(height) + ":flags=" + options.scale_algorithm;
     };
-    // A GPU decoder's 8-bit picture (NV12) widened to a deeper analysis
-    // format is made planar first: FFmpeg widens NV12 with a plain shift, but
-    // a planar picture, as its software decoding gives it, with full-range
-    // luma's top bits repeated, as the app's own decoders widen (widen_to).
+    // Convert 8-bit GPU NV12 to planar yuv420p before widening to >8-bit so
+    // FFmpeg replicates top bits (matching software decode and widen_to) instead of plain shifting.
     const auto planar_first = [&analysis_format](const std::optional<std::string>& hwaccel, const VideoInfo& info) {
         return hwaccel.has_value() && bit_depth(info.pix_fmt) <= 8 && bit_depth(analysis_format) > 8;
     };
     VideoChains chains;
     const FrameRange range = run_range(options, source);
-    // Each video's own frames of the range (the test video's moved by the leads): the numbering
-    // after the trims pairs them (frame_range.h).
+    // Trim each stream to its range first so frame numbers match full-video numbering.
     if (const std::optional<std::string> trim = range_trim_filter(test_frames(range), options.range_seeks.distorted)) {
         chains.test.push_back(*trim);
     }
@@ -190,8 +170,7 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
     }
 
     if (decoding.distorted && !(split && decoder_downloads(decoding.distorted))) {
-        // Frames come as GPU surfaces and must come back to system memory
-        // before any other filter can use them.
+        // Bring GPU surfaces back to system memory before software filters.
         chains.test.emplace_back("hwdownload");
         chains.test.push_back("format=" + hw_native_format(distorted.pix_fmt));
     }
@@ -206,8 +185,7 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
     }
     chains.test.push_back("format=" + analysis_format);
     if (distorted.full_range() != source.full_range()) {
-        // As they are, a full-range video's samples would all be off from a
-        // limited one's: black is 0 in one and 16 in the other.
+        // Normalize test video range to match source (limited black = 16 vs full black = 0).
         chains.test.push_back(std::string("scale=out_range=") + (source.full_range() ? "pc" : "tv"));
     }
     if (upscale_distorted) {
@@ -219,8 +197,7 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
     }
     append(chains.test, numbering);
 
-    // The source is cropped before the format conversion, as the test video
-    // is, so chroma at a crop's edge is not filtered with the bars' samples.
+    // Crop before format conversion so black-bar pixels don't bleed into chroma filtering.
     if (decoding.source && !(split && decoder_downloads(decoding.source))) {
         chains.source.emplace_back("hwdownload");
         chains.source.push_back("format=" + hw_native_format(source.pix_fmt));
@@ -264,24 +241,20 @@ std::string build_filtergraph(const VideoInfo& source, const VideoInfo& distorte
                               const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
                               const HardwareDecoding& decoding, const std::string& log_name, const std::string& model,
                               const std::optional<std::string>& xpsnr_log_name, unsigned cores) {
-    // XPSNR beside libvmaf's metrics: each in a graph of its own, which
-    // FFmpeg runs on a thread of its own (44 fps at 4K, against 31 chained).
+    // Run XPSNR and libvmaf in separate filtergraphs so FFmpeg executes them on
+    // separate threads (~44 fps vs ~31 fps chained at 4K).
     const bool split =
         options.switches.on("xpsnr") && xpsnr_log_name && (uses_vmaf_model(options) || !options.extra_features.empty());
     VideoChains chains = video_chains(source, distorted, options, source_crop, distorted_crop, decoding, split);
-    // Both videos' frames with the same colour tags: where they differ,
-    // FFmpeg 9 converts one video's colours to the other's before a filter
-    // that takes both (for an untagged test video and a BT.2020 source,
-    // PSNR 43.7 rather than 52.1), and libvmaf and xpsnr compare samples
-    // as they are. The ranges are the same by now (video_chains).
+    // Clear mismatched color tags so FFmpeg 9 doesn't auto-insert a color
+    // conversion before dual-input filters (libvmaf/xpsnr compare raw samples).
     const std::string same_tags =
         std::string("setparams=colorspace=unknown:range=") + (source.full_range() ? "pc" : "tv");
     chains.test.push_back(same_tags);
     chains.source.push_back(same_tags);
     const std::string stream = std::string(video_stream);
     if (split) {
-        // The graphs decode nothing themselves: FFmpeg gives every graph
-        // that reads an input the same decoded frames.
+        // FFmpeg decodes each input once and fans frames out to both graphs.
         const auto both = [&](const std::string& suffix) {
             return "[0:" + stream + "]" + join(chains.test, ",") + "[main_" + suffix + "];[1:" + stream + "]" +
                    join(chains.source, ",") + "[ref_" + suffix + "]";
@@ -335,15 +308,14 @@ std::string build_resample_filtergraph(const VideoInfo& source, const VmafOption
     // One input, so the analysis format comes from the source alone.
     const std::string analysis_format = analysis_pix_fmt({source.pix_fmt});
 
-    // A range's frames kept first, as in video_chains: both videos are the source's, cut alike.
+    // Trim before download/crop so both branches share the exact same source frames.
     std::vector<std::string> base;
     const FrameRange range = run_range(options, source);
     if (const std::optional<std::string> trim = range_trim_filter(range, options.range_seeks.source)) {
         base.push_back(*trim);
     }
     if (hwaccel) {
-        // As in build_filtergraph: hwdownload can only give the hardware
-        // surface's own format, not the analysis format.
+        // hwdownload outputs the GPU surface's native format before converting to analysis_format.
         base.emplace_back("hwdownload");
         base.push_back("format=" + hw_native_format(source.pix_fmt));
     }
@@ -384,7 +356,7 @@ std::vector<std::string> build_resample_command(const std::string& ffmpeg, const
 std::filesystem::path synthetic_resample_distorted_path(const std::filesystem::path& source,
                                                         const ResampleTarget& target) {
     std::filesystem::path name = source.stem();
-    // The default scaler unnamed, as every test's path was before tests had one.
+    // Omit the default scaler name to preserve legacy synthetic filenames.
     const std::string scaler = target.scaler == default_resample_scaler ? "" : "-" + target.scaler;
     name += " [downscale-" + target.label + scaler + "-upscale]";
     name += source.extension();

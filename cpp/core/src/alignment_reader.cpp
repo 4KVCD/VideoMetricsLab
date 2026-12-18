@@ -40,11 +40,9 @@ using namespace alignment_parts;
 
 namespace {
 
-// The reads of this process, kept for the next check (the window checks one pair at a time): test videos cut
-// from one place in one reference read the same frames of it, and a reference that can't be sought is
-// decoded from its start for each. Kept by the file as it is (its size and time), the black bars it is cut
-// by and the size read; a read wholly within one kept is cut from it. At most cache_limit bytes, the oldest
-// let go first.
+// Process-wide LRU cache of decoded fingerprint reads (up to 300 MB) keyed by
+// file stamp, crop, scaler, and dimensions so multiple test videos sharing a
+// reference reuse its decoded spans (especially unseekable references).
 struct KeptRead {
     std::string key;
     Fingerprints prints;
@@ -61,8 +59,7 @@ std::string read_key(const VideoInfo& info, const std::optional<CropBox>& crop, 
            small_luma_scaler + "|" + std::to_string(width) + "x" + std::to_string(height);
 }
 
-// Frames [first, end) of a kept read, or nothing: within it, or from it to the video's end it reached. As many as
-// are `enough`, where that is asked.
+// Returns frames [first, end) from the cache if a cached read covers them, else nullopt.
 std::optional<Fingerprints> kept_read(const std::string& key, long long first, long long end,
                                       const std::function<bool(const Fingerprints&)>& enough) {
     const std::lock_guard lock(kept_mutex);
@@ -103,7 +100,7 @@ AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, G
             return std::nullopt;
         }
         const std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
-        // ProRes on the CPU: each picture stands alone, so a read decodes only those it asks for
+        // ProRes is intra-only, so CPU decode only decodes requested frames.
         if (!picked || picked == vulkan_prores_hwaccel) {
             return std::nullopt;
         }
@@ -116,23 +113,22 @@ AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, G
 
 namespace {
 
-// The GPU's decoder found wrong while lining up: no later pair of this process uses it. A run's own distrust
-// (distrust_gpu_decoding) is another: a run starts trusting, and makes itself again where it finds it wrong.
+// Sticky flag disabling GPU decode for subsequent alignments in this process
+// after a GPU decoder error (separate from per-run distrust_gpu_decoding()).
 std::atomic<bool>& gpu_found_wrong() {
     static std::atomic<bool> found{false};
     return found;
 }
 
-// One video's reads for an alignment. Its decoder is the first of these that can: the GPU's where it was given one
-// (`hwaccel`), the app's software decoder, FFmpeg. One that does not start is left for the next, one that fails as
-// it decodes for FFmpeg, which reads a damaged file on (so such a file is read twice at most); for good, and the
-// read made again. Asked from two threads (align_with's chains).
+// Thread-safe reader for one video during alignment. Tries decoders in order
+// (GPU -> built-in CPU -> FFmpeg), falling back permanently on failure (to
+// FFmpeg if decoding already started, since FFmpeg tolerates damaged files).
 class VideoReads {
 public:
     VideoReads(VideoToRead video, const std::optional<std::string>& hwaccel, bool whole_reads)
         : video_(std::move(video)), whole_reads_(whole_reads) {
-        video_.info.with_film_grain = false;  // the pictures themselves are looked for
-        if (!video_.info.scaled_to) {         // (whose size changes: FFmpeg's alone)
+        video_.info.with_film_grain = false;  // align underlying pictures without synthetic grain
+        if (!video_.info.scaled_to) {         // mid-stream size changes require FFmpeg
             const bool gpu = hwaccel && !gpu_found_wrong() && !gpu_decoding_distrusted();
             for (const std::optional<std::string>& one : {gpu ? decoder_here(hwaccel) : std::nullopt,
                                                           decoder_here(std::nullopt)}) {
@@ -167,12 +163,12 @@ private:
 
     VideoToRead video_;
     const bool whole_reads_;
-    std::vector<std::string> decoders_;  // in the order tried
+    std::vector<std::string> decoders_;  // fallback order
     std::atomic<std::size_t> decoder_{0};
-    std::atomic<bool> seeks_{true};  // until a stream's pictures were not those its file proves (SeekRefused)
+    std::atomic<bool> seeks_{true};  // cleared if SeekRefused proves container seeks unreliable
 };
 
-// Where a run starting at frame `first` is read from: the seek the file proves to reach it, or none.
+// Returns a verified keyframe seek for frame `first`, or nullopt if seeking is disabled/unproven.
 std::optional<RangeSeek> VideoReads::proved_seek(long long first, const std::string& decoder,
                                                  const CancelToken& cancel) {
     const VideoInfo& info = video_.info;
@@ -185,17 +181,16 @@ std::optional<RangeSeek> VideoReads::proved_seek(long long first, const std::str
     return small_luma_seek(info, {video_.crop, 64, 36, {}, false}, first, video_.ffmpeg, video_.ffprobe, cancel);
 }
 
-// Leaves the decoder `tried`, whose read failed with `error` (read, below), for the next to try; the caller rethrows
-// where there is none.
+// Advances `decoder_` past `tried` after `error` (jumping straight to FFmpeg if decoding had already started).
 void VideoReads::decoder_failed(std::size_t tried, const std::exception& error) {
     if (const auto* failed = dynamic_cast<const GpuDecodeFailedError*>(&error); failed && failed->gpu_decoder()) {
         gpu_found_wrong() = true;
     }
-    // FFmpeg is the last where it is there at all
+    // FFmpeg is always last in `decoders_` when available.
     const bool started = dynamic_cast<const GpuDecodeUnavailableError*>(&error) == nullptr;
     const std::size_t next = started ? decoders_.size() - 1 : tried + 1;
     std::size_t now = tried;
-    decoder_.compare_exchange_strong(now, next);  // (the other chain may have left it already)
+    decoder_.compare_exchange_strong(now, next);  // another thread may have already advanced it
     logger.info("Alignment: " + platform::path_text(video_.info.path.filename()) + " is read again by the " +
                 decoders_[next] + " decoder, as the " + decoders_[tried] + " one could not (" + error.what() + ")");
 }
@@ -222,15 +217,14 @@ std::vector<Fingerprints> VideoReads::read_runs(const std::vector<FrameRun>& run
     return prints.take(ended && !prints.stopped());
 }
 
-// `runs` by one decoder: each from a seek where the file proves its pictures' numbers, as a ranged run reads; the
-// others in one pass from the start.
+// Executes `runs` on `decoder`, grouping seekable runs (or one per FFmpeg) and
+// combining unseekable runs into a single pass from frame 0.
 std::vector<Fingerprints> VideoReads::read_merged(const std::vector<FrameRun>& runs, const std::string& decoder,
                                                   const ReadSize& size,
                                                   const std::function<bool(const Fingerprints&)>& enough,
                                                   const std::function<void(double)>& progress,
                                                   const CancelToken& cancel) {
-    // One reading: the runs read from a seek to each (by FFmpeg, which is started for each, one alone), or those read
-    // from the video's start.
+    // One decoder pass: either a seeked pass or a single pass from frame 0.
     struct Pass {
         std::vector<std::size_t> runs;
         std::optional<RangeSeek> seek;
@@ -247,9 +241,8 @@ std::vector<Fingerprints> VideoReads::read_merged(const std::vector<FrameRun>& r
             passes.back().runs.push_back(i);
         }
     }
-    // Not decoded from the start to a run well into it, where such reads are turned off: refused
-    // before any of it is read. A run in the first half minute is decoded either way (seek_is_worthwhile),
-    // and so is one further in with seeks turned off after a run distrusted one: still a whole read.
+    // Reject deep unseekable reads upfront when whole-video reads are disabled
+    // (short reads within the first ~30 s are always allowed via seek_is_worthwhile()).
     if (!whole_reads_ && std::ranges::any_of(from_start, [&](std::size_t i) {
             return runs[i].first > 0 && seek_is_worthwhile(runs[i].first, frame_rate(video_.info));
         })) {
@@ -291,15 +284,15 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
         throw std::runtime_error(platform::path_text(info.path.filename()) + ": " +
                                  unfed_failure(info, FilmGrainRefusal(feed_refusal(info).value_or("no decoder"))).value());
     }
-    // The runs asked for, put together where they meet or overlap.
+    // Normalize requested spans into [first, end) FrameRuns.
     std::vector<FrameRun> asked;
     for (const FrameSpan& span : spans) {
         const long long first = std::max(0LL, span.first);
         asked.push_back({first, span.max_frames >= to_the_end - first ? to_the_end : first + span.max_frames});
     }
-    // `enough` stops a read of one span alone
+    // `enough` only applies to single-span reads.
     const std::function<bool(const Fingerprints&)> enough_of_one = spans.size() == 1 ? enough : nullptr;
-    // Read before, every span: cut from what was kept.
+    // Serve from cache if every requested span is already covered.
     const std::string key = read_key(info, video_.crop, width, height);
     std::vector<Fingerprints> kept;
     for (const FrameRun& want : asked) {
@@ -326,7 +319,7 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
         }
     }
     std::vector<Fingerprints> read;
-    double furthest = 0;  // a read made again does not take its progress back
+    double furthest = 0;  // keep progress monotonic across decoder/seek retries
     const std::function<void(double)> onward = [&](double share) {
         furthest = std::max(furthest, share);
         if (progress) {
@@ -356,13 +349,13 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
             decoder_failed(tried, error);
         }
     }
-    // Kept for the next check: whole reads only (not cut short by `enough`).
+    // Cache only complete reads (not early-stopped by `enough`).
     if (!enough) {
         for (const Fingerprints& whole : read) {
             keep_read(key, whole);
         }
     }
-    // Each span asked for, cut from the run that holds it.
+    // Slice each originally requested span out of the merged decoded runs.
     std::vector<Fingerprints> answers;
     const auto bytes = static_cast<long long>(width) * height;
     for (const FrameRun& want : asked) {
@@ -394,7 +387,7 @@ FingerprintSpansReader video_fingerprints(const std::string& ffmpeg, const std::
                                           const std::optional<CropBox>& reference_crop,
                                           const std::optional<CropBox>& test_crop, bool whole_reads,
                                           const AlignmentDecoders& decoders) {
-    // Shared by the reader's copies, which align_with calls from two threads.
+    // Shared across copies of the reader invoked concurrently from align_with()'s chains.
     const auto of_reference = std::make_shared<VideoReads>(VideoToRead{ffmpeg, ffprobe, reference, reference_crop},
                                                            decoders.reference, whole_reads);
     const auto of_test =
@@ -417,7 +410,7 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
     if (fps <= 0) {
         throw std::runtime_error("the videos' frame rate is not known");
     }
-    // The confirming PSNR at the test's picture shape, at most confirm_width wide.
+    // Size PSNR confirmation frames to match test aspect ratio, capped at `confirm_width`.
     int width = test_crop ? test_crop->w : test.frame_size().first;
     int height = test_crop ? test_crop->h : test.frame_size().second;
     if (width > options.confirm_width) {
@@ -426,7 +419,7 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
     }
     width = std::max(16, width / 2 * 2);
     height = std::max(16, height / 2 * 2);
-    // With whole reads turned off, a short video's windows are read one by one as well.
+    // Disable whole-video read optimization when whole_reads is off.
     AlignmentOptions reading = options;
     if (!whole_reads) {
         reading.whole_read_seconds = 0;

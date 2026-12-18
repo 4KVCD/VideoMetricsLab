@@ -1,5 +1,5 @@
-// What SSIMULACRA2, Butteraugli and CVVDP share wherever they are calculated: what a task is given, their errors, a
-// task's output, and the checks made before a run.
+// Shared request, error, output, and pre-run validation types for perceptual
+// metrics (SSIMULACRA2, Butteraugli, and CVVDP) across GPU and CPU backends.
 #pragma once
 
 #include <optional>
@@ -18,39 +18,33 @@
 
 namespace vml {
 
-// What a perceptual task is given: the two videos, the run's options (black
-// bars, scaling, the range, frame subsampling, decoding), where
-// SSIMULACRA2 and Butteraugli are each set to run, and the display CVVDP
-// models.
+// Inputs for a perceptual metric task (videos, options, backend choices, CVVDP display).
 struct PerceptualRequest {
     RunEnvironment environment;
     VideoInfo source;
     VideoInfo distorted;
     VmafOptions options;
-    // Where SSIMULACRA2 and Butteraugli run; the GPU where not given.
+    // Per-metric CPU/GPU overrides for SSIMULACRA2 and Butteraugli (defaults to GPU).
     PerceptualBackends backends;
     CvvdpSettings cvvdp;
 
-    // Where `key` is set to run: CVVDP on the GPU only (its official CPU
-    // implementation needs PyTorch, almost 1 GB, and takes seconds per 4K
-    // frame); the others as set.
+    // Target device for `key` (CVVDP is GPU-only; others follow `backends`).
     Device device_of(std::string_view key) const;
 
-    // Every how many frames `key` is scored (perceptual_step).
+    // Frame subsampling step for `key` (perceptual_step()).
     int step_of(std::string_view key) const;
 };
 
-// Every how many frames perceptual metric `key` is scored: every
-// `n_subsample`-th frame; CVVDP, which models motion over time, every frame.
+// Returns frame subsampling step for `key` (always 1 for temporal CVVDP; `n_subsample` otherwise).
 int perceptual_step(std::string_view key, int n_subsample);
 
-// The black-bar crops of the source and the test video.
+// Detected or configured {source, distorted} crop boxes.
 using CropPair = std::pair<std::optional<CropBox>, std::optional<CropBox>>;
 
-// SSIMULACRA2, Butteraugli or CVVDP could not be calculated.
+// Thrown when SSIMULACRA2, Butteraugli, or CVVDP scoring fails.
 class PerceptualRunError : public std::runtime_error {
 public:
-    // `stderr_tail` is the end of the tool's error output.
+    // `stderr_tail` holds trailing stderr from the failing subprocess, if any.
     explicit PerceptualRunError(const std::string& message, std::string stderr_tail = "")
         : std::runtime_error(message), stderr_tail_(std::move(stderr_tail)) {}
 
@@ -60,27 +54,24 @@ private:
     std::string stderr_tail_;
 };
 
-// A video's pictures end long before its stated length (frame coverage):
-// a fault of the file, which no other backend can mend, so it is not a GPU
-// failure to retry on the CPU.
+// Thrown when decoded frames fall well short of stated video duration (file
+// truncation/corruption; not retried on CPU).
 class ComparisonCutShortError : public PerceptualRunError {
 public:
     using PerceptualRunError::PerceptualRunError;
 };
 
-// Each metric that could not be scored, with the reason, in the order they failed; a key appears once.
+// Ordered {metric_key, reason} list of per-metric failures (unique keys).
 using PerceptualFailures = std::vector<std::pair<std::string, std::string>>;
 
-// Sets `key`'s reason, in its place if it is there, else at the end.
+// Inserts or updates `key`'s failure reason in `failures`.
 void set_failure(PerceptualFailures& failures, const std::string& key, const std::string& reason);
 
-// `key`'s reason, or nullptr.
+// Looks up `key`'s failure reason, or nullptr.
 const std::string* failure_of(const PerceptualFailures& failures, const std::string& key);
 
-// The result of a SSIMULACRA2, Butteraugli or CVVDP task: the scores, the
-// black-bar crops used, how many frames were compared, and the metrics that
-// could not be scored while the others were (CVVDP failing beside
-// SSIMULACRA2, say), which the run reports as a partial failure.
+// Output of a perceptual task: computed scores, applied crops, compared frame
+// count, and any partial per-metric failures.
 struct PerceptualTaskOutput {
     MetricResultSet metrics;
     std::optional<CropBox> source_crop;
@@ -89,65 +80,46 @@ struct PerceptualTaskOutput {
     PerceptualFailures failures;
 };
 
-// For comparisons longer than this, SSIMULACRA2 and Butteraugli run on the
-// CPU only when the user has agreed: the CPU tools take a second or two per
-// 4K pair, which is days for a film. (A failed GPU run falls back to the
-// CPU whatever its length.)
+// Threshold (10 minutes) above which intentional CPU SSIMULACRA2/Butteraugli
+// runs require user confirmation (GPU-to-CPU fallback ignores this limit).
 inline constexpr double long_cpu_run_seconds = 10 * 60;
 
-// SSIMULACRA2 and Butteraugli on the CPU over more than long_cpu_run_seconds
-// of video (the window asks first, the command line says so): which of
-// them, the seconds of video, and a rough guide to the scoring's seconds.
+// Warning summary for an estimated long CPU perceptual run.
 struct LongCpuRun {
-    std::vector<std::string> keys;  // "ssimulacra2", "butteraugli", in that order
+    std::vector<std::string> keys;  // subset of {"ssimulacra2", "butteraugli"}
     double video_seconds = 0;
     double scoring_seconds = 0;
 };
 
-// The long CPU run of `keys` (the metrics a run calculates, saved ones left
-// out) over `options`' range of the two videos: none where neither
-// SSIMULACRA2 nor Butteraugli is among them, or the part is no longer than
-// long_cpu_run_seconds. Whether a GPU takes them instead is the caller's to
-// know (the Vship build's GPU check).
+// Returns a LongCpuRun estimate if `keys` includes SSIMULACRA2/Butteraugli over
+// more than `long_cpu_run_seconds` of video, or std::nullopt.
 std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, const VideoInfo& source,
                                        const VideoInfo& test, const VmafOptions& options);
 
-// A time to give roughly: {3, "day"}, {5, "hour"} or {40, "minute"} (days from 2 days, hours from 2 hours, at least 1
-// minute), a half rounded to the even number.
+// Rounds `seconds` to a coarse human-readable {count, unit} ("day", "hour", or "minute").
 std::pair<long long, std::string_view> rough_time(double seconds);
 
-// Throws PerceptualRunError if the two videos cannot be compared by the
-// window's rules (geometry.h's pair_problem), such as durations that do not
-// match, over `options`' range.
+// Validates `source` and `distorted` over `options`' range via pair_problem(),
+// throwing PerceptualRunError on mismatch.
 void validate_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options);
 
-// The crops of the source and the test video as `crop` asks (crops_for):
-// none when black bars are kept, a video whose size changes sampled scaled
-// with `scale_algorithm` (detect_crop). Sends a status first where bars are
-// detected, worded as for FFmpeg's metrics, because a video's tasks share one
-// detection. Throws PerceptualRunError when the two pictures are different
-// shapes after cropping (geometry.h's shape_problem) or a crop entered cannot
-// be cut, CropDetectError, VideoSizeChanged and Cancelled.
+// Resolves crops via crops_for() (emitting a black-bar status when detecting)
+// and validates post-crop aspect ratio. Throws PerceptualRunError,
+// CropDetectError, VideoSizeChanged, or Cancelled.
 CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& distorted,
                        const CropChoice& crop, const std::string& scale_algorithm, const CancelToken& cancel,
                        const StatusCallback& on_status);
 
-// A request's crops. As resolve_crops, but for a resolution test: the source's
-// own bars on both of its pictures, as its test video is the source. Throws
-// PerceptualRunError also when the test's size is not below the cropped
-// picture's.
+// Resolves crops for `request` (handles resolution tests using source_own_crop
+// and checks that target width is smaller than the cropped source).
 CropPair perceptual_crops(const PerceptualRequest& request, const StatusCallback& on_status,
                           const CancelToken& cancel);
 
-// Throws PerceptualRunError when the pictures, cut by `crops`, are compared at
-// a size too small for one of the metrics of `keys` (metrics.h's
-// too_small_problem): SSIMULACRA2 and Butteraugli would give a perfect score.
+// Throws PerceptualRunError if post-crop dimensions are too small for any metric in `keys`.
 void refuse_too_small(const PerceptualRequest& request, const std::vector<std::string>& keys, const CropPair& crops);
 
-// The request with a resolution test's test video in it, which is the source
-// scaled down and back (VideoInfo::resample_via): that size depends on the
-// `crop`, and it reaches a pass's process with the video. Any other request as
-// it is.
+// Populates `request.distorted` with synthetic resolution-test metadata
+// (`resample_via`) derived from `crop`; returns `request` unchanged otherwise.
 PerceptualRequest with_resample_test_video(PerceptualRequest request, const std::optional<CropBox>& crop);
 
 }  // namespace vml

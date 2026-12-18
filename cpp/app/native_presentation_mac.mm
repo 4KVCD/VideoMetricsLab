@@ -1,14 +1,6 @@
-// How Video Compare's native playback shows its frames on macOS
-// (native_presentation.h): Metal draws them into a CAMetalLayer, in a view of
-// its own over the view (which the mouse passes through), on the decoders'
-// device, taking one frame per display refresh, with the shading of
-// native/d3d11_tonemap.cpp (native_metal.h).
-//
-// As on Windows, a thread waits, holding no lock, until the layer has a
-// drawable free (two of them: one shown, one drawn), and only then takes the
-// frame that is due and draws it: frames chosen within one refresh are drawn
-// one per refresh rather than lost. The drawable is presented at the display's
-// refresh (displaySyncEnabled).
+// macOS Metal presenter for Video Compare (native_presentation.h): renders into
+// a click-through CAMetalLayer on a dedicated pacing thread (one frame per
+// display refresh) using shaders from native_metal.h.
 #include "native_presentation.h"
 
 #import <AppKit/AppKit.h>
@@ -33,8 +25,7 @@
 #include "video_surround.h"
 #include "vml/native_playback.h"
 
-// The presenter's view: a CAMetalLayer, which the mouse passes through to the
-// view under it (the frame dragged when zoomed).
+// Click-through NSView backed by a CAMetalLayer (mouse events fall through for zoom/pan).
 @interface VMLNativeVideoView : NSView
 @end
 
@@ -55,17 +46,12 @@ namespace vml::app {
 
 namespace {
 
-// The colour around a frame: black, as the views' (video_surround.h).
 constexpr std::array<float, 4> background = video_surround_rgba;
 
-// What the layer is told its colours are: SDR (sRGB-coded BT.709), or HDR10
-// (PQ in BT.2020, extended dynamic range), as Windows' swapchain is.
+// Layer colour space: SDR (sRGB BT.709) or HDR10 (PQ BT.2020 with EDR).
 enum class Space { sdr, hdr10 };
 
-// Whether a presenter is still there for its window's notifications. They run
-// on the main thread, and the presenter ends on another (NativePool::stop):
-// `mutex` is held while a notification uses the presenter, so its end waits
-// for that, and while `alive` is set to false, so later ones do nothing.
+// Synchronizes main-thread NSWindow notifications with off-thread presenter teardown.
 struct PresenterGuard {
     std::mutex mutex;
     bool alive = true;
@@ -80,23 +66,17 @@ struct Presenter {
     id<MTLSamplerState> sampler = nil;
     CVMetalTextureCacheRef cache = nullptr;
     std::optional<Space> asked;
-    // Whether the view is on screen, as follow() or the window's
-    // notifications last found it: its window shown and not wholly covered.
-    // The drawing thread draws only then.
+    // True while the host window is visible and not occluded.
     std::atomic<bool> shown{true};
-    // The time between two refreshes of its display, in seconds.
+    // Display refresh interval in seconds.
     std::atomic<double> refresh{1 / 120.0};
-    // Shared with the drawables' handlers, which may come after it has gone.
+    // Shared with Metal presented handlers that may fire after teardown.
     std::shared_ptr<NativePacing> pacing = std::make_shared<NativePacing>();
-    // The window's notifications that it was covered, uncovered, minimised
-    // or restored (removed with the presenter).
     std::vector<id> observers;
     std::shared_ptr<PresenterGuard> guard = std::make_shared<PresenterGuard>();
 };
 
-// The shader's constants, as native/d3d11_tonemap.cpp's present_constants
-// makes them, less its `picture`: `source` the part drawn in the picture's pixels, `width` and
-// `height` its buffer's.
+// Pack Draw shader constants (matching native/d3d11_tonemap.cpp minus `picture`).
 void make_constants(float* k, float width, float height, const float* source, const float* to_rgb,
                     const float* shading) {
     std::fill(k, k + native_metal_constants, 0.f);
@@ -125,17 +105,14 @@ void make_constants(float* k, float width, float height, const float* source, co
     }
 }
 
-// Whether the presenter's view is on screen: off screen only in a window
-// that is (minimised, hidden or wholly covered); a layer in no window yet
-// still gives drawables at once.
+// Returns true if the presenter view is visible and unoccluded (or not yet in a window).
 bool on_screen(const Presenter& presenter) {
     NSWindow* window = presenter.view.window;
     return window == nil || (window.visible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0 &&
                              !presenter.view.hiddenOrHasHiddenAncestor);
 }
 
-// The layer follows the view's size: its drawables are the view's size in
-// the display's pixels. On the window's thread.
+// Sync layer size, backing scale, and display refresh rate to the parent NSView (main thread).
 void follow(Presenter& presenter) {
     NSView* parent = presenter.view.superview;
     if (parent == nil) {
@@ -159,18 +136,15 @@ void follow(Presenter& presenter) {
     }
 }
 
-// The window's keys back with Qt: when a video's surface (a native view of
-// its own, which had them) goes, the window keeps them itself, and none
-// reach the app (Video Compare's S, Space and arrows) until something is
-// clicked. Its content view, the window's Qt view, takes them again.
+// Restore first responder to Qt's content view so shortcuts keep working after
+// the native video subview is added or removed.
 void keep_keys(NSWindow* window) {
     if (window != nil && window.firstResponder == window && window.contentView != nil) {
         [window makeFirstResponder:window.contentView];
     }
 }
 
-// What the layer's colours are for a frame: PQ in BT.2020 for one the shader
-// keeps HDR or that comes so, SDR otherwise.
+// Choose layer colour space (HDR10 vs SDR) for a frame and its shading mode.
 Space space_of(const NativeFrame& frame, const std::optional<std::array<float, 16>>& shading) {
     if (shading) {
         return (*shading)[0] == 2.0f ? Space::hdr10 : Space::sdr;
@@ -178,7 +152,7 @@ Space space_of(const NativeFrame& frame, const std::optional<std::array<float, 1
     return frame.hdr10 ? Space::hdr10 : Space::sdr;
 }
 
-// Tells the layer what its colours are, when that changes.
+// Update CAMetalLayer colour space and EDR metadata when `space` changes.
 void set_space(Presenter& presenter, Space space) {
     if (presenter.asked == space) {
         return;
@@ -191,9 +165,7 @@ void set_space(Presenter& presenter, Space space) {
         presenter.layer.colorspace = pq;
         CGColorSpaceRelease(pq);
         presenter.layer.wantsExtendedDynamicRangeContent = YES;
-        // Graded to 1000 nits (as HLG is shown, and most HDR10 is): macOS
-        // tone-maps it into the headroom the display has now. Without it,
-        // what is brighter than that headroom is clipped.
+        // Supply 1000-nit mastering metadata so macOS tone-maps into current EDR headroom.
         presenter.layer.EDRMetadata = [CAEDRMetadata HDR10MetadataWithMinLuminance:0.005f
                                                                       maxLuminance:1000.0f
                                                                 opticalOutputScale:100.0f];
@@ -207,7 +179,7 @@ void set_space(Presenter& presenter, Space space) {
     [CATransaction commit];
 }
 
-// Ends a presenter nothing draws with any more, from any thread.
+// Detach observers and dispatch NSView removal/deletion to the main queue.
 void retire(Presenter* presenter) {
     {
         const std::lock_guard unused(presenter->guard->mutex);
@@ -216,8 +188,7 @@ void retire(Presenter* presenter) {
     for (id observer : presenter->observers) {
         [[NSNotificationCenter defaultCenter] removeObserver:observer];
     }
-    // The view goes on the window's thread, which AppKit's views belong to:
-    // the presenter too, as it can hold the view's last reference.
+    // Remove NSView and delete `presenter` on the main queue (AppKit requirement).
     dispatch_async(dispatch_get_main_queue(), ^{
       NSWindow* window = presenter->view.window;
       [presenter->view removeFromSuperview];
@@ -239,13 +210,12 @@ std::optional<QString> NativePresentation::unavailable() {
 }
 
 void NativePresentation::prepare() {
-    // The shaders compiled for the session's device, off the window's thread
-    // (NativePool::load).
+    // Pre-compile Metal shaders off the UI thread (NativePool::load).
     try {
         NSError* error = nil;
         native_metal_library((__bridge id<MTLDevice>)NativeDevice::shared()->metal(), &error);
     } catch (const std::exception&) {
-        // No device: the first pool says why.
+        // Device errors are reported when playback starts.
     }
 }
 
@@ -264,8 +234,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
     if (library == nil) {
         throw std::runtime_error("Could not set up the native video presentation: the Metal shaders did not compile");
     }
-    // 10-bit drawables for an HDR display, for PQ BT.2020 frames as well as
-    // SDR ones, as Windows' swapchain.
+    // Use 10-bit drawables on HDR displays so both PQ/BT.2020 and SDR frames present cleanly.
     const MTLPixelFormat format = hdr_display ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm;
     MTLRenderPipelineDescriptor* description = [MTLRenderPipelineDescriptor new];
     description.vertexFunction = [library newFunctionWithName:@"present_vertex"];
@@ -294,8 +263,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
     [parent addSubview:presenter->view];
     keep_keys(parent.window);
     follow(*presenter);
-    // Shown again (uncovered, restored) with no frame coming (paused): the
-    // frame kept while it was not is drawn then (present_paced).
+    // Wake the presenter thread when the window becomes visible again (e.g. unminimized while paused).
     Presenter* raw = presenter.get();
     const std::shared_ptr<PresenterGuard> guard = raw->guard;
     for (NSNotificationName name : {NSWindowDidChangeOcclusionStateNotification, NSWindowDidDeminiaturizeNotification,
@@ -319,7 +287,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
     try {
         thread_ = std::thread([this] { present_paced(); });
     } catch (...) {
-        // No destructor runs: the notifications must not reach what is gone.
+        // Destructor won't run on throw; detach observers immediately.
         retire(static_cast<Presenter*>(presenter_));
         throw;
     }
@@ -340,9 +308,7 @@ NativePresentation::~NativePresentation() {
 void NativePresentation::follow_window() { follow(*static_cast<Presenter*>(presenter_)); }
 
 void NativePresentation::present_paced() {
-    // Draws the waiting frames in order, one each time the layer has a
-    // drawable free (once per refresh), as on Windows. A frame that cannot be
-    // drawn ends the thread, its error kept for error().
+    // Drain queued frames one per Metal drawable (once per refresh); exit on stop or error.
     auto* presenter = static_cast<Presenter*>(presenter_);
     while (true) {
         {
@@ -353,10 +319,8 @@ void NativePresentation::present_paced() {
             }
         }
         if (!presenter->shown) {
-            // Not on screen (minimised, covered): nothing is drawn, as the
-            // layer would give no drawable but after waiting a second, which
-            // a Close (joining this thread) would wait too. The newest frame
-            // is kept, to be drawn when it is shown again, a paused one too.
+            // Skip nextDrawable() while occluded (it blocks 1 s and would stall
+            // shutdown); keep only the latest frame to redraw when uncovered.
             std::unique_lock lock(mutex_);
             while (due_.size() > 1) {
                 due_.pop_front();
@@ -366,10 +330,8 @@ void NativePresentation::present_paced() {
             continue;
         }
         @autoreleasepool {
-            // The layer's colours as the next frame's, before its drawable is
-            // taken: a drawable keeps the colour space it was taken with, so a
-            // frame drawn into one taken before (a paused frame after the
-            // preview changed between SDR and HDR) would show PQ as SDR.
+            // Set layer colour space before acquiring a drawable (drawables lock
+            // in the layer's colour space at acquisition time).
             const bool spaces = presenter->layer.pixelFormat == MTLPixelFormatBGR10A2Unorm;
             if (spaces) {
                 std::optional<Space> next;
@@ -383,8 +345,7 @@ void NativePresentation::present_paced() {
                     set_space(*presenter, *next);
                 }
             }
-            // Waits at most a second (the layer's own limit): nil for a hidden
-            // view, say, and then it waits again.
+            // Blocks up to 1 s if no drawable is available; retry on nil.
             id<CAMetalDrawable> drawable = [presenter->layer nextDrawable];
             if (drawable == nil) {
                 continue;
@@ -395,16 +356,13 @@ void NativePresentation::present_paced() {
                 if (stopping_ || due_.empty()) {
                     return;
                 }
-                // A frame of the other colours came first meanwhile (one
-                // dropped while the drawable was awaited): the layer is told,
-                // and a drawable taken again for it.
+                // Re-acquire drawable if a frame with a different colour space arrived while waiting.
                 if (spaces && space_of(*due_.front().frame, due_.front().shading) != presenter->asked) {
                     continue;
                 }
                 due = std::move(due_.front());
                 due_.pop_front();
             }
-            // The drawable draw() draws into.
             current_drawable_ = (__bridge void*)drawable;
             draw(due);
             current_drawable_ = nullptr;
@@ -430,8 +388,7 @@ void NativePresentation::draw(const Due& due) {
         fail(QStringLiteral("a picture in a layout the presenter does not draw"));
         return;
     }
-    // The layer's colours are the frame's already: present_paced told it
-    // before taking the drawable, which keeps the colours it was taken with.
+    // Layer colour space was already configured before acquiring `drawable`.
     std::vector<CVMetalTextureRef> held;
     id<MTLTexture> planes[2] = {nil, nil};
     {
@@ -471,7 +428,7 @@ void NativePresentation::draw(const Due& due) {
         for (int i = 0; i < 4; i++) {
             t[i] = static_cast<float>(due.placement.target[static_cast<std::size_t>(i)]);
         }
-    } else {  // fitted, on whole pixels
+    } else {  // Aspect-fit to whole pixels.
         const float scale = std::min(width / s[2], height / s[3]);
         t[2] = std::round(s[2] * scale);
         t[3] = std::round(s[3] * scale);
@@ -498,14 +455,12 @@ void NativePresentation::draw(const Due& due) {
     [encoder setFragmentSamplerState:presenter->sampler atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     [encoder endEncoding];
-    // While playing, the frame before keeps its time on the display
-    // (NativePacing), which is told how long after its hand-over this one is
-    // shown.
+    // Report presentation latency to NativePacing and enforce minimum hold duration.
     const std::shared_ptr<NativePacing> pacing = presenter->pacing;
     const double handed =
         CACurrentMediaTime() - std::chrono::duration<double>(std::chrono::steady_clock::now() - due.handed).count();
     [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
-      if (shown.presentedTime > 0) {  // 0: it never was
+      if (shown.presentedTime > 0) {  // 0 indicates the drawable was dropped.
           pacing->shown(shown.presentedTime - handed);
       }
     }];
@@ -515,7 +470,7 @@ void NativePresentation::draw(const Due& due) {
     } else {
         [commands presentDrawable:drawable];
     }
-    // The picture and its textures are kept until the GPU has drawn them.
+    // Retain frame and CVMetalTextures until GPU execution completes.
     NativeFramePtr kept = due.frame;
     [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
       release_held();

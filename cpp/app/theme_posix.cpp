@@ -1,4 +1,4 @@
-// What macOS and Linux ask of the window's look (theme.h says why): nothing.
+// macOS and Linux stubs for OS text scale and contrast theme (see theme.h).
 #include "theme.h"
 
 #include <optional>

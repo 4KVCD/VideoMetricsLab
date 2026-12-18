@@ -10,7 +10,7 @@ struct AppHideWatch::Impl {
 };
 
 AppHideWatch::AppHideWatch(std::function<void()> hidden) : impl_(std::make_unique<Impl>()) {
-    // No queue: called as it is posted, on the main thread.
+    // Nil queue delivers synchronously on the posting (main) thread.
     impl_->observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidHideNotification
                                                                         object:nil
                                                                          queue:nil

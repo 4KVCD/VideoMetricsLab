@@ -71,7 +71,7 @@ namespace {
 
 enum Column : int { col_test, col_reference, col_saved, col_metrics, col_size, column_count };
 
-// The columns' keys in Settings, in their order.
+// Settings keys corresponding to each Column index.
 constexpr const char* column_keys[column_count] = {"test", "reference", "saved", "metrics", "size"};
 
 QString time_text(std::chrono::system_clock::time_point when) {
@@ -79,9 +79,7 @@ QString time_text(std::chrono::system_clock::time_point when) {
     return QLocale().toString(QDateTime::fromSecsSinceEpoch(seconds), QLocale::ShortFormat);
 }
 
-// A saved score's one number for the whole video, at its metric's
-// precision: a frame metric's average by its own way of averaging, CVVDP's
-// score; "—" for none.
+// Formats a saved score's aggregate value using its metric's precision (or "—" if unavailable).
 QString score_text(const std::string& key, const std::variant<FrameMetricResult, SequenceMetricResult>& score) {
     const std::optional<double> value =
         std::visit([](const auto& metric) -> std::optional<double> {
@@ -102,7 +100,7 @@ QString metric_label(const std::string& key) {
     return metric != nullptr ? qt_text(metric->short_label) : qt_text(key);
 }
 
-// A table cell that sorts by `order` rather than its text.
+// Table item that sorts numerically by Qt::UserRole instead of display text.
 class SortItem : public QTableWidgetItem {
 public:
     SortItem(const QString& text, double order) : QTableWidgetItem(text) { setData(Qt::UserRole, order); }
@@ -128,7 +126,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
         if (read.complete && read.listing == listing_) {
             details_read_ = std::move(read);
         }
-        show_details();  // if it is still the one selected; else read again
+        show_details();  // Refresh if still selected; otherwise starts a new read
     });
     connect(reading_, &QFutureWatcher<std::vector<SavedComparison>>::finished, this,
             [this] { show_list(reading_->result()); });
@@ -155,7 +153,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     auto* refresh_button = new QPushButton(app::tr("Refresh"));
     connect(refresh_button, &QPushButton::clicked, this, [this] { refresh(); });
     top->addWidget(refresh_button);
-    // The list's save button, at its top right (issue #224).
+    // Top-right quick-save button for the selected results.
     save_button_ = new SaveButton(app::tr("Save results"), SaveKind::data);
     save_button_->why_not = [this] {
         return selected().empty()              ? app::tr("Select the results to save.")
@@ -179,7 +177,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     layout->addLayout(top);
 
     table_ = new QTableWidget(0, column_count);
-    // Tab leaves the table for the next control; the arrows move between its cells.
+    // Let Tab move focus out of the table while arrow keys navigate cells.
     table_->setTabKeyNavigation(false);
     table_->setAccessibleName(app::tr("Saved results"));
     table_->setHorizontalHeaderLabels(
@@ -188,10 +186,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    // Every column resized by dragging, the last one shown filling the rest.
-    // Until one is, they are fitted to the tab as it grows and shrinks: the
-    // saved time, metrics and size as wide as their text, the test video and
-    // reference sharing what is left.
+    // All columns are user-resizable with the last visible column stretching; until resized
+    // manually, fit_columns() sizes Saved/Metrics/Size to contents and splits the rest.
     QHeaderView* header = table_->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setStretchLastSection(true);
@@ -236,11 +232,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
         }
     });
 
-    // The selected comparison's scores, in a column on the table's left
-    // (as Worst Frames' Videos, Conditions and Details): a card a score,
-    // tiles_a_row of them a row; scrolled
-    // where they are more than it holds. Its ⓘ button opens every detail
-    // of them (open_details).
+    // Left-hand Saved Scores column: grid of score cards (tiles_a_row per row) inside a
+    // scroll area, with an info button (ⓘ) that opens the full SavedScoresPanel popup.
     details_ = new QGroupBox(app::tr("Saved scores"));
     details_->setObjectName(QStringLiteral("savedScoresColumn"));
     details_->setFixedWidth(scores_column_width());
@@ -265,7 +258,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* grid_holder = new QWidget;
-    // The cards at the top, the column's spare height under them.
+    // Top-align the card grid so extra vertical space stays below the cards.
     auto* holder_layout = new QVBoxLayout(grid_holder);
     holder_layout->setContentsMargins(0, 0, 0, 0);
     details_grid_ = new QGridLayout;
@@ -273,7 +266,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     holder_layout->addStretch(1);
     details_grid_->setContentsMargins(0, 0, 0, 0);
     scroll->setWidget(grid_holder);
-    scroll->viewport()->setAutoFillBackground(false);  // the box's own background
+    scroll->viewport()->setAutoFillBackground(false);  // Inherit group box background
     grid_holder->setAutoFillBackground(false);
     details_layout->addWidget(scroll, 1);
     auto* middle = new QHBoxLayout;
@@ -283,7 +276,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
 
     auto* buttons = new QHBoxLayout;
     open_button_ = new QPushButton(app::tr("Open in Metric Graphs"));
-    theme::set_role(open_button_, "primary");  // the tab's own action (VML Modern)
+    theme::set_role(open_button_, "primary");  // Primary tab action in VML Modern theme
     connect(open_button_, &QPushButton::clicked, this, [this] { emit open_requested(selected_results()); });
     buttons->addWidget(open_button_);
     relocate_button_ = new QPushButton(app::tr("Relocate files..."));
@@ -304,9 +297,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     delete_note_->setObjectName("savedDeleteNote");
     delete_note_->setTextFormat(Qt::PlainText);
     delete_note_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    delete_note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the tab
-    // Only ever a failure: the failure colour as a template, so a switch
-    // between light and dark recolours it while it shows.
+    delete_note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Prevent long error text from widening the tab
+    // Use theme template so light/dark switches recolor the error note while visible.
     theme::style(delete_note_, "color: {failed}; font-weight: 600;");
     buttons->addWidget(delete_note_, 1);
     buttons->addSpacing(8);
@@ -315,9 +307,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(delete_button_, &QPushButton::clicked, this, [this] { delete_selected(); });
     buttons->addWidget(delete_button_);
     layout->addLayout(buttons);
-    // Tab in reading order: the top row, the list, then the Saved scores
-    // column beside it (its ⓘ first, as its heading's), then the buttons
-    // under both. Left to the layout, the column came before the list.
+    // Explicit tab order: top bar -> table -> Saved Scores column -> bottom action buttons.
     const std::vector<QWidget*> order{filter_,         refresh_button, save_button_, table_,
                                       details_button_, scroll,         open_button_, relocate_button_, reports_button_,
                                       delete_button_};
@@ -339,9 +329,7 @@ SavedResultsPanel::~SavedResultsPanel() {
 }
 
 void SavedResultsPanel::clear_layout(QLayout* layout) {
-    // Every widget in it, those of layouts within it too (a tile's name
-    // row is one): deleting a layout leaves its widgets where they were,
-    // drawn under the next comparison's.
+    // Recursively delete child widgets inside nested layouts (deleting a layout alone leaves them behind).
     while (QLayoutItem* item = layout->takeAt(0)) {
         if (QLayout* inner = item->layout()) {
             clear_layout(inner);
@@ -355,7 +343,7 @@ std::filesystem::path SavedResultsPanel::base() const { return cache_folder_of(s
 
 void SavedResultsPanel::refresh() {
     folder_label_->setText(app::tr("Reading {directory}...", {{"directory", text_of(base())}}));
-    // A listing still running is stopped: this one takes its place.
+    // Cancel any in-flight listing before starting the replacement scan.
     listing_cancel_.cancel();
     listing_cancel_ = CancelToken();
     reading_->setFuture(QtConcurrent::run([folder = base(), cancel = listing_cancel_] {
@@ -364,7 +352,7 @@ void SavedResultsPanel::refresh() {
 }
 
 void SavedResultsPanel::check_references() {
-    checking_cancel_.cancel();  // the last listing's: this one replaces it
+    checking_cancel_.cancel();  // Cancel any reference check from the previous listing
     checking_cancel_ = CancelToken();
     checking_listing_ = listing_;
     checking_->setFuture(QtConcurrent::run([list = list_, cancel = checking_cancel_] {
@@ -373,8 +361,8 @@ void SavedResultsPanel::check_references() {
 }
 
 void SavedResultsPanel::show_references() {
-    // Taken once: a Delete that waited for it (delete_selected) takes it
-    // first, and the finished signal that follows finds nothing to do.
+    // Consume the future result once (delete_selected() may call show_references() early
+    // before the queued finished signal arrives).
     const QFuture<std::vector<bool>> future = checking_->future();
     if (checking_listing_ != listing_ || !future.isValid() || !future.isFinished() || future.resultCount() == 0) {
         return;
@@ -382,7 +370,7 @@ void SavedResultsPanel::show_references() {
     const std::vector<bool> found = future.result();
     checking_->setFuture(QFuture<std::vector<bool>>());
     if (found.size() != list_.size()) {
-        return;  // stopped
+        return;  // Cancelled before completion
     }
     for (std::size_t i = 0; i < list_.size(); ++i) {
         list_[i].reference_found = found[i];
@@ -391,7 +379,7 @@ void SavedResultsPanel::show_references() {
     {
         const QSignalBlocker blocker(table_);
         const bool sorting = table_->isSortingEnabled();
-        table_->setSortingEnabled(false);  // a row sorted elsewhere as its text changed would be passed over
+        table_->setSortingEnabled(false);  // Disable sorting while mutating cells so rows don't jump mid-loop
         for (int row = 0; row < table_->rowCount(); ++row) {
             const QTableWidgetItem* test = table_->item(row, col_test);
             QTableWidgetItem* reference = table_->item(row, col_reference);
@@ -415,14 +403,14 @@ void SavedResultsPanel::show_reference(QTableWidgetItem* item, const SavedCompar
         item->setToolTip(text_of(saved.source));
         return;
     }
-    // Its scores are the only ones there are: said where it is seen.
+    // Flag missing references visibly since these scores cannot be recomputed without them.
     item->setText(app::tr("{name} (not found)", {{"name", name_of(saved.source)}}));
     item->setToolTip(app::tr("{path}\n\nNot found there: without it, these scores could not be "
                              "calculated again.",
                              {{"path", text_of(saved.source)}}));
 }
 
-// The Metrics column's text: the comparison's metrics in the order shown.
+// Formats the Metrics column in the user's current metric display order.
 QString SavedResultsPanel::metrics_text(const SavedComparison& saved) {
     QStringList metrics;
     for (const std::string& key : in_order_shown(saved.keys())) {
@@ -431,7 +419,7 @@ QString SavedResultsPanel::metrics_text(const SavedComparison& saved) {
     return metrics.join(", ");
 }
 
-// The Metrics column and the scores shown in the metrics' new order.
+// Refreshes the Metrics column and score cards after the user reorders metrics.
 void SavedResultsPanel::reorder_metrics() {
     const QSignalBlocker blocker(table_);
     const bool sorting = table_->isSortingEnabled();
@@ -449,7 +437,7 @@ void SavedResultsPanel::reorder_metrics() {
 
 void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
     list_ = std::move(list);
-    details_read_ = {};  // its files may have changed since: read again
+    details_read_ = {};  // Invalidate cached score reads since files may have changed
     emit listed();
     ++listing_;
     details_cancel_.cancel();
@@ -463,7 +451,7 @@ void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
         const SavedComparison& saved = list_[static_cast<std::size_t>(row)];
         auto* test = new QTableWidgetItem(qt_text(saved.label));
         test->setToolTip(text_of(saved.distorted));
-        test->setData(Qt::UserRole, row);  // its place in list_, whatever the sort
+        test->setData(Qt::UserRole, row);  // Stable index into list_ across table sorts
         table_->setItem(row, col_test, test);
         auto* reference = new QTableWidgetItem();
         show_reference(reference, saved);
@@ -479,17 +467,14 @@ void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
     apply_filter();
     show_details();
     update_buttons();
-    // Its references looked for now it is shown, not before (on a share,
-    // seconds): one gone is marked "(not found)" when they are back.
+    // Check reference file existence asynchronously after populating the table so slow shares don't block display.
     check_references();
 }
 
 bool SavedResultsPanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == table_->horizontalHeader()->viewport()) {
-        // A column dragged wider or narrower, or double-clicked to fit its
-        // text: the widths are the user's from now on, saved as the header
-        // is let go (not at each step of the drag).
-        // The left button only: a right-click's release goes to its menu.
+        // Commit user-resized column widths on mouse release rather than on every drag step.
+        // Track left-button presses only so right-click context menus do not trigger a save.
         if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) &&
             static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
             header_pressed_ = true;
@@ -513,7 +498,7 @@ void SavedResultsPanel::fit_columns() {
     }
     const QScopedValueRollback<bool> fitting(fitting_, true);
     QHeaderView* header = table_->horizontalHeader();
-    const QAbstractItemView* view = table_;  // its sizeHintForColumn is public, QTableView's protected
+    const QAbstractItemView* view = table_;  // Cast to access public QAbstractItemView::sizeHintForColumn
     int used = 0;
     for (const int column : {int(col_saved), int(col_metrics), int(col_size)}) {
         if (!table_->isColumnHidden(column)) {
@@ -535,7 +520,7 @@ void SavedResultsPanel::keep_widths() {
         if (!table_->isColumnHidden(column)) {
             width = header->sectionSize(column);
         } else if (width <= 0) {
-            // Hidden since before the widths were the user's.
+            // Fallback width for columns that were hidden before manual resizing.
             width = std::max(header->sectionSizeHint(column), header->defaultSectionSize());
         }
     }
@@ -560,7 +545,7 @@ void SavedResultsPanel::show_column(int column, bool shown) {
         return;
     }
     if (own_widths_) {
-        keep_widths();  // the column's width, for when it is shown again
+        keep_widths();  // Remember current width before hiding so re-showing restores it
     }
     table_->setColumnHidden(column, !shown);
     if (shown && own_widths_) {
@@ -577,7 +562,7 @@ void SavedResultsPanel::fill_column_menu(QMenu& menu) {
         action->setCheckable(true);
         action->setChecked(!table_->isColumnHidden(column));
         if (column == col_test) {
-            // A row is its test video: without it, the rows could not be told apart.
+            // Test video column is mandatory so rows remain identifiable.
             action->setEnabled(false);
             action->setToolTip(app::tr("The test video's column is always shown."));
             continue;
@@ -599,13 +584,12 @@ void SavedResultsPanel::fill_column_menu(QMenu& menu) {
 void SavedResultsPanel::apply_filter() {
     const SavedFilter filter(filter_->text().toStdString());
     for (int row = 0; row < table_->rowCount(); ++row) {
-        // By the files' names and paths, not the cells' tooltips: a reference
-        // not found has a sentence there ("Not found there: ...").
+        // Match against SavedComparison metadata directly rather than cell tooltips
+        // (missing-reference tooltips contain extra explanatory text).
         const int place = table_->item(row, col_test)->data(Qt::UserRole).toInt();
         table_->setRowHidden(row, !filter.matches(list_[static_cast<std::size_t>(place)]));
     }
-    // A row hidden is no longer selected: what is chosen is what is seen, and
-    // the box and the buttons follow (itemSelectionChanged), as for a click.
+    // Deselect newly hidden rows so selection, details, and action buttons reflect only visible rows.
     QItemSelection hidden;
     for (const QModelIndex& index : table_->selectionModel()->selectedRows()) {
         if (table_->isRowHidden(index.row())) {
@@ -634,19 +618,19 @@ std::vector<const SavedComparison*> SavedResultsPanel::selected() const {
 
 void SavedResultsPanel::show_details() {
     clear_layout(details_grid_);
-    // Cards alike across the column.
+    // Equal column widths across the score card grid.
     for (int column = 0; column < tiles_a_row; ++column) {
         details_grid_->setColumnStretch(column, 1);
     }
     const std::vector<const SavedComparison*> chosen = selected();
     const bool one = chosen.size() == 1;
     details_name_->clear_text();
-    details_button_->setEnabled(false);  // until its scores are read
+    details_button_->setEnabled(false);  // Enabled once background score read completes
     if (!one) {
         auto* none = new QLabel(chosen.empty() ? app::tr("Select a result to see its saved scores.")
                                                : app::tr("Select one result to see its saved scores."));
         none->setWordWrap(true);
-        // As wide as the column, wrapped: aligned, it kept its one line's width.
+        // Span all columns without alignment so the wrapped placeholder fills the column width.
         details_grid_->addWidget(none, 0, 0, 1, -1);
         return;
     }
@@ -657,12 +641,10 @@ void SavedResultsPanel::show_details() {
         fill_details(saved);
         return;
     }
-    // Read on a thread of their own: each file is read whole, its per-frame
-    // scores too, which for a long film takes a while. Issue #133: every
-    // row clicked was read on the window's thread.
+    // Load full score files off the UI thread so large per-frame histories do not freeze selection.
     details_grid_->addWidget(new QLabel(app::tr("Reading...")), 0, 0, 1, -1, Qt::AlignLeft | Qt::AlignTop);
     if (details_reading_->isRunning() && !details_cancel_.cancelled() && details_reading_folder_ == saved.folder) {
-        return;  // being read already, for this listing (show_list stops the reads of an earlier one)
+        return;  // Already reading this folder for the current listing
     }
     details_cancel_.cancel();
     details_cancel_ = CancelToken();
@@ -671,10 +653,10 @@ void SavedResultsPanel::show_details() {
         ReadScores read{saved.folder, {}, {}, listing};
         for (const SavedScoreFile& file : saved.scores) {
             if (cancel.cancelled()) {
-                return read;  // not complete: not used
+                return read;  // Incomplete read is discarded by finished handler
             }
             if (read.scores.contains(file.file)) {
-                continue;  // a YUV metric's Y, listed from its plain metric's file, read already
+                continue;  // Shared file (e.g. YUV metric's Y plane) already read
             }
             read.scores[file.file] = read_saved_score(file.file);
             if (const std::optional<SavedScore>& score = read.scores[file.file]) {
@@ -709,7 +691,7 @@ QString SavedResultsPanel::unusable_note(const std::filesystem::path& file) cons
     if (score == nullptr) {
         return app::tr("can't be read");
     }
-    // As the Videos tab has it: not used, but scored again.
+    // Flag outdated scores that the Videos tab would recalculate.
     return score->outdated ? app::tr("out of date: scored again when compared") : QString();
 }
 
@@ -721,9 +703,7 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
             return file->second;
         }
     }
-    // By Settings > Saved Results' rule (saved_score_by_rule), among the
-    // files read: those of the comparison shown, or else read now (only
-    // where the metric has several, whose choice needs how each was made).
+    // Apply Settings > Saved Results' selection rule, reusing cached reads for the shown folder.
     const bool shown = details_read_.folder == saved.folder;
     SavedScoreReads kept;
     const auto score_of = [this, shown, &kept](const std::filesystem::path& file) {
@@ -760,8 +740,7 @@ SavedResultsPanel::Made SavedResultsPanel::made_of(
     made.device = made_on_gpu(provenance) ? QStringLiteral("GPU") : QStringLiteral("CPU");
     made.made = qt_text(made_text(provenance)).trimmed();
     if (const auto model = provenance.parameters.find("model"); model != provenance.parameters.end()) {
-        // The model's own name for a bundled model, not its file's path
-        // ("path=C:/.../vmaf_v1.0.16_3d0h.json").
+        // Display the short model name for bundled VMAF models rather than the full path.
         made.model = qt_text(model_shown(qt_text(model->second).remove(QLatin1Char('"')).toStdString()));
     }
     if (const auto* cvvdp = std::get_if<SequenceMetricResult>(&score)) {
@@ -819,11 +798,10 @@ SavedScoresPanel* SavedResultsPanel::open_details() {
     panel->set_anchor(details_button_);
     panel->picked = [this, folder = saved.folder](const std::string& key, const std::filesystem::path& file) {
         picked_[folder][key] = file;
-        show_details();  // the cards follow; the panel stays open
+        show_details();  // Refresh cards in place while keeping the popup open
     };
     connect(panel, &SavedScoresPanel::settings_requested, this, [this] { emit scores_settings_requested(); });
-    // Its save button: this score summary at one click, or as JSON or CSV
-    // where asked (Save as...).
+    // Wire the popup's SaveButton for quick-saving or Save As (JSON / CSV).
     SaveButton* save = panel->save_button();
     save->why_not = [this] { return host_.quick_formats().empty() ? no_format_text() : QString(); };
     save->describe = [this] { return quick_save_tooltip(app::tr("this score summary"), host_.quick_formats()); };
@@ -841,8 +819,8 @@ SavedScoresPanel* SavedResultsPanel::open_details() {
 }
 
 void SavedResultsPanel::show_scores(const SavedComparison& saved) {
-    // A card for each metric's score used, or for each score saved; with
-    // several of a metric, a radio button on each picks the one used.
+    // Build score cards: either one card per metric (active score) or one per saved version
+    // with radio buttons to switch the active version.
     const bool each = settings_.saved_score_versions == "each";
     int placed = 0;
     QWidget* last_pick = nullptr;
@@ -857,14 +835,14 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
         const int versions = static_cast<int>(std::count_if(
             saved.scores.begin(), saved.scores.end(), [&key](const SavedScoreFile& file) { return file.key == key; }));
         const bool picks = each && files.size() > 1;
-        QButtonGroup* group = nullptr;  // the metric's radio buttons', owned by its first: gone with the cards
+        QButtonGroup* group = nullptr;  // Owned by the first radio button in this metric's group
         for (const SavedScoreFile* file : files) {
             const SavedScore* score = read_score(file->file);
             const QString value = score != nullptr ? score_text(key, score->metric) : QStringLiteral("\u2014");
             const QString note = unusable_note(file->file);
             QString line = note.isEmpty() && score != nullptr ? made_of(score->metric).device : note;
             QString tip;
-            QString badge;  // "2 saved", drawn to catch the eye
+            QString badge;  // Highlighted count badge (e.g. "2 saved") when multiple versions exist
             if (each && files.size() > 1) {
                 line += QStringLiteral(" \u00B7 ") + time_text(file->saved);
             } else if (versions > 1) {
@@ -888,8 +866,7 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
                 connect(pick, &QRadioButton::toggled, this,
                         [this, key, folder = saved.folder, path = file->file](bool on) {
                             if (on) {
-                                // Shown again once this button's own signal
-                                // is done: showing them deletes it.
+                                // Defer rebuild until after this signal returns because show_details() destroys the radio button.
                                 picked_[folder][key] = path;
                                 QMetaObject::invokeMethod(this, [this] { show_details(); }, Qt::QueuedConnection);
                             }
@@ -902,8 +879,7 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
                                      placed % tiles_a_row);
             ++placed;
             if (picks) {
-                // In the column, as its cards are read: made after the rest
-                // of the window, a card's pick came last, after Export.
+                // Keep newly created radio buttons in visual tab order inside the Saved Scores column.
                 QWidget::setTabOrder(last_pick != nullptr ? last_pick : details_scroll_, name);
                 last_pick = name;
             }
@@ -912,8 +888,7 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
 }
 
 QLabel* SavedResultsPanel::saved_badge(const std::string& key, const QString& text, const QString& tip) {
-    // How many scores of a metric are saved, bold in the link's colour: a
-    // choice to make, where a muted line went unseen (the user, 2026-11-25).
+    // Bold link-colored badge so users notice when multiple saved versions exist.
     auto* badge = new QLabel(text);
     badge->setObjectName("saved_" + QString::fromStdString(key));
     badge->setToolTip(tip);
@@ -923,9 +898,7 @@ QLabel* SavedResultsPanel::saved_badge(const std::string& key, const QString& te
 
 QWidget* SavedResultsPanel::make_tile(const std::string& key, QWidget* name, const QString& score,
                                       const QString& line, const QString& badge, const QString& badge_tip) const {
-    // A frame of its own (a card's tile in VML Modern); its name small and
-    // muted, its score large, as Metric Graphs' table shows it, then CPU or
-    // GPU and how many are saved.
+    // Styled card frame: muted metric name + optional badge, large score, and muted subtitle.
     auto* tile = new QFrame;
     tile->setObjectName("tile_" + QString::fromStdString(key));
     tile->setFrameShape(QFrame::StyledPanel);
@@ -958,7 +931,7 @@ QWidget* SavedResultsPanel::make_tile(const std::string& key, QWidget* name, con
     theme::style(made, "color: {muted};");
     tile_layout->addWidget(made);
     tile_layout->addStretch(1);
-    // Read as one by a screen reader: the metric, then its score.
+    // Expose "Metric: Score" as a single accessible label for screen readers.
     const auto* name_label = qobject_cast<QLabel*>(name);
     const auto* name_button = qobject_cast<QAbstractButton*>(name);
     const QString metric = name_label != nullptr    ? name_label->text()
@@ -969,8 +942,7 @@ QWidget* SavedResultsPanel::make_tile(const std::string& key, QWidget* name, con
 }
 
 int SavedResultsPanel::tile_height() const {
-    // Its name (a radio button's height, where it picks), its score large,
-    // and one line, with the frame's margins.
+    // Uniform card height: title/radio row + large score + subtitle + margins/borders.
     const QFontMetrics text = fontMetrics();
     QFont large = font();
     large.setPointSizeF(large.pointSizeF() * 1.4);
@@ -979,15 +951,14 @@ int SavedResultsPanel::tile_height() const {
 }
 
 int SavedResultsPanel::scores_column_width() const {
-    // Three cards a row, each as wide as the widest metric's name or a long
-    // score large.
+    // Compute column width to fit `tiles_a_row` cards wide enough for the longest metric label or score.
     const QFontMetrics text = fontMetrics();
     QFont large = font();
     large.setPointSizeF(large.pointSizeF() * 1.4);
     large.setWeight(QFont::DemiBold);
     int card = QFontMetrics(large).horizontalAdvance(QStringLiteral("100.0000"));
     const int radio = style()->pixelMetric(QStyle::PM_ExclusiveIndicatorWidth) +
-                      style()->pixelMetric(QStyle::PM_RadioButtonLabelSpacing);  // a name after its radio button
+                      style()->pixelMetric(QStyle::PM_RadioButtonLabelSpacing);  // Reserve space for radio indicator
     for (const MetricDefinition& metric : metrics()) {
         card = std::max(card, text.horizontalAdvance(qt_text(metric.short_label)) + radio);
     }
@@ -999,7 +970,7 @@ int SavedResultsPanel::scores_column_width() const {
 void SavedResultsPanel::scores_settings_changed() { show_details(); }
 
 void SavedResultsPanel::draw_details_icon() {
-    // The ⓘ (info_icon, as Worst Frames' graph legend has it) in the text's colour.
+    // Render the ⓘ icon in the current theme's window text color.
     details_button_->setIcon(info_icon(palette().color(QPalette::WindowText), devicePixelRatioF()));
 }
 
@@ -1007,7 +978,7 @@ void SavedResultsPanel::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
     if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) &&
         details_button_ != nullptr) {
-        draw_details_icon();  // the theme's text colour
+        draw_details_icon();  // Match updated theme text color
     }
 }
 
@@ -1029,19 +1000,15 @@ SavedResultsPanel::LoadJob SavedResultsPanel::load_job() const {
 
 std::vector<LoadedSavedResult> SavedResultsPanel::load(LoadJob job) {
     const SavedScoreRule rule = saved_score_rule(job.settings);
-    // The "videos" pick, as the Videos tab's: a Vship GPU taken to be there
-    // until its check says otherwise (the window's own, which is not this
-    // thread's to ask, answers the same: the same settings and check).
+    // Replicate the Videos tab's "videos" pick rule off-thread using the snapshotted settings.
     VideosWouldUse would_use(job.settings, vship_available);
     std::vector<LoadedSavedResult> results;
     results.reserve(job.comparisons.size());
     for (const SavedComparison& saved : job.comparisons) {
-        // Each score file read once: those the details have read, then those
-        // read to choose among a metric's several, then the rest as loaded.
+        // Reuse already-read score files from the details panel and cache any newly read ones.
         SavedScoreReads reads = saved.folder == job.shown ? std::move(job.shown_scores) : SavedScoreReads{};
         std::map<std::string, std::filesystem::path> chosen = saved_scores_by_rule(saved, rule, reads, &would_use);
-        // The one picked (a click in the details or on a card) where it can
-        // be used, as the cards show it; else the rule's.
+        // Apply user-picked overrides when still valid and not outdated.
         if (const auto picked = job.picks.find(saved.folder); picked != job.picks.end()) {
             for (const auto& [key, file] : picked->second) {
                 if (const SavedScore* score = read_once(reads, file); score && !score->outdated) {
@@ -1055,13 +1022,12 @@ std::vector<LoadedSavedResult> SavedResultsPanel::load(LoadJob job) {
             continue;
         }
         auto result = std::make_shared<ComparisonResult>(std::move(loaded->first));
-        // A run saves every plane of the metrics it calculates (with_planes):
-        // opened or exported, they come only where the window shows them.
-        // Planes saved alone were asked for by name (the command line's -m psnr_yuv_u), and stay.
+        // Hide companion YUV plane scores unless YUV planes are enabled in Settings
+        // (standalone planes saved via CLI `-m psnr_yuv_u` are preserved).
         if (!job.settings.show_yuv_planes) {
             drop_planes_of_scored_metrics(result->metric_results);
         }
-        // When each score used was saved: its file's, as listed.
+        // Record each active score file's saved timestamp from the directory listing.
         std::map<std::string, std::chrono::system_clock::time_point> times;
         for (const SavedScoreFile& file : saved.scores) {
             if (const auto used = chosen.find(file.key); used != chosen.end() && used->second == file.file) {
@@ -1077,8 +1043,7 @@ std::vector<LoadedSavedResult> SavedResultsPanel::selected_results() const { ret
 
 namespace {
 
-// The busy cursor, from a load's start until its results are handed on (or
-// its watcher goes with the panel).
+// RAII busy cursor guard for asynchronous selection loads.
 struct BusyCursor {
     BusyCursor() { QApplication::setOverrideCursor(Qt::BusyCursor); }
     ~BusyCursor() { QApplication::restoreOverrideCursor(); }
@@ -1095,7 +1060,7 @@ void SavedResultsPanel::load_selected(std::function<void(std::vector<LoadedSaved
             [loading, busy = std::make_shared<BusyCursor>(), then = std::move(then)]() mutable {
                 std::vector<LoadedSavedResult> results = loading->result();
                 loading->deleteLater();
-                busy.reset();  // the cursor back before an export's Save dialog
+                busy.reset();  // Restore normal cursor before an export opens a Save dialog
                 then(std::move(results));
             });
     loading->setFuture(QtConcurrent::run([job = load_job()]() mutable { return load(std::move(job)); }));
@@ -1132,7 +1097,7 @@ void SavedResultsPanel::pick_segment_rules(const QString& choice) {
 }
 
 SegmentRules SavedResultsPanel::segment_rules() const {
-    // The rules picked, while they are still there; else the profile in use.
+    // Resolve the selected preset/profile, falling back to the active profile if deleted.
     const std::string choice = rules_choice_.toStdString();
     if (choice.starts_with("preset:")) {
         if (const SegmentPreset* preset = segment_preset(choice.substr(7))) {
@@ -1148,10 +1113,8 @@ SegmentRules SavedResultsPanel::segment_rules() const {
 
 namespace {
 
-// A path as locked_by_run compares them: made normal by its text alone,
-// with the system's separators, in one case on Windows (as same_path
-// compares). No disk is asked: a selection of many comparisons, some on a
-// share, is checked at each click.
+// Normalizes a path lexically (and case-folds on Windows) without touching the disk,
+// so locked_by_run() stays fast even for large selections on network shares.
 QString run_key(const std::filesystem::path& path) {
     QString text = text_of(path.lexically_normal().make_preferred());
 #ifdef _WIN32
@@ -1160,8 +1123,7 @@ QString run_key(const std::filesystem::path& path) {
     return text;
 }
 
-// A pair as locked_by_run compares them: its reference's key, then its
-// test video's.
+// Composite key for a (reference, test) pair used by run_pairs_.
 QString pair_key(const std::filesystem::path& reference, const std::filesystem::path& test) {
     return run_key(reference) + QLatin1Char('\n') + run_key(test);
 }
@@ -1184,7 +1146,7 @@ void SavedResultsPanel::set_run_active(
 
 void SavedResultsPanel::add_run_folders(const std::vector<std::filesystem::path>& folders, bool all) {
     if (!run_active_) {
-        return;  // a run's, told after it ended
+        return;  // Ignore late notification arriving after the run ended
     }
     for (const std::filesystem::path& folder : folders) {
         run_folders_.insert(run_key(folder));
@@ -1199,7 +1161,7 @@ void SavedResultsPanel::open_reports() {
         reports_->activateWindow();
         return;
     }
-    // The list shown, read again by nothing: the reports only read its files.
+    // Pass a snapshot of the current listing; the audit dialog only reads files.
     reports_ = new SavedAuditDialog(window(), list_, settings_, segment_rules(), dialogs_, host_.quick_saves(),
                                     [this](const ExportOutcome& outcome) { host_.report_export(outcome); });
     reports_->setAttribute(Qt::WA_DeleteOnClose);
@@ -1216,8 +1178,7 @@ bool SavedResultsPanel::folder_locked_by_run(const std::filesystem::path& folder
 }
 
 void SavedResultsPanel::relocate_files() {
-    // The old folder offered: those of the references not found, the most
-    // results first.
+    // Suggest parent folders of missing references, ordered by most affected results first.
     std::map<QString, int> missing;
     for (const SavedComparison& saved : list_) {
         if (saved.reference_checked && !saved.reference_found && !saved.source.empty()) {
@@ -1233,9 +1194,9 @@ void SavedResultsPanel::relocate_files() {
     RelocateDialog dialog(this, base(), suggested,
                           [this](const std::filesystem::path& folder) {
                               if (!run_active_) {
-                                  return false;  // nothing locked: no search of the list for each plan row
+                                  return false;  // Skip list scan when no run is active
                               }
-                              // One not listed yet (saved by the run since the list was read) by its folder alone.
+                              // Fall back to folder-only lock check if the run created a folder after the last refresh.
                               const auto found = std::find_if(list_.begin(), list_.end(), [&folder](const auto& saved) {
                                   return saved.folder == folder;
                               });
@@ -1252,8 +1213,7 @@ void SavedResultsPanel::update_buttons() {
     const std::vector<const SavedComparison*> chosen = selected();
     open_button_->setEnabled(!chosen.empty());
     save_button_->refresh();
-    // Locked where any selected comparison is one the run uses (the others
-    // can be deleted while it runs), and while a Delete is queued.
+    // Disable Delete when any selected comparison is locked by an active run or a deletion is queued.
     const bool locked = std::any_of(chosen.begin(), chosen.end(),
                                     [this](const SavedComparison* saved) { return locked_by_run(*saved); });
     delete_button_->setEnabled(!chosen.empty() && !locked && !deleting_);
@@ -1282,7 +1242,7 @@ void SavedResultsPanel::add_quick_grabs(QMenu& menu, bool enabled, const std::fu
     add(app::tr("Score summary as JSON..."), Export::score_summary_json);
     add(app::tr("Score summary as CSV..."), Export::score_summary_csv);
     QAction* graphs = add(app::tr("Graphs as ZIP..."), Export::graphs);
-    if (!enabled || !refused.contains(Export::graphs)) {  // not refused: what it holds
+    if (!enabled || !refused.contains(Export::graphs)) {  // Show contents tooltip when not refused
         graphs->setToolTip(app::tr("Each video's graph of every metric, and with several of one reference every "
                                    "metric with all of them; the bitrate graphs where the videos are still there."));
     }
@@ -1292,8 +1252,7 @@ void SavedResultsPanel::add_quick_grabs(QMenu& menu, bool enabled, const std::fu
 }
 
 void SavedResultsPanel::add_quick_items(QMenu& menu) {
-    // The quick grabs of the selected comparisons, each with the Save
-    // dialog; those that cannot be made greyed, saying why.
+    // Add quick-grab items, disabling multi-reference-incompatible exports with an explanation.
     std::map<Export, QString> refused;
     if (several_references()) {
         refused[Export::graphs] = one_reference_text();
@@ -1309,9 +1268,7 @@ void SavedResultsPanel::export_selected(Export kind) {
 }
 
 void SavedResultsPanel::add_export_items(QMenu& menu) {
-    // The selection's archive first, the one archive item outside the tab
-    // bar's Export panel (whose picker sets the weak segment rules); then
-    // the quick grabs, for a one-off.
+    // Primary archive export first, followed by individual quick-grab items.
     const QAction* contents = fill_menu(menu);
     if (contents == nullptr) {
         return;
@@ -1327,7 +1284,7 @@ QString SavedResultsPanel::segment_rule_choice() const {
             return choice;
         }
     }
-    return QStringLiteral("in-use");  // the one picked is gone (a profile deleted)
+    return QStringLiteral("in-use");  // Fall back if the previously chosen profile was deleted
 }
 
 QAction* SavedResultsPanel::fill_menu(QMenu& menu) const {
@@ -1357,9 +1314,7 @@ bool SavedResultsPanel::several_references() const {
 }
 
 void SavedResultsPanel::fill_context_menu(QMenu& menu) {
-    // Open in Metric Graphs, as the button under the box and a double-click,
-    // so that it is beside the rows; then the export; then Delete..., as the
-    // button under the box: the same question, locked when it is, and why.
+    // Mirror the main actions in context: Open in Metric Graphs, Export items, and Delete.
     if (selected().empty()) {
         return;
     }
@@ -1376,13 +1331,13 @@ void SavedResultsPanel::fill_context_menu(QMenu& menu) {
 }
 
 void SavedResultsPanel::delete_selected() {
-    // Copies: the question waits in an event loop of its own, in which a
-    // listing that finishes replaces list_ (show_list).
+    // Copy selected entries because the confirmation dialog runs a nested event loop
+    // during which a background refresh may replace list_.
     std::vector<SavedComparison> chosen;
     for (const SavedComparison* saved : selected()) {
         chosen.push_back(*saved);
     }
-    // Asked again after the question: a run may have started meanwhile.
+    // Re-check lock status after the modal dialog in case a run started while it was open.
     const auto locked = [this, &chosen] {
         return deleting_ || std::any_of(chosen.begin(), chosen.end(),
                                         [this](const SavedComparison& saved) { return locked_by_run(saved); });
@@ -1390,9 +1345,8 @@ void SavedResultsPanel::delete_selected() {
     if (chosen.empty() || locked()) {
         return;
     }
-    // Its references looked for first: the question says which scores
-    // could not be calculated again (a wait only while they are still being
-    // looked for, on a share's first look).
+    // Wait for any in-flight reference existence check so the confirmation accurately
+    // reports how many selected results cannot be rescored.
     if (checking_->isRunning()) {
         QApplication::setOverrideCursor(Qt::WaitCursor);
         platform::blocking_call("saved list's reference check");
@@ -1400,8 +1354,7 @@ void SavedResultsPanel::delete_selected() {
         QApplication::restoreOverrideCursor();
     }
     show_references();
-    // Looked up by folder: a search of the list per row would be quadratic
-    // on the window's thread with thousands of rows chosen.
+    // Index by folder to avoid O(N*M) lookup when thousands of rows are selected.
     std::map<std::filesystem::path, bool> found;
     for (const SavedComparison& listed : list_) {
         found.emplace(listed.folder, listed.reference_found);
@@ -1411,15 +1364,12 @@ void SavedResultsPanel::delete_selected() {
             saved.reference_found = same->second;
         }
     }
-    // The question every deletion of saved results asks (saved_deletion.h),
-    // Settings' Delete... too: what goes, and what can't be scored again.
+    // Show the shared danger confirmation dialog (saved_deletion.h).
     if (dialogs_.message(saved_deletion_message(saved_deletion(chosen, base()))).button != 0 || locked()) {
         return;
     }
-    // Through the window's queue of writes, after what is queued there, as
-    // Settings' Delete...: a run's saves still queued would otherwise bring a
-    // folder deleted back, or leave one without its context.json, which the
-    // tab can neither list nor delete (issue #133).
+    // Run deletion on FileWrites so it executes after any queued score writes (otherwise
+    // a late write could recreate a deleted folder without context.json).
     deleting_ = std::make_shared<ClearedResults>();
     delete_note_->clear();
     update_buttons();
@@ -1430,8 +1380,7 @@ void SavedResultsPanel::delete_selected() {
 }
 
 void SavedResultsPanel::on_writes_idle() {
-    // Once the Delete has run: a write queued before it, finished as it was
-    // queued, says the queue is idle too, too early.
+    // Wait until the entire write queue (including our delete) has drained.
     if (!deleting_ || !file_writes_.idle()) {
         return;
     }
@@ -1439,8 +1388,7 @@ void SavedResultsPanel::on_writes_idle() {
     deleting_.reset();
     update_buttons();
     if (failed > 0) {
-        // In the tab, beside Delete..., not a window: kept until the next
-        // Delete, as the rows not deleted stay in the list.
+        // Display partial-failure count inline next to Delete until the next Delete attempt.
         delete_note_->setText(QString::fromUtf8("\xE2\x9C\x95 ") + not_deleted_text(failed));
     }
     emit deleted();

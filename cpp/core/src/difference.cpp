@@ -11,8 +11,8 @@ namespace {
 
 constexpr double none = std::numeric_limits<double>::quiet_NaN();
 
-// The merge both pairings make: at each of the first's points (`count`), the
-// second's point with the same key, if any. Both are in order of their keys.
+// Two-pointer merge over sorted keys: computes point_difference where keys
+// match, leaving NaN where the second series has no matching key.
 template <typename FirstKey, typename SecondKey>
 std::vector<double> paired_difference(std::size_t count, std::size_t second_count, FirstKey first_key,
                                       SecondKey second_key, std::span<const float> first_values,

@@ -49,9 +49,8 @@ WorstFrameList segment_list(const std::string& identity, const ComparisonResult&
         const std::optional<WorstFrame> worst =
             samples ? segment_worst(*samples, definition.direction == MetricDirection::lower_is_better, segment)
                     : std::nullopt;
-        // None of its own samples in it (a per-second metric's segment under
-        // a second, or every one unscored): its first frame, with the score
-        // there where it has one (the second holding it).
+        // If `key` has no sample inside the segment (e.g. a sub-second segment
+        // for a per-second metric), fall back to the score at `first_frame`.
         const std::optional<double> there = worst || !samples ? std::nullopt : score_at(*samples, segment.first_frame);
         const std::optional<double> score = worst ? std::optional(worst->score) : there;
         list.stops.push_back({worst ? worst->frame : segment.first_frame,

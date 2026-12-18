@@ -21,16 +21,16 @@ bool lines_up(const Alignment& found) {
     return found.outcome == Alignment::Outcome::aligned || found.outcome == Alignment::Outcome::offset;
 }
 
-// The reference's frame a test starts on at `offset`.
+// Reference frame index where the test clip begins for a given `offset`.
 long long starts_at(long long offset) { return std::max(0LL, -offset); }
 
-// Whether a window looks like the reference at two offsets, as like at the one as at the other.
+// Returns true if a window matched two different offsets equally well.
 bool as_like_twice(const WindowMatch& match, double good) {
     return match.verdict == WindowMatch::Verdict::ambiguous && match.runner_up >= good;
 }
 
-// The two places, `apart` frames or more from each other, that one look found as like as each other (a loop, a shot
-// that comes again soon), as frames of the reference; else none.
+// Returns the two reference start frames if a window matched two places at
+// least `apart` frames apart (e.g., repeated shots/loops), or empty otherwise.
 std::vector<long long> found_twice(const Alignment& look, double good, long long apart) {
     for (const WindowMatch& match : look.windows) {
         const long long one = starts_at(match.offset);
@@ -42,7 +42,7 @@ std::vector<long long> found_twice(const Alignment& look, double good, long long
     return {};
 }
 
-// align_sample: its inputs and its steps.
+// Implements align_sample().
 class SampleSearch {
 public:
     SampleSearch(const PairAlignmentRequest& request, const FindPlaces& find, const AlignAt& align_at,
@@ -66,7 +66,7 @@ private:
         if (say_) {
             say_("Looking for it in the whole reference, by the reference's keyframes");
         }
-        // Its start, then, where that isn't found (an opening of its own), its middle
+        // Search the opening first, then the middle in case the clip has a custom intro.
         const long long first = frames_of(90.0);
         const long long middle = frames_of(60.0);
         std::vector<FrameSpan> parts{{0, std::min(test_frames_, first)}};
@@ -86,7 +86,7 @@ private:
             }
             done += share;
         }
-        // Near the start last, and always before a no: there a test is also found by what no keyframe shows.
+        // Always check near frame 0 before concluding no match, in case no keyframe landed on the clip.
         Alignment near = align_at_(0, part_progress(done, 1.0 - done));
         if (lines_up(near)) {
             return near;
@@ -100,13 +100,13 @@ private:
         if (unsure_) {
             return *unsure_;
         }
-        // Its absence is said only where every place is ruled out; at a rate that varies, a keyframe's time does not
-        // say which frame it is.
+        // Report `no_match` only when every region was checked and frame numbers
+        // are reliable (VFR keyframe timestamps do not map cleanly to frame indices).
         const bool frames_known =
             !request_.reference.is_variable_frame_rate() && !request_.test.is_variable_frame_rate();
         near.outcome = all_judged && frames_known ? Alignment::Outcome::no_match : Alignment::Outcome::uncertain;
         if (near.outcome == Alignment::Outcome::uncertain) {
-            // Keyframes are some 5 to 10 seconds apart: a shorter test seldom holds the two that tell.
+            // Keyframes are typically 5-10 s apart, so clips under 30 s may miss them.
             const bool too_short = frames_known && test_frames_ < frames_of(30.0);
             near.not_ruled_out = no_index    ? Alignment::NotRuledOut::no_index
                                  : too_short ? Alignment::NotRuledOut::too_short
@@ -115,8 +115,8 @@ private:
         return near;
     }
 
-    // Every one of `offsets` proven: the place it lines up at, or not sure where there are two. Nothing where none
-    // does.
+    // Verifies candidate `offsets` frame by frame. Returns the unique alignment,
+    // an `uncertain` result if multiple places match, or std::nullopt if none match.
     std::optional<Alignment> prove(const std::vector<long long>& offsets, double from, double share) {
         if (offsets.empty()) {
             return std::nullopt;
@@ -137,7 +137,7 @@ private:
                         return there;
                     }
                     const bool like_it = std::ranges::any_of(there.windows, [this](const WindowMatch& match) {
-                        return as_like_twice(match, request_.options.good);  // within a second: which frame, unknown
+                        return as_like_twice(match, request_.options.good);  // Ambiguous within 1 s: exact frame unknown.
                     });
                     if ((like_it || !found_no_place(there)) && !unsure_) {
                         unsure_ = std::move(there);
@@ -149,7 +149,7 @@ private:
                 }
             }
         } catch (const WholeReadNeeded&) {
-            refused_ = std::current_exception();  // thrown if it isn't found near the start either
+            refused_ = std::current_exception();  // Rethrown if frame-0 check also fails.
             return std::nullopt;
         }
         if (found.empty()) {
@@ -181,8 +181,8 @@ private:
     const Progress& progress_;
     const double fps_;
     const long long test_frames_;
-    std::optional<Alignment> unsure_;  // the first place proven to be a drift, or near one
-    std::exception_ptr refused_;       // WholeReadNeeded
+    std::optional<Alignment> unsure_;  // First candidate showing drift or ambiguity.
+    std::exception_ptr refused_;       // Deferred WholeReadNeeded exception.
 };
 
 }  // namespace

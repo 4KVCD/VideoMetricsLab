@@ -18,12 +18,8 @@ namespace vml {
 
 namespace job_parts {
 
-// VMAF YUV (MSU's YUV-VMAF 6:1:1), (6 VMAF + U + V) / 8 of each frame, and
-// its Y, VMAF's score, where `asked` asks for them and `results` has what
-// they are made from but not them (a saved one stands). Its Y is made with
-// it, as its U and V are kept, to be saved with it (with_planes). Nothing
-// where VMAF and its U and V were not scored on the same frames: finish()
-// says why.
+// Synthesizes VMAF YUV (6:1:1 weighted: (6*VMAF + U + V) / 8) and its Y plane from
+// VMAF + U/V results when requested and not already present. Skips if frame lists don't match.
 void make_vmaf_yuv(MetricResultSet& results, const std::vector<std::string>& asked) {
     const FrameMetricResult* vmaf = results.frame("vmaf");
     const FrameMetricResult* u = results.frame(vmaf_u_key);
@@ -31,7 +27,7 @@ void make_vmaf_yuv(MetricResultSet& results, const std::vector<std::string>& ask
     bool made = false;
     if (contains(asked, "vmaf_yuv") && !results.has("vmaf_yuv") && vmaf && u && v && u->frame == vmaf->frame &&
         v->frame == vmaf->frame) {
-        // The planes' provenance: VMAF's model, scored by the app's libvmaf.
+        // Inherit provenance from the chroma planes (same VMAF model and libvmaf build).
         FrameMetricResult yuv{"vmaf_yuv", vmaf->frame, vmaf->time, {}, u->provenance, u->av1_grain_dav1d};
         yuv.values.reserve(vmaf->values.size());
         for (std::size_t frame = 0; frame < vmaf->values.size(); ++frame) {
@@ -56,9 +52,8 @@ bool has_exact(const FrameMetricResult* result) {
 
 }  // namespace
 
-// The Y plane `y` with its scores as calculated (FrameMetricResult::exact),
-// under its own key or as the plain metric it is (saved_as: PSNR's for
-// PSNR YUV's Y), if `results` has it so.
+// Returns the Y-plane result (under `y` or its plain alias, e.g., "psnr" for "psnr_yuv_y")
+// if it carries exact unrounded per-frame values, otherwise nullptr.
 const FrameMetricResult* exact_luma(const MetricResultSet& results, std::string_view y) {
     for (const std::string_view key : {y, saved_as(y)}) {
         if (const FrameMetricResult* plane = results.frame(std::string(key)); has_exact(plane)) {
@@ -68,13 +63,8 @@ const FrameMetricResult* exact_luma(const MetricResultSet& results, std::string_
     return nullptr;
 }
 
-// PSNR YUV, PSNR YUV (MSE) and SSIM YUV where `asked` asks for them and
-// `results` has their Y, U and V with their scores as calculated but not
-// them: a run that had the Y saved calculates the U and V alone
-// (plan_tasks). Each frame's score is yuv_score's, the sum and rounding of
-// the run of all three planes, so it is that run's score; the Y is added
-// under its plane's key too, as that run gives it. Nothing where the three
-// were not scored on the same frames: finish() says why.
+// Synthesizes 6:1:1 PSNR YUV / PSNR YUV (MSE) / SSIM YUV from exact Y, U, and V plane
+// scores (matching a full 3-plane pass when Y was cached and only U/V were computed).
 void make_611(MetricResultSet& results, const std::vector<std::string>& asked) {
     for (const PlanesMetric& metric : planes_metrics) {
         const std::string key(metric.key);
@@ -85,7 +75,7 @@ void make_611(MetricResultSet& results, const std::vector<std::string>& asked) {
             u->frame != y->frame || v->frame != y->frame) {
             continue;
         }
-        // The planes' provenance: the app's libvmaf, as it scores all three.
+        // Inherit provenance from the chroma planes (same libvmaf run).
         FrameMetricResult made{key, y->frame, y->time, {}, u->provenance, u->av1_grain_dav1d};
         made.values.reserve(y->exact.size());
         for (std::size_t frame = 0; frame < y->exact.size(); ++frame) {

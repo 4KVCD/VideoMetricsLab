@@ -1,5 +1,4 @@
-// The title bar's buttons, and on Windows the title bar: title_buttons.h,
-// title_bar_windows.h.
+// Umbrella header for TitleButtons and (on Windows) the custom TitleBar.
 #pragma once
 
 #include "title_buttons.h"

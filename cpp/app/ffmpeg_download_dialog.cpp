@@ -20,11 +20,9 @@ namespace vml::app {
 namespace {
 
 constexpr int release_timeout_seconds = 15;
-// Without a byte for this long, a download is given up (Qt's transfer
-// timeout counts from the last data received).
+// Abort if stalled with no data received for 60 s.
 constexpr int download_timeout_seconds = 60;
-// Room the download needs: its zip, and ffmpeg.exe and ffprobe.exe
-// unpacked from it, each about as big as the zip.
+// Require 3x zip size free: zip + unpacked ffmpeg.exe + ffprobe.exe.
 constexpr long long space_factor = 3;
 constexpr long long mb = 1024 * 1024;
 
@@ -43,8 +41,7 @@ FfmpegDownload::FfmpegDownload(std::filesystem::path folder, QWidget* parent)
     : QObject(parent), folder_(std::move(folder)), parent_(parent) {}
 
 FfmpegDownload::~FfmpegDownload() {
-    // A Cancel or the window closing while it unpacks: on_unpacked, which
-    // would tidy up, never runs once this is gone.
+    // Ensure background unpack thread finishes and *.part files are cleaned up on early destruction.
     cancel_.cancel();
     if (unpacker_ != nullptr) {
         unpacker_->wait();

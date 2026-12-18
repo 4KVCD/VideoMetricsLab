@@ -1,6 +1,6 @@
-// How a run's metrics are scored (ffmpeg_run.h): which go to the GPU's pass,
-// which to the CPU's or FFmpeg's, together or apart, beside each other or
-// in turn, and in halves where the PC's memory runs short.
+// Metric routing for ffmpeg_run.h: dispatches metrics across GPU passes, in-app
+// CPU extractors, and FFmpeg filters, sharing decodes where possible and splitting
+// into smaller passes if memory runs short.
 
 #include "vml/ffmpeg_run.h"
 
@@ -37,14 +37,12 @@ using namespace run_parts;
 
 namespace {
 
-// The log of the runs, as ffmpeg_run.cpp's (its name a constant: no state).
+// Shares the "vml.vmaf_runner" logger name with ffmpeg_run.cpp.
 const app_log::Logger logger("vml.vmaf_runner");
 
-// Scores made on a thread beside the run's own (`run`: XPSNR by an FFmpeg of
-// its own beside the app's PSNR and SSIM, or the app's CPU metrics beside the
-// GPU's), cancelled and paused with the run. Its token is its own (a child
-// of the run's), so that it can be stopped alone when the run's own scoring
-// fails. Stopped and waited for when it goes.
+// Runs a companion scoring pass on a background thread (e.g. FFmpeg XPSNR or
+// app CPU metrics alongside a GPU pass) with a child CancelToken so it can be
+// cancelled independently if the primary pass fails.
 class ScoresBeside {
 public:
     ScoresBeside(std::function<ParsedScores(const CancelToken&)> run, const CancelToken& cancel)
@@ -68,14 +66,14 @@ public:
     ScoresBeside& operator=(const ScoresBeside&) = delete;
 
     void stop() { stop_.cancel(); }
-    // Waits for its run to end.
+    // Waits for the background thread to finish.
     void join() {
         if (run_.joinable()) {
             run_.join();
         }
     }
-    // Its scores, once joined. Where its run failed, `keys` are failed, so
-    // that the scores beside them stand; what ends the whole run goes on up.
+    // Returns collected scores after join(). Non-fatal errors are recorded under
+    // `keys` in `failed` so peer scores survive; run-ending errors are rethrown.
     ParsedScores scores_or_failed(const std::vector<std::string>& keys) {
         try {
             if (error_) {
@@ -103,8 +101,7 @@ private:
     std::thread run_;
 };
 
-// XPSNR's scores (`xpsnr`, from its own FFmpeg) taken into `frames`, for the
-// frames PSNR and SSIM were scored for: NaN for a frame it has none for.
+// Merges XPSNR scores (from a separate FFmpeg pass) onto `frames`, using NaN for missing frames.
 void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
     std::map<int, float> by_frame;
     const std::vector<float>& values = xpsnr.metrics.at("xpsnr");
@@ -120,8 +117,8 @@ void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
     frames.order = in_column_order(frames.metrics);
 }
 
-// The log line of a CPU plan's run: its libvmaf build and threads, and which of its metrics the GPU may take
-// (CpuScorer::start_gpu logs those it does take), as "VMAF on the GPU"'s line words them.
+// Formats the startup log line for an in-app CPU plan (library build, thread count,
+// and any metrics eligible for GPU offload).
 std::string cpu_run_text(const GpuPlan& plan) {
     const std::string library = cpu_library_build() + ", " + std::to_string(plan.cpu.threads) + " threads";
     const std::vector<std::string> keys = plan_keys(plan);
@@ -133,13 +130,10 @@ std::string cpu_run_text(const GpuPlan& plan) {
     return "In the app: " + cpu_metrics_text(keys, maybe_gpu) + "; " + library + ", for any the GPU does not take";
 }
 
-// VMAF on the CPU, PSNR, SSIM and XPSNR with the bundled libvmaf's CPU extractors, in a process of its own where a
-// program to run it is set (score_plan_apart), on the frames that would reach FFmpeg's filters, paired as those filters
-// pair them. XPSNR that the plan leaves to FFmpeg is scored by an FFmpeg of its own alongside, and its scores are taken
-// for the frames PSNR and SSIM were scored for; above 8 bits, where FFmpeg would score it wrongly, it fails instead.
-// XPSNR alone is scored for every frame, as FFmpeg's filter scores it whatever n_subsample is.
-// Nothing when it fails for any reason but Cancel: FFmpeg's filters then
-// calculate the metrics.
+// Scores CPU-planned metrics via bundled libvmaf (isolated when configured). If XPSNR
+// was left to FFmpeg, runs it concurrently via FFmpeg (8-bit only; >8-bit fails cleanly)
+// and merges its scores; solo XPSNR forces n_subsample = 1 to match FFmpeg's filter.
+// Returns nullopt on non-fatal failure so the caller can fall back to FFmpeg.
 std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                             const ProgressCallback& on_progress, const StatusCallback& on_status,
                                             std::string* failure = nullptr) {
@@ -151,7 +145,7 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
     SlowerProgress progress(on_progress, beside ? 2 : 1);
     std::optional<ScoresBeside> xpsnr;
     if (beside) {
-        // Only XPSNR: the others would be scored there again
+        // Restrict the side FFmpeg run to XPSNR only so other metrics aren't duplicated.
         const VmafOptions xpsnr_options = options.with_only([](const std::string& key) { return key == "xpsnr"; });
         xpsnr.emplace(
             progress.ending(1,
@@ -165,7 +159,7 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
     VmafOptions scored = options;
     if (left_to_ffmpeg) {
         scored.switches.set("xpsnr", false);
-    } else if (keys == std::vector<std::string>{"xpsnr"}) {  // XPSNR alone
+    } else if (keys == std::vector<std::string>{"xpsnr"}) {  // solo XPSNR scores every frame
         scored.n_subsample = 1;
     }
     std::optional<ParsedScores> frames;
@@ -173,13 +167,13 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
         frames = score_cpu_plan(run, scored, plan, progress.part(0),
                                 beside ? progress.statuses(0, keys, on_status) : on_status);
     } catch (const std::exception& error) {
-        xpsnr.reset();  // stopped and waited for
+        xpsnr.reset();  // cancel and join companion XPSNR thread
         if (ends_the_run(error)) {
             throw;
         }
         logger.error(metric_names(plan) + " in the app failed; FFmpeg calculates them: " + error.what());
         if (failure != nullptr) {
-            *failure = error.what();  // its caller has no other way to calculate them: they do not start over
+            *failure = error.what();  // caller handles fallback/reporting directly
         } else if (on_status) {
             on_status({metric_names(plan) + " in VideoMetricsLab failed (" +
                            std::string(without_full_stop(error.what())) + "); calculating them with FFmpeg…",
@@ -217,8 +211,7 @@ void insert_keys(std::set<std::string, std::less<>>& keys, const GpuPlan& plan) 
 
 namespace run_parts {
 
-// Files the CPU metrics the GPU calculated (engine_takes_cpu_metric's and VMAF YUV's U and V, CpuScorer's
-// features_on_gpu) under the GPU.
+// Moves CPU metrics that actually ran on the Vulkan GPU (features_on_gpu) from cpu_keys to gpu_keys.
 void file_gpu_metrics(RunScores& scores) {
     for (const ParsedScores& part : scores.parts) {
         for (const std::string& key : part.features_on_gpu) {
@@ -234,16 +227,14 @@ void file_gpu_metrics(RunScores& scores) {
 
 namespace {
 
-// Files HDR VMAF's scores (in `scored`) under where its features were calculated: VMAF v1's engine on the GPU, or
-// the bundled libvmaf on the CPU, where HdrScorer fell back to it or was not asked for the GPU.
+// Records "vmaf_hdr" under gpu_keys or cpu_keys depending on whether HdrScorer used the GPU.
 void insert_hdr_key(RunScores& scores, const ParsedScores& scored) {
     const bool on_gpu = std::find(scored.features_on_gpu.begin(), scored.features_on_gpu.end(), "vmaf_hdr") !=
                         scored.features_on_gpu.end();
     (on_gpu ? scores.gpu_keys : scores.cpu_keys).insert("vmaf_hdr");
 }
 
-// The part of `plan`'s pass that is Vship's, as the run wishes; nothing where it cannot have one, which `wish` then
-// says.
+// Builds the Vship side-pass attachment for a Vulkan GPU plan, or records why `wish` was refused.
 std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const CancelToken& cancel) {
     const auto [device, why] = detect_vship_device(VshipBuild::fast, cancel);
     if (plan.backend != PlanRoute::vulkan) {
@@ -258,10 +249,8 @@ std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const 
     return std::nullopt;
 }
 
-// The plan for the run's VMAF, NEG and VMAF v1 on the GPU, or nothing when the CPU calculates them (models_on_gpu).
-// VMAF v0.6.1 and NEG are scored by what the GPU's check found: the Vulkan engine on its GPU, or libvmaf's CUDA code.
-// VMAF v1 runs on Vulkan, on the best GPU unless the engine scores VMAF v0.6.1 here; alone, where neither scores it, it
-// goes as with CUDA.
+// Plans a GPU pass for VMAF, NEG, and/or VMAF v1 (Vulkan or CUDA), or returns nullopt
+// if all requested models run on CPU. Attaches Vship when requested and compatible.
 std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options, const std::string& model) {
     const GpuModels gpu = models_on_gpu(options, model, run.depth, run.width, run.height, run.cancel);
     if (gpu.empty()) {
@@ -284,18 +273,14 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     return plan;
 }
 
-// Where the run's metrics that follow VMAF's place go (follows_vulkan_engine): where its plan counted them, or,
-// for a run without one, where the GPU's check says.
+// Returns the cached Vulkan engine placement for `run`, or probes it on demand.
 EnginePlace run_engine_place(const RunFrames& run) {
     return run.engine ? *run.engine : engine_place(run.cancel);
 }
 
-// The plan for the run's CPU metrics in the app (cpu_metrics_plan).
-// VMAF YUV's U and V are scored with the run's VMAF model. They (with VMAF set to the GPU), and CIEDE2000, CAMBI
-// and MS-SSIM (with MS-SSIM YUV) each set to the GPU (VmafOptions::on_gpu_chosen, whatever VMAF's place), go to
-// the GPU VMAF runs on where the Vulkan engine scores VMAF there (CpuScorer falls back to libvmaf where the GPU
-// cannot take them): with the GPU there they took a fraction of the time and memory libvmaf takes on the CPU. On
-// a GPU whose VMAF is libvmaf's CUDA code the Vulkan engine's would not be checked, so they stay on the CPU there.
+// Plans in-app CPU metrics (cpu_metrics_plan), attaching the Vulkan GPU device for
+// VMAF U/V and GPU-selected CIEDE2000/CAMBI/MS-SSIM when the Vulkan VMAF engine is
+// available (skipped on CUDA-only GPUs where the Vulkan engine is unprobed).
 std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options) {
     std::optional<GpuPlan> plan =
         cpu_metrics_plan(options, std::pair(run.width, run.height), run.source, run.distorted, run.decoding,
@@ -307,8 +292,7 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     if (chroma_vmaf) {
         plan->cpu.vmaf_model = run_vmaf_model(options, run.width, run.height);
     }
-    // What the engine's place serves in this plan: U and V (vmaf_on_vulkan), engine_takes_cpu_metric's set to
-    // the GPU (CpuPart::gpu; those set to the CPU are its kept_on_cpu). VMAF YUV with its Y alone needs neither.
+    // Route VMAF U/V and GPU-selected CPU metrics (CIEDE2000, CAMBI, MS-SSIM) to the Vulkan engine.
     const std::vector<std::string> keys = plan_keys(*plan);
     plan->cpu.kept_on_cpu = kept_on_cpu_of(keys, options);
     const bool engine_metrics = std::any_of(keys.begin(), keys.end(), [&options](const std::string& key) {
@@ -324,18 +308,14 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     return plan;
 }
 
-// `options` asking for its CPU metrics only (is_cpu_metric), or for its
-// others only.
+// Filters `options` to either only CPU metrics (`cpu_metrics == true`) or only non-CPU metrics.
 VmafOptions part_of(const VmafOptions& options, bool cpu_metrics) {
     return options.with_only([cpu_metrics](const std::string& key) { return is_cpu_metric(key) == cpu_metrics; });
 }
 
-// The scores of a run with metrics FFmpeg cannot score (app_only_metrics:
-// PSNR YUV, SSIM YUV, XPSNR above 8 bits) beside metrics FFmpeg scores (VMAF
-// on the CPU, say): those in the app (run_cpu_metrics) on a thread beside
-// FFmpeg's run of the others, as score_apart scores two parts. Nothing where
-// the app cannot score them (FFmpeg's run then reports them failed:
-// without_app_only).
+// When a fallback FFmpeg run includes metrics FFmpeg cannot compute (PSNR/SSIM YUV,
+// >8-bit XPSNR), runs those app-only metrics concurrently in-app alongside FFmpeg.
+// Returns nullopt if no split is needed or the app cannot plan them.
 std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafOptions& options,
                                                const std::string& model, const ProgressCallback& on_progress,
                                                const StatusCallback& on_status) {
@@ -351,7 +331,7 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
         return std::nullopt;
     }
     SlowerProgress progress(on_progress, 2);
-    bool in_app = false;  // set on the app's thread, read once it has ended
+    bool in_app = false;  // written on companion thread, read after join()
     ScoresBeside app_part(
         progress.ending(
             1,
@@ -361,7 +341,7 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
                 std::optional<ParsedScores> scored =
                     run_cpu_metrics(run.with_cancel(stop), app_only, *plan, app_progress, app_status, &failure);
                 if (!scored) {
-                    scored.emplace();  // it failed in the app, and FFmpeg cannot score them
+                    scored.emplace();  // in-app pass failed and FFmpeg cannot compute these metrics
                     for (const auto& [key, reason] : refused) {
                         scored->failed[key] = std::string(metric_definition(key).label) +
                                               " in VideoMetricsLab failed (" + std::string(without_full_stop(failure)) +
@@ -384,11 +364,8 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
     return scores;
 }
 
-// The scores of a run in one part: VMAF, NEG and VMAF v1 on the GPU when they
-// are all it scores and the GPU scores them; otherwise in the app on the CPU
-// with PSNR, SSIM and XPSNR (cpu_plan); otherwise, or when that fails too,
-// FFmpeg's (the metrics FFmpeg cannot score in the app beside it:
-// score_app_only_beside).
+// Scores a homogeneous run via GPU -> in-app CPU -> FFmpeg (splitting app-only metrics
+// alongside FFmpeg when necessary).
 RunScores score_alone(const RunFrames& run, const VmafOptions& options, const std::string& model,
                       const ProgressCallback& on_progress, const StatusCallback& on_status) {
     RunScores scores;
@@ -418,14 +395,9 @@ RunScores score_alone(const RunFrames& run, const VmafOptions& options, const st
     return scores;
 }
 
-// Whether the GPU's pass (`gpu`) can score the run's CPU metrics (`cpu`)
-// beside its own, from the frames it decodes, exactly as their own run
-// would: pictures that reach the CPU's scorer as in that run
-// (pass_feeds_cpu_metrics); every CPU metric of the run in `cpu`, none left
-// to an FFmpeg of its own (run_cpu_metrics's XPSNR beside); scored for the
-// GPU's frames, which XPSNR alone with a frame subsample is not
-// (run_cpu_metrics scores it for every frame); and not to libvmaf's CUDA code
-// without VMAF v1 (score_decoded_cuda).
+// Returns true if `cpu` metrics can share the decoded frames of `gpu`'s pass:
+// requires compatible frame delivery, non-CUDA-only pass (CUDA without vmaf_v1),
+// no XPSNR delegated to FFmpeg, and matching subsampling cadence.
 bool shares_pass(const RunFrames& run, const GpuPlan& gpu, const GpuPlan& cpu, const VmafOptions& cpu_options) {
     if (!pass_feeds_cpu_metrics(run.source, run.distorted, run.decoding)) {
         return false;
@@ -441,8 +413,7 @@ bool shares_pass(const RunFrames& run, const GpuPlan& gpu, const GpuPlan& cpu, c
     return !cpu_metrics_need_every_frame(keys, cpu_options.n_subsample);
 }
 
-// Moves the scores of `keys` out of `scores` into scores of their own, for the
-// same frames.
+// Extracts `keys` (and their metadata) out of `scores` into a separate ParsedScores.
 ParsedScores take_metrics(ParsedScores& scores, const std::vector<std::string>& keys) {
     ParsedScores taken;
     taken.frame = scores.frame;
@@ -469,8 +440,7 @@ ParsedScores take_metrics(ParsedScores& scores, const std::vector<std::string>& 
     return taken;
 }
 
-// The GPU for the CPU metrics' CIEDE2000, CAMBI and MS-SSIM (CpuPart::gpu) when they are scored beside `pass`: the
-// GPU VMAF's own on Vulkan, else the one VMAF would run on.
+// Picks the Vulkan device for side CPU metrics (CIEDE2000/CAMBI/MS-SSIM), preferring `pass`'s GPU.
 std::optional<int> beside_gpu(const GpuPlan& cpu, const GpuPlan& pass) {
     if (cpu.cpu.gpu && pass.backend == PlanRoute::vulkan && pass.device >= 0) {
         return pass.device;
@@ -478,16 +448,14 @@ std::optional<int> beside_gpu(const GpuPlan& cpu, const GpuPlan& pass) {
     return cpu.cpu.gpu;
 }
 
-// Puts the CPU metrics' plan (`cpu`) beside the GPU pass's (`pass`): its metrics and how CpuScorer scores them.
+// Attaches `cpu`'s metrics and CpuPart settings to run alongside `pass`.
 void put_beside(GpuPlan& pass, const GpuPlan& cpu) {
     pass.beside = plan_keys(cpu);
     pass.cpu = cpu.cpu;
     pass.cpu.gpu = beside_gpu(cpu, pass);
 }
 
-// The run's GPU metrics (`gpu`) with its CPU metrics (`cpu`) beside them in
-// one GPU pass, from one decode of each video (shares_pass). Throws what
-// score_on_gpu throws.
+// Runs `gpu` and `cpu` metrics together in a single GPU pass sharing one decode per video.
 RunScores score_shared(const RunFrames& run, const VmafOptions& options, const GpuPlan& gpu, const GpuPlan& cpu,
                        const ProgressCallback& on_progress, const StatusCallback& on_status) {
     GpuPlan plan = gpu;
@@ -502,24 +470,20 @@ RunScores score_shared(const RunFrames& run, const VmafOptions& options, const G
     return scores;
 }
 
-// The status of metrics scored apart, each from the start, after one pass of them all failed (`failed` says which).
+// Builds a restart status when a combined pass fails and metrics are split into separate passes.
 RunStatus scored_apart_status(const std::string& failed, const std::exception& error, Restart restart) {
     return {
         .text = failed + " (" + std::string(without_full_stop(error.what())) + "); calculating them apart\xE2\x80\xA6",
         .restart = restart};
 }
 
-// The run's GPU metrics (`gpu`, with `gpu_options`) and its CPU metrics (with
-// `cpu_options`: in the app by `cpu`, or else by FFmpeg's filters), each from
-// a decode of its own and at the same time, as two tasks score them: the
-// CPU's on a thread beside. Each falls back as its task would: VMAF to the
-// CPU in the app, then to FFmpeg's libvmaf, PSNR, SSIM and XPSNR to FFmpeg's
-// filters. The statuses are the GPU's.
+// Runs GPU metrics and CPU metrics concurrently in two separate passes (each decoding
+// independently and applying its own fallbacks to in-app CPU / FFmpeg).
 RunScores score_apart(const RunFrames& run, const VmafOptions& gpu_options, const VmafOptions& cpu_options,
                       const GpuPlan& gpu, const std::optional<GpuPlan>& cpu, const std::string& model,
                       const ProgressCallback& on_progress, const StatusCallback& on_status) {
     SlowerProgress progress(on_progress, 2);
-    bool in_app = false;  // set on the CPU's thread, read once it has ended
+    bool in_app = false;  // written on CPU thread, read after join()
     ScoresBeside cpu_part(
         progress.ending(
             1,
@@ -535,7 +499,7 @@ RunScores score_apart(const RunFrames& run, const VmafOptions& gpu_options, cons
                 try {
                     return execute_run(run.with_cancel(stop), cpu_options, "", cpu_progress, cpu_status);
                 } catch (const AppOnlyUnavailable& error) {
-                    ParsedScores none;  // they were all: they fail, the GPU's metrics stand
+                    ParsedScores none;  // all CPU metrics were app-only: record failures, keep GPU scores
                     none.failed.insert(error.refused.begin(), error.refused.end());
                     return none;
                 }
@@ -563,13 +527,9 @@ RunScores score_apart(const RunFrames& run, const VmafOptions& gpu_options, cons
     return scores;
 }
 
-// The scores of a run of VMAF, NEG or VMAF v1 with PSNR, SSIM or XPSNR whose
-// GPU scores the former (a task plan_tasks made, with share_decode, for
-// videos the app decodes in software), or nothing for any other run
-// (score_alone). Where it can (shares_pass), one GPU pass scores both from one
-// decode of each video. Otherwise, or when that pass fails, the two are
-// scored apart, at the same time, as two tasks would score them
-// (score_apart).
+// Handles mixed GPU + CPU metric runs: shares one decode pass when possible,
+// otherwise (or on shared-pass failure) runs GPU and CPU passes concurrently.
+// Returns nullopt if metrics are not mixed or no GPU pass is planned.
 std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptions& options, const std::string& model,
                                            const ProgressCallback& on_progress, const StatusCallback& on_status) {
     const std::vector<std::string> requested = options.requested_metrics();
@@ -581,7 +541,7 @@ std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptio
     const VmafOptions gpu_options = part_of(options, false);
     const std::optional<GpuPlan> gpu = gpu_plan(run, gpu_options, model);
     if (!gpu) {
-        return std::nullopt;  // FFmpeg's libvmaf calculates them all on the CPU
+        return std::nullopt;  // no GPU plan: score everything together on CPU/FFmpeg
     }
     const VmafOptions cpu_options = part_of(options, true);
     const std::optional<GpuPlan> cpu = cpu_plan(run, cpu_options);
@@ -602,8 +562,8 @@ std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptio
     return score_apart(run, gpu_options, cpu_options, *gpu, cpu, model, on_progress, on_status);
 }
 
-// HDR VMAF's plan for the run (backend "hdr"), or why it fails for this pair: videos it does not take (not PQ, say),
-// or a model it cannot load or that refuses the size. Neither decodes anything.
+// Builds the HDR VMAF plan, or returns a refusal string if the pair's colors,
+// model, or resolution are unsupported. Does not decode any frames.
 std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOptions& options) {
     const std::variant<HdrColours, std::string> colours = hdr_colours(run.source, run.distorted);
     if (const auto* refusal = std::get_if<std::string>(&colours)) {
@@ -615,16 +575,12 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
     plan.height = run.height;
     plan.bit_depth = run.depth;
     plan.hdr.colours = std::get<HdrColours>(colours);
-    // libvmaf's threads when its features are on the CPU: half the cores by default, beside its conversion threads.
-    // Each keeps its own 4K feature buffers: on the Core Ultra 9 285K, 12 threads scored 4K as fast as 24 (8.5 s
-    // against 9.0 s for 480 frames) with 3.2 GB less memory (5.0 GB against 8.1 GB).
+    // Default CPU libvmaf threads to cores/2 alongside conversion threads (on Core Ultra 9 285K
+    // at 4K, 12 threads matched 24 threads' speed — 8.5 s vs 9.0 s — using 3.2 GB less RAM).
     plan.hdr.threads =
         options.n_threads > 0 ? options.n_threads : std::max(1, static_cast<int>(run.environment.cores) / 2);
     if (options.vmaf_on_gpu) {
-        // Its features on VMAF v1's Vulkan engine, on the GPU VMAF runs on, where the Vulkan engine scores VMAF
-        // there (HdrScorer falls back to the CPU where it cannot). Where the engine failed its check, or VMAF is
-        // libvmaf's CUDA code, it is not checked on this GPU: the features stay on the CPU, as the run's plan
-        // counts them (heavy_cpu_unit), as do CIEDE2000, CAMBI and MS-SSIM set to the GPU (cpu_plan).
+        // Offload HDR VMAF features to the Vulkan engine when available (skipped on CUDA-only GPUs).
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
             plan.hdr.gpu = place.device;
             plan.hdr.speed_on_cpu = !speed_on_gpu(run.cancel);
@@ -637,7 +593,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         }
         plan.models.emplace_back("vmaf_hdr", std::string(*file));
         plan.hdr.model_file = std::string(*file);
-        // Which model scores HDR VMAF: Auto's pick for the size compared, or the one chosen.
+        // Log whether the HDR VMAF model was auto-selected or explicitly configured.
         logger.info("HDR VMAF model: " + model_shown(options.model_hdr) +
                     (options.model_choice_hdr == auto_model_choice
                          ? " (Auto's choice for " + std::to_string(run.width) + "x" + std::to_string(run.height) + ")"
@@ -652,8 +608,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
     return plan;
 }
 
-// The log line of HDR VMAF's libvmaf and threads, as a run starts it (HdrScorer logs where its features and its
-// pictures' conversion go).
+// Logs HDR VMAF backend, feature threads, and conversion thread count.
 void log_hdr_vmaf(const GpuPlan& plan) {
     const std::string converters =
         std::to_string(hdr_conversion_threads(std::thread::hardware_concurrency(), plan.hdr.gpu.has_value()));
@@ -667,10 +622,8 @@ void log_hdr_vmaf(const GpuPlan& plan) {
     }
 }
 
-// HDR VMAF's part of a run (vmaf_hdr.h, `planned` by hdr_plan): scored in the app, in a process of its own where one
-// is set, on the frames the other metrics compare (cropped, and at the size they are compared at), decoded by the
-// app's decoders or by FFmpeg as theirs are. A pair it cannot score (`planned`'s failure), or a run of it that fails,
-// fails HDR VMAF alone (the part's `failed`); Cancel and what makes the whole run again or refuses it end the run.
+// Scores HDR VMAF in its own pass; non-fatal errors fail only "vmaf_hdr", while
+// run-ending errors propagate.
 ParsedScores score_hdr(const RunFrames& run, const VmafOptions& options,
                        const std::variant<GpuPlan, std::string>& planned, const ProgressCallback& on_progress,
                        const StatusCallback& on_status) {
@@ -693,11 +646,9 @@ ParsedScores score_hdr(const RunFrames& run, const VmafOptions& options,
     }
 }
 
-// HDR VMAF (`hdr`, hdr_plan's) beside the run's other metrics (`others`: VMAF, NEG and VMAF v1 on the GPU, PSNR, SSIM
-// and XPSNR in the app), in one pass from one decode of each video, its scores the same as in a part of its own (it
-// reads the frames that part would: shares_pass's rules, as for the CPU's metrics). The GPU's pass where the GPU scores
-// VMAF, else HDR VMAF's own with the CPU's metrics beside. Nothing where they cannot share a pass, or where the pass
-// fails for a reason that would not end the parts too: the parts are then scored one after the other.
+// Attempts to share one decode pass between HDR VMAF and the run's other metrics
+// (attached to the GPU pass if present, or to HDR VMAF's pass with CPU metrics beside).
+// Returns nullopt if sharing is incompatible or fails non-fatally so they run sequentially.
 std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOptions& others, const std::string& model,
                                           const GpuPlan& hdr, const ProgressCallback& on_progress,
                                           const StatusCallback& on_status) {
@@ -710,7 +661,7 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
     if (gpu_wanted) {
         gpu = gpu_plan(run, part_of(others, false), model);
         if (!gpu) {
-            return std::nullopt;  // FFmpeg's libvmaf calculates them on the CPU
+            return std::nullopt;  // non-CPU metrics fall back to FFmpeg/CPU
         }
     }
     const VmafOptions cpu_options = part_of(others, true);
@@ -718,7 +669,7 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
     if (cpu_wanted) {
         cpu = cpu_plan(run, cpu_options);
         if (!cpu) {
-            return std::nullopt;  // FFmpeg's filters score them
+            return std::nullopt;  // CPU metrics fall back to FFmpeg filters
         }
     }
     if (!shares_pass(run, gpu ? *gpu : hdr, cpu ? *cpu : GpuPlan{}, cpu_options)) {
@@ -762,12 +713,8 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
     }
 }
 
-// The frames one part's scores span; 0 for a part with none. Its step is
-// that of its frame numbers (some metrics score every frame of a subsampled
-// run), or the run's for a single score. Scores of every step-th frame
-// span up to step - 1 frames past the last score, which may not be there:
-// the estimate caps those, unless the container gave no length (the
-// estimate is then 1).
+// Returns the frame span covered by `part`, accounting for subsampling tail frames
+// (capped by `estimate` unless the container reported no duration, i.e. estimate <= 1).
 long long scored_span(const ParsedScores& part, long long estimate, int run_step) {
     if (part.frame.empty()) {
         return 0;
@@ -784,11 +731,8 @@ long long scored_span(const ParsedScores& part, long long estimate, int run_step
 
 namespace run_parts {
 
-// The frames a run compared, for its result, its pass's fps and Video
-// Compare's frame box, once its parts' scores are in: the most any part
-// spans, not the estimate it started from (estimate_total_frames), which a
-// video shorter or longer than its length says gets wrong. The estimate
-// stays where no part has scores.
+// Updates result.compared_frame_count from the widest actually-scored span across `parts`,
+// replacing the initial duration estimate when scores are present.
 void count_scored_frames(ComparisonResult& result, std::span<const ParsedScores> parts, int run_step) {
     const long long estimate = result.compared_frame_count;
     long long compared = 0;
@@ -800,7 +744,7 @@ void count_scored_frames(ComparisonResult& result, std::span<const ParsedScores>
     }
 }
 
-// What a comparison's result says of the videos and the options, before its scores.
+// Initializes ComparisonResult metadata fields before scoring runs.
 ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options,
                                 const std::string& model, const std::optional<CropBox>& source_crop,
                                 const std::optional<CropBox>& distorted_crop, long long total_frames) {
@@ -831,11 +775,9 @@ ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distor
 
 namespace {
 
-// The run's metrics in `options` (score_pair_once's): HDR VMAF in the
-// others' pass where it can (score_hdr_beside); else a part of its own, after
-// the others (score_hdr), they scored as they would be without it. VMAF v1 on
-// a picture too small for its model fails alone, before anything is scored
-// (vmaf_v1_size_refusal).
+// Executes all requested metrics for a single pass attempt: rejects undersized VMAF v1
+// frames upfront, tries sharing a pass with HDR VMAF, and otherwise runs other metrics
+// followed by HDR VMAF sequentially.
 RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, const std::string& model,
                             const ProgressCallback& on_progress, const StatusCallback& on_status) {
     VmafOptions scored = options;
@@ -885,7 +827,7 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
     return std::move(*scores);
 }
 
-// `options` with only `keys` of its metrics asked for.
+// Returns a copy of `options` with only `keys` enabled.
 VmafOptions with_metrics_only(const VmafOptions& options, const std::vector<std::string>& keys) {
     return options.with_only(
         [&keys](const std::string& key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); });
@@ -895,10 +837,8 @@ VmafOptions with_metrics_only(const VmafOptions& options, const std::vector<std:
 
 namespace run_parts {
 
-// score_run_metrics; where a pass of it does not fit in memory (MemoryShort,
-// memory_fit.h), its metrics in two passes of half of them each, one after
-// the other, a half that does not fit halved again. Each metric is scored
-// from the same frames by the same code as in one pass.
+// Runs score_run_metrics(), recursively halving the metric set into sequential passes
+// on MemoryShort until each pass fits in memory (producing identical scores).
 RunScores score_fitting(const RunFrames& run, const VmafOptions& options, const std::string& model,
                         const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::optional<std::pair<std::vector<std::string>, std::vector<std::string>>> halves;
@@ -907,7 +847,7 @@ RunScores score_fitting(const RunFrames& run, const VmafOptions& options, const 
     } catch (const MemoryShort& error) {
         halves = halve_metrics(options.requested_metrics(), error.gpu());
         if (!halves) {
-            throw;  // only a pass that could be split throws it (score_watched): never here
+            throw;  // unreachable: MemoryShort is only thrown when the metric set is splittable
         }
         logger.warning(std::string(error.what()) + ": scoring the metrics in two passes, " + join(halves->first, ", ") +
                        ", then " + join(halves->second, ", "));

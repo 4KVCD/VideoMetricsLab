@@ -33,35 +33,27 @@ namespace {
 
 const app_log::Logger logger("vml.frame_extract");
 
-// The filters that convert a frame to 8-bit RGB for the window, mapping HDR
-// to SDR where the mode says.
+// Builds FFmpeg filters to convert a frame to 8-bit RGB, applying HDR->SDR tone mapping if enabled.
 std::vector<std::string> tone_map_filters(const VideoInfo& info, const PreviewColorSettings& colors) {
     const std::optional<std::string> kind = hdr_kind(info);
     if (colors.mode == PreviewColorMode::unmanaged ||
         (colors.mode == PreviewColorMode::display_aware && !kind)) {
         return {"format=rgb24"};
     }
-    // HDR → SDR doubles as the way to show an HDR file whose container lost
-    // its colour tags: it assumes PQ (its label says so). Display-aware
-    // never guesses from the bit depth, as 10-bit SDR is common.
+    // Forced HDR->SDR assumes PQ for untagged files; display_aware never guesses from bit depth.
     std::string primaries = "bt2020";
     std::string transfer = "smpte2084";
     std::string matrix = "bt2020nc";
     std::string range = "tv";
     if (kind) {
-        // A remux can keep the PQ or HLG tag and lose the primaries, the
-        // matrix or the range, and zscale refuses an unspecified conversion:
-        // BT.2020's HDR defaults stand in for only what is missing.
+        // Fill missing primaries/matrix/range with BT.2020 HDR defaults so zscale doesn't reject partial tags.
         primaries = is_untagged_tag(info.color_primaries) ? "bt2020" : info.color_primaries;
         transfer = info.color_transfer;
         matrix = is_untagged_tag(info.color_space) ? "bt2020nc" : info.color_space;
         static const std::set<std::string, std::less<>> ranges{"tv", "pc", "limited", "full"};
         range = ranges.contains(info.color_range) ? info.color_range : "tv";
     }
-    // Only the transfer changes (to linear): the output's primaries and
-    // matrix are named too, as zscale otherwise takes them from the frame,
-    // which for a file without those tags has none, and finds "no path
-    // between colorspaces".
+    // Explicitly specify output primaries/matrix so zscale doesn't fail on untagged input frames.
     std::vector<std::string> options{"pin=" + primaries, "tin=" + transfer, "min=" + matrix, "rin=" + range,
                                      "p=" + primaries,   "m=" + matrix,     "t=linear"};
     options.push_back("npl=" + format_general(colors.target_nits()));
@@ -201,18 +193,14 @@ std::string frame_filter(const FrameComparison& comparison, FrameSide side, cons
         filters.push_back("scale=" + output + test_algorithm);
     } else if (content != Size{output_width, output_height}) {
         if (would_distort(comparison, info, crop, output_width, output_height)) {
-            // Fitted, not stretched, while the black bars are still being
-            // detected: a letterboxed source is 16:9 until its bars come off,
-            // and scaled to the shape of a cropped 2.35:1 encode it would be
-            // squashed. Padded, both stay on one canvas to flip between.
+            // Letterbox-fit while auto-crop is pending so mismatched aspect ratios aren't stretched.
             filters.push_back("scale=" + output + algorithm + ":force_original_aspect_ratio=decrease");
             filters.push_back("pad=" + output + ":(ow-iw)/2:(oh-ih)/2");
         } else {
             filters.push_back("scale=" + output + algorithm);
         }
     }
-    // A PNG has square pixels: reset after the geometry, so that both sides
-    // fill the same canvas when a file is stored anamorphic.
+    // Reset SAR to 1:1 for PNG output so both sides share identical canvas dimensions.
     filters.push_back("setsar=1");
     for (std::string& filter : tone_map_filters(frame_video_info(comparison, side), colors)) {
         filters.push_back(std::move(filter));
@@ -244,13 +232,10 @@ void add_png_output(std::vector<std::string>& command, const std::string& filter
     command.insert(command.end(), {"-map", "0:" + std::string(video_stream), "-an", "-sn", "-dn", "-vf", filters,
                                    "-frames:v", "1", "-f", "image2pipe", "-c:v", "png"});
     if (png == PngEncoding::stored) {
-        // Stored, not compressed: the same pixels, 25 MB for 4K rather than
-        // 2-8, but written 85-340 ms sooner and read in 27 ms rather than
-        // 64-104.
+        // Uncompressed PNG: larger (~25 MB at 4K) but much faster to encode and decode.
         command.insert(command.end(), {"-compression_level", "0", "-pred", "none"});
     } else {
-        // A 4K frame in 8.7 MB rather than 23.8, 77 ms more to write; higher
-        // levels save little more (8.3 MB at 3) for much more time.
+        // Light Paeth compression (~8.7 MB at 4K); higher levels save little for much more time.
         command.insert(command.end(), {"-compression_level", "2", "-pred", "paeth"});
     }
     command.emplace_back("pipe:1");
@@ -292,11 +277,8 @@ std::string still_png(StillOutput output, long long frame, const CancelToken& ca
     return std::move(output.png);
 }
 
-// The still made from the app's decoder's pictures, with the video's grain
-// as it is scored: the pictures from the seek point fed to FFmpeg, those
-// before the frame left out as the trim filter leaves them out, and the
-// first one after shown. Throws FilmGrainRefusal where the app could not
-// feed them.
+// Extracts a still frame using the app's own decoder (for VVC/AV2/H.274 grain)
+// piped into FFmpeg for filtering and PNG encoding. Throws FilmGrainRefusal on feed failure.
 std::string fed_still(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side, long long frame,
                       const CancelToken& cancel, const PreviewColorSettings& colors, const SeekPoint& start,
                       PngEncoding png, StillSize size) {
@@ -335,8 +317,8 @@ std::vector<std::string> build_frame_command(const std::string& ffmpeg, const Fr
     const SeekPoint start = frame_start(comparison, side, frame, timing);
     const VideoInfo& info = frame_video_info(comparison, side);
     std::string filters = frame_filter(comparison, side, colors, still_output_size(comparison, side, size));
-    // A raw stream, or a file whose packets repeat timestamps: its frame by count from its start, not by a
-    // seek and a time (two pictures on one time would put the wrong one there).
+    // Count frames from start for raw streams or files with repeating timestamps
+    // (seeking by timestamp would land on the wrong frame).
     const bool counted = counted_from_start(ffmpeg, info);
     if (counted) {
         filters = raw_stream_start_filter(frame) + "," + filters;

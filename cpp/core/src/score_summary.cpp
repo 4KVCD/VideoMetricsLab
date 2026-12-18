@@ -23,7 +23,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// The columns asked for, known ones only, in their own order.
+// Filters `columns` to known summary column keys in canonical order.
 std::vector<std::string> known_columns(const std::vector<std::string>& columns) {
     std::vector<std::string> shown;
     for (const std::string& key : score_summary_column_keys()) {
@@ -34,7 +34,7 @@ std::vector<std::string> known_columns(const std::vector<std::string>& columns) 
     return shown;
 }
 
-// A band as Metric Graphs heads it ("> 90"), and its share as it shows it.
+// Formats a threshold band heading (e.g. "> 90") matching Metric Graphs.
 std::string band_label(const ThresholdCount& band) {
     return std::string(1, band.threshold.comparison) + " " + format_general(band.threshold.value);
 }
@@ -98,7 +98,7 @@ std::vector<ScoreSummaryRow> score_summary(const ComparisonResult& result, const
         const FrameMetricResult* frames = result.metric_results.frame(key);
         const SequenceMetricResult* sequence = frames == nullptr ? result.metric_results.sequence(key) : nullptr;
         if (frames == nullptr && sequence == nullptr) {
-            continue;  // not scored, or a plane, which is in its metric's file
+            continue;  // not scored (or plane metric stored separately)
         }
         ScoreSummaryRow detail;
         detail.key = key;
@@ -192,8 +192,7 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
     for (const ScoreSummaryEntry& entry : entries) {
         for (const ScoreSummaryRow& detail : entry.scores) {
             const MetricDefinition* metric = find_metric(detail.key);
-            // A number cell, empty where there is none (a metric not
-            // scored), as the other statistics' are: not the window's dash.
+            // Format numeric CSV cells (empty when missing/NaN, never the UI's em-dash).
             const auto number = [metric](std::optional<double> value) -> std::string {
                 if (!value || std::isnan(*value)) {
                     return {};
@@ -225,11 +224,11 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
                     cells.push_back(detail.saved ? utc_text(*detail.saved) : std::string());
                 }
             }
-            // The test video's bitrate statistics, rounded as the JSON rounds them (bitrate_stats_json).
+            // Append test-video bitrate stats rounded identically to bitrate_stats_json().
             const nlohmann::ordered_json bitrate = bitrate_stats_json(entry.test_bitrate);
             for (const std::string& key : bitrate_stats_keys()) {
                 if (key == "bytes") {
-                    continue;  // the table's five
+                    continue;  // CSV includes the 5 summary columns, omitting raw byte count
                 }
                 const nlohmann::ordered_json& value = bitrate.is_null() ? bitrate : bitrate[key];
                 cells.push_back(value.is_null() ? std::string()

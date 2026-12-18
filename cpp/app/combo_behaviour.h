@@ -1,11 +1,10 @@
-// What every drop-down in the app does beyond Qt's own: its chevron lit
-// wherever on it the pointer is, and a text too long for its field cut with
-// "…" and whole in its tooltip.
+// Application-wide QComboBox enhancements: hover-highlight the chevron across the entire box,
+// and elide overly long labels with "…" while showing the full text in the tooltip.
 #pragma once
 
 namespace vml::app::theme {
 
-// Installed on the application, once, for every drop-down there will be.
+// Installs the global event filters on qApp (call once at startup).
 void install_combo_behaviour();
 
 }  // namespace vml::app::theme

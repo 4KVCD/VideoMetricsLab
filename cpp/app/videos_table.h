@@ -1,14 +1,7 @@
-// The Videos tab's table of test videos: the widget (a FillColumnTable), its
-// header with the metrics' tick boxes, its delegates, and every cell. It is
-// the only code that changes the list of rows (RowsModel), always together
-// with the table, so the two never disagree. What a row shows is the
-// window's to decide: it builds each cell's look (row_cells.h) and this shows
-// it, making the same calls on the cell's item as the window made before.
-//
-// Besides the cells, the table holds what only it knows: each row's tick
-// (checked_rows), the header's metric ticks (header_ticked), the selection
-// and the sort arrow. Its signals pass on what the user did with it; the
-// window decides what that does (nothing during a run, for most).
+// Controller for the Videos tab's test-video table (FillColumnTable,
+// CheckableHeaderView, delegates, and cells). Owns all mutations to `RowsModel`
+// so the model and QTableWidget never diverge. Emits signals for user actions
+// and lets MainWindow decide how to handle them (e.g. ignoring edits during runs).
 #pragma once
 
 #include <QList>
@@ -44,180 +37,141 @@ class VideosTable : public QObject {
     Q_OBJECT
 
 public:
-    // What it reads of the window.
+    // Callbacks and state injected by MainWindow.
     struct Window {
-        RowsModel& rows;  // the rows, in the table's order: changed only here
-        // Whether the rows' remove marks are locked (during a run, with
-        // Remove selected).
+        RowsModel& rows;  // authoritative row list, mutated only by VideosTable
+        // True while scoring is running (disables per-row remove icons).
         std::function<bool()> removal_locked;
-        // Whether Highlight best/worst scores is ticked.
+        // True when "Highlight best/worst scores" is enabled.
         std::function<bool()> highlighted;
-        // Called first by apply_best_worst: the test videos card's save button.
+        // Invoked at the start of apply_best_worst() (e.g. to refresh save button state).
         std::function<void()> before_best_worst;
     };
     explicit VideosTable(Window window);
-    // The remove marks' delegate let go of this (it lives with the table, a
-    // widget of the window, which is deleted after this).
+    // Clears callbacks on `marks_` (owned by `table_`, which outlives `this`).
     ~VideosTable() override;
     VideosTable(const VideosTable&) = delete;
     VideosTable& operator=(const VideosTable&) = delete;
 
-    // Makes the table: its columns in their places, the metric headings'
-    // ticks as `header_ticks` says, its delegates and how it behaves.
-    // `show_columns` is called once the columns are made, to show or hide
-    // the metrics' (set_column_shown), before the table's sizes are set.
+    // Constructs the table, checkable header, delegates, and frozen columns.
+    // Calls `show_columns` after column creation so hidden metrics are set
+    // before column widths are fitted.
     void build(const QMap<int, bool>& header_ticks, const std::function<void()>& show_columns);
-    // The widget, to lay out and for what looks at it as a whole (the
-    // shortcuts, the exports, the selection model's signals, the call-outs'
-    // outlines): never its items.
+    // Underlying widget for layout, shortcuts, exports, and selection signals.
     FillColumnTable& table() const { return *table_; }
-    // The columns at least as wide as their headings, the header as tall as
-    // the tallest: at build, and again once the style sheet is set.
+    // Ensures columns are at least as wide as their headings (including hidden
+    // ones) and sets header minimum height; re-call after stylesheet application.
     void fit_to_headings();
 
-    // ------------------------------------------------------------- the list
-    // (Each change is told once, whole: list_changed.)
+    // --------------------------------------------------------- Row list mutations
+    // Each mutation emits list_changed() once.
     enum class ListChange { added, removed, reordered };
-    // A row for `row_data` at the end: its cells made (the tick box ticked,
-    // "Probing..."), then the row added to the list. Returns its index.
+    // Appends a new row for `row_data` (checked, "Probing...") and returns its index.
     int append(std::shared_ptr<RowData> row_data);
-    // `rows`, highest first, so each index is still the row it named.
+    // Removes rows in descending index order so remaining indices stay valid.
     void remove_rows(const std::set<int, std::greater<>>& rows);
     void clear();
-    // Row i takes the place of row order[i], the same videos staying
-    // selected and current. False, and nothing moves, unless `order` names
-    // every row once and moves at least one.
+    // Applies permutation `order` (row i becomes old row order[i]) while
+    // preserving selection and current index. Returns false if no-op or invalid.
     bool reorder(const std::vector<int>& order);
-    // `rows`, in their order, before row `target` (rowsMoved's), the sort
-    // arrow gone if any row moved.
+    // Moves `rows` before `target` (from drag-and-drop), clearing any active sort.
     bool move_rows(const QList<int>& rows, int target);
-    // Sorted by `column`, the same column again the other way; a row without
-    // a value goes last either way. Nothing where no row has one.
+    // Sorts rows by `column` (toggling ascending/descending on repeat clicks);
+    // rows lacking a value sort last. Returns false if no row has a value.
     bool sort_by(int column);
-    // The sort arrow gone: rows are added at the end, so the table is not in
-    // its order any more.
+    // Clears the sort indicator (e.g. when rows are appended or dragged).
     void clear_sort();
 
-    // ------------------------------------------------------------ the cells
-    // Every metric cell of `row`, each as `look_of` says, none read back as
-    // the user's click (metric_ticked).
+    // -------------------------------------------------------------- Cell updates
+    // Updates all metric cells of `row` without emitting metric_ticked.
     void show_metric_cells(int row, const std::function<MetricCellLook(const MetricColumn&)>& look_of);
     void show_name(int row, const NameLook& look);
     void show_bars(int row, const BarsLook& look);
-    // Scaling, Media info and Video bitrate are fitted to their contents:
-    // each refits its column when the cell's text or warning glyph changes,
-    // the glyph alone too (a length mark once the reference is read).
+    // Scaling, Media info, and Approx. bitrate auto-fit their column when text
+    // or warning-icon presence changes.
     void show_scaling(int row, const ScalingNote& note);
     void show_info(int row, const InfoLook& look);
-    // The Approx. bitrate cell's text, and its tooltip where given.
     void show_bitrate(int row, const QString& text, const std::optional<QString>& tooltip = std::nullopt);
-    // A cell's text; nothing where there is no cell.
     std::optional<QString> text(int row, int column) const;
 
-    // ------------------------------------------------------------ the ticks
+    // --------------------------------------------------------------- Checkboxes
     std::vector<int> checked_rows() const;
     bool checked(int row) const;
     void set_checked(int row, bool checked);
     bool header_ticked(int column) const;
-    // Without header_tick_toggled: the header brought in line with a change
-    // made elsewhere.
+    // Updates a metric header checkbox without emitting header_tick_toggled.
     void set_header_tick(int column, bool ticked);
 
-    // -------------------------------------------------------- the selection
-    // The rows any selected cell is in.
+    // ---------------------------------------------------------------- Selection
     std::set<int> selected_rows() const;
-    // `row` selected where no row is (FillColumnTable::select_row_if_none_is).
+    // Selects `row` if no row is currently selected.
     void select_if_none(int row);
 
-    // --------------------------------------------------- columns and looks
+    // ------------------------------------------------------- Columns and styling
     void set_column_shown(int column, bool shown);
-    // The columns fitted to their contents (show_scaling) fitted again, once
-    // the window is next idle: after a video is read, and for a new theme,
-    // whose text and glyph widths may differ. A new text size is seen by the
-    // table itself (eventFilter).
+    // Schedules a deferred resize-to-contents for Info, Scaling, and Bitrate columns.
     void refit_content_columns();
-    // apply_best_worst once the window is next idle: one pass over the table
-    // for every change that lands in one go (a run's results, the saved
-    // scores', rows removed).
+    // Coalesces apply_best_worst() onto the next event-loop turn.
     void schedule_best_worst();
-    // Each metric's best score green and its worst red, among the rows'
-    // (MetricDefinition::best_and_worst), while highlighted; no colour
-    // otherwise.
+    // Highlights each metric's best (green) and worst (red) scores when enabled.
     void apply_best_worst();
-    // Each cell with a colour of its own in the theme's counterpart.
+    // Updates custom cell foreground colors for the active theme.
     void recolour();
-    // The remove marks drawn again (locked or not), in the frozen columns'
-    // view too.
+    // Repaints remove-icon cells (including in the frozen overlay).
     void repaint_marks();
-    // During a run: no files dropped, no rows dragged.
+    // Disables file drops and row drag-reordering while scoring runs.
     void set_locked(bool locked);
-    // Where a cell is, in the viewport's coordinates (the frozen columns'
-    // where they are drawn).
+    // Returns a cell's visual rect in viewport coordinates (accounting for frozen columns).
     QRect cell_rect(int row, int column) const;
 
 signals:
-    // A metric's tick box in a row clicked: only a box that now disagrees
-    // with the row it stands for.
+    // Emitted when the user toggles a per-row metric checkbox.
     void metric_ticked(int row, int column, bool checked);
-    // A metric's heading's tick box clicked.
+    // Emitted when the user toggles a metric header checkbox.
     void header_tick_toggled(int column, bool checked);
     void selection_changed();
     void files_dropped(const QStringList& paths);
-    // Rows dragged within the table, before row `target`.
+    // Emitted when rows are drag-reordered before `target`.
     void rows_dragged(const QList<int>& rows, int target);
-    // A heading clicked (not on its tick box): a quick second click too.
+    // Emitted on header section click (including rapid double-clicks).
     void heading_clicked(int column);
-    // A row's remove mark clicked, while not locked.
+    // Emitted when an unlocked row's remove icon is clicked.
     void remove_clicked(int row);
-    // A right-click on the table, at `position` in its viewport.
+    // Emitted on table right-click (`position` in viewport coordinates).
     void menu_requested(const QPoint& position);
-    // A right-click on the header, at `global` on the screen.
+    // Emitted on header right-click (`global` in screen coordinates).
     void header_menu_requested(const QPoint& global);
-    // A metric's heading dragged to another place: the metrics (not planes)
-    // in their new order.
+    // Emitted when a metric header is dragged, with the new top-level metric key order.
     void metric_moved(const std::vector<std::string>& order);
-    // The list changed, the only way it does: a row added (not read yet, nor
-    // given what its adder knows of it), rows removed, or all put in another
-    // order. Rows after one removed, and those moved, have other numbers now.
+    // Emitted after any append, removal, clear, or reorder.
     void list_changed(VideosTable::ListChange change);
 
 private:
-    // build's parts.
     void build_header(const QMap<int, bool>& header_ticks);
     void build_marks();
-    // The columns in their places: the marks, the tick box, File name and
-    // the video's columns first, then the metrics in the order shown
-    // (metric_columns), each plane after its metric.
+    // Orders fixed columns followed by metric columns (with planes after their parent metric).
     void lay_out_metric_columns();
-    // A heading dragged to another place (QHeaderView::sectionMoved): a
-    // metric's moves it in every list (metric_moved); any other column, or a
-    // plane, goes back to its place.
+    // Handles user column drags: emits metric_moved for primary metrics, snaps others back.
     void on_column_moved(int column);
-    // itemChanged, read as a click on a metric's tick box or not.
     void on_item_changed(QTableWidgetItem* item);
-    // `column` fitted again where `item`, its cell just written, changed
-    // what sets the column's width (its text, or whether it has the glyph)
-    // from `before` (fitted_content, read before the write).
+    // Schedules column refit if `item`'s text or icon presence changed from `before`.
     void fit_if_changed(int column, const std::pair<QString, bool>& before, const QTableWidgetItem& item);
-    // Fitted to their contents once the window is next idle, however many
-    // rows ask meanwhile.
+    // Coalesces resizeColumnToContents() calls onto the next event-loop turn.
     void fit_columns(std::initializer_list<int> columns);
     void fit_pending_columns();
-    // The table's own FontChange (a new Windows Text size, or Modern's
-    // sizes): the fitted columns fitted again.
+    // Refits content columns on table FontChange (text-scale or font update).
     bool eventFilter(QObject* watched, QEvent* event) override;
 
     Window window_;
-    FillColumnTable* table_ = nullptr;  // the window's widget: deleted with it, after this
+    FillColumnTable* table_ = nullptr;  // owned by MainWindow's widget tree
     CheckableHeaderView* header_ = nullptr;
     RemoveMarkDelegate* marks_ = nullptr;
     QTimer best_worst_timer_;
     std::optional<int> sort_column_;
     Qt::SortOrder sort_order_ = Qt::AscendingOrder;
-    // Set while the table writes its own metric cells: itemChanged is then
-    // not a click.
+    // Suppresses on_item_changed() during programmatic metric cell updates.
     bool syncing_ = false;
-    bool laying_out_columns_ = false;  // lay_out_metric_columns' own moves are not the user's
+    bool laying_out_columns_ = false;  // suppresses on_column_moved() during programmatic moves
     std::set<int> columns_to_fit_;
 };
 

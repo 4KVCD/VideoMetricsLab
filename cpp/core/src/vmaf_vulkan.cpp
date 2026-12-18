@@ -17,13 +17,12 @@ namespace vml {
 
 namespace {
 
-// Positions in the engine's feature rows (vmaf_vulkan.cpp).
+// Column indices in the Vulkan engine's per-frame feature row.
 constexpr std::size_t vif = 0, adm2 = 4, motion2 = 5, vif_neg = 6, adm2_neg = 10;
 
 using ModelFeatures = std::vector<std::pair<std::string, std::size_t>>;
 
-// For VMAF and for VMAF NEG: libvmaf's names for the model's features, and
-// their positions in a row.
+// Maps libvmaf feature names to their column indices in the engine's output row.
 const ModelFeatures& model_features(bool neg) {
     static const ModelFeatures plain{
         {"VMAF_integer_feature_adm2_score", adm2},
@@ -33,7 +32,7 @@ const ModelFeatures& model_features(bool neg) {
         {"VMAF_integer_feature_vif_scale2_score", vif + 2},
         {"VMAF_integer_feature_vif_scale3_score", vif + 3},
     };
-    // VMAF NEG's features carry their enhancement gain limit in the name.
+    // VMAF NEG encodes the enhancement gain limit in its feature names.
     static const ModelFeatures negative{
         {"integer_adm2_egl_1", adm2_neg},
         {"VMAF_integer_feature_motion2_score", motion2},
@@ -49,45 +48,35 @@ bool is_neg_model(const std::string& version) {
     return version == "vmaf_v0.6.1neg" || version == "vmaf_4k_v0.6.1neg";
 }
 
-// Vulkan's device types for real GPUs. The other types are virtual GPUs
-// and CPU renderers.
+// VkPhysicalDeviceType values for real hardware GPUs (excluding virtual/CPU renderers).
 constexpr std::uint32_t type_integrated = 1, type_discrete = 2;
 
-// Vulkan's number for the GPU to score on, instead of the one
-// best_vulkan_device() picks. It is for testing an integrated GPU on a PC
-// that also has a discrete one.
+// Optional env var override for the Vulkan device index (for testing an iGPU alongside a dGPU).
 constexpr const char* device_variable = "VML_VMAF_VULKAN_DEVICE";
 
-// How many of the engine's sums per frame are VMAF v0.6.1's, which the
-// probe checks: motion's (1), VIF's (4 scales of 9), ADM's denominators
-// (4 x 3) and its numerators (2 limits x 4 scales x 3). VMAF v1's CAMBI
-// sums follow them.
+// Number of per-frame VMAF v0.6.1 sum slots checked by the probe: motion (1), VIF (4x9),
+// ADM denominators (4x3), and ADM numerators (2 limits x 4x3). CAMBI sums follow.
 constexpr std::size_t probe_slots = 1 + 4 * 9 + 4 * 3 + 2 * 4 * 3;
-// The SHA-256 of the sums the probe's frames give, at 8 and then 10 bits: sums whose features are identical to
-// libvmaf's CUDA code's.
+// Expected SHA-256 digests of the 8-bit and 10-bit probe sums (matching libvmaf CUDA).
 constexpr std::array<const char*, 2> probe_digests{
     "33668b74708340de30734d996e3b60ea025c4c55a5d977707ea6482467f85dee",
     "76f6f75034298e831c97642952e3682d896b85713efddf8e32d65a19c09bc3b1",
 };
 constexpr int probe_width = 320, probe_height = 192;
 
-// Throws VmafVulkanError saying that `what` failed, with the engine's
-// message. The engine keeps its message per thread, so it is read on the
-// thread whose call failed, straight after it.
+// Throws VmafVulkanError with the engine's thread-local error message (must be called on the failing thread).
 [[noreturn]] void fail(const VulkanEngine& engine, const std::string& what) {
     const char* said = engine.error();
     throw VmafVulkanError(what + " failed: " + replace_invalid_utf8(said != nullptr ? said : ""));
 }
 
-// The engine's function `name` as a pointer of type F, or nullptr when the
-// engine has none.
+// Looks up an optional symbol in the engine library, returning nullptr if absent.
 template <typename F>
 F optional_function(const platform::DynamicLibrary& library, const char* name) {
     return reinterpret_cast<F>(library.find(name));
 }
 
-// A sample of the probe's frames, as the engine reads it: a byte at 8 bits,
-// otherwise 16 bits, little-endian.
+// Appends one 8-bit or little-endian 16-bit sample to a synthetic probe frame.
 void append_sample(std::vector<std::uint8_t>& frame, std::int64_t value, bool wide) {
     frame.push_back(static_cast<std::uint8_t>(value & 0xFF));
     if (wide) {
@@ -210,7 +199,7 @@ std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>
         return named != found.end() && named->usable ? std::optional(*named) : std::nullopt;
     }
     if (const std::optional<std::string> chosen = chosen_gpu()) {
-        // Every GPU listed, usable or not: "... #2" is the second Vulkan lists of that name.
+        // Include unusable GPUs when matching "... #2" so indices align with Vulkan's list.
         std::vector<std::string> names;
         for (const VulkanDevice& device : found) {
             names.push_back(device.name);
@@ -218,8 +207,7 @@ std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>
         if (const std::optional<std::size_t> index = chosen_among(names, *chosen); index && found[*index].usable) {
             return found[*index];
         }
-        // Not another GPU: the one chosen may be kept free of it (the CPU
-        // calculates VMAF, as Vship's metrics are when their GPU cannot).
+        // Fall back to CPU rather than picking a different GPU the user didn't choose.
         app_log::write(app_log::Level::warning, "vml.vmaf_gpu",
                        "The GPU chosen, " + *chosen + ", is not one Vulkan can calculate VMAF on: VMAF is calculated "
                                                       "on the CPU");
@@ -232,7 +220,7 @@ SharedSlots::SharedSlots(const VulkanEngine& engine, VulkanContext* context, Gpu
                          GpuFrameStream* reference)
     : engine_(engine), context_(context), decoder_(decoder), reference_(reference) {
     try {
-        // AMD's decoder imports nothing without it (GpuFrameStream::import_memory).
+        // Query exporter UUIDs/memory type (required for AMD decoder Vulkan imports).
         std::optional<SharedDevice> exporter;
         if (engine_.shared_device != nullptr) {
             SharedDevice described;
@@ -242,8 +230,7 @@ SharedSlots::SharedSlots(const VulkanEngine& engine, VulkanContext* context, Gpu
                          "Sharing Vulkan's memory");
             exporter = described;
         }
-        // With two decoders, each imports its own part of every slot: a
-        // second import of one allocation fails (vulkan_split_flag).
+        // With two decoders, export separate allocations per side (a second import of one handle fails).
         if (reference_ != nullptr && engine_.export_part == nullptr) {
             throw VmafVulkanError("the bundled Vulkan engine cannot give each decoder memory of its own");
         }
@@ -253,7 +240,7 @@ SharedSlots::SharedSlots(const VulkanEngine& engine, VulkanContext* context, Gpu
             const int slot = static_cast<int>(imports.size());
             if ((reference_ != nullptr ? engine_.export_part(context_, slot, part, &handle, &size)
                                        : engine_.export_memory(context_, slot, &handle, &size)) != 0) {
-                return false;  // no more slots
+                return false;  // No more slots.
             }
             const std::optional<std::pair<std::uint64_t, void*>> imported =
                 into.import_memory(handle, size, exporter ? &*exporter : nullptr);
@@ -310,7 +297,7 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
                            std::vector<std::pair<std::string, std::string>> models, int n_subsample,
                            std::optional<int> device, GpuFrameStream* shared, GpuFrameStream* shared_reference)
     : engine_(vulkan_engine()), models_(std::move(models)), step_(static_cast<unsigned>(std::max(1, n_subsample))) {
-    libvmaf();  // it predicts the scores at the end: one that cannot load fails the run now
+    libvmaf();  // Fail fast if libvmaf cannot load (needed for score prediction at finish()).
     if (!device) {
         const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
         if (!chosen) {
@@ -327,8 +314,7 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
             release();
             throw;
         }
-        // The Vulkan decoders' copies signal a timeline the engine waits for: one decoder's, the test video's where one
-        // decodes it (a frame waits for one timeline's value)
+        // Import one Vulkan decoder's timeline semaphore (preferring distorted) for GPU-side copy sync.
         for (GpuFrameStream* decoder : {shared, shared_reference}) {
             if (decoder == nullptr || !decodes_with_vulkan(decoder->backend()) || engine_.import_timeline == nullptr ||
                 engine_.commit_after == nullptr) {
@@ -354,7 +340,7 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
 VulkanScorer::~VulkanScorer() { release(); }
 
 void VulkanScorer::release() {
-    shared_.reset();  // the imported memory goes back before the context that allocated it
+    shared_.reset();  // Unimport shared memory before destroying the Vulkan context that owns it.
     if (context_ != nullptr) {
         engine_.destroy(context_);
         context_ = nullptr;
@@ -364,7 +350,7 @@ void VulkanScorer::release() {
 void VulkanScorer::check(int error, const std::string& what) const { check_vulkan(engine_, error, what); }
 
 void VulkanScorer::add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) {
-    if (std::min(reference.size(), distorted.size()) < luma_bytes_) {  // the engine reads that much of each
+    if (std::min(reference.size(), distorted.size()) < luma_bytes_) {  // Engine reads luma only.
         throw VmafVulkanError("frame " + std::to_string(count_) + " is shorter than its luma plane");
     }
     add_planes(FramePlanes{Plane{reference.data(), luma_stride_}}, FramePlanes{Plane{distorted.data(), luma_stride_}});
@@ -372,7 +358,7 @@ void VulkanScorer::add(std::span<const std::uint8_t> reference, std::span<const 
 
 void VulkanScorer::add_planes(const FramePlanes& reference, const FramePlanes& distorted) {
     const bool score = count_ % step_ == 0;
-    // Made for every frame: what failed is only put into words when it does.
+    // Format the error string only on failure to avoid per-frame allocations.
     if (engine_.submit(context_, reference[0].data, reference[0].stride, distorted[0].data, distorted[0].stride,
                        score ? 1 : 0) < 0) {
         fail(engine_, "Scoring frame " + std::to_string(count_));
@@ -394,8 +380,7 @@ void VulkanScorer::add_decoded(const std::function<void(std::uint8_t*)>& referen
             write(plane);
             return;
         }
-        // A width whose rows the engine pads to four bytes: the plane is
-        // written packed, then copied row by row.
+        // Engine pads row stride to 4 bytes; stage packed luma and copy row-by-row.
         packed_.resize(luma_bytes_);
         write(packed_.data());
         const auto row_bytes = static_cast<std::size_t>(luma_stride_);
@@ -415,7 +400,7 @@ void VulkanScorer::add_shared(const std::function<std::uint64_t(std::uint64_t, s
                               const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted,
                               bool at_once) {
     const SharedSlots::Next next = shared_->next();
-    // Only one decoder's copies are waited for on the GPU (waits_on): at most one value is not 0.
+    // At most one decoder uses GPU timeline sync (`waits_on`), so at most one value is non-zero.
     std::uint64_t copied = 0;
     std::uint64_t distorted_copied = 0;
     const auto copy_reference = [&] { copied = reference(next.reference, next.pitch); };
@@ -467,7 +452,7 @@ void VulkanScorer::add_shared_mixed(HostSide host, const std::function<void(std:
     const bool score = count_ % step_ == 0;
     const std::string what = "Scoring frame " + std::to_string(count_);
     const SharedSlots::Next next = shared_->next();
-    // The reference's plane on every frame (motion), the test video's on the frames scored
+    // Reference luma is needed every frame (motion); distorted luma only on scored frames.
     const bool host_test = host == HostSide::distorted;
     if (!host_test || score) {
         std::uint8_t* plane = nullptr;
@@ -475,7 +460,7 @@ void VulkanScorer::add_shared_mixed(HostSide host, const std::function<void(std:
         check_vulkan(engine_, engine_.shared_host_plane(context_, static_cast<int>(host), &plane, &stride), what);
         if (static_cast<std::ptrdiff_t>(stride) == luma_stride_) {
             write(plane);
-        } else {  // rows the engine pads to four bytes: written packed, then copied row by row
+        } else {  // Engine pads row stride to 4 bytes; write packed then copy row-by-row.
             packed_.resize(luma_bytes_);
             write(packed_.data());
             const auto row_bytes = static_cast<std::size_t>(luma_stride_);
@@ -559,8 +544,7 @@ VulkanProbeFrames vulkan_probe_frames(int bits, int count, int width, int height
     for (int index = 0; index < count; ++index) {
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                // Multiplied as unsigned numbers, whose overflow is defined (it wraps around), and shifted as a signed
-                // one, so that the frames are the same bytes on every PC.
+                // Unsigned wrap-around multiply followed by signed shift for cross-platform determinism.
                 const auto mixed = static_cast<std::uint64_t>(std::int64_t{x} * 2654435761LL +
                                                               std::int64_t{y} * 40503LL + std::int64_t{index} * 69069LL);
                 const auto product = static_cast<std::int64_t>(mixed * 1103515245ULL);
@@ -590,7 +574,7 @@ VulkanProbeFrames vulkan_probe_frames(int bits, int count, int width, int height
             if (index % 3 == 0) {
                 distorted = blurred[at] + noise[at] % 7 - 3;
             } else if (index % 3 == 1) {
-                distorted = 2 * reference[at] - blurred[at];  // sharpened: a gain above 1, which VMAF NEG limits
+                distorted = 2 * reference[at] - blurred[at];  // Sharpened (gain > 1) to exercise VMAF NEG clamping.
             } else {
                 distorted = (blurred[at] * 7 + noise[at]) / 8;
             }
@@ -614,12 +598,12 @@ std::string vulkan_probe_sums(int device, int bits) {
     scorer.features();
     Sha256 digest;
     for (unsigned frame = 0; frame < frames.reference.size(); ++frame) {
-        // VMAF v0.6.1's sums: the engine keeps VMAF v1's after them.
+        // Hash only VMAF v0.6.1's sum slots (VMAF v1's CAMBI sums follow them).
         const std::vector<std::uint64_t> sums = scorer.sums(frame);
         for (std::size_t i = 0; i < std::min(sums.size(), probe_slots); ++i) {
             std::uint8_t bytes[8];
             for (int b = 0; b < 8; ++b) {
-                bytes[b] = static_cast<std::uint8_t>(sums[i] >> (8 * b));  // little-endian
+                bytes[b] = static_cast<std::uint8_t>(sums[i] >> (8 * b));  // Little-endian
             }
             digest.update(bytes, sizeof bytes);
         }

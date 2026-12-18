@@ -108,13 +108,12 @@ bool is_ntfy_topic(std::string_view topic) {
 
 namespace {
 
-// The JSON as sent: text that is not UTF-8 replaced, not refused.
+// Serializes JSON replacing invalid UTF-8 bytes instead of throwing.
 std::string dumped(const nlohmann::json& body) {
     return body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-// `text` cut to at most `limit` bytes, at a character's start, "…" (3
-// bytes) ending it where it was cut.
+// Truncates UTF-8 `text` to at most `limit` bytes on a code-point boundary, appending "…" (3 bytes) if cut.
 std::string cut_to_bytes(std::string_view text, std::size_t limit) {
     if (text.size() <= limit) {
         return std::string(text);
@@ -126,14 +125,14 @@ std::string cut_to_bytes(std::string_view text, std::size_t limit) {
     return std::string(text.substr(0, at)) + "…";
 }
 
-// `text` with no line breaks: what a header's name or value can hold.
+// Strips CR/LF so `text` is safe for an HTTP header name or value.
 std::string one_line(std::string_view text) {
     std::string line(text);
     line.erase(std::remove_if(line.begin(), line.end(), [](char c) { return c == '\r' || c == '\n'; }), line.end());
     return line;
 }
 
-// `server` with no slash at its end, then `path` ("/message").
+// Joins `server` (stripping trailing '/') with `path` (e.g. "/message").
 std::string on_server(std::string_view server, std::string_view path) {
     std::string url(server);
     while (!url.empty() && url.back() == '/') {
@@ -148,7 +147,7 @@ std::string_view outcome_key(RunOutcome outcome) {
                                                            : "cancelled";
 }
 
-// `text` for Telegram's HTML: <, > and & as entities.
+// Escapes <, >, and & for Telegram HTML parse mode.
 std::string html_escaped(std::string_view text) {
     std::string out;
     for (const char c : text) {
@@ -157,8 +156,7 @@ std::string html_escaped(std::string_view text) {
     return out;
 }
 
-// The mentions a Discord message may make: its mention's role or user, or
-// @here and @everyone; none for anything else.
+// Builds Discord's `allowed_mentions` object permitting only the configured user, role, or @here/@everyone mention.
 nlohmann::json allowed_mentions(std::string_view mention) {
     nlohmann::json allowed{{"parse", nlohmann::json::array()}};
     const auto digits = [](std::string_view id) {
@@ -181,7 +179,7 @@ nlohmann::json allowed_mentions(std::string_view mention) {
     return allowed;
 }
 
-// The embed's fields: each video's name and its line, where they fit.
+// Builds per-video Discord embed fields when <= 25 videos and within Discord's 1024/6000 character limits.
 std::optional<nlohmann::json> video_fields(const DiscordOptions& options, std::size_t used) {
     if (options.run == nullptr || options.run->videos.empty() || options.run->videos.size() > 25) {
         return std::nullopt;
@@ -190,7 +188,7 @@ std::optional<nlohmann::json> video_fields(const DiscordOptions& options, std::s
     std::size_t total = used;
     for (const NotifiedVideo& video : options.run->videos) {
         std::string line = render_notification(options.video_line, *options.run, options.video_line, &video);
-        // The name is the field's: not again as the line's first.
+        // Strip leading video name since it is already the embed field title.
         if (line == video.name) {
             line.clear();
         } else if (line.size() > video.name.size() && line.compare(0, video.name.size(), video.name) == 0 &&
@@ -225,7 +223,7 @@ NotificationRequest discord_request(std::string_view url, std::string_view title
     const std::string cut_title = cut_to_characters(title, 256);
     const std::string footer = cut_to_characters(app, 2048);
     std::size_t used = python_length(cut_title) + python_length(footer);
-    // A field a video, where the message lists them and they fit.
+    // Render per-video embed fields when the template includes {videos} and they fit Discord's limits.
     std::optional<nlohmann::json> fields;
     std::string text(message);
     if (options.run != nullptr && options.message_without_videos != message) {
@@ -259,7 +257,7 @@ NotificationRequest discord_request(std::string_view url, std::string_view title
     } else if (options.silent) {
         body["flags"] = 1 << 12;  // SUPPRESS_NOTIFICATIONS
     }
-    // Discord asks that requests say what they come from, in a bot's form.
+    // Discord requires a DiscordBot-formatted User-Agent header.
     const std::size_t space = app.rfind(' ');
     const std::string version = space == std::string_view::npos ? std::string("1") : std::string(app.substr(space + 1));
     NotificationRequest request{"Discord", std::string(url), "application/json", dumped(body)};
@@ -293,13 +291,13 @@ NotificationRequest ntfy_request(std::string_view server, std::string_view topic
     if (const std::string cut_title = cut_to_characters(title, 250); !text_or(cut_title, "").empty()) {
         body["title"] = cut_title;
     }
-    // JSON is published to the server's root, the topic in the body.
+    // Publish JSON to server root with `topic` inside the JSON body.
     NotificationRequest request{"ntfy", on_server(server, "/"), "application/json", dumped(body)};
     if (!token.empty()) {
         request.headers = {{"Authorization", "Bearer " + one_line(token)}};
         request.secrets.emplace_back(token);
     }
-    request.plain_http = true;  // the topic is in the body only, which no error repeats
+    request.plain_http = true;  // Topic stays in the JSON body rather than URL path.
     return request;
 }
 
@@ -324,24 +322,22 @@ NotificationRequest slack_request(std::string_view url, std::string_view title, 
     const std::string heading = cut_to_characters(text_or(title, fallback), 150);
     nlohmann::json blocks = nlohmann::json::array();
     blocks.push_back({{"type", "header"}, {"text", {{"type", "plain_text"}, {"text", heading}}}});
-    // Plain text, so that nothing in it is read as Slack's markup; a section
-    // takes 3000 characters, so a long message takes several (10 at most).
+    // Use plain_text blocks (avoiding mrkdwn interpretation), chunked at Slack's 3000-char limit (max 10 sections).
     std::string rest(text_or(message, ""));
     for (int section = 0; !rest.empty() && section < 10; ++section) {
-        // The last one takes "…" where more was left; the others are cut
-        // at their 3000th character, the next going on from there.
+        // Truncate the 10th section with "…" if overflow remains; slice earlier sections cleanly at 3000 chars.
         const std::string part = section == 9 ? cut_to_characters(rest, 3000) : first_characters(rest, 3000);
         rest.erase(0, section == 9 ? rest.size() : part.size());
         blocks.push_back({{"type", "section"}, {"text", {{"type", "plain_text"}, {"text", part}}}});
     }
-    // "text" is what the push and a screen reader show.
+    // Fallback text for push notifications and screen readers.
     const nlohmann::json body{{"text", heading}, {"blocks", blocks}};
     return {"Slack", std::string(url), "application/json", dumped(body)};
 }
 
 NotificationRequest telegram_request(std::string_view token, std::string_view chat, bool silent,
                                      std::string_view title, std::string_view message, std::string_view fallback) {
-    // 4096 characters once its HTML is read: the title, a line break, the message.
+    // Telegram enforces a 4096-character limit on rendered text (title + '\n' + message).
     const std::string cut_title = cut_to_characters(text_or(title, ""), 256);
     const std::size_t room = 4096 - python_length(cut_title) - 1;
     const std::string cut_message = cut_to_characters(text_or(message, ""), room);
@@ -362,7 +358,7 @@ NotificationRequest telegram_request(std::string_view token, std::string_view ch
     }
     NotificationRequest request{"Telegram", "https://api.telegram.org/bot" + std::string(token) + "/sendMessage",
                                 "application/json", dumped(body)};
-    request.secrets = {std::string(token)};  // in the URL's path too: without_secret_url takes that
+    request.secrets = {std::string(token)};  // Also redacted from URL path by without_secret_url().
     return request;
 }
 
@@ -415,7 +411,7 @@ NotificationRequest webhook_request(std::string_view url, std::string_view heade
 
 namespace {
 
-// A run's message, for a service's function below to make its request of.
+// Rendered notification content passed to each service planner below.
 struct Message {
     const Settings& settings;
     const NotifiedRun& run;
@@ -425,12 +421,11 @@ struct Message {
     const std::string& fallback() const { return run.outcome_text; }
 };
 
-// Why a service can't be sent to (NotificationPlan's lists).
+// Reason a configured notification service cannot be dispatched.
 enum class Unsendable { unreadable, incomplete, bad_address };
 using Planned = std::variant<NotificationRequest, Unsendable>;
 
-// The keys stored in `settings`, read back; none where one can't be (another
-// user's).
+// Decrypts the requested secret fields from `settings`, returning nullopt if any cannot be read.
 std::optional<std::vector<std::string>> keys_of(const Settings& settings,
                                                 std::initializer_list<std::string Settings::*> stored) {
     std::vector<std::string> keys;
@@ -458,8 +453,7 @@ Planned plan_pushover(const Message& message) {
     return pushover_request(user, token, settings.pushover_priority, message.title, message.text, message.fallback());
 }
 
-// The message without its {videos}, which Discord shows as fields, and
-// without the empty lines that leaves.
+// Renders the notification message with {videos} stripped and extra blank lines collapsed (for Discord embed fields).
 std::string without_videos(const Settings& settings, const NotifiedRun& run) {
     std::string without(settings.notify_message);
     for (std::size_t at = without.find("{videos}"); at != std::string::npos; at = without.find("{videos}")) {
@@ -497,7 +491,7 @@ Planned plan_discord(const Message& message) {
     const std::string shown = without_videos(settings, run);
     options.message_without_videos = shown;
     if (settings.notify_message.find("{videos}") != std::string::npos) {
-        options.run = &run;  // else the message lists no videos: none as fields either
+        options.run = &run;  // Only emit embed fields when the template actually includes {videos}.
     }
     return discord_request(webhook, message.title, message.text, run.outcome, run.app, message.utc_timestamp,
                            message.fallback(), options);
@@ -577,7 +571,7 @@ Planned plan_telegram(const Message& message) {
         return Unsendable::incomplete;
     }
     if (token.find_first_of("/?# \t\r\n") != std::string::npos) {
-        return Unsendable::bad_address;  // a token is "123456:ABC...": nothing that changes the URL
+        return Unsendable::bad_address;  // Reject characters that would alter the Telegram Bot API URL path.
     }
     return telegram_request(token, settings.telegram_chat, settings.telegram_silent, message.title, message.text,
                             message.fallback());
@@ -601,12 +595,10 @@ Planned plan_webhook(const Message& message) {
     return webhook_request(url, header, message.run, message.title, message.text, message.utc_timestamp);
 }
 
-// Each service, in the window's order. A new one is a line here, its
-// settings (settings.h, and settings.cpp's table: its switch and address
-// `service`, its keys `secret`) and its page in Settings > Notifications
-// (app/settings_notifications.cpp).
+// Registered notification services in UI order. Adding a service requires an entry here,
+// settings fields (settings.h/settings.cpp), and a UI page in app/settings_notifications.cpp.
 struct Service {
-    std::string_view name;  // as the window and the log show it
+    std::string_view name;  // Display and log name.
     bool Settings::*enabled;
     Planned (*plan)(const Message& message);
 };

@@ -23,7 +23,7 @@ namespace {
 
 const app_log::Logger logger("vml.frame_pairing");
 
-// The frames a video's length holds at its frame rate; 0 when not known.
+// Expected frame count from video length * fps, or 0 if unknown.
 long long length_frames(const VideoInfo& video) {
     if (video.length_seconds() <= 0 || video.fps <= 0) {
         return 0;
@@ -31,8 +31,7 @@ long long length_frames(const VideoInfo& video) {
     return std::llround(video.length_seconds() * video.fps);
 }
 
-// The first frame a ranged run's scores start at (their provenance's
-// range_frames, frame_range.h); nothing for scores of the whole videos.
+// Returns the start frame from a ranged metric's provenance ("range_frames"), or nullopt for full-video scores.
 std::optional<long long> range_start(const FrameMetricResult& metric) {
     const auto marked = metric.provenance.parameters.find("range_frames");
     if (marked == metric.provenance.parameters.end()) {
@@ -45,9 +44,8 @@ std::optional<long long> range_start(const FrameMetricResult& metric) {
     return frames[0].get<long long>();
 }
 
-// The frame pairs a ranged run compared: of the frame metric whose scores
-// reach furthest, those from its range's start (a range keeps whole-video
-// frame numbers). Nothing when no frame metric's scores are of a range.
+// Counts compared frame pairs across ranged metrics (measured from range start
+// to the furthest scored frame + step). Returns nullopt if no metric is ranged.
 std::optional<long long> ranged_pairs(const ComparisonResult& result) {
     std::optional<long long> pairs;
     long long reach = 0;
@@ -131,9 +129,8 @@ std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& resul
     }
     const long long source = length_frames(result.source_info) - result.leads.source;
     const long long test = length_frames(result.distorted_info) - result.leads.test;
-    // The pairs from the reference's lead, its frame numbers kept (with_leads). Counted from the lead
-    // itself, as the lengths are: a subsampled run starts at the lead rounded up to its step, and the
-    // pairs it passes over before that are the step's, not missing.
+    // Measure pairs from leads.source (subsampled runs start at the first step
+    // multiple >= leads.source; skipped initial frames are due to step, not missing).
     const long long pairs = scored_frame_pairs(result, step) - result.leads.source;
     if (source <= 0 || test <= 0 || pairs <= 0) {
         return std::nullopt;
@@ -156,9 +153,8 @@ FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& sou
         // Not counted (no packet found is no count): asked again at the next run
         return short_of;
     }
-    // A count below what the length holds is what is looked for (a variable
-    // frame rate's gaps, frames dropped); one far above it is of something
-    // else (an interlaced video's fields).
+    // Reject counts far above expected length (e.g. interlaced field counts);
+    // we only care about deficits (VFR gaps or dropped frames).
     const auto plausible = [](long long counted, const VideoInfo& video) {
         const long long expected = length_frames(video);
         return counted <= expected + std::max(10LL, static_cast<long long>(expected / 100));

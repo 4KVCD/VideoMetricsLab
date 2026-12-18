@@ -57,14 +57,13 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
         if (path.isEmpty()) {
             return;
         }
-        // As stills --at-file reads it (times_file_text): a byte order mark dropped, so that the times can follow
-        // those in the box; UTF-16 (PowerShell 5's `>` writes it) not read, rather than read as "Not a time".
+        // Match CLI `stills --at-file` decoding: strip UTF-8 BOM and reject UTF-16 files cleanly.
         QFile file(path);
         const QByteArray bytes = file.open(QIODevice::ReadOnly | QIODevice::Text) ? file.readAll() : QByteArray();
         const std::optional<std::string> read =
             file.isOpen() ? times_file_text(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())))
                           : std::nullopt;
-        // A file not read is said until a file is: then its line goes (not a save's, which says how that went).
+        // Clear a previous file-load error on the next successful load without clobbering save results.
         static constexpr const char* load_error = "vmlLoadError";
         if (!read) {
             const QString said = app::tr("Could not read {path}", {{"path", QDir::toNativeSeparators(path)}});
@@ -116,8 +115,7 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     status_->setObjectName(QStringLiteral("stillsStatus"));
     status_->setWordWrap(true);
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    // Two lines kept, said or not (a path wraps once in the dialog's width): a line coming or going moves
-    // nothing above it.
+    // Reserve two lines of height so wrapping status messages do not shift controls above.
     status_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     status_->setMinimumHeight(status_->fontMetrics().lineSpacing() * 2);
     outer->addWidget(status_);
@@ -132,7 +130,7 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     close_ = new QPushButton(app::tr("Close"));
     close_->setObjectName(QStringLiteral("stillsClose"));
     connect(close_, &QPushButton::clicked, this, [this] { reject(); });
-    // As wide as Stop, the text it shows while saving: nothing beside it moves.
+    // Size to the wider of "Close" and "Stop" so toggling during save doesn't shift Save.
     {
         const QFontMetrics metrics(close_->font());
         const int widest =
@@ -161,8 +159,7 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
             status_->setText(error);
         }
     });
-    // However it ended, the dialog is usable again: a save stopped before it
-    // started says nothing else, and left saving, Close would only ever stop.
+    // Always restore editable state on stills_finished, even if stopped before any pair wrote.
     connect(&panel_, &FrameComparePanel::stills_finished, this, [this] {
         if (started_here_) {
             started_here_ = false;
@@ -191,7 +188,7 @@ std::optional<std::vector<StillPair>> StillsAtTimesDialog::pairs() {
     for (const std::string& text : entries) {
         double seconds = 0;
         try {
-            seconds = parse_timestamp(QString::fromStdString(text));  // as the Timestamp box reads it
+            seconds = parse_timestamp(QString::fromStdString(text));  // Same parser as Video Compare's Timestamp box
         } catch (const std::invalid_argument& error) {
             status_->setText(app::tr("Not a time: {time}. {reason}", {{"time", QString::fromStdString(text)},
                                                                       {"reason", QString::fromUtf8(error.what())}}));
@@ -209,7 +206,7 @@ std::optional<std::vector<StillPair>> StillsAtTimesDialog::pairs() {
                               {{"time", QString::fromStdString(text)}, {"end", qt_text(format_hms(end, 3))}}));
             return std::nullopt;
         }
-        if (frames.insert(pair->pair_frame).second) {  // a frame given twice: once
+        if (frames.insert(pair->pair_frame).second) {  // Deduplicate identical target frames
             found.push_back(*pair);
         }
     }
@@ -243,7 +240,7 @@ void StillsAtTimesDialog::save() {
 
 void StillsAtTimesDialog::reject() {
     if (saving_) {
-        panel_.stop_saving_stills();  // still_saved says what was written
+        panel_.stop_saving_stills();  // still_saved reports any pairs already written
         return;
     }
     AppDialog::reject();

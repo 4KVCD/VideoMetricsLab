@@ -1,6 +1,5 @@
-// A video's keyframe previews (crop_previews.h), decoded ahead on threads of their
-// own: FFmpeg's command for one, how many at once, and their workers. Private to
-// crop_detect's files.
+// Parallel background keyframe prefetching for crop detection (crop_previews.h).
+// Private to crop_detect's translation units.
 #pragma once
 
 #include <algorithm>
@@ -39,15 +38,9 @@
 
 namespace vml::crop_parts {
 
-// The beginning of a command that decodes the keyframe at or before `start` alone, through `filters`; its output's
-// options follow. With
-// -noaccurate_seek the first picture is that keyframe, where the seek lands;
-// -skip_frame nokey decodes no frame after it (HEVC would decode the ones it
-// holds back to put the pictures in order); slice threads keep one picture in
-// flight (about 100 MB for 4K); and in software, as FFmpeg starts a GPU's
-// decoder in more time than it takes to decode one picture. preview_command's
-// exact frame decodes every frame from that keyframe up to `start`: for a 4K
-// HEVC film's ten previews, 6.2 s against 1.9 s for their keyframes.
+// Builds the FFmpeg prefix to software-decode a single keyframe at or before
+// `start`. Uses -noaccurate_seek + -skip_frame nokey + slice threading to avoid
+// decoding trailing GOP frames or paying GPU decoder startup overhead for 1 frame.
 inline std::vector<std::string> one_keyframe_command(const std::string& ffmpeg, const std::string& path,
                                                      const std::vector<std::string>& input, double start,
                                                      const std::string& filters) {
@@ -59,7 +52,7 @@ inline std::vector<std::string> one_keyframe_command(const std::string& ffmpeg, 
     return command;
 }
 
-// A keyframe preview's: its luma alone.
+// Builds the full FFmpeg command for a single luma keyframe preview.
 inline std::vector<std::string> keyframe_preview_command(const std::string& ffmpeg, const std::string& path,
                                                          const std::vector<std::string>& input, double start,
                                                          const BeforeSampling& before) {
@@ -68,31 +61,18 @@ inline std::vector<std::string> keyframe_preview_command(const std::string& ffmp
     return command;
 }
 
-// How many of a video's keyframe previews are decoded at once: a keyframe's
-// decode runs mostly on one thread, so ten in turn leave the CPU idle. Half
-// the CPU's threads, at most five (the ten previews in two rounds): on 8
-// cores, two 4K HEVC videos detected at once take 1.19 s four at a time
-// against 2.65 s one at a time (three at a time: 1.36 s, as much CPU), and
-// 1.04 s five at a time against 1.16 s four at a time. A CPU of 8 threads,
-// often 4 cores with two threads each, keeps four.
+// Default concurrent keyframe preview workers: half the CPU threads, clamped to [1, 5]
+// (keeps 10 previews to two rounds without oversubscribing when two videos run together).
 inline unsigned keyframe_preview_jobs() {
     return std::clamp(std::thread::hardware_concurrency() / 2, 1U, 5U);
 }
 
-// Whether `info` is an AV2 video's, which only the app reads (av2_stream.h)
-// and splot decodes.
+// Returns true for AV2 streams (read by av2_stream.h and decoded by splot).
 inline bool is_av2(const VideoInfo& info) { return ascii_lower(info.codec_name) == "av2"; }
 
-// As many for `info`, fewer where its decoder takes much memory: VVdeC keeps
-// about 45 bytes a pixel and 40 MB besides for a keyframe given to it alone
-// (75 MB at 1920x1080 and 360 MB at 3840x2160 on 10 cores, against 60 MB for
-// FFmpeg's HEVC at 3840x2160; twice that where it needs the packets after),
-// so its keyframes take at most the 1.7 GB a video that one VVdeC feeding all
-// its previews took at 3840x2160: five at 1920x1080, four at 3840x2160, one
-// at 7680x4320. AV2's splot decodes each picture on all
-// the CPU's threads, which one keyframe leaves partly idle: two at most, a
-// second filling them, more crowding an 8 to 16 thread PC (and splot's
-// memory is taken as VVdeC's).
+// Per-video worker cap accounting for decoder memory: VVdeC/splot use ~45 B/px + 40 MB
+// per instance, capped to a 1.7 GB budget; AV2 splot is further capped at 2 workers
+// since each instance already uses all CPU threads.
 inline unsigned keyframe_preview_jobs(const VideoInfo& info) {
     if (!samples_through_the_app(info)) {
         return keyframe_preview_jobs();
@@ -103,20 +83,10 @@ inline unsigned keyframe_preview_jobs(const VideoInfo& info) {
     return std::clamp(static_cast<unsigned>(budget / each), 1U, most);
 }
 
-// A video's keyframe previews (keyframe_preview_command, in software),
-// decoded ahead on threads of their own, keyframe_preview_jobs(info) at a time
-// and in order, for take_keyframe to take one by one. Each answers
-// as it would in turn: a preview that ran out of time (which the others
-// running beside it can cause) is run again when taken, on the taking
-// thread, with the others mostly done. Once stopped after a preview
-// (its keyframes are not used from there), no later one starts and those
-// running are ended.
-//
-// Previews whose keyframe turns out to be an earlier one's are given their own
-// frames instead (queue_own_frames), decoded by the same workers after the
-// keyframes wanted, beside the other previews: in this process where they can
-// be (software_previews_luma: those of one keyframe decoded once for them
-// all), else by ffmpeg.exe.
+// Prefetches software-decoded keyframe previews in parallel for sequential
+// consumption via take(). Timed-out previews are retried synchronously on the
+// caller's thread when contention has subsided. Also decodes queued exact-time
+// ("own-frame") previews for timestamps whose keyframe duplicated an earlier one.
 class KeyframePrefetch {
 public:
     KeyframePrefetch(const std::string& ffmpeg, const VideoInfo& info, const std::vector<double>& times,
@@ -124,8 +94,7 @@ public:
         : path_(platform::path_text(info.path)),
           file_(info.path),
           av2_(is_av2(info) ? std::optional(info) : std::nullopt),
-          // Where ffmpeg.exe would take the luma plane as it is (from a file, not a raw stream); an AV2 video's
-          // is read by the app itself, from a raw stream too
+          // In-process decoding is used when luma can be read directly without filters.
           here_((av2_ || info.input_options().empty()) && before.luma({}) == "extractplanes=y"),
           own_here_(!av2_ && here_.load()),
           ffmpeg_decodes_(!samples_through_the_app(info)),
@@ -140,7 +109,7 @@ public:
         }
         end_ = slots_.size();
         if (av2_ && here_) {
-            // Its keyframes found once, here: each worker would scan the whole file for them at once
+            // Populate the AV2 keyframe index once before workers start so they don't all scan the file.
             try {
                 av2::closed_keyframes(info.path);
             } catch (const av2::Av2StreamError&) {
@@ -148,8 +117,7 @@ public:
             }
         }
         const std::size_t jobs = std::min<std::size_t>(keyframe_preview_jobs(info), slots_.size());
-        // Nothing may throw from here on: the workers wait to be told to end by the destructor, which does not run
-        // for a constructor that throws.
+        // Must not throw after spawning workers: ~KeyframePrefetch won't run on ctor exception.
         workers_ = start_threads(
             jobs, [this] { work(); }, "Black bars in " + platform::path_text(info.path.filename()) + ", previews");
     }
@@ -169,24 +137,20 @@ public:
     KeyframePrefetch(const KeyframePrefetch&) = delete;
     KeyframePrefetch& operator=(const KeyframePrefetch&) = delete;
 
-    // Own frames to decode: the two pictures from `time` on (run_preview's
-    // own frames), and ffmpeg.exe's command for them, decoding in software
-    // (empty: none)
+    // Request for exact-time ("own-frame") decoding when a keyframe is duplicated.
     struct Wanted {
         double time;
         std::vector<std::string> software;
     };
 
-    // Has the workers decode those of `group`, previews of one keyframe in
-    // the order of their times, after the keyframes wanted: in this process
-    // where they can, else by their commands, else not at all. own_frames
-    // takes them by number, counted from 0 in the order queued.
+    // Queues a group of timestamps sharing one keyframe for exact-frame decoding
+    // after pending keyframe previews. Results are retrieved via own_frames(index).
     void queue_own_frames(std::vector<Wanted> group) {
         {
             const std::lock_guard lock(mutex_);
             std::vector<OwnFrames*>& queued = own_wanted_.emplace_back();
             for (Wanted& wanted : group) {
-                OwnFrames& own = own_.emplace_back();  // a deque: the workers' references to the others stay
+                OwnFrames& own = own_.emplace_back();  // deque preserves element addresses for workers
                 own.start = format_fixed(wanted.time, 3);
                 own.software = std::move(wanted.software);
                 own.cancel = run_cancel_.child();
@@ -196,9 +160,8 @@ public:
         wanted_.notify_one();
     }
 
-    // queue_own_frames' pictures, waiting for them; none where they were
-    // not decoded (no `software` command to run). Throws what decoding them
-    // threw (CropDetectError, VideoSizeChanged, Cancelled).
+    // Waits for queued own-frame preview `number` and returns its pictures (or
+    // nullopt if no software command was supplied). Retries on timeout.
     std::optional<Pictures> own_frames(std::size_t number) {
         std::unique_lock lock(mutex_);
         decoded_.wait(lock, [&] { return own_[number].done; });
@@ -215,8 +178,7 @@ public:
         return std::move(own.pictures);
     }
 
-    // Preview `at`'s pictures, waiting for them; throws what decoding it
-    // threw (CropDetectError, VideoSizeChanged, Cancelled).
+    // Waits for keyframe preview `at` and returns its pictures; retries on timeout.
     Pictures take(std::size_t at) {
         std::unique_lock lock(mutex_);
         decoded_.wait(lock, [&] { return slots_[at].done; });
@@ -232,7 +194,7 @@ public:
         return std::move(slot.pictures);
     }
 
-    // No preview after `last` (none at all for nothing) is wanted.
+    // Cancels and prevents starting any keyframe preview after `last` (or all if nullopt).
     void stop_after(std::optional<std::size_t> last) {
         const std::size_t end = last ? *last + 1 : 0;
         const std::lock_guard lock(mutex_);
@@ -248,7 +210,7 @@ private:
     struct Slot {
         std::vector<std::string> command;
         std::string start;   // -ss's time in the command
-        CancelToken cancel;  // a part of the run's: ends this preview alone
+        CancelToken cancel;  // child token for cancelling this preview alone
         bool done = false;
         Pictures pictures;
         std::exception_ptr failure;
@@ -264,26 +226,18 @@ private:
         std::exception_ptr failure;
     };
 
-    // How long a preview may run (paused time not counted): a busy PC may
-    // need more than a keyframe's decode takes. Its own frames, from the
-    // keyframe up to its time, as long as run_preview gives them.
+    // Per-preview timeouts excluding paused time (10s for keyframes, 60s for exact-time frames).
     static constexpr std::chrono::seconds limit = 10s;
     static constexpr std::chrono::seconds own_frames_limit = 60s;
 
-    // The threads of an own-frame preview's decoder started while `decoding`
-    // previews (it too) are decoded: their share of the CPU's threads, at
-    // most FFmpeg's own number (`-threads auto`'s 16). One left to decode
-    // alone gets them all, as ffmpeg.exe would: a 4K film whose one such
-    // preview is decoded last took 1.49 s on two threads against ffmpeg.exe's
-    // 1.22 s.
+    // Thread budget for an own-frame decoder given `decoding` concurrent jobs (clamped to [1, 16]).
     static int own_frames_threads(std::size_t decoding) {
         const std::size_t share = std::thread::hardware_concurrency() / std::max<std::size_t>(1, decoding);
         return static_cast<int>(std::clamp<std::size_t>(share, 1, 16));
     }
 
-    // A decode's `stop` here: held while the run is paused; true once
-    // `cancel` is cancelled or the decode has run for `seconds`, paused time
-    // not counted.
+    // Returns a stop predicate that blocks while paused and returns true on
+    // cancellation or after `seconds` of active (unpaused) time.
     static std::function<bool()> stopper(const CancelToken& cancel, std::chrono::seconds seconds) {
         const auto running = [&cancel] { return cancel.now() - cancel.paused_seconds(); };
         const double began = running();
@@ -295,9 +249,7 @@ private:
         };
     }
 
-    // An own-frame preview's pictures, decoded in this process where it can
-    // be (its decoder on `threads` threads), else by its ffmpeg.exe command,
-    // if it has one.
+    // Decodes an own-frame preview in-process if allowed, else via its ffmpeg.exe command.
     std::optional<Pictures> decode(const OwnFrames& own, int threads) {
         if (own_here_.load()) {
             std::vector<Pictures> pictures = own_frames_here({&own}, threads);
@@ -313,11 +265,8 @@ private:
                              software, own_frames_limit);
     }
 
-    // The own frames of the previews of one keyframe, the pictures of as many
-    // of them as one decode gives kept for own_frames. Of those left (none can
-    // be had so, or their keyframe is another that looks the same, as in a
-    // still picture's video), the first as decode gives it, the others given
-    // back to the workers, each alone.
+    // Decodes a group of timestamps sharing one keyframe in a single in-process
+    // pass if possible; any undecoded items are re-queued individually.
     void decode_group(std::vector<OwnFrames*> group, int threads) {
         if (group.size() > 1 && own_here_.load()) {
             std::vector<Pictures> decoded;
@@ -353,10 +302,8 @@ private:
         finish(own.pictures, own.failure, own.done, [&] { return decode(own, threads); });
     }
 
-    // The two pictures of each of the first of `group` decoded in this
-    // process (software_previews_luma): the same lumas as their ffmpeg.exe
-    // commands'. None where FFmpeg here leaves them to ffmpeg.exe, which then
-    // decodes this video's own frames from here on. Throws as decode_here.
+    // Decodes exact-time frames in-process via software_previews_luma. Returns
+    // empty and disables own_here_ if in-process decoding is refused.
     std::vector<Pictures> own_frames_here(const std::vector<const OwnFrames*>& group, int threads) {
         const CancelToken& cancel = group.front()->cancel;
         cancel.throw_if_cancelled();
@@ -402,9 +349,8 @@ private:
         return previews;
     }
 
-    // Decoded in this process where it can be, else by ffmpeg.exe; a
-    // video whose codec the app decodes itself (VVC: VVdeC) only here, its
-    // previews then their own frames (keyframe_previews).
+    // Decodes a keyframe preview in-process if possible, else via ffmpeg.exe
+    // (app-decoded codecs like VVC/AV2 never fall back to ffmpeg.exe here).
     Pictures decode(const Slot& slot) {
         if (here_.load()) {
             if (std::optional<Pictures> pictures = decode_here(slot)) {
@@ -419,11 +365,8 @@ private:
                              software, limit);
     }
 
-    // The command's picture decoded in this process (software_keyframe_luma):
-    // the same luma, without starting a program. Nothing where FFmpeg here
-    // leaves it to ffmpeg.exe, which then decodes this video's previews from
-    // here on. Throws as run_detection throws for a preview stopped or out of
-    // time.
+    // Decodes a single keyframe in-process (software_keyframe_luma / av2_keyframe_luma).
+    // Returns nullopt and disables here_ if refused.
     std::optional<Pictures> decode_here(const Slot& slot) {
         const CancelToken& cancel = slot.cancel;
         cancel.throw_if_cancelled();
@@ -466,8 +409,7 @@ private:
         return std::nullopt;
     }
 
-    // A worker: decodes the next keyframe preview wanted, else the next own
-    // frames queued (a keyframe's together), until the prefetch ends.
+    // Worker loop: prioritizes pending keyframe slots, then queued own-frame groups.
     void work() {
         while (true) {
             std::unique_lock lock(mutex_);
@@ -489,9 +431,7 @@ private:
         }
     }
 
-    // A preview's decode run on a worker, its last for now: its pictures or
-    // what it threw kept for the taking thread (under the lock), which is
-    // then woken.
+    // Runs `decode_it`, stores result or exception under mutex_, and wakes waiters.
     template <typename Result, typename Decode>
     void finish(Result& pictures, std::exception_ptr& failure, bool& done, const Decode& decode_it) {
         Result decoded{};

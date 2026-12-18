@@ -46,10 +46,8 @@ using namespace run_parts;
 
 const app_log::Logger logger("vml.vmaf_runner");
 
-// When a model= value names a custom file, copies it next to the log under a
-// name of its own: FFmpeg's filter graph would take a bracket or comma of the
-// user's name for its syntax, and a bundled VMAF v1 model of the same name is
-// copied there too (see libvmaf_options).
+// Copies custom model files into `folder` under a safe bare filename so
+// brackets/commas/drive letters don't break FFmpeg filtergraph parsing.
 std::string model_for_run_folder(const std::string& model, const std::filesystem::path& folder) {
     const std::optional<std::string_view> named = model_file_of(model);
     if (!named) {
@@ -61,9 +59,8 @@ std::string model_for_run_folder(const std::string& model, const std::filesystem
     return model_option_for_file(name);
 }
 
-// The FFmpeg command of a run for a decode plan, the run's model= value (by
-// its bare file name for a file), XPSNR's stats file name, if any, and the
-// run's feeds of its videos' pictures.
+// Callback constructing the FFmpeg command for a decode plan, model option,
+// optional XPSNR stats filename, and active picture feeds.
 using CommandBuilder =
     std::function<std::vector<std::string>(const HardwareDecoding& plan, const std::string& run_model,
                                            const std::optional<std::string>& xpsnr_log_name, const PairFeeds& feeds)>;
@@ -72,13 +69,13 @@ using CommandBuilder =
 
 namespace run_parts {
 
-// A folder of its own for one run's logs, deleted with it.
+// Creates a temporary directory for one run's log files.
 TempFolder run_folder(std::string_view prefix) {
     return TempFolder::make<VmafRunError>(prefix, "A folder for the run's logs could not be made.");
 }
 
-// FFmpeg's decode plans to try in turn until one runs, from the run's: the
-// test video, the unknown one, loses GPU decoding first.
+// Builds the GPU->CPU decode fallback sequence, dropping the distorted video's
+// GPU decoder before the source's.
 std::vector<HardwareDecoding> fallback_ladder(HardwareDecoding plan, const VideoInfo* source,
                                               const VideoInfo* distorted) {
     for (const auto& [video, hwaccel] : {std::pair{source, &plan.source}, std::pair{distorted, &plan.distorted}}) {
@@ -111,9 +108,7 @@ std::string last_lines(const std::string& text, std::size_t count) {
     return join(std::vector<std::string>(lines.begin() + static_cast<std::ptrdiff_t>(first), lines.end()), "\n");
 }
 
-// Says that an FFmpeg of a pair ended because a write into the app's pipe
-// failed (refused_frame_write), and that its attempt is made again. The
-// pair's first command decodes the test video (build_stream_commands).
+// Logs and reports a transient pipe-write failure (refused_frame_write) before retrying.
 void report_refused_write(const FfmpegOutcome& outcome, const HardwareDecoding& plan,
                           const StatusCallback& on_status) {
     const std::string side = outcome.command == 0 ? "test video" : "reference";
@@ -165,24 +160,17 @@ VmafOptions reading_near_range(const VmafOptions& options, const RunEnvironment&
     return seeking;
 }
 
-// Whether FFmpeg's xpsnr filter scores pictures of `bit_depth` rightly. It
-// reads a test picture of more than 8 bits from its frame with the rows the
-// picture's width apart (vf_xpsnr.c, FFmpeg 9.0 and its master in November
-// 2026: s_rec = plane_width) instead of the frame's linesize, so wherever
-// FFmpeg pads the rows (a crop narrower than the decoded picture, a picture
-// whose width is not a multiple of its alignment) the score is garbage: a
-// 10-bit 3348x1608 crop against itself gives 16.8 dB, not infinity. Pictures
-// of 8 bits it first copies into rows of their own width.
+// Returns true if FFmpeg's xpsnr filter scores `bit_depth` accurately.
+// FFmpeg 9.0 vf_xpsnr.c uses plane_width instead of linesize for >8-bit test
+// frames, producing garbage whenever FFmpeg pads row strides (e.g. crops).
 bool ffmpeg_scores_xpsnr(int bit_depth) { return bit_depth <= 8; }
 
 const char* const xpsnr_refusal =
     "XPSNR of videos of more than 8 bits is calculated by VideoMetricsLab alone, which cannot calculate it for "
     "this comparison (FFmpeg's xpsnr filter reads such pictures wrongly at some widths)";
 
-// The metrics of `options` that FFmpeg's filters cannot score for a
-// comparison at `bit_depth`, each with why: the app's own (scored_in_app), and XPSNR
-// where FFmpeg would score it wrongly (ffmpeg_scores_xpsnr). The app scores
-// them, or nobody does.
+// Returns metrics in `options` that FFmpeg filters cannot compute at `bit_depth`
+// (in-app-only metrics and >8-bit XPSNR), mapped to their refusal reasons.
 std::map<std::string, std::string> app_only_metrics(const VmafOptions& options, int bit_depth) {
     std::map<std::string, std::string> refused;
     if (options.switches.on("xpsnr") && !ffmpeg_scores_xpsnr(bit_depth)) {
@@ -208,10 +196,8 @@ VmafOptions without_metrics(const VmafOptions& options, const std::map<std::stri
     return options.with_only([&keys](const std::string& key) { return !keys.contains(key); });
 }
 
-// `run`'s scores of `options`, the FFmpeg run of a comparison at `bit_depth`,
-// without the metrics FFmpeg cannot score (app_only_metrics): the run's
-// others, those failed in them. Throws AppOnlyUnavailable where they are all
-// it scores.
+// Runs an FFmpeg scoring callback excluding app-only metrics, attaching their
+// refusal reasons to ParsedScores::failed. Throws AppOnlyUnavailable if none remain.
 ParsedScores without_app_only(const VmafOptions& options, int bit_depth,
                               const std::function<ParsedScores(const VmafOptions&)>& run) {
     const std::map<std::string, std::string> refused = app_only_metrics(options, bit_depth);
@@ -227,11 +213,8 @@ ParsedScores without_app_only(const VmafOptions& options, int bit_depth,
     return scores;
 }
 
-// Runs the FFmpeg command `build_command` makes to its end and parses its
-// logs, falling back to other decode plans when hardware decoding fails.
-// The logs are kept in a folder named from `folder_prefix`. Each FFmpeg gets
-// the pictures of those of `source` and `distorted` (either may be nothing)
-// the app feeds it (grain_feed.h).
+// Runs an FFmpeg command through its hardware-decode fallback ladder and parses
+// the resulting libvmaf/xpsnr logs.
 ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions& options, const std::string& model,
                          double fps, long long total_frames, const HardwareDecoding& decoding,
                          const std::string& folder_prefix, const ProgressCallback& on_progress,
@@ -342,11 +325,8 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
     return scores;
 }
 
-// execute_run for a comparison of two videos (build_filtergraph and
-// build_ffmpeg_command), without the metrics FFmpeg cannot score
-// (without_app_only). Watched for the PC's memory (score_watched): FFmpeg's
-// libvmaf on the CPU is the biggest pass of a CPU run. Its GPU memory
-// (libvmaf's CUDA code in FFmpeg) is another process's, not watched.
+// Runs a two-video comparison via FFmpeg under system-memory monitoring,
+// excluding metrics FFmpeg filters cannot compute.
 ParsedScores execute_run(const RunFrames& run, const VmafOptions& options, const std::string& model,
                          const ProgressCallback& on_progress, const StatusCallback& on_status) {
     const VideoInfo& source = run.source;
@@ -378,10 +358,7 @@ ParsedScores execute_run(const RunFrames& run, const VmafOptions& options, const
 
 namespace {
 
-// The VMAF model a run uses, from the size its frames are compared at, which
-// is known only once black bars are: Auto's model comes from it, while an
-// explicit or custom choice is the user's. VMAF v1's and HDR VMAF's models
-// are resolved into `options` the same way.
+// Resolves Auto VMAF / VMAF v1 / HDR VMAF model choices from the comparison dimensions.
 std::string resolve_run_models(VmafOptions& options, int width, int height) {
     if (options.switches.on("vmaf_v1")) {
         options.model_v1 = resolve_v1_model(options, width, height);
@@ -399,9 +376,7 @@ std::string resolve_run_models(VmafOptions& options, int width, int height) {
 
 namespace {
 
-// Whether scoring `plan` opens the Vulkan engine: VMAF on it, VMAF v1 (Vulkan's on every GPU), HDR VMAF's features
-// on the GPU, or CIEDE2000, CAMBI, MS-SSIM or VMAF YUV's U and V on it (CpuPart::gpu, set only
-// for those).
+// Returns true if `plan` uses the Vulkan scoring engine (VMAF/v1/HDR/GPU-side CPU metrics).
 bool plan_opens_vulkan(const GpuPlan& plan) {
     const std::vector<std::string> keys = plan_keys(plan);
     return plan.backend == PlanRoute::vulkan || plan.cpu.gpu || plan.hdr.gpu ||
@@ -413,12 +388,9 @@ bool plan_opens_vulkan(const GpuPlan& plan) {
 nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const GpuPlan plan = plan_from(request.at("plan"));
     const HardwareDecoding decoding = decoding_from(request.at("decoding"));
-    // VideoToolbox's set-up on a thread of its own, where its decoder decodes a video here.
+    // Warm up VideoToolbox and Vulkan in parallel while decoders initialize
+    // (first Vulkan instance load takes ~194 ms on RTX 5090; future joins on exit).
     const std::future<void> apple_warmup = warm_apple_decoder(decoding);
-    // The GPU's Vulkan driver loaded on a thread of its own while the decoders start, where the plan opens the
-    // engine: its first instance in a process took 194 ms (RTX 5090, driver 617.24), every later one 15-20 ms, and
-    // each pass is a process of its own. The engine makes its one instance once, whichever thread asks first. The
-    // future waits for the thread as it goes (std::jthread is not in the macOS CI's library).
     std::future<void> vulkan_warmup;
     if (plan_opens_vulkan(plan)) {
         vulkan_warmup = std::async(std::launch::async, [] {
@@ -506,13 +478,8 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> run_crops(const RunEnv
 
 namespace run_parts {
 
-// The VMAF models the GPU scores (`model` VMAF's, at `depth` bits and
-// `width` x `height`). VMAF is scored on the GPU only when VMAF, NEG and
-// VMAF v1 are all `options` ask for: the command line puts them in a run of
-// their own, apart from FFmpeg's other metrics, and a run that scores both
-// asks for its GPU's part alone (score_gpu_and_cpu). None when one is
-// calculated on the CPU: FFmpeg's libvmaf calculates them all together. A
-// check of the GPU not made yet runs under the run's `cancel`.
+// Returns the VMAF models eligible for GPU scoring; returns empty if any
+// non-VMAF metric is requested or if any requested VMAF model must run on CPU.
 GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, int depth, int width, int height,
                         const CancelToken& cancel) {
     const std::vector<std::string> requested = options.requested_metrics();
@@ -574,13 +541,8 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
         provenance.implementation_version = cpu_library_build();
     }
     if (gpu_keys.contains(key)) {
-        // The same request as FFmpeg's libvmaf (the scores agree to
-        // within 4e-5), made on the GPU by the bundled build: by its
-        // CUDA code or the Vulkan port of it, and VMAF v1 with Vulkan on
-        // every GPU, as HDR VMAF's features (its pictures converted by libvmaf on the CPU), CIEDE2000,
-        // CAMBI and MS-SSIM (VMAF v1's engine without VMAF's features); VMAF YUV's U and V
-        // in the same engine (GpuMetricsScorer). v1_library_build names VMAF v1's features
-        // (ADM3, motion3, CAMBI, SpEED), so the engine's CPU metrics get the plain Vulkan build.
+        // Bundled libvmaf on GPU (CUDA or Vulkan). VMAF v1, HDR VMAF, GPU-side
+        // CPU metrics (CIEDE2000/CAMBI/MS-SSIM), and chroma VMAF always use Vulkan.
         const bool v1_engine = key == "vmaf_v1" || key == "vmaf_hdr";
         const bool engine_metric = engine_takes_cpu_metric(key);
         const PlanRoute backend = v1_engine || engine_metric || is_chroma_vmaf(key) ? PlanRoute::vulkan : gpu_backend;
@@ -670,10 +632,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     return result;
 }
 
-// The pair's scores with its crops known (run_vmaf_once), and its result. A run
-// that fails where FFmpeg may have read a range from a seek, which it cannot check
-// picture by picture (ffmpeg_range_seek), is made again from the videos' start: a
-// video really cut short then fails for good.
+// Scores a pair with resolved crops; retries from frame 0 if a seeked range run fails.
 ComparisonResult score_pair(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
                             const VmafOptions& options, const std::optional<CropBox>& source_crop,
                             const std::optional<CropBox>& distorted_crop, const HardwareDecoding& decoding,
@@ -734,11 +693,8 @@ void refuse_too_small(const VmafOptions& options, Size size) {
     }
 }
 
-// The app's metrics that cannot score pictures of this size and bit depth
-// (cpu_metrics_unfit: too small, too large or too deep for them), turned off
-// in `options` and logged, to be reported failed alone: in libvmaf one
-// failing would fail the others scored with it. Throws VmafRunError when no
-// metric is left.
+// Disables metrics that cannot run at `size`/`bit_depth` so they report
+// individual failures instead of aborting the whole libvmaf pass. Throws if none remain.
 std::map<std::string, std::string> refuse_unfit_metrics(VmafOptions& options, Size size, int bit_depth,
                                                         const CambiInput& cambi) {
     const std::map<std::string, std::string> unfit =
@@ -842,15 +798,9 @@ ComparisonResult run_vmaf(const RunEnvironment& environment, const VideoInfo& so
 
 namespace {
 
-// A resolution test scored as a comparison of the source with a test video made
-// from it (VideoInfo::resample_via), so that VMAF runs on the GPU and PSNR, SSIM
-// and XPSNR in the app, from the same frames. NVIDIA's decoder makes its pictures,
-// scaling as FFmpeg's scale filter does; with any other maker's, FFmpeg's scale
-// filters make them, the same pictures, in the comparison's pipes (video_chains).
-// With VMAF on the CPU, its metrics are the app's too (cpu_plan). Nothing where it
-// cannot be, or where only FFmpeg's filters could make it, VMAF is on the CPU and
-// VML_CPU_METRICS=ffmpeg leaves the CPU's metrics to FFmpeg: then FFmpeg makes the
-// test, decoding the video once (resample_test_run).
+// Runs a resolution test via score_pair() using a synthetic resample_via test
+// video so GPU VMAF and in-app CPU metrics share one pass. Returns nullopt to
+// fall back to FFmpeg's single-decode split filtergraph when unsupported.
 std::optional<ComparisonResult> resample_test_on_gpu(const RunEnvironment& environment, const VideoInfo& source,
                                                      const VmafOptions& options,
                                                      const std::optional<CropBox>& source_crop,

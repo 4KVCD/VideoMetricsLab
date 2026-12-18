@@ -33,12 +33,12 @@ MetricProvenance provenance_from(const nlohmann::json& text) {
     text.at("implementation_compatibility_id").get_to(provenance.implementation_compatibility_id);
     text.at("parameters").get_to(provenance.parameters);
     text.at("made_by").get_to(provenance.made_by);
-    // Written since FFmpeg's build was kept; absent in older files
+    // Optional field added when FFmpeg build metadata began being recorded.
     provenance.implementation_build = text.value("implementation_build", std::string());
     return provenance;
 }
 
-// A metric's frames, times and values into the scores file.
+// Writes raw binary frame, time, and score arrays to `file`.
 void write_numbers(std::ofstream& file, const std::vector<int>& frame, const std::vector<double>& time,
                    const std::vector<float>& values) {
     file.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size() * sizeof(int)));
@@ -47,7 +47,7 @@ void write_numbers(std::ofstream& file, const std::vector<int>& frame, const std
                static_cast<std::streamsize>(values.size() * sizeof(float)));
 }
 
-// `count` frames, times and values back from the scores file.
+// Reads `count` raw binary frame, time, and score entries from `file`.
 void read_numbers(std::ifstream& file, std::size_t count, std::vector<int>& frame, std::vector<double>& time,
                   std::vector<float>& values) {
     frame.resize(count);
@@ -60,10 +60,8 @@ void read_numbers(std::ifstream& file, std::size_t count, std::vector<int>& fram
 
 }  // namespace
 
-// The pass's output, with its metrics' numbers in `folder`'s
-// perceptual_scores_file (too many for a message): each frame metric's, and
-// CVVDP's timeline followed by its score (8 bytes: exact, and a NaN
-// survives, which JSON's numbers would not).
+// Serializes PerceptualTaskOutput metadata to JSON and writes numeric score arrays
+// (and 8-byte exact double sequence scores, preserving NaN) to `perceptual.bin` in `folder`.
 nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder) {
     nlohmann::json metrics = nlohmann::json::array();
     std::ofstream file(folder / perceptual_scores_file, std::ios::binary);
@@ -146,37 +144,38 @@ nlohmann::json video_json(const VideoInfo& info) {
             {"start_offset", info.start_offset},
             {"lead_in", info.lead_in},
             {"timed_raw", info.timed_raw}};
-    if (info.bit_rate_estimated) {  // likewise
+    // Omit optional flags/fields when unset so unchanged VideoInfo JSON stays compact and stable.
+    if (info.bit_rate_estimated) {
         text["bit_rate_estimated"] = true;
     }
-    if (info.rotation != 0) {  // likewise
+    if (info.rotation != 0) {
         text["rotation"] = info.rotation;
     }
-    if (info.coded_at_another_size) {  // likewise
+    if (info.coded_at_another_size) {
         text["coded_at_another_size"] = true;
     }
-    if (info.soft_pulldown) {  // likewise
+    if (info.soft_pulldown) {
         text["soft_pulldown"] = true;
     }
-    if (info.monochrome_h264) {  // likewise
+    if (info.monochrome_h264) {
         text["monochrome_h264"] = true;
     }
-    if (info.vvc_palette) {  // likewise
+    if (info.vvc_palette) {
         text["vvc_palette"] = true;
     }
-    if (info.scaled_to) {  // only where set, so that other videos' text stays as it was
+    if (info.scaled_to) {
         text["scaled_to"] = {info.scaled_to->first, info.scaled_to->second};
     }
-    if (info.keeps_its_size) {  // likewise
+    if (info.keeps_its_size) {
         text["keeps_its_size"] = true;
     }
-    if (info.resample_via) {  // likewise
+    if (info.resample_via) {
         text["resample_via"] = {info.resample_via->first, info.resample_via->second};
     }
-    if (info.film_grain) {  // only where read, likewise
+    if (info.film_grain) {
         text["film_grain"] = film_grain_names(*info.film_grain);
     }
-    if (info.with_film_grain) {  // only where chosen
+    if (info.with_film_grain) {
         text["with_film_grain"] = *info.with_film_grain;
     }
     return text;
@@ -209,7 +208,7 @@ VideoInfo video_from(const nlohmann::json& text) {
     info.lead_in = text.value("lead_in", 0.0);
     text.at("timed_raw").get_to(info.timed_raw);
     if (info.frame_rate_unknown()) {
-        info.forget_frame_rate();  // saved before the rate was looked for: FFmpeg's guess
+        info.forget_frame_rate();  // clear FFmpeg's guessed rate on untimed raw streams
     }
     info.rotation = text.value("rotation", 0);
     info.coded_at_another_size = text.value("coded_at_another_size", false);
@@ -234,7 +233,7 @@ VideoInfo video_from(const nlohmann::json& text) {
 
 namespace {
 
-// A crop entered by hand as [top, bottom, left, right].
+// Serializes manual crop edges as [top, bottom, left, right].
 nlohmann::json edges_json(const CropEdges& edges) {
     return nlohmann::json::array({edges.top, edges.bottom, edges.left, edges.right});
 }
@@ -278,15 +277,14 @@ nlohmann::json options_json(const VmafOptions& options) {
         {"manual_source_crop", edges_json(options.manual_source_crop)},
         {"manual_test_crop", edges_json(options.manual_test_crop)}
     };
-    // Each on/off metric by its option's name, "compute_" and its key; a plane only when it is on: a run without
-    // the planes is written as before.
+    // Emit metric toggles by their "compute_<key>" names; omit off plane metrics to keep JSON stable.
     for (const MetricDefinition& metric : metrics()) {
         if (metric.has_switch() && (!metric.is_plane() || options.switches.on(metric))) {
             text[std::string(metric.ffmpeg_binding->bool_option)] = options.switches.on(metric);
         }
     }
     if (options.leads.any()) {
-        // Only with a lead: a run without one is written as before.
+        // Omit lead fields when zero.
         text["source_lead_frames"] = options.leads.source;
         text["test_lead_frames"] = options.leads.test;
     }
@@ -295,8 +293,7 @@ nlohmann::json options_json(const VmafOptions& options) {
         text["test_lead_near"] = options.test_lead_near;
     }
     if (options.resample_test) {
-        // A resolution test's: the child scales its test picture down and back
-        // (with_resample_test_video) and pairs its frames as the parent does.
+        // Pass resolution-test target so the child scales and pairs frames identically to the parent.
         text["resample_test"] = nlohmann::json(resample_target_to_dict(options.resample_test));
     }
     return text;
@@ -312,8 +309,7 @@ VmafOptions options_from(const nlohmann::json& text) {
     text.at("n_subsample").get_to(options.n_subsample);
     text.at("scale_algorithm").get_to(options.scale_algorithm);
     options.scale_direction = static_cast<ScaleDirection>(text.at("scale_direction").get<int>());
-    // VMAF's, NEG's, v1's and XPSNR's options are in every request; any other may be missing (a plane's, when it is
-    // off): off.
+    // Core VMAF/XPSNR switches are required; plane and optional switches default to false.
     for (const MetricDefinition& metric : metrics()) {
         if (metric.has_switch()) {
             const std::string name(metric.ffmpeg_binding->bool_option);
@@ -328,7 +324,7 @@ VmafOptions options_from(const nlohmann::json& text) {
     options.model_hdr = text.value("model_hdr", std::string());
     text.at("range_start").get_to(options.range_start);
     text.at("range_end").get_to(options.range_end);
-    // Frames where both are set, as ever.
+    // If both flags are set, frames take precedence over milliseconds.
     options.range_unit = text.value("range_in_frames", false)         ? RangeUnit::frames
                          : text.value("range_in_milliseconds", false) ? RangeUnit::milliseconds
                                                                       : RangeUnit::seconds;
@@ -336,13 +332,13 @@ VmafOptions options_from(const nlohmann::json& text) {
     text.at("vvc_on_gpu").get_to(options.vvc_on_gpu);
     options.gpu_vendor = static_cast<GpuVendor>(text.at("gpu_vendor").get<int>());
     text.at("vmaf_on_gpu").get_to(options.vmaf_on_gpu);
-    // Absent before they had a choice of their own: they followed VMAF's.
+    // Backward compatibility: older requests lacked per-metric GPU switches and followed vmaf_on_gpu.
     options.cambi_on_gpu = text.value("cambi_on_gpu", options.vmaf_on_gpu);
     options.ciede2000_on_gpu = text.value("ciede2000_on_gpu", options.vmaf_on_gpu);
     options.ms_ssim_on_gpu = text.value("ms_ssim_on_gpu", options.vmaf_on_gpu);
     options.vship_build = static_cast<VshipBuild>(text.at("vship_build").get<int>());
     options.crop_mode = static_cast<CropMode>(text.at("crop_mode").get<int>());
-    // Absent from runs saved before manual crops
+    // Optional fields absent in runs saved before manual crops existed.
     options.manual_source_crop = edges_from(text.value("manual_source_crop", nlohmann::json()));
     options.manual_test_crop = edges_from(text.value("manual_test_crop", nlohmann::json()));
     options.leads = Leads{text.value("source_lead_frames", 0LL), text.value("test_lead_frames", 0LL)};

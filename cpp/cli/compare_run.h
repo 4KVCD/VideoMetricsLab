@@ -1,6 +1,5 @@
-// The compare command's run: its jobs run and shown, and what ends it early
-// (--timeout, Ctrl+C, the end of the standard input). Private to the compare
-// command's files.
+// Execution, progress reporting, and cancellation/timeout handling for `compare`
+// (private to compare implementation).
 #pragma once
 
 #include <atomic>
@@ -29,10 +28,9 @@
 
 namespace vml::cli {
 
-// --timeout, as the run goes: a thread that checks the run's deadline
-// (Deadlines) ten times a second and cancels the run when it is due, or ends
-// the command outside the run. Nothing runs without the option.
-// (--video-timeout is the run's own: run_comparisons.)
+// Watchdog thread for `--timeout`: polls Deadlines every 100 ms and cancels
+// the active run (or exits immediately outside the run). Not started when
+// `--timeout` is unset (`--video-timeout` is enforced inside run_comparisons()).
 class RunWatch {
     using Clock = std::chrono::steady_clock;
 
@@ -63,26 +61,24 @@ public:
     RunWatch(const RunWatch&) = delete;
     RunWatch& operator=(const RunWatch&) = delete;
 
-    // The run is over: the stage is outside it from now, set under the lock
-    // the watch decides under, so that a --timeout due as the run ends has
-    // either cancelled it already or ends the command.
+    // Transitions stage to `outside` under `mutex_` so a concurrent timeout
+    // either already cancelled the run or terminates cleanly.
     void run_ended() {
         const std::lock_guard lock(mutex_);
         *stage_ = RunStage::outside;
     }
 
-    // The files' bitrate is read for the reports (read_bitrate_stats), after
-    // the run: --timeout then stops the reading only. run_ended after it.
+    // Transitions stage to `reading_bitrate` so `--timeout` stops only bitrate
+    // probing while preserving already-computed scores.
     void reading_bitrate() {
         const std::lock_guard lock(mutex_);
         *stage_ = RunStage::reading_bitrate;
     }
 
-    // Whether --timeout cancelled the run.
+    // Returns true if `--timeout` cancelled the scoring run.
     bool timed_out() const { return timed_out_; }
 
-    // The latest the command may end with --timeout, past which nothing waits: 2 s after the timeout, which ends
-    // the run first (about 0.6 s after it on an RTX 5090).
+    // Hard cutoff 2 s past `--timeout` after which cleanup will not wait further.
     std::optional<Clock::time_point> latest_end() const {
         if (!timeout_) {
             return std::nullopt;
@@ -99,7 +95,7 @@ private:
             const TimeoutAction action =
                 deadlines_.due(seconds()).run ? on_run_timeout(*stage_, cancel_.cancelled()) : TimeoutAction::nothing;
             if (action == TimeoutAction::end_command) {
-                // Before the run, or while the results are written, as Ctrl+C then: the command ends at once.
+                // Outside scoring (pre-run or writing results): exit immediately with exit_timeout.
                 progress_->problem("Timed out after --timeout's " + std::to_string(*timeout_) + " s");
                 platform::end_process_now(exit_timeout);
             }
@@ -112,7 +108,7 @@ private:
                 stop_gpu_probes();
             }
             if (action == TimeoutAction::stop_reading) {
-                // The run is over and not timed out: the bitrate's reading stops, and the results are given.
+                // Scoring already finished: cancel only post-run bitrate probing and emit results.
                 progress_->message("Timed out after --timeout's " + std::to_string(*timeout_) +
                                    " s: the bitrate's reading stops");
                 cancel_.cancel();
@@ -130,23 +126,23 @@ private:
     bool stopping_ = false;
     Deadlines deadlines_;
     std::atomic<bool> timed_out_ = false;
-    std::thread thread_;  // last: it starts once the rest is made
+    std::thread thread_;  // Declared last so it starts after all other members are initialized.
 };
 
-// Runs the jobs (`targets`: each job's video) and counts the `saved` runs'
-// frames, shown as they go; whether --video-timeout stopped each job.
+// Executes comparison jobs (`targets`) and counts frames for `saved` runs,
+// reporting progress; returns per-job flags indicating `--video-timeout` hits.
 std::vector<bool> run(Session& session, RunRequest request, const std::vector<TestVideo*>& targets,
                       const std::vector<TestVideo*>& saved, Progress& progress, const CancelToken& cancel,
                       std::optional<long long> video_timeout);
-// The videos --video-timeout stopped, marked so in their results.
+// Marks videos stopped by `--video-timeout` with timeout errors in their results.
 void say_timed_out_videos(const std::vector<TestVideo*>& targets, const std::vector<bool>& timed_out,
                           long long video_timeout);
 
-// Sets up Ctrl+C; returns what cancels the run as it does, given what to say.
+// Installs Ctrl+C handler and returns a reusable cancellation callback taking a reason string.
 std::function<void(const std::string&)> cancel_on_interrupt(CancelToken cancel,
                                                             const std::shared_ptr<Progress>& progress,
                                                             const std::shared_ptr<std::atomic<RunStage>>& stage);
-// --cancel-on-stdin-eof: that, at the end of the standard input.
+// Hooks stdin EOF to invoke `interrupt` for `--cancel-on-stdin-eof`.
 void cancel_at_end_of_input(const std::function<void(const std::string&)>& interrupt,
                             const std::shared_ptr<std::atomic<RunStage>>& stage);
 

@@ -1,5 +1,4 @@
-// The checks around a run (run_checks.h): whether the pair can be compared,
-// the range and frames a run covers, and why a run came out short.
+// Run validation, frame-range/count estimation, and short-run diagnostics (run_checks.h).
 #include "vml/run_checks.h"
 
 #include <algorithm>
@@ -19,7 +18,7 @@ namespace vml {
 
 namespace {
 
-// The log of the runs, as ffmpeg_run.cpp's (its name a constant: no state).
+// Shares the "vml.vmaf_runner" logger name with ffmpeg_run.cpp.
 const app_log::Logger logger("vml.vmaf_runner");
 
 }  // namespace
@@ -38,8 +37,7 @@ void validate_display_geometry(const VideoInfo& source, const VideoInfo& distort
 }
 
 FrameRange run_range(const VmafOptions& options, const VideoInfo& source) {
-    // VMAF's motion (HDR VMAF's and VMAF U and V's too) and XPSNR look at the frames around the one they
-    // score. U and V can be in a pass without VMAF (plan_tasks puts them in one of their own on the CPU).
+    // Temporal metrics (VMAF, HDR VMAF, VMAF U/V, XPSNR) need neighbor frames around the range.
     const std::vector<std::string> asked = options.requested_metrics();
     const bool looks_around = std::ranges::any_of(
         asked, [](const std::string& key) { return metric_definition(key).looks_around; });
@@ -53,8 +51,7 @@ FrameRange run_range(const VmafOptions& options, const VideoInfo& source, bool l
 
 namespace {
 
-// Where the pairs end, as far as the lengths are known, in the reference's
-// frames: the shorter video's end, the test video's moved by the leads.
+// Estimated pair count in reference frames, accounting for pair lead offsets.
 long long shorter_frame_count(const VideoInfo& reference, const VideoInfo* other, const VmafOptions& options) {
     const long long frames = reference.estimated_frame_count();
     return other == nullptr
@@ -78,8 +75,7 @@ long long estimate_decoded_frames(const VideoInfo& reference, const VmafOptions&
 
 std::optional<std::string> short_comparison(long long expected, long long compared, long long first_frame,
                                             double fps, int step) {
-    // Short by at most half a second (at least three frames), plus one step
-    // of subsampling, still covers the video.
+    // Allow up to 0.5 s (minimum 3 frames) plus one subsampling step of slack.
     const long long slack = std::max(3LL, static_cast<long long>(std::ceil(0.5 * fps))) + std::max(1, step);
     if (expected <= 0 || compared >= expected - slack) {
         return std::nullopt;
@@ -99,7 +95,7 @@ std::optional<std::string> short_of_its_frames(long long compared, long long fir
     }
     const long long ends_at = has_test ? leads.pairs_end(*source_frames, *test_frames) : *source_frames;
     const long long held = ends_at - first_frame;
-    // The same slack as short_comparison: a rounding, a step of subsampling.
+    // Reuse short_comparison()'s slack for rounding and subsampling step.
     if (held <= 0 || !short_comparison(held, compared, first_frame, fps, step)) {
         return std::nullopt;
     }
@@ -122,10 +118,8 @@ bool runs_to_its_length(std::optional<double> last_end, double stated_end, doubl
 
 namespace {
 
-// Whether `video`'s last frame comes where its stated length says it ends
-// (runs_to_its_length), both on its file's timeline (length_counts_from);
-// nothing where it starts or its last frame could not be read, twice
-// (a probe that reads nothing says nothing of the file's end).
+// Checks whether `video`'s last frame reaches its container-stated duration (retries once
+// if probing fails; returns nullopt if still unreadable).
 std::optional<bool> video_runs_to_its_length(const VideoInfo& video, const std::string& ffprobe,
                                              const CancelToken& cancel) {
     if (video.length_seconds() <= 0.0) {
@@ -134,7 +128,7 @@ std::optional<bool> video_runs_to_its_length(const VideoInfo& video, const std::
     for (int attempt = 1; attempt <= 2; ++attempt) {
         const std::optional<double> origin = length_counts_from(video, video_start_time(video.path, ffprobe, cancel));
         if (!origin) {
-            continue;  // why, in ffprobe's log
+            continue;  // reason logged by ffprobe helper
         }
         const double stated_end = *origin + video.length_seconds();
         const std::optional<double> last_end = last_frame_end(video.path, stated_end, ffprobe, cancel);
@@ -143,7 +137,7 @@ std::optional<bool> video_runs_to_its_length(const VideoInfo& video, const std::
         }
         const bool runs = runs_to_its_length(last_end, stated_end, video.fps);
         if (!runs) {
-            // What says the file ends early, for a log that shows it
+            // Log timestamps showing early termination.
             logger.warning(platform::path_text(video.path) + ": its last frame ends at " + format_fixed(*last_end, 3) +
                            " s, its stated length at " + format_fixed(stated_end, 3) + " s");
         }
@@ -167,7 +161,7 @@ std::optional<std::string> short_of_its_videos(long long expected, long long com
         } catch (const Cancelled&) {
             throw;
         } catch (const std::exception&) {
-            return std::nullopt;  // not known: as a file that states none
+            return std::nullopt;  // treat probe failure as unknown frame count
         }
     };
     const ShortRunChecks checks{
@@ -192,17 +186,16 @@ std::optional<std::string> short_run_reason(long long expected, long long compar
     if (!short_run || !to_the_end) {
         return short_run;
     }
-    // First the counts the files state, which alone say it: fewer pairs than both hold is a file a decoder gave
-    // no picture for some frames of, whatever its end looks like (it is read again by another probe, which can
-    // fail where the counts were read).
+    // First check container-stated frame counts: fewer compared frames than both streams hold
+    // indicates undecodable/damaged frames regardless of container end timestamps.
     const std::optional<long long> source_frames = checks.stated_frames(false);
     const std::optional<long long> test_frames = has_test ? checks.stated_frames(true) : std::nullopt;
     if (std::optional<std::string> undecoded = short_of_its_frames(compared, first_frame, fps, step, range.leads,
                                                                    source_frames, test_frames, has_test)) {
         return undecoded;
     }
-    // Then, a video read to end before its stated length: cut short. Both reaching their ends, or one whose end
-    // could not be read (not known, never short): gaps, and the frame pairing's verdict follows.
+    // Otherwise check whether either video's last frame ends before its stated duration;
+    // if both reach their end (or are unreadable), the difference is VFR/timestamp gaps, not truncation.
     const auto ends_early = [&checks](bool test) { return checks.runs_to_its_end(test) == std::optional(false); };
     if (ends_early(false) || (has_test && ends_early(true))) {
         return short_run;

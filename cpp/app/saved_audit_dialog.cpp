@@ -36,7 +36,7 @@ namespace vml::app {
 
 namespace {
 
-// A cell sorted by a number of its own (sort_key) where it has one, else by its text.
+// Table item that sorts numerically by Qt::UserRole when set, falling back to text comparison.
 class SortedItem : public QTableWidgetItem {
 public:
     explicit SortedItem(const QString& text) : QTableWidgetItem(text) {}
@@ -47,13 +47,13 @@ public:
             return mine.toDouble() < theirs.toDouble();
         }
         if (mine.isValid() != theirs.isValid()) {
-            return theirs.isValid();  // empty cells first
+            return theirs.isValid();  // Sort empty cells before numeric ones
         }
         return QTableWidgetItem::operator<(other);
     }
 };
 
-// A time as the Saved Results tab shows it: local, in the language's short form.
+// Formats a timestamp in the local short format used by Saved Results.
 QString local_time_text(std::chrono::system_clock::time_point when) {
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(when.time_since_epoch()).count();
     return QLocale().toString(QDateTime::fromSecsSinceEpoch(seconds), QLocale::ShortFormat);
@@ -89,7 +89,7 @@ QString estimate_shown(const AuditEstimate& estimate) {
     if (!estimate.seconds) {
         return app::tr("Unknown");
     }
-    const QString time = qt_text(format_hms(std::ceil(*estimate.seconds)));  // a part of a second is not none
+    const QString time = qt_text(format_hms(std::ceil(*estimate.seconds)));  // Round sub-second estimates up to 1s
     return estimate.unknown.empty()
                ? time
                : app::tr("{time} + unknown ({metrics})", {{"time", time}, {"metrics", metric_names(estimate.unknown)}});
@@ -99,7 +99,7 @@ std::optional<double> estimate_key(const AuditEstimate& estimate) {
     if (estimate.nothing()) {
         return std::nullopt;
     }
-    return estimate.seconds.value_or(0.0) + (estimate.unknown.empty() ? 0.0 : 1e12);  // unknown sorts last
+    return estimate.seconds.value_or(0.0) + (estimate.unknown.empty() ? 0.0 : 1e12);  // Sort estimates with unknown parts last
 }
 
 QTableWidget* make_table(const QString& name) {
@@ -110,27 +110,27 @@ QTableWidget* make_table(const QString& name) {
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setWordWrap(false);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    // The list's order (newest first) until a heading is clicked.
+    // Preserve initial list order (newest first) until the user clicks a column header.
     table->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
     quick_clicks_count(table->horizontalHeader());
     table->setMinimumSize(theme::scaled(860), theme::scaled(320));
     return table;
 }
 
-// A report's name, as its files are named: "Health Report", "Report Card", or "Reports" for both.
+// Filename stem for the exported report ("Health Report", "Report Card", or "Reports").
 QString report_stem(AuditReport report) {
     return report == AuditReport::health ? app::tr("Health Report")
            : report == AuditReport::card ? app::tr("Report Card")
                                          : app::tr("Reports");
 }
 
-// A report's file in `format` ("json", "csv").
+// Serializes `report` in `format` ("json" or "csv").
 std::string report_text(const SavedAudit& audit, AuditReport report, const std::string& format) {
     return format == "json" ? python_json_dumps(saved_audit_json(audit, report)) + "\n"
                             : saved_audit_csv(audit, report);
 }
 
-// Fits the columns to their text, but none wider than a third of the table.
+// Fits columns to contents while capping each column at one third of the table width.
 void fit_columns(QTableWidget* table) {
     table->resizeColumnsToContents();
     const int widest = std::max(theme::scaled(120), table->width() / 3);
@@ -159,7 +159,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     scan_button_ = new QPushButton(app::tr("Stop"));
     scan_button_->setObjectName(QStringLiteral("savedAuditScan"));
     {
-        // As wide as its widest text: nothing beside it moves as it changes.
+        // Size to the wider of "Stop" and "Scan again" so adjacent controls do not shift on toggle.
         const QFontMetrics metrics(scan_button_->font());
         const int widest =
             std::max(metrics.horizontalAdvance(app::tr("Stop")), metrics.horizontalAdvance(app::tr("Scan again")));
@@ -176,7 +176,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     top->addWidget(scan_button_);
     status_ = new QLabel;
     status_->setObjectName(QStringLiteral("savedAuditStatus"));
-    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // a long text never widens the dialog
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Prevent long status text from widening the dialog
     top->addWidget(status_, 1);
     wanted_button_ = new QPushButton;
     wanted_button_->setText(app::tr("Wanted metrics"));
@@ -212,7 +212,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     buttons->addWidget(close);
     outer->addLayout(buttons);
 
-    // Most of the window: the Health Report has many columns.
+    // Size to 90% of the parent window to accommodate the Health Report's many columns.
     if (parent != nullptr) {
         resize(parent->window()->size() * 0.9);
     }
@@ -264,15 +264,15 @@ void SavedAuditDialog::scan() {
                              {{"done", std::min(1, static_cast<int>(list_.size()))},
                               {"count", static_cast<int>(list_.size())}}));
     AuditOptions options = this->options();
-    options.speeds = nullptr;  // the thread's own, read there
+    options.speeds = nullptr;  // Loaded inside the worker thread
     scanning_->setFuture(QtConcurrent::run([list = list_, settings = settings_, options, cancel = cancel_,
                                             done = done_]() mutable {
         Scan scan;
         scan.speeds = load_speed_history(speed_history_file());
         options.speeds = &scan.speeds;
-        options.machine = this_machine({}, {});  // the CPU, and the GPU a run scores on
+        options.machine = this_machine({}, {});  // Snapshot current CPU and GPU for estimates
         scan.machine = options.machine;
-        // The "videos" pick, as the tab's: a Vship GPU taken to be there until its check says otherwise.
+        // Match the tab's "videos" pick rule, assuming GPU available until probed otherwise.
         VideosWouldUse would_use(*settings, vship_available);
         options.would_use = &would_use;
         scan.audit = audit_saved(
@@ -313,14 +313,14 @@ void SavedAuditDialog::fill_wanted_menu() {
         action->setChecked(std::find(wanted_.begin(), wanted_.end(), key) != wanted_.end());
         connect(action, &QAction::toggled, this, [this, key](bool on) {
             std::vector<std::string> keys;
-            for (const MetricDefinition& each : metrics()) {  // in the metrics' order
+            for (const MetricDefinition& each : metrics()) {  // Preserve canonical metric order
                 const std::string other(each.key);
                 const bool was = std::find(wanted_.begin(), wanted_.end(), other) != wanted_.end();
                 if (other == key ? on : was) {
                     keys.push_back(other);
                 }
             }
-            wanted_ = std::move(keys);  // the menu stays as it is: it holds the tick already
+            wanted_ = std::move(keys);  // No need to rebuild the menu; its checkbox already toggled
             if (scanned_) {
                 audit_gaps(audit_, options());
                 fill_card();
@@ -506,7 +506,7 @@ void SavedAuditDialog::fill_card() {
         }
     }
     card_->setSortingEnabled(true);
-    card_->sortByColumn(sort_column, sort_order);  // as it was sorted before the metrics wanted changed
+    card_->sortByColumn(sort_column, sort_order);  // Restore sort order after rebuilding for new wanted metrics
     fit_columns(card_);
 }
 
@@ -554,7 +554,7 @@ QWidget* SavedAuditDialog::report_card(QTableWidget* table, AuditReport report) 
     head->addStretch(1);
     head->addWidget(save);
     layout->addLayout(head);
-    // A right-click: the save button's Save as... items.
+    // Context menu exposes the same Save As items as the save button dropdown.
     table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(table, &QWidget::customContextMenuRequested, this, [this, table, report](const QPoint& at) {
         if (scanned_ && !scanning_->isRunning()) {
@@ -568,7 +568,7 @@ QWidget* SavedAuditDialog::report_card(QTableWidget* table, AuditReport report) 
 }
 
 void SavedAuditDialog::fill_save_menu(QMenu& menu, AuditReport report) {
-    // That report's, then both's; JSON before CSV, as Settings lists the formats.
+    // Current report first, then both reports; JSON before CSV to match Settings order.
     const bool health = report == AuditReport::health;
     const std::pair<QString, AuditReport> items[] = {
         {health ? app::tr("Health Report as JSON...") : app::tr("Report Card as JSON..."), report},
@@ -587,8 +587,7 @@ void SavedAuditDialog::fill_save_menu(QMenu& menu, AuditReport report) {
 }
 
 void SavedAuditDialog::quick_save(AuditReport report) {
-    // The reports as they are at the click; their text made as they are
-    // written, off the window's thread (a large library's takes a while).
+    // Snapshot the audit now and serialize off the UI thread (large libraries can be slow).
     const auto audit = std::make_shared<const SavedAudit>(audit_);
     std::vector<QuickFile> files;
     for (const std::string& format : saves_.data_formats()) {
@@ -608,7 +607,7 @@ void SavedAuditDialog::save_as(AuditReport report, const std::string& format) {
     if (path.isEmpty()) {
         return;
     }
-    // Written as the quick saves are, at the name chosen: the user was asked.
+    // Serialize and write off the UI thread when a background writer is configured.
     std::function<ExportOutcome()> write = [path, audit = std::make_shared<const SavedAudit>(audit_), report,
                                             format] {
         return app::save_as(path, [&](const QString& out) {

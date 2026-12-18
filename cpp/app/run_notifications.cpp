@@ -1,4 +1,4 @@
-// A run's end told to the notification services (run_notifications.h).
+// Run-end notification payload builder and dispatcher (run_notifications.h).
 #include "run_notifications.h"
 
 #include <QDateTime>
@@ -47,7 +47,7 @@ NotifiedRun notified_run(const WindowRun& book, const std::function<bool(const R
                          ? completed->label.toStdString()
                          : QString::fromStdU16String(row_data->path.filename().u16string()).toStdString();
         if (not_started.contains(row_data.get())) {
-            // Scores it may have from before are not this run's.
+            // Do not report pre-existing scores from earlier runs as part of this run.
             video.result = app::tr("Not started").toStdString();
             run.videos.push_back(std::move(video));
             continue;
@@ -73,7 +73,7 @@ RunNotifications::RunNotifications(Window window) : window_(std::move(window)) {
 void RunNotifications::send(const NotificationPlan& plan) {
     if (const QStringList problems = notification_problems(plan); !problems.isEmpty()) {
         window_.notify_failed(problems.join(' '), note_from::notifications);
-        const InEnglish english;  // the log is always in English
+        const InEnglish english;  // Always log in English regardless of UI locale
         for (const QString& problem : notification_problems(plan)) {
             logger.warning("Notification not sent: " + problem.toStdString());
         }
@@ -87,8 +87,7 @@ void RunNotifications::send(const NotificationPlan& plan) {
                 [this](const QString& service, const QString& error, const QString& logged) {
             if (error.isEmpty()) {
                 logger.info("Notification sent to " + service.toStdString());
-                // Its earlier failure, if shown, is no longer so; the run's
-                // own message stays in the status bar.
+                // Clear any previous failure notice for this service while leaving the status bar alone.
                 window_.indicator.dismiss_from(note_from::notification(service));
                 return;
             }

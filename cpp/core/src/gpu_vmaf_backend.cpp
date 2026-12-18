@@ -30,8 +30,7 @@ namespace {
 
 const app_log::Logger logger("vml.vmaf_gpu");
 
-// The app's built-in VMAF models, as libvmaf names them. A custom model file
-// is calculated on the CPU.
+// Built-in VMAF models supported on GPU; custom model files run on CPU.
 const std::map<std::string, std::string, std::less<>> built_in_gpu_models{
     {"version=vmaf_v0.6.1", "vmaf_v0.6.1"},
     {"version=vmaf_4k_v0.6.1", "vmaf_4k_v0.6.1"},
@@ -39,13 +38,12 @@ const std::map<std::string, std::string, std::less<>> built_in_gpu_models{
 constexpr const char* neg_model = "vmaf_v0.6.1neg";
 
 struct Probe {
-    std::timed_mutex mutex;  // held for the whole of a probe
+    std::timed_mutex mutex;  // Held for the duration of a probe.
     std::optional<GpuVmafBackend> found;
     std::chrono::steady_clock::time_point found_at;
 };
 
-// How long a failed probe is kept before the window's next run asks again
-// (stale_failure).
+// Retry interval after a failed GPU probe (stale_failure()).
 constexpr std::chrono::seconds failed_probe_retry{60};
 
 Probe& probe_state() {
@@ -53,12 +51,10 @@ Probe& probe_state() {
     return probe;
 }
 
-// The backends to try, in order: libvmaf-fast's Vulkan engine, the faster,
-// and libvmaf's CUDA code for an NVIDIA GPU whose Vulkan cannot score VMAF.
+// Backend probe order: prefer Vulkan (faster), fall back to CUDA on NVIDIA if Vulkan fails.
 constexpr GpuApi backend_order[] = {GpuApi::vulkan, GpuApi::cuda};
 
-// The Vulkan probe, in a process of its own where a program to run it is set: a driver that crashes on the probe ends
-// that process, and the GPU is taken as unable, with `crashed` set.
+// Runs the Vulkan VMAF probe in an isolated child when configured; sets `crashed` on child crash.
 VulkanProbe probe_vulkan_apart(bool& crashed, const CancelToken& cancel) {
     if (!isolation_program()) {
         return probe_vulkan();
@@ -80,7 +76,7 @@ VulkanProbe probe_vulkan_apart(bool& crashed, const CancelToken& cancel) {
     }
 }
 
-// libvmaf's CUDA probe, in a process of its own where a program to run it is set; `crashed` as for Vulkan's.
+// Runs the CUDA VMAF probe in an isolated child when configured; sets `crashed` on child crash.
 CudaProbe probe_cuda_apart(bool& crashed, const CancelToken& cancel) {
     if (!isolation_program()) {
         return probe_cuda();
@@ -95,9 +91,7 @@ CudaProbe probe_cuda_apart(bool& crashed, const CancelToken& cancel) {
     }
 }
 
-// The GPU chosen (gpu_choice.h), unless it names one NVIDIA GPU DirectX
-// lists: CUDA would score on an NVIDIA GPU the choice keeps free. (Where the
-// system lists no GPUs, nothing: CUDA is left to find its own.)
+// Returns the user's chosen GPU name if it is not an NVIDIA adapter; nullopt if NVIDIA or unknown.
 std::optional<std::string> chosen_gpu_not_nvidia() {
     const std::optional<std::string> chosen = chosen_gpu();
     if (!chosen) {
@@ -117,13 +111,12 @@ std::optional<std::string> chosen_gpu_not_nvidia() {
 
 GpuVmafBackend probe_backends(const CancelToken& cancel) {
     std::string reasons;
-    bool failed = false;  // a probe crashed, threw or scored wrongly
+    bool failed = false;  // True if a probe crashed, threw, or produced wrong scores.
     const auto add_reason = [&reasons](const std::string& reason) {
         reasons += (reasons.empty() ? "" : "; ") + reason;
     };
     for (const GpuApi backend : backend_order) {
-        // Any failure means "not on this GPU": one that escaped would fail
-        // every video's setup instead of VMAF being calculated on the CPU.
+        // Catch all probe errors so GPU VMAF degrades cleanly to CPU instead of aborting the run.
         try {
             if (backend == GpuApi::cuda) {
                 const std::vector<unsigned> vendors = platform::gpu_vendor_ids();
@@ -149,7 +142,7 @@ GpuVmafBackend probe_backends(const CancelToken& cancel) {
             add_reason("Vulkan: " + probe.text);
             failed = failed || probe.failed;
         } catch (const Cancelled&) {
-            throw;  // the run's Cancel, or the app ending (stop_gpu_probes): no answer, nothing kept
+            throw;  // Propagate cancellation without caching a result.
         } catch (const std::exception& error) {
             const std::string api(gpu_api_text(backend));
             logger.warning("The " + api + " VMAF probe failed: " + error.what());
@@ -226,9 +219,7 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
                         bool compute_vmaf_v1, const std::string& model_v1,
                         std::vector<std::pair<std::string, std::string>>* check_failures,
                         const GpuVmafBackend* backend) {
-    // Nothing deeper than 10 bits or at an odd size: FFmpeg's overlay filter, which once paired the frames, takes
-    // neither, and the limit has stayed. Lifting it needs the GPU's check at those depths and sizes too (probe_digests
-    // has 8 and 10 bits only).
+    // GPU VMAF is limited to <= 10-bit even dimensions (probe_digests only verifies 8- and 10-bit).
     if (!enabled || bit_depth > 10 || (size && is_odd_size(size->first, size->second))) {
         return {};
     }
@@ -246,7 +237,7 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
             left_out("vmaf_v1", v1_failure);
         }
     }
-    // VMAF v1 runs on Vulkan whatever scores VMAF v0.6.1 and NEG.
+    // VMAF v1 always uses Vulkan regardless of which backend handles v0.6.1/NEG.
     if (!std::all_of(models.begin(), models.end(), is_v1)) {
         if (const GpuVmafBackend found = backend != nullptr ? *backend : gpu_vmaf_backend(cancel);
             found.backend == GpuApi::none) {

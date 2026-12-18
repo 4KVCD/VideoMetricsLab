@@ -29,8 +29,8 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// A setting kept as the JSON text it has in the file, for what it is of to read: a list of objects, or an object, which
-// is saved only once it has something (so files stay as they were until the user changes a key or gesture).
+// Raw JSON string wrappers stored on Settings: JsonList serializes as a JSON array of objects,
+// and JsonObject serializes as a JSON object (omitted from settings.json while empty).
 struct JsonList {
     std::string Settings::*text;
     bool operator==(const JsonList&) const = default;
@@ -39,11 +39,11 @@ struct JsonObject {
     std::string Settings::*text;
     bool operator==(const JsonObject&) const = default;
 };
-// Where a setting is kept in Settings, by its type.
+// Pointer-to-member variant covering every persistable Settings field type.
 using Field = std::variant<bool Settings::*, int Settings::*, std::string Settings::*,
                            std::vector<std::string> Settings::*, std::vector<int> Settings::*, JsonList, JsonObject>;
 
-// Every setting by its key in settings.json, in the file's order.
+// Schema table mapping settings.json keys (in output order) to Settings members and export scopes.
 struct KeyedField {
     std::string_view key;
     Field field;
@@ -199,7 +199,7 @@ constexpr KeyedField saved_fields[] = {
     {"saved_details_columns", &Settings::saved_details_columns},
 };
 
-// A line copied with its old key or member left in it would save two settings as one.
+// Compile-time check ensuring no JSON key or Settings member is registered twice.
 constexpr bool each_once(std::span<const KeyedField> fields) {
     for (std::size_t i = 0; i < fields.size(); ++i) {
         for (std::size_t j = 0; j < i; ++j) {
@@ -212,19 +212,19 @@ constexpr bool each_once(std::span<const KeyedField> fields) {
 }
 static_assert(each_once(saved_fields), "a key or a member stands twice in saved_fields");
 
-// Where the setting `key` is kept, or nullptr where there is none.
+// Looks up the Field descriptor for `key`, or nullptr if unknown.
 const Field* field_of(std::string_view key) {
     const auto found = std::ranges::find(saved_fields, key, &KeyedField::key);
     return found != std::end(saved_fields) ? &found->field : nullptr;
 }
 
-// Whether `value` is a list whose every item `fits`.
+// Returns true if `value` is a JSON array whose elements all satisfy `fits`.
 bool is_list_of(const Json& value, bool (*fits)(const Json&)) {
     return value.is_array() && std::all_of(value.begin(), value.end(), fits);
 }
 
-// What `value` should be and is not, to be the setting `key`'s in a settings file, for the log: its type, as Python
-// names it (a bool is not an int). None where it is, or where `key` is no setting.
+// Returns the expected type name (Python style, rejecting bool as int) if `value` has
+// the wrong type for `key`, or nullopt if valid or `key` is unknown.
 std::optional<std::string> misfit(const std::string& key, const Json& value) {
     const Field* const found = field_of(key);
     if (found == nullptr) {
@@ -257,13 +257,13 @@ std::optional<std::string> misfit(const std::string& key, const Json& value) {
     return is_list_of(value, fits_int) ? std::nullopt : std::optional<std::string>("list[int]");
 }
 
-// A function for each type of field, for std::visit.
+// Overload set helper for std::visit.
 template <typename... Cases>
 struct Overloaded : Cases... {
     using Cases::operator()...;
 };
 
-// Sets a setting from its value in the file, which fits it (misfit).
+// Assigns a pre-validated JSON value into `settings` via `field`.
 void set_field(Settings& settings, const Field& field, const Json& value) {
     const auto set = Overloaded{
         [&](JsonList list) { settings.*list.text = value.dump(); },
@@ -273,7 +273,7 @@ void set_field(Settings& settings, const Field& field, const Json& value) {
     std::visit(set, field);
 }
 
-// A setting's value as JSON; none for an object with nothing in it.
+// Serializes one field to JSON (returns nullopt for empty JsonObject maps).
 std::optional<Json> saved_value(const Settings& settings, const Field& field) {
     const auto value = Overloaded{
         [&](JsonList list) -> std::optional<Json> {
@@ -289,8 +289,7 @@ std::optional<Json> saved_value(const Settings& settings, const Field& field) {
     return std::visit(value, field);
 }
 
-// A setting the file holds in a type of its own, in the log: a key's by
-// its type alone (a key typed in as a number, or a list of webhook URLs).
+// Logs a warning for a mistyped setting; redacts secret values to their JSON type only.
 void log_unfit(const std::string& name, const Json& value, const std::string& kind) {
     const std::string held = scope_of(name) == SettingScope::secret ? std::string("a JSON ") + value.type_name()
                                                                     : python_repr_of(value);
@@ -298,7 +297,7 @@ void log_unfit(const std::string& name, const Json& value, const std::string& ki
                    "Settings: " + name + " is " + held + ", not a " + kind + "; left out");
 }
 
-// Calls `act` with the member of Settings that keeps `field`.
+// Invokes `act` with the underlying Settings member pointer of `field`.
 auto with_member(const Field& field, const auto& act) {
     const auto member_of = Overloaded{
         [&](JsonList list) { return act(list.text); },
@@ -316,8 +315,7 @@ void copy_setting(const Settings& from, Settings& into, const Field& field) {
     with_member(field, [&](auto member) { into.*member = from.*member; });
 }
 
-// mouse_bindings_without_clash's rule on a read object: whether it dropped
-// the click's Play/Pause.
+// Drops click="play_pause" when double_click is still bound, returning true if modified.
 bool drop_click_play_pause(Json& bindings) {
     const auto click = bindings.find("click");
     if (click == bindings.end() || *click != "play_pause") {
@@ -389,7 +387,7 @@ std::vector<std::string> exported_items(const Settings& settings) {
     const bool written = !settings.export_formats.empty();
     std::vector<std::string> items;
     for (const std::string& item : settings.export_items) {
-        if (written || item == "graphs") {  // the rest are files in a format
+        if (written || item == "graphs") {  // graphs are PNGs; all other items need a JSON/CSV format
             items.push_back(item);
         }
     }
@@ -398,11 +396,8 @@ std::vector<std::string> exported_items(const Settings& settings) {
 
 namespace {
 
-// The metrics hidden at first that the window did not have when these
-// settings were saved (not in listed_metrics): hidden, and ticked so that
-// showing one in Add/remove metrics calculates it. A file without
-// listed_metrics is v2.6's or older, which had none of them; one that
-// lists a metric keeps its ticks and what it shows.
+// Hides newly added opt-in metrics (not yet in listed_metrics) and enables their
+// default compute flag so unhiding them in Add/Remove Metrics starts scoring them.
 void hide_new_metrics(Settings& settings) {
     const auto has = [](const std::vector<std::string>& keys, std::string_view key) {
         return std::find(keys.begin(), keys.end(), key) != keys.end();
@@ -420,29 +415,23 @@ void hide_new_metrics(Settings& settings) {
     }
 }
 
-// Settings > Notifications' keys are kept as plain text where they cannot
-// be encrypted (secrets_can_be_encrypted: on Linux and macOS), so the
-// app's own folder is the user's alone (0700) and so is each settings file
-// written (0600, replace_private_file), in whatever folder --settings names,
-// whatever the umask: other users of the system cannot read the keys. On Windows the profile folder's ACL already keeps
-// them to the user; there std::filesystem::permissions only sets or clears
-// the read-only attribute, and both leave it off.
+// Restricts the settings directory to owner-only permissions (0700 on POSIX) because
+// notification secrets are stored in plaintext where OS encryption is unavailable.
+// On Windows, user profile ACLs already enforce privacy.
 void keep_folder_private(const std::filesystem::path& folder) {
     std::error_code ignored;
     std::filesystem::permissions(folder, std::filesystem::perms::group_all | std::filesystem::perms::others_all,
                                  std::filesystem::perm_options::remove, ignored);
 }
 
-// Where settings.json stops being JSON, by its line and column, for the
-// log. Not nlohmann's message: its "last read: '...'" quotes the text there,
-// and in a file cut off in a key or a webhook URL (plain text on Linux and
-// macOS) that is part of the key.
+// Formats a JSON parse error as line/column without quoting file text (nlohmann's
+// "last read" snippet could leak plaintext notification keys or webhook URLs into logs).
 std::string where_unreadable(const std::string& text, const Json::exception& error) {
     const auto* parse = dynamic_cast<const Json::parse_error*>(&error);
     if (parse == nullptr || parse->byte == 0) {
         return "it isn't JSON";
     }
-    // byte counts from 1, as nlohmann's own "at line L, column C" does.
+    // parse->byte is 1-based, matching nlohmann's line/column reporting.
     const std::size_t end = std::min<std::size_t>(parse->byte - 1, text.size());
     const auto before = text.begin() + static_cast<std::ptrdiff_t>(end);
     const auto lines = static_cast<std::size_t>(std::count(text.begin(), before, '\n'));
@@ -450,8 +439,7 @@ std::string where_unreadable(const std::string& text, const Json::exception& err
     return "it isn't JSON at line " + std::to_string(lines + 1) + ", column " + std::to_string(end - line_start + 1);
 }
 
-// All of an open file; none where a read fails on the way (a share gone, a
-// part of it locked): what came before that is not the file.
+// Reads an entire open stream into a string; returns nullopt on short read or I/O error.
 std::optional<std::string> whole_text(std::ifstream& stream) {
     stream.seekg(0, std::ios::end);
     const std::streamoff size = stream.tellg();
@@ -464,27 +452,24 @@ std::optional<std::string> whole_text(std::ifstream& stream) {
     return stream.gcount() == size ? std::optional(std::move(text)) : std::nullopt;
 }
 
-// A settings.json as it was found.
+// Outcome of attempting to read settings.json.
 struct FoundFile {
     enum class State {
         missing,
-        unreadable,  // there, and not opened or not read to its end
+        unreadable,  // exists (or stat failed) but could not be opened/read completely
         read,
     };
     State state = State::missing;
-    std::string text;  // read: all it holds
+    std::string text;  // populated when state == read
 };
 
-// Whether `path` is there and no file: a folder, which Linux opens and gives
-// no end for, or a device.
+// Returns true if `path` exists as a non-regular file (e.g. directory or device).
 bool no_file(const std::filesystem::path& path) {
     std::error_code error;
     return std::filesystem::exists(path, error) && !std::filesystem::is_regular_file(path, error);
 }
 
-// Reads the file `path`. One that can't be read (another program holding it
-// without sharing, as a backup or a virus scan may for a moment; no access)
-// is tried again for `patience`. Status unknown counts as there.
+// Reads `path`, retrying up to `patience` for transient locks (e.g. antivirus/backup).
 FoundFile read_settings_file(const std::filesystem::path& path, std::chrono::milliseconds patience) {
     constexpr std::chrono::milliseconds step(100);
     for (std::chrono::milliseconds waited(0);; waited += step) {
@@ -504,8 +489,7 @@ FoundFile read_settings_file(const std::filesystem::path& path, std::chrono::mil
     }
 }
 
-// The JSON object a settings file holds. Throws std::runtime_error saying
-// why there is none, for the log (where_unreadable).
+// Parses `file_text` as a JSON object; throws std::runtime_error with a redacted location on failure.
 Json object_in(const std::string& file_text) {
     const std::string text = python_json_readable(file_text);
     try {
@@ -518,13 +502,13 @@ Json object_in(const std::string& file_text) {
     throw std::runtime_error("it is not a settings file (no JSON object)");
 }
 
-// What is read past in a settings file (a value of the wrong type), in the log.
+// Controls whether mistyped settings are logged while parsing (suppressed during save-time reloads).
 enum class ReadPast {
     logged,
-    unsaid,  // the file read again for a save (Settings::save_changes): said as it was first read
+    unsaid,  // already logged on initial load
 };
 
-// The settings `data`, a settings file's object, holds (Settings::from_object_text).
+// Populates a Settings struct from a parsed settings.json object, migrating legacy keys.
 Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
     const bool log = read_past == ReadPast::logged;
     Settings settings = Settings::defaults();
@@ -541,15 +525,15 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
         }
     }
     if (!data.contains("remember_window_position")) {
-        // One choice for both, before they were apart.
+        // Legacy migration: window position and size previously shared one toggle.
         settings.remember_window_position = settings.remember_window_size;
     }
-    if (settings.theme == "mocha") {  // a theme before there were looks
+    if (settings.theme == "mocha") {  // legacy migration: Mocha became a dark look
         settings.theme = "dark";
         settings.dark_look = "mocha";
     }
     hide_new_metrics(settings);
-    // CAMBI, CIEDE2000 and MS-SSIM followed VMAF's place before they had their own.
+    // Legacy migration: CAMBI, CIEDE2000, and MS-SSIM previously followed default_vmaf_on_gpu.
     for (const auto& [key, field] : {std::pair{"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
                                      std::pair{"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
                                      std::pair{"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu}}) {
@@ -560,25 +544,22 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
     return settings;
 }
 
-// Whether a file holds nothing: empty, or all zeros, as a power cut can
-// leave one.
+// Returns true if `file_text` contains only whitespace or NUL bytes (e.g. power-loss truncation).
 bool holds_nothing(const std::string& file_text) {
     constexpr std::string_view nothing(" \t\r\n\0", 5);
     return file_text.find_first_not_of(nothing) == std::string::npos;
 }
 
-// What became of a damaged settings.json's text.
+// Result of backing up a corrupt settings.json beside the original.
 enum class DamagedCopy {
-    kept,          // beside it, as settings.json.unreadable
-    none_to_keep,  // it held nothing
-    earlier_kept,  // an earlier damaged one's copy is there
-    failed,        // no copy could be made
+    kept,          // saved to settings.json.unreadable
+    none_to_keep,  // file was empty / all-NUL
+    earlier_kept,  // preserved an existing settings.json.unreadable backup
+    failed,        // backup write failed; do not overwrite original
 };
 
-// Keeps what the damaged settings.json `path` holds beside it, for the user
-// to look at, as the next save takes its place. The first one's copy stays:
-// it has the settings the user had made, a later one those made since over
-// the defaults.
+// Backs up a corrupt settings.json to `settings.json.unreadable` (preserving any earlier
+// non-empty backup so the user's original settings aren't overwritten by a second failure).
 DamagedCopy keep_damaged(const std::filesystem::path& path, const std::string& file_text, const std::string& why) {
     const app_log::Logger log("vml.settings");
     if (holds_nothing(file_text)) {
@@ -711,7 +692,7 @@ std::string folder_setting_text(std::string_view text) {
 
 namespace {
 
-// A folder setting's folder, or nothing when it names none.
+// Parses a folder path setting, returning nullopt if blank.
 std::optional<std::filesystem::path> folder_of_setting(const std::string& setting) {
     const std::string text = folder_setting_text(setting);
     if (text.empty()) {
@@ -726,8 +707,7 @@ std::optional<std::filesystem::path> Settings::ffmpeg_dir_path() const { return 
 
 namespace {
 
-// Where a metric's default_compute_<key> setting is kept, or nullptr for a
-// key with none.
+// Looks up the `default_compute_<key>` bool member pointer, or nullptr if none exists.
 bool Settings::* default_compute_field(std::string_view key) {
     const auto* flag = std::get_if<bool Settings::*>(field_of("default_compute_" + std::string(key)));
     return flag != nullptr ? *flag : nullptr;
@@ -748,11 +728,10 @@ const bool* Settings::default_compute(std::string_view key) const {
 std::optional<std::filesystem::path> Settings::cache_dir_path() const { return folder_of_setting(cache_dir); }
 
 nlohmann::ordered_json settings_object(const Settings& settings, EmptyObjects empty_objects) {
-    // The metrics this window has, and those an earlier or later version's
-    // file listed: a metric added later is then hidden at first there too.
+    // Record all current top-level metrics in listed_metrics (preserving unknown ones from other versions).
     Settings saved = settings;
     for (const MetricDefinition& metric : metrics()) {
-        // A plane is listed with its metric's switch, not as a metric.
+        // Plane metrics follow their parent metric's toggle rather than listed_metrics.
         if (!metric.is_plane() && std::ranges::find(saved.listed_metrics, metric.key) == saved.listed_metrics.end()) {
             saved.listed_metrics.emplace_back(metric.key);
         }
@@ -774,15 +753,15 @@ std::string Settings::text() const {
 
 namespace {
 
-// Whether `written` holds of the setting `key` only what `as_read` has, which a value that can't be read gives.
+// Returns true if `written[key]` still equals what `as_read` produced (i.e. unchanged by this save).
 bool written_as_read(const Json& written, const std::string& key, const Settings& as_read, const Field& field) {
     const std::optional<Json> read = saved_value(as_read, field);
     const auto found = written.find(key);
     return read.has_value() ? found != written.end() && *found == *read : found == written.end();
 }
 
-// What save_changes writes into the file `path` as it is now. Throws
-// std::runtime_error where it can't be read.
+// Merges changed/imported settings from `now` (relative to `before`) onto the current
+// on-disk `path`, preserving unknown keys and untouched mistyped values.
 std::string changed_text(const std::filesystem::path& path, const Settings& before, const Settings& now,
                          const std::set<std::string>& imported) {
     const std::runtime_error unread("settings.json could not be read");
@@ -814,8 +793,7 @@ std::string changed_text(const std::filesystem::path& path, const Settings& befo
         }
     }
     Json written = settings_object(merged, EmptyObjects::left_out);
-    // As they are in the file: the settings this version does not have, another one's beside it, and a value this one
-    // can't read, unless it was changed here (the metrics listed, by every save).
+    // Preserve unknown keys (from newer versions) and untouched mistyped values from disk.
     for (const auto& [key, value] : file.items()) {
         const Field* const field = field_of(key);
         if (field == nullptr) {
@@ -827,10 +805,10 @@ std::string changed_text(const std::filesystem::path& path, const Settings& befo
     return python_json_dumps(written, 2);
 }
 
-// Writes `text`'s settings file to `path`: none, or why not, for the user.
+// Atomically writes `text()` to `path` with private permissions; returns error message on failure.
 std::optional<std::string> save_text(const std::filesystem::path& path, const std::function<std::string()>& text) {
     if (path == Settings::file()) {
-        std::error_code ignored;  // the write below says why
+        std::error_code ignored;  // directory creation errors surface on the write below
         std::filesystem::create_directories(path.parent_path(), ignored);
         keep_folder_private(path.parent_path());
     }
@@ -847,14 +825,14 @@ std::optional<std::string> save_text(const std::filesystem::path& path, const st
 std::optional<std::string> Settings::save_changes(const Settings& before, const std::filesystem::path& path,
                                                   const std::set<std::string>& imported) const {
     if (!unopened.empty()) {
-        return save_to(path);  // which refuses
+        return save_to(path);  // delegates refusal when initial load failed
     }
     return save_text(path, [&] { return changed_text(path, before, *this, imported); });
 }
 
 std::optional<std::string> Settings::save_to(const std::filesystem::path& path) const {
     if (!unopened.empty()) {
-        return "Could not save settings: " + unopened;  // the defaults are not put over the user's settings
+        return "Could not save settings: " + unopened;  // refuse to clobber unread settings with defaults
     }
     return save_text(path, [this] { return text(); });
 }
@@ -916,7 +894,7 @@ std::vector<std::string> default_metric_keys(const Settings& settings) {
 
 namespace {
 
-// The GPU/CPU choices new videos start with: the default and its option.
+// Mapping between default GPU/CPU Settings booleans and VmafOptions fields.
 struct DefaultRoute {
     bool Settings::*setting;
     bool VmafOptions::*option;
@@ -966,8 +944,7 @@ void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const V
 }
 
 std::set<std::string> changed_settings(const Settings& before, const Settings& after) {
-    // Read back from the saved text, so a change is one in what is saved, by
-    // the file's own key names; a few KB, parsed once per edit.
+    // Diff serialized JSON so keys match settings.json names (a few KB, parsed once per edit).
     const Json old_values = Json::parse(before.text());
     const Json new_values = Json::parse(after.text());
     std::set<std::string> changed;

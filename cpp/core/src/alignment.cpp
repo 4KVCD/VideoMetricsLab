@@ -28,8 +28,7 @@ using namespace alignment_parts;
 
 namespace {
 
-// How long `frames` last: to a tenth of a second from a second ("13.6 s"), to the millisecond below
-// ("0.042 s": a frame or two).
+// Formats frame duration: 1 decimal place for >= 1 s ("13.6 s"), 3 decimals below ("0.042 s").
 std::string seconds_text(long long frames, double fps) {
     const double seconds = fps > 0 ? static_cast<double>(std::llabs(frames)) / fps : 0.0;
     return format_fixed(seconds, seconds >= 1.0 ? 1 : 3) + " s";
@@ -86,7 +85,7 @@ bool lengths_alone_differ(const VideoInfo& reference, const VideoInfo& test) {
         reference.is_raw_stream() || test.is_raw_stream() || durations_match(reference, test)) {
         return false;
     }
-    // Whatever else pair_problem says first (the rates) is its answer, not an alignment's.
+    // Non-length mismatches (e.g. frame rate) take precedence over content alignment.
     const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
     return problem && problem->lengths_alone;
 }
@@ -123,13 +122,13 @@ bool found_no_place(const Alignment& alignment) {
 std::optional<ComparedRange> common_length_range(const Alignment& alignment, const VideoInfo& reference,
                                                  const VideoInfo& test) {
     if (!common_length_safe(alignment) || alignment.head_frames > 0 || alignment.tail_frames > 0) {
-        return std::nullopt;  // a part left out: the leads' range (aligned_range)
+        return std::nullopt;  // trimmed opening/ending uses aligned_range() instead
     }
     const long long shorter = std::min(reference.estimated_frame_count(), test.estimated_frame_count());
     const long long found = alignment.common_frames > 0
                                 ? alignment.common_frames
                                 : std::min(alignment.reference_frames, alignment.test_frames);
-    // Never past the frames found: a run expects every frame of its range.
+    // Clamp to actual frame counts so scoring never requests frames past EOF.
     const long long end = std::min(found, shorter);
     if (end <= 0) {
         return std::nullopt;
@@ -153,7 +152,7 @@ std::optional<ComparedRange> aligned_range(const Alignment& alignment, const Vid
     if (!leads) {
         return std::nullopt;
     }
-    // From the leads, or past an opening left out: the test's frame `first`, the reference's beside it.
+    // Start from leads or past a trimmed opening (`first` = test frame, `reference_first` = matched reference frame).
     const long long first = std::max(leads->test, alignment.head_frames);
     const long long reference_first = first - leads->shift();
     const long long shorter = std::min(reference.estimated_frame_count() - reference_first,
@@ -162,8 +161,7 @@ std::optional<ComparedRange> aligned_range(const Alignment& alignment, const Vid
         alignment.common_frames > 0
             ? alignment.common_frames
             : std::min(alignment.reference_frames - reference_first, alignment.test_frames - first);
-    // Never past the frames found: a run expects every frame of its range. The range counts the
-    // reference's frames (frame_range.h).
+    // Clamp to actual frame counts; range is expressed in reference frames (frame_range.h).
     const long long common = std::min(found, shorter);
     if (common <= 0) {
         return std::nullopt;
@@ -189,7 +187,7 @@ bool compares_masters(const Alignment& alignment) {
 
 namespace {
 
-// Why a test that was not found may be in the reference all the same, as alignment_message begins.
+// Opening explanation for uncertain outcomes where the reference was not fully ruled out.
 std::string not_ruled_out_text(const Alignment& alignment) {
     switch (alignment.not_ruled_out) {
         case Alignment::NotRuledOut::too_short:
@@ -209,22 +207,21 @@ std::string not_ruled_out_text(const Alignment& alignment) {
 }  // namespace
 
 std::string alignment_message(const Alignment& alignment) {
-    // Times and numbers only in what changes, so that the window finds each sentence among its
-    // translations (tr_message); the frames are in the JSON.
+    // Keep numbers/times only in variable parts so GUI tr_message() matches fixed templates.
     const double fps = alignment.fps;
     const bool lined_up =
         alignment.outcome == Alignment::Outcome::aligned || alignment.outcome == Alignment::Outcome::offset;
     const std::string scored = format_hms(fps > 0 ? static_cast<double>(alignment.common_frames) / fps : 0.0, 3);
-    // A part left out (another opening or ending): said first, the offset is in the leads.
+    // Report trimmed openings/endings first (the offset itself goes into leads).
     const std::optional<Leads> leads = alignment_leads(alignment);
     const long long head_left = leads && alignment.head_frames > leads->test ? alignment.head_frames : 0;
     const long long tail_left = lined_up ? alignment.tail_frames : 0;
-    // Another release with a part left out: both said, the part first.
+    // Append master-comparison note when both a trimmed edge and master mismatch apply.
     const std::string masters_said =
         compares_masters(alignment) ? " Its pictures differ more than an encode's would: another release, it "
                                       "seems, so the scores compare the two masters."
                                     : "";
-    // A part's edge to a tenth of a second: half a second of other pictures is not "0:00:00".
+    // Format trimmed edge positions to 0.1 s so sub-second trims don't display as "0:00:00".
     const auto tenths = [fps](long long frame) {
         return format_hms(fps > 0 ? static_cast<double>(frame) / fps : 0.0, 1);
     };
@@ -244,7 +241,7 @@ std::string alignment_message(const Alignment& alignment) {
                ", doesn't line up with the reference's (another ending, or frames added or dropped) and is left "
                "out; before it, it lines up with the reference. The rest is scored: " + scored + "." + masters_said;
     }
-    // Confirmed by the windows agreeing, below an encode's PSNR: two releases' masters, said plainly.
+    // Windows agreed on offset, but PSNR was below typical encode levels -> likely different masters.
     if (lined_up && compares_masters(alignment)) {
         const std::string masters = "its pictures differ more than an encode's would: another release, it seems, "
                                     "so the scores compare the two masters. The common length is scored: " +
@@ -282,7 +279,7 @@ std::string alignment_message(const Alignment& alignment) {
                        " later than the reference: its first frames are passed over, and the rest lines up. The "
                        "common length is scored: " + common + ".";
             }
-            // A part of the reference (a sample cut from it): the reference goes on past the test's end too.
+            // Sample cut from inside the reference (reference continues past the test's end).
             if (part_of_reference(alignment)) {
                 return "A part of the reference, from its " + format_hms(static_cast<double>(-alignment.offset) / fps, 3) +
                        " (frame " + std::to_string(-alignment.offset) + "): that part is scored: " + common + ".";
@@ -301,7 +298,7 @@ std::string alignment_message(const Alignment& alignment) {
         }
         case Alignment::Outcome::uncertain:
             if (alignment.found_at.size() > 1) {
-                // By their frames: around a time the other may be found again, where the two are close (a loop).
+                // Include exact frame numbers to disambiguate nearby repeated scenes.
                 const auto place = [&](std::size_t i) {
                     return time_text(alignment.found_at[i], fps) + " (frame " + std::to_string(alignment.found_at[i]) +
                            ")";
@@ -319,7 +316,7 @@ std::string alignment_message(const Alignment& alignment) {
                 return "Not sure these line up: one end matched from the start, the other could not be told "
                        "(black, credits or a still). Not scored unless you score the common length anyway.";
             }
-            // The pictures matched, but a frame-by-frame check said otherwise: not "nothing was found".
+            // Windows matched, but PSNR confirmation failed.
             if (std::ranges::any_of(alignment.checks, [](const AlignmentCheck& check) { return !check.passed; })) {
                 return "Not sure how these line up: the pictures matched, but the frame-by-frame check did not "
                        "confirm it. Not scored.";
@@ -495,8 +492,7 @@ std::optional<Alignment> alignment_from_json(const nlohmann::json& json) {
 
 std::string alignment_key(const std::string& reference_hash, const std::string& test_hash, const CropChoice& crops,
                           const AlignmentOptions& options) {
-    // Everything that changes what an alignment finds: the files' content, how they are cut, the rules
-    // and their thresholds.
+    // Hash every input that affects alignment results: file hashes, crop config, and rule thresholds.
     std::ostringstream text;
     const auto edges = [&text](const CropEdges& edge) {
         text << edge.top << "," << edge.bottom << "," << edge.left << "," << edge.right << ";";
@@ -546,14 +542,14 @@ std::optional<Alignment> load_saved_alignment(const std::filesystem::path& base,
     if (!document.is_object()) {
         return std::nullopt;
     }
-    // Compared as it is: value("format", "") throws where it is no text.
+    // Compare directly because json::value("format", "") throws on non-string values.
     const auto format = document.find("format");
     if (format == document.end() || *format != "alignment-1" || !document.contains("alignment")) {
         return std::nullopt;
     }
     std::optional<Alignment> alignment = alignment_from_json(document.at("alignment"));
     if (alignment) {
-        alignment->seconds = 0;  // read, not found now
+        alignment->seconds = 0;  // loaded from cache, not computed now
     }
     return alignment;
 }

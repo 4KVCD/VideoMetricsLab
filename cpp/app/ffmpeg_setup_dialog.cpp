@@ -25,7 +25,7 @@ FfmpegSetupDialog::FfmpegSetupDialog(QWidget* parent, const QString& text)
     text_->setMinimumWidth(fontMetrics().averageCharWidth() * 60);
     top->addWidget(text_, 1);
     layout->addLayout(top);
-    // What went wrong on the last try: here, not a window over this one.
+    // Inline error label for failed downloads or invalid tool paths.
     problem_ = new QLabel;
     problem_->setObjectName(QStringLiteral("ffmpegSetupProblem"));
     problem_->setTextFormat(Qt::PlainText);

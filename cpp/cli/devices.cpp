@@ -27,7 +27,7 @@ namespace vml::cli {
 
 namespace {
 
-// The metrics that only the app scores (FFmpeg's filters do not), but for Vship's, in the registry's order.
+// Metrics scored only inside the app (not by FFmpeg filters), excluding Vship metrics, in registry order.
 std::vector<const MetricDefinition*> app_only_metrics() {
     std::vector<const MetricDefinition*> found;
     for (const MetricDefinition& metric : metrics()) {
@@ -38,23 +38,23 @@ std::vector<const MetricDefinition*> app_only_metrics() {
     return found;
 }
 
-// Whether the Vulkan engine calculates `key`: where VMAF is on it.
+// Returns whether the Vulkan engine computes `key` (i.e. when VMAF itself runs on Vulkan).
 bool on_the_engine(const DeviceFindings& found, std::string_view key) {
     return found.vmaf.backend == GpuApi::vulkan && follows_vulkan_engine(key);
 }
 
-// What the Vulkan engine leaves to the CPU of a metric it calculates (gpu_metrics_of); empty for nothing.
+// Describes which parts of a Vulkan-eligible metric still fall back to CPU (see `gpu_metrics_of`), or empty if none.
 std::string engine_exception(const MetricDefinition& metric) {
     if (metric.key == "cambi") {
         return "CPU with some of its options";
     }
-    if (metric.key == "vmaf_yuv") {  // chroma_vmaf_fits_gpu
+    if (metric.key == "vmaf_yuv") {  // See chroma_vmaf_fits_gpu.
         return "its U and V on the CPU above 10 bits or with a model file";
     }
     return "";
 }
 
-// device_lines' lines for app_only_metrics(): those the engine calculates, those the CPU does.
+// Formats device_lines() output for app_only_metrics(), split into Vulkan GPU and CPU lines.
 std::vector<std::string> app_only_lines(const DeviceFindings& found, const std::string& in_app) {
     std::string on_gpu;
     std::string on_cpu;
@@ -119,7 +119,7 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
                              : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0))) +
                         ")");
     }
-    // On the CPU, VMAF goes where PSNR, SSIM and XPSNR do: the app's libvmaf-fast, else FFmpeg's libvmaf.
+    // On CPU, VMAF uses the same engine as PSNR, SSIM, and XPSNR: bundled libvmaf-fast if available, otherwise FFmpeg's libvmaf.
     const std::string in_app = "libvmaf-fast " + found.libvmaf_fast_version + " in the app";
     const auto on_cpu = [&](const std::string& why) {
         return "CPU (" + (found.cpu_metrics_in_app ? in_app + "; " : std::string()) + why + ")";
@@ -159,7 +159,7 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
                                         : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0));
     const char* vmaf_on = found.vmaf.backend == GpuApi::none ? "cpu" : "gpu";
     const std::optional<std::string> vmaf_gpu =
-        found.vmaf.backend == GpuApi::none ? std::nullopt : found.chosen_gpu;  // (the GPU chosen, where one is)
+        found.vmaf.backend == GpuApi::none ? std::nullopt : found.chosen_gpu;  // Selected GPU, if any.
     metrics["vmaf"] = where(vmaf_on, vmaf_gpu, vmaf_detail);
     metrics["vmaf_neg"] = metrics["vmaf"];
     metrics["vmaf_v1"] = where(found.v1.available ? "gpu" : "cpu", std::nullopt, found.v1.text);
@@ -205,15 +205,12 @@ int devices(const DevicesArguments& arguments, const Settings& settings) {
         print_error(*wrong);
         return exit_usage;
     }
-    // Ctrl+C ends the command at once with exit code 130; a check under way ends with it.
+    // Exit immediately with code 130 on Ctrl+C, aborting any probe in progress.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
-    // Checked anew, not answered by an earlier start: a user asks to know
-    // how the GPU does now. What passes is saved again.
+    // Clear cached GPU probe results so `devices` always reports current hardware state; passing probes are re-cached.
     forget_gpu_checks();
-    // The GPU checks together rather than one after another: each starts a
-    // process of its own (Vship's takes 1.8 s, VMAF's and VMAF v1's 0.5 s).
-    // The metrics' lines are for the app's Vship build; the other bundled
-    // build is checked for a line of its own.
+    // Run GPU probes in parallel since each spawns a subprocess (Vship ~1.8 s, VMAF and VMAF v1 ~0.5 s).
+    // Metric lines reflect the default Vship build; the alternate bundled build is probed for its own line.
     const VshipBuild build = default_vship_build(settings.default_vship_build);
     const VshipBuild other = build == VshipBuild::fast ? VshipBuild::stock : VshipBuild::fast;
     std::future<std::pair<std::optional<VshipDevice>, std::string>> vship_check =

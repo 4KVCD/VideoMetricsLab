@@ -1,11 +1,8 @@
-// Butteraugli's vector kernels, ported from libjxl 0.12
-// (lib/jxl/butteraugli/butteraugli.cc, lib/jxl/enc_convolve_separable5.cc,
-// lib/jxl/convolve-inl.h, lib/jxl/base/fast_math-inl.h and
-// rational_polynomial-inl.h; BSD licence, docs/THIRD_PARTY.md) with the same
-// Highway operations in the same order, so that every value rounds as in
-// libjxl's butteraugli_main. Highway compiles this file once per instruction
-// set (foreach_target.h includes it again for each) and HWY_DYNAMIC_DISPATCH
-// picks the best one for the CPU, as in libjxl.
+// Butteraugli SIMD kernels, ported from libjxl 0.12 (butteraugli.cc,
+// enc_convolve_separable5.cc, convolve-inl.h, fast_math-inl.h,
+// rational_polynomial-inl.h; BSD licence, docs/THIRD_PARTY.md) with identical
+// Highway operations and rounding order. Compiled per ISA target via
+// foreach_target.h and selected at runtime via HWY_DYNAMIC_DISPATCH.
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -47,15 +44,9 @@ namespace vml::butteraugli {
 namespace HWY_NAMESPACE {
 using namespace hwy::HWY_NAMESPACE;
 
-// libjxl's scalar code in this file is compiled by clang once per target
-// like the vector code. In the official Windows tools, whose scores the app
-// matches there, clang fuses a * b + c within one expression wherever the
-// target has FMA (its default -ffp-contract=on; the left product first:
-// a * b + c * d is fma(a, b, c * d)). MSVC never fuses, so each place clang
-// fuses is written with this: one fused rounding on AVX2, two roundings on
-// SSE2 and SSE4, as there. On the Mac, the app's libjxl tools are built with
-// -ffp-contract=off (scripts/build_libjxl_macos.sh), as the app is, so
-// nothing is fused there.
+// Matches Clang's default FP contraction (-ffp-contract=on) in the Windows
+// libjxl binaries when FMA is available, since MSVC does not fuse a * b + c.
+// macOS builds use -ffp-contract=off, so no fusion is performed there.
 template <typename T>
 HWY_INLINE T ScalarMulAdd(T a, T b, T c) {
 #if HWY_NATIVE_FMA && defined(_WIN32)
@@ -66,8 +57,7 @@ HWY_INLINE T ScalarMulAdd(T a, T b, T c) {
 #endif
 }
 
-// ScalarMulAdd for a vector of pixels: each lane rounds as ScalarMulAdd's
-// value, for the loops VideoMetricsLab vectorised.
+// Vector counterpart of ScalarMulAdd with identical per-lane FMA rounding.
 template <class V>
 HWY_INLINE V ContractedMulAdd(V a, V b, V c) {
 #if HWY_NATIVE_FMA && defined(_WIN32)
@@ -107,14 +97,9 @@ HWY_INLINE V FastLog2f(const DF df, V x) {
     return Add(EvalRationalPolynomial22(df, Sub(mantissa, Set(df, 1.0f)), p, q), exp_val);
 }
 
-// libjxl's Separable5 (enc_convolve_separable5.cc) for one row: a 5x5
-// separable blur with mirrored borders. VideoMetricsLab: the five input rows
-// (y - 2 to y + 2, mirrored at the picture's top and bottom: the rows
-// libjxl's border code, and its table for pictures of 4 rows or fewer, pick)
-// are passed in. Rows are convolved horizontally with vectors; the last
-// columns of rows whose width is not a whole number of vectors (from x = the
-// end of the vector loop) are computed by a scalar 2D sum, as libjxl does,
-// so the vector width decides which columns those are.
+// 5x5 separable blur for one row with mirrored borders (ported from libjxl's
+// Separable5). Trailing columns past the last full vector use the same scalar
+// 2D sum as libjxl so rounding matches per SIMD width.
 class Separable5Row {
 public:
     using D = HWY_CAPPED(float, 16);
@@ -789,13 +774,8 @@ HWY_INLINE float MaltaDiffPixel(const float r0, const float r1, const double nor
   return out;
 }
 
-// VideoMetricsLab: MaltaDiffPixel's half-open objectives for a vector of
-// pixels, in doubles as there (primary is the symmetric objective, s2 the
-// second scaler, both widened from float exactly). Each lane takes the
-// branch MaltaDiffPixel takes: where r0 < 0, the pair with both signs turned
-// takes the other branch's, its impact then turned back. A lane no objective
-// applies to keeps primary, which then narrows back to the same float (a
-// primary of -0 as +0: MaltaUnit squares each sum, so no score sees it).
+// Vectorized half-open Malta objectives in double precision, matching
+// MaltaDiffPixel's branching via sign-flipping when r0 < 0.
 template <class DD>
 HWY_INLINE Vec<DD> MaltaHalfOpen(DD dd, Vec<DD> primary, Vec<DD> s2, Vec<DD> r0, Vec<DD> r1) {
   const auto sign = And(r0, Set(dd, -0.0));
@@ -806,9 +786,8 @@ HWY_INLINE Vec<DD> MaltaHalfOpen(DD dd, Vec<DD> primary, Vec<DD> s2, Vec<DD> r0,
   return Add(primary, Xor(Mul(s2, Sub(nearest, turned1)), sign));
 }
 
-// VideoMetricsLab: MaltaDiffPixel for a vector of pixels, each lane with its
-// operations: the float parts in floats, the half-open objectives in doubles
-// (the lower and the upper half of the lanes), narrowed back to floats.
+// Vectorized MaltaDiffPixel: float primary term, double half-open terms (split
+// into lower/upper halves), narrowed back to float.
 template <class DF>
 HWY_INLINE Vec<DF> MaltaDiffs(DF df, Vec<DF> r0, Vec<DF> r1, float norm1, float norm2_0gt1, float norm2_0lt1) {
   const auto absval = Mul(Set(df, 0.5f), Add(Abs(r0), Abs(r1)));
@@ -846,12 +825,8 @@ void StoreMin3(const float v, float& min0, float& min1, float& min2) {
 }
 
 // Look for smooth areas near the area of degradation.
-// If the areas area generally smooth, don't do masking.
-// VideoMetricsLab: the three smallest of the pixel's value v, 2v twice and
-// its eight neighbours kStep away, kept with minimums and maximums. That is
-// the values libjxl's insertions (StoreMin3) keep, as long as v >= 0 (so
-// that v, 2v, 2v starts sorted) and nothing is NaN: the pixels are blurred
-// square roots less the root of their bias (DiffPrecompute), at least +0.
+// If the areas are generally smooth, don't do masking.
+// Branchless 3-smallest tracker equivalent to StoreMin3 for non-negative, non-NaN inputs.
 template <class V>
 HWY_INLINE void KeepMin3(const V v, V& min0, V& min1, V& min2) {
   const V larger0 = Max(min0, v);
@@ -1201,22 +1176,10 @@ void OpsinDynamicsRow(const float* const rgb[3], const float* const blurred[3], 
   }
 }
 
-// VideoMetricsLab's form of libjxl's Blur for its 7, 13, 15 and 33 tap
-// kernels. libjxl convolves the rows and writes the result transposed, then
-// does the same again, so that its second pass convolves the columns; here
-// a horizontal pass (ConvolveRowSegment) of each row goes into a ring of
-// rows as the row is made, and the vertical pass (VerticalRow) of a row
-// reads the ring once the rows kHalf below it are in: both run in vectors
-// across a row with plain loads and stores, without the transposes, and the
-// ring stays in the cache where a whole plane went out to memory and back.
-// Every output pixel gets libjxl's operations in libjxl's order
-// (its ConvolutionWithTranspose, scalar code): away from the borders the
-// kHalf mirrored pairs of the pre-scaled kernel, (a + b) * weight, go
-// round-robin into four sums, then centre * weight + sum0 + sum1 + sum2
-// (+ sum3), left to right; near a border the kernel's taps inside the
-// picture, summed in order and scaled by 1 / their weight. Mul and Add only:
-// libjxl compiles that code outside its per-target code, for SSE2, and
-// neither MSVC nor this build's -ffp-contract=off fuses them.
+// Separable Gaussian blur for 7, 13, 15, and 33-tap kernels without libjxl's
+// full-plane transposes: horizontal passes write to row rings and vertical passes
+// read across rings in cache-sized column strips. Uses separate Mul and Add in
+// libjxl's exact 4-accumulator order so rounding matches libjxl's scalar SSE2 path.
 
 // One mirrored pair of taps, kPair from the first one, added to its sum.
 // `step` is the distance between taps: 1 along a row, the row stride down a
@@ -1369,12 +1332,8 @@ void VerticalRow(const Ring& ring, size_t y, size_t ysize, const BlurKernel& ker
   }
 }
 
-// VideoMetricsLab: VerticalRow of rows [y0, y1) into outs[y - y0]. Away from
-// the top and bottom, the rows run strip by strip (each strip's 2 * kHalf +
-// y1 - y0 input row pieces stay in the L1 cache, where a whole row's 2 *
-// kHalf + 1 input rows, about 500 KB for the low frequencies at 4K, do not);
-// each pixel's sum is VerticalRow's. Rows near the top or bottom run one by
-// one, as in VerticalRow.
+// Vertical blur of rows [y0, y1) in 512-byte column strips so input rows stay
+// L1-resident across the chunk; border rows fall back to VerticalRow.
 template <size_t kHalf>
 void VerticalRows(const Ring& ring, size_t y0, size_t y1, size_t ysize, const BlurKernel& kernel, size_t width,
                   float* const* outs) {
@@ -1439,8 +1398,7 @@ constexpr double wmul[9] = {
     400.0, 1.50815703118, 0, 2150.0, 10.6195433239, 16.2176043152, 29.2353797994, 0.844626970982, 0.703646627719,
 };
 
-// A thread's own rows for a stage's intermediate results, which no other
-// row needs: `count` rows of `stride` floats, 64-byte aligned.
+// Thread-local 64-byte-aligned scratch buffer for stage intermediates.
 float* ScratchRows(size_t count, size_t stride) {
   struct Scratch {
     float* data = nullptr;

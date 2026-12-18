@@ -1,9 +1,7 @@
-// A comparison list as a file (.comparison.json, docs/COMPARISON_LIST.md):
-// what is compared and how it is measured, entry by entry, so that the
-// command line's --list compares exactly what was saved. Where and with
-// what it runs (threads, GPUs, decoders, Vship's build, CPU or GPU for each
-// metric) is not in it: the program that runs the list says that, so a list
-// made on one computer runs on another.
+// Serialization for portable comparison lists (`.comparison.json`; see
+// docs/COMPARISON_LIST.md). Stores what is compared and how it is measured,
+// while leaving hardware/runtime choices (threads, GPU, decoders, Vship build)
+// to the machine running the list.
 #pragma once
 
 #include <filesystem>
@@ -14,40 +12,34 @@
 
 namespace vml {
 
-// A list file that cannot be read, or says something the app cannot
-// compare: what, in a sentence.
+// Thrown when a comparison list file cannot be read or contains unsupported settings.
 struct ComparisonListError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// `list` in its file form (format comparison-list-1, led by document_head's
-// keys); its paths as they are (the caller makes them absolute). Throws std::logic_error for a list the planners never make (a
-// variant whose entry is not before it in the list).
+// Serializes `list` as format `comparison-list-1` (paths kept as-is; callers
+// should call make_paths_absolute first). Throws std::logic_error if a variant
+// appears before its primary entry.
 nlohmann::ordered_json comparison_list_json(const ComparisonList& list);
 
-// The list `json` says, a path not absolute taken from `folder` (the file's).
-// Each entry starts from `run_options` and `backends`, where and with what
-// the reading program runs, the file's fields laid over them. Throws
-// ComparisonListError saying what is wrong.
+// Parses `json` into a ComparisonList, resolving relative paths against
+// `folder` and applying local `run_options` and `backends` as defaults. Throws
+// ComparisonListError on invalid or unsupported input.
 ComparisonList comparison_list_from(const nlohmann::json& json, const std::filesystem::path& folder,
                                     const VmafOptions& run_options, const PerceptualBackends& backends);
 
-// Every path `list` names (the reference, each entry's path and the file it
-// decodes, and the entries its variants are of) made absolute
-// (platform::absolute_path), so that the file runs from any folder.
+// Converts all paths in `list` (reference, entries, media paths, and variant
+// links) to absolute paths via platform::absolute_path.
 void make_paths_absolute(ComparisonList& list);
 
-// `list`, as the window shows it, made what its file can hold and what
-// --list reads back as the same comparison: place_variants_after_entries,
-// then each entry read back from the file form as the reader makes it (a
-// variant's path again from its link), and one that comes back another
-// (made by no builder: an imported run's row) left out with its variants.
-// The caller makes its paths absolute first (make_paths_absolute). Throws
-// ComparisonListError where the reader refuses the list, saying why.
+// Normalizes `list` (via place_variants_after_entries) and verifies each entry
+// round-trips through JSON identically, excluding entries that do not (such as
+// incompatible imported run rows) along with their variants. Expects absolute
+// paths. Throws ComparisonListError if the list cannot be validated.
 LeftOutOfList prepare_list_for_saving(ComparisonList& list);
 
-// The list written to `file` whole (write_file_whole), or read from it as
-// comparison_list_from does. Both throw ComparisonListError saying why.
+// Writes `list` atomically (write_file_whole) or reads it via
+// comparison_list_from. Both throw ComparisonListError on failure.
 void write_comparison_list(const std::filesystem::path& file, const ComparisonList& list);
 ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options,
                                     const PerceptualBackends& backends);

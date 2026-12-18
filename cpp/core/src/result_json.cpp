@@ -52,8 +52,8 @@ nlohmann::ordered_json video_info_to_dict(const VideoInfo& info) {
             {"color_transfer", info.color_transfer},
             {"color_primaries", info.color_primaries},
             {"chroma_location", info.chroma_location}};
-    // Each only where set, so that a video without them gives the same bytes as in files saved before these fields
-    // existed. Without the profile, pick_decode takes H.264 as one that Intel's and AMD's GPUs may decode wrongly.
+    // Omit optional fields when unset to preserve byte-identical output with older saves.
+    // (When profile is absent, pick_decode treats H.264 conservatively on Intel/AMD GPUs.)
     if (!info.profile.empty()) {
         dict["profile"] = info.profile;
     }
@@ -88,7 +88,7 @@ VideoInfo video_info_from_dict(const nlohmann::json& data) {
     info.pix_fmt = data.value("pix_fmt", std::string());
     info.bit_rate = data.value("bit_rate", 0LL);
     info.bit_rate_whole_file = python_truthy(data.value("bit_rate_whole_file", nlohmann::json(false)));
-    info.bit_rate_estimated = python_truthy(data.value("bit_rate_estimated", nlohmann::json(false)));  // from 2.6
+    info.bit_rate_estimated = python_truthy(data.value("bit_rate_estimated", nlohmann::json(false)));  // added in v2.6
     info.nominal_fps = data.value("nominal_fps", 0.0);
     info.average_fps = data.value("average_fps", 0.0);
     info.color_range = data.value("color_range", std::string());
@@ -96,13 +96,13 @@ VideoInfo video_info_from_dict(const nlohmann::json& data) {
     info.color_transfer = data.value("color_transfer", std::string());
     info.color_primaries = data.value("color_primaries", std::string());
     info.chroma_location = data.value("chroma_location", std::string());
-    info.profile = data.value("profile", std::string());  // saved from 2.3 on
-    // Saved from 3.0 on.
+    info.profile = data.value("profile", std::string());  // added in v2.3
+    // Added in v3.0.
     info.soft_pulldown = python_truthy(data.value("soft_pulldown", nlohmann::json(false)));
     if (const auto scaled = data.find("scaled_to"); scaled != data.end() && scaled->is_array() && scaled->size() == 2) {
         info.scaled_to = std::pair(scaled->at(0).get<int>(), scaled->at(1).get<int>());
     }
-    if (const auto grain = data.find("film_grain"); grain != data.end() && grain->is_array()) {  // from 2.3 on
+    if (const auto grain = data.find("film_grain"); grain != data.end() && grain->is_array()) {  // added in v2.3
         std::vector<std::string> names;
         for (const nlohmann::json& name : *grain) {
             if (name.is_string()) {
@@ -127,11 +127,10 @@ nlohmann::ordered_json provenance_to_dict(const MetricProvenance& provenance) {
                                 {"compute_backend", provenance.compute_backend},
                                 {"implementation_compatibility_id", provenance.implementation_compatibility_id},
                                 {"parameters", parameters}};
-    // Only where a build said (older apps' scores have none)
+    // Omit optional build fields when empty (absent in older saved scores).
     if (!provenance.made_by.empty()) {
         dict["made_by"] = provenance.made_by;
     }
-    // Only for a score FFmpeg made, by an app that kept its build
     if (!provenance.implementation_build.empty()) {
         dict["implementation_build"] = provenance.implementation_build;
     }
@@ -166,7 +165,7 @@ nlohmann::ordered_json resample_target_to_dict(const std::optional<ResampleTarge
     }
     nlohmann::ordered_json data{{"width", target->width}, {"label", target->label}};
     if (target->scaler != default_resample_scaler) {
-        data["scaler"] = target->scaler;  // the default unwritten, as files had it before
+        data["scaler"] = target->scaler;  // omit default scaler for backward compatibility
     }
     return data;
 }
@@ -178,7 +177,7 @@ ResampleTarget resample_target_from_dict(const nlohmann::json& data) {
     }
     ResampleTarget target{python_item(data, "width").get<int>(), python_item(data, "label").get<std::string>()};
     if (named_scaler) {
-        // Into FFmpeg's filters and the test's path: only a scaler there is.
+        // Validate against known scalers before it reaches FFmpeg filter strings or cache paths.
         target.scaler = python_item(data, "scaler").get<std::string>();
         if (!is_scaler(target.scaler)) {
             throw std::invalid_argument("Unknown scaling algorithm for a resolution test: '" + target.scaler + "'");
@@ -203,11 +202,11 @@ ScaleDirection scale_direction_from(const std::string& value) {
 
 void read_lead_frames(const nlohmann::json& parent, ComparisonResult& result) {
     if (!parent.is_object() || !parent.contains("lead_frames")) {
-        return;  // saved with no lead
+        return;  // no lead offsets recorded
     }
     const nlohmann::json& leads = parent.at("lead_frames");
     const auto lead = [&leads](const char* side) {
-        const auto found = leads.find(side);  // end() too where `leads` is not an object
+        const auto found = leads.find(side);  // returns end() if `leads` is not an object
         if (found == leads.end() || !found->is_number_integer()) {
             throw std::invalid_argument("lead_frames is not two whole numbers of frames");
         }

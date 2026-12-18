@@ -7,15 +7,13 @@ namespace vml {
 
 namespace {
 
-// The codecs each -hwaccel reliably decodes through FFmpeg's generic hardware
-// decoding. MPEG-2 and MPEG-4 Part 2 are decoded in software all the same,
-// VideoToolbox's too (gpu_decodes_exactly).
+// Codecs supported by each FFmpeg -hwaccel (MPEG-2 and MPEG-4 Part 2 stay on
+// CPU regardless; see gpu_decodes_exactly).
 constexpr std::array<std::string_view, 8> cuda_codecs{"h264", "hevc", "vp8", "vp9", "mpeg2video", "mpeg4", "av1", "vc1"};
 constexpr std::array<std::string_view, 6> qsv_codecs{"h264", "hevc", "vp8", "vp9", "mpeg2video", "av1"};
 constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", "mpeg2video", "vc1", "av1"};
 
-// Why each maker's decoder lacks what it lacks (Capability; gpu_frames_test
-// checks that every lack has its reason).
+// Documented reasons for missing per-vendor capabilities (enforced by gpu_frames_test).
 constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
 constexpr std::string_view downloads_unchecked = "not checked that two of its streams can download at the same time";
 constexpr std::string_view one_pass_not_run =
@@ -120,7 +118,7 @@ const GpuDecoder& gpu_decoder(std::string_view name) {
 }
 
 const GpuDecoder* decoder_of_vendor(GpuVendor vendor) {
-    // Every row without a maker of its own says none: never the answer to it.
+    // GpuVendor::none matches vendor-neutral backends (software/vulkan/vvdec), not a hardware vendor.
     if (vendor == GpuVendor::none) {
         return nullptr;
     }
@@ -150,7 +148,7 @@ std::vector<std::string> gpu_maker_words() {
 }
 
 bool has_capability(const GpuDecoder& decoder, Capability capability) {
-    switch (capability) {  // no default: a Capability without its case fails the macOS build (-Wswitch)
+    switch (capability) {  // omit default so -Wswitch catches unhandled Capability values
     case Capability::decodes_in_app: return !decoder.library.empty();
     case Capability::hands_over: return decoder.hand_over != HandOver::never;
     case Capability::downloads_at_once: return decoder.streams_share_no_memory;

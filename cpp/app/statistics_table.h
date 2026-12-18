@@ -1,7 +1,5 @@
-// Metric Graphs' table: the list of the lines, a row each, and their
-// statistics. First the mark that removes a line, then its look, tick box and
-// name in one, every metric's figure for its video, and the statistics of the
-// metric selected.
+// Metric Graphs' statistics table: one row per series with a remove mark, swatch/checkbox/name,
+// aggregate score for every metric, and detailed statistics for the selected metric.
 #pragma once
 
 #include <QString>
@@ -22,50 +20,50 @@ class StatisticsTable final : public QTableWidget {
     Q_OBJECT
 
 public:
-    // What its columns are.
+    // Column schema configuration for the table.
     struct Columns {
-        std::vector<const MetricDefinition*> metrics;  // a column each, in this order
-        const MetricDefinition* selected = nullptr;    // the one whose statistics follow
-        std::optional<std::pair<int, int>> frames;     // a range's statistics, not the whole video's
-        bool named = true;                             // headings shown, not while nothing is scored
+        std::vector<const MetricDefinition*> metrics;  // Metric columns in display order
+        const MetricDefinition* selected = nullptr;    // Metric whose detailed statistics follow
+        std::optional<std::pair<int, int>> frames;     // Active frame range when filtered (nullopt = whole video)
+        bool named = true;                             // Show header labels (hidden when nothing is scored)
     };
-    // A metric's figure for a line's video: its mean or whole-video score.
+    // One metric's summary value for a series row (mean or whole-video score).
     struct Figure {
         std::optional<double> value;
-        long long identical = 0;  // its frames that score +inf, of `frames` scored
+        long long identical = 0;        // Frames scoring +inf out of `frames`
         long long frames = 0;
-        bool whole_video_only = false;  // none for a range of frames
+        bool whole_video_only = false;  // True when the metric has no sub-range score (e.g. CVVDP)
     };
     struct Row {
-        int line = 0;  // its series' id
+        int line = 0;  // Series ID
         LineStatistics statistics;
-        bool scored = false;  // whether it has the metric selected: else no statistics
-        QString shown;        // its name as shown, `statistics.label` its whole name
+        bool scored = false;            // True if the series has data for Columns::selected
+        QString shown;                  // Display label (possibly shortened); statistics.label holds the full name
         bool ticked = true;
         bool removable = false;
-        std::vector<Figure> figures{};  // of Columns::metrics
+        std::vector<Figure> figures{};  // Parallel to Columns::metrics
     };
 
     explicit StatisticsTable(QWidget* parent = nullptr);
 
-    // The headings alone; or all of it, the columns sized to it once.
+    // Updates headers alone, or rebuilds headers and all rows (measuring column widths once).
     void show_columns(const Columns& columns);
     void show_rows(const Columns& columns, const std::vector<Row>& rows);
-    // `line`'s row in another look, the rest of it as it is.
+    // Updates the color/dash swatch and label foreground for `line` in place.
     void set_look(int line, const VideoLook& look);
 
     std::optional<int> line_at(int row) const;
-    // The lines of the rows with a cell selected, in the table's order.
+    // Returns series IDs of all rows with any selected cell, in table order.
     std::vector<int> selected_lines() const;
-    // The first column of the selected metric's statistics.
+    // Returns the first column index of the selected metric's detailed statistics.
     int details_column() const { return details_column_; }
 
 signals:
-    // The place in Columns::metrics of a metric clicked, in its heading or a cell.
+    // Emitted with the index into Columns::metrics when a metric header or cell is clicked.
     void metric_clicked(int index);
     void look_clicked(int line);
     void remove_clicked(int line);
-    // The user ticked a line on or off.
+    // Emitted when the user toggles a series visibility checkbox.
     void line_ticked(int line, bool ticked);
 
 private:
@@ -78,9 +76,9 @@ private:
     void on_column_clicked(int column);
     void cap_height();
 
-    RemoveMarkDelegate* remove_marks_ = nullptr;  // the remove column's, moved to it as columns change
+    RemoveMarkDelegate* remove_marks_ = nullptr;  // Assigned to the trailing remove column (visually moved to 0)
     int details_column_ = 1;
-    bool filling_ = false;  // its edits are not the user's
+    bool filling_ = false;  // Suppresses itemChanged during programmatic table updates
 };
 
 }  // namespace vml::app

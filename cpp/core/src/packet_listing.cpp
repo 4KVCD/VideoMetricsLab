@@ -11,13 +11,12 @@ namespace vml {
 
 namespace {
 
-// ffprobe's -show_entries packet names, in the order show_packet prints
-// them, and the bits PacketListing::entries keeps for them.
+// ffprobe -show_entries packet field names in the order show_packet prints them;
+// bit i of the mask corresponds to packet_entries[i].
 constexpr std::array<std::string_view, 10> packet_entries{
     "stream_index", "pts", "pts_time", "dts", "dts_time", "duration", "duration_time", "size", "pos", "flags"};
 
-// Which of packet_entries `entries` names (bit i: packet_entries[i]);
-// nothing for a name the app does not write.
+// Maps entry names to a bitmask over packet_entries; returns nullopt if empty or unknown.
 std::optional<unsigned> entry_bits(const std::vector<std::string>& entries) {
     unsigned bits = 0;
     for (const std::string& entry : entries) {
@@ -33,9 +32,8 @@ std::optional<unsigned> entry_bits(const std::vector<std::string>& entries) {
     return bits == 0 ? std::nullopt : std::optional(bits);
 }
 
-// A time as print_time prints it: `ts` in the stream's time base, as "%f"
-// gives av_q2d(time base) * ts in the C locale; N/A for none, and for a
-// duration of 0.
+// Formats a timestamp in seconds ("%f" in C locale, matching ffprobe's print_time),
+// or "N/A" when unset (or 0 for a duration).
 void append_time(std::string& line, long long ts, const PacketFacts& packet, bool is_duration) {
     if ((!is_duration && ts == no_timestamp) || (is_duration && ts == 0)) {
         line += "N/A";
@@ -43,13 +41,13 @@ void append_time(std::string& line, long long ts, const PacketFacts& packet, boo
     }
     const double seconds = (static_cast<double>(packet.time_base_num) / static_cast<double>(packet.time_base_den)) *
                            static_cast<double>(ts);
-    std::array<char, 512> text{};  // room for any double's 6 decimals
+    std::array<char, 512> text{};  // large enough for any double formatted to 6 decimals
     const std::to_chars_result written =
         std::to_chars(text.data(), text.data() + text.size(), seconds, std::chars_format::fixed, 6);
     line.append(text.data(), written.ptr);
 }
 
-// A timestamp as print_ts prints it: N/A for none, and for a duration of 0.
+// Formats a raw timestamp (matching ffprobe's print_ts), or "N/A" when unset (or 0 for duration).
 void append_timestamp(std::string& line, long long ts, bool is_duration) {
     if ((!is_duration && ts == no_timestamp) || (is_duration && ts == 0)) {
         line += "N/A";
@@ -71,8 +69,8 @@ std::optional<PacketQuery> packet_query(const PacketListing& listing) {
     if (listing.read_intervals.empty()) {
         return query;
     }
-    // parse_read_interval: "[START]%[+][#]END" (a start with '+' is not
-    // written by the app)
+    // Parse ffprobe -read_intervals format: "[START]%[+][#]END"
+    // (relative starts with '+' are not used by the app).
     const std::string_view interval = listing.read_intervals;
     const std::size_t split = interval.find('%');
     if (split == std::string_view::npos) {
@@ -116,7 +114,7 @@ std::optional<PacketQuery> packet_query(const PacketListing& listing) {
 
 namespace {
 
-// packet_line, its entries given as entry_bits gives them.
+// Formats one packet line using the precomputed field bitmask from entry_bits().
 const std::string& write_line(const PacketFacts& packet, unsigned bits, bool compact, std::string& line) {
     line.clear();
     for (std::size_t i = 0; i < packet_entries.size(); i++) {
@@ -146,8 +144,8 @@ const std::string& write_line(const PacketFacts& packet, unsigned bits, bool com
             line += (packet.flags & packet_flag_corrupt) ? 'C' : '_';
         }
     }
-    // Its side data's list, none of whose entries is asked for: the list's
-    // separator alone (compact_print_section_header)
+    // Side data section with no requested fields prints only its trailing separator
+    // (matching ffprobe's compact_print_section_header).
     if (packet.side_data > 0) {
         line += compact ? '|' : ',';
     }
@@ -166,7 +164,7 @@ PacketsRead list_packets_here(const std::filesystem::path& path, const std::stri
     std::string why;
     PacketsRead read = PacketsRead::refused;
     if (const std::optional<PacketQuery> query = packet_query(listing)) {
-        const unsigned bits = *entry_bits(listing.entries);  // packet_query checked them
+        const unsigned bits = *entry_bits(listing.entries);  // already validated by packet_query()
         std::string line;
         read = software_list_packets(
             path, format_name, *query, stop,

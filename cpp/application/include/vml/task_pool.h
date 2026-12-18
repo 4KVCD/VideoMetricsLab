@@ -1,8 +1,6 @@
-// A few threads for work that mostly waits on other programs (ffprobe,
-// FFmpeg): the process's video reads (video_reader.h) and the window's other
-// requests (session.h's work). Tasks queued `now` are always taken before
-// those queued `later`, whoever queued them, so that one batch's rate samples
-// never hold up another's reads.
+// Priority thread pool for I/O-bound subprocess work (ffprobe/FFmpeg) shared by
+// VideoReader and Session::work(). `now` tasks always preempt `later` tasks so
+// background scans never starve interactive probes or frame steps.
 #pragma once
 
 #include <condition_variable>
@@ -19,30 +17,26 @@ namespace vml {
 class TaskPool {
 public:
     enum class When {
-        first,  // before every task queued, now or later (ending a cancelled batch)
+        first,  // Front of the `now` queue (e.g., finalizing a cancelled batch).
         now,
         later,
     };
 
-    // Up to `threads` threads, started as tasks come and kept until the pool
-    // goes. Of them, at most `most_later` run tasks queued `later` at once:
-    // with fewer than `threads`, a task queued `now` finds a thread free
-    // however many later ones (long reads) are queued.
+    // Spawns up to `threads` workers lazily. At most `most_later` threads run
+    // `later` tasks concurrently, reserving the rest for urgent `now` work.
     explicit TaskPool(std::size_t threads, std::size_t most_later = SIZE_MAX);
     TaskPool(const TaskPool&) = delete;
     TaskPool& operator=(const TaskPool&) = delete;
-    // Runs every task still queued (and those they queue), then ends the
-    // threads: something may be waiting for one.
+    // Drains all queued tasks before joining workers.
     ~TaskPool();
 
-    // Queues `task`. Any thread, a task of the pool's too. A task that throws
-    // is logged and stops nothing.
+    // Enqueues `task`. Thread-safe (including from pool workers). Exceptions
+    // thrown by `task` are logged and swallowed.
     void submit(std::function<void()> task, When when);
 
 private:
     void work();
-    // The queued tasks a thread may take now: every `now` one, and the
-    // `later` ones up to most_later_ running. Under mutex_.
+    // Number of queued tasks eligible to start immediately. Caller holds mutex_.
     std::size_t startable() const;
 
     const std::size_t most_threads_;
@@ -52,7 +46,7 @@ private:
     std::condition_variable wake_;
     std::deque<std::function<void()>> now_;
     std::deque<std::function<void()>> later_;
-    std::size_t waiting_ = 0;  // threads waiting for a task
+    std::size_t waiting_ = 0;  // Idle worker threads waiting on wake_.
     bool ending_ = false;
     std::vector<std::thread> threads_;
 };

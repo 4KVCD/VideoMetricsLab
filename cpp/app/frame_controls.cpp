@@ -352,17 +352,9 @@ void FrameControls::reset_range_boxes() {
 }
 
 void FrameControls::refresh_range_boxes(BoxBounds bounds) {
-    // The range boxes bounded by the graph's frames, widened to their own
-    // ends, so that an end is shown as chosen even where the lines drawn stop
-    // short of it. Each box's ends are read before setRange, which clamps the
-    // value, and each box's "—" is its own lowest value, which moves with the
-    // graph's first frame.
-    //
-    // setRange also stops the repeat of an arrow held down on the box, so it
-    // runs only where the bounds change; after a box's own step
-    // (BoxBounds::keep_wider) not even where they would only narrow, as they
-    // do while an end beyond the graph's frames is stepped back towards
-    // them. Both boxes always have the same bounds.
+    // Keep spinbox bounds wide enough for both [lo_, hi_] and any out-of-range user endpoints.
+    // Skip setRange() when bounds are already sufficient during BoxBounds::keep_wider so holding
+    // a spinbox arrow button doesn't cancel Qt's auto-repeat.
     std::array<QSpinBox*, 2> boxes{range_start_spin, range_end_spin};
     std::array<std::optional<int>, 2> ends;
     if (range_) {

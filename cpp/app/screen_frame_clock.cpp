@@ -33,9 +33,8 @@ ScreenFrameClock::ScreenFrameClock(QObject* parent) : QObject(parent) {}
 
 #ifdef Q_OS_WIN
 
-// QWindow::requestUpdate is no use here: for a window of widgets on Windows it
-// is a 5 ms timer. DwmFlush returns at the desktop compositor's next pass, and
-// blocks, so it gets a thread of its own.
+// On Windows, QWindow::requestUpdate() on a widget window falls back to a 5 ms timer.
+// Wait on DwmFlush() on a dedicated thread to sync with the DWM compositor instead.
 
 ScreenFrameClock::~ScreenFrameClock() {
     {
@@ -76,12 +75,12 @@ void ScreenFrameClock::wait_for_frames() {
 
 #else
 
-// On macOS, Qt's update requests come from the screen's display link.
+// On macOS/Linux, QWindow::requestUpdate() hooks into the display link / compositor.
 ScreenFrameClock::~ScreenFrameClock() = default;
 
 void ScreenFrameClock::request_frame(QWindow* window) {
     if (window != nullptr) {
-        window->installEventFilter(this);  // installed once, however often asked
+        window->installEventFilter(this);  // Idempotent; Qt avoids duplicate filters
         window->requestUpdate();
     }
 }

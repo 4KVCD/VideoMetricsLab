@@ -25,8 +25,7 @@ constexpr char separator = '\\';
 constexpr char separator = '/';
 #endif
 
-// A path's text with every separator the platform's, and none at its end
-// (but a root's own: "C:\", "/").
+// Normalizes separators to platform native and strips trailing separators (keeping roots "C:\", "/").
 std::string path_text_of(const std::filesystem::path& path) {
     std::string text = platform::path_text(path);
 #ifdef _WIN32
@@ -38,7 +37,7 @@ std::string path_text_of(const std::filesystem::path& path) {
     return text;
 }
 
-// A text as names are compared: on Windows, case folded.
+// Normalizes a path string for comparison (case-folded on Windows, exact on POSIX).
 std::string compared(std::string_view text) {
 #ifdef _WIN32
     return case_folded(text);
@@ -58,8 +57,7 @@ std::optional<std::filesystem::path> relocated_path(const std::filesystem::path&
     if (folder.empty() || target.empty() || text.size() < folder.size()) {
         return std::nullopt;
     }
-    // The whole of `from`'s names: the path is it, or goes on with a separator
-    // (or `from` is a root, ending in one).
+    // Require a full path-component boundary after `from`.
     const bool whole = text.size() == folder.size() || text[folder.size()] == separator ||
                        folder.back() == separator;
     if (!whole || compared(text.substr(0, folder.size())) != compared(folder)) {
@@ -75,8 +73,7 @@ std::optional<std::filesystem::path> relocated_path(const std::filesystem::path&
 }
 
 bool PlannedRelocation::verified() const {
-    // A test video that follows the reference moves only with it, the
-    // reference then checked like any file.
+    // A resolution-test side follows its reference and is verified whenever the reference is.
     const auto ok = [](const RelocationSide& side) {
         return !side.moves || side.check == RelocationCheck::same_file ||
                side.check == RelocationCheck::follows_reference;
@@ -86,8 +83,8 @@ bool PlannedRelocation::verified() const {
 
 namespace {
 
-// Where a saved path is under the folder TO, for the folder FROM: as
-// relocated_path, both folders absolute.
+// Maps saved paths from `from_folder` to `to_folder` using absolute paths (and symlink
+// resolution fallback on POSIX).
 class RelocationPaths {
 public:
     RelocationPaths(const std::filesystem::path& from_folder, const std::filesystem::path& to_folder)
@@ -117,21 +114,16 @@ private:
     std::filesystem::path from_;
     std::filesystem::path to_;
 #ifndef _WIN32
-    // On macOS and Linux the current folder is read with its links resolved
-    // (getcwd gives /private/var for macOS's /var), so a relative FROM, or one
-    // spelt through a link the saved paths did not take (/tmp against
-    // /private/tmp), matches no saved path as typed: a path that does not
-    // match is tried again with both sides resolved (identity_path), once for
-    // each saved folder. Not on Windows, whose absolute() keeps the text as
-    // typed, and where resolving a share that is gone can block for seconds.
-    // Declared after from_, so made from it.
+    // On macOS/Linux, getcwd resolves symlinks (e.g. /var -> /private/var), so if an exact
+    // prefix match fails, retry with canonicalized parent folders (cached per folder).
+    // Skipped on Windows where absolute() preserves typed paths and resolving offline shares stalls.
+    // Declared after from_ because its initializer depends on from_.
     std::filesystem::path resolved_from_ = from_.empty() ? from_ : identity_path(from_);
     std::map<std::string, std::filesystem::path> resolved_folders_;
 #endif
 };
 
-// The saved comparisons with a file that moves to TO, each side's new path
-// (not checked yet). Nothing where `cancel` stopped it.
+// Collects comparisons affected by moving `from` -> `to` (unverified); returns empty on cancel.
 std::vector<PlannedRelocation> plan_moves(const std::vector<SavedComparison>& saved, RelocationPaths& paths,
                                           const CancelToken& cancel) {
     std::vector<PlannedRelocation> plan;
@@ -144,10 +136,8 @@ std::vector<PlannedRelocation> plan_moves(const std::vector<SavedComparison>& sa
         planned.label = comparison.label;
         for (auto [side, path] : {std::pair(&planned.reference, &comparison.source),
                                   std::pair(&planned.test, &comparison.distorted)}) {
-            // A resolution test's test video is the reference scaled, with no
-            // file of its own: its path is made from the reference's new one,
-            // as a new test's would be. Known from what its context.json saved,
-            // read only where the reference moves (the index does not keep it).
+            // Resolution tests have a synthetic distorted path derived from the reference;
+            // update it automatically whenever the reference moves.
             if (side == &planned.test && planned.reference.moves) {
                 const std::optional<std::pair<ComparisonResult, std::string>> context =
                     saved_comparison(comparison.folder);
@@ -173,24 +163,21 @@ std::vector<PlannedRelocation> plan_moves(const std::vector<SavedComparison>& sa
     return plan;
 }
 
-// Whether a side is checked against its file at the new path: it moves, and
-// not only as its reference does.
+// True if `side` moves to a real target file that must be verified on disk.
 bool checked(const RelocationSide& side) {
     return side.moves && side.check != RelocationCheck::follows_reference;
 }
 
-// A new file as it was read, with its identity then.
+// Sampled hash and file identity captured for a relocation target path.
 struct NewFile {
     std::optional<std::string> hash;
     std::string identity;
 };
 
-// The new files of the sides checked, by path text: each read once (a
-// reference is often shared by many).
+// Deduplicated map of relocation target paths -> NewFile (references are often shared).
 using NewFiles = std::map<std::string, NewFile>;
 
-// What a relocation's plan has done of its work (each new file hashed, each
-// side checked), told to `report` as it goes.
+// Tracks progress across hashing unique target files and verifying comparison sides.
 struct RelocationProgress {
     const std::function<void(int, int)>& report;
     int total = 0;
@@ -202,7 +189,7 @@ struct RelocationProgress {
     }
 };
 
-// Each new file hashed. Whether it got to the end (not cancelled).
+// Computes sampled hashes for all target files; returns false if cancelled.
 bool hash_new_files(NewFiles& files, const CancelToken& cancel, RelocationProgress& progress) {
     for (auto& [text, read] : files) {
         if (cancel.cancelled()) {
@@ -211,7 +198,7 @@ bool hash_new_files(NewFiles& files, const CancelToken& cancel, RelocationProgre
         std::error_code error;
         const std::filesystem::path file = platform::path_from_text(text);
         if (std::filesystem::is_regular_file(file, error)) {
-            // A file written while it is read is no file to vouch for.
+            // Reject files whose identity changed mid-hash (actively being written).
             const std::string before = file_identity(file);
             read.hash = sampled_file_hash(file);
             read.identity = file_identity(file);
@@ -224,9 +211,8 @@ bool hash_new_files(NewFiles& files, const CancelToken& cancel, RelocationProgre
     return true;
 }
 
-// Each side checked against its new file (its size and time, or its whole
-// stream read: as long as the file takes). Whether it got to the end (not
-// cancelled).
+// Verifies each moving side against its target file's sampled hash and stream confirmation.
+// Returns false if cancelled.
 bool check_sides(std::vector<PlannedRelocation>& plan, const NewFiles& files, const CancelToken& cancel,
                  RelocationProgress& progress) {
     for (PlannedRelocation& planned : plan) {
@@ -242,10 +228,8 @@ bool check_sides(std::vector<PlannedRelocation>& plan, const NewFiles& files, co
                           : recorded.empty()   ? RelocationCheck::not_recorded
                           : *found != recorded ? RelocationCheck::different_file
                                                : RelocationCheck::same_file;
-            // The same samples: the same file only by the lookups' rule (its
-            // size and time, or its stream, read here: counted), as a file
-            // changed between them keeps them. Its stream another: another
-            // file.
+            // Sampled hash matched; confirm full file/stream identity (sampled hashes alone
+            // can miss edits between sample points).
             if (side->check == RelocationCheck::same_file) {
                 const std::optional<bool> same = saved_file_confirmed(planned.folder, reference, side->to, cancel);
                 if (cancel.cancelled()) {
@@ -309,7 +293,7 @@ std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation
         if (progress) {
             progress(tried++, static_cast<int>(folders.size()));
         }
-        // Still the files the preview read: one replaced since is not vouched for.
+        // Re-check file identity right before rewriting in case the target changed since planning.
         const auto unchanged = [](const RelocationSide& side) {
             return !side.moves || side.check == RelocationCheck::follows_reference ||
                    file_identity(side.to) == side.identity;

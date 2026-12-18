@@ -14,8 +14,8 @@ std::filesystem::path ResolvedPaths::resolved(const std::filesystem::path& path)
             return kept->second;
         }
     }
-    // Resolved unlocked: another thread's path is not held up by this one's
-    // disk. Two threads may resolve the same path at once; both find the same.
+    // Resolve outside the lock so a slow disk/share does not block other threads.
+    // Concurrent lookups for the same path are harmless and produce the same result.
     std::filesystem::path found = resolve_(path);
     const std::lock_guard lock(mutex_);
     if (kept_.size() >= most_kept) {

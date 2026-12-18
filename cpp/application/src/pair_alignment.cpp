@@ -15,18 +15,19 @@ namespace {
 
 const app_log::Logger logger("vml.pair_alignment");
 
-// Whether the test may be a sample of the reference from anywhere in it (find_in_reference), with no place given.
+// Returns true when `test` is short enough to search across the entire
+// reference (find_in_reference) without an explicit `center` hint.
 bool may_be_searched(const PairAlignmentRequest& request) {
     return !request.center && may_be_a_sample(request.reference.fps > 0 ? request.reference.fps : request.test.fps,
                                               request.reference.estimated_frame_count(),
                                               request.test.estimated_frame_count(), request.options);
 }
 
-// The version of the search for a test in the whole reference: a pair it may be made for is filed by it, so that an
-// answer of another search (a scene's first place of two, "not found" by fewer looks) is not used.
+// Cache version for full-reference sample searches; bump to invalidate stale
+// search results when the search algorithm changes.
 constexpr int sample_search_version = 2;
 
-// The key the pair's result is saved under; empty where a file cannot be read.
+// Builds the alignment cache key; returns empty if either file cannot be hashed.
 std::string key_of(const PairAlignmentRequest& request) {
     const std::optional<std::string> reference = sampled_file_hash(request.reference.path);
     const std::optional<std::string> test = sampled_file_hash(request.test.path);
@@ -34,7 +35,7 @@ std::string key_of(const PairAlignmentRequest& request) {
         return {};
     }
     const std::string key = alignment_key(*reference, *test, request.crops, request.options);
-    if (request.center) {  // a place given is part of the question: its answer is filed apart from the plain search's
+    if (request.center) {  // Include explicit search center in the cache key.
         return key + "-at" + std::to_string(*request.center);
     }
     return may_be_searched(request) ? key + "-search" + std::to_string(sample_search_version) : key;
@@ -79,10 +80,9 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             return taken(*saved, request, true);
         }
     }
-    // Which GPU decoders FFmpeg has: the first asking starts FFmpeg (~0.3 s), and is remembered for the run. The black
-    // bars are found with the same decoders as the reads, as a run finds them with its own: the GPU's frames are
-    // downloaded and match software's bit for bit (alignment_decoders keeps only exact decoding), so the boxes are the
-    // same.
+    // Probe GPU decoders once (~0.3 s, then cached). alignment_decoders only
+    // selects bit-exact hardware decoders, so black-bar detection and alignment
+    // produce identical frames to software decoding.
     AlignmentDecoders decoders;
     if (request.gpu_decode) {
         try {
@@ -123,12 +123,12 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
     } else {
         alignment = align_at(request.center.value_or(0), progress);
     }
-    // (an answer for want of an index is no answer: asked again)
+    // Do not cache inconclusive results caused by a missing container index.
     if (request.save && !key.empty() && alignment.not_ruled_out != Alignment::NotRuledOut::no_index) {
         try {
             save_alignment(request.saved_folder, key, alignment);
         } catch (const std::exception& error) {
-            // Found all the same: only the next check of this pair does it again.
+            // Non-fatal: the alignment still succeeds, it just will not be cached.
             logger.warning(std::string("The alignment could not be saved: ") + error.what());
         }
     }

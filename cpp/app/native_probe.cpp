@@ -8,8 +8,7 @@
 namespace vml::app {
 
 const std::string& probe_decoder_whitelist() {
-    // A function's static: made once, safely, by whichever of the decoder's
-    // and the soundtrack's threads asks first.
+    // Function-local static initializes thread-safely on first call.
     static const std::string whitelist = [] {
         std::string names;
         void* iterator = nullptr;
@@ -33,7 +32,7 @@ MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& p
     if (format == nullptr) {
         return {Step::out_of_memory, AVERROR(ENOMEM)};
     }
-    // Freed with the context, also after a failed avformat_open_input.
+    // Owned by `format` and freed on avformat_close_input() / failed open.
     format->codec_whitelist = av_strdup(probe_decoder_whitelist().c_str());
     if (format->codec_whitelist == nullptr) {
         return {Step::out_of_memory, AVERROR(ENOMEM)};

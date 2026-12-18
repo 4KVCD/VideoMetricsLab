@@ -1,9 +1,6 @@
-// The window's export writing: given the results chosen (the window chooses
-// them, window_exports.cpp), asks where they go, makes their files and
-// writes them off the window's thread (FileWrites), and says how it went on
-// the indicator (export_indicator.h). No export opens a window, for success
-// or failure. It reads no rows, tabs or run: Settings, the dialogs, the
-// writes, the indicator and the graph exports' queue (export_queue.h) only.
+// Orchestrates file and archive exports from chosen comparison items: prompts for paths, waits
+// for bitrate data when needed, builds files on FileWrites' background thread, and reports status
+// to ExportIndicator without modal completion dialogs.
 #pragma once
 
 #include <QString>
@@ -80,78 +77,43 @@ public:
     };
     explicit Exports(Parts parts);
 
-    // Says how an export went on the indicator (its show_outcome).
+    // Reports outcome to the indicator and logs failures.
     void report(const ExportOutcome& outcome, bool begun_before = false);
-    // Writes an export off the window's thread, the indicator saying
-    // "Saving..." until `write` has run, then the files it gives, or why it
-    // failed. `quiet` (the after-run export): only a failure is said.
-    // `note`: what the files were made by (the weak segments' starting
-    // condition), said plainly with them (or, quiet, alone), fading as they do.
-    // `lacking`: what they lack (a video's bitrate graph), said with them
-    // too; quiet, with `note`, kept until clicked: nobody watches a run's
-    // export as it is written. `begun_before`: "Saving..." was said as it
-    // began (ExportQueue's), so a failure said since is not its: it stays.
+    // Runs `write` on FileWrites and reports result to ExportIndicator (`quiet`: silent on success
+    // unless `note`/`lacking` is set; `begun_before`: preserves newer failures on the indicator).
     void submit(const QString& description, std::function<QStringList()> write, bool quiet = false,
                 const QString& note = {}, const QString& lacking = {}, bool begun_before = false);
-    // What every tab's save buttons save by: the export folder and Settings'
-    // Quick saves formats, read at each save; their files made and written
-    // on the writes (written_by), the indicator saying "Saving..." until
-    // they are.
+    // Returns a QuickSaves helper bound to current export folder, quick formats, and FileWrites.
     QuickSaves quick_saves();
 
-    // Saves `document` (Export results', prepared once the bitrate of
-    // `files` is read: bitrate_files_of, and made as it is written) in
-    // Settings' Quick saves formats, into the export folder, named after
-    // `name`: a save button's results.
     void quick_save_results(PrepareDocument document, std::vector<std::filesystem::path> files, const QString& name);
-    // The score summary (score_summary.h) of `items` at one click, in the
-    // quick saves' formats, with the columns Settings > Saved Results ticks.
     void quick_save_score_summary(std::vector<ExportItem> items, const QString& name);
-    // Saves `items` as run files (.metrics.json), with their files' bitrate
-    // statistics: one where the user says, several into a folder, each
-    // named after it.
     void save_run_files(const std::vector<ExportItem>& items);
 
-    // What an export holds, by Settings' Exports include: for one video, its
-    // results (alone in the document) and its weak segments; for several,
-    // the run's results document and their weak segments report; and the
-    // graphs, of each (and all together, with several). Named after `name`.
+    // Prepared export contents based on Settings' Exports include (files, per-frame writers, graphs).
     struct Plan {
         std::vector<BundleVideo> videos;
         std::filesystem::path reference;
         std::vector<BundleFile> files;
-        std::vector<FrameFiles> frames;  // made as they are written
+        std::vector<FrameFiles> frames;
         bool graphs = false;
         bool several = false;
         QString name;
-        SavedBitrates saved_bitrate{};  // PendingBundle's (export_queue.h)
-        QString note{};                 // the weak segments' starting condition, said once saved (submit)
-        // The files whose bitrate the results and score summary report
-        // (bitrate_files_of), and what prepares `files` and `frames` once it
-        // is read, made as they are written (both empty until then); neither
-        // where it has neither (export_files_report).
+        SavedBitrates saved_bitrate{};
+        QString note{};
         std::vector<std::filesystem::path> bitrate_files{};
         PrepareFiles prepare{};
     };
-    // `saved_folders`: each video's saved comparison, in their order, where
-    // any (Saved Results'), whose files' bitrate is as saved with it.
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
               const PrepareDocument& document, const SegmentRules& rules, bool several,
               const QString& name, std::vector<std::optional<std::filesystem::path>> saved_folders = {});
-    // Saves `plan` as Settings' Exports include say (a .zip file, or loose
-    // files): where a dialog asks, or into `folder` (the Export panel's, or
-    // the after-run export's), its names numbered where taken. `automatic`:
-    // the after-run export, which says nothing unless it fails.
+    // Writes `plan` as a zip or loose files (prompting if `folder` is empty; numbering if given).
     void save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic = false);
-    // The bitrate the graphs of saved comparisons draw for their files that
-    // are not those their scores were saved for (gone, or another file there
-    // now): as it was saved with them (graph_bundle.h's saved_bitrates;
-    // `videos` and `folders` in the same order).
+    // Resolves saved bitrates for saved-comparison videos whose files on disk moved or changed.
     SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector<std::filesystem::path>& folders,
                                  const std::filesystem::path& reference) const;
 
-    // An Export menu's kind, of `set`: every kind but `contents` (the
-    // archive, which the window makes from its own choice).
+    // Handles a specific Export menu action (all kinds except Export::contents).
     void export_as(SavedResultsPanel::Export kind, const ExportSet& set);
 
 private:

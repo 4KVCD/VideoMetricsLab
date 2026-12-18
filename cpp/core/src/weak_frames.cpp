@@ -21,17 +21,15 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// Calls `visit` with `order`'s items in the order `before` sorts them, until
-// it returns false. They are sorted only as far as they are visited: a chunk
-// at a time (the first `chunk` of the rest picked out by nth_element, then
-// sorted), each chunk twice the last. worst_frames visits the worst few
-// hundred samples of a film's hours of frames, not all of them.
+// Incrementally visits indices in `order` sorted by `before`, stopping when `visit` returns
+// false. Uses geometrically growing nth_element + sort chunks so worst_frames() only sorts
+// the worst few hundred frames instead of sorting an entire feature-length timeline.
 template <typename Before, typename Visit>
 void visit_in_order(std::vector<std::size_t>& order, std::size_t chunk, const Before& before, const Visit& visit) {
     for (std::size_t sorted = 0; sorted < order.size(); chunk *= 2) {
         const auto from = order.begin() + static_cast<std::ptrdiff_t>(sorted);
         const auto to = from + static_cast<std::ptrdiff_t>(std::min(order.size() - sorted, chunk));
-        std::nth_element(from, to, order.end(), before);  // no effect where `to` is the end
+        std::nth_element(from, to, order.end(), before);  // No-op when `to == end`.
         std::sort(from, to, before);
         for (auto item = from; item != to; ++item) {
             if (!visit(*item)) {
@@ -48,7 +46,7 @@ bool inside(int frame, std::span<const FrameInterval> ranges) {
            });
 }
 
-// The conditions' metrics, each once, in the conditions' order.
+// Deduplicated metric keys from `rules.conditions`, preserving order of first appearance.
 std::vector<std::string> condition_keys(const SegmentRules& rules) {
     std::vector<std::string> keys;
     for (const WeakCondition& condition : rules.conditions) {
@@ -59,8 +57,7 @@ std::vector<std::string> condition_keys(const SegmentRules& rules) {
     return keys;
 }
 
-// The frames `begin` to `end` where `condition` holds for `samples` (1),
-// as weak_segments describes.
+// Builds a per-frame [begin, end] boolean mask marking frames where `condition` holds.
 std::vector<char> weak_mask(const ScoreSamples& samples, const WeakCondition& condition, int begin, int end) {
     std::vector<char> mask(static_cast<std::size_t>(end - begin + 1), 0);
     const auto mark = [&mask, begin, end](int from, int to) {
@@ -77,7 +74,7 @@ std::vector<char> weak_mask(const ScoreSamples& samples, const WeakCondition& co
         if (samples.per_second) {
             mark(samples.frame[i], next_exists ? samples.frame[i + 1] - 1 : end);
         } else if (next_exists && condition.is_weak(samples.values[i + 1])) {
-            mark(samples.frame[i], samples.frame[i + 1] - 1);  // and the unscored frames up to the next
+            mark(samples.frame[i], samples.frame[i + 1] - 1);  // Fill unscored subsampled gap between weak frames.
         } else {
             mark(samples.frame[i], samples.frame[i]);
         }
@@ -85,16 +82,14 @@ std::vector<char> weak_mask(const ScoreSamples& samples, const WeakCondition& co
     return mask;
 }
 
-// `key`'s scores within `segment`: the samples on its frames, and a
-// per-second sample whose second overlaps it. The samples are in frame
-// order, so only those from the segment's start are read (a run with
-// thousands of segments stays linear).
+// Computes min/max/mean for `key` over `segment` (including overlapping per-second windows).
+// Uses binary search on sorted frame indices so scanning many segments stays linear.
 SegmentMetric segment_metric(const ScoreSamples& samples, const std::string& key, const WeakSegment& segment) {
     auto from = samples.per_second
                     ? std::upper_bound(samples.frame.begin(), samples.frame.end(), segment.first_frame)
                     : std::lower_bound(samples.frame.begin(), samples.frame.end(), segment.first_frame);
     if (samples.per_second && from != samples.frame.begin()) {
-        --from;  // the second the segment starts in
+        --from;  // Include the per-second window that started before segment.first_frame.
     }
     std::vector<double> scores;
     for (auto i = static_cast<std::size_t>(from - samples.frame.begin());
@@ -172,8 +167,7 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
     if (order.empty() || count == 0) {
         return {};
     }
-    // Worst first; equal scores in frame order, as a stable sort of the
-    // frames leaves them.
+    // Sort worst score first, breaking ties by ascending frame order.
     const bool high_is_worse = direction == MetricDirection::lower_is_better;
     const auto worse = [&samples, high_is_worse](std::size_t a, std::size_t b) {
         const float score_a = samples.values[a];
@@ -183,14 +177,12 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
         }
         return a < b;
     };
-    // A dip's reach: 1 s, or the samples' step where it is longer. The
-    // small margin keeps samples exactly one step apart within reach.
+    // Minimum separation between distinct dips: 1 s or one sample step (with epsilon for rounding).
     const double step = size > 1 ? (samples.time[size - 1] - samples.time[0]) / static_cast<double>(size - 1) : 0.0;
     const double reach = std::max(1.0, step) + 1e-6;
 
-    // The times the dips found so far cover, as disjoint start -> end
-    // spans. A sample within reach of a span joins it (and merges every
-    // span it reaches); one out of reach of all is the worst of a new dip.
+    // Disjoint [start, end] time intervals covered by dips found so far. Any sample within
+    // `reach` of an existing interval extends/merges it; an isolated sample starts a new dip.
     std::map<double, double> covered;
     std::vector<WorstFrame> found;
     visit_in_order(order, std::max<std::size_t>(1024, 64 * count), worse, [&](std::size_t i) {
@@ -202,7 +194,7 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
         while (after != covered.begin()) {
             const auto span = std::prev(after);
             if (span->second < time - reach) {
-                break;  // the spans before it end earlier still
+                break;  // Earlier intervals end even sooner.
             }
             start = std::min(start, span->first);
             end = std::max(end, span->second);
@@ -230,7 +222,7 @@ std::optional<WeakCondition> parse_weak_condition(std::string_view text) {
     if (at == std::string_view::npos || at == 0 || at + 1 >= text.size()) {
         return std::nullopt;
     }
-    // python_float, not std::from_chars: macOS's library has from_chars for a double only from macOS 26.
+    // Use python_float() rather than std::from_chars (floating-point from_chars requires macOS 26+).
     const std::optional<double> threshold = python_float(text.substr(at + 1));
     if (!threshold || !std::isfinite(*threshold)) {
         return std::nullopt;
@@ -308,9 +300,8 @@ std::optional<WeakCondition> starting_condition_for(const std::vector<WeakCondit
     return metric != nullptr ? std::optional(default_weak_condition(*metric)) : std::nullopt;
 }
 
-// The metric whose bands or limit `metric` is judged by: a plane its
-// metric's (VMAF Y, VMAF YUV's), and one without bands that runs on
-// another's scale that one's (bands_of: MS-SSIM SSIM's).
+// Returns the metric definition supplying thresholds/limits for `metric`
+// (planes inherit their parent metric; metrics with bands_of inherit that reference metric).
 static const MetricDefinition& judged_as(const MetricDefinition& metric) {
     const MetricDefinition& whole = metric.is_plane() ? metric_definition(metric.plane_of) : metric;
     return whole.bands_of.empty() ? whole : metric_definition(whole.bands_of);
@@ -321,11 +312,11 @@ WeakCondition default_weak_condition(const MetricDefinition& metric) {
     const MetricDefinition& judged = judged_as(metric);
     const char worse = judged.direction == MetricDirection::lower_is_better ? '>' : '<';
     for (const Threshold& band : judged.thresholds) {
-        if (band.comparison == worse) {  // the mildest of the bands on the bad side
+        if (band.comparison == worse) {  // Pick the mildest bad-side threshold band.
             return {key, worse, band.value};
         }
     }
-    return {key, worse, judged.weak_limit.value()};  // each has one: AddingAMetric's test
+    return {key, worse, judged.weak_limit.value()};  // Every metric without bands defines weak_limit (tested in AddingAMetric).
 }
 
 SegmentRules scored_rules(const MetricResultSet& results, const SegmentRules& rules,
@@ -345,11 +336,11 @@ SegmentRules scored_rules(const MetricResultSet& results, const SegmentRules& ru
 
 std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const SegmentRules& rules, double fps,
                                        int last_frame) {
-    // The frame axis: from the first scored frame to the run's last.
+    // Determine active frame axis from earliest scored frame through `last_frame`.
     std::vector<std::pair<const WeakCondition*, ScoreSamples>> scored;
     int begin = last_frame;
     for (const WeakCondition& condition : rules.conditions) {
-        // One on a metric with no scores is left out, as scored_rules does.
+        // Ignore conditions on unscored metrics (matching scored_rules()).
         if (const std::optional<ScoreSamples> samples = score_samples(results, condition.key);
             samples && !samples->frame.empty()) {
             scored.emplace_back(&condition, *samples);
@@ -360,8 +351,7 @@ std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const Seg
         return {};
     }
     std::vector<char> weak;
-    // Each condition's own frames, kept to say which made each segment weak
-    // (none for a condition on a metric without scores).
+    // Retain per-condition masks to report which conditions triggered each segment.
     std::vector<std::vector<char>> masks(rules.conditions.size());
     for (const auto& [condition, samples] : scored) {
         const std::vector<char> mask = weak_mask(samples, *condition, begin, last_frame);
@@ -375,7 +365,7 @@ std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const Seg
         }
     }
 
-    // The runs of weak frames inside the ranges, merged across short gaps.
+    // Extract contiguous weak runs inside `rules.ranges`, merging gaps <= merge_frames.
     std::vector<WeakSegment> segments;
     for (int frame = begin; frame <= last_frame; ++frame) {
         if (!weak[static_cast<std::size_t>(frame - begin)] || !inside(frame, rules.ranges)) {
@@ -413,8 +403,7 @@ std::vector<WeakSegment> weak_segments(const ComparisonResult& result, const Seg
     return weak_segments(result.metric_results, rules, result.fps, last_compared_frame(result));
 }
 
-// The samples are in frame order (score_at relies on it too), so the first is
-// found by a binary search, and the scan stops after the segment's last frame.
+// Finds the worst single sample inside `segment` via binary search on sorted frame indices.
 std::optional<WorstFrame> segment_worst(const ScoreSamples& samples, bool highest_is_worst,
                                         const WeakSegment& segment) {
     std::optional<WorstFrame> worst;
@@ -514,8 +503,7 @@ Json segments_summary_json(const ComparisonResult& result, const SegmentRules& r
         frames += segment.frames();
         seconds += segment.end_time - segment.start_time;
     }
-    // The frames the segments could have held: those compared, or those of
-    // them inside the ranges.
+    // Total candidate frames: full compared range, or the intersection with `rules.ranges`.
     const long long last = last_compared_frame(result);
     const long long first = last - result.compared_frame_count + 1;
     long long counted = result.compared_frame_count;
@@ -594,7 +582,7 @@ std::string segments_csv(const std::vector<WeakSegment>& segments, const Segment
 
 namespace {
 
-// The metrics `results` has scores of, in the registry's order, with them.
+// Returns all metrics present in `results` along with their ScoreSamples, in registry order.
 std::vector<std::pair<std::string, ScoreSamples>> scored_metrics(const MetricResultSet& results) {
     std::vector<std::pair<std::string, ScoreSamples>> scored;
     for (const MetricDefinition& definition : metrics()) {
@@ -654,7 +642,7 @@ namespace {
 
 using EveryMetricsWorst = std::vector<std::pair<std::string, std::vector<WorstFrame>>>;
 
-// Each scored metric's worst frames of `dips` dips, in the registry's order.
+// Computes worst-frame dips for every scored metric, in registry order.
 EveryMetricsWorst every_metrics_worst(const MetricResultSet& results, std::size_t dips) {
     EveryMetricsWorst every;
     for (const auto& [key, samples] : scored_metrics(results)) {
@@ -663,7 +651,7 @@ EveryMetricsWorst every_metrics_worst(const MetricResultSet& results, std::size_
     return every;
 }
 
-// The reports of `every` metric's worst frames.
+// Builds the multi-metric worst-frames JSON report.
 Json report_json(const MetricResultSet& results, const EveryMetricsWorst& every, std::size_t dips) {
     Json list = Json::array();
     for (const auto& [key, worst] : every) {
@@ -737,7 +725,7 @@ Json segments_report_json(const std::vector<SegmentsReportVideo>& videos, const 
 std::string segments_report_csv(const std::vector<SegmentsReportVideo>& videos, const SegmentRules& rules) {
     SegmentRules without_ranges = rules;
     without_ranges.ranges.clear();
-    // segments_csv's header and rows, each row led by the video's cells.
+    // Prepend video/reference columns to each row of segments_csv().
     const std::string header = segments_csv({}, without_ranges);
     std::string text = std::string(utf8_bom) + "video,reference," + header;
     for (const SegmentsReportVideo& video : videos) {

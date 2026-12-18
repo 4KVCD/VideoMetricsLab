@@ -12,8 +12,8 @@ namespace {
 
 bool has_magic(std::string_view text) { return text.find_first_of("*?[") != std::string_view::npos; }
 
-// The first character of UTF-8 text. A byte that starts no whole sequence is
-// a character of its own: a name on Linux need not be UTF-8.
+// Returns the first UTF-8 code point in `text`, falling back to a single byte for invalid UTF-8
+// (filenames on Linux are not required to be valid UTF-8).
 std::string_view first_character(std::string_view text) {
     const auto lead = static_cast<unsigned char>(text.front());
     const std::size_t length = lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
@@ -28,8 +28,8 @@ std::string_view first_character(std::string_view text) {
     return text.substr(0, length);
 }
 
-// Whether a character is in the set of a [seq]: its characters, and ranges
-// such as a-z. (UTF-8 text sorts in the order of its code points.)
+// Returns true if `character` matches a bracket-expression body `set` (individual characters or
+// ranges like `a-z`; UTF-8 byte order matches Unicode code-point order).
 bool in_character_set(std::string_view character, std::string_view set) {
     for (std::size_t i = 0; i < set.size();) {
         const std::string_view low = first_character(set.substr(i));
@@ -47,9 +47,8 @@ bool in_character_set(std::string_view character, std::string_view set) {
     return false;
 }
 
-// Whether `name` matches a shell pattern (* ? [seq] [!seq]), as Python's
-// fnmatch matches it, character by character; both as the system compares
-// names (platform::name_as_compared).
+// Matches `name` against a shell glob pattern (`*`, `?`, `[seq]`, `[!seq]`) like Python's fnmatch,
+// operating on UTF-8 characters normalized via `platform::name_as_compared`.
 bool name_matches(std::string_view name, std::string_view pattern) {
     if (pattern.empty()) {
         return name.empty();
@@ -72,7 +71,7 @@ bool name_matches(std::string_view name, std::string_view pattern) {
         return name_matches(name.substr(character.size()), pattern.substr(1));
     }
     if (pattern.front() == '[') {
-        // A "]" first in the set (after any "!") is one of its characters.
+        // A leading `]` (immediately after `[` or `[!`) is treated as a literal member of the set.
         std::size_t first = 1;
         if (first < pattern.size() && pattern[first] == '!') {
             ++first;
@@ -94,8 +93,8 @@ bool name_matches(std::string_view name, std::string_view pattern) {
     return name.front() == pattern.front() && name_matches(name.substr(1), pattern.substr(1));
 }
 
-// The files and folders a pattern names, as Python's glob.glob finds them:
-// a name starting with "." only for a pattern part that does too.
+// Expands a glob pattern into existing paths matching Python's `glob.glob` rules
+// (dot-prefixed entries only match when the pattern segment also starts with `.`).
 std::vector<std::filesystem::path> glob(const std::string& pattern) {
     const std::filesystem::path whole = python_path(pattern);
     std::vector<std::filesystem::path> found{whole.root_path()};
@@ -104,8 +103,7 @@ std::vector<std::filesystem::path> glob(const std::string& pattern) {
         const std::string compared_text = platform::name_as_compared(text);
         std::vector<std::filesystem::path> next;
         for (const std::filesystem::path& folder : found) {
-            // A folder really named so ("[Group] Show") is not a pattern. Python's
-            // glob would read it as a set of letters, and find nothing.
+            // Treat an existing literal path (e.g. "[Group] Show") as a literal rather than a glob character class.
             std::error_code named;
             if (!has_magic(text) || std::filesystem::exists(folder / part, named)) {
                 next.push_back(folder / part);
@@ -133,13 +131,12 @@ std::vector<std::filesystem::path> glob(const std::string& pattern) {
     return found;
 }
 
-// A path's text as Python compares paths: on Windows ignoring case.
+// Returns `path` normalized for platform path comparison (case-folded on Windows).
 std::string comparable(const std::filesystem::path& path) {
     return platform::name_as_compared(platform::path_text(path));
 }
 
-// Whether `a` sorts before `b` as Python sorts paths: part by part, so that
-// enc/b.mkv comes before "enc a/a.mkv".
+// Compares two paths component-by-component (so `enc/b.mkv` sorts before `enc a/a.mkv`).
 bool sorts_before(const std::filesystem::path& a, const std::filesystem::path& b) {
     const auto parts = [](const std::filesystem::path& path) {
         const std::string text = comparable(path);
@@ -158,10 +155,8 @@ bool sorts_before(const std::filesystem::path& a, const std::filesystem::path& b
 
 }  // namespace
 
-// A path resolved, as Python's path.resolve() resolves it: a path that
-// cannot be followed (under a folder that cannot be read, on a drive Windows
-// cannot resolve) stays as it is, made absolute. weakly_canonical gives an
-// empty path then, which made every such video the same one.
+// Resolves `path` like Python's `Path.resolve()`, falling back to `absolute()` if `weakly_canonical`
+// fails (e.g. unreadable parent folder or unresolvable drive, where `weakly_canonical` would return empty).
 std::filesystem::path resolved_path(const std::filesystem::path& path) {
     std::error_code error;
     const std::filesystem::path absolute = std::filesystem::absolute(path, error);
@@ -180,8 +175,7 @@ std::filesystem::path python_path(const std::string& text) {
     constexpr char separator = '/';
     const std::string& normal = text;
 #endif
-    // The root (a drive, \\server\share, or a separator) is kept as it is;
-    // after it, empty and "." parts are dropped.
+    // Preserve the root (drive, UNC share, or leading separator), then drop empty and "." segments.
     std::string root;
     std::size_t at = 0;
 #ifdef _WIN32
@@ -197,7 +191,7 @@ std::filesystem::path python_path(const std::string& text) {
     }
 #else
     if (normal.starts_with("//") && !normal.starts_with("///")) {
-        root = "/";  // Python keeps exactly two leading slashes
+        root = "/";  // Match Python/POSIX: preserve exactly two leading slashes.
     }
 #endif
     if (at < normal.size() && normal[at] == separator) {
@@ -230,7 +224,7 @@ std::vector<std::filesystem::path> expand_tests(const std::vector<std::string>& 
 std::vector<std::filesystem::path> expand_videos(const std::vector<std::string>& patterns,
                                                  const std::optional<std::filesystem::path>& excluded) {
     std::vector<std::filesystem::path> found;
-    std::set<std::string> found_files;  // each path found, resolved()
+    std::set<std::string> found_files;  // Resolved paths already added, for deduplication.
     const auto add = [&found, &found_files](const std::filesystem::path& path, const std::string& file) {
         if (found_files.insert(file).second) {
             found.push_back(path);
@@ -252,7 +246,7 @@ std::vector<std::filesystem::path> expand_videos(const std::vector<std::string>&
         }
         std::sort(matches.begin(), matches.end(), sorts_before);
         if (matches.empty()) {
-            found.push_back(path);  // named in the results as not read (found_nothing)
+            found.push_back(path);  // Keep unmatched pattern so `found_nothing` reports it in results.
         }
         for (const std::filesystem::path& match : matches) {
             if (const std::string file = resolved(match); file != excluded_file) {
@@ -260,8 +254,7 @@ std::vector<std::filesystem::path> expand_videos(const std::vector<std::string>&
             }
         }
     }
-    // Made absolute: the paths are recorded (the saved scores' context.json,
-    // the saved bitrate, the JSON) and read again from other folders.
+    // Convert to absolute paths so saved cache context.json, bitrate cache, and JSON outputs stay valid from any cwd.
     for (std::filesystem::path& path : found) {
         path = absolute_path(path);
     }

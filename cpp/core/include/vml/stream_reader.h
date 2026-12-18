@@ -1,5 +1,5 @@
-// One video's frames read ahead from the pipe its FFmpeg writes them to, for VMAF on
-// the GPU (gpu_attempt.h) and the perceptual metrics on the CPU.
+// Threaded read-ahead pipe reader for decoded FFmpeg video frames, used by GPU
+// VMAF (gpu_attempt.h) and CPU perceptual metrics.
 #pragma once
 
 #include <cstddef>
@@ -13,71 +13,59 @@
 
 namespace vml {
 
-// A video's frames that end inside one: its FFmpeg stopped writing mid-frame,
-// as one that fails does, or one ended because the other failed
-// (run_ffmpeg_pair). FFmpeg's failure, then, not the scoring's.
+// Thrown when an FFmpeg pipe ends mid-frame (indicating FFmpeg exited or was
+// aborted rather than a scoring error).
 class FramesCutError : public LibvmafError {
 public:
     using LibvmafError::LibvmafError;
 };
 
-// One video as FFmpeg's filter chain gives it: its frames as a YUV4MPEG
-// stream (FFmpeg's yuv4mpegpipe output), or as bare frames one after the
-// other (its rawvideo output), on a pipe this process serves. A thread reads
-// the frames ahead into a few buffers; pull() gives them in order, and each
-// is given back with release().
+// Reads YUV4MPEG (`yuv4mpegpipe`) or raw (`rawvideo`) frames from an FFmpeg
+// pipe on a background thread into a bounded buffer pool. Consumers call pull()
+// for frames in order and return buffers via release().
 class StreamReader {
 public:
-    // How the frames come.
     enum class Framing {
-        yuv4mpeg,  // a header line, then a "FRAME" line before each frame
-        raw,       // nothing but the frames
+        yuv4mpeg,  // Y4M stream header + "FRAME\n" delimiter per frame
+        raw,       // contiguous raw frame bytes
     };
 
-    // A reader of frames of `frame_bytes` each, its pipe's path ending in
-    // `name`, with `buffers` buffers: the frame being used and those read
-    // ahead (by default 3) before the feeder takes them. Throws
-    // platform::PipeError.
+    // Creates a pipe ending in `name` for `frame_bytes`-sized frames with a pool
+    // of `buffers` buffers (1 in-use + read-ahead). Throws platform::PipeError.
     StreamReader(std::string_view name, std::size_t frame_bytes, Framing framing = Framing::yuv4mpeg,
                  std::size_t buffers = 4);
     ~StreamReader();
     StreamReader(const StreamReader&) = delete;
     StreamReader& operator=(const StreamReader&) = delete;
 
-    // What FFmpeg writes to.
+    // Pipe path passed to FFmpeg as its output destination.
     const std::string& path() const;
 
-    // The descriptor the FFmpeg writing to path() inherits, as
-    // platform::InboundPipe::take_writer: -1 when it opens path() as a file.
+    // Returns the inheritable writer FD for FFmpeg (or -1 if FFmpeg opens path() directly).
     int take_writer();
 
-    // Starts the reading thread.
+    // Starts the background reader thread.
     void start();
 
-    // The next frame, or nullptr at the video's end. Throws LibvmafError
-    // when the stream is not what FFmpeg writes.
+    // Returns the next frame buffer, or nullptr at EOF. Throws LibvmafError on invalid framing.
     std::vector<std::uint8_t>* pull();
 
-    // Gives a frame's buffer back for the next frame.
+    // Returns a pulled frame buffer to the reader pool.
     void release(std::vector<std::uint8_t>* frame);
 
-    // Says the comparison is over: whatever FFmpeg still writes is read and
-    // dropped.
+    // Drains and discards any remaining frames written by FFmpeg.
     void drop_rest();
 
-    // Says FFmpeg has gone, so the reader stops waiting for more. FFmpeg
-    // opens no output that got no frame, and one that never started opens
-    // none: a wait for a writer that will not come ends here.
+    // Notifies the reader that FFmpeg has exited, unblocking any wait for a writer to connect.
     void ffmpeg_ended();
 
-    // Stops reading, even while waiting for FFmpeg.
+    // Immediately aborts reading (even while waiting for FFmpeg to connect).
     void stop();
 
-    // Whether stop() came while the pipe was still being read: the app then
-    // closed it, and an FFmpeg still writing into it fails because of that.
+    // True if stop() interrupted an active read (causing FFmpeg's pipe write to fail).
     bool stopped_while_reading() const;
 
-    // Waits for the reading thread to end, and throws its error, if any.
+    // Joins the background reader thread and rethrows any captured exception.
     void join();
 
 private:

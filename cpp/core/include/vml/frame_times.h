@@ -1,6 +1,5 @@
-// Which of a line's points is at a time: the rule Metric Graphs, Worst
-// Frames and the Bitrate Viewer read their graphs and time boxes by, here
-// once so that they cannot come to differ. Times are in seconds, ascending.
+// Shared time-to-frame lookup utilities for Metric Graphs, Worst Frames, and
+// the Bitrate Viewer so all views map ascending timestamps (in seconds) identically.
 #pragma once
 
 #include <algorithm>
@@ -10,11 +9,10 @@
 
 namespace vml {
 
-// Which of two points as near is taken.
+// Tie-breaking rule when two timestamps are equidistant from the query time.
 enum class NearestTie { earlier, later };
 
-// The index of the time nearest `time`: past the last one, the last; 0 for
-// no times.
+// Returns the index of the timestamp closest to `time` (clamped to endpoints; 0 if empty).
 inline std::size_t nearest_index(std::span<const double> times, double time, NearestTie tie = NearestTie::earlier) {
     const auto after = static_cast<std::size_t>(std::lower_bound(times.begin(), times.end(), time) - times.begin());
     if (after == 0) {
@@ -29,8 +27,7 @@ inline std::size_t nearest_index(std::span<const double> times, double time, Nea
     return earlier ? after - 1 : after;
 }
 
-// The index of the last of `starts` (times, or frame numbers) at `at` or
-// before it: the frame or second under way then. Nothing before the first.
+// Returns the index of the last element <= `at` in `starts`, or std::nullopt if none.
 template <typename Number>
 std::optional<std::size_t> last_at_or_before(std::span<const Number> starts, Number at) {
     const auto after = std::upper_bound(starts.begin(), starts.end(), at);
@@ -40,42 +37,36 @@ std::optional<std::size_t> last_at_or_before(std::span<const Number> starts, Num
     return static_cast<std::size_t>(after - starts.begin()) - 1;
 }
 
-// A time typed to the millisecond is a frame's when it is this near it: half
-// a millisecond, as a frame's time is shown rounded (FrameControls::
-// time_text), and a nanosecond for the doubles' own rounding. Without that,
-// frame 165 at 30000/1001 fps, at 5.5055 s and shown as 5.506, was read back
-// as frame 166. The frames of rates under 1000 fps are further apart.
+// Tolerance for matching millisecond-rounded UI timestamps back to frame times
+// (0.5 ms rounding + 1 ns float margin, valid for frame rates below 1000 fps).
 inline constexpr double half_a_millisecond = 0.0005 + 1e-9;
 
-// The index of the first frame at `seconds` or after, a time typed to the
-// millisecond; times.size() where there is none.
+// Index of the first frame at or after millisecond-rounded `seconds` (times.size() if none).
 inline std::size_t first_at(std::span<const double> times, double seconds) {
     return static_cast<std::size_t>(std::lower_bound(times.begin(), times.end(), seconds - half_a_millisecond) -
                                     times.begin());
 }
 
-// One past the index of the last frame at `seconds` or before, a time typed
-// to the millisecond; 0 where there is none.
+// Exclusive end index of frames at or before millisecond-rounded `seconds` (0 if none).
 inline std::size_t end_at(std::span<const double> times, double seconds) {
     return static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), seconds + half_a_millisecond) -
                                     times.begin());
 }
 
-// A line's frames in time: frame `frames`[i] at `times`[i].
+// Frame numbers paired with their timestamps along a single graph series.
 struct LineTimes {
-    std::span<const int> frames;  // empty: 0, 1, 2...
+    std::span<const int> frames;  // empty implies sequential indices 0, 1, 2...
     std::span<const double> times;
-    double start;  // the time, among `times`, that the graph shows as 0
+    double start;  // timestamp offset mapped to graph t = 0
 
     int frame(std::size_t index) const { return frames.empty() ? static_cast<int>(index) : frames[index]; }
 };
 
-// The frame at `seconds` on the graph, a time typed to the millisecond: the
-// first at it or after (`at_or_after`), or the last at it or before. The
-// first of `lines` the time is not past the end of answers, as the frame
-// boxes reach the longest line's last frame (issue #140: the first line
-// alone answered, so a time past its end went to its last frame). Past every
-// line's end, the latest last frame, or nothing for `at_or_after`.
+// Maps a graph time `seconds` (millisecond-rounded) to a frame index across
+// `lines`: first frame >= `seconds` if `at_or_after`, else last frame <= `seconds`.
+// Queries the first line that extends to `seconds` so longer series remain
+// reachable past shorter ones (issue #140); beyond all lines, returns the
+// latest end frame (or std::nullopt when `at_or_after` is true).
 inline std::optional<int> frame_at_time(std::span<const LineTimes> lines, double seconds, bool at_or_after) {
     std::optional<int> last;
     for (const LineTimes& line : lines) {

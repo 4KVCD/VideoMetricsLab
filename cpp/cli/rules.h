@@ -1,12 +1,8 @@
-// The rules each command checks once its parser has read the arguments: an
-// option only with another or only with some actions, an option not with
-// another or not with an action, a positional required unless an option
-// gives it, and how many items an action takes. The one place they are said:
-// parse_arguments checks them in this order, and describe gives them as JSON
-// (docs/schemas/describe.schema.json). Rules the parser checks itself (the
-// options that cannot be given together, those of which one must be) are
-// the parser's; checks of a value (--name's fields, an empty --out) stay
-// where the value is read.
+// Declarative post-parse CLI validation rules (shared by parse_arguments() and
+// `describe` JSON output). Covers option dependencies, incompatibilities,
+// conditional requirements, and per-action positional counts; mutually exclusive
+// pairs and one-required groups live on argparse::Parser, while value-level
+// checks stay in each option's parser action.
 #pragma once
 
 #include <functional>
@@ -20,43 +16,39 @@
 namespace vml::cli {
 
 enum class RuleKind {
-    only_with,        // `arguments` given, but none of `options` given and the action is none of `actions`
-    not_with,         // `arguments` given with one of `options`, or with the action one of `actions`
-    required_unless,  // `arguments` not given, and none of `options` given
-    count,            // with the action one of `actions`, the values of `arguments` are fewer than min or more than max
+    only_with,        // Fails if `arguments` was given without any of `options` or matching `actions`.
+    not_with,         // Fails if `arguments` was given together with any of `options` or matching `actions`.
+    required_unless,  // Fails if `arguments` is missing and none of `options` was given.
+    count,            // Fails if `arguments` value count is outside [min, max] for matching `actions`.
 };
 
 struct ArgumentRule {
     RuleKind kind;
-    // The arguments it is about, by their first option string or a positional's name.
+    // Target argument(s), identified by first flag name or positional name.
     std::vector<std::string_view> arguments;
-    std::vector<std::string_view> options;  // options (or positionals), by the same names
-    std::vector<std::string_view> actions;  // the command's action (saved's, settings')
-    // The rule is about this value of the argument alone (--stills-from segments), the last given.
+    std::vector<std::string_view> options;  // Related option/positional names.
+    std::vector<std::string_view> actions;  // Matching subcommand actions (for `saved` and `settings`).
+    // Optional exact value match (tested against the last value given, e.g. "--stills-from segments").
     std::string_view value;
-    int min = -1;  // count: the fewest and most values; -1 for no bound
-    int max = -1;
-    // What the command says after "error: "; "{action}" is the action given.
+    int min = -1;  // Minimum count for RuleKind::count (-1 = unbounded).
+    int max = -1;  // Maximum count for RuleKind::count (-1 = unbounded).
+    // Error text printed after "error: " ("{action}" expands to the active action).
     std::string_view message;
-    // The rule is about the argument's values in which this regular expression (ECMAScript) finds a match, the
-    // last given: a lead given as a time ("[:.,]").
+    // Optional ECMAScript regex matched against the last value given (e.g. "[:.,]" for time leads).
     std::string_view value_pattern;
 };
 
-// The arguments a command was given: each by its first option string or a
-// positional's name, with the values given to it (none for a flag). A
-// positional read with no value is not given.
+// Map from first flag name (or positional name) to the raw values parsed for it.
 using GivenArguments = std::map<std::string, std::vector<std::string>, std::less<>>;
 
 std::string_view rule_kind_name(RuleKind kind);
 
-// `command`'s rules, in the order they are checked; none for a command that
-// has none.
+// Returns all post-parse rules for `command` in evaluation order (empty if none).
 std::span<const ArgumentRule> rules_of(std::string_view command);
 
-// What the first rule of `command`'s that `given` breaks says, or nothing.
-// Required positionals missing together are named together, as argparse
-// names them ("the following arguments are required: REFERENCE, TEST").
+// Evaluates `command`'s rules against `given` and `action`, returning the first
+// violation message (combining multiple missing required positionals like
+// argparse: "the following arguments are required: REFERENCE, TEST") or std::nullopt.
 std::optional<std::string> broken_rule(std::string_view command, const GivenArguments& given, std::string_view action);
 
 }  // namespace vml::cli

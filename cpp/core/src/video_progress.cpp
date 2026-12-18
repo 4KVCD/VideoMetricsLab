@@ -12,11 +12,11 @@ namespace vml::job_parts {
 
 namespace {
 
-constexpr double pace_seconds = 10.0;      // a pass's speed is that of its last so many
-constexpr double settled_seconds = 2.0;    // and is its own once it has played so long
-constexpr double first_fps_seconds = 0.5;  // but its fps is shown after so many
-constexpr double gpu_wait_seconds = 0.25;  // between its first frames on the GPU: its scorer's fps is not its speed
-constexpr double most_until_done = 99.9;   // percent
+constexpr double pace_seconds = 10.0;      // Rolling window for measuring a pass's current speed
+constexpr double settled_seconds = 2.0;    // Minimum elapsed time before trusting a pass's own pace
+constexpr double first_fps_seconds = 0.5;  // Minimum elapsed time before displaying measured FPS
+constexpr double gpu_wait_seconds = 0.25;  // Gap after frame 1 on GPU indicating shader compile wait
+constexpr double most_until_done = 99.9;   // Cap displayed percent below 100% until finished
 
 std::vector<Device> places_of(const PassState& pass) {
     std::vector<Device> places;
@@ -58,7 +58,7 @@ void VideoProgress::note_counts(const VideoState& state, double now) {
             played.first = {now, pass.frames};
         }
         played.counts.push_back({now, pass.frames});
-        // The oldest is the last before the seconds looked at, so that they are covered whole
+        // Keep one sample just before the window start so the full pace_seconds span is covered.
         while (played.counts.size() > 2 && played.counts[1].at <= now - pace_seconds) {
             played.counts.pop_front();
         }
@@ -104,7 +104,7 @@ std::optional<long long> VideoProgress::length_of(const VideoState& state, const
     if (length_ > 0) {
         return length_;
     }
-    // A pass that has ended has counted the video's frames
+    // Fall back to the exact frame count of any already-finished pass.
     for (const PassState& other : state.passes) {
         if (other.phase == PassPhase::ended && other.length == other.frames && other.frames > 0) {
             return other.frames;
@@ -180,8 +180,8 @@ std::optional<VideoProgress::Rest> VideoProgress::rest_of(const VideoState& stat
 }
 
 std::optional<VideoProgress::Rest> VideoProgress::longest_chain(const VideoState& state) const {
-    // Each pass's own seconds and those of the passes it waits for. A pass can wait for one that stands after it, so the
-    // sums are taken until none grows: at most once for each pass.
+    // Propagate remaining time along pass wait chains (Bellman-Ford relaxation over passes
+    // since a pass may wait on another that appears later in state.passes).
     std::vector<Rest> own;
     for (const PassState& pass : state.passes) {
         const std::optional<Rest> rest = rest_of(state, pass);

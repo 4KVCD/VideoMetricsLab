@@ -18,8 +18,8 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// docs/RESULTS_JSON.md's codes table, row for row and cell for cell (describe_test holds them to it), and the
-// document formats each is given in (2: the results).
+// Mirrors the codes table in docs/RESULTS_JSON.md row-for-row (verified by describe_test),
+// along with the document format IDs where each code appears (2 = results JSON).
 constexpr CodeFact table_codes[] = {
     {"no_match", "input", R"(`error_code`)", R"(A pattern found no file.)", "2, bitrate-1, inspect-1"},
     {"unreadable", "input", R"(`error_code`)", R"(FFmpeg could not read the video (no such file, or not a video).)", "2, bitrate-1, inspect-1"},
@@ -61,7 +61,7 @@ constexpr CodeFact table_codes[] = {
     {"bitrate_unreadable", "note", R"(`note_codes`)", R"(A video's or its reference's bitrate could not be read for its statistics (`bitrate` is null); the note says why. Its scores stand.)", "2"},
 };
 
-// The other commands' codes, as RESULTS_JSON.md's prose after the table gives them.
+// Additional codes for other subcommands, matching the prose section of docs/RESULTS_JSON.md.
 constexpr CodeFact other_codes[] = {
     {"no_packets", "input", R"(`error_code`)", R"(A raw YUV file, which has no encoded packets.)", "bitrate-1"},
     {"rates_unreadable", "input", R"(`error_code`)", R"(A file cannot be read, or is not one it reads.)", "bdrate-1, target-1"},
@@ -75,7 +75,7 @@ constexpr CodeFact other_codes[] = {
     {"bad_number", "", R"(`why_code`)", R"(A sequence with no answer: a rate or setting that cannot be used (not above 0 where its scale is logarithmic), or a number that is not finite.)", "target-1"},
 };
 
-// Both, the table's first.
+// Returns all error and note codes, with `table_codes` first followed by `other_codes`.
 const std::vector<CodeFact>& all_codes() {
     static const std::vector<CodeFact> all = [] {
         std::vector<CodeFact> both(std::begin(table_codes), std::end(table_codes));
@@ -85,8 +85,8 @@ const std::vector<CodeFact>& all_codes() {
     return all;
 }
 
-// docs/RESULTS_JSON.md's table of the JSON documents, row for row and cell for cell (describe_test holds them
-// to it): each one's format, what writes it, and its schema.
+// Mirrors the JSON documents table in docs/RESULTS_JSON.md row-for-row (verified by describe_test):
+// format identifier, writer commands, and schema filename.
 constexpr DocumentFact documents[] = {
     {"`2`", R"(`compare --json`, the window's results exports)", R"(`results.schema.json`)"},
     {R"(`"segments-1"`)", R"(`compare --segments-dir`, the window's exports)", R"(`segments.schema.json`)"},
@@ -111,7 +111,7 @@ constexpr DocumentFact documents[] = {
     {R"(`"describe-1"`)", R"(`describe`)", R"(`describe.schema.json`)"},
 };
 
-// The words between backticks in `text`: "`error_code`, `metric_status`" gives both keys.
+// Extracts every backtick-delimited token from `text` (e.g. "`error_code`, `metric_status`").
 Json backticked(std::string_view text) {
     Json words = Json::array();
     for (std::size_t at = text.find('`'); at != std::string_view::npos;) {
@@ -125,7 +125,7 @@ Json backticked(std::string_view text) {
     return words;
 }
 
-// The document formats `in` lists ("2, bitrate-1"): 2, the results', as the number it is.
+// Parses a comma-separated format list (e.g. "2, bitrate-1"), keeping "2" as an integer.
 Json formats_of(std::string_view in) {
     Json formats = Json::array();
     std::istringstream words{std::string(in)};
@@ -148,8 +148,7 @@ std::vector<std::string> lines_of(std::string_view text) {
     return lines;
 }
 
-// Each command's one-line summary, as the top help lists it ("    compare   calculate metrics ...", its
-// text wrapped onto lines indented further).
+// Parses each subcommand's summary from `top_help()` (including indented continuation lines).
 std::vector<std::pair<std::string, std::string>> command_summaries() {
     std::vector<std::pair<std::string, std::string>> summaries;
     for (const std::string& line : lines_of(top_help())) {
@@ -161,7 +160,7 @@ std::vector<std::pair<std::string, std::string>> command_summaries() {
         } else if (line.starts_with("          ") && !summaries.empty() && !python_strip(line).empty()) {
             summaries.back().second += " " + std::string(python_strip(line));
         } else if (!summaries.empty()) {
-            break;  // the list has ended
+            break;  // End of the subcommand list.
         }
     }
     return summaries;
@@ -179,7 +178,7 @@ HelpFacts read_help(std::string_view help) {
     HelpFacts facts;
     const std::vector<std::string> lines = lines_of(help);
     std::size_t at = 0;
-    // The usage: its lines up to the first blank one.
+    // Collect the usage block up to the first blank line.
     for (; at < lines.size() && !python_strip(lines[at]).empty(); ++at) {
         facts.usage += (facts.usage.empty() ? "" : "\n") + lines[at];
     }
@@ -189,7 +188,7 @@ HelpFacts read_help(std::string_view help) {
         const std::string_view text = python_strip(line);
         if (text.empty()) {
             if (section == Section::description && !facts.description.empty()) {
-                section = Section::other;  // the description is its first paragraph
+                section = Section::other;  // Description is the first paragraph only.
             }
             continue;
         }
@@ -199,7 +198,7 @@ HelpFacts read_help(std::string_view help) {
             } else if (section == Section::description) {
                 facts.description += (facts.description.empty() ? "" : " ") + std::string(text);
             } else {
-                section = Section::other;  // examples, or a note after the options
+                section = Section::other;  // Examples or trailing notes after options.
             }
             continue;
         }
@@ -207,14 +206,14 @@ HelpFacts read_help(std::string_view help) {
             continue;
         }
         if (line.starts_with("  ") && line.size() > 2 && line[2] != ' ') {
-            // An entry: "  --json FILE           text", its invocation alone where it is too long for the column.
+            // Option entry: "  --json FILE           text" (or option alone when too wide for the column).
             const std::size_t gap = line.find("  ", 2);
             const std::string invocation = line.substr(2, gap == std::string::npos ? std::string::npos : gap - 2);
             HelpEntry entry;
             if (gap != std::string::npos) {
                 entry.text = std::string(python_strip(line.substr(gap)));
             }
-            // "-m, --metrics LIST": each form's first word an option string, the last form's rest its value.
+            // Split aliases like "-m, --metrics LIST": first word of each form is a name, remainder of the last is the value placeholder.
             std::size_t start = 0;
             while (start <= invocation.size()) {
                 const std::size_t comma = invocation.find(", ", start);
@@ -239,7 +238,7 @@ HelpFacts read_help(std::string_view help) {
 
 Json describe_json() {
     Json document = document_head(describe_format);
-    // What every command finds before its own exit_codes_order, in this order.
+    // Exit codes checked globally before each command's own `exit_codes_order`.
     document["exit_codes_order_before"] = std::string(exit_codes_order_before);
     const std::vector<std::pair<std::string, std::string>> summaries = command_summaries();
     Json commands = Json::array();
@@ -266,7 +265,7 @@ Json describe_json() {
             Json described{{"names", argument.names}, {"positional", argument.positional}};
             const std::string value = entry != nullptr ? entry->value : std::string();
             described["takes_value"] = argument.takes_value();
-            // The value as -h shows it; none for a flag, a positional, and a hidden option, which -h does not show.
+            // Value placeholder as shown in -h; null for flags, positionals, and hidden options.
             described["value"] = argument.takes_value() && !value.empty() ? Json(value) : Json(nullptr);
             described["choices"] = argument.choices.empty() ? Json(nullptr) : Json(argument.choices);
             described["many"] = argument.nargs == argparse::Nargs::one_or_more;
@@ -313,7 +312,7 @@ Json describe_json() {
             exit_list.push_back(Json{{"code", fact.code}, {"when", std::string(fact.when)}});
         }
         command["exit_codes"] = std::move(exit_list);
-        // Which is given where more than one applies, as the code decides it; null where it gives only one.
+        // Precedence when multiple exit codes apply, or null if only one can apply.
         command["exit_codes_order"] = codes.first.empty() ? Json(nullptr) : Json(std::string(codes.first));
         commands.push_back(std::move(command));
     }
@@ -350,12 +349,12 @@ Json describe_json() {
 
     Json document_list = Json::array();
     for (const DocumentFact& fact : documents) {
-        // "none", or "none: ..." where it has no schema of its own.
+        // "none" or "none: ..." indicates the format has no standalone schema file.
         const Json schema = std::string_view(fact.schema).starts_with("none") ? Json::array() : backticked(fact.schema);
         const std::string_view written(fact.written_by);
         document_list.push_back(Json{
             {"format", Json::parse(backticked(fact.format).front().get<std::string>())},
-            // The commands that write it (not those that read it), and what writes it, as the table says.
+            // Extract writer commands only (excluding any "read by ..." suffix) alongside the full description text.
             {"written_by", backticked(written.substr(0, written.find("read by")))},
             {"written_by_text", std::string(written)},
             {"schema", schema.empty() ? Json(nullptr) : Json("docs/schemas/" + schema.front().get<std::string>())}});

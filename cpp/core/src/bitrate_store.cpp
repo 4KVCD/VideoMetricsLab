@@ -19,12 +19,12 @@ namespace vml {
 
 namespace {
 
-// A version in each file: one of another layout is not read.
+// On-disk format version for cached bitrate .npz files.
 constexpr int bitrate_format_version = 1;
 
 std::vector<int> as_ints(const std::vector<bool>& flags) { return {flags.begin(), flags.end()}; }
 
-// Byte counts as 64-bit floats: exact to 2^53 bytes, far past any packet.
+// Converts byte counts to float64 (exact up to 2^53 bytes).
 std::vector<double> as_doubles(const std::vector<long long>& counts) {
     std::vector<double> doubles;
     doubles.reserve(counts.size());
@@ -57,10 +57,8 @@ std::optional<SavedBitrate> load_saved_bitrate(const std::filesystem::path& base
         if (!metadata.is_object() || metadata.value("format_version", 0) != bitrate_format_version) {
             return std::nullopt;
         }
-        // The file wanted, known by its sampled hash, taken for the one read
-        // only where its size and time are those saved (same_size_and_time:
-        // moved, renamed, or copied keeping its time): a file changed between
-        // the hash's samples keeps the hash, not its time.
+        // Verify file size and mtime match (same_size_and_time()) so edits between
+        // sampled hash windows don't return stale bitrate data.
         if (std::any_of(identities.begin(), identities.end(),
                         [](const std::string& identity) { return identity_parts(identity).has_value(); })) {
             const nlohmann::json read_from = metadata.value("identity", nlohmann::json());
@@ -96,8 +94,7 @@ std::optional<SavedBitrate> load_saved_bitrate(const std::filesystem::path& base
             keys.push_back(key != 0.0);
         }
         saved.data = bitrate_data(path, *times, *durations, std::move(byte_counts), std::move(keys));
-        // No types saved by a version that saved a reading cut short as none
-        // (frame_types_whole missing): read again, as not known.
+        // Reject empty frame_types written by older versions that saved truncated reads.
         const bool none_known = types && types->empty() && !saved.data.sizes.empty() &&
                                 !metadata.value("frame_types_whole", false);
         if (types && metadata.value("frame_types_read", false) && !none_known) {
@@ -108,7 +105,7 @@ std::optional<SavedBitrate> load_saved_bitrate(const std::filesystem::path& base
         }
         return saved;
     } catch (const std::exception&) {
-        return std::nullopt;  // another layout, or columns not as long: read the file again
+        return std::nullopt;  // incompatible layout or mismatched column lengths; recompute
     }
 }
 
@@ -118,12 +115,12 @@ void save_bitrate(const std::filesystem::path& base, const std::string& sampled_
     }
     const nlohmann::json metadata = {{"format_version", bitrate_format_version},
                                      {"path", platform::path_text(bitrate.info.path)},
-                                     // Its size and time (load_saved_bitrate).
+                                     // File identity (size + mtime) verified by load_saved_bitrate().
                                      {"identity", bitrate.info.path.empty() ? std::string()
                                                                             : file_identity(bitrate.info.path)},
                                      {"info", video_info_to_dict(bitrate.info)},
                                      {"frame_types_read", bitrate.frame_types.has_value()},
-                                     // Types saved only from a file read to its end (frame_types.h).
+                                     // Marks that frame types were read through EOF (frame_types.h).
                                      {"frame_types_whole", bitrate.frame_types.has_value()},
                                      {"saved_by", build_stamp()}};
     std::vector<std::pair<std::string, NpyArray>> arrays{
@@ -155,7 +152,7 @@ StoredBitrate saved_or_read_bitrate(const std::string& ffprobe, const VideoInfo&
         try {
             save_bitrate(base, content, {info, stored.data, std::nullopt});
         } catch (const std::exception&) {
-            // Not saved: read again next time.
+            // Best-effort cache write; recompute next time on failure.
         }
     }
     return stored;

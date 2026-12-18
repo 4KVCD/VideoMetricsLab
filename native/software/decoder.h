@@ -1,10 +1,7 @@
-// The decoder the scores are made from, whatever library decodes its video: its
-// slots, the pictures in them and the scaling of those. The libraries' own parts
-// are libavcodec_decoding.h, dav1d_decoding.h and splot_decoding.h.
+// Core decoder state, slot pool, chroma conversion, and ahead-of-time scaling shared across all
+// `software_frames.cpp` engines (`libavcodec_decoding.h`, `dav1d_decoding.h`, `splot_decoding.h`).
 //
-// Included by software_frames.cpp only: the libraries and the error counts are
-// variables of an unnamed namespace (libraries.h), so a second file including it
-// (native/ is on the app's include path) would silently get its own, never set.
+// Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
 #pragma once
 
@@ -39,65 +36,61 @@
 
 namespace {
 
-// A decoded picture held for the caller: libavcodec's frame, dav1d's or splot's picture.
+// One decoded picture slot held for the consumer (libavcodec AVFrame, dav1d picture, or splot picture).
 struct Slot {
     AVFrame *frame = nullptr;
     Dav1dPicture picture{};
     SplotPicture splot_picture{};
     bool held = false;
-    // A 4:2:2 or 4:4:4 video's chroma made 4:2:0 when it was decoded (make_chroma)
+    // Downsampled 4:2:0 chroma buffer for 4:2:2 / 4:4:4 inputs (`make_chroma`).
     std::vector<uint8_t> chroma;
-    // A scaled video's picture, scaled when it was decoded (scale_ahead); the
-    // decoder's own picture was let go then.
+    // Pre-scaled frame buffer (`scale_ahead`); the underlying decoder frame is released immediately after scaling.
     std::vector<uint8_t> scaled;
     bool picture_released = false;
 };
 
-// Which library decodes a decoder's video: libavcodec in software or on the GPU, with VideoToolbox on a Mac
-// (videotoolbox_frames.h) and Vulkan on Windows (vulkan_pictures.h); dav1d; splot.
+// Active decode backend: libavcodec (CPU, macOS VideoToolbox, or Windows Vulkan), dav1d (AV1), or splot (AV2).
 enum class Engine { libavcodec, dav1d, splot, videotoolbox, vulkan };
 
 bool decodes_on_gpu(Engine engine) { return engine == Engine::videotoolbox || engine == Engine::vulkan; }
 
-// What a decoded picture is read for: the caller's download; or, ahead of it on the decoding thread, its scaling, or
-// its chroma made 4:2:0.
+// Purpose for reading a decoded picture: caller download, decode-thread scaling, or 4:2:2/4:4:4 -> 4:2:0 chroma conversion.
 enum class Reading { download, scaling, chroma };
 
 struct Decoder : FrameQueue {
     Params params{};
-    StreamFormat format{};                 // 4:2:0 in and out, but for the videos opened with one (nvf_open_stream)
-    long long displayed = 0;  // the pictures given to nvf_pop's queue (error_reported)
+    StreamFormat format{};                 // Defaults to 4:2:0 unless opened via `nvf_open_stream`.
+    long long displayed = 0;               // Total frames queued for `nvf_pop` (checked by `error_reported`).
     Engine engine = Engine::libavcodec;
-    std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
-    PlaneScaler halver;                    // when 4:2:2 or 4:4:4 chroma is made 4:2:0 (make_420_chroma)
-    PlaneScaler scaler;                    // when the pictures are scaled (in two steps: the first step's)
-    // A resolution test's two steps (two_steps): the first's Params (first_step), the second's filters, and the
-    // picture between them (scale_via)
+    std::vector<unsigned char> extradata;  // AV1 sequence header prepended before the first packet.
+    PlaneScaler halver;                    // Chroma downsampler for 4:2:2 / 4:4:4 -> 4:2:0 (`make_420_chroma`).
+    PlaneScaler scaler;                    // Frame scaler (first stage when two-step scaling is active).
+    // Two-step resolution-test scaling (`two_steps`): intermediate dimensions, second-stage scaler, and scratch buffer.
     Params step_one{};
     PlaneScaler via_scaler;
     std::vector<uint8_t> via;
     AVCodecContext *codec_context = nullptr;
-    AVBufferRef *hw_device = nullptr;      // VideoToolbox's, for Engine::videotoolbox
+    AVBufferRef *hw_device = nullptr;      // Hardware device context for `Engine::videotoolbox`.
 #ifdef _WIN32
-    std::unique_ptr<VulkanPictures> vulkan;  // for Engine::vulkan
-    unsigned vulkan_errors_seen = 0;       // g_vulkan_errors when this decoder last looked
+    std::unique_ptr<VulkanPictures> vulkan;  // Vulkan decode/hand-over helper for `Engine::vulkan`.
+    unsigned vulkan_errors_seen = 0;       // Last observed `g_vulkan_errors` count.
 #endif
     AVPacket *packet = nullptr;
-    AVFrame *frame = nullptr;              // received into, then moved into a slot
-    void *dav = nullptr;                   // dav1d's or splot's decoder
-    Av2DisplayOrder display_order;         // AV2: the stamps of the units fed, to time its pictures by
-    unsigned errors_seen = 0;              // g_ffmpeg_errors when this decoder last looked
-    StreamErrors own_errors;               // its own (count_errors): its codec context's opaque
-    unsigned own_seen = 0;                 // own_errors.all when this decoder last looked
+    AVFrame *frame = nullptr;              // Receive target before moving into a `Slot`.
+    void *dav = nullptr;                   // Opaque dav1d or splot decoder context.
+    Av2DisplayOrder display_order;         // AV2 display-order timestamp tracker.
+    unsigned errors_seen = 0;              // Last observed `g_ffmpeg_errors` count.
+    StreamErrors own_errors;               // Per-decoder FFmpeg log error counters (via `codec_context->opaque`).
+    unsigned own_seen = 0;                 // Last observed `own_errors.all` count.
 
     std::vector<Slot> slots;
     std::deque<int> free_slots;
 
-    // Whether the pictures' chroma is made 4:2:0 here: not where only the luma is read.
+    // True when chroma must be downsampled to 4:2:0 (skipped when `luma_only` is set).
     bool makes_chroma() const { return format.chroma != format.out_chroma && !params.luma_only; }
 };
 
-// A free slot, once there is one; -1 when decoding has stopped.
+// Blocks until a free slot is available and returns its index, or -1 if decoding stopped.
 int take_slot(Decoder *d) {
     std::unique_lock<std::mutex> guard(d->mutex);
     d->changed.wait(guard, [d] { return !d->free_slots.empty() || d->aborted || d->failed; });
@@ -110,9 +103,7 @@ int take_slot(Decoder *d) {
 bool make_chroma(Decoder *d, Slot &slot);
 bool scale_ahead(Decoder *d, Slot &slot);
 
-// The decoded picture in `slot` given to nvf_pop; its chroma made 4:2:0
-// first where it is not, and a scaled video's scaled. False when decoding
-// has stopped.
+// Runs optional chroma downsampling and ahead-of-time scaling on `slot`, then queues it for `nvf_pop`.
 bool queue_picture(Decoder *d, int slot, long long pts) {
     if (d->makes_chroma() && !make_chroma(d, d->slots[slot])) return false;
     if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
@@ -124,7 +115,7 @@ bool queue_picture(Decoder *d, int slot, long long pts) {
     return true;
 }
 
-// The decoder's picture in `slot` goes back to its pool (thread-safe in each library).
+// Returns the decoder's underlying picture reference in `slot` back to its library pool (thread-safe).
 void release_picture(Decoder *d, Slot &slot) {
     if (slot.picture_released) return;
     switch (d->engine) {
@@ -143,15 +134,14 @@ void unhold(Decoder *d, Slot &slot) {
     slot.held = false;
 }
 
-// The decoder's picture in `slot`, in software: each plane's first sample and
-// the bytes from one row to the next.
+// Extracts raw plane pointers and row strides from a software-decoded `slot`.
 void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
     if (d->engine == Engine::dav1d) {
         for (int c = 0; c < 3; c++) planes[c] = static_cast<uint8_t *>(slot.picture.data[c]);
         pitches[0] = slot.picture.stride[0];
         pitches[1] = pitches[2] = slot.picture.stride[1];
     } else if (d->engine == Engine::splot) {
-        // splot's planes start at their first visible sample.
+        // splot plane pointers already point to the first visible sample.
         for (int c = 0; c < 3; c++) {
             planes[c] = static_cast<uint8_t *>(const_cast<void *>(slot.splot_picture.planes[c].data));
             pitches[c] = slot.splot_picture.planes[c].stride;
@@ -164,8 +154,7 @@ void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitche
     }
 }
 
-// The decoder's picture in `slot`, in software, cropped; its chroma the
-// decoder's own.
+// Returns the cropped view of a software-decoded `slot` in its native chroma format.
 CroppedPicture decoded_crop(Decoder *d, Slot &slot) {
     uint8_t *planes[3];
     ptrdiff_t pitches[3];
@@ -173,18 +162,14 @@ CroppedPicture decoded_crop(Decoder *d, Slot &slot) {
     return crop_picture(d->params, planes, pitches, d->format.chroma);
 }
 
-// `picture`, the decoder's crop in `slot`, as it is handed back before any
-// scaling: with the chroma made for it (make_chroma), or none where only the
-// luma of a 4:2:2 or 4:4:4 video is read.
+// Replaces `picture`'s chroma planes with `slot.chroma` (or drops them for `luma_only`) when converting to 4:2:0.
 CroppedPicture with_made_chroma(const Decoder *d, const Slot &slot, CroppedPicture picture) {
     if (d->format.chroma == d->format.out_chroma) return picture;
     return with_420_chroma(d->params, picture, d->makes_chroma() ? &slot.chroma : nullptr);
 }
 
-// Gives `use` the decoder's picture in `slot`, cropped: a software one's;
-// VideoToolbox's 4:2:2 or 4:4:4 one, locked meanwhile; or Vulkan's, the planes
-// `reading` needs copied into system memory. False (decoding has stopped)
-// when that cannot be read.
+// Invokes `use` with the cropped view of `slot` (locking VideoToolbox buffers or downloading requested
+// Vulkan planes to host memory as needed). Returns false if reading failed and stopped the decoder.
 template <typename Use>
 bool read_crop(Decoder *d, Slot &slot, Reading reading, const Use &use) {
 #ifdef _WIN32
@@ -213,7 +198,7 @@ bool read_crop(Decoder *d, Slot &slot, Reading reading, const Use &use) {
     return true;
 }
 
-// The slot the caller holds, or null for one it does not.
+// Returns `&d->slots[slot]` if currently held by the caller, or nullptr otherwise.
 Slot *held_slot(Decoder *d, int slot) {
     if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return nullptr;
     Slot &held = d->slots[slot];
@@ -221,24 +206,16 @@ Slot *held_slot(Decoder *d, int slot) {
     return held.held ? &held : nullptr;
 }
 
-// The chroma of the 4:2:2 or 4:4:4 picture in `slot` made 4:2:0 as soon as it is
-// decoded, on the decoding thread, as scale_ahead scales; its luma stays
-// where the decoder put it. False when the picture cannot be read.
+// Downsamples 4:2:2 or 4:4:4 chroma in `slot` to 4:2:0 on the decode thread, leaving luma untouched.
 bool make_chroma(Decoder *d, Slot &slot) {
     return read_crop(d, slot, Reading::chroma, [&](const CroppedPicture &crop) {
         make_420_chroma(d->params, d->halver, crop, slot.chroma);
     });
 }
 
-// A scaled video's picture, scaled into the slot as soon as it is decoded, on
-// the decoding thread: the caller, scoring the pictures before it meanwhile,
-// then only copies it (nvf_download), and the decoder's picture goes back to
-// its pool at once. Scaled in the download instead, on the caller's thread,
-// the scaling held up the scoring: 8 ms a picture for a 4K 10-bit HEVC
-// reference scaled to 1080p, which made the run slower than FFmpeg's pipe.
-// In two steps (two_steps), the first scales into d->via, which the second
-// scales into the slot once the decoder's picture is back in its pool.
-// False when the picture cannot be read (decoding has stopped).
+// Scales `slot` on the decode thread immediately after decode so `nvf_download` only copies bytes and
+// the decoder's frame returns to its pool right away (scaling on the consumer thread stalled scoring by
+// ~8 ms/frame on 4K 10-bit HEVC -> 1080p). For two-step resolution tests, scales into `d->via` first.
 bool scale_ahead(Decoder *d, Slot &slot) {
     slot.scaled.resize(frame_bytes(d->params, d->format.out_chroma));
     const bool two = two_steps(d->params);
@@ -247,7 +224,7 @@ bool scale_ahead(Decoder *d, Slot &slot) {
     bool read = true;
     if (d->engine == Engine::videotoolbox && d->format.chroma == CHROMA_420) {
 #ifdef __APPLE__
-        // VideoToolbox's NV12 or P010 planes, read where they are (videotoolbox_frames.h).
+        // Read VideoToolbox NV12/P010 planes directly in place (`videotoolbox_frames.h`).
         const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
         read = planes.ok();
         if (read) {
@@ -267,15 +244,14 @@ bool scale_ahead(Decoder *d, Slot &slot) {
     return read;
 }
 
-// The caller's picture in `slot` where it is (with_made_chroma). Nothing for
-// a slot that is not held, a scaled video's (scale_ahead) or a GPU's.
+// Returns an in-place `CroppedPicture` view for a held software unscaled slot, or std::nullopt otherwise.
 std::optional<CroppedPicture> held_picture(Decoder *d, int slot) {
     Slot *held = held_slot(d, slot);
     if (!held || is_scaled(d->params) || decodes_on_gpu(d->engine)) return std::nullopt;
     return with_made_chroma(d, *held, decoded_crop(d, *held));
 }
 
-// A ChromaFormat's name, and dav1d's and splot's number of it.
+// Maps `ChromaFormat` to its display name or matching dav1d/splot pixel layout constant.
 const char *chroma_name(int chroma) {
     return chroma == CHROMA_444 ? "4:4:4" : chroma == CHROMA_422 ? "4:2:2" : "4:2:0";
 }
@@ -284,8 +260,7 @@ int picture_layout(int chroma) {
     return chroma == CHROMA_444 ? kDav1dI444 : chroma == CHROMA_422 ? kDav1dI422 : kDav1dI420;
 }
 
-// What is wrong with a picture of `width` x `height`, `layout` and `depth`
-// for this decoder's video, or nothing.
+// Validates a decoded picture's dimensions, chroma layout, and bit depth against `d->params`.
 std::optional<Failure> picture_wrong(const Decoder *d, int width, int height, int layout, int depth) {
     if (width != d->params.width || height != d->params.height) return wrong_size(width, height, d->params);
     if (layout != picture_layout(d->format.chroma) || depth != d->params.bit_depth)
@@ -294,8 +269,7 @@ std::optional<Failure> picture_wrong(const Decoder *d, int width, int height, in
     return std::nullopt;
 }
 
-// A decoder of `params` by `engine`, not yet started: AV1's sequence header
-// kept for dav1d, all its slots free.
+// Allocates a `Decoder` for `engine` with all slots free (copying AV1 extradata for dav1d).
 Decoder *allocate_decoder(const Params &params, const StreamFormat &format, Engine engine) {
     Decoder *d = new Decoder();
     d->params = params;
@@ -309,9 +283,8 @@ Decoder *allocate_decoder(const Params &params, const StreamFormat &format, Engi
     return d;
 }
 
-// The filters of chroma made 4:2:0 and of a scaled video, made once:
-// in two steps, each step's, and the picture between them. False (why)
-// where the downscale is too large for one step's filters.
+// Precomputes chroma-halving and scaling filters (both stages for two-step resolution tests).
+// Returns false with `LEFT_TO_FFMPEG_DOWNSCALE` if the downscale ratio exceeds filter limits.
 bool prepare_scaling(Decoder *d, std::string &why) {
     const int chroma = d->format.out_chroma;
     if (d->makes_chroma()) prepare_halver(d->params, d->halver, d->format.chroma);
@@ -330,7 +303,7 @@ bool prepare_scaling(Decoder *d, std::string &why) {
 
 void destroy(Decoder *d) {
 #ifdef _WIN32
-    d->vulkan.reset();  // its copies end before the pictures they read go
+    d->vulkan.reset();  // Wait for Vulkan copies before freeing the frames they read.
 #endif
     for (Slot &slot : d->slots) {
         if (slot.held) unhold(d, slot);
@@ -339,7 +312,7 @@ void destroy(Decoder *d) {
     if (d->codec_context) g_av.avcodec_free_context(&d->codec_context);
     if (d->hw_device) g_av.av_buffer_unref(&d->hw_device);
     {
-        // After the context and its threads are gone: none reports for it now.
+        // Safe to unregister now that the codec context and its worker threads are destroyed.
         std::lock_guard<std::mutex> guard(g_last_error_lock);
         g_streams.erase(&d->own_errors);
     }

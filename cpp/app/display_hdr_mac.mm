@@ -1,5 +1,4 @@
-// display_hdr.h on macOS: the EDR headroom of the NSScreen a window is on
-// (platform::display_hdr_from_edr), and a watch on the displays' settings.
+// macOS display_hdr implementation: queries NSScreen EDR headroom and observes screen notifications.
 #include "display_hdr.h"
 
 #import <AppKit/AppKit.h>
@@ -21,8 +20,7 @@ namespace {
 
 const app_log::Logger logger("vml.frame_compare");
 
-// Only Cocoa's windows are views: the offscreen platform's ids (the tests')
-// are counters.
+// Only the Cocoa platform plugin backs winId() with an NSView (offscreen tests use numeric IDs).
 bool cocoa() { return QGuiApplication::platformName() == QStringLiteral("cocoa"); }
 
 std::string text(NSString* value) { return value != nil ? std::string(value.UTF8String) : std::string(); }
@@ -36,8 +34,7 @@ std::string format_g(double value) {
 }  // namespace
 
 std::optional<platform::DisplayHdrInfo> window_display_hdr(QWidget* window) {
-    // winId() would make a window native that is not yet: only one that is
-    // is asked.
+    // Use internalWinId() to avoid forcing native window creation on unshown widgets.
     if (window == nullptr || !cocoa() || window->internalWinId() == 0) {
         return std::nullopt;
     }

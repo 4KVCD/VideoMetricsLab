@@ -1,6 +1,5 @@
-// Video Compare's threads that are ending: the decoders no longer played, and
-// what ends native playback's presenter and sound. Each is deleted, once,
-// after it has ended; nothing waits for one but the view, as it goes.
+// Tracks winding-down Video Compare worker threads (stopped decoders and presenter/audio
+// teardown threads), scheduling deleteLater() once each finishes and supporting wait() on exit.
 #pragma once
 
 #include <QObject>
@@ -14,14 +13,13 @@
 
 namespace vml::app {
 
-// On the window's thread.
+// UI-thread only.
 class StoppingThreads {
 public:
-    // `owner`: what holds this, for the threads' finished to come to.
+    // `owner` receives queued QThread::finished signals so lambdas disconnect on destruction.
     explicit StoppingThreads(QObject& owner) : owner_(owner) {}
 
-    // A decoder told to stop (or ended by itself): it counts against the
-    // limit of decoders until its thread has ended.
+    // Tracks a stopping decoder thread (counted against the concurrent-decoder cap until exited).
     void take_decoder(QThread* decoder) {
         decoders_.insert(decoder);
         take(decoder);
@@ -30,14 +28,13 @@ public:
         threads_.insert(thread);
         QObject::connect(thread, &QThread::finished, &owner_,
                          [this, thread, alive = QPointer<QThread>(thread)] { let_go(thread, alive); });
-        // Its finished can have come before, or be on its way: isFinished()
-        // is true a moment before it is sent, and then finds the thread gone.
+        // Handle threads that already finished before connect() (guarding against double release via QPointer).
         if (thread->isFinished()) {
             let_go(thread, thread);
         }
     }
 
-    // Those still running.
+    // Counts or lists tracked threads that are still running.
     int decoders() const { return static_cast<int>(std::ranges::count_if(decoders_, &QThread::isRunning)); }
     std::vector<QThread*> running() const {
         std::vector<QThread*> found;
@@ -53,7 +50,7 @@ public:
 private:
     void let_go(QThread* thread, const QPointer<QThread>& alive) {
         if (!alive) {
-            return;  // gone already: another thread can have its address by now
+            return;  // Already deleted; avoid erasing a reused pointer address
         }
         decoders_.erase(thread);
         threads_.erase(thread);
@@ -62,7 +59,7 @@ private:
 
     QObject& owner_;
     std::set<QThread*> threads_;
-    std::set<QThread*> decoders_;  // those of them
+    std::set<QThread*> decoders_;  // Subset of threads_ that are video decoders
 };
 
 }  // namespace vml::app

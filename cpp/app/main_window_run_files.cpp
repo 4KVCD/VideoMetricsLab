@@ -1,5 +1,4 @@
-// The window's saved runs: rows' results saved to files of their own, and a saved run loaded into the table; and Export
-// results, the scores of every run shown.
+// Importing saved run files (.vml.json / .json) into the Videos table.
 #include "main_window.h"
 #include "result_tabs.h"
 
@@ -25,15 +24,13 @@
 #include "vml/vship.h"
 #include "window_helpers.h"
 
-// The window's text is app::tr's (i18n.h), always written so: see
-// main_window.cpp.
+// Use app::tr() explicitly because inside a Q_OBJECT class, bare tr() resolves to Qt's QObject::tr().
 namespace vml::app {
 
 namespace {
 
-// A saved run's options, taken by its row (`options`) from its `result`.
-// The metric columns follow the row's options: they are set from the
-// scores the run holds, or its PSNR, SSIM and XPSNR would show N/A.
+// Populates a row's VmafOptions from an imported ComparisonResult so the table
+// columns, model selector, range, leads, and Vship build match how it was scored.
 void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     const auto has = [&result](std::string_view key) {
         return result.metric_results.frame(std::string(key)) != nullptr;
@@ -55,9 +52,7 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
         options.model_choice_hdr = *result.model_choice_hdr;
     }
     options.model = result.model;
-    // The model chosen too: without it, a later lookup or calculation would
-    // put the row back to Auto. An older file has none, and its two forms
-    // are told apart by the model.
+    // Restore model_choice (falling back to inferring it from result.model for older run files).
     if (result.model_choice && !result.model_choice->empty()) {
         options.model_choice = *result.model_choice;
         if (const std::optional<std::string_view> file = model_file_of(result.model);
@@ -71,24 +66,15 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
         options.custom_model_path = *file;
     }
     if (!options.model_choice.empty() && is_builtin_model_choice(options.model_choice)) {
-        // A VMAF v1 model as the VMAF model, from before VMAF v1 had its own
-        // column: it is VMAF v1's choice now, and VMAF v0.6.1 is on Auto.
+        // Legacy run file where a VMAF v1 model sat in model_choice: migrate it to model_choice_v1.
         options.model_choice_v1 = options.model_choice;
         options.model_choice = std::string(auto_model_choice);
     }
     options.scale_direction = result.scale_direction;
     options.scale_algorithm = result.scale_algorithm;
     options.resample_test = result.resample_target;
-    // The Vship build of its GPU scores: Vship-fast where one is Vship-fast's
-    // (one of Vship 5.1.2's beside it was a fallback's, and is marked), else
-    // Vship 5.1.2 where one is its and it is bundled, but where Vship-fast's
-    // metrics run on 5.1.2 here (vship_build_in_use) anyway; with none, the
-    // row's own. A row on stock Vship keeps its Vulkan, HIP or CUDA, which
-    // share their scores: the one chosen may be the one that works here.
+    // Collect implementation IDs (to infer Vship build) and scored frame/second range from provenance.
     std::vector<std::string> ids;
-    // The range its scores are of: under another, a later run would keep them
-    // and save them as that range's. A frame score's says whether it was a
-    // range of frames; CVVDP's are whole seconds either way.
     std::optional<ComparedRange> range;
     std::optional<ComparedRange> cvvdp_range;
     for (const std::string& key : result.metric_results.keys()) {
@@ -105,9 +91,7 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     const ComparedRange scored = range.value_or(cvvdp_range.value_or(ComparedRange{}));
     options.range_start = scored.start;
     options.range_end = scored.end;
-    // A saved run's range: its frames, or whole seconds.
     options.range_unit = scored.in_frames() ? RangeUnit::frames : RangeUnit::seconds;
-    // And the leads its scores were made with, for the same reason.
     options.leads = result.resample_target ? Leads{} : result.leads;
     const auto any = [&ids](bool (*made_by)(std::string_view)) { return std::any_of(ids.begin(), ids.end(), made_by); };
     if (any(score_identity::is_vship_fast_id)) {
@@ -119,12 +103,11 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     }
 }
 
-// The kind of row a run was made for, taken by the row it is imported
-// into, its options (take_run_options) taken: a resolution test's, or the
-// variant of a video or of a test its made-up name says (variant_kind).
+// Restores synthetic variant metadata (resolution test, film-grain twin, CVVDP
+// display, or pinned scale direction) from an imported ComparisonResult.
 void take_run_kind(RowData& row_data, const ComparisonResult& result) {
     if (result.resample_target) {
-        row_data.media_path = result.source_info.path;  // what the test decodes
+        row_data.media_path = result.source_info.path;  // Underlying decoded file.
     }
     const std::filesystem::path& of = result.resample_target
                                           ? synthetic_resample_distorted_path(result.source, *result.resample_target)
@@ -139,7 +122,7 @@ void take_run_kind(RowData& row_data, const ComparisonResult& result) {
     row_data.film_grain_twin_of = kind->film_grain_twin_of;
     row_data.cvvdp_display_of = kind->cvvdp_display_of;
     if (kind->scale_direction) {
-        // By the name: a run saved before runs kept their direction says the default.
+        // Older run files did not persist scale_direction explicitly; recover it from the variant name.
         row_data.options.scale_direction = *kind->scale_direction;
         row_data.scale_direction_pinned = true;
     }
@@ -158,7 +141,6 @@ void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
 }
 
 void MainWindow::on_load_saved_run() {
-    // Asks for a saved run and loads it into the table.
     const QString chosen = dialogs_.open_file(app::tr("Import run file"), run_file_filter());
     if (!chosen.isEmpty() && !too_late_to_change()) {
         load_saved_run(path_of(chosen));
@@ -166,8 +148,7 @@ void MainWindow::on_load_saved_run() {
 }
 
 void MainWindow::load_saved_run(const std::filesystem::path& path) {
-    // A saved run in the table: a row of its own, unticked, showing its
-    // scores with the settings that made them.
+    // Loads a saved run file as an unchecked row with its recorded scores and options.
     std::pair<ComparisonResult, std::string> loaded;
     try {
         loaded = load_run(path);
@@ -177,23 +158,18 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
         return;
     }
     auto run = std::make_shared<CompletedRun>();
-    run->result = std::move(loaded.first);  // a film's scores: moved, not copied
+    run->result = std::move(loaded.first);
     const ComparisonResult& result = run->result;
-    // A result belongs to a pair of reference and test video: under another
-    // reference it would show a comparison never made. And one row per
-    // video: with two rows for a path, every lookup by path (saved scores,
-    // reads, a run's result) finds only the first.
+    // Enforce one row per distorted path so path-based lookups stay unambiguous.
     if (row_index_of_path(result.distorted) &&
         !ask_to_change(app::tr("Already added"),
                        app::tr("{name} is already in the list. Show the saved run's scores in its place?",
                                {{"name", name_of(result.distorted)}}))) {
         return;
     }
-    // A run of the very reference shown, scored as it is now: nothing of the rows' changes.
     const bool same_reference =
         !reading_reference() && rows_.reference() && same_file(rows_.reference()->path, result.source) &&
         film_grain_route_identity(*rows_.reference()) == film_grain_route_identity(result.source_info);
-    // The reference chosen: one still being read, or the one shown.
     const std::filesystem::path chosen = reading_reference()  ? reference_read_->path
                                          : rows_.reference() ? rows_.reference()->path
                                                              : std::filesystem::path();
@@ -202,21 +178,18 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
             return;
         }
     } else if (reading_reference() || !rows_.reference()) {
-        // Nothing to contradict: the run's own reference is taken, so that
-        // the window and the result agree about what was compared.
+        // No conflicting reference: adopt the run's reference automatically.
         adopt_source_from_run(result);
     } else if (!offer_to_take_reference_film_grain(result)) {
         return;
     }
-    // What the run's reference took from the rows is said after its own row is in, as a change of the table
-    // takes the note down.
+    // Preserve any footer note about items removed by the reference switch across add_table_row().
     const QString taken = same_reference ? QString() : removed_note_;
     const QString taken_tip = same_reference ? QString() : removed_note_tip_;
     remove_replaced_row(result.distorted);
 
     run->label = QString::fromStdString(loaded.second);
-    // Metric Graphs' line of the same file, if it is there: replaced, not
-    // joined by a second (Import run file... there names it so too).
+    // Match Metric Graphs' run-file identity so re-importing updates in place.
     run->graph_identity = saved_run_identity(path);
     const int row = add_table_row(result.distorted);
     removed_note_ = taken;
@@ -226,23 +199,20 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     row_data.video_info = result.distorted_info;
     row_data.completed_run = run;
     row_data.analysis_status.reset();
-    refresh_length_note();  // scored already: compared
+    refresh_length_note();
     take_run_options(row_data.options, result);
     row_data.given_range = row_data.options.compared_range();
-    // A CVVDP score means something only with the display it was made for:
-    // the row takes that display, so that the score and the row agree.
+    // Adopt the CVVDP display recorded with the score so the row and score stay consistent.
     if (const SequenceMetricResult* cvvdp = result.metric_results.sequence("cvvdp")) {
         row_data.extra_metric_keys.insert("cvvdp");
         if (const std::optional<CvvdpSettings> display = cvvdp_display_of(*cvvdp)) {
             row_data.cvvdp = *display;
-            row_data.cvvdp_automatic = false;  // the run's display, whatever the reference
+            row_data.cvvdp_automatic = false;
         }
     }
     take_run_kind(row_data, result);
     videos_->set_checked(row, false);
     if (result.resample_target) {
-        // As one added or found in the saved scores: what the test scales the
-        // reference to, not the reference's own details and bitrate.
         set_resample_row_info(row, *result.resample_target);
     } else {
         set_row_info(row, result.distorted_info);
@@ -250,17 +220,13 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     set_row_metrics(row);
     row_data.status_detail = app::tr("Loaded from saved run");
     refresh_row_state(row);
-    on_table_selection_changed();  // Test both: by the rows listed and the reference
+    on_table_selection_changed();
     read_details_of_loaded_run(result);
 }
 
 void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
-    // A run file does not say where its videos' pictures start, without which
-    // Video Compare shows other frames than it says, and one saved before 2.3
-    // gives no profile, and pick_decode leaves H.264 of no known profile to
-    // software decoding on Intel's and AMD's GPUs: the run's files, and those
-    // of the window's other videos without a profile, are read for them, off
-    // the window's thread. A file that cannot be read leaves its video as it is.
+    // Backfill stream metadata absent from run files (start_offset for Video
+    // Compare alignment, and H.264/VVC codec profile for pre-2.3 files) in the background.
     QStringList paths;
     paths.append(text_of(result.source_info.path));
     if (!paths.contains(text_of(result.distorted_info.path))) {
@@ -282,33 +248,23 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
     if (paths.isEmpty()) {
         return;
     }
-    // Only those details are taken: H.264's first frames are read only for
-    // whether it is monochrome, or VVC with the palette mode, which the run
-    // file does not say.
-    // As the rows' reads end: a "Reading..." shown while this one read is
-    // then taken down.
     start_read(paths, StreamScan::h264_and_vvc,
                {.probed = [this](const Probed& probed) { take_read_details_of_file(probed); },
                 .lane_probed = [this] { on_lane_probed(); }});
 }
 
 void MainWindow::take_read_details_of_file(const Probed& probed) {
-    // A file's details, just read, for every copy the window holds.
     if (probed.info && rows_.take_read_details(*probed.info)) {
-        result_tabs_->sync_frame_compare();  // Video Compare's copies of the details
+        result_tabs_->sync_frame_compare();
     }
 }
 
 void MainWindow::adopt_source_from_run(const ComparisonResult& result) {
-    // Makes the reference a loaded run was measured against the window's, as
-    // choosing it would.
     set_reference(result.source_info, ReferenceFrom::run_file);
 }
 
 bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& result) {
-    // The same reference, but scored with its film grain where the run left
-    // it out, or the other way round: asks as for another reference (yes:
-    // the reference is scored as the run scored it) before the run is shown.
+    // Prompt before switching the active reference's film-grain mode to match the imported run.
     if (film_grain_route_identity(result.source_info) == film_grain_route_identity(*rows_.reference())) {
         return true;
     }
@@ -327,9 +283,7 @@ bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& resu
 }
 
 bool MainWindow::offer_to_switch_source(const ComparisonResult& result, const std::filesystem::path& chosen) {
-    // Asks before showing a run measured against another reference than the
-    // one chosen, and whether to go ahead: yes makes the run's reference the
-    // window's, the only way the table and the result mean the same thing.
+    // Prompt before switching to the imported run's reference video.
     if (!ask_to_change(
             app::tr("Different reference video"),
             app::tr("This saved run was measured against:\n    {source}\n\nbut the selected reference is:\n    "

@@ -1,9 +1,7 @@
-// Video Compare's videos decoded by FFmpeg for playback: one worker per video, the source, the test video shown and its
-// neighbours, each a few frames ahead.
-//
-// The workers have no clocks of their own: the view keeps the one playback
-// clock, and takes the frames due from each (drain_through). Picture bytes
-// never go through signals.
+// FFmpeg subprocess decode worker for Video Compare's fallback playback.
+// One worker runs per active video (up to 3 frames ahead); VideoCompareView
+// owns the master clock and drains frames via drain_through() without passing
+// raw pixel buffers through Qt signals.
 #pragma once
 
 #include <QString>
@@ -29,49 +27,41 @@ class ChildProcess;
 
 namespace vml::app {
 
-// A frame's pixels: 8-bit RGBA, row after row.
+// Contiguous 8-bit RGBA frame buffer.
 using FramePixels = std::shared_ptr<std::vector<unsigned char>>;
 
-// A decoded frame: its number, counted from the video's first frame.
 struct PlaybackFrame {
-    long long number = 0;
+    long long number = 0;  // 0-based frame index from the video's start.
     FramePixels pixels;
 };
 
-// What the view needs of a video's decoder; a stand-in replaces it in the
-// view's tests.
+// Abstract decoder interface used by VideoCompareView (mocked in tests).
 class PlaybackDecoder : public QThread {
     Q_OBJECT
 
 public:
     using QThread::QThread;
 
-    // Stops decoding, ending FFmpeg.
     virtual void cancel() = 0;
-    // The frames decoded up to `frame`, handed over; later ones stay queued.
+    // Pop and return all decoded frames with number <= `frame`.
     virtual std::vector<PlaybackFrame> drain_through(long long frame) = 0;
-    // A frame's pixels the view no longer shows, read into again.
+    // Return a consumed pixel buffer to the worker's spare pool.
     virtual void recycle(FramePixels pixels) = 0;
-    // The newest frame decoded and queued, if any.
     virtual std::optional<long long> latest_frame_number() const = 0;
 
 signals:
-    // Its first frame came, decoded as `decoding` says.
     void ready(const vml::app::playback::FfmpegDecoding& decoding);
-    // Every way of decoding it failed; the last's error.
     void failed(const QString& error);
 };
 
-// Decodes one video of Video Compare with FFmpeg into frames for the view,
-// on a thread of its own, at most three frames ahead. A way of decoding that
-// fails gives way to the next (playback_modes), from the first frame not
-// yet decoded: the frames queued are kept, none is decoded twice.
+// Background worker piping RGBA frames from FFmpeg (up to 3 frames ahead).
+// Falls through playback_modes() on failure from the next undecoded frame so
+// already-queued frames are never discarded or re-decoded.
 class StreamDecodeWorker : public PlaybackDecoder {
     Q_OBJECT
 
 public:
-    // `plan`: the hardware decoders to use; nothing to plan them here (on
-    // this thread: asking FFmpeg which it has takes a process).
+    // If `plan` is nullopt, hardware decoding capabilities are probed on the worker thread.
     StreamDecodeWorker(std::string ffmpeg, FrameComparison comparison, FrameSide side, long long start_frame,
                        PreviewColorSettings colors, std::optional<HardwareDecoding> plan,
                        std::optional<Size> maximum, QObject* parent = nullptr);
@@ -82,17 +72,13 @@ public:
     void recycle(FramePixels pixels) override;
     std::optional<long long> latest_frame_number() const override;
 
-    // Whether the video ended (FFmpeg finished cleanly after frames).
     bool ended() const;
-    // Why it could not play, once failed().
     QString error() const;
 
 protected:
     void run() override;
 
 private:
-    // One way of decoding tried: whether it gave a frame, why it failed if
-    // it did, FFmpeg's exit code, and the end of its error output.
     struct Attempt {
         bool gave_frames = false;
         QString error;

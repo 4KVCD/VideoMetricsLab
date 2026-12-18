@@ -21,9 +21,7 @@ using Json = nlohmann::ordered_json;
 
 Json optional_json(const std::optional<bool>& value) { return value ? Json(*value) : Json(nullptr); }
 
-// Whether the frame rate varies, by the app's own rule (VideoInfo::
-// is_variable_frame_rate: soft pulldown does not); nothing for a raw stream,
-// whose rates are ffprobe's guesses.
+// Returns whether the frame rate is variable (excluding soft pulldown), or std::nullopt for raw streams whose rates are guessed.
 std::optional<bool> rate_varies(const VideoInfo& info) {
     if (info.is_raw_stream()) {
         return std::nullopt;
@@ -166,7 +164,7 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
             video.error_code = codes::unreadable;
             continue;
         }
-        // A raw stream has no timestamps to repeat, and its keyframes' times are FFmpeg's guesses at a rate.
+        // Raw streams have no container timestamps, and any reported keyframe times are FFmpeg's rate guesses.
         const bool raw = video.info->is_raw_stream();
         if (!raw) {
             video.repeats_timestamps = timestamps_repeat_early(tools->ffprobe.path, path);

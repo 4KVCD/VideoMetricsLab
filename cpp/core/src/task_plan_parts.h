@@ -1,5 +1,5 @@
-// What task_plan.cpp shares with planned_gpu_checks.cpp and job_run.cpp. Private to
-// vml_core.
+// Helpers shared between task_plan.cpp, planned_gpu_checks.cpp, and job_run.cpp.
+// Private to vml_core.
 #pragma once
 
 #include <optional>
@@ -13,10 +13,10 @@
 
 namespace vml::job_parts {
 
-// The size frames are compared at, where it is known before the run.
+// Returns the comparison dimensions when known before the run (no crop or manual crop).
 std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const VideoInfo& test,
                                                 const VmafOptions& options);
-// Whether `metric_keys` has SSIMULACRA2 or Butteraugli set to the GPU.
+// Returns true if `metric_keys` includes SSIMULACRA2 or Butteraugli configured for GPU.
 bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends);
 
 }  // namespace vml::job_parts

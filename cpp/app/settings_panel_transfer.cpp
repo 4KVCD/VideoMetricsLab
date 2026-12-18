@@ -1,6 +1,5 @@
-// Settings > General > Settings file, and the weak segment profiles' Export
-// and Import (PF-18): the settings carried to another PC or profile
-// (settings_transfer.h).
+// Settings > General > Settings file and Weak segments Export/Import handlers
+// (wraps settings_transfer.h for transferring settings and profiles between PCs).
 #include <QDir>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -29,7 +28,7 @@ namespace {
 
 QString json_filter() { return app::tr("JSON files (*.json)"); }
 
-// A folder setting's name, as Settings shows it.
+// Localized display label for a folder setting key.
 QString folder_name(const std::string& key) {
     return key == "ffmpeg_dir"  ? app::tr("FFmpeg folder")
            : key == "cache_dir" ? app::tr("Saved results folder")
@@ -70,7 +69,7 @@ QGroupBox* SettingsPanel::build_transfer_box() {
     row->addWidget(import_button);
     row->addStretch(1);
     layout->addLayout(row);
-    // An import restarts the app: not while a run would be stopped by it.
+    // Disable import during an active run since a full import triggers an app restart.
     run_locked_.push_back(import_button);
     return box;
 }
@@ -115,7 +114,7 @@ void SettingsPanel::export_settings_file(SettingsExport kind) {
     if (file.isEmpty()) {
         return;
     }
-    read_typed_text();  // what the page shows, as it would be saved
+    read_typed_text();  // Include any uncommitted text-field edits in the export
     if (write_transfer_file(file, export_settings(settings_, kind))) {
         say(app::tr("Settings exported to {file}.", {{"file", QDir::toNativeSeparators(file)}}));
     }
@@ -141,11 +140,8 @@ void SettingsPanel::export_profiles_file(bool all) {
 
 void SettingsPanel::import_file(bool profiles_only) {
     if (!settings_.unopened.empty()) {
-        // settings.json could not be read as the app started: an import
-        // would save over it (the defaults merged with the file's), which
-        // every other save is refused (Settings::save_to). Said up front,
-        // with the save's reason. The profiles alone too: their save is
-        // refused as well, and "Profiles imported." would not be true.
+        // Refuse import if settings.json failed to load at startup: Settings::save_to
+        // blocks writes to avoid overwriting a corrupted file with defaults.
         Message refused;
         refused.kind = MessageKind::failure;
         refused.title = profiles_only ? app::tr("Import profiles") : app::tr("Import settings");
@@ -174,7 +170,7 @@ void SettingsPanel::import_file(bool profiles_only) {
     }
     const bool whole = !profiles_only && incoming.kind.has_value();
     if (!whole) {
-        incoming.settings = nlohmann::ordered_json::object();  // the profiles alone
+        incoming.settings = nlohmann::ordered_json::object();  // Profiles-only import
         incoming.kind.reset();
     }
     read_typed_text();
@@ -197,7 +193,7 @@ void SettingsPanel::import_file(bool profiles_only) {
             return;
         }
     }
-    // A profile name taken here (with other rules): asked, once for all where asked to.
+    // Prompt on conflicting weak-segment profile names (with "apply to all" when multiple clash).
     const std::size_t conflicts = profile_conflicts(settings_, incoming).size();
     std::optional<ProfileConflict> for_all;
     const auto ask = [&](const std::string& name) {
@@ -230,11 +226,11 @@ void SettingsPanel::import_file(bool profiles_only) {
     };
     const SettingsImported imported = apply_settings_import(settings_, incoming, ask);
     if (whole && run_active_) {
-        // A run started while a question waited: Import is locked for it (the run's folders, the restart).
+        // Re-check run lock in case a run started while the confirmation dialogs were open.
         say(not_during_a_run_text(), ExportIndicator::Note::info);
         return;
     }
-    // What it did, said before a restart takes the window away.
+    // Summarize changes before restarting (or after saving profiles).
     QStringList said;
     if (whole) {
         said << ntr("{count} setting changed.", "{count} settings changed.", imported.settings_changed);
@@ -248,7 +244,7 @@ void SettingsPanel::import_file(bool profiles_only) {
                         {{"setting", folder_name(key)}, {"folder", text_of(folder)}});
     }
     if (!whole) {
-        // The profiles alone: the page shows them, and they are saved as an edit.
+        // Profiles-only import: update weak-segment profiles in place and persist.
         store_segment_profiles(settings_, segment_profiles(imported.settings));
         fill_weak_profiles();
         on_edited();
@@ -259,9 +255,7 @@ void SettingsPanel::import_file(bool profiles_only) {
         dialogs_.message(done);
         return;
     }
-    // Saved as the window's settings, before the restart; where that fails
-    // (said by the window), they are put back, and saved as such in case the
-    // file took them after all: the page's next edit would save a mix of both.
+    // Persist imported settings synchronously before restarting; roll back on save failure.
     const Settings before = settings_;
     settings_ = imported.settings;
     if (!host_.save_now(imported.taken)) {

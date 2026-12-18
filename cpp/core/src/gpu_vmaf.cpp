@@ -29,7 +29,7 @@ namespace vml {
 
 namespace {
 
-// The bytes of a luma plane as the plan's pass compares it, packed: the room an engine gives for one.
+// Packed luma plane size in bytes for `plan`.
 std::size_t luma_bytes_of(const GpuPlan& plan) {
     return static_cast<std::size_t>(plan.width) * static_cast<std::size_t>(plan.height) *
            bytes_per_sample(plan.bit_depth);
@@ -54,32 +54,30 @@ PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
     if (!plan.beside.empty()) {
         throw std::invalid_argument("libvmaf's CUDA code is not given CPU metrics to score beside it");
     }
-    // libvmaf's CUDA code takes NVIDIA's pictures on the GPU and uploads
-    // the software decoder's and FFmpeg's Vulkan one's.
+    // libvmaf CUDA accepts NVIDIA GPU frames directly and uploads software/FFmpeg-Vulkan frames.
     for (const std::string& library : {source_backend, test_backend}) {
         if (!libvmaf_cuda_takes(library)) {
             throw GpuDecodeUnavailableError("libvmaf's CUDA code takes NVIDIA's, the software and FFmpeg's Vulkan decoder's");
         }
     }
     std::vector<DecodePlan> plans = pair_plans(request, true);
-    // Declared before the decoders, so that they close first and their threads stop before libvmaf closes; made after
-    // them, as NVIDIA's decoder sets the GPU's CUDA context, in which libvmaf works too, to sleep while it waits rather
-    // than spin.
+    // Declared before `streams` so streams close before libvmaf tears down; constructed after `streams`
+    // so NVIDIA's decoder initializes the shared CUDA context with blocking sync first.
     std::optional<CudaScorer> scorer;
-    // Four slots each, no vvdec-vulkan (libvmaf's CUDA code takes none of its pictures), no hand-over asked.
+    // Four slots per stream, no vvdec-vulkan (unsupported by CUDA VMAF), no Vulkan handover.
     const StreamChoice choice = plain_streams(plans, false, false);
     PairStreams streams(request, std::move(plans), choice);
     scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, request.n_subsample,
                    gpu_decoder(source_backend).cuda_copies && gpu_decoder(test_backend).cuda_copies);
     const std::size_t luma_bytes = luma_bytes_of(plan);
-    // A decoded picture as the scorer takes it.
+    // Adapts a decoded slot into the CUDA scorer's copy/write callback.
     const auto side = [luma_bytes](GpuFrameStream& stream, int slot) {
         CudaScorer::Decoded decoded;
-        if (gpu_decoder(stream.backend()).cuda_copies) {  // copied on the GPU
+        if (gpu_decoder(stream.backend()).cuda_copies) {  // GPU-to-GPU copy.
             decoded.copy = [&stream, slot](std::uint64_t address, std::int64_t pitch) {
                 stream.copy_luma(slot, address, pitch);
             };
-        } else {  // into the upload's memory
+        } else {  // Download into host staging memory for upload.
             decoded.write = [&stream, slot, luma_bytes](std::uint8_t* plane) {
                 stream.download(slot, {plane, luma_bytes});
             };
@@ -111,14 +109,12 @@ std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std
 
 PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     const int n_subsample = request.n_subsample;
-    // HDR VMAF beside reads whole frames (its colour conversion takes the chroma too).
+    // HDR VMAF and 6:1:1/Vship metrics beside VMAF need chroma planes; otherwise decode luma only.
     const bool hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
-    // The 6:1:1 metrics beside read the chroma too: the decoders decode whole
-    // frames, and the engine is given their luma.
     const bool chroma_beside = cpu_metrics_read_chroma(plan.beside);
-    const bool vship_beside = request.vship != nullptr;  // reads the chroma too: pair_plans sees to it
+    const bool vship_beside = request.vship != nullptr;
     std::vector<DecodePlan> plans = pair_plans(request, !hdr_beside && !chroma_beside);
-    // How the pictures reach the engine (choose_streams, choose_transport: pair_transport.h)
+    // Select stream configuration and GPU/CPU frame transport (pair_transport.h).
     const StreamFacts asked{.engine = PairEngine::vulkan,
                             .beside = !plan.beside.empty(),
                             .hdr_beside = hdr_beside,
@@ -131,33 +127,25 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
                             .decoder_gives_textures = hands_over_textures};
     const StreamChoice stream_choice = choose_streams(asked, plans, request.decoders);
     PairStreams streams(request, std::move(plans), stream_choice);
-    // A Cancel while the decoders opened (each a driver's call that cannot be stopped) is answered before the engine
-    // opens: a process asked to stop (isolated.h's ChildGpu) answers once its GPU work is closed, and the engine
-    // takes up to seconds to make.
+    // Check cancellation before initializing the Vulkan engine (which can take seconds).
     request.cancel.throw_if_cancelled();
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
-    // Whether Vulkan lists the engine's GPU, asked once the decoders have started: the GPU's Vulkan driver loads
-    // meanwhile (scoring_task), which took 194 ms (RTX 5090).
+    // Query Vulkan devices after streams start so driver loading overlaps with decoder startup (~194 ms on RTX 5090).
     if (std::ranges::none_of(vulkan_devices(),
                              [&plan](const VulkanDevice& device) { return device.index == plan.device; })) {
         throw VmafVulkanError("no GPU that Vulkan can calculate VMAF on");
     }
     TransportFacts opened = opened_pair(asked, stream_choice, test, reference, request.decoders.second);
-    // The metrics beside. Where the decoders and Vulkan share memory (below), their scorers on the GPU take the
-    // pictures from the decoders too: HDR VMAF's, if it converts them (the pass's scorer then does as well), or
-    // without it the CPU scorer's (CIEDE2000, CAMBI, MS-SSIM, VMAF YUV's U and V), whose pairs all go to
-    // add_decoded. After the streams, so that it goes before them: it gives back the memory NVIDIA's decoder
-    // page-locked for it, and the decoders' memory it imported.
+    // Co-scheduled beside scorer (HDR VMAF or CPU/Vulkan extra metrics). Declared after `streams`
+    // so it destroys first and unpins/unimports memory before decoders close.
     std::optional<BesideScorer> beside;
     start_beside(beside, plan, n_subsample, opened.may_share ? &test : nullptr);
     opened.beside_takes_decoded = beside && beside->takes_decoded();
-    request.cancel.throw_if_cancelled();  // before the engine opens, as above
-    // Declared after the streams so that it goes first: it holds on to the
-    // decoder's memory.
+    request.cancel.throw_if_cancelled();  // Check cancellation before VulkanScorer setup.
+    // Declared after `streams` so it releases imported decoder memory before streams close.
     std::optional<VulkanScorer> scorer;
-    // `on_gpu`'s pictures handed over, the other video's written by the CPU into the engine's memory, as they are
-    // decoded there or downloaded
+    // Mixed transport: one stream hands over on GPU, the other is written by CPU into engine memory.
     const auto start_mixed = [&](GpuFrameStream& on_gpu) {
         scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, &on_gpu);
         if (!scorer->takes_host_planes()) {
@@ -167,7 +155,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     };
     const auto make = [&](Transport transport) {
         switch (transport) {
-        case Transport::both_copy:  // each imports the scorer's memory
+        case Transport::both_copy:  // Both decoders import the scorer's memory.
             scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, &test,
                            &reference);
             return;
@@ -177,7 +165,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         case Transport::mixed_test_on_cpu:
             start_mixed(reference);
             return;
-        case Transport::shared:  // the scorer's memory imported by the test video's decoder
+        case Transport::shared:  // Test decoder imports the scorer's memory (shared with reference).
             scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, &test);
             return;
         case Transport::host_pairs:
@@ -190,31 +178,29 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     const Transport transport = make_scorers<VmafVulkanError>(
         choose_transport(asked, stream_choice, opened), make,
         [](const std::string& line) { app_log::write(app_log::Level::info, "vml.vmaf_vulkan", line); });
-    // The planes stay on the GPU when the decoders and Vulkan share memory, or one video's are mixed with the
-    // other's the CPU writes.
+    // True when frames stay on the GPU (shared or mixed GPU/CPU transport).
     const bool shared = stays_on_gpu(transport);
     const std::optional<VulkanScorer::HostSide> mixed = cpu_written_side(transport);
     const bool in_memory = transport == Transport::host_pairs;
     if (!shared && beside && beside->takes_shared()) {
-        // A scorer beside took the decoders' pictures, the pass's could not: all read them in system memory.
+        // Beside scorer opened for GPU handover but VMAF fell back to host memory; reopen beside on host memory.
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }
     start_vship_beside(beside, request, reference, test, in_memory);
-    // Last, so that it goes first: it unlocks memory with the streams.
+    // Declared last so it destroys first and unpins host buffers before streams close.
     std::optional<HostPairs> pairs;
     if (in_memory) {
         pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
     }
-    // Where one video's luma is written by the CPU: out of its whole frame, where the decoder makes those.
+    // For mixed transport, extract luma from full frames when the CPU-side decoder produces chroma too.
     GpuFrameStream& on_cpu = mixed == VulkanScorer::HostSide::reference ? reference : test;
     const DecodePlan& cpu_plan = &on_cpu == &reference ? streams.reference_plan() : streams.test_plan();
     std::optional<HostFrames> cpu_frames;
     if (mixed && !cpu_plan.luma_only) {
         cpu_frames.emplace(on_cpu, cpu_plan);
     }
-    // Beside Vship's copies of the same pictures, each copy waits for its turn on the GPU: the lumas' at the same time
-    // (VshipBeside::add_alongside).
+    // Issue both luma copies concurrently when running alongside Vship on CUDA decoders.
     const bool lumas_at_once = vship_beside && copies_at_once(reference, test);
     const std::size_t luma_bytes = luma_bytes_of(plan);
     const auto write_luma = [&](int slot, std::uint8_t* plane) {
@@ -228,14 +214,13 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     };
     const auto score_pair = [&](int test_slot, int reference_slot) {
         if (pairs) {
-            // A frame that is not scored needs only the source's (motion), unless a metric beside reads it.
+            // Unscored frames only need the reference (for motion), unless a beside metric reads them.
             pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
                          (beside && beside->reads_next()) || scorer->scores_next());
             return;
         }
         if (transport == Transport::beside_writes) {
-            // Each luma plane written out once, into the CPU's picture,
-            // and read from there by the engine.
+            // Download luma once into the beside scorer's buffer and share it with VulkanScorer.
             beside->add_decoded(reference, reference_slot, test, test_slot,
                                 [&](Plane source_plane, Plane test_plane) {
                                     scorer->add_planes(FramePlanes{source_plane}, FramePlanes{test_plane});

@@ -1,6 +1,4 @@
-// What the files of the theme (theme.h) share: theme.cpp, which applies it;
-// theme_colours.cpp, its colours and looks; and style_sheet.cpp. Private to
-// them.
+// Internal theme state shared between theme.cpp, theme_colours.cpp, and style_sheet.cpp.
 #pragma once
 
 #include <QColor>
@@ -14,39 +12,32 @@
 
 namespace vml::app::theme {
 
-// name -> (light, dark)
+// Semantic colors: name -> (light, dark).
 extern const std::map<QString, std::pair<QString, QString>> colours;
 
-// name -> (light, dark): the VML Modern interface's colours, its palette's
-// and its style sheet's (modern_style_sheet). The accent is the palette's.
+// VML Modern palette/stylesheet colors: name -> (light, dark).
 extern const std::map<QString, std::pair<QString, QString>> modern_colours;
 
-// What the window's colours are taken from besides its looks: the accent
-// chosen, and what the system says.
+// Non-look color inputs: user-chosen accent, cached OS accent, and active contrast theme.
 struct ColourSource {
     std::optional<QColor> accent;
-    // The system's accent as last seen in the palette while the app set
-    // none there (system_accent()): Qt's, for the colour scheme then.
+    // Last observed OS accent from QGuiApplication::palette() when no app accent was set.
     std::optional<QColor> system_accent;
-    // The contrast theme's colours while one is on, as last read
-    // (system_contrast), once the appearance is applied.
+    // Active OS contrast-theme colors, refreshed on apply_appearance() / refresh().
     std::optional<SystemColours> contrast;
 };
 ColourSource& colour_source();
 
-// The looks asked for, as one text: a change of either is a change.
+// Combined "light/dark" look key for change detection.
 QString looks_key();
 
-// The accent chosen, else the look's own (Mocha's amber, Desert's burnt
-// orange) while it is in use; none: the system's.
+// User-chosen accent, else active look's built-in accent, else nullopt (OS accent).
 std::optional<QColor> accent_chosen(bool dark);
 
-// The system's accent: the application palette's while the app sets none
-// there (Qt's, for the colour scheme in use); while it has one of the app's
-// (a look's, just after a switch away from it), as last seen so.
+// Returns the OS accent color (cached before any app/look accent overrides the palette).
 QColor system_accent();
 
-// The accent in use: the one chosen, else the palette's (the system's).
+// Effective accent for stylesheet generation: accent_chosen(), else palette Accent.
 QColor accent_in_use(bool dark);
 
 }  // namespace vml::app::theme

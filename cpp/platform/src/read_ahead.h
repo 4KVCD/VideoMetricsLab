@@ -1,5 +1,4 @@
-// What a child's output reader keeps of what it read ahead of a line's end, on
-// every system (process_windows.cpp, process_posix.cpp).
+// Read-ahead buffer helpers shared by ChildProcess implementations (Windows and POSIX).
 #pragma once
 
 #include <algorithm>
@@ -10,8 +9,8 @@
 
 namespace vml::platform {
 
-// The first whole line of `unread`, without its line end, or nothing while it
-// holds no line end.
+// Extracts the first complete line from `unread` (stripping \r\n or \n), or
+// returns std::nullopt if no newline is buffered yet.
 inline std::optional<std::string> take_line(std::string& unread) {
     const std::size_t end = unread.find('\n');
     if (end == std::string::npos) {
@@ -25,7 +24,8 @@ inline std::optional<std::string> take_line(std::string& unread) {
     return line;
 }
 
-// Up to `bytes` of `unread`, moved to `into`; how many.
+// Copies up to `bytes` from the front of `unread` into `into` and removes them;
+// returns the number of bytes copied.
 inline std::size_t take_bytes(std::string& unread, void* into, std::size_t bytes) {
     const std::size_t count = std::min(bytes, unread.size());
     std::memcpy(into, unread.data(), count);

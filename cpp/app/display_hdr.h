@@ -1,8 +1,6 @@
-// The HDR state of the display a window is on, and a watch on the system's
-// display changes, for Video Compare's display-aware preview. Windows asks
-// its display configuration (platform::query_display_hdr); macOS its
-// NSScreen's EDR headroom (display_hdr_mac.mm), which needs AppKit and so is
-// the window's, not vml_platform's.
+// Queries the HDR capability of the display containing a top-level window and watches for display
+// configuration changes (for Video Compare's display-aware preview). Windows delegates to
+// platform::query_display_hdr; macOS queries NSScreen EDR headroom via AppKit (display_hdr_mac.mm).
 #pragma once
 
 #include <functional>
@@ -15,16 +13,12 @@ class QWidget;
 
 namespace vml::app {
 
-// The HDR state of the display `window` (a top-level widget) is on; nothing
-// where it cannot be known yet: on macOS, a window with no native window or
-// not on a screen yet, or one of a platform that is not Cocoa (the tests'
-// offscreen windows, whose ids are not views).
+// Returns HDR info for `window`'s current display, or std::nullopt if unavailable (e.g. unshown
+// or non-Cocoa offscreen test window on macOS).
 std::optional<platform::DisplayHdrInfo> window_display_hdr(QWidget* window);
 
-// Calls `changed`, on the window's thread, when the displays' settings may
-// have changed (macOS: their parameters or a colour profile, as when HDR is
-// switched on an external display); never elsewhere, where a window's moves
-// between displays say it. Ends with this object.
+// Invokes `changed` on the main thread when display parameters or colour profiles change on macOS
+// (no-op on Windows/Linux, where screen changes are tracked via Qt window events).
 class DisplayWatch {
 public:
     explicit DisplayWatch(std::function<void()> changed);

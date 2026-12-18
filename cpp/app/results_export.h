@@ -1,9 +1,6 @@
-// Export results (issue #8), from the Videos tab's and Metric Graphs'
-// right-click menus alike: the same file, of every run the window shows, with
-// each metric's score and the statistics Metric Graphs shows, in the shape
-// the command line's --json writes (results_summary.h): as JSON, or as CSV
-// with a row for each video. The scores, not the frames (the per-frame
-// scores export has those).
+// Results export helpers shared by the Videos tab, Metric Graphs, and Saved Results.
+// Produces JSON/CSV summary documents matching the CLI --json schema (results_summary.h),
+// score summaries, per-frame scores, worst-frame reports, and weak-segment reports.
 #pragma once
 
 #include <QString>
@@ -32,10 +29,7 @@ namespace vml::app {
 
 struct Dialogs;
 
-// CVVDP on a further display of a run: the display's preset, and the result
-// of the row that scored CVVDP on it (a display companion's), with how it
-// was made (its run's facts) and whether it came from saved scores (none
-// where unknown).
+// CVVDP result on an additional display preset for a run, with its run facts and cache flag.
 struct ExportedDisplay {
     std::string name;
     std::shared_ptr<const ComparisonResult> result;
@@ -43,14 +37,9 @@ struct ExportedDisplay {
     std::optional<bool> from_saved_scores{};
 };
 
-// A run to export: its result, the name the window gives it, why each
-// metric that failed on its last run did, the preset of the display its
-// CVVDP score is for (none without one), CVVDP on further displays, how
-// it was made: its run's facts and the run's record (none where unknown),
-// for a row that scores another row's file another way (a film grain
-// twin, a "Test both" companion, a further CVVDP display), that file, and
-// whether its scores came from saved scores (none where unknown: a saved
-// run's).
+// A scored run prepared for export, including its display label, metric failures,
+// CVVDP display presets, provenance metadata, companion-row source file (`variant_of`),
+// and saved-comparison folder when exported from Saved Results.
 struct ExportedRun {
     std::shared_ptr<const ComparisonResult> result;
     QString label;
@@ -61,145 +50,102 @@ struct ExportedRun {
     std::shared_ptr<const RunRecord> record{};
     std::optional<std::filesystem::path> variant_of{};
     std::optional<bool> from_saved_scores{};
-    // The saved comparison it is (Saved Results'), whose files' bitrate is
-    // as it was saved with it; none for the Videos table's.
+    // Folder of the saved comparison (Saved Results), or nullopt for Videos-tab rows.
     std::optional<std::filesystem::path> saved_folder{};
 };
 
-// A file's bitrate statistics as the window knows them
-// (MainWindow::bitrate_stats_of): of `file`, the reference (`reference`) or
-// the test video of `result`, of the saved comparison in `saved_folder`
-// (none: not a saved one). None where they are not known.
+// Looks up bitrate statistics for `file` (either the reference or test video of `result`,
+// optionally scoped to a Saved Results folder). Returns nullopt if unavailable.
 using BitrateLookup = std::function<std::optional<BitrateStats>(
     const std::filesystem::path& file, bool reference, const ComparisonResult& result,
     const std::optional<std::filesystem::path>& saved_folder)>;
 
-// The test video's file of `result` whose bitrate it has: its own, or
-// (`variant_of`) the file a companion row scores another way; none for a
-// resolution test, which has no test file of its own.
+// Returns the test video file whose bitrate applies to `result` (using `variant_of` for
+// companion rows), or nullopt for resolution tests which have no standalone test file.
 std::optional<std::filesystem::path> bitrate_file(const ComparisonResult& result,
                                                   const std::optional<std::filesystem::path>& variant_of = {});
-// The files whose bitrate an export of `results` reports: each one's
-// reference and test video (bitrate_file, of the test file given with it:
-// BundleVideo::path, ExportedRun::variant_of), each once.
+// Returns the deduplicated list of reference and test files whose bitrates an export needs.
 std::vector<std::filesystem::path> bitrate_files_of(
     const std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>>& results);
-// The bitrate statistics of an export's video (`video`, its place in the
-// export's videos): of its reference (`reference`), or its test video.
+// Returns bitrate statistics for the `video`-th entry's reference or test file.
 using VideoBitrate = std::function<std::optional<BitrateStats>(std::size_t video, bool reference)>;
 
-// One look-up of a file's bitrate statistics: BitrateLookup's arguments.
+// Captures the arguments for a single BitrateLookup call.
 struct BitrateQuery {
     std::filesystem::path file;
     bool reference = false;
     const ComparisonResult* result = nullptr;
     std::optional<std::filesystem::path> saved_folder{};
 };
-// What `bitrate` answers to `query`.
+// Invokes `bitrate` with `query`.
 std::optional<BitrateStats> looked_up(const BitrateLookup& bitrate, const BitrateQuery& query);
-// The look-ups of a comparison's two files: its test video's (bitrate_file,
-// of `test_file`; none for a resolution test) and its reference's, of the
-// saved comparison in `saved_folder` (none: not a saved one).
+// Bitrate queries for a comparison's test video (nullopt for resolution tests) and reference.
 struct VideoQueries {
     std::optional<BitrateQuery> test;
     BitrateQuery reference;
 };
 VideoQueries video_queries(const ComparisonResult& result, const std::optional<std::filesystem::path>& test_file,
                            const std::optional<std::filesystem::path>& saved_folder);
-// `live`'s answers to `queries`, asked now, then given on any thread: the
-// window's look-up reads the Bitrate tab, on the window's thread, and an
-// export's reports are made on the write queue's. A query not asked now is
-// a bug: logged, and answered with none. None where `live` is none.
+// Evaluates `queries` against `live` on the UI thread now and returns a thread-safe
+// lookup backed by those cached answers for use on background export threads.
+// Logs an error and returns nullopt if an unqueried key is requested later.
 BitrateLookup frozen_bitrate(const BitrateLookup& live, const std::vector<BitrateQuery>& queries);
 
-// The runs as one document: the reference the Videos tab compares with
-// (none without one), the window's runs they came from with the machine
-// (the latest run's, or `machine` without one), and an entry for each run,
-// which names its own and records how it was made (run_record.h); each
-// file's bitrate statistics as `bitrate` finds them (none: null).
+// Builds the combined JSON results document for `runs` against `reference`, including
+// aggregated run/machine metadata and any available bitrate statistics.
 nlohmann::ordered_json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
                                        const MachineFacts& machine, const BitrateLookup& bitrate = {});
-// The look-ups export_document makes of `runs` with `reference`.
+// Returns all BitrateQueries that export_document() will perform for `reference` and `runs`.
 std::vector<BitrateQuery> document_lookups(const std::optional<VideoInfo>& reference,
                                            const std::vector<ExportedRun>& runs);
 
-// A results document made off the window's thread, in two steps: prepared
-// on the window's thread once its files' bitrate is read (their statistics
-// and the machine read there), it gives what makes it, on any thread.
+// Two-stage document builder: PrepareDocument snapshots UI-thread state (bitrates, machine
+// facts) and returns a thread-safe MakeDocument closure that serializes the JSON off-thread.
 using MakeDocument = std::function<nlohmann::ordered_json()>;
 using PrepareDocument = std::function<MakeDocument()>;
-// export_document's, of `runs` with `reference`: `machine` and `bitrate`
-// asked as it is prepared.
+// Returns a PrepareDocument closure for export_document(reference, runs, ...).
 PrepareDocument document_preparer(std::optional<VideoInfo> reference, std::vector<ExportedRun> runs,
                                   std::function<MachineFacts()> machine, BitrateLookup bitrate);
 
-// What an export includes (Settings > Storage > Exports include), as the
-// right-click menus say it: the kinds of `items` (exported_items), in a
-// list: "results, graphs and weak segments". Empty when nothing is ticked.
+// Formats the selected export items as a localized list (e.g. "results, graphs and weak segments").
 QString export_contents(const std::vector<std::string>& items);
 
-// The right-click menus' exports, named after what they include: of the
-// video clicked, of all the videos (the Videos tab's run), or of the ones
-// selected (Saved results). With nothing ticked, says where to tick it.
+// Formats the context-menu export action label for `scope` and `items`.
 enum class ExportScope { this_video, all_videos, selected_videos };
 QString export_action_text(ExportScope scope, const std::vector<std::string>& items);
 
-// An export item's name as Settings' Exports include and the Export panel
-// tick it ("Results", "Per-frame scores", ...), by its export_item_keys key.
+// Returns the localized display name for an export_item_keys key (e.g. "Results", "Graphs").
 QString export_item_title(const std::string& key);
 
-// Why an export cannot be made, said on the greyed item or icon before the
-// click (its tooltip), or on the indicator: no test video scored yet; graphs
-// or weak segments of test videos of several references.
+// Localized messages explaining why an export action is unavailable.
 QString nothing_scored_text();
 QString one_reference_text();
 
-// The condition weak segments of `results` are found by where none of
-// `rules`' conditions is on a metric any of them has scores of (a profile
-// with no condition included): the starting condition on Settings'
-// graph_metric where scored, else on the first (starting_condition_for, as
-// the command line's --segments saved takes it). Nothing where one is.
+// Returns a fallback starting WeakCondition when none of `rules`' conditions match any
+// scored metric in `results` (preferring Settings::graph_metric, else the first scored metric).
 std::optional<WeakCondition> report_starting_condition(const Settings& settings, const SegmentRules& rules,
                                                        const std::vector<const ComparisonResult*>& results);
-// The note said with an export's files where its weak segments took
-// `condition` (report_starting_condition), in the command line's words.
+// Formats the info notice shown when an export falls back to `condition`.
 QString starting_condition_text(const QString& name, const WeakCondition& condition);
 
-// Whether a row's run is one to export (MainWindow::scored_video): each of
-// the metrics `requested` (ticked) has its score from the run (`kept`) or
-// failed on that run (`failed`), and at least one has its score. A metric
-// ticked since the run, never calculated, holds it back; one that failed
-// does not, or the scores beside it could never be exported, nor by
-// Settings' after-run export.
+// Returns true if a run is ready to export: every requested metric either succeeded (`kept`)
+// or failed (`failed`), and at least one requested metric succeeded.
 bool settled_for_export(const std::vector<std::string>& requested, const std::vector<std::string>& kept,
                         const std::vector<std::string>& failed);
 
-// An export's files written into `folder` (one the user chose, or Settings'
-// after-run export's), replacing none there: where any of their names is
-// taken, by another video's export of the same file name say, they are all
-// numbered alike (unique_output_names). The paths written. Throws
-// std::runtime_error on a file that could not be written.
+// Writes `files` directly into `folder` without overwriting existing files (numbering the
+// whole batch consistently on collision via unique_output_names). Throws std::runtime_error on I/O failure.
 std::vector<std::filesystem::path> write_loose_export(const std::filesystem::path& folder,
                                                       const std::vector<BundleFile>& files);
 
-// The files of an archive of several videos laid out: each video's own
-// files, named "<name> - ..." (`names`, bundle_names': its graphs, per-frame
-// scores and worst frames), in a folder of its name ("<name>/..."); the files
-// of all of them together where they are: those named "<stem>.<extension>"
-// for a stem of `shared` (the results, the weak segments report: a test
-// video may be named as the reference they are named after), and the rest
-// named after no video ("All test videos - ..."). Names are matched longest
-// first, so that a video "a - b" keeps its files from a video "a". No
-// `names`: as they are (one video's export).
+// Organizes multi-video archive entries into per-video "<name>/" subfolders while keeping
+// shared files (`shared` stems and "All test videos - ...") at the archive root.
+// Matches `names` longest-first so "a - b" is not misattributed to "a".
 std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const std::vector<QString>& names,
                                          const std::vector<std::string>& shared);
 
-// An export's score summary files: one of all `videos` named after `name`
-// (export_files') where they share a reference; else one for each reference
-// (a video's result's source, `reference` where it has none), named after
-// it as the command line's --score-summary names them, a second reference of
-// the same name numbered ("clip (2) - score summary"). Each file's stem,
-// and its videos' places in `videos`, in their order.
+// Describes one score-summary output file: its filename stem and the indices of videos
+// included in it. Multi-reference exports produce one file per unique reference.
 struct SummaryFile {
     std::string stem;
     std::vector<std::size_t> videos;
@@ -207,21 +153,16 @@ struct SummaryFile {
 std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& videos,
                                              const std::filesystem::path& reference, const QString& name);
 
-// The stems of an archive's files of all its videos together, named after
-// `name` (export_files'): its results, its score summaries (one for each
-// reference of `videos`: score_summary_files) and its weak segments report.
+// Returns the filename stems of root-level shared files in an export archive
+// (results, score summaries, and weak segments).
 std::vector<std::string> shared_stems(const QString& name, const std::vector<BundleVideo>& videos = {},
                                       const std::filesystem::path& reference = {});
 
-// A video's files of its frames in an export, made only as they are written
-// (made_files), on the file-write queue: a 2-hour video's per-frame scores
-// take most of a second, and its worst frames a tenth, which the window's
-// thread would wait, and an export cancelled in its save dialog too.
-// - Per-frame scores (worst_dips 0): "<stem>.json", "<stem>.csv", added
-//   after the other files.
-// - Worst frames of every metric, of `worst_dips` dips each: made into the
-//   files listed for them where they are (json_at, csv_at), so that the
-//   export's files keep their order.
+// Deferred per-frame / worst-frame export specification built on the background write queue
+// (serializing long videos' frame tables can take ~1 s and should not block the UI or run
+// before the user confirms the save dialog).
+// - Per-frame scores (worst_dips == 0): appends "<stem>.json" / "<stem>.csv".
+// - Worst frames (worst_dips > 0): fills pre-reserved slots at json_at / csv_at to preserve order.
 struct FrameFiles {
     std::shared_ptr<const ComparisonResult> result;
     std::string stem;
@@ -231,34 +172,22 @@ struct FrameFiles {
     std::size_t json_at = 0;
     std::size_t csv_at = 0;
 };
-// `files`, with each of `frames`' files made now.
+// Materializes all deferred `frames` entries into `files`.
 std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vector<FrameFiles>& frames);
 
-// The files of an export besides its graphs, as Settings' Exports include
-// (exported_items) and its formats say, named after `name`: the results
-// (`document`, made only when they're included), each video's worst frames
-// of every metric ("<video> - worst frames", Settings' graph_worst_frames
-// dips each: listed empty, and in `frames` to be made later), and the weak
-// segments by `rules` of the one video, or (`several`) a report of all of
-// `videos`; each video's per-frame scores ("<video> - frames", named as its
-// graphs are) in `frames`, made later. Where none of `rules`' conditions is
-// on a metric scored, the weak segments take the starting condition
-// (report_starting_condition), put in `taken`. The score summary's files'
-// bitrate statistics as `bitrate` finds them.
+// Builds all non-graph export files (results, score summaries, weak segments) according to
+// `settings` and queues per-frame / worst-frame files in `frames` for deferred serialization.
+// Sets `taken` if weak segments had to fall back to a default starting condition.
 std::vector<BundleFile> export_files(const Settings& settings, const std::vector<BundleVideo>& videos,
                                      const std::filesystem::path& reference,
                                      const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
                                      bool several, const QString& name, std::vector<FrameFiles>& frames,
                                      std::optional<WeakCondition>& taken, const VideoBitrate& bitrate = {});
 
-// Whether export_files makes a results or a score summary file of `videos`:
-// either is included (exported_items) with JSON or CSV ticked, the score
-// summary only with a video. Their bitrate statistics are those found as
-// they are made.
+// Returns true if export_files() will emit a results or score-summary report (which needs bitrate data).
 bool export_files_report(const Settings& settings, const std::vector<BundleVideo>& videos);
 
-// The weak segments' starting condition export_files takes (its `taken`),
-// none where it makes no weak segments.
+// Returns the fallback weak-segment condition export_files() would use, or nullopt if none is needed.
 std::optional<WeakCondition> export_files_condition(const Settings& settings, const std::vector<BundleVideo>& videos,
                                                     const SegmentRules& rules);
 

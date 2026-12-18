@@ -1,5 +1,4 @@
-// A video's result, as its run (job_run.h) makes it of its tasks' and its saved
-// scores. Private to vml_core.
+// Helpers for merging a job's task results and cached scores (private to vml_core).
 #pragma once
 
 #include <optional>
@@ -10,10 +9,10 @@
 
 namespace vml::job_parts {
 
-// Whether a run cutting these crops scores the picture `saved` was scored on.
+// True if the requested crops match `saved`'s crops (treating full-frame no-op crops as none).
 bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const VideoInfo& distorted,
                    const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop);
-// Puts a task's result on the frames the video's request covers.
+// Aligns frame metrics in `result` to the subsampling interval requested by `job`.
 void conform(ComparisonResult& result, const VmafJob& job);
 
 }  // namespace vml::job_parts

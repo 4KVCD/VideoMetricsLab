@@ -1,12 +1,9 @@
-// A run of a comparison's planned jobs, by one set of rules for the window
-// and the command line: the GPU decoders trusted again, saved scores made
-// with other black bars planned anew, each later video's black bars and each
-// saved reference's fingerprint found ahead while the first videos run, the
-// jobs run (job_runner.h) with each video on a cancel token of its own
-// (stopped alone by --video-timeout), the frames of a run cut short counted,
-// and each result saved as it comes on the Session's write queue. The
-// command line runs it on its own thread (run_comparisons), the window on
-// one of the run's (ComparisonRun).
+// Shared comparison runner for both GUI and CLI: resets GPU decoder trust,
+// re-plans cached entries with updated black bars, prefetches black bars and
+// reference fingerprints for queued videos, executes jobs (job_runner.h) with
+// per-video cancel tokens for --video-timeout, verifies frame counts on short
+// runs, and persists results via Session's write queue.
+// CLI runs synchronously via run_comparisons; GUI runs asynchronously via ComparisonRun.
 #pragma once
 
 #include <cstddef>
@@ -33,95 +30,85 @@ namespace vml {
 
 class Session;
 
-// Where and how a video's scores are saved (store_result in metric_cache.h).
+// Cache destination and identity metadata for store_result (metric_cache.h).
 struct SaveTarget {
-    std::filesystem::path folder;  // the saved scores' folder
-    // The test video's own file: a remux's media file, whose size and time
-    // notice a file replaced.
+    std::filesystem::path folder;  // Root saved-results cache folder.
+    // Media file whose size and mtime detect file replacement (e.g., remux path).
     std::filesystem::path test;
     ComparisonRecipe recipe;
     std::string label;
     std::vector<MetricRequestSpec> metrics;
 };
 
-// A job, and where its scores are saved: none for a run that saves nothing
-// (--no-save), a raw stream's reference or a raw YUV file, which the saved
-// scores cannot know again.
+// Planned job paired with its optional cache target (std::nullopt with
+// --no-save, raw references, or raw YUV inputs).
 struct RunJob {
     VmafJob job;
     std::optional<SaveTarget> save;
 };
 
-// A result answered by saved scores alone whose frames are not counted
-// (frame_pairing.h: frames_short set, to_count()), and where it is saved
-// again once they are: none for a run that saves nothing.
+// Cached result that still needs frame-count verification (frames_short set) or
+// partial-range bitrate measurement, plus its optional re-save target.
 struct SavedRun {
     std::shared_ptr<const ComparisonResult> result;
     std::optional<SaveTarget> save;
 };
 
-// A run faked for the developers' tools (the window's dev_tools.h): each
-// video's tasks count frames until the run is cancelled (endless) or fail at
-// once (failing), so that the window shows a run's states without one.
-// Nothing is read, scored or saved, and FFmpeg is not asked for.
+// Developer-tool fake run mode (dev_tools.h) for exercising UI states without
+// reading media, invoking FFmpeg, or writing cache files.
 enum class FakeRun : int { none, endless, failing };
 
 struct RunRequest {
     std::vector<RunJob> jobs;
-    RunEnvironment environment;  // run_environment
-    // Each video's Vship metrics in one task and pass (the command line's --vship-pass one).
+    RunEnvironment environment;
+    // Combine Vship metrics into a single pass per video (CLI `--vship-pass one`).
     bool gpu_metrics_together = false;
-    // Twice the GPU work in a pass (Settings > GPU metrics' "Calculate more GPU metrics at the same time"). On a
-    // small integrated GPU (known_small_integrated_gpu) neither applies: one metric at a time.
+    // Double GPU concurrency budget (Settings > GPU metrics). Ignored on small
+    // integrated GPUs (known_small_integrated_gpu), which always serialize.
     bool more_gpu_metrics_at_once = false;
-    // A video whose run scored fewer frame pairs than its length holds has
-    // its files' frames counted where they state them, and with this by
-    // reading those that do not (frame_pairing.h).
+    // When fewer frames are scored than duration implies, scan files lacking
+    // container frame counts from start to finish (frame_pairing.h).
     bool read_whole_files = false;
-    // The saved results' folder whose saved bitrate (bitrate_store.h) a test
-    // video's packets are taken from, for the bitrate of a part of it scored
-    // (KI-31: RunEvents::part_bit_rate). Where none are saved, the part's
-    // packets alone are read. Empty: none are taken.
+    // Cache folder for looking up saved packet bitrates (bitrate_store.h) when
+    // computing partial-range bitrates (KI-31). Falls back to reading the
+    // scored range's packets directly if absent. Empty disables lookup.
     std::filesystem::path saved_bitrate_folder;
     bool read_saved_bitrate = true;
-    // --video-timeout: the seconds each video may run, its pauses not
-    // counted; then it is stopped alone. None: no limit.
+    // Per-video active time limit in seconds (--video-timeout; pauses excluded).
     std::optional<double> video_timeout;
     FakeRun fake = FakeRun::none;
-    // Counted after the jobs, and saved again where counted (SavedCounted).
+    // Cached runs to verify/backfill after active jobs complete.
     std::vector<SavedRun> saved;
 };
 
-// What a run tells (run_comparisons), each with its job's index in the
-// request.
+// Events emitted during run_comparisons, tagged with the job's index in `request`.
 namespace run_events {
 
 struct JobStarted {
     std::size_t job = 0;
 };
-// What the video does, whole, after each change of it.
+// Snapshot of a video's full progress state after each update.
 struct VideoChanged {
     std::size_t job = 0;
     VideoState state;
 };
 struct JobScores {
     enum class Kind {
-        so_far,        // one of its tasks finished while another runs: kept if the rest is lost
-        finished,      // its result (a cancelled run's too, with the metrics that finished)
-        partly_failed  // some of its tasks failed, the finished metrics are the result
+        so_far,        // Partial result from a completed task while other tasks continue.
+        finished,      // Final result (including completed metrics from a cancelled run).
+        partly_failed  // Some tasks failed; `result` holds the metrics that succeeded.
     };
     std::size_t job = 0;
     Kind kind = Kind::finished;
     std::shared_ptr<const ComparisonResult> result;
-    // partly_failed: what failed, the end of the tool's error output, each
-    // failed metric with why.
+    // Populated for partly_failed: summary message, stderr tail, and per-metric failures.
     std::string message;
     std::string stderr_tail;
     MetricFailures failures;
-    bool timed_out = false;  // its run was stopped by --video-timeout (JobTimedOut)
+    bool timed_out = false;  // Stopped by --video-timeout (JobTimedOut).
 };
-// Scores of a JobScores(so_far) that count no more, as their task is made again (RunEvents::scores_withdrawn);
-// deleted where they were saved.
+// Invalidates previously emitted JobScores(so_far) metrics when a task restarts
+// (RunEvents::scores_withdrawn); corresponding cache files are deleted.
 struct ScoresWithdrawn {
     std::size_t job = 0;
     std::vector<std::string> metrics;
@@ -131,22 +118,19 @@ struct JobFailed {
     std::string message;
     std::string stderr_tail;
     bool timed_out = false;
-    FailureCause cause = FailureCause::other;  // what the error that failed it says by its type
+    FailureCause cause = FailureCause::other;
 };
-// How the video's run went (run_record.h): just before its last JobScores
-// or JobFailed, or the only end of a video a cancel stopped before it had a
-// result.
+// Execution provenance (run_record.h), emitted right before the final
+// JobScores/JobFailed (or as the only terminal event if cancelled before scoring).
 struct JobFacts {
     std::size_t job = 0;
     std::shared_ptr<const RunFacts> facts;
 };
-// --video-timeout fell due: the video is stopped now; its later events say
-// timed_out.
+// Emitted when --video-timeout expires; subsequent events for this job set `timed_out`.
 struct JobTimedOut {
     std::size_t job = 0;
 };
-// A JobScores of the job was saved, in the saved scores' comparison folder
-// `folder`, or could not be (why).
+// Emitted when a JobScores result is persisted to `folder`.
 struct ScoresSaved {
     std::size_t job = 0;
     std::filesystem::path folder;
@@ -154,21 +138,17 @@ struct ScoresSaved {
 struct SaveFailed {
     std::size_t job = 0;
     std::string error;
-    // Not a save: scores that count no more (ScoresWithdrawn), which `error` names, are still saved. Told once the
-    // run's saves are written, as one of them may have replaced the file
+    // True when deleting invalidated scores (ScoresWithdrawn) failed after all
+    // pending saves flushed; `error` lists the affected metric names.
     bool deleting = false;
 };
-// The run was cancelled: once, however many videos it stopped.
+// Emitted once when the run is cancelled.
 struct RunCancelled {};
-// The frames of `count` of the request's saved runs are counted now, its
-// jobs having ended: once, before any SavedCounted.
+// Emitted once after active jobs finish, before verifying `count` cached runs.
 struct CountingSaved {
     std::size_t count = 0;
 };
-// The frames of the request's saved run `saved` were counted: its
-// frames_short is now `counts`.
-// A saved run's frames counted, or the bitrate of the part of its test
-// video its scores are of read (KI-31), or both: what changed.
+// Updated frame-sync counts and/or partial-range bitrate (KI-31) for `saved`.
 struct SavedCounted {
     std::size_t saved = 0;
     std::optional<FramesShort> counts;
@@ -182,48 +162,34 @@ using RunEvent =
                  run_events::JobFailed, run_events::JobFacts, run_events::JobTimedOut, run_events::ScoresSaved,
                  run_events::SaveFailed, run_events::RunCancelled, run_events::CountingSaved, run_events::SavedCounted>;
 
-// Told each event. Called from several threads at once: the lanes' (one for
-// the CPU's tasks, one for the GPU's), the --video-timeout watch's
-// (JobTimedOut), the write queue's (ScoresSaved, SaveFailed) and the caller's
-// (a JobFailed for every job not ended when the run itself fails, and the
-// SaveFailed of wrong scores still saved).
+// Thread-safe event callback invoked from CPU/GPU worker lanes, the timeout
+// watcher (JobTimedOut), the write queue (ScoresSaved/SaveFailed), and the
+// calling thread (fatal run failures and deferred delete failures).
 using RunEventSink = std::function<void(RunEvent)>;
 
-// Runs `request`'s jobs and returns once they have ended (or the run was
-// cancelled) and the results they saved are written. What each job tells,
-// in order: JobStarted, then VideoChanged, JobScores(so_far) and
-// ScoresWithdrawn as its tasks go, then JobFacts, then one end:
-// - JobScores(finished or partly_failed), followed by its ScoresSaved or
-//   SaveFailed where it is saved (as is every JobScores);
-// - JobFailed: it failed, or --video-timeout stopped it before it had any
-//   result (JobTimedOut came first: the watch says it before it stops the
-//   job, so every later event of the job says timed_out);
-// - nothing more: a cancel stopped it before it had a result (the run tells
-//   RunCancelled).
-// A job a cancelled run never started tells JobFacts alone. When the run
-// itself fails (a lane's error), every job not ended gets a JobFailed with
-// why, a job never started that alone.
-// Then, from the calling thread, the saved runs: CountingSaved, then a
-// SavedCounted for each whose frames could be counted (one whose files
-// cannot be read stays uncounted), each saved again where it is saved; a
-// failed save is logged, not told (the next run counts again). A pause holds
-// the counting between videos; a cancel ends it (RunCancelled); none is
-// counted after a cancel or a failure of the jobs.
+// Executes all jobs in `request`, flushes cache writes, and returns when done
+// or cancelled.
+//
+// Per-job event sequence:
+//   JobStarted -> VideoChanged / JobScores(so_far) / ScoresWithdrawn -> JobFacts
+//   followed by either:
+//   - JobScores(finished | partly_failed) + ScoresSaved / SaveFailed (if saved);
+//   - JobFailed (error or --video-timeout before any scores; JobTimedOut precedes it);
+//   - nothing further if cancelled before producing scores (RunCancelled follows).
+//
+// Unstarted jobs emit JobFacts alone on cancellation, or JobFailed on fatal
+// scheduler errors. Afterward, if not cancelled or failed, `request.saved` runs
+// are verified on the calling thread (CountingSaved -> SavedCounted).
 void run_comparisons(Session& session, RunRequest request, const RunEventSink& on_event, const CancelToken& cancel);
 
-// What the run needs to know about this PC, with the tools `tools` found:
-// which GPU decoders this FFmpeg and these GPUs have is only asked when a
-// video of `jobs` may be decoded on the GPU (remembered: the plan asked
-// already).
+// Builds the RunEnvironment for `jobs` using `tools`. Probes hardware decoders
+// only if at least one job may use GPU decoding (results are cached).
 RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<RunJob>& jobs);
 
-// The bit rates sampled while a run goes on (a video's packets read after
-// its details were), each file's latest: every result the run tells and
-// saves from then on takes those of its videos (VideoInfo::take_bit_rate),
-// as the window shows them. Thread-safe.
+// Thread-safe store of bitrates sampled asynchronously while a run is active;
+// applied to newly produced results via VideoInfo::take_bit_rate.
 class SampledRates {
 public:
-    // `estimate`: a video's details, with the rate sampled for its file.
     void add(const VideoInfo& estimate);
     void apply(ComparisonResult& result) const;
 
@@ -232,34 +198,29 @@ private:
     std::vector<VideoInfo> estimates_;
 };
 
-// run_comparisons on a thread of its own, for a caller that goes on
-// meanwhile (the window). The FFmpeg its settings find is checked first
-// (check_tools), and the run's environment found with it (run_environment;
-// the request's is not read); an FFmpeg that cannot be used fails every
-// job, saying why. A fake run (FakeRun) checks nothing.
+// Runs run_comparisons on a dedicated background thread for non-blocking
+// callers (GUI). Validates FFmpeg from `settings` first (skipped for FakeRun)
+// and fails all jobs cleanly if FFmpeg is unusable.
 class ComparisonRun {
 public:
-    // Starts the run of `request`. `on_event` is told what run_comparisons
-    // tells, from its threads; then `on_end`, once, from the run's own
-    // thread: the run has ended and its saves are written.
+    // Starts the run immediately. `on_event` fires from worker threads; `on_end`
+    // fires once from the run thread after all cache writes complete.
     ComparisonRun(Session& session, const Settings& settings, RunRequest request, RunEventSink on_event,
                   std::function<void()> on_end);
     ComparisonRun(const ComparisonRun&) = delete;
     ComparisonRun& operator=(const ComparisonRun&) = delete;
-    // Waits for the run (cancel first not to wait for its videos).
+    // Joins the run thread (call cancel() first to avoid waiting for active jobs).
     ~ComparisonRun();
 
-    // From any thread, at any time; each said in the log.
+    // Safe to call from any thread; each transition is logged.
     void cancel();
     void pause();
     void resume();
-    // A bit rate sampled since the run started (SampledRates::add).
     void rate_sampled(const VideoInfo& estimate);
-    // Waits until the run has ended (after `on_end`).
+    // Blocks until the run thread finishes (after `on_end` returns).
     void wait();
 
-    // The FFmpeg the run used and its version, empty where it could not be
-    // used or the run was faked: once `on_end` has been told.
+    // Valid after `on_end`; empty if FFmpeg check failed or FakeRun was used.
     const RunEnvironment& environment() const { return environment_; }
 
 private:
@@ -269,8 +230,8 @@ private:
     const std::function<void()> on_end_;
     CancelToken cancel_;
     SampledRates rates_;
-    RunEnvironment environment_;  // set on the run's thread before any job runs
-    std::thread thread_;          // last: started once the rest is made
+    RunEnvironment environment_;  // Written on the run thread before any job starts.
+    std::thread thread_;          // Declared last so all members initialize first.
 };
 
 }  // namespace vml

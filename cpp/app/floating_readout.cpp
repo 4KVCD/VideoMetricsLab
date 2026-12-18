@@ -24,20 +24,12 @@ namespace vml::app {
 
 namespace {
 
-// The readout's margin around its text.
 constexpr int readout_text_margin = 6;
-// Of the chart's width, what no readout's row takes (fit).
 constexpr int least_beside = 28;
-// The readout's panel's distance from the plot's edges.
 constexpr int readout_margin = 8;
-// The readout's place inside its panel, each side: its 1 px edge, and room
-// that keeps the readout's square corners inside the edge's rounded ones
-// (radius 6: the arc is 1.8 px in from the corner; 1 px in, the readout drew
-// over it and broke the corners).
+// 3 px inset keeps the label's square corners inside the 6 px rounded border arc.
 constexpr int readout_inset = 3;
-// The panel's edge and that room, both sides.
 constexpr int readout_edge = 2 * readout_inset;
-// The panel's corners' radius.
 constexpr qreal readout_radius = 6.0;
 
 // The corner on the plot's other side: left for right, the same height.
@@ -122,11 +114,7 @@ void FloatingReadout::set_place(const ReadoutStyle& style) {
 }
 
 void FloatingReadout::fit() {
-    // The rows as wide as the panel can be: the plot less the panel's margin
-    // and edge, the text's margins, and its indent and the room after it (a
-    // whole x). Counted in the font's own advance, not one rounded to whole
-    // pixels: Menlo's 7.22 px taken as 7 let rows run 20 px past the edge on
-    // macOS.
+    // Use floating-point advance (QFontMetricsF) so fractional-width fonts like macOS Menlo don't overflow.
     const auto characters = [](const QFont& font, qreal width) {
         return width / std::max<qreal>(1.0, QFontMetricsF(font).horizontalAdvance(QLatin1Char('x')));
     };
@@ -200,18 +188,13 @@ QRect FloatingReadout::place_in(ReadoutStyle::Corner corner, QSize size) const {
 }
 
 void FloatingReadout::follow_pointer(std::optional<QPoint> position) {
-    // Over the panel's own place (not where it is now: once it has moved
-    // away, the pointer would no longer be under it, and it would come back
-    // at once) it goes to the other side; off that place, it comes back.
+    // Test against the home corner's rect (not current geometry) to prevent flip oscillation.
     bool flip = false;
     if (flip_ && position) {
         flip = place_in(corner_, this->size()).contains(*position);
     }
     if (flip != flipped_) {
-        // Moved, never resized: measured again, the same text can come out a
-        // pixel wider or narrower (fractional advances, as macOS draws them),
-        // and the panel would not come back exactly where it was. Its size is
-        // worked out when its text, its style or the chart changes.
+        // Move without re-measuring size so fractional font metrics can't jitter width on flip.
         flipped_ = flip;
         const QSize size = this->size();
         setGeometry(place_in(flipped_ ? flipped_corner(size) : corner_, size));
@@ -219,13 +202,8 @@ void FloatingReadout::follow_pointer(std::optional<QPoint> position) {
 }
 
 QString FloatingReadout::fitted_text() const {
-    // The panel takes no wheel turns (the pointer over it still reads the
-    // chart, and with "move out of the way" it leaves when the pointer
-    // comes), so a readout taller than the plot could not be scrolled: the
-    // rows past the bottom were out of reach. Cut instead: to each video's
-    // first row, with this graph's score (a whole video can take as many rows
-    // as twenty scores), then to the videos that fit, the lines after them
-    // (Δ) gone too.
+    // Because the readout is click/wheel-transparent and cannot scroll, trim secondary metric rows
+    // if the panel exceeds half the plot height, then cap visible videos to fit the plot.
     QStringList rows;  // each line's rows, as shown
     qsizetype total = 0;
     for (const ReadoutLine& line : lines_) {

@@ -11,13 +11,10 @@ namespace vml::app {
 
 namespace {
 
-// The time of the press on a panel's button that closed the panel, kept on
-// the button: that press replayed to it must not open the panel again.
+// Dynamic property storing the timestamp of an anchor press that closed the popup.
 constexpr char closing_press[] = "vmlClosingPress";
 
-// Takes from a panel's button the press that has just closed its panel,
-// known by its time (a replay keeps the press's time; a new press has its
-// own).
+// Swallows replayed mouse presses on the anchor button that match `closing_press`.
 class ClosingPressFilter : public QObject {
 public:
     using QObject::QObject;
@@ -40,24 +37,21 @@ public:
 PopupPanel::PopupPanel(QWidget* parent) : QFrame(parent, Qt::Popup) {}
 
 PopupPanel::~PopupPanel() {
-    // Deleted while open, with no hide first: the button is let up still.
+    // Release anchor's pressed state if destroyed while visible.
     if (isVisible()) {
         hold_anchor_down(false);
     }
 }
 
 void PopupPanel::set_anchor(QWidget* anchor) {
-    // Connected once an anchor: a panel kept and opened again (the Export
-    // panel's open_under sets its anchor each time) gained a connection a
-    // time.
+    // Avoid duplicate connections when re-opening a reused popup on the same anchor.
     if (anchor == anchor_) {
         return;
     }
     disconnect(anchor_released_);
     anchor_ = anchor;
     if (auto* button = qobject_cast<QAbstractButton*>(anchor)) {
-        // A click() (UI Automation's Invoke) lets the button up after its
-        // pressed signal has opened the panel: down again while it is open.
+        // Programmatic click() emits released() right after pressed(); keep button down while open.
         anchor_released_ = connect(button, &QAbstractButton::released, this, [this] {
             if (isVisible()) {
                 hold_anchor_down(true);
@@ -85,7 +79,7 @@ void PopupPanel::open_under(QWidget* anchor, bool left_edges) {
         const QRect room = screen->availableGeometry();
         at.setX(std::clamp(at.x(), room.left(), std::max(room.left(), room.right() - width())));
         if (at.y() + height() > room.bottom()) {
-            at.setY(anchor->mapToGlobal(QPoint(0, 0)).y() - height() - 2);  // above it where there is no room below
+            at.setY(anchor->mapToGlobal(QPoint(0, 0)).y() - height() - 2);  // Flip above anchor.
         }
     }
     move(at);
@@ -103,14 +97,9 @@ void PopupPanel::hideEvent(QHideEvent* event) {
 }
 
 void PopupPanel::mousePressEvent(QMouseEvent* event) {
-    // A popup receives every press while it is open. One outside it closes
-    // it (QWidget's own handling), and Qt then replays the press to the
-    // widget under the pointer; on the anchor button that is a click that
-    // opens the panel again, so the button would never close it.
-    // Qt::WA_NoMouseReplay asks Qt not to, but once any popup of the window
-    // has been closed with Esc, Qt replays the press anyway, later and with
-    // the press's own time (Qt 6.12, Windows): the button's filter takes it
-    // (open_on_press, ClosingPressFilter).
+    // Suppress mouse replay when clicking the anchor button to close the popup.
+    // On Windows Qt 6.12, WA_NoMouseReplay can still replay after a prior Esc-close,
+    // so also record the event timestamp for ClosingPressFilter to swallow.
     if (anchor_ != nullptr && !rect().contains(event->position().toPoint())) {
         const QPoint at = anchor_->mapFromGlobal(event->globalPosition().toPoint());
         const bool on_anchor = anchor_->isVisible() && anchor_->rect().contains(at);

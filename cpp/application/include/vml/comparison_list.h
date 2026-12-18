@@ -1,8 +1,6 @@
-// What a comparison compares with its reference, one entry per comparison as
-// the window lists its rows and the command line plans its test videos, and
-// the rules that add a video's variants (the other scale direction, the
-// other film grain choice, CVVDP on another display, a resolution test of
-// the reference): once, for both programs.
+// Shared comparison list model for the GUI and CLI: defines each entry compared
+// against the reference and the rules for generating variants (opposite scaling
+// direction, film grain twin, extra CVVDP display, and resolution tests).
 #pragma once
 
 #include <filesystem>
@@ -17,77 +15,69 @@
 
 namespace vml {
 
-// One comparison with the reference: a test video, or a variant of one, and
-// how it is compared. What is read and found for it is the planning's.
+// A single test video (or derived variant) compared against the reference.
 struct ComparisonEntry {
-    // What it is listed under: its file, or for a variant a made-up path
-    // that names it (synthetic_scale_direction_variant_path and the others).
+    // Display/identity key: the actual file path, or a synthetic path for a
+    // variant (e.g., synthetic_scale_direction_variant_path).
     std::filesystem::path path;
-    // The file decoded, where `path` is made up: its saved scores are this
-    // file's.
+    // Underlying media file when `path` is synthetic; used for cache identity.
     std::optional<std::filesystem::path> media_path;
     VmafOptions options;
-    std::vector<std::string> metrics;  // asked for, in the order given
-    PerceptualBackends backends;       // where SSIMULACRA2 and Butteraugli run
-    // The display CVVDP models and the preset that named it; with
-    // `cvvdp_automatic`, the reference's (automatic_cvvdp_preset), chosen
-    // once the reference is read as it is compared, only `cvvdp`'s
-    // resize_to_display given.
+    std::vector<std::string> metrics;  // Requested metric keys, in order.
+    PerceptualBackends backends;       // Selected backends for SSIMULACRA2 and Butteraugli.
+    // CVVDP display settings and preset name. When `cvvdp_automatic` is true,
+    // the display preset is chosen from the reference once probed (only
+    // `cvvdp.resize_to_display` is taken from `cvvdp`).
     CvvdpSettings cvvdp;
     std::string cvvdp_preset;
     bool cvvdp_automatic = false;
-    // The film grain choice it is scored with, where one is held: a film
-    // grain twin's, and its video's own entry's.
+    // Pinned film grain choice when explicitly fixed (e.g., for film grain twins).
     std::optional<bool> with_film_grain;
-    bool scale_direction_pinned = false;                      // a "Test both directions" companion
-    std::optional<std::filesystem::path> film_grain_twin_of;  // the entry it is the film grain twin of
-    std::optional<std::filesystem::path> cvvdp_display_of;    // the entry it scores CVVDP on another display for
+    bool scale_direction_pinned = false;                      // Companion entry for "Test both directions".
+    std::optional<std::filesystem::path> film_grain_twin_of;  // Primary entry this film grain twin mirrors.
+    std::optional<std::filesystem::path> cvvdp_display_of;    // Primary entry this extra CVVDP display belongs to.
 
     const std::filesystem::path& identity_path() const { return media_path ? *media_path : path; }
     bool operator==(const ComparisonEntry&) const = default;
 };
 
-// A comparison: the reference and what is compared with it, in the order
-// compared (a variant after the entry it is of), as a .comparison.json file
-// holds it (comparison_list_file.h).
+// Reference video and ordered list of comparisons (variants immediately follow
+// their primary entry). Serialized as `.comparison.json` (comparison_list_file.h).
 struct ComparisonList {
     std::filesystem::path reference;
-    std::optional<bool> reference_film_grain;  // the choice the reference is scored with, where one is held
-    // Whether the metrics were asked for by name (the command line's -m): one
-    // that cannot be calculated is then a failure, else a note.
+    std::optional<bool> reference_film_grain;  // Pinned film grain choice for the reference, if set.
+    // True when metrics were explicitly named (e.g., CLI `-m`): unsupported
+    // metrics become failures instead of informational notes.
     bool metrics_named = false;
     std::vector<ComparisonEntry> entries;
 
     bool operator==(const ComparisonList&) const = default;
 };
 
-// "Test both directions": `entry` scaled the other way, named so; nothing for
-// a resolution test, a CVVDP display entry, a companion already, or a video
-// (`info`, as read) of the reference's size, which both directions compare
-// alike.
+// Creates a "Test both directions" companion scaling the opposite way. Returns
+// std::nullopt for resolution tests, extra CVVDP display entries, existing
+// companions, or videos that already match the reference dimensions.
 std::optional<ComparisonEntry> opposite_direction_entry(const ComparisonEntry& entry, const VideoInfo& info,
                                                         const VideoInfo& reference);
 
-// The film grain twin: `entry` is given the choice it is scored with now
-// (effective_film_grain of `info`, as read), so that a later default cannot
-// make the two alike, and the twin the other one. Nothing for a resolution
-// test, a CVVDP display entry, a twin, or a video whose grain cannot be
-// chosen (film_grain_choosable).
+// Creates a film grain twin with the opposite grain setting and pins `entry` to
+// its effective grain choice (`effective_film_grain`) so default changes cannot
+// make them identical. Returns std::nullopt for resolution tests, extra CVVDP
+// display entries, existing twins, or videos without selectable grain.
 std::optional<ComparisonEntry> film_grain_twin_entry(ComparisonEntry& entry, const VideoInfo& info);
 
-// CVVDP alone on `display` (named `preset`), `entry`'s other metrics left
-// to it: whether the frames fill the display stays `entry`'s. Nothing for a
-// CVVDP display entry or `entry`'s own display.
+// Creates a CVVDP-only entry targeting `display` (`preset`), preserving
+// `entry`'s `resize_to_display` flag. Returns std::nullopt if `entry` is
+// already a CVVDP display variant or already targets `display`.
 std::optional<ComparisonEntry> cvvdp_display_entry(const ComparisonEntry& entry, const std::string& preset,
                                                    const CvvdpDisplay& display);
 
-// Whether `reference` can have a resolution test: a smaller width than its
-// own within resample_smallest_width and resample_largest_width.
+// Returns true if `reference` is wide enough to run a resolution test within
+// [resample_smallest_width, resample_largest_width].
 bool resolution_test_possible(const VideoInfo& reference);
 
-// A resolution test of `reference` at `width`, made even and within the
-// widths it can have (tested at `tested`), scaled by `scaler`, with `base`'s
-// options and metrics.
+// Resolution test comparing `reference` against itself downscaled to `tested`
+// (clamped to valid even bounds) and upscaled back using `scaler`.
 struct ResolutionTest {
     ComparisonEntry entry;
     int tested = 0;
@@ -95,19 +85,15 @@ struct ResolutionTest {
 ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInfo& reference, int width,
                                      const std::string& scaler);
 
-// What place_variants_after_entries and prepare_list_for_saving
-// (comparison_list_file.h) left out of a list, by each entry's path.
+// Entries excluded by place_variants_after_entries or prepare_list_for_saving.
 struct LeftOutOfList {
-    std::vector<std::filesystem::path> without_metrics;   // nothing to compare
-    std::vector<std::filesystem::path> without_original;  // a variant whose entry is not in the list
-    std::vector<std::filesystem::path> read_otherwise;    // read back from the file as another comparison
+    std::vector<std::filesystem::path> without_metrics;   // Entries with no metrics selected.
+    std::vector<std::filesystem::path> without_original;  // Orphaned variants whose primary entry is missing.
+    std::vector<std::filesystem::path> read_otherwise;    // Entries that do not round-trip identically.
 };
 
-// `list`, as the window shows it, made a list its file can hold
-// (comparison_list_json): an entry with no metrics left out, a variant
-// moved to just after the entry it is of where a sort put it before, and
-// left out where that entry is not in the list (removed, or not imported
-// with it).
+// Normalizes `list` for serialization: drops entries with no metrics, moves
+// variants immediately after their primary entry, and drops orphaned variants.
 LeftOutOfList place_variants_after_entries(ComparisonList& list);
 
 }  // namespace vml

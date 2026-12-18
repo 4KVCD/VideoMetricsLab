@@ -15,7 +15,7 @@ namespace vml {
 
 namespace {
 
-// "  0:12:03  " without the spaces around it.
+// Strips leading and trailing ASCII whitespace.
 std::string_view trimmed(std::string_view text) {
     const auto first = text.find_first_not_of(" \t\r\n");
     if (first == std::string_view::npos) {
@@ -32,8 +32,8 @@ long long whole_video_frames(const FrameComparison& comparison, VmafOptions opti
     options.range_end = 0;
     options.range_unit = RangeUnit::seconds;
     const bool resample = comparison.resample_target.has_value();
-    // The reference first: each video's lead is taken from its own frames. Frames are the reference's
-    // (frame_range.h): the pairs start at its lead, so the last is that many past their count.
+    // Account for the reference lead (frame_range.h): pairs begin at options.leads.source,
+    // so the final reference frame index is offset by that lead when not resampling.
     const long long lead = resample ? 0 : options.leads.source;
     return lead +
            estimate_total_frames(comparison.source_info, options, resample ? nullptr : &comparison.distorted_info);
@@ -53,9 +53,8 @@ StillPair still_pair_of(const FrameComparison& comparison, long long pair_frame)
 
 namespace {
 
-// The pair frame at `seconds`, as a number not yet cut to an integer (a huge
-// time must not wrap round below 0): the nearest, a half to the even frame;
-// in the last half frame, the last.
+// Maps `seconds` to a pair frame index in double (avoiding integer overflow on huge inputs),
+// rounding half-to-even and clamping the final half-frame to the last valid frame.
 double pair_frame_at(const FrameComparison& comparison, double seconds) {
     const double exact = seconds * comparison.fps;
     const double frame = std::nearbyint(exact);
@@ -66,7 +65,7 @@ double pair_frame_at(const FrameComparison& comparison, double seconds) {
 }  // namespace
 
 double test_start_seconds(const FrameComparison& comparison) {
-    // The pair frame whose test frame is the test video's first: video_frame's inverse at 0.
+    // First pair frame where the test video frame index reaches 0 (inverse of video_frame).
     const long long first = std::max(0LL, -side_lead(comparison, FrameSide::distorted));
     return comparison.fps > 0 ? static_cast<double>(first) / comparison.fps : 0.0;
 }
@@ -136,15 +135,14 @@ std::vector<std::filesystem::path> write_still_pair(const std::string& ffmpeg, c
                                                     const StillPair& pair, const std::filesystem::path& folder,
                                                     StillSize size, const PreviewColorSettings& colors,
                                                     const std::string& metric_score, const CancelToken& cancel) {
-    // Both pictures first, then both files: a picture that cannot be made
-    // leaves no file behind.
+    // Extract both PNGs before writing either so a decode failure leaves no orphan file.
     std::vector<std::string> pictures;
     for (const FrameSide side : {FrameSide::source, FrameSide::distorted}) {
         pictures.push_back(extract_frame_png(ffmpeg, comparison, side, pair.pair_frame, cancel, colors,
                                              PngEncoding::compressed, size));
     }
     const auto stem = [](const VideoInfo& info) { return platform::path_text(info.path.stem()); };
-    // One number for both where either name is taken: the pair's files stay together.
+    // Use the same numeric suffix for both files if either name exists so pairs stay matched.
     const std::vector<std::filesystem::path> files = unused_paths(
         {folder / platform::path_from_text(still_file_name(stem(comparison.source_info), pair.reference_frame,
                                                            pair.reference_seconds, metric_score, "reference")),
@@ -175,7 +173,7 @@ TimeReading read_time(std::string_view text) {
             trimmed(text.substr(start, colon == std::string_view::npos ? colon : colon - start));
         const std::optional<double> number = part.empty() ? std::nullopt : python_float(std::string(part));
         if (!number) {
-            return reading;  // format
+            return reading;  // Default error: TimeError::format.
         }
         numbers.push_back(*number);
         if (colon == std::string_view::npos) {
@@ -231,7 +229,7 @@ std::optional<double> parse_time(std::string_view text) { return read_time(text)
 
 std::vector<std::string> split_time_list(std::string_view text) {
     if (text.starts_with("\xEF\xBB\xBF")) {
-        text.remove_prefix(3);  // UTF-8's byte order mark
+        text.remove_prefix(3);  // Strip UTF-8 BOM.
     }
     std::vector<std::string> entries;
     std::size_t start = 0;

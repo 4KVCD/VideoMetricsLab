@@ -37,12 +37,11 @@ std::optional<PassTiming> PassClock::close(double now, double paused, long long 
     if (first_report_) {
         pass.setup_seconds = *first_report_ - began_;
     } else if (pass.frames == 0) {
-        pass.setup_seconds = pass.seconds;  // it scored nothing
+        pass.setup_seconds = pass.seconds;  // no frames were scored before closing
     }
-    // Its fps: the frames scored after its first report over the time since. The frames that report already
-    // counts were scored in time not measured: FFmpeg's first -progress block comes half a second in. A pass too
-    // short to time that way (nothing, or under a tenth of a second, after its first report) is timed over its
-    // whole length, its start included.
+    // Compute FPS from frames scored after the first progress report so setup time
+    // (and FFmpeg's ~0.5 s delay before its first -progress block) is excluded.
+    // For very short passes (< 0.1 s after first report), fall back to whole-pass FPS.
     if (first_report_) {
         constexpr double shortest_timed_seconds = 0.1;
         const double scoring = now - *first_report_ - (paused - paused_at_first_report_);

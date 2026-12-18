@@ -58,18 +58,14 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Starts the GPU checks a run of `metrics` needs (gpu_checks_for), in the
-// background while the videos are read, rather than one after another as
-// they are set up, and where the videos may be decoded on the GPU, which
-// decoders `ffmpeg` and the GPUs have. Their answers are kept, and a caller
-// that asks while one runs waits for it. The checks still running when the
-// futures go are waited for.
+// Background GPU capability probes, VRAM warmup, and decoder discovery launched
+// while videos are probed so startup latencies overlap. Results are cached
+// globally; destroying the futures waits for any probes still in flight.
 struct StartedGpuChecks {
-    std::vector<std::shared_future<void>> checks;  // what the run waits for before it starts
-    // Then, for a GPU metric, the GPU's free memory read once ahead of the first GPU task, which would wait ~0.3 s
-    // for that first read (prepare_gpu_memory_reads): beside the run's start, not waited for by it.
+    std::vector<std::shared_future<void>> checks;  // Awaited before scoring starts.
+    // Pre-warms GPU free-memory queries (~0.3 s first call) asynchronously without blocking run start.
     std::future<void> memory_reads;
-    // What the run's children started ahead warm up (ChildrenAhead).
+    // GPU/driver warm-up flags for pre-spawned isolated worker processes (ChildrenAhead).
     ChildWarmUp warm_up;
 };
 
@@ -93,17 +89,14 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
         });
     }
     if (options.gpu_decode) {
-        // The GPUs' decoders and FFmpeg's (0.05 to 0.25 s), asked while the
-        // videos are read, not as the first video is planned
+        // Probe hardware decoder capabilities (0.05-0.25 s) while videos are probed.
         started.checks.push_back(
             std::async(std::launch::async, [ffmpeg] { DecodingCapabilities::remembered(ffmpeg); }).share());
     }
     return started;
 }
 
-// Where `video`'s scores are saved, under `metrics` (`folder`: the saved
-// scores; none, --no-save, saves nothing); none for a video whose
-// save_scores is false.
+// Builds a SaveTarget for `video` in `folder`, or std::nullopt if saving is disabled.
 std::optional<SaveTarget> save_target(const TestVideo& video, const std::vector<MetricRequestSpec>& metrics,
                                       const std::optional<std::filesystem::path>& folder) {
     if (!folder || !video.save_scores) {
@@ -119,8 +112,7 @@ std::string ffmpeg_problem(const ToolsStatus& status) {
         text += "\n  " + problem;
     }
 #ifdef _WIN32
-    // The window downloads it into a folder this program uses too (the
-    // settings' FFmpeg folder).
+    // The GUI's "Download FFmpeg" installs into the shared Settings FFmpeg directory.
     return text + "\nOpen the VideoMetricsLab window once and click \"Download FFmpeg\", put ffmpeg and ffprobe on "
                   "PATH, or set FFmpeg's folder in the app's Settings tab.";
 #else
@@ -128,8 +120,7 @@ std::string ffmpeg_problem(const ToolsStatus& status) {
 #endif
 }
 
-// Videos as a note names them: up to three by name, then how many more
-// ("a.mkv, b.mkv, c.mkv and 7 more").
+// Formats up to 3 video names followed by "and N more" for grouped notes.
 std::string videos_named(const std::vector<const TestVideo*>& videos) {
     constexpr std::size_t named = 3;
     std::string text;
@@ -142,12 +133,11 @@ std::string videos_named(const std::vector<const TestVideo*>& videos) {
     return text;
 }
 
-// A --batch group's test videos, each with its row: each row's pattern found
-// as TEST's are (expand_tests), a file found twice taken once.
+// Expands globs for one `--batch` reference group, deduplicating files while keeping row links.
 std::unique_ptr<Comparison> batch_comparison(const BatchGroup& group) {
     auto comparison = std::make_unique<Comparison>();
     comparison->reference = group.reference;
-    std::set<std::string> files;  // each test video's, resolved()
+    std::set<std::string> files;  // Canonicalized test paths already added.
     for (const BatchRow& row : group.rows) {
         for (std::filesystem::path& path : expand_tests({row.test}, group.reference)) {
             if (files.insert(resolved(path)).second) {
@@ -159,9 +149,8 @@ std::unique_ptr<Comparison> batch_comparison(const BatchGroup& group) {
     return comparison;
 }
 
-// The comparison --list's file holds (read_comparison_list): its test
-// videos each once, in the order compared, where and with what it runs as
-// the command and `settings` say. Throws ComparisonListError.
+// Loads a `--list` file into a Comparison with deduplicated test video paths.
+// Throws ComparisonListError on malformed or unreadable list files.
 std::unique_ptr<Comparison> listed_comparison(const CompareArguments& arguments, const Settings& settings) {
     auto comparison = std::make_unique<Comparison>();
     const ComparisonList& list = comparison->list.emplace(read_comparison_list(
@@ -177,7 +166,7 @@ std::unique_ptr<Comparison> listed_comparison(const CompareArguments& arguments,
     return comparison;
 }
 
-// The metrics --list's entries compare, each once, in the order first asked.
+// Collects all unique metric keys referenced by `list` in first-seen order.
 std::vector<std::string> listed_metrics(const ComparisonList& list) {
     std::vector<std::string> keys;
     for (const ComparisonEntry& entry : list.entries) {
@@ -192,10 +181,8 @@ std::vector<std::string> listed_metrics(const ComparisonList& list) {
 
 }  // namespace
 
-// The comparisons the command asks for, their test videos found (which reads
-// only the file system): --list's, those of --batch's list (`groups` keeps
-// its rows), or REFERENCE's. Throws ComparisonListError for a --list file,
-// and std::runtime_error for a --batch list, that cannot be read.
+// Expands requested comparisons from `--list`, `--batch`, or positional args
+// (filesystem only; does not probe videos yet). Throws ComparisonListError or std::runtime_error.
 Comparisons comparisons_asked(const CompareArguments& arguments, const Settings& settings,
                               std::vector<BatchGroup>& groups) {
     Comparisons comparisons;
@@ -220,13 +207,10 @@ Comparisons comparisons_asked(const CompareArguments& arguments, const Settings&
 
 namespace {
 
-// The compare command, in its phases. Each phase that can end the command returns its exit code; run() calls them
-// in order.
-//
-// What owns a thread or a future that waits as it ends (the console's events, the interrupt handler, --timeout's
-// watch, the tools' check, the reads, the GPU checks, the children started ahead) is a local of run(), lent to the
-// phases: they end in the reverse of their order there, before run() returns, and the command's data they use
-// outlive them. The members hold plain data.
+// Orchestrates `compare` in sequential phases; each phase returns an optional
+// early-exit code. Thread/future-owning guards (RunWatch, ComparisonReads,
+// StartedGpuChecks, ChildrenAhead) live as locals in run() so they destroy in
+// strict reverse order while member data outlives them.
 class CompareCommand {
 public:
     CompareCommand(const CompareArguments& given, const ChosenSettings& chosen, bool gpu_from_settings,
@@ -253,7 +237,7 @@ private:
     void report_plans(const std::vector<TestVideo>& videos);
     std::optional<int> plan_comparisons(ComparisonReads& reads);
     void say_notes();
-    // Where the scores are saved, unless they are not.
+    // Returns the cache directory if score saving is enabled, else std::nullopt.
     std::optional<std::filesystem::path> saved_in() const;
     void gather_jobs();
     void run_jobs(const StartedGpuChecks& gpu_checks);
@@ -266,7 +250,7 @@ private:
     const Settings& settings_;
     const bool gpu_from_settings_;
     Session& session_;
-    // The command's start, for the results' record and the files' names
+    // Wall-clock start timestamps for RunRecord and filename templates.
     const std::chrono::system_clock::time_point start_;
     const std::string started_utc_;
     const NameFields fields_;
@@ -274,28 +258,25 @@ private:
     CancelToken cancel_;
     const std::shared_ptr<Progress> progress_;
     const std::shared_ptr<std::atomic<RunStage>> stage_;
-    // The saved scores' lookups may read a test video's or a reference's
-    // whole stream to tell a remux of a saved one, or confirm a file moved,
-    // renamed or copied (said first): a run saved by it takes longer than the
-    // reading. The comparisons' planners refer to it.
+    // Shared stream-hash reader for detecting moved/renamed/remuxed cached videos.
     StreamReads whole_streams_{cancel_, true, [progress = progress_](const std::filesystem::path& file) {
         progress->message("Checking whether " + platform::path_text(file.filename()) +
                           " is a video already scored (moved, renamed or remuxed): reading its stream...");
     }};
 
-    std::vector<BatchGroup> groups_;  // --batch's rows, which the comparisons point to
+    std::vector<BatchGroup> groups_;  // Owns `--batch` rows referenced by Comparison::rows.
     Comparisons comparisons_;
-    CompareArguments arguments_;  // given, with the fields in its paths replaced
+    CompareArguments arguments_;  // Copy of `given_` with output path templates expanded.
     SavedScoresUse saved_;
-    SavedScoresUse scores_;  // the scores': read as asked (saved_, less --recalculate and the settings' choice)
+    SavedScoresUse scores_;  // Score cache policy (`saved_.read` further gated by `--recalculate` and `use_cache`).
     ToolPaths tool_paths_;
     ToolsStatus tools_;
     std::vector<CvvdpDisplayChoice> displays_;
-    std::vector<std::string> asked_;               // the metrics compared
-    std::vector<std::string> saved_left_out_;      // --segments saved's conditions on metrics not compared
-    std::optional<WeakCondition> saved_fallback_;  // the one taken for a profile with none on them
+    std::vector<std::string> asked_;               // Metric keys requested (plus required inputs).
+    std::vector<std::string> saved_left_out_;      // `--segments saved` conditions skipped for uncompared metrics.
+    std::optional<WeakCondition> saved_fallback_;  // Fallback condition used when a profile has no matching metrics.
 
-    // Every comparison's jobs in one run, and the videos answered by saved scores alone with something to add
+    // Aggregated jobs across all comparisons plus cached videos needing frame-count/bitrate backfill.
     std::vector<VmafJob> jobs_;
     std::vector<TestVideo*> targets_;
     std::vector<SavedRun> saved_runs_;
@@ -305,9 +286,7 @@ private:
 };
 
 int CompareCommand::run() {
-    // --progress jsonl: every line on standard error an event, the app's log
-    // (its failures, everything with -v) and the errors said as well, until
-    // the command returns.
+    // In `--progress jsonl` mode, route app logs and errors to JSONL events until return.
     const struct LinesAsEvents {
         bool on;
         ~LinesAsEvents() {
@@ -329,7 +308,7 @@ int CompareCommand::run() {
     if (given_.cancel_on_stdin_eof) {
         cancel_at_end_of_input(interrupt, stage_);
     }
-    RunWatch watch(given_, cancel_, progress_, stage_);  // --timeout, --video-timeout
+    RunWatch watch(given_, cancel_, progress_, stage_);  // Enforces `--timeout`.
     if (const std::optional<int> code = find_comparisons()) {
         return *code;
     }
@@ -337,28 +316,26 @@ int CompareCommand::run() {
         return *code;
     }
     take_saved_scores_use();
-    // FFmpeg's and ffprobe's -version, the only way to know they run, are asked while the videos' reads and the GPU
-    // checks start; a command whose tools do not run ends there.
+    // Run `ffmpeg -version` / `ffprobe -version` concurrently with video probing and GPU checks.
     tool_paths_ = find_tools(settings_);
     std::future<ToolsStatus> checked_tools =
         std::async(std::launch::async, [tool_paths = tool_paths_] { return check_found_tools(tool_paths); });
-    // A remuxed or moved reference, and a remuxed test video with
-    // --test-remuxes on (or Settings'), keep their saved scores.
+    // Enable stream-hash matching for remuxed references and (when configured) test videos.
     session_.recognise_test_remuxes(arguments_.test_remuxes.value_or(settings_.recognise_test_remuxes));
     session_.use_tools(tool_paths_.ffmpeg, tool_paths_.ffprobe);
     if (const std::optional<int> code = refuse_wrong_arguments()) {
         return *code;
     }
-    ComparisonReads reads(session_.videos(), comparisons_, arguments_, settings_, tool_paths_);  // started now
+    ComparisonReads reads(session_.videos(), comparisons_, arguments_, settings_, tool_paths_);  // Starts async probing.
     const StartedGpuChecks gpu_checks = start_gpu_checks(arguments_, settings_, asked_, tool_paths_.ffmpeg);
     tools_ = checked_tools.get();
     if (!tools_.ok()) {
-        stop_gpu_probes();  // else waited for as the command ends
+        stop_gpu_probes();  // Avoid waiting on background probes when exiting early.
         print_error(ffmpeg_problem(tools_));
         return exit_usage;
     }
-    // The first pass's process starts and loads its GPU drivers while the videos are read; ended where saved scores
-    // answer every video.
+    // Pre-spawn and warm up the isolated GPU worker while videos finish probing
+    // (cancelled below if all metrics hit cache).
     std::optional<ChildrenAhead> children_ahead;
     children_ahead.emplace(cancel_, gpu_checks.warm_up);
     if (const std::optional<int> code = plan_comparisons(reads)) {
@@ -369,16 +346,15 @@ int CompareCommand::run() {
     say_notes();
     gather_jobs();
     if (!has_jobs_) {
-        // Nothing to calculate: the GPU checks started with the command
-        // would only be waited for as it ends, and no pass takes the child started ahead.
+        // All metrics answered from cache: cancel unused background GPU probes and pre-spawned worker.
         stop_gpu_probes();
         children_ahead.reset();
     }
     if (has_jobs_ || !saved_runs_.empty()) {
         run_jobs(gpu_checks);
     }
-    // Until the results are given, Ctrl+C or --timeout marks the run
-    // cancelled, and the results are still given.
+    // Keep stage in `running` until write_outputs() finishes transitioning so
+    // Ctrl+C/--timeout still emits already-computed results.
     *stage_ = RunStage::running;
     tally();
     write_outputs(watch);
@@ -394,12 +370,10 @@ int CompareCommand::run() {
     return code;
 }
 
-// The test videos, found first (it reads only the file system), so that a wrong command is said before any work,
-// and the outputs checked against the files read.
+// Resolves input file lists and validates output paths against inputs before probing.
 std::optional<int> CompareCommand::find_comparisons() {
-    // An output over the --list file or the --batch list, before either is
-    // read (an unreadable one's error document would replace it). The videos
-    // are checked once found, below; a path with a video's field waits for them.
+    // Check `--list`/`--batch` overwrite collisions before reading them (so an
+    // unreadable-list error JSON cannot overwrite the list file itself).
     {
         CompareArguments named = given_;
         if (!name_paths(named, {}, fields_)) {
@@ -434,8 +408,8 @@ std::optional<int> CompareCommand::find_comparisons() {
     return std::nullopt;
 }
 
-// --difference with other than two test videos, or a --gpu this PC does not have. A GPU the settings or VML_GPU
-// choose that it does not have is said, and the command goes on.
+// Validates `--difference` count and explicit `--gpu`; warns (without failing)
+// if a Settings/VML_GPU selection does not match any installed GPU.
 std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
     if (arguments_.difference) {
         if (const std::optional<std::string> refused = difference_refusal(comparisons_.front()->tests.size())) {
@@ -458,18 +432,16 @@ std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
 
 void CompareCommand::take_saved_scores_use() {
     saved_ = saved_scores_use(arguments_.profile, settings_);
-    // Saved scores read unless asked to calculate again (--recalculate, or
-    // the settings' "Reuse a saved result when a video is added again" off);
-    // the black bars found are still read: they are not scores.
+    // `--recalculate` and `use_cache == false` disable cached score reads while
+    // still allowing cached black-bar crops to be reused.
     const bool read_scores = saved_.read && !arguments_.recalculate && settings_.use_cache;
-    session_.use_saved_scores(saved_);  // the black bars found, kept with the saved scores as they are used
+    session_.use_saved_scores(saved_);  // Configure crop/cache directory on Session.
     scores_ = saved_;
     scores_.read = read_scores;
 }
 
-// The rest of what makes a wrong command, said before the videos are read: CVVDP's displays, the metrics' models
-// and segments, --require, --vship, the decoders asked for, and a log file that cannot be written. Takes the
-// metrics compared.
+// Validates CVVDP presets, custom VMAF model file, `--segments`, `--require`,
+// `--vship`, `--gpu-decode`, and `--log-file` before probing videos.
 std::optional<int> CompareCommand::refuse_wrong_arguments() {
     try {
         displays_ = cvvdp_displays(arguments_, settings_);
@@ -477,7 +449,7 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
         print_error(error.what());
         return exit_usage;
     }
-    // VMAF with VMAF YUV, which is made from its score.
+    // Include required input metrics (e.g. VMAF when VMAF YUV is requested).
     asked_ =
         with_metric_inputs(comparisons_.front()->list ? listed_metrics(*comparisons_.front()->list)
                                                       : arguments_.metrics.value_or(default_metric_keys(settings_)));
@@ -527,12 +499,10 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
     return std::nullopt;
 }
 
-// What the planning found for each video: why it is not compared, its
-// notes, or that every score is saved.
+// Logs planning results (skipped videos, deduplicated notes, and full cache hits).
 void CompareCommand::report_plans(const std::vector<TestVideo>& videos) {
-    // Each note once, with the videos it is of, in the order first said: the
-    // same note of ten videos (their colour tags, say) is one line.
-    std::vector<std::pair<std::string, std::string>> notes;  // text and code
+    // Group identical notes across videos so repeated notes (e.g. color tags) print once.
+    std::vector<std::pair<std::string, std::string>> notes;  // (text, code)
     std::map<std::string, std::vector<const TestVideo*>> of;
     for (const TestVideo& video : videos) {
         for (std::size_t n = 0; n < video.notes.size(); ++n) {
@@ -572,10 +542,8 @@ void CompareCommand::report_plans(const std::vector<TestVideo>& videos) {
     }
 }
 
-// Takes the reference of the comparison at `index` as read and plans its test
-// videos. Returns the exit code of a wrong command, or nothing. A reference
-// that cannot be read is the comparison's error (with --batch, the others are
-// still made), which the results give.
+// Plans all test videos for comparison `index`; returns exit_usage on CLI
+// errors, or records reference read errors on `comparison` (so `--batch` continues).
 std::optional<int> CompareCommand::plan_comparison(std::size_t index, ComparisonReads& reads) {
     Comparison& comparison = *comparisons_[index];
     try {
@@ -614,7 +582,7 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, Comparison
             const auto read = [&reads, index, test] { return reads.test(index, test); };
             const std::size_t first = planner.videos.size();
             planner.plan(comparison.tests[test], read, tools_.ffmpeg.path);
-            // Its row goes with each video the file gives (each way it is compared).
+            // Attach the originating `--batch` row to every variant created for this test file.
             if (!comparison.rows.empty()) {
                 for (std::size_t video = first; video < planner.videos.size(); ++video) {
                     planner.videos[video].batch_row = comparison.rows[test];
@@ -638,7 +606,7 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, Comparison
         progress_->problem(platform::path_text(comparison.reference) + ": not compared: " + comparison.error);
         return std::nullopt;
     }
-    if (arguments_.difference) {  // two files checked before they were read; now their videos, before the run
+    if (arguments_.difference) {  // File count was checked up front; now verify planned variant count == 2.
         if (const std::optional<std::string> refused = difference_videos_refusal(planner.videos.size(), arguments_)) {
             print_error(*refused);
             return exit_usage;
@@ -648,7 +616,7 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, Comparison
     return std::nullopt;
 }
 
-// Each comparison's videos read, and their jobs planned, or the videos answered by saved scores.
+// Plans every comparison group in order.
 std::optional<int> CompareCommand::plan_comparisons(ComparisonReads& reads) {
     for (std::size_t index = 0; index < comparisons_.size(); ++index) {
         if (const std::optional<int> wrong = plan_comparison(index, reads)) {
@@ -681,7 +649,7 @@ std::optional<std::filesystem::path> CompareCommand::saved_in() const {
     return scores_.save ? std::optional(saved_.folder) : std::nullopt;
 }
 
-// Every comparison's jobs in one run: one start of the GPU's work for all.
+// Combines all comparisons' jobs into a single scheduler run so GPU warm-up is shared.
 void CompareCommand::gather_jobs() {
     for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         if (comparison->planner) {
@@ -691,16 +659,13 @@ void CompareCommand::gather_jobs() {
             planned.clear();
         }
     }
-    // A video answered by its saved scores alone had no job to count its
-    // frames in (frame_pairing.h): the run counts them after its jobs, and
-    // saves them with its scores (RunRequest::saved).
+    // Queue fully cached videos that still need exact frame counts or range
+    // bitrate backfill (RunRequest::saved) so run_comparisons() completes and re-saves them.
     const auto complete_if_saved = [this](TestVideo& video) {
-        // Its frames to count, or the bitrate of the part its scores are of to read (KI-31).
         const bool to_count = video.result && video.result->frames_short && video.result->frames_short->to_count();
         const bool rate_to_read =
             video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
         if (video.from_cache && (to_count || rate_to_read)) {
-            // Saved again under the metrics its saved scores were found by
             saved_runs_.push_back({std::make_shared<const ComparisonResult>(*video.result),
                                    save_target(video, video.request.metrics, saved_in())});
             saved_targets_.push_back(&video);
@@ -721,12 +686,11 @@ void CompareCommand::gather_jobs() {
     has_jobs_ = !jobs_.empty();
 }
 
-// The jobs, and the videos answered by saved scores that have frames to count or a part's bitrate to read.
+// Executes all queued scoring jobs and cached-result frame/bitrate backfills.
 void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
     const Clock::time_point started = Clock::now();
     *stage_ = RunStage::running;
-    // What runs ended outright (End task, a crash) left in the temporary
-    // folder goes while this one runs; waited for as the block ends.
+    // Sweep orphaned temp files from crashed runs concurrently while scoring runs.
     const std::future<void> leftovers = !has_jobs_ ? std::future<void>() : std::async(std::launch::async, [] {
         std::error_code error;
         const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
@@ -734,19 +698,16 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
             remove_leftovers(folder);
         }
     });
-    // The run reads the GPU checks' kept answers (the GPU's kind: known_small_integrated_gpu): those still
-    // running are waited for, as the plans before waited for most of them.
+    // Wait for background GPU/decoder probes before building RunEnvironment and RunRequest.
     for (const std::shared_future<void>& check : gpu_checks.checks) {
         check.wait();
     }
     RunRequest request;
     request.gpu_metrics_together = arguments_.vship_one_pass;
     request.more_gpu_metrics_at_once = arguments_.more_gpu_at_once.value_or(settings_.more_gpu_metrics_at_once);
-    // A video with fewer frame pairs scored than its length holds has its
-    // files' frames counted (frame_pairing.h); whole files read only when asked.
+    // Enable full-file packet counting on short-frame mismatches only when requested.
     request.read_whole_files = arguments_.frame_counts.value_or(settings_.check_frame_counts);
-    // A part scored is rated by its own bitrate (KI-31): the test video's packets, saved as the saved
-    // scores are (bitrate's own saved packets read where saved ones are).
+    // Enable cached/computed range bitrate lookups for partial-range runs (KI-31).
     request.saved_bitrate_folder = saved_.save ? saved_.folder : std::filesystem::path();
     request.read_saved_bitrate = saved_.read;
     if (arguments_.video_timeout) {
@@ -758,7 +719,7 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
     }
     request.saved = std::move(saved_runs_);
     request.environment = run_environment(tools_, request.jobs);
-    // Each job: whether --video-timeout stopped it (cli::run: the class's own run() hides it)
+    // Qualify cli::run() to avoid shadowing by CompareCommand::run().
     const std::vector<bool> timed_out = cli::run(session_, std::move(request), targets_, saved_targets_, *progress_,
                                                  cancel_, arguments_.video_timeout);
     outcome_.video_timed_out = std::ranges::count(timed_out, true) > 0;
@@ -772,13 +733,11 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
     }
 }
 
-// Whether every comparison and video came out well, and whether an input could not be read; each video's notes
-// of black bars that nearly matched and of frames out of step.
+// Summarizes per-video outcomes and attaches post-run crop and frame-count notes.
 void CompareCommand::tally() {
     for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         outcome_.every_ok = outcome_.every_ok && comparison->error.empty();
-        // (one whose --batch rows find only the reference is a failure: without
-        // --batch, a wrong command)
+        // Batch groups matching only the reference count as failures, not input_unread.
         outcome_.input_unread = outcome_.input_unread || comparison->error_code == codes::reference_unreadable;
         if (!comparison->planner) {
             continue;
@@ -800,13 +759,13 @@ void CompareCommand::tally() {
     }
 }
 
-// The results (the files' bitrate statistics first, where they are written), then the quality gates, the
-// notification and the test streams recognised.
+// Writes reports (probing bitrate stats first if needed), evaluates quality
+// gates, sends notifications, and records stream hashes for remux matching.
 void CompareCommand::write_outputs(RunWatch& watch) {
     watch.run_ended();
-    outcome_.cancelled = outcome_.cancelled || cancel_.cancelled();  // right after the run
+    outcome_.cancelled = outcome_.cancelled || cancel_.cancelled();  // Re-check right after run_ended().
     outcome_.run_timed_out = watch.timed_out();
-    // The command line cannot pause: no paused time
+    // CLI does not support pausing, so paused_seconds is always 0.0.
     RunRecord record{UserInterface::command_line,
                      arguments_.command_line,
                      started_utc_,
@@ -815,16 +774,14 @@ void CompareCommand::write_outputs(RunWatch& watch) {
                      0.0,
                      1,
                      this_machine(tools_.ffmpeg.path, format_version(tools_.ffmpeg.version), tools_.ffmpeg.build)};
-    // The files' bitrate statistics, for the reports that write them: after the run's record, as the run's own
-    // time is the scores'.
-    // Ctrl+C, the input's end or --timeout stop it, the run left as it ended.
+    // Probe bitrate statistics after capturing RunRecord wall time so scoring duration stays clean.
     if (!outcome_.cancelled && arguments_.bitrate_stats &&
         (arguments_.json_path || arguments_.score_summary || arguments_.run_dir)) {
         watch.reading_bitrate();
         read_bitrate_stats(comparisons_, tools_.ffprobe.path, saved_, *progress_, cancel_);
         watch.run_ended();
     }
-    StillsFfmpeg stills_ffmpeg(tools_.ffmpeg);  // the FFmpeg this run used
+    StillsFfmpeg stills_ffmpeg(tools_.ffmpeg);  // Reuse the already-verified FFmpeg.
     const bool timed = arguments_.timeout || arguments_.video_timeout;
     const bool written =
         write_results(arguments_, settings_, comparisons_, outcome_.cancelled,
@@ -833,8 +790,7 @@ void CompareCommand::write_outputs(RunWatch& watch) {
                       stills_ffmpeg, *progress_);
     outcome_.written = outcome_.written && written;
     *stage_ = RunStage::results_given;
-    // A video below a --require bar, or with a weak segment (--fail-on-segments): its checks are made as the
-    // results are written.
+    // Aggregate quality-gate results computed during write_results().
     for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         if (comparison->planner) {
             for (const TestVideo& video : comparison->planner->videos) {
@@ -847,14 +803,13 @@ void CompareCommand::write_outputs(RunWatch& watch) {
                       record.wall_seconds.value_or(0.0), *progress_);
     }
     if (session_.recognises_test_remuxes() && scores_.save && !outcome_.cancelled) {
-        record_test_streams(comparisons_, saved_.folder, *progress_, cancel_);  // after the results: nothing waits
+        record_test_streams(comparisons_, saved_.folder, *progress_, cancel_);  // Runs after results are emitted.
     }
 }
 
-// Before the command ends, which ends every process it started: a GPU process a Cancel asked to stop (isolated.h's
-// ChildGpu) is given the time to close its GPU work, as one ended mid-close makes an NVIDIA GPU log an error: up to
-// the grace it has to answer, and with --timeout at most until 2 s past it (RunWatch::latest_end). A second Ctrl+C
-// still ends the command at once. The GPU processes still ending after that, which end with the command, are said.
+// Gives cancelled GPU child processes (isolated.h) a brief grace window to
+// close cleanly before process exit (killing mid-teardown can trigger NVIDIA
+// driver errors), bounded by ChildEndWaits::grace + 1 s and RunWatch::latest_end().
 void CompareCommand::let_gpu_processes_end(const RunWatch& watch) {
     auto deadline = std::chrono::steady_clock::now() + ChildEndWaits{}.grace + std::chrono::seconds(1);
     if (const std::optional<std::chrono::steady_clock::time_point> latest = watch.latest_end()) {

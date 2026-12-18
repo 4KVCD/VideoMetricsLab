@@ -10,7 +10,7 @@ namespace {
 
 double tenths(double kbps) { return std::round(kbps * 10) / 10; }
 
-// A block's number: a finite one, as written.
+// Reads a finite numeric field from `block`, or nullopt if missing/invalid.
 std::optional<double> number_in(const nlohmann::json& block, const char* key) {
     const auto found = block.find(key);
     if (found == block.end() || !found->is_number()) {

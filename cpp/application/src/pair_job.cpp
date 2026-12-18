@@ -13,8 +13,8 @@
 namespace vml {
 
 VmafOptions options_for_metrics(VmafOptions options, const std::vector<std::string>& metric_keys) {
-    // Every one off first, so that those listed as features are listed
-    // again in the asked order, whatever order they were switched on in.
+    // Disable all FFmpeg-bound metrics first so re-enabling them preserves
+    // `metric_keys` order in the libvmaf feature list.
     for (const MetricDefinition& metric : metrics()) {
         if (metric.ffmpeg_binding) {
             options.set_metric_enabled(metric.key, false);
@@ -39,18 +39,19 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
 
 PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions options,
                      const std::vector<std::string>& metric_keys, const std::string& ffmpeg) {
-    // Leads given by hand, no range, and what each has left differs (a sample of the reference): the frames
-    // both have after them are scored, as a lead found by lining up already does.
+    // When manual leads are set with no explicit range and remaining durations
+    // differ (e.g., a clip cut from the reference), restrict to the shared tail.
     if (const std::optional<ComparedRange> common =
             lead_common_range(source, test, options.compared_range(), options.pair_leads())) {
         options.set_compared_range(*common);
     }
-    if (!options.resample_test) {  // a resolution test compares the source with itself
+    if (!options.resample_test) {  // Resolution tests compare the source against itself.
         validate_video_pair(source, test, options);
     }
-    // A range with none of the frames subsampling scores: refused now, not after a run that scores none. Only
-    // where a metric asked follows the subsampling: XPSNR alone and CVVDP score every frame. One to the end ends
-    // at the pair's last frame, as far as their lengths say (a frame more: a duration's rounding).
+    // Reject ranges containing zero subsampled frames before starting the run
+    // (only when at least one requested metric honors subsampling; XPSNR and
+    // CVVDP always score every frame). Add +1 frame to open-ended estimates to
+    // absorb duration rounding.
     int step = 1;
     for (const std::string& key : metric_keys) {
         step = std::max(step, frame_coverage(key, metric_keys, options.n_subsample).step);
@@ -65,15 +66,13 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     if (const std::optional<std::string> problem = subsampled_range_problem(range, step)) {
         throw VmafRunError(*problem);
     }
-    // Sized by what the run will compare, not by the test video's own
-    // resolution, because one side is scaled to the other before libvmaf
-    // sees it; a resolution test by the source, whose black bars are not
-    // known yet. The run works this out again after auto crop.
+    // Resolve the VMAF model from the compared dimensions (not the test video's
+    // raw size, since one side is scaled before libvmaf). Re-evaluated after
+    // auto-crop during the run.
     const auto [width, height] = options.resample_test ? resample_analysis_dimensions(source, std::nullopt)
                                                        : analysis_dimensions(source, test, options);
     options.model = options.switches.on("vmaf") ? resolve_model(options, width, height) : "";
-    // This PC's decoders are asked only when a video may be decoded on the
-    // GPU (once per FFmpeg: Video Compare asks too).
+    // Probe hardware decoders only when GPU decoding is enabled (cached per FFmpeg path).
     const DecodingCapabilities capabilities =
         options.gpu_decode ? DecodingCapabilities::remembered(ffmpeg) : DecodingCapabilities{};
     const bool share_decode = shares_decode(source, test, options, capabilities);

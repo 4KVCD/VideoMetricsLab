@@ -1,7 +1,6 @@
-// Sends notifications (notifications.h's requests) in the background, as the
-// command line does (send_notification), and says how each went: the
-// window's run-end message and Settings' Send test. A failure stops
-// nothing; the keys are never written anywhere.
+// Background notification dispatcher (notifications.h) for run-end alerts and
+// Settings > Notifications test sends. Failures never interrupt runs; secrets
+// are never logged.
 #pragma once
 
 #include <QObject>
@@ -18,13 +17,10 @@
 
 namespace vml::app {
 
-// A run to show a message's templates with, before there is one (Settings'
-// preview and Send test): two encodes scored, its outcome `outcome`.
+// Synthetic 2-video run for Settings > Notifications template preview and Send test.
 NotifiedRun sample_notified_run(const QString& outcome);
 
-// The messages Settings > Notifications can start from, in the window's
-// language: Status only (no file name or score), Standard (the default) and
-// Detailed.
+// Built-in notification message presets (Status only, Standard, Detailed).
 struct NotificationPreset {
     QString name;
     std::string title;
@@ -33,7 +29,7 @@ struct NotificationPreset {
 };
 std::vector<NotificationPreset> notification_presets();
 
-// What a plan could not send, in the window's language, one line each.
+// Localized error lines describing configuration problems in `plan`.
 QStringList notification_problems(const NotificationPlan& plan);
 
 class Notifier : public QObject {
@@ -41,38 +37,31 @@ class Notifier : public QObject {
 
 public:
     explicit Notifier(QObject* parent = nullptr);
-    // Stops the requests still being sent, a retry's wait included, and
-    // waits for their threads (a tenth of a second or so).
+    // Cancel in-flight requests/retries and join all worker threads.
     ~Notifier() override;
     Notifier(const Notifier&) = delete;
     Notifier& operator=(const Notifier&) = delete;
 
-    // Sends each request, on a thread of its own; `sent` follows for each.
+    // Dispatch each request on its own thread; emits sent() when finished.
     void send(const std::vector<NotificationRequest>& requests);
 
-    // The requests sent and not answered yet, a retry waiting for its turn
-    // included: the window's close waits a moment for them.
+    // Count of in-flight requests (checked by MainWindow::hold_close()).
     int pending() const { return pending_; }
 
 signals:
-    // How one request went: `error` empty when the service took it, else
-    // why not (the service's own answer where it gave one), in the window's
-    // language; `logged`, the same in English, for the log.
+    // Emitted per completed request: `error` is empty on success, otherwise
+    // localized failure text; `logged` is the English equivalent for the log.
     void sent(const QString& service, const QString& error, const QString& logged);
 
 private:
-    // Ends one of the pending requests, saying how it went, in the window's
-    // language.
     void finish(const NotificationRequest& item, const NotificationAnswer& answer);
 
-    // A request's thread; `done` once it has nothing left to do, so that it
-    // is joined at once.
     struct Sending {
         std::atomic<bool> done = false;
         std::optional<JoiningThread> thread;
     };
-    std::atomic<bool> stopping_ = false;  // the threads' `stop`, set as this goes
-    std::list<Sending> sending_;          // a list: each thread keeps its own element
+    std::atomic<bool> stopping_ = false;
+    std::list<Sending> sending_;  // Stable element addresses for worker threads.
     int pending_ = 0;
 };
 

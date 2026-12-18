@@ -1,5 +1,5 @@
-// A video's pictures read small and made into an alignment's prints (alignment_reader.cpp), by the app's decoders or by
-// FFmpeg. Private to vml_core.
+// Reads downscaled luma frames for alignment fingerprinting (alignment_reader.cpp),
+// via either the in-process decoders or FFmpeg. Private to vml_core.
 #pragma once
 
 #include <algorithm>
@@ -21,16 +21,16 @@ namespace vml::alignment_parts {
 
 inline constexpr long long to_the_end = std::numeric_limits<long long>::max();
 
-// [first, end) of a run of frames; `end` to_the_end: to the video's end.
+// Half-open frame interval [first, end); end == to_the_end means through the end of the video.
 struct FrameRun {
     long long first = 0;
     long long end = to_the_end;
     long long length() const { return end == to_the_end ? to_the_end : end - first; }
 };
 
-// The size pictures are read at for prints of width x height. A fingerprint's (64x36) are read four times as large,
-// each of its values the mean of 4x4: nearly the mean of its part of the picture, which the decoders' filters alone
-// would blur across its neighbours'. (Ten times as large took half as long again, most of it handing over.)
+// Decode resolution for width x height fingerprints. Small fingerprints (64x36) are
+// decoded at 4x resolution and 4x4 box-averaged, closely matching true area means without
+// the neighbor blur of the decoders' scalers (10x took ~50% longer, mostly in transfer).
 struct ReadSize {
     int width = 0;
     int height = 0;
@@ -42,28 +42,27 @@ inline ReadSize read_size(int width, int height) {
     return width * box <= widest ? ReadSize{width * box, height * box, box} : ReadSize{width, height, 1};
 }
 
-// An 8-bit level as a print holds it: a limited range widened to the full one, as FFmpeg's grey is.
+// Converts an 8-bit luma level to full range [0, 255], matching FFmpeg's gray output.
 inline std::uint8_t full_range_level(double level, bool limited) {
     const double full = limited ? (level - 16.0) * 255.0 / 219.0 : level;
     return static_cast<std::uint8_t>(std::clamp(std::lround(full), 0L, 255L));
 }
 
-// The prints of `runs` of one video's frames (in order, apart), made as its pictures come, one after another.
+// Accumulates fingerprints for ordered, disjoint frame runs as decoded frames arrive.
 class RunPrints {
 public:
     RunPrints(std::vector<FrameRun> runs, const ReadSize& size, std::function<bool(const Fingerprints&)> enough,
               std::function<void(double)> progress);
-    // How many frames are decoded for the runs, for the progress: from the video's start, or the runs' own alone.
+    // Sets the total frames expected to be decoded for progress reporting (from frame 0 or runs only).
     void decoding(bool from_the_start, long long frames);
 
-    // Whether another picture is wanted.
+    // Returns true if more frames are needed.
     bool wants();
 
-    // The next picture's luma, `depth` bits a sample (above 8 in the low bits of 16); `limited`: in the limited
-    // range.
+    // Appends the next frame's luma (`depth` bits/sample, >8-bit in low bits of uint16; `limited` = TV range).
     void add(const std::vector<std::uint8_t>& picture, int depth, bool limited);
 
-    // The prints, each marked where the video ended in it or before it (`ended`: read until the video's end).
+    // Returns the collected fingerprints, flagging runs cut short by EOF when `ended` is true.
     std::vector<Fingerprints> take(bool ended);
     long long count() const;
     bool stopped() const { return enough_said_; }
@@ -76,14 +75,14 @@ private:
     const std::function<bool(const Fingerprints&)> enough_;
     const std::function<void(double)> progress_;
     std::vector<Fingerprints> got_;
-    std::size_t at_ = 0;  // the run being filled
+    std::size_t at_ = 0;  // Index of the run currently being filled.
     bool from_the_start_ = true;
     long long decoded_ = 1;
     int since_told_ = 0;
     bool enough_said_ = false;
 };
 
-// What reads a video's frames: FFmpeg's and ffprobe's programs, the video, the crop it is compared by.
+// Inputs needed to read frames from a video (tool paths, metadata, and optional crop).
 struct VideoToRead {
     std::string ffmpeg;
     std::string ffprobe;
@@ -91,15 +90,15 @@ struct VideoToRead {
     std::optional<CropBox> crop;
 };
 
-// The frames of `runs` decoded by `decoder`, one of the app's, into `prints`: from a seek to each run, proved by
-// small_luma_seek, or all in one reading from the start. In one process of its own (PictureFeed), as a damaged file or
-// a driver may take its process down. Throws GpuDecodeUnavailableError where the decoder could not start, SeekRefused,
-// or another error where it did not decode them all.
+// Decodes `runs` using an in-process decoder (`decoder`) in a child PictureFeed process
+// (isolating driver/bitstream crashes), either seeking to each run (verified by small_luma_seek)
+// or sequentially from frame 0. Throws GpuDecodeUnavailableError if the decoder cannot start,
+// SeekRefused if seeking fails, or another error on incomplete decode.
 void read_by_the_app(const VideoToRead& video, const std::string& decoder, const std::vector<FrameRun>& runs,
                      bool from_seeks, const ReadSize& size, RunPrints& prints, const CancelToken& cancel);
 
-// The same decoded by FFmpeg, in software. Whether it read on to the video's end: a process that ends with an error
-// partway has not, and what it gave stands.
+// Software fallback using FFmpeg. Returns true if decoding ran to completion; if FFmpeg
+// errors mid-stream, returns false and keeps the fingerprints collected so far.
 bool read_by_ffmpeg(const VideoToRead& video, const std::vector<FrameRun>& runs, const std::optional<RangeSeek>& seek,
                     const ReadSize& size, RunPrints& prints, const CancelToken& cancel);
 

@@ -1,23 +1,11 @@
-// Windows' own decoders (Media Foundation's, on the GPU through Direct3D 11 video) behind gpu_frames.h's C API, for
-// AMD's GPUs: the hand-over only (Params.handover, amd/slots.h, as amf_frames.cpp's), pictures not scaled. The app
-// (cpp/core/src/gpu_frames.cpp) opens this one first and AMF's (amf_frames.cpp) where it cannot.
+// Windows Media Foundation D3D11 hardware decoder behind `gpu_frames.h`'s C ABI for AMD GPUs:
+// unscaled GPU hand-over only (`Params.handover`, `amd/slots.h`). Preferred over `amf_frames.cpp`
+// when available (faster and ~4x lower CPU usage on Radeon 780M, and decodes AV1 streams AMF rejects).
 //
-// The same decoder hardware as AMF's, with less in the way: on a Radeon 780M
-// it decoded two 4K HEVC streams at 128 and 149 frames a second together
-// where AMF's took 110-120, with a quarter of the CPU (0.22 cores where AMF's
-// took 0.83 at 90 frames a second each), and VMAF v1 with it ran 63.3 -> 71.8
-// frames a second at 4K, warm. It also decodes AV1 that AMF's failed on.
-//
-// One thread drives the decoder (Media Foundation's synchronous decoder MFTs
-// are not to be called from two): nvf_push gives it a packet and takes every
-// picture it has ready, nvf_finish drains it. A picture taken is held in a
-// slot (its sample kept from the decoder's pool) and queued for nvf_pop once
-// it is known to be decoded: the fence reached after a 2 x 2 copy of it,
-// which Direct3D 11 makes wait for the decoder. Its pictures are shareable
-// textures (MF_SA_D3D11_SHARED_WITHOUT_MUTEX) Vulkan imports, but H.264's are
-// layers of a texture array, which the Radeon 780M's Vulkan driver failed to
-// view a layer of (an access violation in vkCreateImageView or after): each
-// of those is copied by Direct3D 11 into its slot's own texture instead.
+// Synchronous MF decoder MFTs must be driven from one thread (`nvf_push`/`nvf_finish`). Decoded
+// `MF_SA_D3D11_SHARED_WITHOUT_MUTEX` textures are held in place until a 2x2 D3D11 copy + fence confirms
+// decode completion. Texture-array outputs (MF's H.264 decoder) are copied into per-slot textures because
+// Radeon 780M's Vulkan driver crashed viewing slices of imported D3D11 texture arrays.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mfapi.h>
@@ -43,7 +31,7 @@
 
 namespace {
 
-// The failure of a copy not waited for (a lost device), as handover::Slots words it for the others.
+// Error message for failed async GPU copies (e.g. device lost), matching `handover::Slots`.
 constexpr char kCopyFailed[] = "copying a picture on the GPU failed";
 
 std::mutex g_mf_lock;
@@ -82,7 +70,7 @@ template <class T> void release(T *&p) {
 
 struct Decoder : FrameQueue {
     Params params{};
-    std::vector<unsigned char> extradata;  // AV1's sequence header: before the first packet
+    std::vector<unsigned char> extradata;  // AV1 sequence header prepended before the first packet.
     bool first_packet = true;
 
     ID3D11Device *device = nullptr;
@@ -93,38 +81,27 @@ struct Decoder : FrameQueue {
     IMFTransform *mft = nullptr;
     bool streaming = false;
 
-    std::optional<handover::D3d11HandOver> hand_over;  // once the decoder is open (start_handover)
-    // `sweeper` gives these back to the decoder. Don't leave that to the
-    // decoding thread, which may be the one waiting for them: the decoder's
-    // ProcessOutput waits for a free picture of its pool, and while ten of
-    // its 4K HEVC pictures were held it never returned (a Radeon 780M;
-    // asking for a larger pool, MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, did not
-    // change that).
+    std::optional<handover::D3d11HandOver> hand_over;  // Initialized by `start_handover`.
+    // Samples waiting for async Vulkan copies to finish before returning to the MFT pool.
+    // Released on `sweeper` rather than the decode thread because `ProcessOutput` blocks when >= 10
+    // 4K HEVC samples are held (regardless of `MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT` on Radeon 780M).
     handover::DeferredPictures<IMFSample> deferred;
-    // At most this many of the decoder's samples kept (in slots or deferred):
-    // a picture beyond them is copied into its slot's own texture (`own`)
-    // instead, so that the decoder never runs out (it let 9 of its 4K HEVC
-    // pictures be kept, of any pool size asked for).
+    // Cap on concurrently held MFT samples (slots + deferred); excess frames copy into `own[slot]`
+    // so the decoder pool never deadlocks (MF caps 4K HEVC at ~9 held samples).
     static constexpr size_t kMostHeld = 6;
     std::thread sweeper;
     bool sweeper_stops = false;
-    // A picture that is a layer of a texture array (Media Foundation's H.264
-    // decoder's), which Vulkan does not read a layer of, or one beyond
-    // kMostHeld: its crop copied by Direct3D 11 into its slot's own shared
-    // texture, once the copies out of the slot's last picture are done; its
-    // sample given back at once.
+    // Per-slot fallback shared texture for texture-array slices (H.264) or frames exceeding `kMostHeld`:
+    // D3D11 copies the crop here so the MFT sample can be released immediately.
     struct Own {
-        ID3D11Texture2D *texture = nullptr;  // made the first time
-        int source = -1;                     // Vulkan's (Slots::source_of)
-        uint64_t busy = 0;                   // the timeline's value once the last picture's copies are done
+        ID3D11Texture2D *texture = nullptr;  // Lazily allocated on first use.
+        int source = -1;                     // Imported Vulkan source index (`Slots::source_of`).
+        uint64_t busy = 0;                   // Timeline value for the last async copy reading this texture.
     };
-    std::vector<Own> own;  // per slot
+    std::vector<Own> own;  // One entry per slot.
 
-    // The part of the decoder's pictures it shows (shown_area), as the
-    // output type set says: kept as the decoder sets its type until the first
-    // picture comes out (`delivered`); from then on it is the video's, and a
-    // stream change that shows another part is a change of size partway
-    // through. Only the decoding thread touches them.
+    // Active display aperture (`shown_area`) from the MFT output media type; locked in once the first
+    // frame is delivered (`delivered`) so mid-stream size changes are detected. Decode thread only.
     struct Shown {
         int x = 0, y = 0, width = 0, height = 0;
         bool operator==(const Shown &other) const {
@@ -133,13 +110,13 @@ struct Decoder : FrameQueue {
     };
     Shown shown;
     bool delivered = false;
-    long long answers = 0;  // the pictures and stream changes ProcessOutput gave (the decoding thread's)
+    long long answers = 0;  // Count of frames and stream-change events returned by `ProcessOutput`.
 
-    std::vector<IMFSample *> slots;  // slot -> the decoder's picture it holds, or null
+    std::vector<IMFSample *> slots;  // Per-slot held MFT sample (null when using `own[slot]`).
     std::deque<int> free_slots;
 };
 
-// The deferred samples whose copies are done, given back to the decoder.
+// Releases all deferred MFT samples whose async Vulkan copies have completed.
 void sweep(Decoder *d) {
     std::vector<IMFSample *> back;
     {
@@ -149,7 +126,7 @@ void sweep(Decoder *d) {
     for (IMFSample *sample : back) sample->Release();
 }
 
-// Decoder::sweeper: the deferred samples given back as their copies finish.
+// Background thread releasing deferred MFT samples as soon as their async copies finish.
 void sweep_thread(Decoder *d) {
     while (true) {
         uint64_t first = 0;
@@ -159,11 +136,11 @@ void sweep_thread(Decoder *d) {
             if (d->sweeper_stops) return;
             first = d->deferred.first();
         }
-        // 50 ms at most: to see sweeper_stops.
+        // Poll in 50 ms slices so `sweeper_stops` is noticed promptly.
         if (handover::timeline_wait(first, 50000000ull) == handover::TimelineWait::failed) break;
         sweep(d);
     }
-    // No copy reads them any more: all of them back, for the decoding thread not to wait for one for ever.
+    // Timeline wait failed (device lost): fail decoding and release all deferred samples so nothing deadlocks.
     d->fail(kCopyFailed);
     std::vector<IMFSample *> back;
     {
@@ -182,20 +159,18 @@ int take_slot(Decoder *d) {
     return slot;
 }
 
-// Waits for the hand-over's timeline to reach `value`; false when decoding
-// stops first.
+// Waits until the Vulkan timeline semaphore reaches `value`; returns false if decoding stops or stalls.
 bool wait_timeline(Decoder *d, uint64_t value) {
     StuckWatch watch(*d);
     while (true) {
-        const handover::TimelineWait answer = handover::timeline_wait(value, 100000000ull);  // 100 ms at a time
+        const handover::TimelineWait answer = handover::timeline_wait(value, 100000000ull);  // 100 ms polling slice.
         if (answer == handover::TimelineWait::reached) return true;
         if (answer == handover::TimelineWait::failed) d->fail(kCopyFailed);
         if (d->stopped() || watch.gave_up()) return false;
     }
 }
 
-// A decoded picture that is a layer of a texture array: its crop copied into
-// its slot's own texture (Decoder::own), and held there.
+// Copies a texture-array slice (or excess sample) into `d->own[slot]` so the MFT sample can be freed immediately.
 bool deliver_copied(Decoder *d, IMFSample *sample, ID3D11Texture2D *texture, UINT subresource, long long pts,
                     int slot) {
     Decoder::Own &own = d->own[static_cast<size_t>(slot)];
@@ -241,7 +216,7 @@ bool deliver_copied(Decoder *d, IMFSample *sample, ID3D11Texture2D *texture, UIN
     return d->hand_over->confirm(false);
 }
 
-// A decoded picture (the decoder's sample, now ours), held in a slot.
+// Takes ownership of a decoded MFT `sample` and holds its D3D11 texture (or copies it to `own[slot]`) in a slot.
 bool deliver(Decoder *d, IMFSample *sample) {
     LONGLONG pts = 0;
     sample->GetSampleTime(&pts);
@@ -276,10 +251,7 @@ bool deliver(Decoder *d, IMFSample *sample) {
         d->fail(text);
         return false;
     }
-    // Its slot first, and the samples kept counted once a slot is free.
-    // Don't count them before: a picture that waited for a slot is then
-    // copied though a slot's sample went back meanwhile, which at 4K made
-    // every slot a texture of its own.
+    // Acquire a free slot before counting held samples so waiting for a slot reflects any samples freed meanwhile.
     bool full;
     {
         std::lock_guard<std::mutex> guard(d->mutex);
@@ -291,7 +263,7 @@ bool deliver(Decoder *d, IMFSample *sample) {
         sample->Release();
         return false;
     }
-    size_t held;  // the decoder's samples kept (Decoder::kMostHeld)
+    size_t held;  // Active MFT samples held in `slots` and `deferred` (capped by `kMostHeld`).
     {
         std::lock_guard<std::mutex> guard(d->mutex);
         held = d->deferred.size();
@@ -321,10 +293,7 @@ bool deliver(Decoder *d, IMFSample *sample) {
     return d->hand_over->confirm(false);
 }
 
-// The part of an output type's pictures that is shown: its minimum display
-// aperture, else its geometric aperture, else its whole frame (Media
-// Foundation's order). Its frame size alone is the coded one, which may be
-// larger (1920x1088 for 1080p).
+// Returns the visible aperture of `type` (minimum display aperture, else geometric aperture, else coded frame size).
 Decoder::Shown shown_area(IMFMediaType *type) {
     MFVideoArea area{};
     UINT32 size = 0;
@@ -354,7 +323,7 @@ bool set_output_type(Decoder *d) {
         if (subtype == wanted) {
             const Decoder::Shown area = shown_area(type);
             if (d->delivered && !(area == d->shown)) {
-                // Read at the first size, the pictures would be cut or padded.
+                // Dimensions changed mid-stream; fail with `FAILURE_SIZE_CHANGES` to trigger software per-frame scaling.
                 char text[192];
                 snprintf(text, sizeof text,
                          "the video's picture size changes partway through (%dx%d at %d,%d -> %dx%d at %d,%d)",
@@ -377,7 +346,7 @@ bool set_output_type(Decoder *d) {
     }
 }
 
-// Every picture the decoder has ready (`draining`: to its end).
+// Drains all currently available output samples and stream-change events from the MFT.
 bool pull(Decoder *d) {
     while (!d->stopped()) {
         MFT_OUTPUT_DATA_BUFFER out{};
@@ -397,9 +366,7 @@ bool pull(Decoder *d) {
             return false;
         }
         if (out.pSample && !d->delivered) {
-            // The pictures are read from their top left (the app's crop is
-            // from there): a decoder that shows a part further in is left to
-            // the FFmpeg path, as NVIDIA's is.
+            // Require aperture origin at (0, 0); non-zero display offsets fall back to FFmpeg.
             if (d->shown.x != 0 || d->shown.y != 0) {
                 char text[160];
                 snprintf(text, sizeof text, "the decoder shows its pictures from %d,%d, not from their top left",
@@ -408,8 +375,7 @@ bool pull(Decoder *d) {
                 d->fail(text);
                 return false;
             }
-            // A decoder may give the coded height (1088 for 1080): past that,
-            // the pictures would be read cut, and below the video's, padded.
+            // Allow coded 16-pixel macroblock padding (e.g. 1088 for 1080); reject larger or smaller mismatches.
             const auto other_size = [](int shown, int video) { return shown < video || shown > ((video + 15) & ~15); };
             if (other_size(d->shown.width, d->params.width) || other_size(d->shown.height, d->params.height)) {
                 out.pSample->Release();
@@ -423,20 +389,19 @@ bool pull(Decoder *d) {
     return false;
 }
 
-// Everything a held picture takes, or why not: this decoder holds them all.
+// Initializes Vulkan direct texture hand-over (no fallback slot buffers; all frames are held or copied to `own`).
 bool start_handover(Decoder *d, std::string &why) {
     handover::D3d11HandOver &h = d->hand_over.emplace(*d);
     if (!h.start(d->device, d->params, why)) return false;
     if (!h.slots.make(d->params, nullptr, why)) return false;
-    if (!h.slots.can_hold()) {  // (reading the decoder's own textures: amf_direct.slang)
+    if (!h.slots.can_hold()) {  // Requires `amf_direct.slang` compute pipelines.
         why = "Vulkan cannot read the decoder's pictures where they are";
         return false;
     }
     return true;
 }
 
-// The decoder MFT for `codec` that decodes on Direct3D 11, set up for the
-// video; or why not.
+// Finds and configures a D3D11-aware synchronous Media Foundation decoder MFT for `codec`.
 IMFTransform *open_mft(int codec, int bit_depth, int width, int height, IMFDXGIDeviceManager *manager, int pool,
                        std::string &why) {
     const GUID *subtype = mf_codec(codec);
@@ -486,8 +451,7 @@ IMFTransform *open_mft(int codec, int bit_depth, int width, int height, IMFDXGID
     }
     IMFAttributes *output = nullptr;
     if (SUCCEEDED(mft->GetOutputStreamAttributes(0, &output)) && output) {
-        // Its pictures shareable (KMT), for Vulkan to import, and enough of
-        // them for the slots held and those deferred.
+        // Request KMT-shareable textures for Vulkan import and extra pool headroom for held/deferred samples.
         output->SetUINT32(MF_SA_D3D11_SHARED_WITHOUT_MUTEX, TRUE);
         output->SetUINT32(MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, static_cast<UINT32>(pool + 8));
         output->Release();
@@ -508,7 +472,7 @@ void destroy(Decoder *d) {
     for (IMFSample *sample : d->slots)
         if (sample) sample->Release();
     for (IMFSample *sample : d->deferred.take_all()) sample->Release();
-    d->hand_over.reset();  // (Vulkan's imports of the textures) before the textures
+    d->hand_over.reset();  // Destroy Vulkan texture imports before releasing the underlying D3D11 textures.
     for (Decoder::Own &own : d->own) release(own.texture);
     if (d->mft) {
         if (d->streaming) d->mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
@@ -526,7 +490,7 @@ void destroy(Decoder *d) {
 
 // --------------------------------------------------------------------- API
 
-// Every decoder of this library hands its pictures over.
+// Every decoder in `mf_frames` uses GPU hand-over.
 handover::D3d11HandOver *hand_over_of(void *decoder) { return &*static_cast<Decoder *>(decoder)->hand_over; }
 
 NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
@@ -562,9 +526,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     ok = ok && (d->mft = open_mft(params->codec, params->bit_depth, params->width, params->height, d->manager,
                                   params->pool, text)) != nullptr;
     if (ok) {
-        // An output type now: the video's if the decoder offers it, else its
-        // first (a 10-bit stream's P010 is offered once the decoder has seen
-        // the stream, at its first stream change, where it is set).
+        // Set an initial output type (preferring NV12/P010; 10-bit P010 may only appear on the first stream change).
         IMFMediaType *type = nullptr;
         const GUID wanted = params->bit_depth > 8 ? MFVideoFormat_P010 : MFVideoFormat_NV12;
         IMFMediaType *first = nullptr;
@@ -647,10 +609,10 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     StuckWatch watch(*d);
     while (!d->stopped()) {
         hr = d->mft->ProcessInput(0, sample, 0);
-        if (hr == MF_E_NOTACCEPTING) {  // its pictures first
+        if (hr == MF_E_NOTACCEPTING) {  // Drain ready outputs before retrying input.
             const long long before_pull = d->answers;
             if (!pull(d) || watch.gave_up()) break;
-            if (d->answers == before_pull) Sleep(1);  // it takes nothing and gives nothing: not asked without a pause
+            if (d->answers == before_pull) Sleep(1);  // Avoid busy-spinning when MFT neither accepts nor emits.
             continue;
         }
         if (FAILED(hr)) d->fail(hr_text("the GPU's decoder refused a packet", hr));
@@ -687,10 +649,8 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     return h.result(h.slots.download(slot, host));
 }
 
-// The slot's picture where it is, for Vulkan VMAF to read it there
-// (vv_pictures): its texture's KMT handle (a Direct3D 11 texture shared
-// without a mutex), the texture's size and the picture's first sample in it.
-// The texture stays as it is while the slot is the caller's.
+// Exposes a held slot's shared D3D11 KMT texture handle, dimensions, and crop origin for Vulkan VMAF (`vv_pictures`).
+// The texture remains valid until `nvf_release`.
 NVF_API int nvf_slot_texture(void *handle, int slot, void **texture, unsigned *width, unsigned *height, int *x,
                              int *y) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -706,8 +666,7 @@ NVF_API int nvf_slot_texture(void *handle, int slot, void **texture, unsigned *w
     return 0;
 }
 
-// The slot free again (on the caller's thread: see Decoder::deferred), its
-// sample given back to the decoder once its copies are done.
+// Releases `slot` back to `free_slots` (called on consumer thread); defers MFT sample release until async copies finish.
 NVF_API void nvf_release(void *handle, int slot) {
     Decoder *d = static_cast<Decoder *>(handle);
     IMFSample *sample;
@@ -717,7 +676,7 @@ NVF_API void nvf_release(void *handle, int slot) {
         sample = d->slots[slot];
         d->slots[slot] = nullptr;
         if (!sample) {
-            d->own[static_cast<size_t>(slot)].busy = copied;  // (its own texture's)
+            d->own[static_cast<size_t>(slot)].busy = copied;  // Record copy timeline for per-slot `own` texture.
         } else if (copied && !handover::timeline_reached(copied)) {
             d->deferred.add(sample, copied);
             sample = nullptr;

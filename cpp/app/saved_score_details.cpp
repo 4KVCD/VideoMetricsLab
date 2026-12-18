@@ -32,7 +32,7 @@ QString metric_name(const std::string& key) {
 }  // namespace
 
 const std::vector<std::string>& saved_details_column_keys() {
-    return score_summary_column_keys();  // one list, the file's and the panel's
+    return score_summary_column_keys();  // Shared canonical column list with score_summary exports
 }
 
 QString saved_details_heading(const std::string& key) {
@@ -80,11 +80,11 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
     heading->setTextFormat(Qt::PlainText);
     auto* head = new QHBoxLayout;
     head->addWidget(heading, 1);
-    save_button_ = new SaveButton(app::tr("Save summary"), SaveKind::data);  // the window says what it saves (SavedResultsPanel::open_details)
+    save_button_ = new SaveButton(app::tr("Save summary"), SaveKind::data);  // Wired by SavedResultsPanel::open_details
     head->addWidget(save_button_);
     layout->addLayout(head);
 
-    std::vector<std::string> shown;  // in the keys' own order
+    std::vector<std::string> shown;  // Filter and order by saved_details_column_keys()
     for (const std::string& key : saved_details_column_keys()) {
         if (std::find(columns.begin(), columns.end(), key) != columns.end()) {
             shown.push_back(key);
@@ -123,7 +123,7 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
         QStringList cells{again ? QString() : metric_name(score.key), score.score};
         for (const std::string& key : shown) {
             if (key == "bands") {
-                QStringList bands;  // as Metric Graphs' columns head them, with each one's share
+                QStringList bands;  // Threshold percentages formatted to match Metric Graphs' table
                 if (score.stats && score.stats->count > 0) {
                     for (const ThresholdCount& band : score.stats->thresholds) {
                         bands << QString(QChar::fromLatin1(band.threshold.comparison)) + " " +
@@ -180,9 +180,8 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
     });
     layout->addWidget(settings_link, 0, Qt::AlignRight);
 
-    // As wide and tall as the scores need, up to three quarters of the
-    // screen; it scrolls past that.
-    table_->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);  // its width
+    // Size width to contents; height is computed explicitly in show_under().
+    table_->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
 }
 
 void SavedScoresPanel::pick(int row) {
@@ -191,7 +190,7 @@ void SavedScoresPanel::pick(int row) {
     }
     SavedScoreRow& chosen = rows_[static_cast<std::size_t>(row)];
     if (chosen.versions < 2 || chosen.used || !chosen.note.isEmpty()) {
-        return;  // nothing to choose, or the one used, or one that can't be
+        return;  // Single version, already active, or unusable
     }
     for (SavedScoreRow& other : rows_) {
         if (other.key == chosen.key) {
@@ -217,9 +216,8 @@ void SavedScoresPanel::show_used() {
 }
 
 void SavedScoresPanel::show_under(QWidget* anchor) {
-    // Its height exactly its heading's and rows', measured once styled
-    // (AdjustToContents left a band of empty rows under them), up to three
-    // quarters of the screen.
+    // Compute exact height from styled header + rows (AdjustToContents leaves blank space),
+    // capped at 75% of the screen height.
     ensurePolished();
     table_->ensurePolished();
     table_->resizeRowsToContents();

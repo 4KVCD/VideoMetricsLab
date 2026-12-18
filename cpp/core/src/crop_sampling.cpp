@@ -1,6 +1,4 @@
-// The pictures of a video its black bars are found from (crop_detect.h): its ten
-// previews taken and judged, how far that has got, and the pictures a test
-// video's place is found by.
+// Video frame sampling for black-bar detection and content-based crop placement (crop_detect.h).
 
 #include "crop_detect_parts.h"
 
@@ -40,16 +38,10 @@ using namespace crop_parts;
 
 namespace {
 
-// How many videos may be detected at once in the whole app: a video's
-// previews on the GPU's decoder run in turn (its keyframe previews, in
-// software, several at once: keyframe_preview_jobs), so this limits two jobs
-// detecting both their videos to two GPU decoders (2.5 GB of GPU memory for
-// 4K).
+// Global cap of 2 concurrent video detections (bounds GPU VRAM to ~2.5 GB at 4K).
 std::counting_semaphore<2> decoder_slots(2);
 
-// The detections under way in this process, for detection_progress: one
-// entry each (a file whose size changes keeps no answer, so two tasks may
-// detect it at once).
+// Tracks active in-process detections for detection_progress().
 class Underway {
 public:
     // One detection's entry, kept while this lives.
@@ -100,11 +92,8 @@ Underway& underway() {
     return kept;
 }
 
-// The previews' times: HandBrake's ten, at i / 11 of the video for i = 0 to
-// 9, as its scan takes a stream's (the first at its start, which a dark
-// opening leaves out as too dark to say anything). None for a video of
-// unknown duration (a file still being written): its first pictures stand
-// for them (unknown_duration_pictures).
+// Computes HandBrake's 10 preview timestamps (i/11 of duration for i=0..9).
+// Returns empty when duration is unknown (caller samples initial frames instead).
 std::vector<double> preview_times(double duration) {
     std::vector<double> times;
     if (duration > 0) {
@@ -115,9 +104,7 @@ std::vector<double> preview_times(double duration) {
     return times;
 }
 
-// A detection decoder slot (decoder_slots), held while this lives. Waiting
-// for one ends with a Cancel (Cancelled), and one that comes as the run is
-// cancelled is not kept.
+// RAII guard acquiring one slot from `decoder_slots`, aborting on cancellation.
 class DecoderSlot {
 public:
     explicit DecoderSlot(const CancelToken& cancel) {
@@ -134,21 +121,15 @@ public:
     DecoderSlot& operator=(const DecoderSlot&) = delete;
 };
 
-// How a video's keyframe previews went (take_keyframe).
+// Tracks deduplication and fallback state across keyframe previews.
 struct KeyframeSampling {
-    std::set<std::size_t> judged;  // the digests of the keyframes taken so far
-    std::size_t last = 0;          // the last one's, an earlier preview's or not
-    bool keyframes = true;         // false once a keyframe preview failed or found no picture
+    std::set<std::size_t> judged;  // digests of distinct keyframes already accepted
+    std::size_t last = 0;          // digest of the most recent keyframe
+    bool keyframes = true;         // cleared once any keyframe preview fails or returns empty
 };
 
-// The keyframe at or before `start` of a video (decoded ahead by `prefetch`
-// as its preview `index`); nothing where the
-// preview takes the frames at `start` themselves instead: where that keyframe
-// is an earlier preview's too (a video with few keyframes, or a file that
-// marks only its first: its previews stay ten pictures), and for the rest of
-// the video's previews once a keyframe preview failed or found no picture (a
-// seek that lands off a keyframe; a stream with none after its first, as
-// x264's intra refresh, would be read to its end each time).
+// Claims prefetched keyframe `index`, returning nullopt if it duplicates an
+// earlier keyframe or if keyframe mode failed (caller falls back to exact frames).
 std::optional<Pictures> take_keyframe(const VideoInfo& info, double start, std::size_t index,
                                       KeyframePrefetch& prefetch, KeyframeSampling& sampling) {
     if (!sampling.keyframes) {
@@ -179,8 +160,7 @@ std::optional<Pictures> take_keyframe(const VideoInfo& info, double start, std::
     return std::nullopt;
 }
 
-// A video of unknown duration's first pictures (unknown_duration_pictures)
-// as the previews they stand for: each two, in order.
+// Groups the initial frames of an unknown-duration video into 2-frame previews.
 std::vector<Pictures> as_previews(const Pictures& first) {
     std::vector<Pictures> previews;
     for (std::size_t at = 0; at < first.edges.size(); at += 2) {
@@ -192,9 +172,8 @@ std::vector<Pictures> as_previews(const Pictures& first) {
     return previews;
 }
 
-// The picture HandBrake judges of a preview: its second (a stream's first
-// may be a dummy picture), or its first where it gave one alone; nothing for
-// a preview that decoded none.
+// Selects the picture HandBrake judges for a preview: 2nd frame if present
+// (skipping potential leading dummy frames), else 1st, else nullopt.
 std::optional<std::optional<JudgedPicture>> judged(const Pictures& preview) {
     if (preview.edges.empty()) {
         return std::nullopt;
@@ -202,16 +181,13 @@ std::optional<std::optional<JudgedPicture>> judged(const Pictures& preview) {
     return preview.edges.size() >= 2 ? preview.edges[1] : preview.edges[0];
 }
 
-// Whether only the app reads the video (AV2: splot and its own reader), so
-// that no preview of it can be decoded by FFmpeg's libraries.
+// Returns true for codecs decoded solely by the app (e.g. AV2 via splot).
 bool reads_only_through_the_app(const VideoInfo& info) {
     const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(info.codec_name));
     return codec != nullptr && !codec->ffmpeg_decodes;
 }
 
-// The previews of the frames at `times` themselves, of a video whose codec
-// the app decodes (samples_through_the_app): its decoder's pictures, all fed
-// at once, else one by one.
+// Decodes exact-time previews via the app's decoder (all at once, else one by one).
 std::vector<Pictures> app_decoder_previews(const std::string& ffmpeg, const VideoInfo& info,
                                            const std::vector<double>& times, const CancelToken& cancel,
                                            std::optional<std::string>& hwaccel, const BeforeSampling& before,
@@ -234,11 +210,8 @@ std::vector<Pictures> app_decoder_previews(const std::string& ffmpeg, const Vide
     return previews;
 }
 
-// The previews at `times` of a video: the keyframe before each, several
-// decoded at once (take_keyframe), whatever its codec;
-// else the frames at the time themselves, those of a codec the app decodes
-// fed to its decoder together after the keyframes (app_decoder_previews: one
-// reading, not one each). `gpu_pictures` as detect_uncached's.
+// Samples previews at `times`: prefers parallel software keyframe previews,
+// falling back to exact-time decoding for duplicate keyframes or unseekable streams.
 std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoInfo& info,
                                         const std::vector<double>& times, const CancelToken& cancel,
                                         std::optional<std::string>& hwaccel, const BeforeSampling& before,
@@ -249,9 +222,7 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
     std::vector<Pictures> previews;
     std::vector<double> for_the_app;  // the times whose own frames the app's decoder gives
     KeyframeSampling sampling;
-    // Own frames decoded beside the other previews (queue_own_frames), each
-    // at its number: their time, and places in previews (held by an empty
-    // one) and failures
+    // Tracks queued exact-time previews and their placeholder indices in `previews`/`failures`.
     struct Queued {
         double time;
         std::size_t preview;
@@ -268,8 +239,7 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
             prefetch.queue_own_frames(std::exchange(group, {}));
         }
     };
-    // Their pictures put in their places, in order: those no worker decoded
-    // (the GPU's decoder asked for) decoded here, as run_preview decodes them
+    // Collects results for all queued exact-time previews (running GPU fallback here if needed).
     const auto take_queued = [&](KeyframePrefetch& prefetch) {
         queue_group(prefetch);
         std::vector<std::size_t> failed;  // the places of those that failed, in order
@@ -329,10 +299,8 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
                 failures.emplace_back(error.what());
             }
             progress.advance();
-            // A frame of its own that found no picture, too few found before
-            // it: the video cannot be seeked to a picture (each such preview
-            // reads it to its end), so it is sampled from its start instead
-            // (sample_from_the_start_if_too_few)
+            // If an exact-time preview returns empty with too few previews decoded,
+            // stop seeking and let sample_from_the_start_if_too_few decode from frame 0.
             if (!sampling.keyframes && !previews.empty() && previews.back().edges.empty() &&
                 decoded_previews(previews) < fewest_judged) {
                 break;
@@ -359,10 +327,8 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
 
 namespace crop_parts {
 
-// detect_crop's work, without the kept answers: HandBrake's previews
-// (black_bars_rule.h), each a decoder's run of its own, one after another.
-// `gpu_pictures` says whether any of the pictures judged came from the GPU's
-// decoder.
+// Runs uncached HandBrake black-bar detection for `info`. Sets `gpu_pictures`
+// if any judged frame was decoded on the GPU.
 CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::string& ffmpeg,
                         const VideoInfo& info, double sampled_duration, const CancelToken& cancel,
                         const std::optional<std::string>& gpu_decoder, const std::string& scale_algorithm) {
@@ -380,10 +346,8 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     Underway::Entry progress(underway(), info.path, times.empty() ? 1 : static_cast<int>(times.size()));
     std::vector<Pictures> previews;
     std::vector<std::string> failures;
-    // A raw YUV file's pictures are all one size, so FFmpeg's -ss finds a
-    // preview's first frame in it exactly, as in a container. (A raw stream
-    // only the app reads, AV2's, is not sampled by FFmpeg: it is the app's
-    // to seek in, as any file of its codec.)
+    // Raw YUV has fixed frame size so FFmpeg -ss seeks accurately; app-only raw
+    // streams (AV2) are sought by the app itself; other timed raw streams use byte/pass sampling.
     if (info.timed_raw && info.format_name != "rawvideo" && !reads_only_through_the_app(info)) {
         std::tie(previews, failures) = sample_raw_stream(ffmpeg, info, times, cancel, hwaccel, before);
     } else if (times.empty()) {
@@ -433,9 +397,8 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     return handbrake_box(counted, decoded, width, height, &findings, &passed_over);
 }
 
-// Pictures of a video for place_by_content, one at each of `times`: the
-// second of a two-picture preview (a stream's first may be a dummy), decoded
-// as its black bars are (detect_uncached). Nothing where one cannot be had.
+// Extracts one luma frame at each timestamp in `times` (2nd frame of a 2-frame
+// preview) for content-based crop placement. Returns empty if any timestamp fails.
 std::vector<LumaPicture> content_pictures(const std::string& ffmpeg, const VideoInfo& info,
                                           const std::vector<double>& times, const CancelToken& cancel,
                                           const std::optional<std::string>& gpu_decoder,

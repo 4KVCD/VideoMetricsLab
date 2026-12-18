@@ -44,7 +44,7 @@ std::map<std::string, std::optional<double>> metric_means(const ComparisonResult
 
 namespace {
 
-// The value recorded for exactly `frame`, or nothing; never a neighbour's.
+// Returns the finite value at exactly `frame`, or nullopt if absent or NaN.
 std::optional<double> value_at_frame(std::span<const int> frames, std::span<const float> values, int frame) {
     const auto found = std::lower_bound(frames.begin(), frames.end(), frame);
     if (found == frames.end() || *found != frame) {
@@ -54,9 +54,8 @@ std::optional<double> value_at_frame(std::span<const int> frames, std::span<cons
     return std::isnan(value) ? std::nullopt : std::optional(value);
 }
 
-// A per-second line's value for `frame`: its second's, the last to start at or
-// before it (`starts`, the seconds' first frames). Nothing before the first
-// second, or at or past `end`, the frame after the last.
+// Returns the per-second value for the second containing `frame` (`starts` holds
+// each second's first frame; `end` is the exclusive frame after the last second).
 std::optional<double> value_in_second(std::span<const int> starts, std::span<const float> values, int end,
                                       int frame) {
     const std::optional<std::size_t> second = last_at_or_before(starts, frame);
@@ -115,31 +114,29 @@ double start_time(const MetricCurve& curve, std::size_t index) {
 
 namespace {
 
-// The points of a line among frames `range` (first, last) as [begin, end)
-// indices into `frames` (ascending): those numbered within it, or for a
-// per-second line, whose points are numbered by their second's first frame,
-// the seconds that overlap it.
+// Returns [begin, end) indices into ascending `frames` covering `range`
+// [first, last]. For per-second curves (`frames` = second start frames),
+// includes any second that overlaps `range.first`.
 std::pair<std::size_t, std::size_t> points_in_range(std::span<const int> frames, std::pair<int, int> range,
                                                      bool per_second) {
     const auto index = [frames](auto at) { return static_cast<std::size_t>(at - frames.begin()); };
     std::size_t begin = index(std::lower_bound(frames.begin(), frames.end(), range.first));
     const std::size_t end = index(std::upper_bound(frames.begin(), frames.end(), range.second));
     if (per_second && begin > 0 && (begin == frames.size() || frames[begin] != range.first)) {
-        --begin;  // the second the range's first frame is in began before it
+        --begin;  // Include the second that began before range.first.
     }
     return {begin, std::max(begin, end)};
 }
 
-// When points `begin` to `end` - 1 of a line begin and end in time: from half
-// a frame before the first frame to half a frame after the last, or for a
-// per-second line, from the first second's start to the last's end.
+// Returns the [start, end] time span of points [begin, end): padded by half a
+// frame on each side for per-frame curves, or from first second start to last
+// second end for per-second curves.
 std::pair<double, double> time_span(const MetricCurve& curve, std::size_t begin, std::size_t end) {
     if (!curve.starts.empty()) {
-        // Each second's point is drawn at its middle, so it ends as far after.
+        // Each second's plotted time is its midpoint, so end = midpoint + (midpoint - start).
         return {curve.starts[begin], 2 * curve.times[end - 1] - curve.starts[end - 1]};
     }
-    // The time of a frame number, from the line's whole span: a subsampled
-    // line's points are several frames apart.
+    // Derive single-frame duration from the full curve span (handles subsampled curves).
     const int numbers = curve.frames.back() - curve.frames.front();
     const double half_frame = numbers > 0 ? (curve.times.back() - curve.times.front()) / numbers / 2 : 0.0;
     return {curve.times[begin] - half_frame, curve.times[end - 1] + half_frame};
@@ -219,7 +216,7 @@ std::map<std::string, std::optional<double>> other_values(const MetricCurve& cur
             values[key] = value_in_second(other.frames, other.values, other.seconds_end, frame);
         } else if (other.same_frames) {
             const double value = other.values[index];
-            values[key] = std::isnan(value) ? std::nullopt : std::optional(value);  // NaN: not scored here
+            values[key] = std::isnan(value) ? std::nullopt : std::optional(value);  // NaN = not scored.
         } else {
             values[key] = value_at_frame(other.frames, other.values, frame);
         }
@@ -227,18 +224,16 @@ std::map<std::string, std::optional<double>> other_values(const MetricCurve& cur
     return values;
 }
 
-// ------------------------------------------------------------- a page's lines
+// ------------------------------------------------------------------ PageLines
 
 namespace {
 
-// A line's points in time: each frame's time on a per-frame line, each
-// second's start on a per-second one.
+// Timestamps corresponding to `curve.frames`: frame times, or second starts for per-second curves.
 std::span<const double> point_times(const MetricCurve& curve) {
     return curve.starts.empty() ? curve.times : std::span<const double>(curve.starts);
 }
 
-// Whether a line is shown with a time for each of its frames, so that a time
-// can be found among its frames and the other way round.
+// Returns true when `curve` is visible and has a 1:1 frame-to-timestamp mapping.
 bool shown_in_time(const MetricCurve& curve) {
     return curve.visible && !curve.frames.empty() && point_times(curve).size() == curve.frames.size();
 }
@@ -294,7 +289,7 @@ std::pair<int, int> PageLines::frame_range() const {
 }
 
 std::optional<std::pair<int, int>> PageLines::difference_pair() const {
-    // The series' ids follow the table's order.
+    // Series IDs are ordered to match the statistics table.
     std::vector<int> shown;
     for (const auto& [id, curve] : curves_) {
         if (curve.visible) {
@@ -308,9 +303,7 @@ std::optional<std::pair<int, int>> PageLines::difference_pair() const {
 }
 
 std::optional<std::pair<double, double>> PageLines::highlight_of(std::pair<int, int> frames) const {
-    // From the shown lines with points among the frames, together: the runs
-    // of one video share its times, a shorter line reaches only part of the
-    // range, and a subsampled one without a point there is passed over.
+    // Union of time spans across all visible curves that have points in `frames`.
     std::optional<std::pair<double, double>> seconds;
     for (const auto& [id, curve] : curves_) {
         if (!curve.visible) {
@@ -334,9 +327,8 @@ std::optional<int> PageLines::frame_at(double time) const {
         if (curve.starts.empty()) {
             return curve.frames[nearest_index(curve.times, time)];
         }
-        // A per-second line: the frame as far into its second as `time` is,
-        // counted up to the next second's first frame. The last second's
-        // frames are not known: its first.
+        // Per-second curve: interpolate proportionally within the second;
+        // for the final second (length unknown), return its first frame.
         const std::size_t second = second_at(curve, time);
         if (second + 1 >= curve.frames.size()) {
             return curve.frames[second];
@@ -351,10 +343,8 @@ std::optional<int> PageLines::frame_at(double time) const {
 }
 
 std::optional<double> PageLines::time_of_frame(int frame) const {
-    // From the first shown line whose frames reach `frame`, else the first
-    // shown line at its own pace: the frame boxes reach the longest line's
-    // last frame (frame_range). The first line alone answered before, so a
-    // frame past its end was given its pace, not the longer line's time.
+    // Prefer the first visible curve whose range covers `frame` (falling back
+    // to the first visible curve and extrapolating if all curves are shorter).
     const MetricCurve* chosen = nullptr;
     for (const auto& [id, curve] : curves_) {
         if (!shown_in_time(curve)) {
@@ -372,10 +362,10 @@ std::optional<double> PageLines::time_of_frame(int frame) const {
     }
     const MetricCurve& curve = *chosen;
     const std::span<const double> times = point_times(curve);
-    // Between two points, as far between their times as between their frames.
+    // Linearly interpolate between surrounding points, or extrapolate past the end.
     const std::size_t i = last_at_or_before(curve.frames, frame).value_or(0);
     if (i + 1 >= curve.frames.size()) {
-        // Past the last point: at the line's own pace.
+        // Past the last recorded point: extrapolate using the curve's average frame period.
         const double per_frame = curve.frames.size() > 1 && curve.frames.back() > curve.frames.front()
                                      ? (times.back() - times.front()) /
                                            static_cast<double>(curve.frames.back() - curve.frames.front())
@@ -388,8 +378,7 @@ std::optional<double> PageLines::time_of_frame(int frame) const {
 
 std::optional<int> PageLines::frame_at_time(double seconds, bool at_or_after) const {
     if (metric_->kind != MetricKind::sequence) {
-        // The first shown line the time is not past the end of answers, as
-        // the first line with the frame does in time_of_frame.
+        // Delegate to vml::frame_at_time using the first visible curve covering `seconds`.
         std::vector<LineTimes> lines;
         for (const auto& [id, curve] : curves_) {
             if (shown_in_time(curve)) {
@@ -398,8 +387,7 @@ std::optional<int> PageLines::frame_at_time(double seconds, bool at_or_after) co
         }
         return vml::frame_at_time(lines, seconds, at_or_after);
     }
-    // A per-second line: its frames are not each known; the frame that far
-    // into its second (frame_at), stepped to the side asked.
+    // Per-second curve: approximate via frame_at(), then nudge by +/-1 frame to honor `at_or_after`.
     if (std::none_of(curves_.begin(), curves_.end(), [](const auto& line) { return shown_in_time(line.second); })) {
         return std::nullopt;
     }
@@ -419,15 +407,12 @@ std::optional<int> PageLines::frame_at_time(double seconds, bool at_or_after) co
 
 std::optional<PageLines::HoverPoint> PageLines::find_hover_point(const std::vector<const MetricCurve*>& shown, double x,
                                                                 double y, double x_per_pixel) const {
-    // Not merely the point nearest in time, which makes a narrow dip hard to
-    // land on: of the points a few steps either side, the one nearest in time
-    // at or below the pointer's height, else the lowest (mirrored for a
-    // lower-is-better metric: the worst frame either way). Its moment and
-    // frame are what every line's readout is of.
+    // Snap to dips/peaks rather than strictly nearest-in-time: within a small
+    // window around `x`, prefer the point nearest in time whose score is at or
+    // worse than `y`, else the worst finite score in the window.
     if (std::isinf(y)) {
-        // The graph's keys (ChartWidget::move_key_cursor): the point nearest
-        // their cursor in time, scored or not; the first line's of two as
-        // near, the one the cursor steps along (ChartWidget::key_times).
+        // Keyboard cursor (ChartWidget::move_key_cursor): nearest point in time,
+        // preferring the first curve on ties.
         std::optional<HoverPoint> nearest;
         double nearest_distance = 0;
         for (const MetricCurve* curve : shown) {
@@ -443,7 +428,7 @@ std::optional<PageLines::HoverPoint> PageLines::find_hover_point(const std::vect
         }
         return nearest;
     }
-    // Compared as 32-bit floats, which the scores are. NaN is never at or below it.
+    // Compare in float32 to match stored scores; NaN comparisons are always false.
     const auto at_or_below = static_cast<float>(y * sign_);
     std::optional<HoverPoint> best;
     double best_distance = 0;

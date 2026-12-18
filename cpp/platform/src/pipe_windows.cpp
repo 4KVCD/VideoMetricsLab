@@ -1,7 +1,7 @@
-// InboundPipe on Windows: a named pipe.
+// Windows InboundPipe and OutboundPipe implementations using named pipes.
 #include "vml/platform/pipe.h"
 
-#include "text_windows.h"  // first: it sets <windows.h> up
+#include "text_windows.h"  // Must precede Windows headers.
 
 #include "pipe_name.h"
 
@@ -53,8 +53,8 @@ void InboundPipe::connect() {
     if (ConnectNamedPipe(state_->pipe, nullptr)) {
         return;
     }
-    // The writer opened the pipe first; or opened it, wrote and closed it
-    // already. Neither is an error: what it wrote is still there to read.
+    // ERROR_PIPE_CONNECTED: writer connected before ConnectNamedPipe().
+    // ERROR_NO_DATA: writer connected, wrote, and closed already (data is still readable).
     const DWORD error = GetLastError();
     if (error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA) {
         throw PipeError("Waiting for the writer of " + without_pipe_ids(path_) + " failed (Windows error " +
@@ -65,7 +65,7 @@ void InboundPipe::connect() {
 std::size_t InboundPipe::read(void* into, std::size_t bytes) {
     DWORD got = 0;
     const DWORD asked = static_cast<DWORD>(std::min<std::size_t>(bytes, 1u << 30));
-    // It fails (ERROR_BROKEN_PIPE) once the writer has closed it and it is empty.
+    // ReadFile returns FALSE with ERROR_BROKEN_PIPE once the writer closes and drains the pipe.
     if (state_->pipe == nullptr || !ReadFile(state_->pipe, into, asked, &got, nullptr)) {
         return 0;
     }
@@ -122,8 +122,7 @@ void OutboundPipe::connect() {
     if (ConnectNamedPipe(state_->pipe, nullptr)) {
         return;
     }
-    // The reader opened the pipe first; or opened and closed it (touch):
-    // the first write then finds it gone.
+    // ERROR_PIPE_CONNECTED: reader already connected; ERROR_NO_DATA: reader opened and closed (touch).
     const DWORD error = GetLastError();
     if (error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA) {
         throw PipeError("Waiting for the reader of " + without_pipe_ids(state_->path) + " failed (Windows error " +
@@ -132,11 +131,9 @@ void OutboundPipe::connect() {
 }
 
 bool OutboundPipe::write(const void* data, std::size_t bytes) {
-    // A megabyte at most at a time: what waits in the pipe is this process's
-    // nonpaged memory, refused less often in small pieces.
+    // Cap chunks at 1 MB to reduce transient nonpaged-pool write failures.
     constexpr std::size_t piece = 1 << 20;
-    // A refusal for want of memory is waited out, a millisecond at first,
-    // up to a tenth of a second, for a minute at most.
+    // Exponential backoff (1 ms to 100 ms, up to 60 s total) for transient memory pressure.
     constexpr DWORD longest_wait_ms = 100;
     constexpr DWORD patience_ms = 60'000;
     const auto* next = static_cast<const std::uint8_t*>(data);
@@ -171,8 +168,7 @@ bool OutboundPipe::write(const void* data, std::size_t bytes) {
 }
 
 bool OutboundPipe::finish() {
-    // FlushFileBuffers waits for the reader to read what waits in the pipe:
-    // closing first would throw it away.
+    // Wait for the reader to drain buffered data before closing the pipe handle.
     const bool read = FlushFileBuffers(state_->pipe) != 0;
     CloseHandle(state_->pipe);
     state_->pipe = nullptr;

@@ -1,9 +1,6 @@
-// The inspect command: the facts of a video that decide how the app reads
-// it, as the app's own checks find them, for a bug report or a program
-// making a clip that has them: its codec and format, frame rate,
-// interlacing, HDR, whether its packets repeat timestamps
-// (gpu_frames.h's timestamps_repeat_early, as scoring asks it) and what
-// kind its first keyframes are (keyframe_listing.h).
+// The `inspect` subcommand: reports how VML reads each video (codec, pixel
+// format, frame rate, interlacing, HDR transfer, early repeated timestamps via
+// timestamps_repeat_early, and initial keyframes via keyframe_listing.h).
 #pragma once
 
 #include <optional>
@@ -19,43 +16,37 @@
 
 namespace vml::cli {
 
-// What the command found of one video: its details, or why it was not read.
+// Inspection results for one video, or the error if probing failed.
 struct InspectedVideo {
     std::filesystem::path path;
     std::optional<VideoInfo> info;
-    // Whether its packets repeat timestamps (false also where ffprobe could not
-    // say); nothing for a raw stream, or a video not read.
+    // True if packets repeat timestamps early (false if clean or ffprobe could not check;
+    // unset for raw streams or unreadable videos).
     std::optional<bool> repeats_timestamps;
-    // Its first keyframes; nothing where none were asked for, or FFmpeg could not list them.
+    // Initial keyframes listed by FFmpeg (unset if --keyframes 0 or listing failed).
     std::optional<std::vector<ListedKeyframe>> keyframes;
     std::string error;
     std::string error_code;
 };
 
-// inspect --json's format.
+// JSON format version tag for `inspect --json`.
 inline constexpr const char* inspect_format = "inspect-1";
 
-// Whether the video is interlaced, by its field order: true for fields
-// ("tt", "bb", "tb", "bt"), false for "progressive", nothing where the
-// stream does not say ("unknown", or none).
+// Infers interlacing from field_order: true for "tt"/"bb"/"tb"/"bt", false for
+// "progressive", or std::nullopt if unknown/unset.
 std::optional<bool> interlaced(const VideoInfo& info);
 
-// Its HDR transfer: "pq" (SMPTE ST 2084, HDR10) or "hlg"; nothing for SDR
-// or where the stream does not say.
+// Returns "pq" (SMPTE ST 2084 / HDR10) or "hlg", or std::nullopt for SDR/unknown.
 std::optional<std::string> hdr_transfer(const VideoInfo& info);
 
-// The command's --json document (docs/schemas/inspect.schema.json):
-// document_head (inspect-1), then each video's facts, or its error and
-// error_code.
+// Builds the `inspect --json` document (docs/schemas/inspect.schema.json).
 nlohmann::ordered_json inspect_json(const std::vector<InspectedVideo>& videos);
 
-// The command's lines for a person: a block for each video; with
-// keyframes_asked, a video whose keyframes FFmpeg could not list says so.
+// Formats human-readable inspection blocks; notes missing keyframe listings when `keyframes_asked` is true.
 std::string inspect_text(const std::vector<InspectedVideo>& videos, bool keyframes_asked);
 
-// Runs the inspect command; returns the exit code: 0 every video read, 1 the
-// JSON file not written, 2 a wrong command (FFmpeg cannot be used), 4 a
-// video not read (the others are still given).
+// Runs `inspect`; returns 0 if all videos were read, 1 on JSON write failure,
+// 2 on usage/FFmpeg error, or 4 if any video could not be read.
 int inspect(const InspectArguments& arguments, const ChosenSettings& chosen);
 
 }  // namespace vml::cli

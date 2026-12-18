@@ -29,8 +29,7 @@ using Json = nlohmann::ordered_json;
 
 const app_log::Logger logger("vml.results_export");
 
-// The first run of `reference`, whose saved comparison its bitrate is read
-// as (a saved one's as saved with it); none without one.
+// Finds the first run matching `reference` to anchor its bitrate lookup (including any saved folder).
 std::optional<BitrateQuery> reference_query(const std::optional<VideoInfo>& reference,
                                             const std::vector<ExportedRun>& runs) {
     if (!reference) {
@@ -45,7 +44,7 @@ std::optional<BitrateQuery> reference_query(const std::optional<VideoInfo>& refe
     return BitrateQuery{reference->path, true, of_it->result.get(), of_it->saved_folder};
 }
 
-// The metrics any of `results` has scores of, in the app's order.
+// Returns metric keys that have at least one scored sample in `results`, in canonical order.
 std::vector<std::string> scored_keys(const std::vector<const ComparisonResult*>& results) {
     std::vector<std::string> keys;
     for (const MetricDefinition& metric : metrics()) {
@@ -59,7 +58,7 @@ std::vector<std::string> scored_keys(const std::vector<const ComparisonResult*>&
     return keys;
 }
 
-// Every metric `result` has, summed up, by key.
+// Builds per-metric summary JSON objects for every scored metric in `result`.
 MetricSummaries summaries_of(const ComparisonResult& result) {
     MetricSummaries summaries;
     for (const MetricDefinition& metric : metrics()) {
@@ -71,11 +70,10 @@ MetricSummaries summaries_of(const ComparisonResult& result) {
     return summaries;
 }
 
-// A run's entry, as the command line's --json writes a video's, with its
-// metrics' `summaries`.
+// Converts an ExportedRun into a ResultsEntry matching the CLI --json schema.
 ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries, const BitrateLookup& bitrate) {
     const ComparisonResult& result = *run.result;
-    // Its metrics each have their score or failed (settled_for_export).
+    // Every requested metric either succeeded or failed (checked by settled_for_export).
     ResultsEntry entry{result.distorted, result.source, run.label.toStdString(),
                        results_status(run.failures.empty(), true, !run.failures.empty(), false)};
     entry.info = &result.distorted_info;
@@ -91,8 +89,8 @@ ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries, 
     entry.summaries = &summaries;
     entry.variant_of = run.variant_of;
     entry.cvvdp_display = run.cvvdp_display;
-    // Every display CVVDP was scored on, the first (metrics.cvvdp's) too:
-    // a display that is no preset by its parameters alone (name "").
+    // Include every CVVDP display preset scored, starting with the primary one
+    // (empty name when using custom non-preset display parameters).
     if (result.metric_results.sequence("cvvdp") != nullptr) {
         entry.displays.push_back({run.cvvdp_display, &result, run.from_saved_scores});
     }
@@ -103,9 +101,8 @@ ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries, 
     return entry;
 }
 
-// The window's runs the exported videos came from, as one: the first's
-// start, the last's end (none while one is still running), their times
-// added up, and the latest finished one's machine (`machine` without one).
+// Merges the RunRecords from `runs` into a single aggregate record (earliest start,
+// latest end once all have finished, summed wall/paused time, and latest machine facts).
 RunRecord runs_record(const std::vector<ExportedRun>& runs, const MachineFacts& machine) {
     std::set<const RunRecord*> records;
     for (const ExportedRun& run : runs) {
@@ -124,9 +121,9 @@ RunRecord runs_record(const std::vector<ExportedRun>& runs, const MachineFacts& 
                                      [](const RunRecord* record) { return record->finished_utc.empty(); });
     double wall = 0.0;
     double paused = 0.0;
-    std::string latest;  // the latest finished run's end
+    std::string latest;  // Timestamp of the latest finished run
     for (const RunRecord* record : records) {
-        // utc_text's times sort as text
+        // ISO-8601 UTC strings from utc_text() sort chronologically as plain text.
         if (all.started_utc.empty() || record->started_utc < all.started_utc) {
             all.started_utc = record->started_utc;
         }
@@ -149,7 +146,7 @@ bool listed(const std::vector<std::string>& list, std::string_view key) {
     return std::find(list.begin(), list.end(), key) != list.end();
 }
 
-// Whether a format export_files writes its reports in is ticked.
+// True if either JSON or CSV export format is enabled.
 bool json_or_csv(const Settings& settings) {
     return listed(settings.export_formats, "json") || listed(settings.export_formats, "csv");
 }
@@ -184,7 +181,7 @@ std::vector<std::filesystem::path> bitrate_files_of(
 
 Json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
                      const MachineFacts& machine, const BitrateLookup& bitrate) {
-    std::vector<MetricSummaries> summaries;  // the entries point into it: made whole first
+    std::vector<MetricSummaries> summaries;  // Entries hold raw pointers into this vector; build completely first
     summaries.reserve(runs.size());
     for (const ExportedRun& run : runs) {
         summaries.push_back(summaries_of(*run.result));
@@ -195,7 +192,7 @@ Json export_document(const std::optional<VideoInfo>& reference, const std::vecto
         entries.push_back(entry_of(runs[i], summaries[i], bitrate));
     }
     const RunRecord record = runs_record(runs, machine);
-    // The reference's, as the first run of it knows it.
+    // Look up the reference's bitrate via the first matching run.
     std::optional<BitrateStats> reference_bitrate;
     if (const std::optional<BitrateQuery> query = reference_query(reference, runs); query && bitrate) {
         reference_bitrate = looked_up(bitrate, *query);
@@ -205,7 +202,7 @@ Json export_document(const std::optional<VideoInfo>& reference, const std::vecto
 
 std::vector<BitrateQuery> document_lookups(const std::optional<VideoInfo>& reference,
                                            const std::vector<ExportedRun>& runs) {
-    // entry_of's, then export_document's own.
+    // Collect queries made by entry_of(), plus the reference query from export_document().
     std::vector<BitrateQuery> queries;
     for (const ExportedRun& run : runs) {
         if (std::optional<BitrateQuery> test = video_queries(*run.result, run.variant_of, run.saved_folder).test) {
@@ -371,8 +368,8 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
     for (const BundleFile& file : files) {
         names.push_back(file.first);
     }
-    // Looked at as it is written: the writes run one after another, so an
-    // export written before this one is on disk by now.
+    // Resolve collisions right before writing; writes are serialized on the queue so
+    // any earlier export is already on disk.
     std::set<std::filesystem::path> reserved;
     const std::vector<std::filesystem::path> paths = unique_output_names(folder, names, reserved);
     for (std::size_t i = 0; i < files.size(); ++i) {
@@ -386,7 +383,7 @@ std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& vid
     const auto reference_of = [&reference](const BundleVideo& video) -> const std::filesystem::path& {
         return video.result->source.empty() ? reference : video.result->source;
     };
-    // The references, in the videos' order, each with its videos.
+    // Group video indices by reference path, preserving first-seen order.
     std::vector<std::pair<std::filesystem::path, std::vector<std::size_t>>> groups;
     for (std::size_t i = 0; i < videos.size(); ++i) {
         const std::filesystem::path& own = reference_of(videos[i]);
@@ -430,10 +427,9 @@ std::vector<std::string> shared_stems(const QString& name, const std::vector<Bun
 
 std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const std::vector<QString>& names,
                                          const std::vector<std::string>& shared) {
-    // A video's files are named file_safe(name + " - ..."), so they are found
-    // by the start that makes, not by file_safe(name) + " - ": the two differ
-    // for a name ending in a dot ("v2.") or a device's ("CON"). The folder is
-    // file_safe(name), a name of its own.
+    // Video files are named file_safe(name + " - ..."), so match against that exact
+    // sanitized prefix rather than file_safe(name) + " - " (they differ for names ending
+    // in a dot like "v2." or Windows reserved names like "CON").
     struct VideoFolder {
         std::string start;
         std::string folder;
@@ -492,7 +488,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     const auto wanted = [&items](std::string_view key) {
         return std::find(items.begin(), items.end(), key) != items.end();
     };
-    // Results and weak segments in each format ticked.
+    // Emit results and reports in each enabled format (JSON / CSV).
     const std::vector<std::string>& formats = settings.export_formats;
     const bool json = std::find(formats.begin(), formats.end(), "json") != formats.end();
     const bool csv = std::find(formats.begin(), formats.end(), "csv") != formats.end();
@@ -510,10 +506,8 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     }
     if (wanted("score_summary") && (json || csv) && !videos.empty()) {
-        // Every video's scores in one file of each format for each reference,
-        // as the command line's --score-summary writes them: Saved Results
-        // exports comparisons of different references together where nothing
-        // needs one (no graphs, no weak segments), and the CSV names none.
+        // Emit one score-summary file per reference (Saved Results can export comparisons
+        // from multiple references together when graphs and weak segments are excluded).
         for (const SummaryFile& summary : score_summary_files(videos, reference, name)) {
             std::vector<ScoreSummaryEntry> entries;
             for (const std::size_t i : summary.videos) {
@@ -538,7 +532,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     }
     if (wanted("frames") && (json || csv)) {
-        // A file for each video, named as its graphs are.
+        // Queue one per-frame file per video, matching its graph filename stem.
         const std::vector<QString> names = bundle_names(videos);
         for (std::size_t i = 0; i < videos.size(); ++i) {
             frames.push_back(
@@ -546,11 +540,10 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     }
     if (wanted("worst_frames") && (json || csv)) {
-        // Each video's, every metric's dips, as many as Worst Frames lists.
+        // Queue worst-frame reports for each video using the configured dip count.
         const std::vector<QString> names = bundle_names(videos);
         const auto dips = static_cast<std::size_t>(std::max(settings.graph_worst_frames, 1));
-        // Listed here, made as they are written (made_files): issue #140's
-        // per-frame scores, for the same reason.
+        // Reserve output slots now and materialize on the write queue via made_files().
         for (std::size_t i = 0; i < videos.size(); ++i) {
             const std::string stem = file_safe(names[i] + QStringLiteral(" - worst frames")).toStdString();
             FrameFiles worst{videos[i].result, stem, json, csv, dips};
@@ -570,12 +563,10 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     }
     taken = export_files_condition(settings, videos, rules);
     if (rules.conditions.empty() && !taken) {
-        return files;  // no metric scored: nothing to find segments by
+        return files;  // No scored metrics available for weak-segment detection
     }
     if (several) {
-        // One report of every video, as Export weak segments report saves it,
-        // the starting condition for them all where taken (#221's review: the
-        // several videos' report had none).
+        // Combined multi-video weak-segments report, applying the fallback condition if taken.
         std::vector<SegmentsReportVideo> report;
         for (const BundleVideo& video : videos) {
             report.push_back({video.label.toStdString(), platform::path_text(video.path),
@@ -595,9 +586,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             files.push_back({stem + ".csv", segments_report_csv(report, used)});
         }
     } else {
-        // By the conditions on the video's metrics, as the Weak segments
-        // dialog and the command line take them; the rest (the profile's,
-        // where the starting condition is taken) are said left out.
+        // Single-video weak-segments file matching the Weak Segments dialog and CLI format.
         const BundleVideo& video = videos.front();
         SegmentRules given = rules;
         if (taken) {
@@ -625,9 +614,8 @@ std::optional<WeakCondition> export_files_condition(const Settings& settings, co
     if (!listed(exported_items(settings), "weak_segments") || videos.empty() || !json_or_csv(settings)) {
         return std::nullopt;
     }
-    // None of the profile's conditions on a metric any of them has (or none
-    // at all): the starting condition, as the command line's --segments
-    // saved takes it; the caller says so.
+    // Fall back to a default starting condition when none of the profile's conditions
+    // apply to any scored metric; the caller notifies the user.
     std::vector<const ComparisonResult*> results;
     for (const BundleVideo& video : videos) {
         results.push_back(video.result.get());

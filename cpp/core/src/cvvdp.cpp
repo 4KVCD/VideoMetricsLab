@@ -16,10 +16,10 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-// The whole part of a resolution.
+// Truncates a resolution dimension to an integer.
 long long whole(double value) { return static_cast<long long>(value); }
 
-// A built-in preset made from an official display model.
+// Constructs a built-in preset from an official ColorVideoVDP display model.
 CvvdpPreset official(std::string name, std::string description, double width, double height, double diagonal_inches,
                      double viewing_distance_m, double peak_luminance, double contrast, double ambient_lux,
                      bool hdr = false) {
@@ -35,8 +35,7 @@ CvvdpPreset official(std::string name, std::string description, double width, do
     return {std::move(name), {display, false}, true, std::move(description)};
 }
 
-// A saved preset's name, as Python's str() makes it of a value that is not
-// text; nothing for a list or an object.
+// Stringifies a JSON preset name matching Python's str(); returns nullopt for arrays/objects.
 std::optional<std::string> name_of(const nlohmann::json& value) {
     switch (value.type()) {
         case nlohmann::json::value_t::string:
@@ -81,7 +80,7 @@ CvvdpSettings cvvdp_settings_from(const nlohmann::json& data) {
         };
         for (const auto& [name, value] : numbers) {
             if (const auto found = display->find(name); found != display->end()) {
-                if (!found->is_number()) {  // true and false are not numbers here
+                if (!found->is_number()) {  // booleans are rejected here
                     throw std::invalid_argument("Every display value must be a finite number.");
                 }
                 *value = found->get<double>();
@@ -100,8 +99,7 @@ CvvdpSettings cvvdp_settings_from(const nlohmann::json& data) {
 
 nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings) {
     const CvvdpDisplay& display = settings.display;
-    // The resolution as the whole numbers that the display's editor gives (a hand-edited fraction as it is), the rest
-    // as numbers with a fraction.
+    // Write integer resolutions as integers (preserving hand-edited decimals).
     const auto resolution = [](double value) {
         return value == std::floor(value) ? Json(static_cast<long long>(value)) : Json(value);
     };
@@ -121,8 +119,7 @@ nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings) {
 
 namespace {
 
-// CVVDP's constants (Vship's and ColorVideoVDP's jod_a, jod_exp and
-// image_int, from Vship 5.1.1's src/HIP/cvvdp/parameters.hpp).
+// CVVDP JOD mapping constants (Vship 5.1.1 src/HIP/cvvdp/parameters.hpp).
 constexpr double jod_a = 0.0439569391310215;
 constexpr double jod_exp = 0.9302042722702026;
 constexpr double image_int = 0.577918291091919;
@@ -132,10 +129,10 @@ double jod_linear_a() {
     return value;
 }
 
-// CVVDP's JOD for a pooled quality q.
+// Converts pooled quality q to CVVDP JOD.
 double jod_from_quality(double q) { return 10.0 - (q > 0.1 ? jod_a * std::pow(q, jod_exp) : jod_linear_a() * q); }
 
-// The pooled quality q that gives a JOD (jod_from_quality's inverse).
+// Inverse of jod_from_quality: recovers pooled quality q from JOD.
 double quality_from_jod(double jod) {
     const double gap = std::max(0.0, 10.0 - jod);
     const double linear = gap / jod_linear_a();
@@ -187,7 +184,7 @@ double CvvdpDisplay::distance_in_heights() const {
 }
 
 std::string CvvdpDisplay::describe() const {
-    // A whole resolution without a point, and a hand-edited fraction ("3840.5") as it is.
+    // Omit decimal point for whole resolutions; keep hand-edited fractions (e.g. "3840.5").
     const auto resolution = [](double value) {
         return value == std::floor(value) ? std::to_string(static_cast<long long>(value)) : python_repr(value);
     };
@@ -236,8 +233,7 @@ std::string vship_display_json(const CvvdpDisplay& display) {
 }
 
 const std::vector<CvvdpPreset>& builtin_cvvdp_presets() {
-    // The names are identifiers, saved in settings; the window shows them
-    // translated, and the descriptions too.
+    // Names are persisted setting keys; both names and descriptions are translated in the UI.
     static const std::vector<CvvdpPreset> presets{
         official(N_("30-inch 4K monitor, office"), N_("Official 'standard_4k' -- the official tool's default display."),
                  3840, 2160, 30, 0.7472, 200, 1000, 250),
@@ -276,7 +272,7 @@ std::vector<CvvdpPreset> cvvdp_presets(const std::string& user_presets_json) {
         try {
             found.push_back({*name, cvvdp_settings_from(data.at("settings")), false, {}});
         } catch (const std::invalid_argument&) {
-            continue;  // malformed settings, or a display CVVDP cannot model: skipped
+            continue;  // skip malformed or invalid display presets
         }
     }
     return found;
@@ -309,7 +305,7 @@ std::string with_user_preset(const std::string& user_presets_json, const std::st
     if (kept_name.empty()) {
         throw std::invalid_argument("A preset needs a name.");
     }
-    // Refused, so that a built-in preset always means what it says.
+    // Reject built-in names so built-in presets stay unambiguous.
     for (const CvvdpPreset& preset : builtin_cvvdp_presets()) {
         if (preset.name == kept_name) {
             throw std::invalid_argument("\"" + kept_name + "\" is a built-in preset; choose another name.");
@@ -317,7 +313,7 @@ std::string with_user_preset(const std::string& user_presets_json, const std::st
     }
     display.validate();
     Json presets = Json::parse(without_user_preset(user_presets_json, kept_name));
-    // Only the display is the preset: whether frames fill it is the video's.
+    // Presets store display parameters only; resize_to_display is per-run.
     presets.push_back({{"name", kept_name}, {"settings", cvvdp_settings_json(CvvdpSettings{display, false})}});
     return presets.dump();
 }
@@ -363,7 +359,7 @@ std::pair<int, int> cvvdp_computed_size(std::pair<int, int> size, const CvvdpSet
         return size;
     }
     const double scale = std::min(settings.display.width / size.first, settings.display.height / size.second);
-    // Halves to even, as nearbyint rounds by default.
+    // Round half-to-even (nearbyint's default).
     const std::pair<int, int> fitted{static_cast<int>(std::nearbyint(size.first * scale)),
                                      static_cast<int>(std::nearbyint(size.second * scale))};
     return static_cast<long long>(fitted.first) * fitted.second > static_cast<long long>(size.first) * size.second

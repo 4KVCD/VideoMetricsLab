@@ -15,10 +15,8 @@ namespace vml {
 
 namespace {
 
-// The group `key` belongs to (memory_groups), by its metric's key: a plane's
-// metric's, VMAF's for VMAF YUV's planes (made with VMAF's U and V from VMAF,
-// JobRun::merged), and PSNR YUV avg. dB's for PSNR YUV (avg. MSE), from the
-// planes PSNR YUV avg. dB reads, in its pass.
+// Maps a metric key to its indivisible memory-splitting group (planes share their parent metric;
+// vmaf_yuv groups with vmaf; psnr_yuv_mse groups with psnr_yuv).
 std::string group_name(const std::string& key) {
     const std::string_view name = scored_by(key);
     return name == "vmaf_yuv" ? "vmaf" : name == "psnr_yuv_mse" ? "psnr_yuv" : std::string(name);
@@ -70,7 +68,7 @@ std::optional<std::pair<std::vector<std::string>, std::vector<std::string>>> hal
     }
     const std::size_t first_count = (splittable + 1) / 2;
     std::pair<std::vector<std::string>, std::vector<std::string>> halves;
-    std::size_t placed = 0;  // splittable groups placed so far
+    std::size_t placed = 0;  // Number of splittable groups placed into the first half.
     for (const std::vector<std::string>& group : memory_groups(keys)) {
         const bool splits = !gpu || group_uses_gpu_memory(group);
         std::vector<std::string>& half = !splits || placed < first_count ? halves.first : halves.second;
@@ -92,7 +90,7 @@ bool MemoryWatch::check(long long done) {
         return false;
     }
     if (!first_done_) {
-        first_done_ = done;  // the pass's first report: its first pair may not be scored yet
+        first_done_ = done;  // Skip the first progress tick (first frame pair may not be allocated/scored yet).
         return false;
     }
     if (done <= *first_done_) {

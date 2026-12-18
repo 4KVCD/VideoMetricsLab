@@ -1,6 +1,5 @@
 #pragma once
-// Matroska (EBML) reading, shared by the AV2 reader (av2_stream.cpp) and the
-// writing application's (matroska.cpp). Internal to the core library.
+// Internal Matroska (EBML) parsing helpers shared by av2_stream.cpp and matroska.cpp.
 
 #include <cstdint>
 #include <istream>
@@ -9,11 +8,7 @@
 
 namespace vml::matroska {
 
-// Matroska (EBML): each element is its ID, its size and its contents. The ID
-// and the size are variable-length integers: the first byte's leading zero
-// bits say how many bytes follow; an ID keeps that length marker, a size
-// does not, and a size of all ones is unknown (a live stream's cluster). The
-// elements read here, by ID:
+// EBML element IDs and constants (IDs preserve the VINT length marker; sizes strip it; all-ones size = unknown).
 namespace mkv {
 constexpr std::uint64_t ebml = 0x1A45DFA3, segment = 0x18538067, info = 0x1549A966, timecode_scale = 0x2AD7B1,
                         writing_app = 0x5741,
@@ -23,18 +18,16 @@ constexpr std::uint64_t ebml = 0x1A45DFA3, segment = 0x18538067, info = 0x1549A9
                         block_group = 0xA0, block = 0xA1, simple_block = 0xA3;
 constexpr std::uint64_t unknown_size = ~0ULL;
 constexpr std::string_view av2_codec = "V_AV2";
-constexpr long long default_timecode_scale = 1'000'000;  // nanoseconds a tick: a millisecond
+constexpr long long default_timecode_scale = 1'000'000;  // 1 ms per tick (in nanoseconds).
 }  // namespace mkv
 
-// A variable-length integer from `next` (each call a byte, or -1 at the
-// end), at most `longest` bytes: an ID with its marker, a size without it
-// (mkv::unknown_size where all its bits are ones). Nothing where it is cut
-// short or longer.
+// Reads an EBML variable-length integer up to `longest` bytes from `next` (-1 on EOF).
+// Keeps the VINT marker for IDs; strips it for sizes and maps all-ones sizes to mkv::unknown_size.
 template <typename NextByte>
 std::optional<std::uint64_t> ebml_number(NextByte next, bool is_id, int longest) {
     const int first = next();
     if (first <= 0) {
-        return std::nullopt;  // the end, or a length past 8 bytes
+        return std::nullopt;  // EOF or invalid >8-byte VINT.
     }
     int length = 1;
     while (!(first & (0x80 >> (length - 1)))) {
@@ -59,7 +52,7 @@ std::optional<std::uint64_t> ebml_number(NextByte next, bool is_id, int longest)
 
 struct Element {
     std::uint64_t id = 0;
-    std::uint64_t size = 0;  // mkv::unknown_size where not given
+    std::uint64_t size = 0;  // mkv::unknown_size if unspecified.
 };
 
 inline std::optional<Element> read_element(std::istream& in) {
@@ -75,7 +68,7 @@ inline std::optional<Element> read_element(std::istream& in) {
     return Element{*id, *size};
 }
 
-// An unsigned integer element's contents (at most 8 bytes, big-endian).
+// Reads a big-endian unsigned integer element payload (up to 8 bytes).
 inline std::optional<std::uint64_t> read_unsigned(std::istream& in, std::uint64_t size) {
     if (size > 8) {
         return std::nullopt;
@@ -93,15 +86,14 @@ inline std::optional<std::uint64_t> read_unsigned(std::istream& in, std::uint64_
 
 inline std::int64_t position(std::istream& in) { return static_cast<std::int64_t>(in.tellg()); }
 
-// Where an element whose contents start at the stream's position ends.
+// Stream offset immediately after `element`'s payload.
 inline std::int64_t end_of(std::istream& in, const Element& element) {
     return position(in) + static_cast<std::int64_t>(element.size);
 }
 
 
-// Calls `read(child)` for each element inside one that ends at `end`, the
-// stream at the child's contents, then goes past the child. False where one
-// is damaged or `read` says so.
+// Invokes `read(child)` for each child element up to `end`, seeking past each child afterward.
+// Returns false on malformed elements or if `read` returns false.
 template <typename Read>
 bool each_child(std::istream& in, std::int64_t end, Read read) {
     while (in && position(in) < end) {

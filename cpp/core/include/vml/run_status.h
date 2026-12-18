@@ -1,5 +1,5 @@
-// What a run says of itself as it goes: its progress, its statuses (text and kind,
-// kept as JSON across a child process), and the notes on what fell back.
+// Run progress, status reporting (serialized as JSON across child processes),
+// and fallback notes.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -25,141 +25,133 @@ class GpuDecodeFailedError;  // decode_errors.h
 // Called with (frames done, frames expected, frames per second).
 using ProgressCallback = std::function<void(long long, long long, double)>;
 
-// The frames expected, for a report made while more may come: `whole`; one more than it as the last of them comes, which
-// may not be the videos' last; 0 (not known) once the videos have gone on past it, as their lengths promised fewer. A
-// report whose two counts are equal so says one thing only: the last frame is in, and the last scores are put together.
-// Every scorer sends that one at its end.
+// Expected total frame count for an in-progress report: `whole` while below it,
+// `whole + 1` at `done == whole` (since the stream may still have more frames),
+// and 0 (unknown) once past `whole`. Reporting equal `done` and `whole` is
+// reserved for the final completion callback sent by every scorer.
 inline long long whole_so_far(long long done, long long whole) {
     return done < whole ? whole : done == whole ? whole + 1 : 0;
 }
 
-// The progress of `parts` runs one after the other, as one run's: each counts on from the frames the one before reached,
-// and the rest are expected to take as many frames as it. Kept until the last has ended.
+// Combines progress from `parts` sequential passes into a single continuous
+// progress callback. Each part continues from the frame count reached by the
+// previous one and estimates the remaining parts as matching its length. Keep
+// alive until the last part finishes.
 class PartsInSequence {
 public:
     PartsInSequence(ProgressCallback on_progress, int parts) : on_progress_(std::move(on_progress)), left_(parts + 1) {}
     PartsInSequence(const PartsInSequence&) = delete;
     PartsInSequence& operator=(const PartsInSequence&) = delete;
 
-    // The callback of the part that begins now, the one before having ended.
+    // Returns the progress callback for the next sequential part (after the previous one ends).
     ProgressCallback next();
 
 private:
     const ProgressCallback on_progress_;
-    int left_;                           // the parts that have not ended, the one that runs included
-    std::atomic<long long> reached_{0};  // the frames reported, by any thread
+    int left_;                           // remaining parts including the currently running one
+    std::atomic<long long> reached_{0};  // highest frame count reported across threads
 };
 
-// What a task does before it counts frames, for what is shown of it: of the status that says it, until the next status.
+// Pre-frame-counting activity shown in the UI until the next status arrives.
 enum class Activity {
-    none,        // nothing with words of its own: it is starting
-    black_bars,  // the videos' black bars are looked for (DetectionStatus)
-    waiting,     // it waits for the video's other GPU tasks to end (gpu_retry_alone_status)
+    none,        // starting up (no dedicated activity label)
+    black_bars,  // detecting black bars (DetectionStatus)
+    waiting,     // waiting for other GPU tasks on this video to finish (gpu_retry_alone_status)
 };
 
-// Why a task starts its metrics again, or elsewhere: shown from the status that says it until the
-// first frames are counted (JobRun::report_status), as the statuses between say nothing of it. What exactly went
-// wrong is in the status's text, for the log and the video's note.
+// Reason a task restarts its metrics or moves them elsewhere. Shown until the
+// first frames are counted (JobRun::report_status); detailed cause text goes to
+// the log and the video's fallback note.
 enum class Restart {
     none,
-    other_decoder,  // a video could not be decoded as planned: another decoder takes it
-    decoding,       // the videos are decoded again, by the same decoders: from their start, or at a new picture size
-    read_problem,   // a video could not be read to its end: the same way again
-    low_memory,     // its metrics did not fit in memory together: in two parts
-    gpu_error,      // the GPU failed its metrics: again there, or on the CPU
-    no_gpu,         // no GPU can take its metrics, or its check failed for them: they start on the CPU
-    error,          // any other failure: calculated another way
+    other_decoder,  // planned decoder failed; switching to another decoder
+    decoding,       // re-decoding with the same decoders (from start or at a new frame size)
+    read_problem,   // video could not be read to the end; retrying the same path
+    low_memory,     // metrics did not fit in memory together; splitting into two passes
+    gpu_error,      // GPU scoring failed; retrying on GPU or falling back to CPU
+    no_gpu,         // no usable GPU or GPU check failed; falling back to CPU
+    error,          // other failure; retrying via an alternate path
 };
 
-// What a status is, for the run (JobRun::report_status, take_child_status).
+// Classification of a RunStatus (handled by JobRun::report_status and take_child_status).
 enum class StatusKind {
-    step,  // a step of the run
-    // VMAF on the GPU failed, or its check did (MetricTask::fallbacks); the
-    // CPU takes over.
+    step,  // normal progress step
+    // GPU VMAF or its preflight check failed (MetricTask::fallbacks); CPU takes over.
     gpu_vmaf_failed,
-    // Perceptual metrics (SSIMULACRA2, Butteraugli, CVVDP) failed on the GPU,
-    // or Vship's check did: stock Vship 5.1.2 or the CPU takes over within
-    // the same task.
+    // GPU perceptual metrics (SSIMULACRA2, Butteraugli, CVVDP) or Vship preflight failed;
+    // falls back to stock Vship 5.1.2 or CPU within the same task.
     gpu_perceptual_failed,
-    // Kinds go between processes as numbers: new ones go last.
-    // A GPU's video decoder failed (distrust_gpu_decoding; the text is what it
-    // said): it trips the run's process when a process of its own sends it.
-    // Logged, not shown as a step (JobRun::report_status).
+    // Serialized as integer values across processes: append new values only at the end.
+    // A GPU video decoder failed (distrust_gpu_decoding); propagates to the parent process.
+    // Logged, not displayed as a UI step (JobRun::report_status).
     gpu_decoder_failed,
-    // A video is scored with its decoding on the CPU because the GPU's video
-    // decoding failed in this run (gpu_decoding_off_status): a note.
+    // Video is scored with CPU decoding because GPU decoding was disabled for this run
+    // (gpu_decoding_off_status). Recorded as a fallback note.
     gpu_decoding_off,
-    // vvdec-vulkan opens to decode a VVC video on the GPU (take_child_status): logged, not shown as a step.
+    // vvdec-vulkan opened to decode a VVC video on the GPU (take_child_status). Logged only.
     vvdec_used,
-    // vvdec-vulkan refused, failed or crashed and is off for the rest of the run (turn_off_vvdec; the text is why):
-    // logged, not shown as a step.
+    // vvdec-vulkan failed or crashed and is disabled for the rest of the run (turn_off_vvdec).
+    // Logged only.
     vvdec_off,
-    // Why the decode plan just made leaves each video it does in software (decoding_why_status): kept for the
-    // results JSON (JobRun::report_status), neither logged nor shown.
+    // Reasons why the decode plan left video(s) on CPU (decoding_why_status). Stored for
+    // results JSON (JobRun::report_status); neither logged nor shown.
     decoding_why,
-    // Which of a CPU scorer's metrics the GPU calculates, as it starts
-    // (GpuMetricsReport; the text is metrics_on_gpu_text's): they show as GPU
-    // metrics in the video's state (MetricState::place). The scorer logs it
-    // itself, so it is neither logged nor shown.
+    // Lists which metrics of a CPU scorer actually run on the GPU (GpuMetricsReport; encoded
+    // by metrics_on_gpu_text) so MetricState::place marks them as GPU metrics. Logged by the
+    // scorer itself, so neither logged nor shown here.
     metrics_on_gpu,
-    // The app's own decoder failed or refused a video (decoding_failed_status), and the pass decodes it another
-    // way: through FFmpeg, or VVC with the app's VVdeC on the CPU. A note of the video's (fallback_note_code).
+    // Built-in decoder failed or refused a video (decoding_failed_status); pass fell back to
+    // FFmpeg or CPU VVdeC. Recorded as a fallback note (fallback_note_code).
     decoder_fallback,
-    // A GPU task that failed beside others runs again on its own (gpu_retry_alone_status): its count begins again
-    // (JobRun::report_status). Not a fallback.
+    // A GPU task that failed concurrently with other GPU tasks is retrying alone
+    // (gpu_retry_alone_status); resets its frame count (JobRun::report_status). Not a fallback.
     gpu_retry_alone,
-    // The app's decoders can't take a pair whose packets repeat timestamps (note_app_decoding_refused; the text
-    // is the source's path and the test video's, a line each): sent from a process of its own so that the run's
-    // process, and its later passes, decode the pair through FFmpeg at once. Not shown as a step.
+    // Built-in decoders refused a pair with repeated packet timestamps (note_app_decoding_refused;
+    // text has source and test paths on separate lines). Propagates to parent so later passes
+    // use FFmpeg directly. Not shown as a step.
     app_decoding_refused,
-    // Which videos FFmpeg decoded on the GPU for the scores just made (note_ffmpeg_gpu_decoding): unlike the app's own
-    // decoders it does not notice wrong pictures, so that the scores count no more once the GPU's decoding is found
-    // wrong. Neither logged nor shown.
+    // Records which videos FFmpeg decoded on the GPU for the just-completed scores
+    // (note_ffmpeg_gpu_decoding), so those scores can be invalidated if GPU decoding is later
+    // found broken. Neither logged nor shown.
     ffmpeg_gpu_decoding,
-    // How far the metrics `counting` are, that are calculated beside others of their task (SlowerProgress), whose one
-    // count is that of those behind: `progress`'s done and total. Sent within the run's process, and not logged.
+    // Sub-progress for `counting` metrics running alongside slower metrics in the same task
+    // (SlowerProgress). Sent in-process only; not logged.
     part_counts,
-    // FFmpeg's Vulkan decoder of ProRes refused, failed or crashed and is off for the rest of the run
-    // (turn_off_vulkan_prores; the text is why): logged, not shown as a step.
+    // FFmpeg's Vulkan ProRes decoder failed or crashed and is disabled for the rest of the run
+    // (turn_off_vulkan_prores). Logged only.
     vulkan_prores_off,
 };
 
-// StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that
-// calculates `on_gpu` of them on the GPU ("psnr,cambi,ciede2000;cambi,ciede2000"),
-// and back.
+// Serializes/deserializes StatusKind::metrics_on_gpu payloads
+// (e.g. "psnr,cambi,ciede2000;cambi,ciede2000" for all metrics and the GPU subset).
 std::string metrics_on_gpu_text(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu);
 std::pair<std::vector<std::string>, std::vector<std::string>> metrics_on_gpu_from(std::string_view text);
 
-// Whether a status says that a GPU route failed (or its check did) and its
-// metrics went elsewhere: to the CPU, or to stock Vship 5.1.2; or that the
-// videos' decoding did. Each such is a note of the video's (fallback_note),
-// in the command line's output and on the window's row.
+// True if `kind` indicates a GPU scoring or GPU decoding fallback recorded as a
+// fallback note in CLI output and the GUI video row.
 inline bool is_gpu_fallback(StatusKind kind) {
     return kind == StatusKind::gpu_vmaf_failed || kind == StatusKind::gpu_perceptual_failed ||
            kind == StatusKind::gpu_decoding_off;
 }
 
-// A fallback's status text as a note: without the "…" it ends with, as the
-// step is over by the time the note is read.
+// Formats fallback status text as a completed note by stripping any trailing ellipsis.
 std::string fallback_note(const std::string& status_text);
 
-// The code of the note a status makes, where it is a fallback the video's
-// results keep (in the command line's JSON and on the window's row):
-// "gpu_fallback" for a GPU route that failed (is_gpu_fallback),
-// "decoder_fallback" for the app's own decoder failing or refusing a video
-// and the pass decoding it another way; nothing for any other status.
+// Returns the machine-readable fallback note code for `kind`:
+// "gpu_fallback" for GPU route/decode fallbacks, "decoder_fallback" for
+// built-in decoder fallbacks, or nullopt for non-fallback statuses.
 std::optional<std::string> fallback_note_code(StatusKind kind);
 
-// What was done instead where a GPU or a decoder failed a video's metrics.
+// Fallback mechanism used when a GPU route or decoder failed.
 enum class Backup {
-    cpu_after_gpu_error,  // the metrics were calculated on the CPU
-    cpu_without_gpu,      // the same, as the GPU's check failed before they began
-    gpu_another_way,      // the metrics were calculated on the GPU by stock Vship 5.1.2
-    other_decoder,        // another decoder decoded the videos: theirs failed, or does not take them
-    cpu_decoding,         // the videos were decoded on the CPU, as the GPU's decoding was found wrong
+    cpu_after_gpu_error,  // metrics fell back to CPU after a GPU error
+    cpu_without_gpu,      // metrics ran on CPU because the GPU check failed upfront
+    gpu_another_way,      // metrics fell back to stock Vship 5.1.2 on the GPU
+    other_decoder,        // switched to another decoder (primary failed or unsupported)
+    cpu_decoding,         // decoded on CPU because GPU decoding failed earlier
 };
-// One such, for its words (video_words.h's backup_words): which metrics (none for the decoders'), and what the engine
-// says of the cause, in English (empty: not known).
+// Structured fallback details formatted by backup_words() (video_words.h):
+// affected metrics (empty for decoder fallbacks) and optional English cause.
 struct BackupUsed {
     Backup what = Backup::cpu_after_gpu_error;
     std::vector<std::string> metrics{};
@@ -167,9 +159,8 @@ struct BackupUsed {
     bool operator==(const BackupUsed&) const = default;
 };
 
-// How far a step is, where it says so (the black bars' detection,
-// DetectionStatus): `done` of `total`, and the seconds it has left once
-// they can be told.
+// Progress of a non-scoring step (such as black-bar detection): `done` of `total`
+// items and optional estimated seconds remaining.
 struct StepProgress {
     long long done = 0;
     long long total = 0;
@@ -177,51 +168,50 @@ struct StepProgress {
     bool operator==(const StepProgress&) const = default;
 };
 
-// A run's status. Its text is English for the log (and the video's note, where fallback_note_code gives it one): no
-// part of it is shown of a running video, whose words are made from its state alone (video_words.h).
+// Status update emitted during a run. `text` is English for logs and fallback
+// notes; live UI labels are generated from the structured fields (video_words.h).
 struct RunStatus {
     std::string text;
     StatusKind kind = StatusKind::step;
     Activity activity = Activity::none;
     Restart restart = Restart::none;
-    // The decode plan the text names, for where the videos are said to be decoded.
+    // Active decode plan associated with this status.
     std::optional<HardwareDecoding> decoding{};
-    // StatusKind::decoding_why's reasons.
+    // Reasons for software decoding (for StatusKind::decoding_why).
     SoftwareDecodingWhy decoding_why{};
-    // How far the activity is, where it says (the same text again, with new figures; a total of 0: not known).
+    // Optional step progress (total == 0 means unknown).
     std::optional<StepProgress> progress{};
-    // Of `restart`: the metrics it is about (none: all the task's), and those of them that go on on the CPU.
+    // For `restart`: affected metrics (empty means all metrics in the task) and those moving to CPU.
     std::vector<std::string> restarting{};
     std::vector<std::string> to_cpu{};
-    // StatusKind::part_counts's metrics.
+    // Metrics tracked by StatusKind::part_counts.
     std::vector<std::string> counting{};
-    // Of a status that leaves a note (fallback_note_code): what was done instead.
+    // Structured fallback details when fallback_note_code(kind) is set.
     std::optional<BackupUsed> backup{};
 };
 using StatusCallback = std::function<void(const RunStatus&)>;
 
-// What a fallback leaves with the video's results: its code (fallback_note_code) and its text (fallback_note) for
-// programs, in the command line's JSON; and what people read, as facts.
+// Fallback note attached to a video's results: machine-readable `code` and
+// English `text` for CLI JSON, plus structured `backup` for localized UI text.
 struct FallbackNote {
     std::string code{};
     std::string text;
     BackupUsed backup{};
     bool operator==(const FallbackNote&) const = default;
 };
-// The note `status` makes, if it makes one.
+// Extracts a FallbackNote from `status`, or nullopt if it is not a fallback status.
 std::optional<FallbackNote> note_of(const RunStatus& status);
 
-// The seconds a step has left that did `done` of `total` in `elapsed` seconds, going on at that pace; none
-// before the first is done.
+// Estimates remaining seconds for a step that completed `done` of `total` items
+// in `elapsed` seconds, or nullopt if none are done yet.
 std::optional<double> step_seconds_left(double elapsed, long long done, long long total);
 
-// Says `step` ("Detecting black bars in ...") for the log, then, while it lives, that the black bars are checked
-// (Activity::black_bars), with how far the detection of the files `videos` in this process has got
-// (detection_progress): read four times a second on a thread of its own, and said when the previews done or the
-// whole seconds left change, so an answer kept already, which takes milliseconds, is not said at all. A video
-// seen being detected and gone since is done; one never seen is left out. Destroyed, it says the check is over,
-// where it said that it went on. Destroyed before the next status is said, so that none of its comes after it.
-// Nothing without `on_status`.
+// RAII reporter for black-bar detection. Emits `step` for the log, then polls
+// `detection_progress` for `videos` at 4 Hz on a background thread and emits
+// Activity::black_bars updates when completed previews or whole seconds left
+// change (so fast cached lookups emit nothing). On destruction, emits a closing
+// status if any activity update was sent; destroy before emitting the next step.
+// No-op when `on_status` is empty.
 class DetectionStatus {
 public:
     DetectionStatus(const StatusCallback& on_status, std::string step, std::vector<std::filesystem::path> videos);
@@ -234,82 +224,74 @@ private:
     std::unique_ptr<Ticker> ticker_;
 };
 
-// The status of a step that decodes: `doing`, then the decode plan, then
-// `ending`, as in "Running ffmpeg (GPU decode: source NVIDIA GPU, test
-// CPU)...".
+// Builds a status describing a decoding step, e.g.
+// "Running ffmpeg (GPU decode: source NVIDIA GPU, test CPU)...".
 RunStatus decoding_status(const std::string& doing, const HardwareDecoding& decoding, Restart restart = Restart::none,
                           std::string_view ending = "...");
 
-// Why the plan just made with GPU decoding on (`plan`) leaves each video it
-// does in software, from the videos as the run scores them: a size change
-// marked, which the run's process notes for others only once the task ends.
+// Builds a StatusKind::decoding_why status recording why `plan` left either
+// video on CPU (including mid-stream resolution changes).
 RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& source, const VideoInfo& distorted);
 
-// A status as a process of its own sends it to the run (isolated.h), and
-// back.
+// Serializes/deserializes a RunStatus for isolated child-process IPC (isolated.h).
 nlohmann::json status_json(const RunStatus& status);
 RunStatus status_from_json(const nlohmann::json& json);
 
-// Where each video is decoded, in a process's request or status (an hwaccel, null for none), and back: without
-// FFmpeg's Vulkan decoder once it is off here (decoding_now).
+// Serializes/deserializes a HardwareDecoding plan (hwaccel name or null).
+// decoding_from() applies decoding_now() so disabled Vulkan decoders stay off.
 nlohmann::json decoding_json(const HardwareDecoding& decoding);
-// `decoding` as it is now: ProRes on the CPU once its Vulkan decoder was turned off in this run.
+// Adjusts `decoding` for current runtime state (e.g. moving ProRes to CPU if Vulkan ProRes is disabled).
 HardwareDecoding decoding_now(HardwareDecoding decoding);
 HardwareDecoding decoding_from(const nlohmann::json& text);
 
-// Where a GPU's decoder failed (error.gpu_decoder()): the GPU's video decoding
-// is not trusted again in this run (distrust_gpu_decoding), and a
-// gpu_decoder_failed status says so, which trips the run's process too where
-// this runs in a process of its own.
+// If `error` was a GPU decoder failure, disables GPU decoding for this run
+// (distrust_gpu_decoding) and emits StatusKind::gpu_decoder_failed so a parent
+// process disables it as well.
 void distrust_failed_decoder(const GpuDecodeFailedError& error, const StatusCallback& on_status);
 
-// Says which videos FFmpeg decoded on the GPU (StatusKind::ffmpeg_gpu_decoding), once an attempt has given its scores:
-// one that failed and was made again in software leaves none.
+// Emits StatusKind::ffmpeg_gpu_decoding after a pass succeeds, recording which
+// videos FFmpeg decoded on the GPU.
 void note_ffmpeg_gpu_decoding(const HardwareDecoding& decoding, const StatusCallback& on_status);
 
-// vvdec-vulkan refused, failed or crashed (`reason`): it is turned off for the rest of the run
-// (turn_off_vvdec_vulkan), and a vvdec_off status says so, which turns it off in the run's process too where this
-// runs in a process of its own. The other GPU decoders stay trusted.
+// Disables vvdec-vulkan for the rest of the run (turn_off_vvdec_vulkan) and
+// emits StatusKind::vvdec_off to propagate to the parent process. Other GPU
+// decoders remain trusted.
 void turn_off_vvdec(const std::string& reason, const StatusCallback& on_status);
 
-// The same of FFmpeg's Vulkan decoder of ProRes (note_vulkan_prores_failed, a vulkan_prores_off status).
+// Same as turn_off_vvdec() for FFmpeg's Vulkan ProRes decoder.
 void turn_off_vulkan_prores(const std::string& reason, const StatusCallback& on_status);
 
-// A status a process of its own sent, taken in by the run's process before it is passed on: a GPU decoder's failure
-// (gpu_decoder_failed) and a Vulkan decoder turned off (vvdec_off, vulkan_prores_off) hold here too, and `vvdec_used` is set where the
-// process opened vvdec-vulkan (vvdec_used), as a failure of its pass is then tried once more without it.
+// Processes a child-process RunStatus in the parent before forwarding to `on_status`:
+// applies gpu_decoder_failed, vvdec_off, and vulkan_prores_off locally, and sets
+// `vvdec_used` when StatusKind::vvdec_used arrives (so a failed pass can retry without it).
 void take_child_status(const RunStatus& status, const StatusCallback& on_status, bool& vvdec_used);
 
-// What a pass in a process of its own reports as it goes, its progress and its statuses: sent there
-// (send_isolated_message), and a message of it taken in here (a status by take_child_status).
+// Sends/receives progress and status messages over isolated child-process IPC
+// (send_isolated_message / take_child_status).
 void send_child_progress(long long done, long long whole, double fps);
 void send_child_status(const RunStatus& status);
 void take_child_report(const nlohmann::json& message, const ProgressCallback& on_progress,
                        const StatusCallback& on_status, bool& vvdec_used);
 
-// The run's options as a process of its own gets them: vvdec-vulkan off there too once it is off here.
+// Copies `options` for a child process, propagating disabled vvdec-vulkan state.
 VmafOptions child_options(VmafOptions options);
 
-// The note of a video scored with its decoding on the CPU because the GPU's
-// video decoding failed in this run: one text for the whole run (the first
-// failure's), so that a video's tasks give it once.
-// `restart`: whether the task had begun already.
+// Builds the fallback status when GPU decoding was disabled earlier in the run.
+// Uses a single text from the first failure so it is reported once per video.
 RunStatus gpu_decoding_off_status(const std::string& reason, Restart restart);
-// The status of a pass whose decoder failed or refused a video (`error`), decoded `instead` ("through FFmpeg"): a note
-// of the video's.
+// Builds the fallback status when a built-in decoder failed and switched to `instead` (e.g. "through FFmpeg").
 RunStatus other_decoder_status(const GpuDecodeFailedError& error, std::string_view instead);
-// The status of a pass that decodes its videos again by the same decoders, and why (`reason`): Restart::decoding.
+// Builds a Restart::decoding status when re-decoding with the same decoders for `reason`.
 RunStatus decoding_again_status(const std::string& reason);
 
-// The status a run sends when VMAF on the GPU fails, after which FFmpeg's
-// libvmaf calculates it, starts with this.
+// Prefix of the status emitted when GPU VMAF fails and falls back to FFmpeg libvmaf.
 inline constexpr std::string_view vmaf_gpu_failed = "VMAF on the GPU failed";
 
-// The status of a GPU task whose `metrics` failed beside other GPU tasks and run again on their own (gpu_retry_alone),
-// once the others finish where it `waits` for them.
+// Builds a gpu_retry_alone status when `metrics` failed alongside other GPU
+// tasks and will retry alone (waiting for the others to finish if `waits`).
 RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits);
 
-// The status of a task whose metrics do not fit in memory together (`reason`): they are scored in two passes.
+// Builds a low-memory restart status when metrics must be split into two passes.
 RunStatus low_memory_status(const std::string& reason);
 
 }  // namespace vml

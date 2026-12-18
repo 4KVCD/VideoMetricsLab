@@ -87,7 +87,7 @@ Notifier::Notifier(QObject* parent) : QObject(parent) {}
 
 Notifier::~Notifier() {
     stopping_ = true;
-    sending_.clear();  // joins each thread; an answer they still post is dropped with this object
+    sending_.clear();  // Joins all worker threads; queued callbacks drop with `this`.
 }
 
 void Notifier::send(const std::vector<NotificationRequest>& requests) {
@@ -116,7 +116,7 @@ void Notifier::finish(const NotificationRequest& item, const NotificationAnswer&
     const QString error = error_text();
     QString logged;
     {
-        const InEnglish english;  // the log is always in English
+        const InEnglish english;  // Always log in English.
         logged = error_text();
     }
     emit sent(QString::fromStdString(item.service), error, logged);

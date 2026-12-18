@@ -1,11 +1,7 @@
-// The order every list of metrics in the window shows them in: the Videos
-// table's columns, Metric Graphs' tabs and readouts, Worst Frames, Video
-// Compare, BD-rate, Saved results, notifications and Settings' notification
-// fields and weak-segment conditions. The registry's order (Add/remove
-// metrics') until the user drags a column of the Videos table to another
-// place (Settings::metric_order); the window keeps one order for all of
-// them. Exported files keep the registry's order, as the command line
-// writes them, for the scripts that read them.
+// Shared UI metric display order (Videos table, Metric Graphs, Worst Frames,
+// Video Compare, BD-rate, Saved Results, notifications, and Settings). Defaults
+// to registry order until columns are dragged in the Videos table. Exported
+// files always keep registry order for CLI/script compatibility.
 #pragma once
 
 #include <QObject>
@@ -17,19 +13,17 @@
 
 namespace vml::app {
 
-// Every metric in the order shown (ordered_metrics of the order set), each
-// plane after its metric. For the window's thread.
+// All metrics in the current display order (each plane after its parent). UI thread only.
 const std::vector<const MetricDefinition*>& shown_metrics();
 
-// `keys` in the order shown; keys of no metric last, in the order they were.
+// Sort `keys` into display order; unknown keys stay at the end in original order.
 std::vector<std::string> in_order_shown(std::vector<std::string> keys);
 
-// The order the user set: keys of metrics that are not planes, empty for
-// the registry's. Tells metric_order_signal() when the order changes.
+// Update the custom display order (non-plane keys; empty = registry order) and
+// emit metric_order_signal().changed() if the order changed.
 void set_metric_order(const std::vector<std::string>& order);
 
-// Sends changed() when the order shown changes, for each list to put its
-// metrics in the new order.
+// Broadcasts display-order changes to all metric lists in the UI.
 class MetricOrderSignal : public QObject {
     Q_OBJECT
 

@@ -10,16 +10,12 @@
 
 namespace vml {
 
-// The programs are acted on with `mutex` held: their owners detach them
-// under it before they go, so none is gone while it is acted on, and a Pause
-// cannot come between a program's attaching and its being held.
+// Process lists are guarded by `mutex`: owners detach before destruction so no
+// dangling pointer is acted on, and pause cannot race with attach.
 //
-// A child's program is listed in the child's state and in each state above
-// it (parent), each under its own lock, taken one at a time, so that no two
-// locks are ever held together. Only the run's own state (the one with no
-// parent) holds and lets go of programs: a program has one hold, the run's,
-// however many tokens it is listed in. The pause fields of a child are not
-// used.
+// A child process is registered on its own token and every ancestor up to the
+// root, locking one state at a time to prevent deadlocks. Only the root state
+// tracks pause/resume so each process is suspended once regardless of depth.
 struct CancelToken::State {
     State(RunClock run_clock, std::shared_ptr<State> parent_state)
         : clock(std::move(run_clock)), parent(std::move(parent_state)) {}
@@ -27,14 +23,13 @@ struct CancelToken::State {
     std::atomic<bool> cancelled{false};
     std::mutex mutex;
     bool paused = false;
-    // The programs attached, and what a Cancel does to each.
+    // Attached child processes and how cancel() stops each one.
     struct Attachment {
         platform::ChildProcess* process;
         OnCancel on_cancel;
     };
     std::vector<Attachment> processes;
-    // What a Cancel does to `attached`: asks it to stop where it is to be asked (a program with no way to be asked
-    // is ended instead), else ends it.
+    // Stops `attached`: requests graceful exit when OnCancel::ask is set and supported, otherwise terminates.
     static void stop(const Attachment& attached) {
         if (attached.on_cancel == OnCancel::ask && attached.process->ask_to_stop()) {
             return;
@@ -42,10 +37,10 @@ struct CancelToken::State {
         attached.process->terminate();
     }
     const RunClock clock;
-    double paused_since = 0.0;   // the clock when the pause on began
-    double paused_before = 0.0;  // the pauses that ended, in all
+    double paused_since = 0.0;   // timestamp when current pause began
+    double paused_before = 0.0;  // accumulated duration of completed pauses
 
-    // The state of the part this is part of; none: the run's own state.
+    // Parent token state, or null for the root run token.
     const std::shared_ptr<State> parent;
 };
 
@@ -99,7 +94,7 @@ std::unique_lock<std::timed_mutex> lock_unless_cancelled(std::timed_mutex& mutex
     if (lock.try_lock()) {
         return lock;
     }
-    // Cancel is looked at between waits short enough to answer it at once.
+    // Poll cancellation between short waits so cancel responds promptly.
     do {
         cancel.throw_if_cancelled();
     } while (!lock.try_lock_for(std::chrono::milliseconds(100)));
@@ -115,7 +110,7 @@ void CancelToken::pause() {
     run_state.paused = true;
     run_state.paused_since = run_state.clock();
     for (const State::Attachment& attached : run_state.processes) {
-        attached.process->suspend();  // nothing for one asked to stop (ask_to_stop)
+        attached.process->suspend();  // no-op if already asked to stop
     }
 }
 
@@ -147,14 +142,14 @@ double CancelToken::paused_seconds() const {
 }
 
 CancelToken::Attached CancelToken::attach(platform::ChildProcess& process, OnCancel on_cancel) const {
-    // This token's list first, then each above it: a Cancel or Pause of a
-    // token not yet reached finds the program when it is listed there.
+    // Register from leaf to root so any concurrent cancel/pause on an ancestor
+    // sees the process as soon as it is added there.
     for (State* state = state_.get(); state != nullptr; state = state->parent.get()) {
         const std::lock_guard lock(state->mutex);
         state->processes.push_back({&process, on_cancel});
         if (state->cancelled) {
             State::stop(state->processes.back());
-        } else if (state->paused) {  // the run's own state only: a child's is never paused
+        } else if (state->paused) {  // only the root state can be paused
             process.suspend();
         }
     }
@@ -178,7 +173,7 @@ void CancelToken::Attached::detach() noexcept {
         const std::lock_guard lock(state->mutex);
         std::erase_if(state->processes,
                       [this](const State::Attachment& attached) { return attached.process == process_; });
-        if (state->paused) {  // the run's own state only, which holds it
+        if (state->paused) {  // only the root state suspends processes
             process_->resume();
         }
     }

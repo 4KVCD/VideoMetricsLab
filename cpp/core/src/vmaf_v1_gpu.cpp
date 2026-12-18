@@ -41,15 +41,13 @@ namespace {
 
 const app_log::Logger logger("vml.vmaf_v1_gpu");
 
-// What vv_v1_cambi and vv_v1_speed answer for options they do not
-// calculate: libvmaf's CPU code calculates that feature.
+// Return code from vv_v1_cambi/vv_v1_speed indicating unsupported options (fall back to CPU).
 constexpr int unsupported_options = -4;
 
-// The flag of a context that reads the decoders' pictures where they left
-// them (vv_pictures).
+// Context flag enabling direct read of decoder GPU textures (vv_pictures).
 constexpr int pictures_flag = 1 << 2;
 
-// An option as Python's bool() takes it.
+// Evaluates a JSON option value using Python's truthiness rules.
 bool option_truthy(const Options& value) {
     if (value.is_boolean()) {
         return value.get<bool>();
@@ -79,67 +77,53 @@ struct V1Scorer::State {
     int frame_width = 0;
     int frame_height = 0;
     std::size_t sample = 1;
-    PackedFrame packed;  // add's frames
+    PackedFrame packed;  // Layout for add() frames
     const FeatureNames* names = nullptr;
     VulkanContext* gpu = nullptr;
-    VmafContext* cpu = nullptr;  // libvmaf's extractors, for the features the GPU does not calculate
+    VmafContext* cpu = nullptr;  // CPU fallback extractors for features not run on GPU
     std::optional<SharedSlots> shared;
-    // The features the GPU calculates beyond ADM3 and motion3.
+    // Extra features running on GPU beyond ADM3 and motion3 (CAMBI, SpEED).
     std::set<std::string> on_gpu;
-    // Where a decoder handing frames over puts its chroma planes in each
-    // shared buffer: from `offset`, `spacing` bytes apart, rows `stride`
-    // bytes apart. Nothing: they go through the engine's host memory.
+    // Shared-buffer layout for GPU-copied chroma planes (nullopt = download through host staging).
     struct SharedChroma {
         std::uint64_t offset = 0;
         std::uint32_t spacing = 0;
         std::uint32_t stride = 0;
     };
     std::optional<SharedChroma> shared_chroma;
-    // The decoder whose copies into the shared buffers the GPU, rather than
-    // this thread, waits for (through its timeline semaphore, imported), and
-    // those sharing its memory (waits_for); nullptr for none. This thread
-    // then goes on to the next pair at once.
+    // Decoder stream whose timeline semaphore Vulkan waits on directly (plus streams sharing its
+    // memory), letting this thread advance without blocking. Null if CPU-synchronized.
     const GpuFrameStream* after = nullptr;
-    // Whether the engine reads the decoders' pictures where they are
-    // (vv_pictures).
+    // True when the engine samples decoder textures directly via vv_pictures.
     bool pictures = false;
-    // Whether the engine converts each pair before scoring it (convert_on_gpu).
+    // True when the engine converts each pair on GPU before scoring (convert_on_gpu).
     bool converting = false;
-    // Whether one video of each pair is the decoder's, the other's written by
-    // the CPU (start_mixed).
+    // True in mixed mode: one side from a GPU decoder, the other copied from CPU (start_mixed).
     bool mixed = false;
-    // Converting a decoder's pictures: where in a slot's shared buffer each
-    // side's planes go (the source's, then the test video's Y, U and V), rows
-    // packed.
+    // Per-side packed plane offsets/pitches in each shared slot when `converting` is true.
     struct SourcePlane {
         std::uint64_t offset = 0;
         std::int64_t pitch = 0;
     };
     std::array<std::array<SourcePlane, 3>, 2> convert_sources{};
-    // The decoders' slots given back through release_later that the engine
-    // may still read: the last frame that reads each, its stream and slot.
+    // Decoder slots deferred via release_later until the engine finishes reading `last` frame.
     struct Held {
         long long last = 0;
         GpuFrameStream* stream = nullptr;
         int slot = 0;
     };
     std::deque<Held> held;
-    // libvmaf's pictures page-locked for the decoder that downloads into
-    // them, or nullptr for those it could not lock.
+    // libvmaf pool pictures pinned for direct GPU download (nullptr if pinning failed).
     std::map<void*, GpuFrameStream*> pinned;
-    // Mixed pairs (start_mixed): the engine's chroma staging of each slot,
-    // page-locked for NVIDIA's decoder, which downloads into it, or nullptr where it
-    // could not lock it (a download into memory CUDA has not locked is copied
-    // a second time by its driver, on the CPU: VMAF v1 of a 1080p film scored
-    // 8 % slower on an RTX 5090 that way); and the thread that waits
-    // for the decoder's copies while this one writes the other video's planes.
+    // Engine chroma staging buffers pinned for CUDA downloads in mixed mode (unpinned downloads
+    // trigger an extra driver CPU copy, ~8% slower on 1080p VMAF v1 on RTX 5090), plus the side
+    // thread overlapping GPU copies with host plane copies.
     std::map<void*, GpuFrameStream*> pinned_staging;
     std::optional<SideThread> side;
 
     bool cpu_features() const { return cpu != nullptr; }
 
-    // Page-locks a slot's chroma staging (its four planes, `planes` from
-    // chroma_staging) for `stream` the first time the slot comes round.
+    // Pins a slot's 4-plane chroma staging region on first use for `stream`.
     void pin_staging(const std::array<std::uint8_t*, 4>& planes, std::uint32_t stride, std::size_t rows,
                      GpuFrameStream& stream) {
         if (pinned_staging.contains(planes[0])) {
@@ -149,7 +133,7 @@ struct V1Scorer::State {
             static_cast<std::uint64_t>(planes[3] - planes[0]) + static_cast<std::uint64_t>(stride) * rows;
         const bool locked = stream.pin(planes[0], bytes);
         const auto unlocked = [](const auto& slot) { return slot.second == nullptr; };
-        if (!locked && std::ranges::none_of(pinned_staging, unlocked)) {  // said once
+        if (!locked && std::ranges::none_of(pinned_staging, unlocked)) {  // Log once.
             logger.info("VMAF v1 with the GPU: the " + stream.backend() +
                         " decoder could not page-lock the scorer's chroma memory; its driver copies each download "
                         "again on the CPU");
@@ -157,14 +141,14 @@ struct V1Scorer::State {
         pinned_staging[planes[0]] = locked ? &stream : nullptr;
     }
 
-    // Whether the engine waits for `stream`'s copies (after).
+    // Returns true if Vulkan waits asynchronously on `stream`'s timeline semaphore.
     bool waits_for(const GpuFrameStream& stream) const {
         return after != nullptr && (after == &stream || after->shares_gpu_memory_with(stream));
     }
 
     void check(int error, const std::string& what) const { check_vulkan(engine, error, what); }
 
-    // CAMBI on the GPU, where the engine and the model's options allow.
+    // Enables GPU CAMBI if supported by both the engine and the model's options.
     void start_cambi_on_gpu(const ModelOptions& options) {
         if (engine.v1_cambi == nullptr || engine.v1_cambi_scores == nullptr) {
             return;
@@ -178,7 +162,7 @@ struct V1Scorer::State {
             }
         }
     }
-    // SpEED on the GPU, where the engine and the model's options allow.
+    // Enables GPU SpEED if supported by both the engine and the model's options.
     void start_speed_on_gpu(const ModelOptions& options) {
         if (engine.v1_speed == nullptr || engine.submit_v1 == nullptr || engine.chroma_staging == nullptr ||
             engine.v1_speed_scores == nullptr) {
@@ -193,11 +177,8 @@ struct V1Scorer::State {
             }
         }
     }
-    // What the decoders' hand-over gives besides the luma: the chroma in
-    // place for SpEED, and a timeline, to start after the copies: the test
-    // video's decoder's, else the source's own decoder's (`reference`, where
-    // it does not share the test decoder's memory). A frame waits for one
-    // timeline's value, so the other decoder's copies are waited for here.
+    // Configures GPU-side chroma handover (for SpEED) and imports a decoder timeline semaphore
+    // (preferring `test`, else `reference`) so Vulkan waits on copies without stalling the CPU.
     void connect_handover(GpuFrameStream& test, GpuFrameStream* reference) {
         if (on_gpu.contains(v1_speed) && engine.shared_chroma != nullptr && test.copies_planes() &&
             (reference == nullptr || reference->copies_planes())) {
@@ -223,23 +204,16 @@ struct V1Scorer::State {
             }
         }
     }
-    // Whether a pair's planes are downloaded from the decoders (libvmaf's
-    // extractors' pictures, or SpEED's chroma where it is not copied on the
-    // GPU).
+    // True if decoder frames must be downloaded to host memory (for CPU features or non-shared SpEED chroma).
     bool downloads() const {
         return cpu_features() || (on_gpu.contains(v1_speed) && !shared_chroma);
     }
-    // libvmaf's CPU extractors, which run only for the features the GPU
-    // does not calculate, on `threads` workers (else as many as the cores
-    // allow, or three for SpEED alone), with a pool of pictures for `width`
-    // x `height` x `bit_depth`.
+    // Initializes libvmaf CPU extractors for whichever features the GPU does not compute.
     void start_cpu_features(const ModelOptions& options, int width, int height, int bit_depth,
                             std::optional<int> threads) {
         int workers = threads ? *threads : std::max(2, std::min(16, static_cast<int>(platform::logical_cores()) - 2));
-        // SpEED's chroma alone (arm64, speed_on_gpu) keeps up with the GPU on
-        // three: an M1 Pro scored 4K 10-bit and 1080p as fast on two
-        // as on eight, and the pool of pictures for eight was 380 MB more at
-        // 4K (two pictures for each worker and two more pairs).
+        // On arm64, 3 workers suffice when only SpEED runs on CPU (M1 Pro matched 8-thread speed
+        // with 2 workers while saving ~380 MB of 4K picture pool RAM).
 #ifdef __aarch64__
         if (!threads && on_gpu.contains(v1_cambi) && !on_gpu.contains(v1_speed)) {
             workers = std::min(workers, 3);
@@ -257,42 +231,36 @@ struct V1Scorer::State {
     }
 
     ~State() {
-        // The staging is the engine's memory: unlocked before the engine frees it. No download into it is under
-        // way (each returns once its copy is done).
+        // Unpin engine staging memory before engine.destroy() frees it.
         for (const auto& [address, stream] : pinned_staging) {
             if (stream != nullptr) {
                 stream->unpin(address);
             }
         }
-        shared.reset();  // the decoder's imports go back before the context that allocated them
+        shared.reset();  // Release decoder imports before destroying the Vulkan context.
         if (gpu != nullptr) {
-            engine.destroy(gpu);  // waits for its frames
+            engine.destroy(gpu);  // Drains in-flight GPU frames.
         }
         release_all();
-        // Locked memory is unlocked before vmaf_close frees the pictures it
-        // is in: CUDA must let go of memory before it is freed. No download
-        // into it is under way (each returns once its copy is done).
+        // Unpin libvmaf pool pictures before vmaf_close() frees them (required by CUDA).
         for (const auto& [address, stream] : pinned) {
             if (stream != nullptr) {
                 stream->unpin(address);
             }
         }
         if (cpu != nullptr) {
-            library.close(cpu);  // waits for the extractors
+            library.close(cpu);  // Joins CPU extractor threads.
         }
     }
 
-    // Takes two pictures from libvmaf's pool, fills them with `fill` and
-    // gives them to libvmaf as frame `index`.
+    // Fetches a pooled picture pair, populates it with `fill`, and submits it as frame `index`.
     void to_libvmaf(const std::function<void(VmafPicture&, VmafPicture&)>& fill, unsigned index) {
         PooledPair pair(library, cpu);
         fill(pair.reference, pair.distorted);
         pair.score(index);
     }
 
-    // Page-locks a picture from libvmaf's pool the first time it is used, so
-    // that the decoder can write into it by itself. The pool's pictures are
-    // used again and again, so each is locked once.
+    // Pins a pooled libvmaf picture on first use for faster GPU downloads.
     void pin(VmafPicture& picture, GpuFrameStream& stream) {
         void* const address = picture.data[0];
         if (!pinned.contains(address)) {
@@ -302,10 +270,8 @@ struct V1Scorer::State {
         }
     }
 
-    // Gives libvmaf's extractors a pair the decoders hold, as frame `count`:
-    // the whole test frame (CAMBI reads its luma) and the source's chroma
-    // (SpEED reads both videos' chroma; nothing here reads the source's
-    // luma), downloaded straight into libvmaf's pictures.
+    // Downloads needed planes into pooled libvmaf pictures: full distorted frame (CAMBI reads Y)
+    // and reference chroma only (SpEED reads U/V; nothing on CPU reads reference Y).
     void to_libvmaf_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot) {
         to_libvmaf(
             [&](VmafPicture& reference_picture, VmafPicture& distorted_picture) {
@@ -322,10 +288,8 @@ struct V1Scorer::State {
             count);
     }
 
-    // Gives back the slots held by release_later that the engine is done
-    // with. The engine has finished every frame up to one round of shared
-    // slots back, because starting a frame in a shared slot waits for the
-    // frame that used the slot before.
+    // Releases deferred decoder slots whose last-reading frame has completed (guaranteed once
+    // `count` advances by one full shared-slot ring cycle).
     void release_done() {
         const long long done = static_cast<long long>(count) - static_cast<long long>(shared->count());
         while (!held.empty() && held.front().last <= done) {
@@ -335,7 +299,7 @@ struct V1Scorer::State {
         }
     }
 
-    // Gives back every slot release_later holds, once the engine is done.
+    // Releases all remaining deferred slots after the engine has finished.
     void release_all() {
         while (!held.empty()) {
             const Held given = held.front();
@@ -345,10 +309,8 @@ struct V1Scorer::State {
     }
 };
 
-// The ADM and motion options of a VMAF v1 model as the GPU takes them, in
-// its order (vv_create_v1_ex's ten: vv_create_v1's nine, then
-// adm_skip_scale0, which the HDR VMAF models set); throws for one it does not
-// calculate.
+// Packs a VMAF v1 model's ADM/motion options into the 10-element array expected by
+// vv_create_v1_ex (vv_create_v1's 9 options plus HDR's adm_skip_scale0); throws on unsupported options.
 std::array<double, 10> adm_motion_values(const Options& adm, const Options& motion) {
     const std::array<double, 10> values{
         option_number(option_or(adm, "adm_norm_view_dist", 3.0)),
@@ -446,8 +408,8 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
     if (!s.on_gpu.contains(v1_cambi) || !s.on_gpu.contains(v1_speed)) {
         s.start_cpu_features(options, width, height, bit_depth, how.threads);
     }
-    // With two decoders that share no memory (vvdec-vulkan's among them), nothing is downloaded from them:
-    // vvdec-vulkan downloads no planes into libvmaf's pictures, which here are page-locked for one decoder only.
+    // Reject dual unshared decoders (e.g., vvdec-vulkan) if host downloads are needed,
+    // since vvdec-vulkan doesn't download into pictures pinned for another decoder.
     if (how.shared_reference != nullptr && s.downloads()) {
         throw VmafV1Error("the GPU does not calculate every VMAF v1 feature of two decoders' pictures it shares");
     }
@@ -474,7 +436,7 @@ void V1Scorer::add_planes(const FramePlanes& reference, const FramePlanes& disto
     State& s = *state_;
     const bool score = s.count % s.step == 0;
     int code = 0;
-    if (s.on_gpu.contains(v1_speed) || s.converting) {  // the GPU needs the chroma planes too
+    if (s.on_gpu.contains(v1_speed) || s.converting) {  // Submit Y, U, and V planes to GPU.
         std::array<const std::uint8_t*, 6> planes{};
         std::array<std::ptrdiff_t, 6> strides{};
         for (std::size_t plane = 0; plane < 3; ++plane) {
@@ -492,9 +454,7 @@ void V1Scorer::add_planes(const FramePlanes& reference, const FramePlanes& disto
         s.check(code, "Scoring frame " + std::to_string(s.count));
     }
     if (score && s.cpu_features()) {
-        // The whole test frame (CAMBI reads its luma) and the source's chroma
-        // (SpEED reads both videos' chroma; nothing here reads the source's
-        // luma).
+        // Supply full distorted frame (for CAMBI) and reference chroma only (for SpEED).
         s.to_libvmaf(
             [&](VmafPicture& reference_picture, VmafPicture& distorted_picture) {
                 fill_picture(reference_picture, reference, s.sample, {1, 2});
@@ -514,7 +474,7 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
     const std::string what = "Scoring frame " + std::to_string(s.count);
     const SharedSlots::Next next = s.shared->next();
     if (s.pictures) {
-        // The engine reads both pictures where the decoders left them.
+        // Sample decoder textures directly without copying.
         s.release_done();
         const GpuFrameStream::Texture ref = reference.slot_texture(reference_slot);
         const GpuFrameStream::Texture dis = test.slot_texture(test_slot);
@@ -528,9 +488,7 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
         ++s.count;
         return;
     }
-    // The copies into the shared buffers. When the engine waits for them
-    // (after), this thread does not: each copy gives the value the decoder's
-    // timeline reaches once it is done, else 0.
+    // Copy frames into shared buffers; async copies return a timeline value for Vulkan to wait on.
     const auto copy_luma = [&s, &next](GpuFrameStream& stream, int slot, std::uint64_t address) -> std::uint64_t {
         if (s.waits_for(stream)) {
             return stream.copy_luma_async(slot, address, next.pitch);
@@ -549,9 +507,7 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
     std::uint64_t copied = 0;
     const bool chroma_copied = !s.converting && score && s.on_gpu.contains(v1_speed) && s.shared_chroma;
     if (s.converting) {
-        // Each picture's three planes where the engine converts them from:
-        // the source's always (motion reads it), the test video's when the
-        // pair is scored.
+        // Copy all 3 planes for GPU conversion: reference always (motion), distorted when scored.
         const auto copy_source = [&](GpuFrameStream& stream, int slot, std::uint64_t base, std::size_t side) {
             const std::array<State::SourcePlane, 3>& places = s.convert_sources[side];
             return copy_planes(stream, slot, {base + places[0].offset, base + places[1].offset, base + places[2].offset},
@@ -562,11 +518,8 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
             copied = std::max(copied, copy_source(test, test_slot, next.distorted_base, 1));
         }
     } else if (chroma_copied) {
-        // Each picture's chroma planes go into the slot's shared buffer along
-        // with its luma: one copy on the GPU per picture, at the slot's
-        // address as that picture's decoder imported it. The source's U and V
-        // are its first two chroma planes; the test video's the next two, or
-        // the first two of its own part where each decoder has one.
+        // Copy Y, U, and V together on GPU into the shared slot. Reference uses chroma planes 0-1;
+        // distorted uses 2-3 (or 0-1 in its own buffer when decoders have separate parts).
         const State::SharedChroma& chroma = *s.shared_chroma;
         const auto at = [&](std::uint64_t base, std::uint64_t plane) {
             return base + chroma.offset + plane * chroma.spacing;
@@ -589,7 +542,7 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
         s.check(s.engine.commit_after(s.gpu, copied), what);
     }
     if (score && s.on_gpu.contains(v1_speed) && !chroma_copied && !s.converting) {
-        // The chroma planes are downloaded into the engine's memory for them.
+        // Download chroma planes into the engine's host staging buffers for GPU SpEED.
         std::array<std::uint8_t*, 4> chroma{};
         std::uint32_t stride = 0;
         s.check(s.engine.chroma_staging(s.gpu, chroma.data(), &stride), what);
@@ -619,8 +572,7 @@ bool V1Scorer::start_mixed(std::string& why) {
         return false;
     }
     if (s.cpu_features()) {
-        // libvmaf's extractors read the decoder's pictures in system memory as well: with its chroma downloaded
-        // for the GPU too, more would cross PCIe than without the GPU's copy.
+        // Mixed mode doesn't pay off when CPU features already download the GPU decoder's frames.
         why = "libvmaf calculates CAMBI or SpEED on the CPU";
         return false;
     }
@@ -640,7 +592,7 @@ void V1Scorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes&
     const std::string what = "Scoring frame " + std::to_string(s.count);
     const SharedSlots::Next next = s.shared->next();
     const bool host_test = host == VulkanScorer::HostSide::distorted;
-    // The source's luma on every pair (motion), the test video's on the pairs scored; SpEED's chroma on those.
+    // Reference luma is needed every frame (motion); distorted luma and SpEED chroma only when scored.
     const bool cpu_luma = !host_test || score;
     const bool gpu_luma = host_test || score;
     const bool chroma = score && s.on_gpu.contains(v1_speed);
@@ -648,8 +600,7 @@ void V1Scorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes&
     const std::size_t row_bytes = static_cast<std::size_t>(s.frame_width) * s.sample;
     const auto chroma_rows = static_cast<std::size_t>((s.frame_height + 1) / 2);
     const std::size_t chroma_bytes = static_cast<std::size_t>((s.frame_width + 1) / 2) * s.sample;
-    // Where the CPU writes: the engine's host memory for the software decoder's luma, and for the chroma planes
-    // (the source's U and V, then the test video's), asked for before the work is split between two threads.
+    // Query host-mapped destination pointers before splitting work across the two threads.
     std::uint8_t* plane = nullptr;
     std::uint32_t stride = 0;
     if (cpu_luma) {
@@ -659,16 +610,14 @@ void V1Scorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes&
     std::uint32_t chroma_stride = 0;
     if (chroma) {
         s.check(s.engine.chroma_staging(s.gpu, staging.data(), &chroma_stride), what);
-        // CUDA may lock memory that Vulkan mapped. A decoder that copies with Vulkan (AMD's) would import it into
-        // its own device, which Vulkan does not allow (VkImportMemoryHostPointerInfoEXT): its copies then failed.
+        // Pin only for CUDA decoders; Vulkan-based decoders (AMD) cannot import Vulkan-mapped host memory.
         if (gpu_decoder(gpu.backend()).cuda_copies) {
             s.pin_staging(staging, chroma_stride, chroma_rows, gpu);
         }
     }
     const std::size_t cpu_u = host_test ? 2 : 0;
     const std::size_t gpu_u = 2 - cpu_u;
-    // The decoder's luma copy on the GPU and chroma download each wait for its GPU before they return (NVIDIA's
-    // give the engine nothing to wait for): on the side thread, while this one copies the software decoder's planes.
+    // Overlap the GPU decoder's copy/download on the side thread with CPU plane copies here.
     std::uint64_t copied = 0;
     s.side->both(
         [&] {
@@ -784,8 +733,7 @@ V1Features V1Scorer::features() {
         }
         s.check(s.engine.features_v1(s.gpu, rows.data(), s.count), "Reading the features");
     }
-    // A column of `values`, `width` values per frame, at `column`, for the
-    // frames scored.
+    // Extracts `column` from a row-major `values` table of stride `width` for scored frames.
     const auto pick = [&result](const std::vector<double>& values, std::size_t width, std::size_t column) {
         std::vector<double> picked;
         picked.reserve(result.frames.size());
@@ -834,7 +782,7 @@ PairScores V1Scorer::finish() {
         return result;
     }
     const V1Features measured = features();
-    s.release_all();  // the engine has finished every frame
+    s.release_all();  // Engine has flushed all frames.
     result.by_metric.emplace_back(s.name, predict_v1(s.model, measured));
     result.frames = measured.frames;
     return result;

@@ -1,5 +1,4 @@
-// The window's colours by name, in each look, in light and dark and in a
-// contrast theme, and the charts'; and which look is asked for.
+// Named semantic, VML Modern, look, chart, and contrast-theme color tables.
 #include "theme.h"
 
 #include <QApplication>
@@ -32,8 +31,8 @@ namespace vml::app::theme {
 const std::map<QString, std::pair<QString, QString>> colours = {
     {"muted", {"#666666", "#a6a6a6"}},      // hints and secondary text
     {"faint", {"#888888", "#8c8c8c"}},      // n/a cells
-    {"dimmed", {"#999999", "#7a7a7a"}},     // a row's cells while it is not the one shown
-    {"run_line", {"#444444", "#c8c8c8"}},   // the per-video progress lines
+    {"dimmed", {"#999999", "#7a7a7a"}},     // unselected/inactive row cells
+    {"run_line", {"#444444", "#c8c8c8"}},   // per-video progress lines
     {"failed", {"#a03030", "#ff8a80"}},
     {"stale", {"#8a6d00", "#e6c35c"}},
     {"good", {"#207020", "#81c784"}},
@@ -41,36 +40,35 @@ const std::map<QString, std::pair<QString, QString>> colours = {
     {"banner_background", {"#fff3cd", "#4d4012"}},
     {"banner_border", {"#ffe08a", "#8f7623"}},
     {"banner_text", {"#3d3000", "#fff0c2"}},
-    {"link", {"#2a5db0", "#8ab4f8"}},       // a graph table heading that sorts
+    {"link", {"#2a5db0", "#8ab4f8"}},       // sortable graph table header
     {"link_selected", {"#12327a", "#c2d7ff"}},
-    // Behind the graph statistics' means, and the selected metric's.
+    // Statistics table mean column backgrounds (normal and selected metric).
     {"mean_tint", {"#f4f6fa", "#262a31"}},
     {"mean_selected", {"#cfe0fa", "#27406a"}},
-    // Behind a metric's best and worst score in the video table
-    // (Highlight best/worst scores).
+    // Best/worst score cell highlights in the Videos table.
     {"best", {"#c8e6c9", "#1e4d2b"}},
     {"worst", {"#ffcdd2", "#5c2328"}},
 };
 
 const std::map<QString, std::pair<QString, QString>> modern_colours = {
-    {"window", {"#f3f3f5", "#141416"}},         // the window behind the cards
-    {"card", {"#ffffff", "#252528"}},           // a group box, a table, a menu
-    {"card_alt", {"#f6f6f8", "#29292d"}},       // a table's every other row
-    {"inset", {"#f5f5f7", "#2a2a2e"}},          // a box inside a card, without an edge
-    {"raised", {"#ececf0", "#2e2e33"}},         // a button, a table's header, a toolbar
+    {"window", {"#f3f3f5", "#141416"}},         // window background behind cards
+    {"card", {"#ffffff", "#252528"}},           // group boxes, tables, menus
+    {"card_alt", {"#f6f6f8", "#29292d"}},       // alternating table rows
+    {"inset", {"#f5f5f7", "#2a2a2e"}},          // borderless inner box inside a card
+    {"raised", {"#ececf0", "#2e2e33"}},         // buttons, table headers, toolbars
     {"hover", {"#e2e2e8", "#37373d"}},
     {"pressed", {"#d6d6dd", "#2a2a2f"}},
-    {"field", {"#ffffff", "#1f1f22"}},          // a text box, a list to pick from
+    {"field", {"#ffffff", "#1f1f22"}},          // text inputs and combo boxes
     {"border", {"#dedee3", "#34343a"}},
-    {"border_strong", {"#c5c5cd", "#45454c"}},  // a control's own edge
+    {"border_strong", {"#c5c5cd", "#45454c"}},  // control borders
     {"text", {"#1d1d21", "#e8e8ea"}},
-    {"text_soft", {"#3c3c44", "#c4c4cc"}},      // headings of a table
-    {"text_muted", {"#5f5f69", "#a9a9b0"}},     // a tab not shown
+    {"text_soft", {"#3c3c44", "#c4c4cc"}},      // table headings
+    {"text_muted", {"#5f5f69", "#a9a9b0"}},     // inactive tabs
     {"disabled", {"#9a9aa3", "#75757d"}},
     {"scroll", {"#c0c0c8", "#4a4a52"}},
     {"danger", {"#b3261e", "#ff9a8f"}},
     {"danger_border", {"#e3a9a3", "#6b3530"}},
-    {"tile_edge", {"transparent", "transparent"}},  // a tile's edge: none where it is raised off its card
+    {"tile_edge", {"transparent", "transparent"}},  // tile border (none when contrasted by fill)
 };
 
 ColourSource& colour_source() {
@@ -80,24 +78,21 @@ ColourSource& colour_source() {
 
 namespace {
 
-// A look, one of Light's or of Dark's: VML Modern's colours, in part
-// replaced, and all there is to say of it (N_: translated where shown).
+// Color override pack for a light or dark look (N_ strings translated at display time).
 struct Look {
-    QString id;  // Settings' light_look or dark_look
+    QString id;  // Settings light_look or dark_look value
     bool dark;
     const char* name;
-    const char* tip = nullptr;         // what it is like: its button's tooltip
-    std::map<QString, QString> modern{};  // in place of modern_colours'
-    std::map<QString, QString> window{};  // in place of some of `colours`'
+    const char* tip = nullptr;            // look button tooltip
+    std::map<QString, QString> modern{};  // overrides for modern_colours
+    std::map<QString, QString> window{};  // overrides for `colours`
     std::optional<ChartColours> chart{};
-    std::optional<QColor> accent{};    // its own, used while no accent is chosen
-    const char* accent_tip = nullptr;  // whose that is, with one
+    std::optional<QColor> accent{};       // default accent when user chose none
+    const char* accent_tip = nullptr;     // tooltip for the look's default accent
 };
 
-// Mocha, in place of Modern's dark colours: a dark chocolate
-// brown behind lighter brown cards, cream text, after the Solar Dusk
-// palette (shadcn), whose amber is Mocha's accent (look_accent). The window
-// is a deep brown, not near-black, so that it reads as brown.
+// Mocha (dark): chocolate brown surfaces with cream text and amber accent,
+// inspired by the shadcn Solar Dusk palette.
 const std::map<QString, QString> mocha_colours = {
     {"window", "#1b130e"},
     {"card", "#251c16"},
@@ -118,9 +113,7 @@ const std::map<QString, QString> mocha_colours = {
     {"danger_border", "#7f2d2a"},
 };
 
-// name -> colour: Mocha's in place of a few of `colours`' dark ones, whose
-// blue would clash with its amber: Metric Graphs' statistics and their
-// sorting headings.
+// Warm-toned overrides for `colours` so graph links/stats harmonize with Mocha amber.
 const std::map<QString, QString> mocha_window_colours = {
     {"mean_tint", "#30241c"},
     {"mean_selected", "#6a4419"},
@@ -128,8 +121,7 @@ const std::map<QString, QString> mocha_window_colours = {
     {"link_selected", "#fde68a"},
 };
 
-// Dim: every one of Light's surfaces the same step darker (0.08 of OKLab's
-// lightness), for less glare; its text as Light's.
+// Dim (light): Light surfaces lowered by 0.08 OKLab lightness to reduce glare.
 const std::map<QString, QString> dim_colours = {
     {"window", "#d9d9db"}, {"card", "#e4e4e4"},  {"card_alt", "#dcdcde"}, {"inset", "#dbdbdd"},
     {"raised", "#d2d2d6"}, {"hover", "#c8c8ce"}, {"pressed", "#bcbcc3"},  {"field", "#e4e4e4"},
@@ -140,7 +132,7 @@ const std::map<QString, QString> dim_window_colours = {
     {"worst", "#e4b3b8"},     {"banner_background", "#e4d9b3"}, {"banner_border", "#e4c670"},
 };
 
-// Paper: Dim's step, warmed a little, as unbleached paper is.
+// Paper (light): Dim warmed slightly toward unbleached paper.
 const std::map<QString, QString> paper_colours = {
     {"window", "#ddd8d2"}, {"card", "#e9e4dc"},  {"card_alt", "#e0dbd5"}, {"inset", "#dfdad4"},
     {"raised", "#d6d1cd"}, {"hover", "#ccc8c5"}, {"pressed", "#c0bcbb"},  {"field", "#e9e4dc"},
@@ -151,16 +143,15 @@ const std::map<QString, QString> paper_window_colours = {
     {"worst", "#e8b3b0"},     {"banner_background", "#e9d8aa"}, {"banner_border", "#e8c564"},
 };
 
-// Desert: Windows 11's Desert contrast theme (hcwhite.theme), its
-// background, text, gray text and link, with dark edges as contrast themes
-// draw them, and its selection's burnt orange as the accent.
+// Desert (light): warm cream with high-contrast borders and burnt-orange accent,
+// modeled after Windows 11's Desert contrast theme (hcwhite.theme).
 const std::map<QString, QString> desert_colours = {
     {"window", "#fffaef"},     {"card", "#fffaef"},          {"card_alt", "#f7efde"}, {"inset", "#faf3e4"},
     {"raised", "#fffaef"},     {"hover", "#f2e6cc"},         {"pressed", "#e8d8b6"},  {"field", "#ffffff"},
     {"border", "#808080"},     {"border_strong", "#3d3d3d"}, {"text", "#202020"},     {"text_soft", "#3d3d3d"},
     {"text_muted", "#676767"}, {"disabled", "#676767"},      {"scroll", "#808080"},   {"danger", "#a4262c"},
     {"danger_border", "#a4262c"},
-    {"tile_edge", "#808080"},  // its tiles are its cards' colour: an edge, as a contrast theme draws one
+    {"tile_edge", "#808080"},  // visible tile border since tiles share the card fill
 };
 const std::map<QString, QString> desert_window_colours = {
     {"muted", "#676767"},         {"faint", "#676767"},         {"dimmed", "#808080"},
@@ -169,8 +160,8 @@ const std::map<QString, QString> desert_window_colours = {
     {"banner_border", "#903909"}, {"banner_text", "#202020"},
 };
 
-// Joker: plum surfaces, lavender-white text, a vivid green accent and
-// purple links, after the Dracula palette (MIT), warmed toward plum.
+// Joker (dark): warm plum surfaces, lavender-white text, vivid green accent,
+// and purple links, adapted from the MIT Dracula palette.
 const std::map<QString, QString> joker_colours = {
     {"window", "#1c1724"},        {"card", "#251e30"},       {"card_alt", "#2a2236"}, {"inset", "#2b2338"},
     {"raised", "#322940"},        {"hover", "#403552"},      {"pressed", "#201a29"},  {"field", "#18131f"},
@@ -183,11 +174,9 @@ const std::map<QString, QString> joker_window_colours = {
     {"link_selected", "#e0ccff"}, {"muted", "#ab9fbf"},     {"faint", "#ab9fbf"},
 };
 
-// Nitrate and Phosphor: sepia film noir, from one palette (cream #f8dbaf,
-// gold #c2a269, khaki #b39966, umber #584625, green-black #0c130b). Nitrate's
-// surfaces are the green-tinged black, cold shadow under warm cream text, as
-// an old print; Phosphor's a neutral near-black with umber edges and brighter
-// cream, for the most contrast. Both take the gold as their accent.
+// Nitrate and Phosphor (dark): sepia film-noir looks sharing a cream/gold
+// palette. Nitrate uses green-black shadows; Phosphor uses neutral near-black
+// with umber borders and brighter cream text for higher contrast.
 const std::map<QString, QString> nitrate_colours = {
     {"window", "#0a0f09"},        {"card", "#121810"},       {"card_alt", "#161c13"}, {"inset", "#171d14"},
     {"raised", "#1e2419"},        {"hover", "#2a2f22"},      {"pressed", "#0e130c"},  {"field", "#080c07"},
@@ -211,13 +200,9 @@ const std::map<QString, QString> phosphor_window_colours = {
     {"link_selected", "#ffffff"}, {"muted", "#c2a269"},     {"faint", "#c2a269"},
 };
 
-// The system colour each of Modern's colours is drawn in, in a contrast
-// theme (contrast_colour): modern_colours', colours' and the sheet's own
-// names. Surfaces are the background, edges and text the text, as Windows'
-// own controls draw them; what is disabled is gray text; what is pointed at
-// or selected the highlight with its text; links the link. The tints
-// (Metric Graphs' means, a video's best and worst scores, a banner, a
-// notice) are the background: a contrast theme has no tints.
+// Maps every modern_colours, colours, and stylesheet-only token to its Windows
+// contrast-theme SystemColours member. Tints collapse to `window` because
+// contrast themes omit translucent/tinted fills.
 using SystemColour = QColor SystemColours::*;
 const std::map<QString, SystemColour>& contrast_table() {
     static const std::map<QString, SystemColour> table = {
@@ -258,7 +243,7 @@ const std::map<QString, SystemColour>& contrast_table() {
         {"mean_selected", &SystemColours::window},
         {"best", &SystemColours::window},
         {"worst", &SystemColours::window},
-        // the sheet's own (sheet_own_names)
+        // stylesheet-only tokens (sheet_own_names)
         {"accent", &SystemColours::highlight},
         {"accent_text", &SystemColours::highlight_text},
         {"accent_hover", &SystemColours::highlight},
@@ -276,14 +261,14 @@ const std::map<QString, SystemColour>& contrast_table() {
     return table;
 }
 
-// Light's chart on `card`: its lines and text as Light's.
+// Standard light chart palette on a custom card background color.
 ChartColours light_chart_on(const QColor& card) {
     return {card, QColor(40, 40, 40), QColor(90, 90, 90), QColor(0, 0, 0, 40), QColor(120, 120, 120),
             QColor(120, 60, 200), QColor(40, 110, 230, 40)};
 }
 
-// The looks, Light's and then Dark's, in the order they are offered. Light
-// and Dark themselves replace nothing: Modern's own colours.
+// All available looks (light looks first, then dark looks). Plain "light" and
+// "dark" use modern_colours without overrides.
 const std::vector<Look>& looks() {
     static const std::vector<Look> all = {
         {.id = "light", .dark = false, .name = N_("Light")},
@@ -358,20 +343,19 @@ const std::vector<Look>& looks() {
     return all;
 }
 
-// The look called `id`; none where there is none.
+// Finds a look by ID, or returns nullptr.
 const Look* look_called(const QString& id) {
     const auto found = std::ranges::find(looks(), id, &Look::id);
     return found == looks().end() ? nullptr : &*found;
 }
 
-// `id` where it is one of Light's looks, or of Dark's, else Light or Dark
-// itself: a dark look for light would draw light in dark colours.
+// Validates that `id` matches `dark`, falling back to plain "light" or "dark".
 QString look_of(bool dark, const QString& id) {
     const Look* look = look_called(id);
     return look != nullptr && look->dark == dark ? id : dark ? QStringLiteral("dark") : QStringLiteral("light");
 }
 
-// The looks Settings asks for (apply_theme).
+// Currently configured light and dark look IDs.
 struct LooksAsked {
     QString light = QStringLiteral("light");
     QString dark = QStringLiteral("dark");
@@ -381,7 +365,7 @@ LooksAsked& looks_asked() {
     return asked;
 }
 
-// The look in use for `dark` (Settings' dark or light look).
+// Active Look for the given dark-mode state.
 const Look& look_for(bool dark) { return *look_called(dark ? looks_asked().dark : looks_asked().light); }
 
 }  // namespace
@@ -413,7 +397,7 @@ bool is_dark() {
         return false;
     }
     if (const std::optional<SystemColours>& system = colour_source().contrast) {
-        return system->window.lightness() < 128;  // the contrast theme's, whatever Settings asks for
+        return system->window.lightness() < 128;  // contrast theme dictates light/dark
     }
     const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
     if (scheme == Qt::ColorScheme::Dark) {
@@ -432,12 +416,12 @@ QColor accent_shown() {
     if (const std::optional<QColor> chosen = accent_chosen(is_dark())) {
         return *chosen;
     }
-    return system_accent();  // not the palette's alone: it may still have a look's
+    return system_accent();  // palette may still hold a previous look's accent
 }
 
 QString look() {
     if (in_contrast_theme()) {
-        return QStringLiteral("contrast");  // its colours alone, whichever looks are asked for
+        return QStringLiteral("contrast");  // contrast theme overrides any selected look
     }
     return is_dark() ? looks_asked().dark : looks_asked().light;
 }
@@ -468,7 +452,7 @@ QPixmap look_swatch(const QString& name, int size) {
         const auto& pair = modern_colours.at(QString::fromLatin1(key));
         return QColor(look != nullptr && look->dark ? pair.second : pair.first);
     };
-    // The square at the left, a gap after it for the text beside it.
+    // Draw the square card on the left, leaving a trailing gap before the label.
     const int gap = std::max(4, size / 3);
     const qreal ratio = qApp != nullptr ? qApp->devicePixelRatio() : 1.0;
     QPixmap swatch(QSize(size + gap, size) * ratio);
@@ -491,9 +475,9 @@ QPixmap look_swatch(const QString& name, int size) {
 
 QColor color(const char* name, std::optional<bool> dark) {
     const QString key = QString::fromUtf8(name);
-    if (!dark) {  // the window's own colours, in its look
+    if (!dark) {  // resolve using active contrast theme or look
         if (const std::optional<SystemColours>& system = colour_source().contrast) {
-            (void)colours.at(key);  // a name only colours has, as without a contrast theme
+            (void)colours.at(key);  // validate key exists in `colours`
             return contrast_colour(name, *system);
         }
         const Look& look = look_for(is_dark());
@@ -509,8 +493,7 @@ QColor readable(const QColor& series_colour) {
     if (is_dark()) {
         return series_colour.lighter(150);
     }
-    // A pale colour (the color-blind palette's yellow) darkened on a light
-    // background, where it hardly reads as text.
+    // Darken pale series colors (such as yellow) so they stay legible on light cards.
     const int luma = (299 * series_colour.red() + 587 * series_colour.green() + 114 * series_colour.blue()) / 1000;
     return luma > 170 ? series_colour.darker(170) : series_colour;
 }
@@ -519,8 +502,7 @@ QColor selected_column() {
     if (in_contrast_theme()) {
         return color("mean_selected");
     }
-    // As the style sheet's accent_tint (26% dark, 20% light), laid on the
-    // mean columns' tint so that the cell stays opaque.
+    // Blend accent over `mean_tint` (30% dark, 24% light) so the cell stays opaque.
     const QColor base = color("mean_tint");
     const QColor accent = accent_shown();
     const double share = is_dark() ? 0.30 : 0.24;
@@ -531,7 +513,7 @@ QColor selected_column() {
 }
 
 ChartColours chart_colours(std::optional<bool> dark) {
-    if (!dark) {  // the window's own colours, in its look
+    if (!dark) {  // resolve using active contrast theme or look
         if (const std::optional<SystemColours>& system = colour_source().contrast) {
             return contrast_chart_colours(*system);
         }
@@ -561,8 +543,7 @@ ChartColours export_chart_colours(const std::string& palette, const std::string&
     if (chosen_text.isValid()) {
         exported.text = chosen_text;
     }
-    // The axes part way from the background to the text, as the palettes'
-    // are; the grid the text, faint, as theirs is.
+    // Derive axis (60% blend toward text) and faint grid from custom colors.
     const auto mix = [](const QColor& from, const QColor& to, double share) {
         return QColor::fromRgbF(static_cast<float>(from.redF() + (to.redF() - from.redF()) * share),
                                 static_cast<float>(from.greenF() + (to.greenF() - from.greenF()) * share),
@@ -606,7 +587,7 @@ std::optional<QColor> accent_of(const std::string& colour) {
 }
 
 QColor text_on(const QColor& colour) {
-    // WCAG's relative luminance; the text that contrasts more.
+    // Pick whichever text color has the higher WCAG 2.x contrast ratio.
     const auto linear = [](float channel) {
         return channel <= 0.04045F ? channel / 12.92F : std::pow((channel + 0.055F) / 1.055F, 2.4F);
     };
@@ -620,7 +601,7 @@ QColor text_on(const QColor& colour) {
 QColor modern_colour(const char* name, bool dark) {
     const QString key = QString::fromUtf8(name);
     if (const std::optional<SystemColours>& system = colour_source().contrast) {
-        (void)modern_colours.at(key);  // a name only modern_colours has, as without a contrast theme
+        (void)modern_colours.at(key);  // validate key exists in modern_colours
         return contrast_colour(name, *system);
     }
     const Look& look = look_for(dark);
@@ -638,8 +619,7 @@ QColor contrast_colour(const char* name, const SystemColours& system) {
 }
 
 ChartColours contrast_chart_colours(const SystemColours& system) {
-    // The grid gray text, faint; Metric Graphs' frame range the highlight,
-    // faint; the difference of two lines the link colour.
+    // Faint gray grid, faint highlight range, and link color for difference bands.
     QColor grid = system.gray_text;
     grid.setAlpha(110);
     QColor range = system.highlight;
@@ -673,7 +653,7 @@ void apply_theme(const QString& theme, const QString& light_look, const QString&
     if (QGuiApplication::instance() == nullptr) {
         return;
     }
-    // "mocha", from before there were looks, is Dark in Mocha's look.
+    // Legacy "mocha" theme maps to dark mode with the Mocha look.
     const Qt::ColorScheme scheme = theme == "light"                     ? Qt::ColorScheme::Light
                                    : theme == "dark" || theme == "mocha" ? Qt::ColorScheme::Dark
                                                                         : Qt::ColorScheme::Unknown;
@@ -681,8 +661,8 @@ void apply_theme(const QString& theme, const QString& light_look, const QString&
     looks_asked().light = look_of(false, light_look);
     looks_asked().dark = look_of(true, theme == "mocha" ? theme : dark_look);
     QGuiApplication::styleHints()->setColorScheme(scheme);
-    // A look for another is no change of scheme, so nothing tells the
-    // window: its palette and sheet are set here.
+    // Switching looks within the same light/dark scheme does not emit a Qt
+    // colorScheme change, so refresh explicitly.
     if (looks_key() != looks_before) {
         refresh();
     }

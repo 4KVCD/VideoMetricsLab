@@ -22,9 +22,7 @@ constexpr int export_row_padding = 6;
 
 QPixmap export_image(QPixmap chart, const QString& title, const ExportTable& table, const QFont& font,
                      const theme::ChartColours& colours, std::span<const ExportKey> keys) {
-    // The chart comes in the screen's pixels (twice its size on a Retina
-    // display); the title, legend and table are drawn at the same scale, in
-    // the same units, or their text would be half the size of its labels.
+    // Match `chart`'s device pixel ratio so title and table text scale identically to axis labels.
     const double ratio = std::max(1.0, chart.devicePixelRatio());
     chart.setDevicePixelRatio(ratio);
     const int chart_width = static_cast<int>(std::lround(chart.width() / ratio));

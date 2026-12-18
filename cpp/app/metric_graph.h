@@ -1,6 +1,5 @@
-// A metric's graph made from results alone: a result's line on it, and the
-// picture of several lines that an export holds (graph_bundle.h), drawn
-// without the Metric Graphs tab.
+// Standalone metric chart and series construction from ComparisonResults,
+// shared between Metric Graphs and off-tab graph exports (graph_bundle.h).
 #pragma once
 
 #include <QPixmap>
@@ -25,58 +24,49 @@
 
 namespace vml::app {
 
-// Where a frame scored +infinity (XPSNR or PSNR-HVS-M found no difference:
-// MetricDefinition::can_be_infinite) is drawn: above every real score, or a
-// perfect frame would dip below merely good ones. For drawing only: the
-// scores, statistics, readout and exports keep infinity.
+// Plot stand-in Y value for +infinity frames (e.g. identical XPSNR/PSNR-HVS-M
+// frames) so they appear above finite scores instead of dropping off the chart.
+// Used for plotting only; stats, readouts, and exports keep +infinity.
 inline constexpr double infinity_plot_db = 123.0;
 
-// A result's line on a metric's graph: as the chart draws it, and its
-// statistics and points. Its look and label are for the caller to set.
+// Plottable series + statistics/points for one result on one metric (caller sets look/label).
 struct MetricLine {
     ChartSeries drawn;
     MetricCurve curve;
 };
-// The line of `result` for `metric`: its frames' scores, or a whole-video
-// metric's seconds. None where it has neither.
+// Build a MetricLine from `result` for `metric` (per-frame or per-second timeline), or nullopt if absent.
 std::optional<MetricLine> metric_line(const std::shared_ptr<const ComparisonResult>& result,
                                       const MetricDefinition& metric);
 
-// The name of a metric's value axis; a lower-is-better metric's says so.
+// Y-axis title for `metric` (appends "(lower is better)" when lower scores are better).
 QString axis_title(const MetricDefinition& metric);
-// An empty chart for the metric's lines. A lower-is-better metric's is drawn
-// upside down (0 at the top), so that a better encode sits higher on every
-// graph, and its bad frames hang down as dips, as VMAF's do.
+// Create an empty ChartWidget for `metric`. Lower-is-better metrics invert the
+// Y axis (0 at top) so higher always means better and bad frames dip downward.
 std::unique_ptr<ChartWidget> metric_chart(const MetricDefinition& metric);
 
-// The name of a result's line: `name`, or without one the test video's, and
-// " (without film grain)" where the video was scored without the film grain
-// its stream asks for: its scores are not those of the video viewers see. A
-// film grain twin's name ("film [without film grain]") says so already.
+// Display label for `result`, appending " (without film grain)" if scored
+// without its stream's grain (unless already suffixed as a film-grain twin).
 QString line_label(const ComparisonResult& result, const QString& name);
-// The video a result's line takes its look from (VideoColors): the recorded
-// test video, but the real file for a scale direction companion (the test
-// video it compares the other way), which shares that video's look.
+// Path used to look up line colour in VideoColors: the real media file for
+// scale-direction companions so both directions share one colour.
 std::filesystem::path color_path(const ComparisonResult& result);
 
-// A video of an export, as its graphs show it: its look and label taken when
-// the export starts, whatever the window changes meanwhile.
+// Snapshot of a video's result, label, and visual style captured when an export starts.
 struct ExportedVideo {
     std::shared_ptr<const ComparisonResult> result;
     QString label;
     VideoLook look;
 };
 
-// An export's graphs of one metric after another, each video's and all of
-// them together. A video's line is made once, at the first picture it is in.
+// Renders exported metric graph images (per-video and combined), caching each
+// video's MetricLine on first use.
 class ExportedGraphs {
 public:
-    // Drawn `size` large, in `colours`, the lines `line_width` wide.
     ExportedGraphs(std::vector<ExportedVideo> videos, QSize size, theme::ChartColours colours, double line_width);
 
-    // The graph of `metric` with the videos of `shown` (places in the list),
-    // its title above it and their statistics under it. On the window's
-    // thread: at 175 % scaling, Windows draws text differently on another.
+    // Render `metric` for the video indices in `shown` with title and stats
+    // table. Must run on the UI thread (Windows text metrics at 175% DPI differ
+    // on worker threads).
     QPixmap draw(const MetricDefinition& metric, std::span<const std::size_t> shown);
 
 private:

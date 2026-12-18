@@ -16,15 +16,11 @@ namespace vml {
 
 namespace {
 
-// Where numpy's .npy files align their data (numpy.lib.format.ARRAY_ALIGN),
-// and the room numpy leaves in a header for the growing axis's length to
-// grow (GROWTH_AXIS_MAX_DIGITS).
+// NumPy .npy format constants (ARRAY_ALIGN and GROWTH_AXIS_MAX_DIGITS in numpy.lib.format).
 constexpr std::size_t array_align = 64;
 constexpr std::size_t growth_axis_max_digits = 21;
 
-// The code points of UTF-8 text. A byte that does not start a well-formed
-// sequence stands for itself (the text the app writes is ASCII: its JSON
-// escapes every other character).
+// Decodes UTF-8 into Unicode code points (invalid bytes pass through as-is).
 std::vector<std::uint32_t> code_points(std::string_view utf8) {
     std::vector<std::uint32_t> codes;
     for (std::size_t i = 0; i < utf8.size();) {
@@ -61,7 +57,7 @@ NpyArray little_endian_array(std::string descr, std::vector<std::size_t> shape, 
     return array;
 }
 
-// The value of `bytes` little-endian bytes at `at`, as the type `T`.
+// Decodes a little-endian value of type `T` from `at`.
 template <typename T>
 T little_endian_value(const char* at) {
     unsigned char bytes[sizeof(T)];
@@ -82,9 +78,7 @@ std::size_t item_count(const std::vector<std::size_t>& shape) {
     return count;
 }
 
-// An .npy header's text, as numpy's _write_array_header makes it: the keys
-// in order, each value as Python's repr() writes it, and room for the
-// growing axis's length.
+// Formats the Python dict header for an .npy file, matching numpy._write_array_header.
 std::string header_text(const NpyArray& array) {
     std::string shape = "(";
     for (std::size_t i = 0; i < array.shape.size(); ++i) {
@@ -99,12 +93,10 @@ std::string header_text(const NpyArray& array) {
     return header;
 }
 
-// An array as an .npy file of format version 1.0, as numpy writes one: the
-// header padded with spaces and ended with a newline, so that the data
-// starts at a multiple of 64 bytes.
+// Serializes `array` as a v1.0 .npy payload padded so data starts on a 64-byte boundary.
 std::string npy_bytes(const NpyArray& array) {
     const std::string header = header_text(array);
-    const std::size_t length = header.size() + 1;  // with the newline
+    const std::size_t length = header.size() + 1;  // Include trailing newline.
     const std::size_t padding = array_align - ((8 + 2 + length) % array_align);
     const std::size_t stored = length + padding;
     std::string bytes = "\x93NUMPY";
@@ -119,8 +111,7 @@ std::string npy_bytes(const NpyArray& array) {
     return bytes;
 }
 
-// Reads the Python literal of an .npy header: a dict of 'descr' (a string),
-// 'fortran_order' (a bool) and 'shape' (a tuple of integers).
+// Minimal parser for .npy Python-dict headers ({'descr', 'fortran_order', 'shape'}).
 class HeaderReader {
 public:
     explicit HeaderReader(std::string_view text) : text_(text) {}
@@ -168,9 +159,7 @@ public:
         if (!has_descr || !has_shape) {
             return std::nullopt;
         }
-        // C and Fortran order are the same for the one-dimensional arrays the
-        // app saves; a matrix in Fortran order is not one. Asked here: numpy
-        // writes fortran_order before shape.
+        // Reject multi-dimensional Fortran-order arrays (checked here because numpy writes fortran_order before shape).
         if (fortran_order && array.shape.size() > 1) {
             return std::nullopt;
         }
@@ -246,7 +235,7 @@ private:
     std::size_t at_ = 0;
 };
 
-// The size of one item of a type the app reads, or 0 for another type.
+// Returns byte size per element for supported .npy dtypes (<i/<u/<f/<U), or 0 if unsupported.
 std::size_t item_size(const std::string& descr) {
     if (descr.size() < 3 || (descr[0] != '<' && descr[0] != '|' && descr[0] != '=')) {
         return 0;
@@ -269,7 +258,7 @@ std::size_t item_size(const std::string& descr) {
     return known ? bytes : 0;
 }
 
-// An .npy file's array, or nothing if it is not one the app can read.
+// Parses an .npy v1/v2/v3 buffer into an NpyArray, or nullopt if invalid/unsupported.
 std::optional<NpyArray> parse_npy(std::string_view bytes) {
     if (bytes.size() < 10 || bytes.substr(0, 6) != "\x93NUMPY") {
         return std::nullopt;
@@ -327,7 +316,7 @@ NpyArray npy_float64_scalar(double value) { return little_endian_array("<f8", {}
 NpyArray npy_text(std::string_view utf8) {
     std::vector<std::uint32_t> codes = code_points(utf8);
     if (codes.empty()) {
-        codes.push_back(0);  // numpy's '<U1' of an empty string
+        codes.push_back(0);  // NumPy encodes empty strings as '<U1' with a single null code point.
     }
     return little_endian_array("<U" + std::to_string(codes.size()), {}, codes.data(), codes.size());
 }
@@ -398,7 +387,7 @@ std::optional<std::map<std::string, NpyArray>> read_npz(const std::filesystem::p
         }
         const std::string name = stat.m_filename;
         if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".npy") != 0) {
-            continue;  // not an array: no saved score has one
+            continue;  // Ignore non-.npy archive entries.
         }
         std::size_t size = 0;
         void* bytes = mz_zip_reader_extract_to_heap(&zip, index, &size, 0);

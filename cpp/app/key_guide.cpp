@@ -19,7 +19,7 @@ namespace vml::app {
 
 namespace {
 
-// The text sizes tried, largest first, as multiples of the window's font.
+// Candidate font scale factors tried from largest to smallest in fit().
 constexpr std::array scales{1.8, 1.5, 1.25, 1.0, 0.8};
 
 QFont scaled(const QFont& font, double factor) {
@@ -70,15 +70,14 @@ KeyGuide::KeyGuide(QWidget* parent) : QFrame(parent) {
         set_scale(scale_ != 0 ? scale_ : scales.front());
         show_look();
         if (room_.isValid()) {
-            scale_ = 0;  // fitted again to the room it has
+            scale_ = 0;  // Force re-fit for updated shortcut labels.
             fit(room_);
         }
     });
 }
 
 void KeyGuide::build_rows() {
-    // Clearing a layout deletes only its own items: each row's caps are a
-    // layout of their own, emptied too.
+    // Delete both top-level items and nested per-row keycap layouts.
     while (QLayoutItem* item = grid_->takeAt(0)) {
         if (QLayout* inner = item->layout()) {
             while (QLayoutItem* cap = inner->takeAt(0)) {
@@ -105,12 +104,9 @@ void KeyGuide::set_themed(bool themed) {
 }
 
 void KeyGuide::show_look() {
-    // A style sheet set here changes the palette too: that change is this
-    // one's, not the theme's (changeEvent), and would come back here forever.
+    // Guard against PaletteChange recursion triggered by setStyleSheet().
     const QScopedValueRollback restyling(restyling_, true);
-    // On the video's black screen: light on black. In the theme's colours:
-    // the palette's (re-read as it changes, changeEvent), so that the guide
-    // looks like the window's other controls in each interface and theme.
+    // Use theme palette colors when empty, or high-contrast light-on-dark over video surround.
     if (themed_) {
         setStyleSheet(QStringLiteral("#keyGuide { background: palette(base); border: 1px solid palette(mid); "
                                      "border-radius: 12px; }"));
@@ -129,12 +125,12 @@ void KeyGuide::show_look() {
     }
 }
 
-// A row: its keys, drawn as keys, next to what they do.
+// Adds a grid row with right-aligned keycaps next to their action label.
 void KeyGuide::add_row(int row, const std::vector<QString>& keys, const QString& action) {
     auto* caps = new QHBoxLayout;
     caps->setSpacing(8);
-    caps->addStretch(1);  // the keys next to what they do, in either direction
-    // In the keyboard's order whichever way the text runs: ← left of →.
+    caps->addStretch(1);
+    // Keep physical left-to-right key order (← before →) even in RTL layouts.
     std::vector<QString> in_order = keys;
     if (QGuiApplication::isRightToLeft()) {
         std::reverse(in_order.begin(), in_order.end());
@@ -153,7 +149,7 @@ void KeyGuide::add_row(int row, const std::vector<QString>& keys, const QString&
 
 void KeyGuide::fit(QSize room) {
     if (room == room_ && scale_ != 0) {
-        return;  // as fitted: the messages change as the frames are stepped through
+        return;  // Already fitted for this size.
     }
     room_ = room;
     for (const double scale : scales) {
@@ -170,10 +166,10 @@ void KeyGuide::fit(QSize room) {
 void KeyGuide::changeEvent(QEvent* event) {
     QFrame::changeEvent(event);
     if (event->type() == QEvent::FontChange) {
-        scale_ = 0;  // the window's text size changed: every size again
+        scale_ = 0;  // Re-evaluate scale after window font changes.
         fit(room_);
     } else if (event->type() == QEvent::PaletteChange && themed_ && !restyling_) {
-        show_look();  // the theme changed: its colours again
+        show_look();  // Reapply themed stylesheet after palette change.
     }
 }
 
@@ -182,8 +178,7 @@ void KeyGuide::set_scale(double scale) {
     QFont key_font = scaled(font(), scale);
     key_font.setWeight(QFont::Medium);
     const QFont action_font = scaled(font(), scale);
-    // The keys square, and Space three keys wide; the gaps in step with the
-    // text.
+    // Square keycaps for single chars, 3x wide for multi-char keys (e.g. Space).
     const int side = static_cast<int>(std::lround(QFontMetrics(key_font).height() * 1.4)) + 6;
     for (QLabel* key : keys_) {
         key->setFont(key_font);

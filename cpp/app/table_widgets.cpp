@@ -51,9 +51,8 @@ namespace vml::app {
 namespace {
 
 constexpr int indicator_margin = 4;
-// The fill column's narrowest, in characters: with many columns shown the
-// table scrolls sideways rather than squeeze it further (a file name of 24
-// characters stays readable).
+// Minimum width for the fill column in average characters; narrower viewports
+// scroll horizontally rather than cramping file names.
 constexpr int min_fill_characters = 24;
 
 }  // namespace
@@ -95,9 +94,8 @@ void CheckableHeaderView::paintSection(QPainter* painter, const QRect& rect, int
 QSize CheckableHeaderView::sectionSizeFromContents(int logical_index) const {
     QSize size = QHeaderView::sectionSizeFromContents(logical_index);
     if (checked_.contains(logical_index)) {
-        // Qt's size hint knows only the centred text, not the checkbox painted
-        // over its left edge: room on both sides, so that at its default width
-        // the label cannot overlap the checkbox.
+        // Qt's size hint only measures the centered text, not our left-aligned
+        // checkbox; add symmetric padding so the label never overlaps it.
         const int indicator = style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this);
         size.setWidth(size.width() + 2 * (indicator + indicator_margin));
     }
@@ -123,17 +121,14 @@ void CheckableHeaderView::mousePressEvent(QMouseEvent* event) {
     if (toggle_at(event->position().toPoint())) {
         return;
     }
-    // Anywhere else in the section is an ordinary header click: dragging the
-    // edge to resize the column, or sorting. A click anywhere in the section
-    // must not toggle: every near miss of the checkbox would quietly change
-    // what the next run calculates.
+    // Clicks outside the checkbox fall through to normal header behavior (resize
+    // or sort) so near-misses do not accidentally toggle metrics.
     QHeaderView::mousePressEvent(event);
 }
 
 void CheckableHeaderView::mouseDoubleClickEvent(QMouseEvent* event) {
-    // Windows sends a quick second click as a double-click with no second
-    // press: on a checkbox it toggles it again, as a QCheckBox's does, and
-    // is no double-click on the heading (which sorts, as a click does).
+    // Windows sends a rapid second click as a double-click without a press;
+    // toggle the checkbox again rather than letting it trigger a header sort.
     if (toggle_at(event->position().toPoint())) {
         return;
     }
@@ -142,25 +137,18 @@ void CheckableHeaderView::mouseDoubleClickEvent(QMouseEvent* event) {
 
 // ------------------------------------------------------------- FrozenColumnsView
 
-// freeze_leading_columns' view: the table's leading columns again, over the
-// table's own, in the strip of those columns (frozen_strip). It is a child of
-// the table's viewport, not a sibling over it: Qt scrolls a widget by moving
-// its pixels (a blit) only while no sibling lies over it, and otherwise
-// redraws only what no opaque sibling covers, which for a sibling as large as
-// the viewport is nothing: the cells on screen would go stale. Its heading is
-// a FrozenHeader of its own, over the table's header.
+// Overlay QTableView for freeze_leading_columns(), covering only the frozen
+// leading strip (`frozen_strip`). Parented to the table's viewport rather than
+// as a sibling: Qt only uses fast pixel-blit scrolling when no opaque sibling
+// overlaps the viewport, and an opaque sibling covering the viewport suppresses
+// repaints and leaves cells stale. Its heading is a separate FrozenHeader.
 //
-// It only shows: whatever is done over it (presses, mouse moves, the wheel,
-// a context menu, a tooltip) is passed on to the table, at the same place in
-// the table's viewport, and the table then finds the cell drawn here
-// (indexAt, visualRect). One view then holds the selection's anchor, the
-// pressed cell and the drag, wherever the user clicks. Its own hover stays
-// its own, for the cells it draws; a mouse move passed on brings the table's.
-// Drags and drops it does not take at all: Qt hands them to the first widget
-// under the mouse that takes them, the table, at its own coordinates. Passed
-// on, they came straight back: Qt sends a drag's moves and its drop to the
-// widget that took its start, which was this view, and the app overflowed
-// its stack and closed.
+// Display-only: mouse, wheel, context-menu, and tooltip events are forwarded to
+// the main table's viewport in its coordinates so one view owns selection
+// anchors, presses, and drags. Drag-and-drop is intentionally disabled here so
+// Qt routes drags directly to the table; forwarding drag events caused infinite
+// recursion and stack overflow because Qt routes subsequent drag moves back to
+// whichever widget accepted dragEnter.
 class FrozenColumnsView : public QTableView {
 public:
     explicit FrozenColumnsView(FillColumnTable& table) : QTableView(table.viewport()), table_(table) {}
@@ -176,7 +164,7 @@ protected:
                 QMouseEvent moved(mouse->type(), to_table(mouse->position()), mouse->scenePosition(),
                                   mouse->globalPosition(), mouse->button(), mouse->buttons(), mouse->modifiers(),
                                   mouse->pointingDevice());
-                moved.setTimestamp(mouse->timestamp());  // double-clicks are told by it
+                moved.setTimestamp(mouse->timestamp());  // preserved for double-click detection
                 return pass_on(event, moved);
             }
             case QEvent::Wheel: {
@@ -210,12 +198,11 @@ protected:
     }
 
 private:
-    // A point on this view's viewport, on the table's.
+    // Converts a point from this viewport to the main table's viewport.
     QPointF to_table(QPointF position) const { return position + viewport()->mapTo(table_.viewport(), QPoint()); }
     QPoint to_table(QPoint position) const { return position + viewport()->mapTo(table_.viewport(), QPoint()); }
 
-    // Sends `moved`, the table's copy of `event`, to the table's viewport,
-    // and gives `event` its answer.
+    // Forwards the translated event to the main table's viewport and mirrors its accepted state.
     bool pass_on(QEvent* event, QEvent& moved) {
         QCoreApplication::sendEvent(table_.viewport(), &moved);
         event->setAccepted(moved.isAccepted());
@@ -227,18 +214,16 @@ private:
 
 namespace {
 
-// The frozen columns' heading, over the table's header at frozen_'s strip.
-// It draws the sort arrow of the table's own header (which the sorting sets).
-// A child of the table, like the header itself, not of the header's
-// viewport: that one is scrolled outside of scrollContentsBy too.
+// Overlay header drawn over the table's horizontal header for frozen columns,
+// mirroring the main header's sort indicator. Parented to the table (not the
+// header viewport, which scrolls outside scrollContentsBy).
 class FrozenHeader : public QHeaderView {
 public:
     FrozenHeader(const QTableView& table, QWidget* parent) : QHeaderView(Qt::Horizontal, parent), table_(table) {}
 
 protected:
-    // Some styles (Windows 11's) draw header sections see-through, over the
-    // table's base; the table's own scrolled heading lies under this one, so
-    // fill the base first or its text shows through.
+    // Some styles (e.g. Windows 11) paint translucent header sections; fill with
+    // the table's base brush first so scrolled header text underneath does not bleed through.
     void paintEvent(QPaintEvent* event) override {
         {
             QPainter painter(viewport());
@@ -253,7 +238,7 @@ protected:
         if (!header->isSortIndicatorShown() || header->sortIndicatorSection() != logical_index) {
             option->sortIndicator = QStyleOptionHeader::None;
         } else {
-            // As QHeaderView draws its own.
+            // Match QHeaderView's sort-arrow orientation.
             option->sortIndicator = header->sortIndicatorOrder() == Qt::AscendingOrder ? QStyleOptionHeader::SortDown
                                                                                          : QStyleOptionHeader::SortUp;
         }
@@ -271,7 +256,7 @@ FillColumnTable::FillColumnTable(int rows, int columns, int fill_column, std::ve
                                  QWidget* parent)
     : QTableWidget(rows, columns, parent), fill_column_(fill_column), other_columns_(std::move(other_columns)) {
     connect(horizontalHeader(), &QHeaderView::sectionResized, this, &FillColumnTable::on_section_resized);
-    // Tab leaves the table for the next control; the arrows move between its cells.
+    // Let Tab move focus to the next widget instead of stepping between cells.
     setTabKeyNavigation(false);
 }
 
@@ -279,7 +264,7 @@ void FillColumnTable::select_row_if_none_is(int row) {
     if (row < 0 || row >= rowCount() || selectionModel()->hasSelection()) {
         return;
     }
-    // The current cell in the first column shown, where the keyboard goes on.
+    // Place the current cell in the first visible column for keyboard navigation.
     int column = 0;
     while (column < columnCount() - 1 && isColumnHidden(column)) {
         ++column;
@@ -309,9 +294,9 @@ void FillColumnTable::keep_a_row_selected() {
                                      : rows.front().row();
             return;
         }
-        // Once control is back in the event loop, not here: rows are removed
-        // one by one (removeRow) while their owner's own list of them is
-        // still being changed, and a row selected now would be read from it.
+        // Defer re-selection to the event loop: owners remove rows one by one
+        // while mutating their backing list, so selecting synchronously would
+        // read half-updated state.
         if (!reselect_pending_) {
             reselect_pending_ = true;
             QMetaObject::invokeMethod(this, [this] {
@@ -325,8 +310,8 @@ void FillColumnTable::keep_a_row_selected() {
 }
 
 void FillColumnTable::mousePressEvent(QMouseEvent* event) {
-    // Where there is no row: nothing, rather than no row selected (Qt clears
-    // the selection there), and no drag to select from there.
+    // Ignore clicks on empty viewport space so Qt does not clear the selection
+    // or start a rubber-band drag from outside any row.
     if (keeps_a_row_ && rowCount() > 0 && !indexAt(event->position().toPoint()).isValid()) {
         event->accept();
         return;
@@ -335,14 +320,13 @@ void FillColumnTable::mousePressEvent(QMouseEvent* event) {
 }
 
 void FillColumnTable::setHorizontalHeader(QHeaderView* header) {
-    // A new header does not have the connection the constructor made to the
-    // old one; without it, the fill column would stop following the other
-    // columns' resizing.
+    // Reconnect sectionResized on the replacement header so the fill column
+    // continues tracking column resizes.
     QTableWidget::setHorizontalHeader(header);
     connect(header, &QHeaderView::sectionResized, this, &FillColumnTable::on_section_resized);
     if (frozen_ != nullptr) {
         watch_sort_arrow(header);
-        frozen_header_->raise();  // over the new header too
+        frozen_header_->raise();  // keep above the replacement header
         place_frozen_view();
     }
 }
@@ -394,7 +378,7 @@ void FillColumnTable::set_drop_line(std::optional<int> row) {
         drop_line_ = row;
         viewport()->update();
         if (frozen_ != nullptr) {
-            frozen_->viewport()->update();  // the line runs under frozen_ too
+            frozen_->viewport()->update();  // drop line spans the frozen columns too
         }
     }
 }
@@ -442,9 +426,8 @@ void FillColumnTable::dropEvent(QDropEvent* event) {
         }
         std::sort(rows.begin(), rows.end());
         const int target = insertion_row(event);
-        // Reported as a copy (a drag from this table offers both), because on
-        // a move, Qt's drag would delete the dragged rows itself. A drag that
-        // offers only a move is turned down.
+        // Report CopyAction rather than MoveAction so Qt's internal drag handler
+        // does not delete the dragged rows itself; reject move-only drags.
         event->setDropAction(Qt::CopyAction);
         if (event->dropAction() != Qt::CopyAction) {
             event->ignore();
@@ -457,10 +440,9 @@ void FillColumnTable::dropEvent(QDropEvent* event) {
     const QStringList files = dropped_files(event->mimeData());
     event->setDropAction(Qt::CopyAction);
     event->accept();
-    // Said once the drop has returned: what the files start may ask a
-    // question ("Already added"), and one opened while the system's drag
-    // and drop is still running opened at the window's corner, not centred
-    // over it (issue #202).
+    // Emit queued after dropEvent returns: handlers may show a dialog (e.g.
+    // "Already added"), which mispositions at the window corner if opened while
+    // the OS drag-and-drop loop is still active (issue #202).
     QMetaObject::invokeMethod(this, [this, files] { emit filesDropped(files); }, Qt::QueuedConnection);
 }
 
@@ -485,7 +467,7 @@ void FillColumnTable::paint_drop_line(QWidget* port) const {
     painter.drawLine(0, y, port->width(), y);
 }
 
-// frozen_ draws the current cell's focus frame while the table has the focus.
+// Repaint the frozen overlay so its focus frame tracks the table's focus state.
 void FillColumnTable::focusInEvent(QFocusEvent* event) {
     QTableWidget::focusInEvent(event);
     if (frozen_ != nullptr) {
@@ -501,8 +483,7 @@ void FillColumnTable::focusOutEvent(QFocusEvent* event) {
 }
 
 void FillColumnTable::on_section_resized(int logical_index, int /*old_size*/, int new_size) {
-    // A frozen column's width, the fill column's included, is frozen_'s and
-    // its heading's too, and moves the edge of its strip.
+    // Sync resized frozen columns to the overlay view and header, then reposition.
     if (frozen_ != nullptr && is_frozen(logical_index)) {
         frozen_->setColumnWidth(logical_index, new_size);
         if (frozen_header_->sectionSize(logical_index) != new_size) {
@@ -514,7 +495,7 @@ void FillColumnTable::on_section_resized(int logical_index, int /*old_size*/, in
         return;
     }
     if (logical_index == fill_column_) {
-        fill_column_user_width_ = new_size;  // a manual drag of the fill column's own edge
+        fill_column_user_width_ = new_size;  // record user-dragged width of the fill column
         return;
     }
     recalculate_fill_column();
@@ -539,45 +520,42 @@ void FillColumnTable::recalculate_fill_column() {
 
 void FillColumnTable::freeze_leading_columns(int count) {
     if (frozen_ != nullptr || count <= 0) {
-        return;  // once
+        return;  // initialize once
     }
     frozen_count_ = count;
     auto* view = new FrozenColumnsView(*this);
     frozen_ = view;
-    view->setObjectName(QStringLiteral("frozenColumns"));  // VML Modern draws it without the table's border
-    view->horizontalHeader()->hide();                       // frozen_header_ is its heading
-    // Opaque, as the viewport under it is: Qt then moves it by moving its
-    // pixels too (scrollContentsBy).
+    view->setObjectName(QStringLiteral("frozenColumns"));  // omits table border in VML Modern stylesheet
+    view->horizontalHeader()->hide();                       // replaced by frozen_header_
+    // Keep opaque like the main viewport so Qt can blit-scroll it.
     view->setAutoFillBackground(true);
-    // The table's rows, selection and cell painting.
+    // Share the main table's model, selection model, and delegates.
     view->setModel(model());
     QItemSelectionModel* own_selection = view->selectionModel();
     view->setSelectionModel(selectionModel());
     delete own_selection;
     view->setItemDelegate(itemDelegate());
     for (int column = 0; column < columnCount(); ++column) {
-        view->setItemDelegateForColumn(column, itemDelegateForColumn(column));  // a remove mark's, say
+        view->setItemDelegateForColumn(column, itemDelegateForColumn(column));  // e.g. RemoveMarkDelegate
     }
     view->setSelectionBehavior(selectionBehavior());
     view->setSelectionMode(selectionMode());
-    view->setEditTriggers(NoEditTriggers);  // the table edits, if anything
+    view->setEditTriggers(NoEditTriggers);  // editing happens in the main table
     view->setWordWrap(wordWrap());
     view->setTextElideMode(textElideMode());
     view->setAlternatingRowColors(alternatingRowColors());
     view->setShowGrid(showGrid());
     view->setGridStyle(gridStyle());
     view->setVerticalScrollMode(verticalScrollMode());
-    view->setAutoScroll(false);  // only the table scrolls; frozen_ follows it
+    view->setAutoScroll(false);  // main table drives scrolling; frozen_ follows
     view->setFrameShape(QFrame::NoFrame);
     view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->verticalHeader()->hide();
-    // Keys go to the table; the current cell's focus frame is drawn while it
-    // has the focus.
+    // Forward keyboard focus to the main table while still painting the focus frame.
     view->setFocusPolicy(Qt::NoFocus);
     view->setFocusProxy(this);
-    // Hovering reaches frozen_'s viewport first (FrozenColumnsView); drags
-    // pass through it to the table.
+    // Match hover tracking so delegates highlight rows under the pointer.
     view->viewport()->setAttribute(Qt::WA_Hover, viewport()->testAttribute(Qt::WA_Hover));
     view->viewport()->setMouseTracking(viewport()->hasMouseTracking());
 
@@ -587,7 +565,7 @@ void FillColumnTable::freeze_leading_columns(int count) {
     frozen_header->setObjectName(QStringLiteral("frozenHeader"));
     frozen_header->setModel(model());
     QItemSelectionModel* header_selection = frozen_header->selectionModel();
-    frozen_header->setSelectionModel(selectionModel());  // for highlightSections
+    frozen_header->setSelectionModel(selectionModel());  // needed for highlightSections
     delete header_selection;
     frozen_header->setSectionResizeMode(QHeaderView::Interactive);
     frozen_header->setStretchLastSection(false);
@@ -596,8 +574,7 @@ void FillColumnTable::freeze_leading_columns(int count) {
     frozen_header->setDefaultAlignment(header->defaultAlignment());
     frozen_header->setMinimumSectionSize(header->minimumSectionSize());
     frozen_header->setContextMenuPolicy(header->contextMenuPolicy());
-    // In frozen_ and its heading, the frozen columns in the table's order,
-    // the others hidden.
+    // Mirror the leading column order and hide all non-frozen columns.
     for (QHeaderView* columns : {view->horizontalHeader(), static_cast<QHeaderView*>(frozen_header)}) {
         for (int visual = 0; visual < count && visual < header->count(); ++visual) {
             columns->moveSection(columns->visualIndex(header->logicalIndex(visual)), visual);
@@ -610,15 +587,13 @@ void FillColumnTable::freeze_leading_columns(int count) {
         }
     }
 
-    // A frozen column resized on its heading is resized in the table
-    // (on_section_resized brings frozen_ and the heading along).
+    // Propagate column resizes from the frozen header back to the main table.
     connect(frozen_header, &QHeaderView::sectionResized, this, [this](int column, int, int size) {
         if (columnWidth(column) != size) {
             setColumnWidth(column, size);
         }
     });
-    // A click on a frozen heading sorts, and a right-click opens the
-    // header's menu, as on the table's own header.
+    // Forward sort clicks and context menus from the frozen header to the main header.
     quick_clicks_count(frozen_header);
     connect(frozen_header, &QHeaderView::sectionClicked, this,
             [this](int column) { emit horizontalHeader()->sectionClicked(column); });
@@ -626,8 +601,7 @@ void FillColumnTable::freeze_leading_columns(int count) {
         QHeaderView* own = horizontalHeader();
         emit own->customContextMenuRequested(own->mapFromGlobal(frozen_header->mapToGlobal(position)));
     });
-    // The rows scroll together: the table's scroll bar leads, frozen_'s
-    // follows it, also when its range changes later than the table's.
+    // Keep vertical scrolling and row heights synchronized with the main table.
     connect(verticalScrollBar(), &QAbstractSlider::valueChanged, view->verticalScrollBar(),
             &QAbstractSlider::setValue);
     connect(view->verticalScrollBar(), &QAbstractSlider::rangeChanged, this,
@@ -636,7 +610,7 @@ void FillColumnTable::freeze_leading_columns(int count) {
             [this](int row, int, int size) { frozen_->setRowHeight(row, size); });
     watch_sort_arrow(header);
 
-    setHorizontalScrollMode(ScrollPerPixel);  // a column slides under frozen_, not jumps
+    setHorizontalScrollMode(ScrollPerPixel);  // smooth scrolling underneath the frozen strip
     view->show();
     frozen_header->show();
     place_frozen_view();
@@ -658,8 +632,8 @@ QRect FillColumnTable::frozen_strip() const {
             width += columnWidth(column);
         }
     }
-    // At most three quarters of the table: a File name dragged wider than
-    // the window still leaves the other columns room to scroll into view.
+    // Cap frozen width at 75% of the viewport so dragging the filename column
+    // wide still leaves room to scroll other columns into view.
     const int port_width = viewport()->width();
     width = std::min(width, port_width * 3 / 4);
     return {isRightToLeft() ? port_width - width : 0, 0, width, viewport()->height()};
@@ -676,11 +650,11 @@ void FillColumnTable::place_frozen_view() {
     if (strip.isEmpty()) {
         return;
     }
-    // Only moves what is not in place (after a scroll, scrollContentsBy).
+    // Snap back to the leading edge (also restores position after scrollContentsBy).
     frozen_->setGeometry(strip);
     const QRect heading(viewport()->x() + strip.x(), header->y(), strip.width(), header->height());
     frozen_header_->setGeometry(heading);
-    // Rows as high as the table's, which the style and font set.
+    // Keep row heights aligned with the main table's style and font metrics.
     QHeaderView* rows = verticalHeader();
     QHeaderView* frozen_rows = frozen_->verticalHeader();
     if (frozen_rows->minimumSectionSize() != rows->minimumSectionSize()) {
@@ -715,9 +689,8 @@ void FillColumnTable::updateGeometries() {
 }
 
 void FillColumnTable::scrollContentsBy(int dx, int dy) {
-    // The viewport's scroll moves its children with it, frozen_ too: back to
-    // the strip, once the scroll has returned (frozen_'s move event comes
-    // while the viewport is still being scrolled).
+    // Scrolling the viewport shifts child widgets with it; reposition frozen_
+    // back to the leading strip immediately afterward.
     QTableWidget::scrollContentsBy(dx, dy);
     place_frozen_view();
 }
@@ -730,11 +703,10 @@ void FillColumnTable::scrollTo(const QModelIndex& index, ScrollHint hint) {
         return;
     }
     if (is_frozen(index.column())) {
-        bar->setValue(before);  // always in view: only the rows scroll
+        bar->setValue(before);  // frozen columns are always visible; only scroll vertically
         return;
     }
-    // A cell under frozen_ is brought out to its edge. Positions counted
-    // from the leading edge, as the scroll bar's value is, either way round.
+    // Ensure a non-frozen target cell is not obscured behind the frozen strip.
     const int position = horizontalHeader()->sectionPosition(index.column());
     const int strip_width = frozen_strip().width();
     if (position - bar->value() < strip_width) {
@@ -743,12 +715,10 @@ void FillColumnTable::scrollTo(const QModelIndex& index, ScrollHint hint) {
 }
 
 void FillColumnTable::watch_sort_arrow(QHeaderView* header) {
-    // The sort arrow, which frozen_header_ copies, is checked as it turns or
-    // moves (sortIndicatorChanged), and as the table's header paints
-    // (eventFilter), for its showing or hiding, which has no signal. The
-    // paint alone missed a frozen column's arrow turning: that changes only
-    // the header's section under frozen_header_, which is not painted, and
-    // the frozen heading went on showing the order before.
+    // Track sort indicator changes via both sortIndicatorChanged (which catches
+    // indicator flips on hidden sections under frozen_header_ that do not trigger
+    // a main-header repaint) and main-header paint events (which catch show/hide
+    // toggles that have no dedicated signal).
     connect(header, &QHeaderView::sortIndicatorChanged, this, [this] { follow_sort_arrow(); });
     header->viewport()->installEventFilter(this);
 }
@@ -771,7 +741,7 @@ bool FillColumnTable::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MarkedCellDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    // A colour or a brush, as the table was given it; a clear one is none.
+    // Extract explicit cell background color (ignoring unset/transparent brushes).
     const QVariant background = index.data(Qt::BackgroundRole);
     const QBrush brush = background.value<QBrush>();
     const QColor mark = background.typeId() == QMetaType::QColor ? background.value<QColor>()
@@ -781,21 +751,16 @@ void MarkedCellDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
         QStyledItemDelegate::paint(painter, option, index);
         return;
     }
-    // The cell as unselected (its own background and text colours), its mark
-    // untouched, then the selection's colour as a band along its top and
-    // bottom edges, which runs on into the row's other selected cells. A tint
-    // over the whole cell turned green grey and red purple.
+    // Paint the cell unselected to preserve its highlight color, then draw the
+    // selection color as top and bottom bands (tinting the whole cell turns
+    // green highlights gray and red highlights purple).
     QStyleOptionViewItem unselected(option);
     unselected.state &= ~QStyle::State_Selected;
     QStyledItemDelegate::paint(painter, unselected, index);
-    // The selection's colour as the row's other selected cells show it: a
-    // blank selected item painted by the table's own style over its
-    // background, as the view paints a cell (the row's panel, then the
-    // item), a few pixels of it. VML Modern's style sheet lays a
-    // translucent accent tint in each, which over the mark itself would
-    // blend with the green or red. Not the cell's focus: the style draws its
-    // focus frame over the whole item (the cell painted above has it), and in
-    // the sample it tinted the band (Fusion on macOS: #3b92cb, not #308cc6).
+    // Probe the actual rendered selection color by painting a blank selected
+    // item onto an 8x8 offscreen buffer (capturing translucent stylesheet tints
+    // over the base color). Clear focus flags so the focus rect does not tint
+    // the sampled pixel (e.g. macOS Fusion).
     QStyleOptionViewItem blank(option);
     blank.state &= ~(QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange);
     blank.text.clear();
@@ -823,33 +788,31 @@ void RemoveMarkDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
     initStyleOption(&plain, index);
     plain.text.clear();
     plain.icon = QIcon();
-    plain.state &= ~QStyle::State_HasFocus;  // the current cell's frame is the row's, not the mark's
+    plain.state &= ~QStyle::State_HasFocus;  // focus frame belongs to the row, not the icon cell
     const QWidget* widget = option.widget;
     QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
-    style->drawControl(QStyle::CE_ItemViewItem, &plain, painter, widget);  // the row's background
+    style->drawControl(QStyle::CE_ItemViewItem, &plain, painter, widget);  // paint row background
     if (absent && absent(index)) {
         return;
     }
     const bool disabled = off && off(index);
     const bool hovered = !disabled && (option.state & QStyle::State_MouseOver) != 0;
-    // The text's colour on a selected row too, as the row's own text is
-    // drawn on the selection too (HighlightedText can be dark on a light
-    // selection).
-    // Dimmed: a third of it, as the palette's disabled text is close to the
-    // text in some looks (VML Modern's).
+    // Always use active Text color (even on selected rows, where HighlightedText
+    // can clash with translucent selection tints), dimmed by alpha when disabled
+    // because some themes' disabled text is too close to active text.
     QColor colour = option.palette.color(QPalette::Active, QPalette::Text);
     if (disabled) {
         colour.setAlphaF(0.35F);
     }
     QPen pen(colour);
-    // At the text's size (theme::text_scale), as the row's text is.
+    // Scale icon dimensions with the active text scale.
     const double scale = theme::text_scale();
     const int side = theme::scaled(mark);
     pen.setWidthF((hovered ? 2.2 : 1.2) * scale);
     pen.setCapStyle(Qt::RoundCap);
     pen.setJoinStyle(Qt::RoundJoin);
     QColor tint = colour;
-    tint.setAlphaF(0.16F);  // under the pointer, the shape filled faintly too
+    tint.setAlphaF(0.16F);  // subtle circle fill on hover
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
     painter->setPen(pen);
@@ -870,10 +833,8 @@ void RemoveMarkDelegate::track_hover(QAbstractItemView* view) {
 }
 
 QSize RemoveMarkDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const {
-    // The cell's text, never drawn, is not measured either: Metric Graphs'
-    // "✕" (Segoe UI has no such letter) sent Qt through the PC's fonts for
-    // one, a quarter of a second the first time and some 20 MB. A line of
-    // the cell's font is as tall as the text was.
+    // Avoid measuring cell text (never drawn): measuring fallback glyphs like
+    // "✕" (missing from Segoe UI) triggered a ~250 ms, ~20 MB system font scan.
     const int side = theme::scaled(mark);
     return {side + theme::scaled(12), std::max(side + theme::scaled(6), option.fontMetrics.height())};
 }
@@ -888,9 +849,8 @@ bool RemoveMarkDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, c
 }
 
 namespace {
-// RemoveMarkDelegate::new_item's: its accessible text the delegate's tooltip.
-// Selectable, as the empty cell it replaces was: a selected row's tint
-// reaches the mark's cell too.
+// Table item backed by RemoveMarkDelegate::tooltip for screen-reader text.
+// Kept selectable so row selection highlights extend across the icon cell.
 class MarkItem : public QTableWidgetItem {
 public:
     explicit MarkItem(const RemoveMarkDelegate* marks) : marks_(marks) {
@@ -913,7 +873,7 @@ QTableWidgetItem* RemoveMarkDelegate::new_item() const { return new MarkItem(thi
 
 void quick_clicks_count(QHeaderView* header) {
     QObject::connect(header, &QHeaderView::sectionDoubleClicked, header, [header](int column) {
-        // As QHeaderView does for a click: the same column the other way, another ascending.
+        // Match QHeaderView's click behavior: flip order on the active column, else ascending.
         const bool reverse =
             header->sortIndicatorSection() == column && header->sortIndicatorOrder() == Qt::AscendingOrder;
         header->setSortIndicator(column, reverse ? Qt::DescendingOrder : Qt::AscendingOrder);
@@ -922,16 +882,14 @@ void quick_clicks_count(QHeaderView* header) {
 }
 
 void fit_table_height(QTableWidget* table, int rows) {
-    // The header's hint, not its height: before the table is first shown its
-    // header has not been laid out yet.
+    // Use sizeHint() rather than height() because the header may not be laid out yet.
     const QHeaderView* header = table->horizontalHeader();
     int height = (header->isHidden() ? 0 : header->sizeHint().height()) + 2 * table->frameWidth();
     for (int row = 0; row < std::min(rows, table->rowCount()); ++row) {
         height += table->rowHeight(row);
     }
-    // Columns wider than the table: its horizontal bar under the rows, room
-    // for it too (else it is drawn over the last row, or over the header
-    // with none). Fitted again as the columns or the width change it.
+    // Include the horizontal scrollbar height when active so it does not cover
+    // the last row, and re-fit whenever the scrollbar range changes.
     QScrollBar* bar = table->horizontalScrollBar();
     if (table->horizontalScrollBarPolicy() != Qt::ScrollBarAlwaysOff && bar->maximum() > bar->minimum()) {
         height += bar->sizeHint().height();

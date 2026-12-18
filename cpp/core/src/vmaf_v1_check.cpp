@@ -44,24 +44,19 @@ const app_log::Logger logger("vml.vmaf_v1_gpu");
 
 namespace {
 
-// The models the probe holds the GPU to libvmaf's CPU values with, and the
-// bits of the frames it gives each.
+// Models and bit depths used to self-test GPU VMAF v1 features against libvmaf CPU.
 constexpr std::array<std::pair<const char*, int>, 2> probe_models{{
     {"vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json", 8},
     {"vmaf_v1.0.16_hfr/vmaf_v1.0.16_hfr_1d5h_2160.json", 10},
 }};
 
-// SpEED's own check (speed_checked_apart): a model that makes the chroma
-// smaller first (speed_prescale 0.6), with HDR VMAF's 16-bit samples, at a
-// size that leaves both chroma planes uneven before and after that. HDR VMAF's
-// own 5d0h model has the same SpEED, but libvmaf converts its pictures first.
+// Separate SpEED self-test (when speed_checked_apart): exercises speed_prescale 0.6 on
+// 16-bit samples at dimensions that produce odd chroma sizes before and after prescaling.
 constexpr const char* speed_probe_model = "vmaf_v1.0.16/vmaf_v1.0.16_5d0h.json";
 constexpr int speed_probe_width = 1010, speed_probe_height = 570, speed_probe_bits = 16;
 
-// SpEED's own check: frames whose planes are noise that differs from sample
-// to sample and frame to frame, the test video's blurred along each row, so
-// that both chroma planes have SpEED to measure (v1_probe_frames' chroma is a
-// ramp without noise).
+// Generates noisy 16-bit frames with horizontally blurred distorted versions so both chroma
+// planes produce non-zero SpEED (v1_probe_frames uses smooth chroma ramps).
 VulkanProbeFrames speed_probe_frames() {
     constexpr int count = 2;
     VulkanProbeFrames frames;
@@ -78,7 +73,7 @@ VulkanProbeFrames speed_probe_frames() {
             for (int y = 0; y < height; ++y) {
                 for (std::uint32_t& sample : row) {
                     state = state * 1664525U + 1013904223U;
-                    sample = 24576U + (state >> 18);  // 14 bits of noise around the middle
+                    sample = 24576U + (state >> 18);  // 14-bit noise centered mid-range.
                 }
                 for (std::size_t x = 0; x < row.size(); ++x) {
                     const std::uint32_t left = row[x == 0 ? 0 : x - 1], right = row[std::min(x + 1, row.size() - 1)];
@@ -93,10 +88,8 @@ VulkanProbeFrames speed_probe_frames() {
     return frames;
 }
 
-// Whether `device` calculates SpEED as libvmaf does, to the last bit, with
-// speed_probe_model. Frames without any SpEED prove nothing: no pass. Throws
-// VmafV1Error where the GPU does not calculate it: libvmaf's values, held to
-// themselves, would pass. Called where speed_checked_apart only, so unused elsewhere.
+// Verifies `device` computes SpEED bit-identically to libvmaf on speed_probe_model.
+// Rejects zero-valued SpEED results; throws VmafV1Error if the GPU doesn't compute SpEED.
 [[maybe_unused]] bool speed_matches(std::optional<int> device) {
     const std::filesystem::path path = resource_folder() / "models" / platform::path_from_text(speed_probe_model);
     const VulkanProbeFrames frames = speed_probe_frames();
@@ -126,7 +119,7 @@ VulkanProbeFrames v1_probe_frames(int bits, int count) {
     const auto at = [](int x, int y) {
         return static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
     };
-    // A sample as the frames hold it: scaled to `bits`, little-endian.
+    // Appends one sample scaled to `bits`, little-endian.
     const auto append = [peak, wide](std::vector<std::uint8_t>& frame, std::int64_t value) {
         const std::int64_t sample = value * peak / 255;
         frame.push_back(static_cast<std::uint8_t>(sample & 0xFF));
@@ -139,8 +132,7 @@ VulkanProbeFrames v1_probe_frames(int bits, int count) {
     for (int index = 0; index < count; ++index) {
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                // Multiplied as unsigned numbers, whose overflow is defined (it wraps around), and shifted as a signed
-                // one, so that the frames are the same bytes on every PC.
+                // Unsigned wrap-around multiply followed by signed shift for cross-platform determinism.
                 const auto mixed = static_cast<std::uint64_t>(std::int64_t{x} * 2654435761LL +
                                                               std::int64_t{y} * 40503LL + std::int64_t{index} * 69069LL);
                 const auto product = static_cast<std::int64_t>(mixed * 1103515245ULL);
@@ -148,7 +140,7 @@ VulkanProbeFrames v1_probe_frames(int bits, int count) {
                 reference[at(x, y)] = (((x * 3 + y * 2 + index * 7) % 256) + noise[at(x, y)]) / 2;
             }
         }
-        // Blurred along each row (the first and last columns kept), then noisy.
+        // Horizontal [1, 2, 1]/4 blur (edges preserved) plus deterministic noise.
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
                 std::int64_t value = reference[at(x, y)];
@@ -207,7 +199,7 @@ V1Probe probe_v1() {
             for (const char* feature : {v1_adm3, v1_motion3, v1_cambi, v1_speed}) {
                 const std::vector<double>& mine = got.values.at(feature);
                 const std::vector<double>& theirs = expected.features.values.at(feature);
-                // Bit for bit: the same doubles, NaN for NaN.
+                // Require exact bit-for-bit equality (including NaNs).
                 if (mine.size() != theirs.size() ||
                     (!mine.empty() && std::memcmp(mine.data(), theirs.data(), mine.size() * sizeof(double)) != 0)) {
                     if constexpr (speed_checked_apart) {
@@ -226,7 +218,7 @@ V1Probe probe_v1() {
         if constexpr (speed_checked_apart) {
             try {
                 speed = speed && speed_matches(vulkan.device);
-            } catch (const LibvmafError& error) {  // the other features passed theirs
+            } catch (const LibvmafError& error) {  // Other features passed; only SpEED falls back to CPU.
                 speed = false;
                 why = error.what();
             }
@@ -243,12 +235,12 @@ V1Probe probe_v1() {
 
 namespace {
 
-// The probe's result and when it was found, kept for the process, and the lock held while it runs.
-std::timed_mutex v1_probe_mutex;  // held for the whole of a probe
+// Process-wide cached VMAF v1 probe result, timestamp, and mutex held during probing.
+std::timed_mutex v1_probe_mutex;
 std::optional<V1Probe> v1_probed;
 std::chrono::steady_clock::time_point v1_probed_at;
 
-// Whether the kept answer is a failure to ask about again; v1_probe_mutex held.
+// Returns true if the cached result is a transient failure old enough to retry (caller holds v1_probe_mutex).
 bool v1_answer_stale() {
     return v1_probed &&
            stale_failure(!v1_probed->available && !v1_probed->lasting, std::chrono::steady_clock::now() - v1_probed_at);
@@ -287,7 +279,7 @@ V1Probe v1_available(const CancelToken& cancel) {
         } catch (const IsolatedCrashError& error) {
             probed = V1Probe{.text = error.what(), .failed = true};
         } catch (const Cancelled&) {
-            throw;  // the run's Cancel, or the app ending (stop_gpu_probes): no answer, nothing kept
+            throw;  // Canceled by caller or app shutdown; do not cache a partial result.
         } catch (const std::exception& error) {
             logger.warning(std::string("The GPU VMAF v1 probe failed: ") + error.what());
             probed = V1Probe{.text = std::string("the GPU probe failed: ") + error.what(), .failed = true};

@@ -22,7 +22,7 @@ std::string safe_filename_stem(const std::string& label) {
     for (std::size_t i = 0; i < label.size(); ++i) {
         const auto c = static_cast<unsigned char>(label[i]);
         if (c >= 0x80) {
-            // A character past ASCII is kept whole.
+            // Preserve multi-byte UTF-8 characters verbatim.
             stem += label[i];
         } else if (std::isalnum(c) != 0 || c == '-' || c == '_' || c == '.') {
             stem += static_cast<char>(c);
@@ -34,7 +34,7 @@ std::string safe_filename_stem(const std::string& label) {
 }
 
 std::string difference_label(const std::string& first, const std::string& second) {
-    constexpr std::size_t longest = 60;  // characters
+    constexpr std::size_t longest = 60;  // Max characters per side.
     return first_characters(first, longest) + "_minus_" + first_characters(second, longest);
 }
 
@@ -45,8 +45,7 @@ std::string output_stem(const std::string& label) {
 
 namespace {
 
-// Whether `name` is one Windows keeps for a device, whatever its case and
-// whatever comes after a dot ("nul.txt" too).
+// True if `name` is a Windows reserved device name (case-insensitive, ignoring extension, e.g. "nul.txt").
 bool device_name(std::string_view name) {
     const std::string base = ascii_lower(name.substr(0, name.find('.')));
     if (base == "con" || base == "prn" || base == "aux" || base == "nul") {
@@ -60,7 +59,7 @@ bool device_name(std::string_view name) {
 std::string file_name_of(const std::string& name) {
     std::string safe;
     for (const char c : name) {
-        // Bytes of characters past ASCII are 0x80 and above: kept.
+        // Preserve non-ASCII UTF-8 bytes (>= 0x80).
         const bool refused =
             static_cast<unsigned char>(c) < 0x20 || std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos;
         safe += refused ? '_' : c;
@@ -82,13 +81,12 @@ std::filesystem::path unique_output_path(const std::filesystem::path& folder, co
 
 namespace {
 
-// The first of `paths_for("")`, `paths_for("_2")`... of which no path is on
-// disk or in `reserved`, which they are added to.
+// Finds the first suffix ("", "_2", "_3", ...) whose generated paths do not exist on disk or in `reserved`,
+// then adds those paths to `reserved`.
 std::vector<std::filesystem::path> first_free(
     const std::function<std::vector<std::filesystem::path>(const std::string&)>& paths_for,
     std::set<std::filesystem::path>& reserved) {
-    // Reserved as the system compares names: "Clip" and "clip", still to be
-    // written, are one file on Windows.
+    // Normalize filenames for OS case-sensitivity so "Clip" and "clip" collide on Windows.
     const auto as_compared = [](const std::filesystem::path& path) {
         return path.parent_path() /
                platform::path_from_text(platform::name_as_compared(platform::path_text(path.filename())));
@@ -133,8 +131,7 @@ std::vector<std::filesystem::path> unique_output_names(const std::filesystem::pa
         [&](const std::string& number) {
             std::vector<std::filesystem::path> paths;
             for (const std::string& name : names) {
-                // In its folder within `folder`, where it names one
-                // ("<video>/<file>"): the number goes on the file.
+                // Append the disambiguator to the filename stem (preserving any relative subdirectory prefix).
                 const std::filesystem::path file = platform::path_from_text(name);
                 std::filesystem::path path = folder / file;
                 path.replace_filename(file.stem().native() + platform::path_from_text(number).native() +
