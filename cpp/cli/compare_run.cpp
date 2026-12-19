@@ -153,7 +153,7 @@ public:
         const bool whole = std::all_of(target.metrics.begin(), target.metrics.end(),
                                        [&event](const std::string& key) { return event.result->has_metric(key); });
         const bool done = whole || !cancel_.cancelled();
-        progress_.finished(event.job, target.label() + (done ? ": done" : ": cancelled"), done ? "done" : "cancelled");
+        progress_.finished(event.job, target.label() + (done ? ": done" : ": canceled"), done ? "done" : "cancelled");
     }
     void operator()(const run_events::ScoresWithdrawn& event) {
         std::optional<ComparisonResult>& result = video(event.job).result;
@@ -318,7 +318,7 @@ std::function<void(const std::string&)> cancel_on_interrupt(CancelToken cancel,
         cancel.cancel();
         stop_gpu_probes();
     };
-    platform::on_interrupt([interrupt] { interrupt("Cancelling..."); });
+    platform::on_interrupt([interrupt] { interrupt("Canceling..."); });
     return interrupt;
 }
 
@@ -331,7 +331,7 @@ void cancel_at_end_of_input(const std::function<void(const std::string&)>& inter
         while (std::fread(buffer, 1, sizeof buffer, stdin) > 0) {
         }
         if (*stage != RunStage::results_given) {
-            interrupt("Standard input ended: cancelling...");
+            interrupt("Standard input ended: canceling...");
         }
     }).detach();
 }

@@ -101,7 +101,7 @@ private:
             }
             if (action == TimeoutAction::cancel_run) {
                 timed_out_ = true;
-                progress_->message("Timed out after --timeout's " + std::to_string(*timeout_) + " s: cancelling...");
+                progress_->message("Timed out after --timeout's " + std::to_string(*timeout_) + " s: canceling...");
                 progress_->canceling();
                 app_log::write(app_log::Level::info, "vml.job_runner", "Run: cancel requested (--timeout)");
                 cancel_.cancel();

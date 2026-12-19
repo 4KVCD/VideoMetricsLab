@@ -100,7 +100,7 @@ Click **Add/remove metrics** above the Videos table (or right-click any metric c
 | **MS-SSIM YUV** | Specialized | `ms_ssim_yuv` | Higher is better | 6:1:1 weighted MS-SSIM (min 352×352) |
 | **PSNR-HVS-M** | Specialized | `psnr_hvs` | Higher is better | 8×8 DCT contrast-masked PSNR (Daala convention; min 16×16, ≤12-bit) |
 | **CAMBI** | Specialized | `cambi` | Lower is better | No-reference banding detector (0 = none, ~5 noticeable, 24 max; min 216 px, max 4K) |
-| **CIEDE2000** | Specialized | `ciede2000` | Lower is better | Mean pixel colour difference ΔE00 (0 = identical, ~1 just noticeable; 8/10/12/16-bit) |
+| **CIEDE2000** | Specialized | `ciede2000` | Lower is better | Mean pixel color difference ΔE00 (0 = identical, ~1 just noticeable; 8/10/12/16-bit) |
 | **VMAF YUV** | Specialized | `vmaf_yuv` | Higher is better | 6:1:1 weighted VMAF on Y, U, and V (min 64×64; enables VMAF) |
 
 ### Individual Y, U, and V plane columns
@@ -239,7 +239,7 @@ Manage reusable rule sets in **Settings > Weak segments** (or switch on the fly 
 
 | Preset (`KEY`) | Conditions | Min Frames | Join Gap | Best For |
 | --- | --- | --- | --- | --- |
-| **Animation** (`animation`) | VMAF < 93, SSIMULACRA2 < 75 | 3 | 6 | Flat colours and sharp lines where banding and line damage stand out |
+| **Animation** (`animation`) | VMAF < 93, SSIMULACRA2 < 75 | 3 | 6 | Flat colors and sharp lines where banding and line damage stand out |
 | **CGI** (`cgi`) | VMAF < 92, SSIMULACRA2 < 70 | 3 | 6 | Clean rendered detail and smooth gradients |
 | **Grain-free digital** (`digital`) | VMAF < 90, SSIMULACRA2 < 65 | 3 | 6 | Clean live action; standard high-quality thresholds |
 | **Grainy film** (`grainy-film`) | VMAF < 85, SSIMULACRA2 < 55 | 6 | 12 | Film grain naturally lowers scores; avoids flagging grain alone |
@@ -336,7 +336,7 @@ Every completed comparison is cached automatically under **Settings > Saved Resu
 Saved scores follow files by content rather than filename or folder:
 
 - **Moves, renames, and copies:** Recognized via file size, sampled bytes across the file, and modification time (within 2 seconds to accommodate FAT/exFAT/zip timestamps). Note that FAT drives shift timestamps during daylight saving changes, which triggers recalculation. **Relocate files...** verifies files at their new path using the same check before rewriting stored paths.
-- **Remux recognition (opt-in):** Enable **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (CLI `--test-remuxes on`) to keep saved scores when a raw stream or video is remuxed into another container (MKV ↔ MP4, adding audio, editing title tags) without re-encoding or changing colour tags. This hashes the full coded video stream once in the background after saving (pauses during active runs; ~45 s for a 4 GB file over a network share).
+- **Remux recognition (opt-in):** Enable **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (CLI `--test-remuxes on`) to keep saved scores when a raw stream or video is remuxed into another container (MKV ↔ MP4, adding audio, editing title tags) without re-encoding or changing color tags. This hashes the full coded video stream once in the background after saving (pauses during active runs; ~45 s for a 4 GB file over a network share).
 - **Profile folder:** Settings and default cache live in `~/.videometricslab/` (override with `VML_HOME`). If `settings.json` becomes corrupted, the app preserves it as `settings.json.unreadable` and resets to defaults. Right-click **Recalculate selected metrics** clears matching cached entries before running.
 
 > **Privacy note:** Exported result files may contain absolute file paths, filenames, and your CPU/GPU hardware details. Review them before sharing publicly.
@@ -374,7 +374,7 @@ Saved scores follow files by content rather than filename or folder:
 
 Configure **Settings > Notifications** to get alerted when long runs finish (also used by CLI `--notify`).
 
-- **Triggers:** Choose which outcomes notify (finished, finished with failures, cancelled) and a minimum run duration in minutes so short checks stay silent.
+- **Triggers:** Choose which outcomes notify (finished, finished with failures, canceled) and a minimum run duration in minutes so short checks stay silent.
 - **Supported services:**
   - **Pushover:** User key, application token, and priority.
   - **Discord:** Channel webhook URL (color-coded by outcome, up to 25 video fields), optional **Mention** (`<@&roleID>`, `<@userID>`, `@here`, `@everyone`), and silent-message option.
@@ -466,18 +466,18 @@ invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting op
 | `compare` | 2 | invalid CLI arguments, unusable FFmpeg, or unwritable --log-file (nothing compared) |
 | `compare` | 3 | quality gate failed (a video missed a --require threshold or triggered --fail-on-segments) |
 | `compare` | 4 | unreadable input: reference, test video, empty glob (other videos still run), --batch, --list, or --settings file |
-| `compare` | 124 | cancelled by --timeout or stopped by --video-timeout |
-| `compare` | 130 | cancelled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof) |
+| `compare` | 124 | canceled by --timeout or stopped by --video-timeout |
+| `compare` | 130 | canceled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof) |
 | `devices` | 0 | reported active devices and metric routing |
 | `devices` | 1 | JSON output could not be written |
 | `devices` | 2 | invalid CLI arguments or unusable FFmpeg (detected devices are still printed) |
 | `devices` | 4 | the --settings file could not be read |
-| `devices` | 130 | cancelled by Ctrl+C |
+| `devices` | 130 | canceled by Ctrl+C |
 | `bitrate` | 0 | all videos analyzed |
 | `bitrate` | 1 | output file could not be written |
 | `bitrate` | 2 | invalid CLI arguments, unusable ffprobe, --difference without two videos, or raw stream without --fps |
 | `bitrate` | 4 | unreadable video (empty glob, raw YUV with no packets, or FFmpeg read error; others still run), or the --settings file could not be read |
-| `bitrate` | 130 | cancelled by Ctrl+C |
+| `bitrate` | 130 | canceled by Ctrl+C |
 | `bdrate` | 0 | both files read (metrics present in only one file show n/a) |
 | `bdrate` | 1 | results could not be written |
 | `bdrate` | 2 | invalid CLI arguments or missing --group-by column in anchor file |
@@ -502,17 +502,17 @@ invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting op
 | `align` | 1 | drift, uncertain, no match, non-alignable pair (e.g., raw stream), check failed, or JSON write error |
 | `align` | 2 | invalid CLI arguments or unusable FFmpeg |
 | `align` | 4 | unreadable video, or the --settings file could not be read |
-| `align` | 130 | cancelled by Ctrl+C |
+| `align` | 130 | canceled by Ctrl+C |
 | `stills` | 0 | all frame pairs saved |
 | `stills` | 1 | save failed (earlier pairs kept), output folder creation failed, or videos are not comparable / do not align |
 | `stills` | 2 | invalid timestamp, out-of-range time, unreadable --at-file, leads leaving zero frames, or unusable FFmpeg (no pairs saved) |
 | `stills` | 4 | unreadable video, or the --settings file could not be read |
-| `stills` | 130 | cancelled by Ctrl+C |
+| `stills` | 130 | canceled by Ctrl+C |
 | `inspect` | 0 | all videos inspected |
 | `inspect` | 1 | output could not be written |
 | `inspect` | 2 | invalid CLI arguments or unusable FFmpeg |
 | `inspect` | 4 | unreadable video (others still run), or the --settings file could not be read |
-| `inspect` | 130 | cancelled by Ctrl+C |
+| `inspect` | 130 | canceled by Ctrl+C |
 | `describe` | 0 | specification printed or written |
 | `describe` | 1 | JSON output could not be written |
 | `describe` | 2 | invalid CLI arguments |

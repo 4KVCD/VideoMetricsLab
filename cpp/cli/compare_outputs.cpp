@@ -341,7 +341,7 @@ void notify_of_run(const Settings& settings, const Comparisons& comparisons, boo
                    double seconds, Progress& progress) {
     NotifiedRun run;
     run.outcome = run_outcome(cancelled, !every_ok);
-    run.outcome_text = cancelled ? "Cancelled" : every_ok ? "Finished" : "Finished with failures";
+    run.outcome_text = cancelled ? "Canceled" : every_ok ? "Finished" : "Finished with failures";
     run.seconds = seconds;
     run.app = std::string("VideoMetricsLab ") + VML_VERSION;
     const std::tm now = platform::local_time(std::time(nullptr));

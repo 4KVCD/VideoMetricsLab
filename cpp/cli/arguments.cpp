@@ -343,7 +343,7 @@ CropEdges crop_edges(const std::string& option, const std::string& text, std::ve
     std::erase_if(notes, [&note](const std::string& earlier) { return earlier.starts_with(note); });
     if (rounded) {
         notes.push_back(note + crop_edges_text(*edges) + " is cut as " + crop_edges_text(even) +
-                        ": 4:2:0 video keeps its colour in pairs of lines");
+                        ": 4:2:0 video keeps its color in pairs of lines");
     }
     return even;
 }

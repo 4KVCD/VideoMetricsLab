@@ -21,6 +21,7 @@
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/platform/system.h"
+#include "vml/settings_transfer.h"
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -548,6 +549,44 @@ TEST(Settings, ASaveKeepsWhatThisVersionCannotRead) {
     ASSERT_EQ(now.save_changes(last, file), std::nullopt);
     EXPECT_EQ(saved()["graph_worst_frames"], 12);
     EXPECT_EQ(saved()["new_service_token"], "theirs");
+}
+
+// A key typed in American spelling is read as the one written (a settings
+// file, --settings, an import), and saved under its own name only; where both
+// are there, the name written counts.
+TEST(Settings, KeysTypedInAmericanSpellingAreReadAsTheWrittenOnes) {
+    const Settings typed = Settings::from_object_text(
+        R"({"accent_color": "#123abc", "notify_canceled": false, "recognize_test_remuxes": true})");
+    EXPECT_EQ(typed.accent_colour, "#123abc");
+    EXPECT_FALSE(typed.notify_cancelled);
+    EXPECT_TRUE(typed.recognise_test_remuxes);
+    std::vector<std::string> logged;
+    app_log::forward_lines([&logged](int, std::string_view, std::string_view text) { logged.emplace_back(text); });
+    EXPECT_EQ(Settings::from_object_text(R"({"accent_colour": "#4f8fe8", "accent_color": "#123abc"})").accent_colour,
+              "#4f8fe8");
+    EXPECT_EQ(Settings::from_object_text(R"({"accent_color": "#123abc", "accent_colour": "#4f8fe8"})").accent_colour,
+              "#4f8fe8");
+    app_log::forward_lines({});
+    ASSERT_EQ(logged.size(), 2u);
+    EXPECT_EQ(logged[0], "Settings: accent_color is left out: accent_colour, its name as written, is there too");
+
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    std::ofstream(file, std::ios::binary) << R"({"accent_color": "#123abc"})";
+    const Settings before = Settings::load_from(file);
+    Settings now = before;
+    now.theme = "light";
+    ASSERT_EQ(now.save_changes(before, file), std::nullopt);
+    const nlohmann::ordered_json saved = nlohmann::ordered_json::parse(platform::read_file(file).value());
+    EXPECT_EQ(saved["accent_colour"], "#123abc");
+    EXPECT_FALSE(saved.contains("accent_color"));
+
+    const std::string text = R"({"format": ")" + std::string(settings_export_format) +
+                             R"(", "settings": {"notify_canceled": false}})";
+    const SettingsImported imported = apply_settings_import(Settings{}, read_settings_import_text(text, "a.json"),
+                                                            [](const std::string&) { return ProfileConflict::skip; });
+    EXPECT_FALSE(imported.settings.notify_cancelled);
+    EXPECT_EQ(imported.taken, std::set<std::string>{"notify_cancelled"});
 }
 
 // An import writes every setting it takes, also one it has as this program

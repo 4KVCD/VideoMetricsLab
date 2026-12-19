@@ -761,7 +761,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         error = std::current_exception();
     }
     if (error && holds<Cancelled>(error)) {
-        logger.info(name() + ": " + half + " cancelled after " + took_since(began));
+        logger.info(name() + ": " + half + " canceled after " + took_since(began));
     } else if (error) {
         const auto [why, tail] = failure_of(error);
         logger.error(name() + ": " + half + " failed after " + took_since(began) + ": " + why + stderr_note(tail));
@@ -1147,7 +1147,7 @@ void JobRun::report_no_result(const std::vector<std::size_t>& failed, bool cance
         return;
     }
     if (cancelled || (!failed.empty() && holds<Cancelled>(tasks_[failed.front()].error))) {
-        logger.info(name() + ": cancelled");
+        logger.info(name() + ": canceled");
         scheduler_.report_cancelled_once();
         return;
     }

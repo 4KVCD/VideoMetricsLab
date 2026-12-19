@@ -136,7 +136,7 @@ const std::vector<Key>& keys() {
             {Command::names, with(Qt::Key_F5), "Show or hide each control's object name"},
             {Command::next_language, with(Qt::Key_F6), "Next language, then long text (restarts)"},
             {Command::forced_state, with(Qt::Key_F7),
-             "Next faked run state: running, paused, cancelled, "
+             "Next faked run state: running, paused, canceled, "
              "failed, FFmpeg not usable"},
         };
     }();

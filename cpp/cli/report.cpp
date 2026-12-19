@@ -310,7 +310,7 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
         const std::string status = video_status(video, cancelled);
         std::string head = video.name() + (video.info ? " (" + media_text(*video.info) + ")" : "");
         if (status != "ok") {
-            head += " -- " + ascii_upper(status);
+            head += " -- " + ascii_upper(status == "cancelled" ? std::string("canceled") : status);
         } else if (video.from_cache) {
             head += " -- saved scores";
         }
@@ -366,7 +366,7 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
     }
     if (cancelled) {
         lines.emplace_back("");
-        lines.emplace_back("Cancelled: the scores finished before that are saved.");
+        lines.emplace_back("Canceled: the scores finished before that are saved.");
     }
     return join(lines, "\n");
 }

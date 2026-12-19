@@ -34,4 +34,9 @@ bool fits_int(const nlohmann::ordered_json& value);
 // Returns true if `value` has the expected JSON type for setting `key` (true for unknown keys).
 bool setting_fits(const std::string& key, const nlohmann::ordered_json& value);
 
+// Returns `data` (a settings object) with each key typed in American spelling (accent_color, notify_canceled,
+// recognize_test_remuxes) renamed to the key written (accent_colour, notify_cancelled, recognise_test_remuxes).
+// Where both are there, the written key's value counts and the other is dropped (logged when `log`).
+nlohmann::ordered_json with_written_keys(nlohmann::ordered_json data, bool log);
+
 }  // namespace vml

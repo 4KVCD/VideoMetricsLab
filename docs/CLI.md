@@ -43,8 +43,8 @@ Examples below use Windows PowerShell. On macOS/Linux, use `/` in paths and pars
 # Score the first 30 seconds on CPU only
 .\VideoMetricsLab-cli.exe compare reference.mkv encode.mkv --duration 30 --cpu
 
-# Score HDR10 raw/y4m files without colour metadata (first 2 seconds)
-.\VideoMetricsLab-cli.exe compare reference.y4m encode.y4m -m cvvdp --colour pq-bt2020 --duration 2
+# Score HDR10 raw/y4m files without color metadata (first 2 seconds)
+.\VideoMetricsLab-cli.exe compare reference.y4m encode.y4m -m cvvdp --color pq-bt2020 --duration 2
 
 # Score a 2-minute window starting 1 hour in
 .\VideoMetricsLab-cli.exe compare reference.mkv encode.mkv --range 1:00:00-1:02:00
@@ -107,7 +107,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--align on\|off` | Auto-align test videos whose duration differs from the reference (same CFR, no range given). Sets common range and/or lead automatically (`aligned_by_content` note) or fails with `not_aligned`. Default: matches Settings (on). Legacy `auto` is accepted as `on`. |
 | `--align-whole-video on\|off` | Allow alignment to decode non-seekable codecs (VP9, MPEG-2, VC-1, AV1, grain-synthesized) from frame 0. Default: matches Settings (on). |
 | `--source-lead LEAD`, `--test-lead LEAD` | Skip frames at the start of the reference or test video. An integer skips exact frames (disables auto-align); a timestamp (`8:00`, `480.5`) searches ±30 s around that point. Cannot combine a time lead with another lead, a range, or `--resolution-test`. |
-| `--colour pq-bt2020\|hlg-bt2020\|bt709` | Override colour tags for untagged inputs (e.g., `.y4m`/`.yuv`). Tagged videos keep their own. Scores with forced colour are not cached. |
+| `--color pq-bt2020\|hlg-bt2020\|bt709` | Override color tags for untagged inputs (e.g., `.y4m`/`.yuv`). Tagged videos keep their own. Scores with forced color are not cached. |
 | `--film-grain with\|without\|both` | Score with or without stream film grain synthesis. `both` runs both variants (`[with film grain]` / `[without film grain]`). |
 | `--fps RATE` | Frame rate (`24000/1001`, `23.976`, `60`) for raw streams without header rates and raw `.yuv` files. |
 | `--size WIDTHxHEIGHT`, `--pix-fmt FORMAT` | Dimensions and FFmpeg pixel format (`yuv420p`, `yuv420p10le`, etc.) required for raw `.yuv` inputs. |
@@ -191,7 +191,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 - **Settings & `VML_HOME`:** Options omitted on the command line inherit your GUI's `settings.json`. For deterministic scripts, pass `--no-settings` or `--settings FILE`. To isolate everything (settings, cache, logs, GPU checks, `speeds.json`), set the `VML_HOME` environment variable to a dedicated folder (also respected by the GUI).
 - **stdout vs. stderr:** Progress and logs go to `stderr`; tables and `--json -` go to `stdout`, so piping works cleanly (`subprocess.run(..., encoding="utf-8")`).
 - **Fallbacks:** When a GPU metric or decoder falls back (e.g., Vship-fast → stock Vship → CPU, or native decoder → FFmpeg), a structured note is printed and recorded in JSON `notes`/`note_codes` (see [RESULTS_JSON.md](RESULTS_JSON.md#codes)).
-- **Cancelling:** `Ctrl+C` (or `Ctrl+Break` on Windows with `CREATE_NEW_PROCESS_GROUP`, or `--cancel-on-stdin-eof`) stops cleanly and saves completed scores (exit `130`). Hard termination (`TerminateProcess`) kills child processes without writing results.
+- **Canceling:** `Ctrl+C` (or `Ctrl+Break` on Windows with `CREATE_NEW_PROCESS_GROUP`, or `--cancel-on-stdin-eof`) stops cleanly and saves completed scores (exit `130`). Hard termination (`TerminateProcess`) kills child processes without writing results.
 
 ---
 
@@ -323,7 +323,7 @@ Extracts matching PNG frame pairs at specific reference timestamps without runni
 
 ## `inspect`
 
-Prints the media facts VideoMetricsLab uses to plan decoding and scoring—useful for bug reports or matching test clips: codec, dimensions, pixel format, container, colour tags, stated/average/variable frame rate, soft 3:2 pulldown, interlacing, HDR type, repeated packet timestamps, and the first `N` keyframes (`--keyframes N`, default `8`, `0` to skip; copied without decoding, classified as `idr`, `recovery_point`, `cra`, `bla`, `gdr`, `other`, or `keyframe`). Supports `--json FILE` (`inspect-1`).
+Prints the media facts VideoMetricsLab uses to plan decoding and scoring—useful for bug reports or matching test clips: codec, dimensions, pixel format, container, color tags, stated/average/variable frame rate, soft 3:2 pulldown, interlacing, HDR type, repeated packet timestamps, and the first `N` keyframes (`--keyframes N`, default `8`, `0` to skip; copied without decoding, classified as `idr`, `recovery_point`, `cra`, `bla`, `gdr`, `other`, or `keyframe`). Supports `--json FILE` (`inspect-1`).
 
 ```powershell
 .\VideoMetricsLab-cli.exe inspect encode.mkv
@@ -387,8 +387,8 @@ Notification credentials and active notification services are never exported or 
 
 ## Raw Video Streams & Raw YUV
 
-- **Raw bitstreams** (`.264`, `.265`, `.hevc`, `.266`, `.obu`, `.m2v`, `.m4v`, `.mjpeg`, etc.): Frame rates are read from headers for H.264, HEVC, VVC, AV1, MPEG-1/2/4, Dirac, and AVS2; pass `--fps` for others or to override a wrong header rate. Scores match containerized streams identically. Use `--colour` if colour tags are missing from the bitstream. For long raw streams where black-bar sampling must decode from frame 0, pass `--black-bars none` to skip.
-- **Raw YUV (`.yuv`):** Uncompressed pixel data with no metadata—requires `--size`, `--pix-fmt`, and `--fps`. Inherits colour tags from the other video if tagged, otherwise use `--colour`.
+- **Raw bitstreams** (`.264`, `.265`, `.hevc`, `.266`, `.obu`, `.m2v`, `.m4v`, `.mjpeg`, etc.): Frame rates are read from headers for H.264, HEVC, VVC, AV1, MPEG-1/2/4, Dirac, and AVS2; pass `--fps` for others or to override a wrong header rate. Scores match containerized streams identically. Use `--color` if color tags are missing from the bitstream. For long raw streams where black-bar sampling must decode from frame 0, pass `--black-bars none` to skip.
+- **Raw YUV (`.yuv`):** Uncompressed pixel data with no metadata—requires `--size`, `--pix-fmt`, and `--fps`. Inherits color tags from the other video if tagged, otherwise use `--color`.
 
 ---
 
@@ -398,17 +398,17 @@ All commands validate arguments in this initial order: parse/rule errors (`2`) �
 
 | Command | `0` | `1` | `2` | `3` | `4` | `124` | `130` | Precedence (when multiple apply) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `compare` | All applicable metrics succeeded | Video/metric failed or write error | Invalid args, bad FFmpeg, or unwritable `--log-file` | Quality gate failed (`--require` / `--fail-on-segments`) | Unreadable video, empty glob, or bad `--batch`/`--list`/`--settings` | `--timeout` or `--video-timeout` | Cancelled (`Ctrl+C`, stdin EOF) | `130 → 124 → 4 → 1 → 3` |
-| `devices` | Reported all metrics | JSON write failed | Invalid args or bad FFmpeg | — | Unreadable `--settings` | — | Cancelled | `1 → 2` |
-| `bitrate` | All videos read | File write failed | Invalid args, bad `ffprobe`, `--difference` ≠ 2 videos, raw stream without `--fps` | — | Unreadable video, empty glob, raw `.yuv`, or bad `--settings` | — | Cancelled | `2 → 4 → 1` |
+| `compare` | All applicable metrics succeeded | Video/metric failed or write error | Invalid args, bad FFmpeg, or unwritable `--log-file` | Quality gate failed (`--require` / `--fail-on-segments`) | Unreadable video, empty glob, or bad `--batch`/`--list`/`--settings` | `--timeout` or `--video-timeout` | Canceled (`Ctrl+C`, stdin EOF) | `130 → 124 → 4 → 1 → 3` |
+| `devices` | Reported all metrics | JSON write failed | Invalid args or bad FFmpeg | — | Unreadable `--settings` | — | Canceled | `1 → 2` |
+| `bitrate` | All videos read | File write failed | Invalid args, bad `ffprobe`, `--difference` ≠ 2 videos, raw stream without `--fps` | — | Unreadable video, empty glob, raw `.yuv`, or bad `--settings` | — | Canceled | `2 → 4 → 1` |
 | `bdrate` | Both files read | File write failed | Invalid args or missing `--group-by` column | — | Unreadable file, no metric scores, or no shared sequences | — | — | `4 → 2 → 1` |
 | `saved` | Done | Write/read/delete/rebuild/relocate failed, or bad FFmpeg for `--stills` | Invalid args, ambiguous/short delete ID, or bad `--segments` | — | No matching comparison/path or bad `--settings` | — | — | `2 → 4 → 1` (none read: `4`) |
 | `report` | All run files reported | Write error or bad FFmpeg for `--stills` | Invalid args or bad `--segments` | — | Empty glob, unreadable run file, or bad `--settings` | — | — | `2 → 4 → 1` (none read: `4`) |
 | `target` | All sequences answered | Sequence had no answer or write failed | Invalid args or missing `--by` column | — | Unreadable file, no metric scores, or missing `--sequence` | — | — | First found: `4 → 2 → 4 → 1` |
 | `diff` | Runs compared | Write failed | Invalid args or bad `--segments` | — | Unreadable run or `--settings` | — | — | `4 → 2 → 1` |
-| `align` | Aligned (start or offset) | Drift, uncertain, no match, raw stream, or write error | Invalid args or bad FFmpeg | — | Unreadable video or `--settings` | — | Cancelled | First found: `2 → 4 → 1` |
-| `stills` | All pairs saved | Save/folder error or videos don't align | Invalid/out-of-range time, bad `--at-file`, bad FFmpeg | — | Unreadable video or `--settings` | — | Cancelled | First found: `2 → 1 → 2 → 4 → 2 → 1` |
-| `inspect` | All videos read | Write failed | Invalid args or bad FFmpeg | — | Unreadable video or `--settings` | — | Cancelled | `4 → 1` |
+| `align` | Aligned (start or offset) | Drift, uncertain, no match, raw stream, or write error | Invalid args or bad FFmpeg | — | Unreadable video or `--settings` | — | Canceled | First found: `2 → 4 → 1` |
+| `stills` | All pairs saved | Save/folder error or videos don't align | Invalid/out-of-range time, bad `--at-file`, bad FFmpeg | — | Unreadable video or `--settings` | — | Canceled | First found: `2 → 1 → 2 → 4 → 2 → 1` |
+| `inspect` | All videos read | Write failed | Invalid args or bad FFmpeg | — | Unreadable video or `--settings` | — | Canceled | `4 → 1` |
 | `describe` | Described | Write failed | Invalid args | — | — | — | — | — |
 | `settings` | Done | Write/save failed | Invalid args or profile name conflict without `--on-conflict` | — | Unreadable file, unknown profile, or bad `--settings` | — | — | `4 → 1` |
 

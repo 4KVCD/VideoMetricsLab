@@ -133,7 +133,7 @@ TEST(CliNotify, EachVideoAsTheTablesSayIt) {
     TestVideo waiting;
     waiting.path = "later.mkv";
     waiting.metrics = {"vmaf"};
-    EXPECT_EQ(notified_video(waiting, true).result, "Cancelled");
+    EXPECT_EQ(notified_video(waiting, true).result, "Canceled");
     EXPECT_FALSE(notified_video(waiting, true).failed);  // cancelled, not failed: {failed_count} leaves it out
 }
 

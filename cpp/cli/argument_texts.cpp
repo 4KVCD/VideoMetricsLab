@@ -19,7 +19,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    --frames FIRST-LAST] [--align {on,off}]
                                    [--align-whole-video {on,off}]
                                    [--source-lead LEAD] [--test-lead LEAD]
-                                   [--colour {pq-bt2020,hlg-bt2020,bt709}]
+                                   [--color {pq-bt2020,hlg-bt2020,bt709}]
                                    [--film-grain {with,without,both}]
                                    [--fps RATE]
                                    [--size WIDTHxHEIGHT] [--pix-fmt FORMAT]
@@ -286,7 +286,7 @@ const char* const examples = R"(examples:
       score the first 30 seconds on CPU only
   VideoMetricsLab-cli compare reference.mkv encode.mkv -m vmaf --json - -q
       print JSON only to stdout for scripting
-  VideoMetricsLab-cli compare reference.y4m encode.y4m -m cvvdp --colour pq-bt2020 --duration 2
+  VideoMetricsLab-cli compare reference.y4m encode.y4m -m cvvdp --color pq-bt2020 --duration 2
       score untagged HDR10 y4m inputs for the first 2 seconds
   VideoMetricsLab-cli compare reference.mkv encode.mkv --range 1:00:00-1:02:00
       score a 2-minute window starting 1 hour in
@@ -421,10 +421,10 @@ options:
                         around that point. Frame numbers stay on REFERENCE's
                         timeline
   --test-lead LEAD      same as --source-lead for TEST videos
-  --colour, --color {pq-bt2020,hlg-bt2020,bt709}
-                        colour space for untagged inputs (e.g., .y4m/.yuv):
+  --color, --colour {pq-bt2020,hlg-bt2020,bt709}
+                        color space for untagged inputs (e.g., .y4m/.yuv):
                         pq-bt2020 (HDR10), hlg-bt2020, or bt709 (SDR). Tagged
-                        videos keep their own. Forced-colour scores are not
+                        videos keep their own. Forced-color scores are not
                         cached
   --film-grain {with,without,both}
                         score with or without stream film grain synthesis

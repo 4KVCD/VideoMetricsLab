@@ -61,7 +61,7 @@ With `compare --batch`, the root object wraps one document per reference as `{"b
 | `app`, `version`, `commit` | Application name, version, and build commit (`-dirty` if built with uncommitted changes). |
 | `url` | Project repository URL (`https://github.com/4KVCD/VideoMetricsLab`). |
 | `format` | `2`. |
-| `cancelled` | `true` if the run was cancelled (always `false` in GUI exports). Completed scores are preserved. |
+| `cancelled` | `true` if the run was canceled (always `false` in GUI exports). Completed scores are preserved. |
 | `timed_out` | CLI `--timeout` / `--video-timeout` only: `true` if a timeout stopped the run or a video. |
 | `run` | Run timing and interface metadata (below). |
 | `machine` | Host OS, CPU, GPUs, and FFmpeg build info (below). |
@@ -174,7 +174,7 @@ Included on `reference` and each entry in `videos`:
 | `profile`, `level`, `bit_depth`, `chroma_subsampling` | Stream profile/level, bit depth, and chroma layout (e.g., `4:2:0`). |
 | `colour` | Effective `range`, `matrix`, `transfer`, `primaries`, and `chroma_location`. |
 | `writing_library`, `encoder`, `encoder_settings` | Container/stream encoder metadata tags when present. |
-| `bitrate` | Whole-stream packet bitrate stats matching `bitrate --json`: `duration_s`, `frames`, `bytes`, `average_kbps`, `minimum_kbps`, `maximum_kbps` (`null` when disabled via `--bitrate-stats off`, cancelled, resolution test, raw YUV, or unread). |
+| `bitrate` | Whole-stream packet bitrate stats matching `bitrate --json`: `duration_s`, `frames`, `bytes`, `average_kbps`, `minimum_kbps`, `maximum_kbps` (`null` when disabled via `--bitrate-stats off`, canceled, resolution test, raw YUV, or unread). |
 
 ---
 
@@ -198,7 +198,7 @@ Code kinds group issues for automated handling:
 | `unreadable` | input | `error_code` | FFmpeg could not read the video (missing file or unsupported/corrupt media). |
 | `no_metric` | request | `error_code` | None of the requested metrics can run on this video (see `failed_metric_codes` for per-metric reasons). |
 | `not_comparable` | request | `error_code` | Videos cannot be compared as requested (mismatched duration with `--align off`, mismatched frame rate, out-of-bounds range/lead, or missing custom model). |
-| `not_aligned` | alignment | `error_code` | Duration differs from the reference and content alignment (`--align on`) did not align cleanly (drift, uncertain, no match, or check cancelled/failed; see `alignment`). |
+| `not_aligned` | alignment | `error_code` | Duration differs from the reference and content alignment (`--align on`) did not align cleanly (drift, uncertain, no match, or check canceled/failed; see `alignment`). |
 | `run_failed` | scoring | `error_code` | Video scoring failed as a whole without a more specific code (e.g., FFmpeg failure, runtime setting rejection, or GPU failure with no fallback; see `error`). |
 | `cut_short` | input | `error_code` | Decoded frames ended well before the stated duration, fewer frames returned than the range required, or fewer frames were compared than stored frame counts (possible truncated or damaged file). |
 | `decode_failed` | input | `error_code` | VideoMetricsLab's built-in decoder (required for film grain or AV2) failed during decoding (see `error`). |
@@ -221,8 +221,8 @@ Code kinds group issues for automated handling:
 | `wrong_scores_saved` | note | `note_codes` | A GPU decoder produced bad frames after scores were cached and the cache file was locked; re-run with `--recalculate`. |
 | `metric_left_out` | note | `note_codes` | A default-enabled metric could not run on this video and was skipped. |
 | `not_applicable` | not applicable, note | `note_codes`, `metric_status` | Metric does not apply to these videos (see `metric_status` for the specific code). |
-| `colours_taken` | note | `note_codes` | Untagged video inherited colour metadata from the other video. |
-| `colours_guessed` | note | `note_codes` | Neither video had colour tags; default colour metadata was assumed. |
+| `colours_taken` | note | `note_codes` | Untagged video inherited color metadata from the other video. |
+| `colours_guessed` | note | `note_codes` | Neither video had color tags; default color metadata was assumed. |
 | `film_grain_unknown` | note | `note_codes` | Could not determine whether the stream contains film grain synthesis. |
 | `film_grain_left_out` | note | `note_codes` | Stream film grain was excluded from scoring. |
 | `sdr_display` | note | `note_codes` | HDR video was scored with CVVDP using the default SDR display. |

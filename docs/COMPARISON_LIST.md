@@ -15,10 +15,10 @@ A comparison list is a portable JSON recipe describing **what** to compare and *
 ## What a list stores vs. what stays local
 
 - **Stored in the list (the recipe):** Reference video, test videos, metrics, VMAF models, subsampling, scaling direction/algorithm, frame/time range, leads, black-bar/crop settings, resolution tests, film grain choice, and CVVDP display presets. Secondary variants (`--scale-to both`, `--film-grain both`, extra `--cvvdp-display` entries, and `--resolution-test`) are saved as explicit entries.
-- **Controlled at runtime (not in the list):** Execution hardware and outputs—threads, GPU choice, GPU decoding, VVC decoder, CPU/GPU metric switches, Vship backend, raw-input format hints (`--colour`, `--fps`, `--size`, `--pix-fmt`), output paths (`--json`, `--csv`, etc.), timeouts, cache flags, and quality gates.
+- **Controlled at runtime (not in the list):** Execution hardware and outputs—threads, GPU choice, GPU decoding, VVC decoder, CPU/GPU metric switches, Vship backend, raw-input format hints (`--color`, `--fps`, `--size`, `--pix-fmt`), output paths (`--json`, `--csv`, etc.), timeouts, cache flags, and quality gates.
 - Passing recipe options (`-m`, `--model*`, `--black-bars`, `--source-crop`, `--test-crop`, `--scale-to`, `--scaler`, `--resolution-test`, `--duration`, `--range`, `--frames`, `--film-grain`, `--cvvdp-display`, `--cvvdp-fill`, `--subsample`, `--batch`, `--save-list`) alongside `--list` is rejected with exit code `2`.
 
-`--save-list` writes the file right after media probing (before scoring starts), so cancelled or failed runs still leave a valid recipe. Unreadable test videos are recorded as plain entries so `--list` rejects them consistently. Paths are stored as absolute paths; relative paths in a hand-edited list resolve from the list file's directory. `--save-list` cannot be combined with `--batch`.
+`--save-list` writes the file right after media probing (before scoring starts), so canceled or failed runs still leave a valid recipe. Unreadable test videos are recorded as plain entries so `--list` rejects them consistently. Paths are stored as absolute paths; relative paths in a hand-edited list resolve from the list file's directory. `--save-list` cannot be combined with `--batch`.
 
 ## Using comparison lists in the GUI
 

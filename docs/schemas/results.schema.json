@@ -694,7 +694,7 @@
       ]
     },
     "bitrate": {
-      "description": "A video's bitrate statistics, the Bitrate Viewer's figures of its whole video stream (not of the part scored: scored_bit_rate is that): its length in seconds, frames (packets), bytes, and its average, lowest and highest one-second bitrate in kb/s, to a tenth. null where not known: the command line with --bitrate-stats off or a cancelled run, a video not compared, a resolution test's test video, a raw YUV file, or one whose bitrate could not be read (a bitrate_unreadable note says why); in the window, a file the Bitrate Viewer has not read and whose bitrate was not saved.",
+      "description": "A video's bitrate statistics, the Bitrate Viewer's figures of its whole video stream (not of the part scored: scored_bit_rate is that): its length in seconds, frames (packets), bytes, and its average, lowest and highest one-second bitrate in kb/s, to a tenth. null where not known: the command line with --bitrate-stats off or a canceled run, a video not compared, a resolution test's test video, a raw YUV file, or one whose bitrate could not be read (a bitrate_unreadable note says why); in the window, a file the Bitrate Viewer has not read and whose bitrate was not saved.",
       "type": ["object", "null"],
       "required": ["duration_s", "frames", "bytes", "average_kbps", "minimum_kbps", "maximum_kbps"],
       "properties": {

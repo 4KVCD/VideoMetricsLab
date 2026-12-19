@@ -16,15 +16,15 @@ constexpr ExitCodeFact compare[] = {
     {3, "quality gate failed (a video missed a --require threshold or triggered --fail-on-segments)"},
     {4, "unreadable input: reference, test video, empty glob (other videos still run), --batch, --list, or "
         "--settings file"},
-    {124, "cancelled by --timeout or stopped by --video-timeout"},
-    {130, "cancelled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof)"},
+    {124, "canceled by --timeout or stopped by --video-timeout"},
+    {130, "canceled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof)"},
 };
 constexpr ExitCodeFact devices[] = {
     {0, "reported active devices and metric routing"},
     {1, "JSON output could not be written"},
     {2, "invalid CLI arguments or unusable FFmpeg (detected devices are still printed)"},
     {4, VML_SETTINGS_FILE},
-    {130, "cancelled by Ctrl+C"},
+    {130, "canceled by Ctrl+C"},
 };
 constexpr ExitCodeFact bitrate[] = {
     {0, "all videos analyzed"},
@@ -32,7 +32,7 @@ constexpr ExitCodeFact bitrate[] = {
     {2, "invalid CLI arguments, unusable ffprobe, --difference without two videos, or raw stream without --fps"},
     {4, "unreadable video (empty glob, raw YUV with no packets, or FFmpeg read error; others still run), or "
         VML_SETTINGS_FILE},
-    {130, "cancelled by Ctrl+C"},
+    {130, "canceled by Ctrl+C"},
 };
 constexpr ExitCodeFact bdrate[] = {
     {0, "both files read (metrics present in only one file show n/a)"},
@@ -70,7 +70,7 @@ constexpr ExitCodeFact align[] = {
     {1, "drift, uncertain, no match, non-alignable pair (e.g., raw stream), check failed, or JSON write error"},
     {2, "invalid CLI arguments or unusable FFmpeg"},
     {4, "unreadable video, or " VML_SETTINGS_FILE},
-    {130, "cancelled by Ctrl+C"},
+    {130, "canceled by Ctrl+C"},
 };
 constexpr ExitCodeFact stills[] = {
     {0, "all frame pairs saved"},
@@ -78,14 +78,14 @@ constexpr ExitCodeFact stills[] = {
     {2, "invalid timestamp, out-of-range time, unreadable --at-file, leads leaving zero frames, or unusable FFmpeg "
         "(no pairs saved)"},
     {4, "unreadable video, or " VML_SETTINGS_FILE},
-    {130, "cancelled by Ctrl+C"},
+    {130, "canceled by Ctrl+C"},
 };
 constexpr ExitCodeFact inspect[] = {
     {0, "all videos inspected"},
     {1, "output could not be written"},
     {2, "invalid CLI arguments or unusable FFmpeg"},
     {4, "unreadable video (others still run), or " VML_SETTINGS_FILE},
-    {130, "cancelled by Ctrl+C"},
+    {130, "canceled by Ctrl+C"},
 };
 constexpr ExitCodeFact describe[] = {
     {0, "specification printed or written"},
