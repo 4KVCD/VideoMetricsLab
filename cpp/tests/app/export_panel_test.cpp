@@ -141,7 +141,10 @@ TEST(ExportPanel, ASecondClickOnExportClosesThePanel) {
         panel.open_under(button);
         QApplication::processEvents();
         QTest::mousePress(&panel, Qt::LeftButton, {}, panel.mapFromGlobal(target->mapToGlobal(target->rect().center())));
-        return std::pair(!panel.isVisible(), !panel.testAttribute(Qt::WA_NoMouseReplay));
+        const auto answer = std::pair(!panel.isVisible(), !panel.testAttribute(Qt::WA_NoMouseReplay));
+        // Let go of QTest's button: left pressed, a later test's QTest mouse would drag
+        QTest::mouseRelease(target, Qt::LeftButton);
+        return answer;
     };
     EXPECT_EQ(press_on(button), std::pair(true, false));
     EXPECT_EQ(press_on(other), std::pair(true, true));
