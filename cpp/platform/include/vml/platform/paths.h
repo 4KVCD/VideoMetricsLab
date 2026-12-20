@@ -91,8 +91,8 @@ std::filesystem::path path_from_text(std::string_view utf8);
 // Strips surrounding double quotes pasted from Windows Explorer's "Copy as path"
 // (no-op on POSIX, where quotes are valid filename characters).
 std::string_view pasted_path(std::string_view text);
-// Returns true if `text` starts with a Windows device prefix (\\?\, \\.\, or \??\
-// with either slash). Always false on POSIX.
+// Returns true if `text` starts with a Windows device prefix (\\?\, \\.\, or \??\ with
+// either slash). Always false on POSIX.
 bool is_device_path(std::string_view text);
 
 // Resolves `path` against the current working directory without resolving
