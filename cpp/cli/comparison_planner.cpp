@@ -60,15 +60,15 @@ std::string guessed_colour_note(const VideoInfo& info, const std::string& which,
     const bool reference = &info == &source;
     const VideoInfo& other = reference ? distorted : source;
     const std::string guess =
-        !is_untagged_tag(info.color_space)   ? "with its colour matrix, " + info.color_space
-        : !is_untagged_tag(other.color_space) ? "with the other video's colour matrix, " + other.color_space
+        !is_untagged_tag(info.color_space)   ? "with its color matrix, " + info.color_space
+        : !is_untagged_tag(other.color_space) ? "with the other video's color matrix, " + other.color_space
         : source.height > 650 ? std::string(reference ? "BT.709, as it is over 650 lines"
                                                       : "BT.709, as the reference is over 650 lines")
                               : std::string(reference ? "BT.601, as it is 650 lines or fewer"
                                                       : "BT.601, as the reference is 650 lines or fewer");
-    return which + " has no colour tags, so it was read as SDR (" + guess +
+    return which + " has no color tags, so it was read as SDR (" + guess +
            "): HDR10 without its tags is read as SDR too, which changes CVVDP, SSIMULACRA2 and Butteraugli. If it "
-           "is HDR10, give --colour pq-bt2020.";
+           "is HDR10, give --color pq-bt2020.";
 }
 
 // Returns a note when HDR video is scored by CVVDP with an SDR display preset inherited from Settings.
@@ -81,7 +81,7 @@ std::optional<std::string> sdr_display_note(const CompareArguments& arguments, c
         !colour->hdr()) {
         return std::nullopt;
     }
-    return "the video is HDR, and CVVDP modelled the SDR display chosen as the app's default, " +
+    return "the video is HDR, and CVVDP modeled the SDR display chosen as the app's default, " +
            python_string_repr(displays.front().first) + ". --cvvdp-display " +
            python_string_repr(std::string(hdr_cvvdp_preset)) +
            " (or another HDR preset, or Automatic in the app's Settings) models an HDR one.";
@@ -262,9 +262,9 @@ namespace {
 
 // Builds a note explaining that an untagged video borrowed its colour tags from `lender` (`with_shared_colours`).
 std::string taken_colour_note(const VideoInfo& lender, const std::string& which, const std::string& other) {
-    return which + " has no colour tags, so it was taken to have " + other + "'s (transfer " + lender.color_transfer +
+    return which + " has no color tags, so it was taken to have " + other + "'s (transfer " + lender.color_transfer +
            ", primaries " + lender.color_primaries +
-           "). CVVDP, SSIMULACRA2 and Butteraugli depend on them: --colour says what they are, if they are not "
+           "). CVVDP, SSIMULACRA2 and Butteraugli depend on them: --color says what they are, if they are not "
            "those.";
 }
 
@@ -623,7 +623,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
         }
     } catch (const Cancelled&) {
         // Cancelled via Ctrl+C or --timeout; skip this video and let the run exit.
-        video.error = "Its length differs from the reference's, and lining them up was cancelled.";
+        video.error = "Its length differs from the reference's, and lining them up was canceled.";
     } catch (const WholeReadNeeded& error) {
         video.error = std::string("Its length differs from the reference's, and it isn't lined up: ") + error.what() +
                       " (--align-whole-video on reads it, or give a range within both videos).";

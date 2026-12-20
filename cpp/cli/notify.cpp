@@ -16,7 +16,7 @@ NotifiedVideo notified_video(const TestVideo& video, bool cancelled, const std::
                                                             video.failures.front().second
                                                       : std::string();
     notified.result = status == "ok"          ? "Scored"
-                      : status == "cancelled" ? "Cancelled"
+                      : status == "cancelled" ? "Canceled"
                       : status == "partial"   ? "Partly failed" + (why.empty() ? "" : ": " + why)
                                               : "Failed" + (why.empty() ? "" : ": " + why);
     notified.scored = video.result && (status == "ok" || status == "partial");

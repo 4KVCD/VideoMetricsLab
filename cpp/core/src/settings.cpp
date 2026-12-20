@@ -345,6 +345,33 @@ bool fits_int(const nlohmann::ordered_json& value) {
 
 bool setting_fits(const std::string& key, const nlohmann::ordered_json& value) { return !misfit(key, value); }
 
+// The keys written in British spelling, by the American spelling a person may type for them.
+constexpr std::pair<std::string_view, std::string_view> typed_keys[] = {
+    {"accent_color", "accent_colour"},
+    {"notify_canceled", "notify_cancelled"},
+    {"recognize_test_remuxes", "recognise_test_remuxes"},
+};
+
+nlohmann::ordered_json with_written_keys(nlohmann::ordered_json data, bool log) {
+    for (const auto& [typed, written] : typed_keys) {
+        const std::string typed_key(typed);
+        const std::string written_key(written);
+        if (!data.contains(typed_key)) {
+            continue;
+        }
+        Json value = data[typed_key];
+        data.erase(typed_key);
+        if (!data.contains(written_key)) {
+            data[written_key] = std::move(value);
+        } else if (log) {
+            app_log::write(app_log::Level::warning, "vml.settings",
+                           "Settings: " + typed_key + " is left out: " + written_key +
+                               ", its name as written, is there too");
+        }
+    }
+    return data;
+}
+
 std::string mouse_bindings_without_clash(const std::string& json) {
     Json data = Json::parse(json, nullptr, false);
     if (!data.is_object() || !drop_click_play_pause(data)) {
@@ -511,6 +538,7 @@ enum class ReadPast {
 // Populates a Settings struct from a parsed settings.json object, migrating legacy keys.
 Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
     const bool log = read_past == ReadPast::logged;
+    data = with_written_keys(std::move(data), log);
     Settings settings = Settings::defaults();
     for (auto item = data.begin(); item != data.end(); ++item) {
         if (const std::optional<std::string> kind = misfit(item.key(), item.value())) {
@@ -781,6 +809,8 @@ std::string changed_text(const std::filesystem::path& path, const Settings& befo
         }
         return now.text();
     }
+    // A key typed in American spelling is written as its own name (and not kept beside it as an unknown key)
+    file = with_written_keys(std::move(file), false);
     const Settings as_read = from_object(file, ReadPast::unsaid);
     Settings merged = as_read;
     std::set<std::string> changed = imported;

@@ -168,7 +168,8 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
             imported.profiles.erase(imported.profiles.begin());
         }
         imported.profile_in_use = read.weak_segment_profile;
-        for (auto item = settings->begin(); item != settings->end(); ++item) {
+        const Json typed = with_written_keys(*settings, false);  // (from_object_text above logs a key given twice)
+        for (auto item = typed.begin(); item != typed.end(); ++item) {
             // Scrubbed exports ignore machine-specific settings even if hand-edited in.
             const bool this_pc = *imported.kind == SettingsExport::scrubbed && this_pcs_setting(item.key());
             if (!never_exported(item.key()) && !this_pc && scope_of(item.key()) != SettingScope::profile) {

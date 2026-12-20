@@ -84,7 +84,7 @@ std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const Pas
     }
     const auto [source_read, distorted_read] = with_shared_colours(request.source, request.distorted);
     if (matrix_shared(request.source, request.distorted)) {
-        logger.info("Vship: the videos are read with one colour matrix, " + source_read.color_space);
+        logger.info("Vship: the videos are read with one color matrix, " + source_read.color_space);
     }
     std::array<VideoPlan, 2> videos;
     for (const VideoSide side : {VideoSide::source, VideoSide::distorted}) {

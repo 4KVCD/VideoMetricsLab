@@ -102,7 +102,7 @@ Key details:
 
 For isolated CLI runs, use `--no-settings --no-cache --json out.json` (and set `VML_HOME` to a temporary directory to isolate GPU checks and `speeds.json`):
 
-- Check [CLI Exit Codes](docs/CLI.md#exit-codes) (`0` success, `1` failure/write error, `2` bad CLI args with no JSON written, `3` quality gate failed, `4` unreadable input, `124` timeout, `130` cancelled).
+- Check [CLI Exit Codes](docs/CLI.md#exit-codes) (`0` success, `1` failure/write error, `2` bad CLI args with no JSON written, `3` quality gate failed, `4` unreadable input, `124` timeout, `130` canceled).
 - Match on stable JSON error/note codes ([RESULTS_JSON.md](docs/RESULTS_JSON.md#codes)), not human-readable messages.
 - Use `--progress jsonl` for machine-readable progress and `vml-cli devices --json -` to inspect detected hardware.
 

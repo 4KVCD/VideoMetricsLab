@@ -113,7 +113,7 @@ void Scheduler::run() {
             }
         }
     }
-    logger.info(std::string("Run ended") + (cancel.cancelled() ? " (cancelled)" : ""));
+    logger.info(std::string("Run ended") + (cancel.cancelled() ? " (canceled)" : ""));
     if (lane_error_) {
         std::rethrow_exception(lane_error_);
     }
