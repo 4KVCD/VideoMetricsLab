@@ -197,7 +197,7 @@ NativePool::NativePool(VideoCompareView& view, std::vector<FrameComparison> seri
         })) {
         throw std::runtime_error("Native frame lock currently requires matching frame rates");
     }
-    frame_ = round_even(position_ms * fps_ / 1000);
+    frame_ = playback_frame_at_ms(position_ms, fps_);
     const double now = view_.clock();
     anchor_ = now;
     anchor_frame_ = frame_;
@@ -252,7 +252,9 @@ void NativePool::sync(int selected) {
             stop_video(video);
         }
     }
-    for (const WantedVideo& wanted : desired_) {
+    for (WantedVideo& wanted : desired_) {
+        // Round decoder timestamps on the same clock as take_frames.
+        wanted.comparison.fps = fps_;
         videos_.try_emplace(wanted.key);
     }
     // If the newly selected video was held back or fell >0.5 s behind (e.g.
@@ -335,8 +337,7 @@ void NativePool::launch_missing() {
         if (!pair_shown && key != source_key_ && key != VideoKey(selected_)) {
             continue;
         }
-        video.decoder = parts_.make_video(comparison, side, colors_,
-                                          std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))), &view_);
+        video.decoder = parts_.make_video(comparison, side, colors_, position_, &view_);
         video.shading = video.decoder->shading();
         video.decoder->start();
         ++occupied;
@@ -403,7 +404,7 @@ void NativePool::set_audio_enabled(bool enabled) { audio_->set_enabled(enabled);
 
 void NativePool::seek(int position_ms) {
     // Skip seeking any decoder that already buffers `target`.
-    const long long target = std::max(0LL, round_even(position_ms * fps_ / 1000));
+    const long long target = std::max(0LL, playback_frame_at_ms(position_ms, fps_));
     if (target == frame_) {
         return;
     }
@@ -449,8 +450,8 @@ void NativePool::seek(int position_ms) {
 void NativePool::seek_to_position(PlayedVideo& video) {
     video.frames.clear();
     video.ended = video.held_back = false;
-    // Seek one frame early so ms rounding never overshoots the target frame.
-    video.decoder->seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
+    // Seeking one frame early can force a whole extra GOP at a keyframe.
+    video.decoder->seek(position_);
 }
 
 void NativePool::seek_held_back() {
@@ -575,7 +576,7 @@ void NativePool::take_frames(PlayedVideo& video, bool is_source, long long targe
         if (!sample) {
             break;
         }
-        const long long number = round_even(static_cast<double>(sample->time_ns) / 1e9 * fps_);
+        const long long number = playback_frame_at_ns(sample->time_ns, fps_);
         if (number >= frame_) {
             queue[number] = std::move(sample);
         }

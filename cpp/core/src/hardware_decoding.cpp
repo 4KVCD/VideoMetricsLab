@@ -552,6 +552,7 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read) {
         return false;
     }
     const bool changed = (saved.profile.empty() && !read.profile.empty()) ||
+                         saved.file_start_seconds != read.file_start_seconds ||
                          saved.start_offset != read.start_offset || saved.lead_in != read.lead_in ||
                          saved.format_name != read.format_name || (read.monochrome_h264 && !saved.monochrome_h264) ||
                          (read.vvc_palette && !saved.vvc_palette);
@@ -559,6 +560,7 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read) {
         saved.profile = read.profile;
     }
     saved.start_offset = read.start_offset;
+    saved.file_start_seconds = read.file_start_seconds;
     saved.lead_in = read.lead_in;
     saved.format_name = read.format_name;
     // Latch true once detected: subsequent probes that skip stream scanning report false.

@@ -681,8 +681,8 @@ TEST_F(NativePoolTest, AJumpSeeksThePairShownFirstAndTheOtherTestVideosOnceItIsS
         return NativeFramePtr(made);
     };
     pool_->seek(2000);  // frame 50
-    EXPECT_EQ(videos_[0]->sought, std::vector<int>{1960});  // one frame early
-    EXPECT_EQ(videos_[1]->sought, std::vector<int>{1960});
+    EXPECT_EQ(videos_[0]->sought, std::vector<int>{2000});  // exact frame, including at a keyframe
+    EXPECT_EQ(videos_[1]->sought, std::vector<int>{2000});
     EXPECT_TRUE(videos_[2]->sought.empty());
     EXPECT_TRUE(videos_[3]->sought.empty());
     videos_[2]->pulls = 0;
@@ -693,8 +693,8 @@ TEST_F(NativePoolTest, AJumpSeeksThePairShownFirstAndTheOtherTestVideosOnceItIsS
     videos_[1]->queue = {at(2.0)};
     pool_->poll();
     EXPECT_EQ(shown_frame(*pool_), 50);
-    EXPECT_EQ(videos_[2]->sought, std::vector<int>{1960});
-    EXPECT_EQ(videos_[3]->sought, std::vector<int>{1960});
+    EXPECT_EQ(videos_[2]->sought, std::vector<int>{2000});
+    EXPECT_EQ(videos_[3]->sought, std::vector<int>{2000});
     // Another jump, and a test video not shown chosen before the pair is there.
     for (FakeVideo* video : videos_) {
         video->sought.clear();
@@ -705,7 +705,7 @@ TEST_F(NativePoolTest, AJumpSeeksThePairShownFirstAndTheOtherTestVideosOnceItIsS
     // The one chosen is sought now; the other still waits for the pair.
     const std::vector<int>& a = videos_[2]->sought;
     const std::vector<int>& b = videos_[3]->sought;
-    EXPECT_TRUE((a == std::vector<int>{3960} && b.empty()) || (b == std::vector<int>{3960} && a.empty()));
+    EXPECT_TRUE((a == std::vector<int>{4000} && b.empty()) || (b == std::vector<int>{4000} && a.empty()));
 }
 
 }  // namespace vml::app

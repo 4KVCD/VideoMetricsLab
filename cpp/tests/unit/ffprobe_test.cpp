@@ -134,6 +134,8 @@ TEST(Ffprobe, AMatroskaVideosFramesStartAtItsFirstFrame) {
                      R"("format":{"format_name":"matroska,webm","start_time":"0.125","duration":"10.124"}})");
     };
     const VideoInfo from_zero = video_with_tag("00:00:10.124000000");
+    EXPECT_EQ(from_zero.file_start_seconds, 0.125);
+    EXPECT_EQ(from_zero.start_offset, 0.0);
     EXPECT_EQ(from_zero.duration, 10.124);  // as saved scores' fingerprints have it
     EXPECT_EQ(from_zero.estimated_frame_count(), 240);
     EXPECT_EQ(video_with_tag("00:00:09.999000000").estimated_frame_count(), 240);

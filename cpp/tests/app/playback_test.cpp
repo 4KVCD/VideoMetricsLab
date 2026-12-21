@@ -296,7 +296,30 @@ TEST_F(PlaybackTest, FactsNothingPlayingReadsKeepTheDecoders) {
     EXPECT_FALSE(VideoCompareView::plays_alike(rated.front(), other.front()));
 }
 
-// A seek starts every decoder again at the new frame; a pause keeps them,
+TEST_F(PlaybackTest, PausedStepsReuseOnlyCompletePairsAndResumeAtTheRequestedFrame) {
+    const auto view = make_view(1);
+    const auto old = decoders(*view);
+    for (FakeDecoder* worker : old) {
+        worker->frames = {{24, frame_pixels()}, {25, frame_pixels()}, {26, frame_pixels()}};
+    }
+    tick(*view);
+    view->set_position(1083);
+    EXPECT_EQ(presented(*view), 26);
+    view->set_position(1000);
+    tick(*view);
+    EXPECT_EQ(presented(*view), 24);
+    EXPECT_EQ(decoders(*view), old);
+    view->set_playing(true);
+    view->set_playing(false);
+    EXPECT_EQ(presented(*view), 24);
+    decoder(*view, "s:").frames = {{27, frame_pixels()}};
+    view->set_position(1125);
+    for (const auto* worker : old) {
+        EXPECT_TRUE(worker->cancelled);
+    }
+}
+
+// An unbuffered seek starts every decoder again at the new frame; a pause keeps them,
 // and says so at once (paused by minimizing the window, it went on saying
 // "Playing").
 TEST_F(PlaybackTest, ASeekReplacesEveryDecoderAndAPauseDoesNot) {

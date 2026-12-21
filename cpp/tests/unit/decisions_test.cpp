@@ -453,6 +453,13 @@ TEST(Decisions, ASavedVideoTakesOnlyTheProfileReadFromItsFile) {
     EXPECT_FALSE(take_read_details(saved, read));  // it has one
     EXPECT_EQ(saved.profile, "High");
 
+    read.file_start_seconds = -0.25;
+    EXPECT_TRUE(take_read_details(saved, read));
+    EXPECT_EQ(saved.file_start_seconds, -0.25);
+    read.file_start_seconds.reset();
+    EXPECT_TRUE(take_read_details(saved, read));
+    EXPECT_FALSE(saved.file_start_seconds);
+
     saved.profile.clear();
     VideoInfo other = read;
     other.path = "E:/videos/test.mkv";

@@ -3,6 +3,8 @@
 // available) and spawns ffplay for the reference audio track.
 #pragma once
 
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -16,6 +18,16 @@ namespace vml {
 
 // Default number of test videos decoded simultaneously (active + 2 neighbours).
 inline constexpr int default_compare_decoded_videos = 3;
+
+// Use the same nearest-frame rule in the player, the decoder and the fallback.
+// Multiply first so a half-frame tie (2300 ms at 25 fps) stays a tie.
+inline long long playback_frame_at_ms(int ms, double fps) {
+    return static_cast<long long>(std::nearbyint(ms * fps / 1000));
+}
+
+inline long long playback_frame_at_ns(std::int64_t ns, double fps) {
+    return static_cast<long long>(std::nearbyint(static_cast<double>(ns) * fps / 1e9));
+}
 
 // Builds a self-comparison recipe for playing the reference video (at native
 // size, or downscaled to fit the test video's size if `native` is false).

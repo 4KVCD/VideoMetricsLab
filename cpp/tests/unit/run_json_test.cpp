@@ -24,13 +24,13 @@ auto fields_of(const VideoInfo& video) {
                  nominal_fps, average_fps, soft_pulldown, color_range, color_space, color_transfer, color_primaries,
                  chroma_location, field_order, format_name, start_offset, lead_in, timed_raw, rotation,
                  coded_at_another_size, monochrome_h264, vvc_palette, scaled_to, keeps_its_size, resample_via,
-                 film_grain, with_film_grain, has_audio] = video;
+                 film_grain, with_film_grain, has_audio, file_start_seconds] = video;
     return std::tie(path, width, height, fps, duration, nb_frames, codec_name, profile, level, sar, pix_fmt, bit_rate,
                     bit_rate_whole_file, bit_rate_estimated, stream_bytes, writing_library, encoder, encoder_settings,
                     nominal_fps, average_fps, soft_pulldown, color_range, color_space, color_transfer, color_primaries,
                     chroma_location, field_order, format_name, start_offset, lead_in, timed_raw, rotation,
                     coded_at_another_size, monochrome_h264, vvc_palette, scaled_to, keeps_its_size, resample_via,
-                    film_grain, with_film_grain, has_audio);
+                    film_grain, with_film_grain, has_audio, file_start_seconds);
 }
 
 auto fields_of(const VmafOptions& options) {
@@ -116,6 +116,7 @@ TEST(RunJson, APassIsToldEveryFactOfAVideo) {
     video.film_grain = film_grain_h274 | film_grain_afgs1;
     video.with_film_grain = false;
     video.has_audio = true;
+    video.file_start_seconds = -0.25;
     expect_every_field_changed(video);
 
     VideoInfo told = video;
@@ -127,6 +128,7 @@ TEST(RunJson, APassIsToldEveryFactOfAVideo) {
     told.encoder_settings.clear();
     told.field_order.clear();  // vml-cli inspect's
     told.has_audio.reset();    // Video Compare's
+    told.file_start_seconds.reset();  // Only Video Compare needs the absolute container origin.
     expect_same_fields(video_from(video_json(video)), told);
 }
 

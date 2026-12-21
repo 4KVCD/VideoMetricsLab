@@ -21,6 +21,13 @@ namespace {
 
 using Json = nlohmann::json;
 
+TEST(VideoPlayback, SeekAndPresentationAgreeAtHalfFrameTies) {
+    EXPECT_EQ(playback_frame_at_ms(2300, 25), 58);
+    EXPECT_EQ(playback_frame_at_ns(2'300'000'000, 25), 58);
+    EXPECT_EQ(playback_frame_at_ms(2260, 25), 56);
+    EXPECT_EQ(playback_frame_at_ns(2'260'000'000, 25), 56);
+}
+
 VideoInfo video_from(const Json& data) {
     VideoInfo info;
     info.path = platform::path_from_text(data.at("path").get<std::string>());

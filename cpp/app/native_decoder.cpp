@@ -622,6 +622,7 @@ struct FfmpegNativeVideo::Decoding {
     SwsContext* converter = nullptr;
     int stream = -1;
     AVRational time_base{};
+    bool from_header = false;
     std::int64_t frame_ns = 0;  // Nominal frame duration in nanoseconds.
     bool hardware = false;
     std::string codec_name;
@@ -838,17 +839,21 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
     return decoding;
 }
 
-// Open `path` for hardware (D3D11VA/VideoToolbox) or software (FFmpeg/dav1d/splot/VVdeC)
+// Open the video for hardware (D3D11VA/VideoToolbox) or software (FFmpeg/dav1d/splot/VVdeC)
 // decoding, matching the film-grain handling used for scoring. Sets `error` on failure.
-std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const std::filesystem::path& path, NativeDevice& device,
+std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, NativeDevice& device,
                                                          bool hardware, const AVIOInterruptCB& interrupt,
                                                          QString& error, const GrainDecoding& grain,
-                                                         bool& vvdec_missing, double fps) {
+                                                         bool& vvdec_missing) {
+    const auto& path = info.path;
     if (av2::container_of(path)) {
-        return open_av2(path, hardware, fps, error, grain);  // FFmpeg lacks an AV2 demuxer.
+        return open_av2(path, hardware, info.fps, error, grain);  // FFmpeg lacks an AV2 demuxer.
     }
     auto decoding = std::make_unique<FfmpegNativeVideo::Decoding>();
-    if (const MediaOpening opening = open_media(decoding->format, path, interrupt); !opening) {
+    // A software retry always runs the full probe, including after a hardware failure.
+    const MediaOpening opening = open_media(decoding->format, path, interrupt, hardware ? &info : nullptr);
+    decoding->from_header = opening.step == MediaOpening::Step::from_header;
+    if (!opening) {
         using Step = MediaOpening::Step;
         error = opening.step == Step::out_of_memory ? QStringLiteral("Out of memory")
                 : opening.step == Step::not_opened
@@ -1092,7 +1097,8 @@ public:
 private:
     bool open();
     void note_film_grain();
-    void make_seek();
+    bool make_seek();
+    bool can_decode_forward(std::int64_t target_ns) const;
     bool seek_from(std::int64_t time_ns);
     void check_seek(std::int64_t target_ns);
     bool seek_further_back();
@@ -1102,6 +1108,9 @@ private:
     // Timestamp of the video's first frame on the lead-adjusted timeline.
     std::int64_t first_frame_ns() const { return -video_.lead_ns_; }
     std::int64_t counted_time_ns(std::int64_t number) const;
+    long long presentation_frame(std::int64_t ns) const {
+        return playback_frame_at_ns(ns, video_.comparison_.fps);
+    }
     std::int64_t counted_number(std::int64_t time_ns) const;
     RawKeyframes* raw_map();
     bool start_at(const RawKeyframe& start);
@@ -1131,10 +1140,14 @@ private:
     std::optional<std::int64_t> origin_ns_;
     // Drop decoded frames earlier than this lead-adjusted timestamp.
     std::int64_t keep_from_ns_ = std::numeric_limits<std::int64_t>::min();
+    // Match NativePool's rounding until the requested frame is delivered.
+    std::optional<std::int64_t> requested_ns_;
     // For delayed test videos (lead_ns_ < 0), emit the first post-seek frame
     // at the sought time as well so the timeline isn't blank before it starts.
     bool hold_first_ = true;
     std::int64_t last_given_ns_ = -1;
+    // Unlike last_given_ns_, this includes discarded preroll and never holds a requested position.
+    std::optional<std::int64_t> last_decoded_ns_;
     bool at_end_ = false;
     // Target timestamp being verified after a seek, and the timestamp we sought from.
     std::optional<std::int64_t> seek_check_ns_;
@@ -1171,7 +1184,7 @@ void FfmpegNativeVideo::Session::run() {
         counted_ = 0;
     }
     while (!mailbox_.cancelled()) {
-        make_seek();
+        const bool resume = make_seek();
         if (at_end_) {
             // At EOF: idle until a new seek or cancel arrives.
             mailbox_.wait_for_seek();
@@ -1181,7 +1194,9 @@ void FfmpegNativeVideo::Session::run() {
             continue;
         }
         int result = 0;
-        if (!decoding_->draining) {
+        // A seek can interrupt take_frames with output still pending. Drain it
+        // before sending another packet so EAGAIN cannot lose that packet.
+        if (!resume && !decoding_->draining) {
             result = decoding_->read(decoding_->packet);
             if (result == AVERROR_EOF) {
                 decoding_->draining = true;
@@ -1230,10 +1245,10 @@ bool FfmpegNativeVideo::Session::open() {
     const bool grain_on_gpu = !grain_needs_software_decoding(info_, "videotoolbox");
 #endif
     if (grain_on_gpu && !info_.monochrome_h264) {
-        decoding_ = open_video(path_, *video_.device_, true, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
+        decoding_ = open_video(info_, *video_.device_, true, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_) {
-        decoding_ = open_video(path_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
+        decoding_ = open_video(info_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_ && !mailbox_.cancelled()) {
         mailbox_.fail(why_);
@@ -1255,15 +1270,43 @@ void FfmpegNativeVideo::Session::note_film_grain() {
     }
 }
 
-// Execute the latest pending seek (if any) once origin_ns_ is known.
-void FfmpegNativeVideo::Session::make_seek() {
+// If the index would send us back over pictures we already decoded, keep
+// the reference frames and continue from here. Bound the work for sparse
+// indexes. MOV can index by DTS, so use the entry only to estimate cost.
+bool FfmpegNativeVideo::Session::can_decode_forward(std::int64_t target_ns) const {
+    constexpr std::int64_t max_forward_ns = 2'000'000'000;
+    if (!last_decoded_ns_ || !origin_ns_ || at_end_ || decoding_->draining || seek_check_ns_ ||
+        presentation_frame(target_ns) <= presentation_frame(*last_decoded_ns_) ||
+        target_ns - *last_decoded_ns_ > max_forward_ns) {
+        return false;
+    }
+    // Without an index, limit forward work to a short hop.
+    const bool nearby = target_ns - *last_decoded_ns_ <= counted_time_ns(12);
+    if (!decoding_->format) {
+        return nearby;
+    }
+    const auto stamp = [this](std::int64_t time_ns) {
+        return av_rescale_q(*origin_ns_ + time_ns, AVRational{1, 1'000'000'000}, decoding_->time_base);
+    };
+    AVStream* stream = decoding_->format->streams[decoding_->stream];
+    const AVIndexEntry* key = avformat_index_get_entry_from_timestamp(stream, stamp(target_ns), AVSEEK_FLAG_BACKWARD);
+    return key ? key->timestamp <= stamp(*last_decoded_ns_) : nearby;
+}
+
+// True if the current decoder should resume receiving pictures without a flush.
+bool FfmpegNativeVideo::Session::make_seek() {
     const std::optional<DecoderMailbox::Seek> seek = mailbox_.take_seek();
     if (!seek) {
-        return;
+        return false;
     }
-    const std::int64_t target_ns = static_cast<std::int64_t>(seek->position_ms) * 1'000'000;
+    const auto target = playback_frame_at_ms(seek->position_ms, video_.comparison_.fps);
+    const std::int64_t target_ns = counted_time_ns(target);
     bool sought = true;
-    if (!counted_) {
+    bool resume = !counted_ && can_decode_forward(target_ns);
+    if (resume) {
+        seek_from_ns_ = target_ns;
+        check_seek(target_ns);
+    } else if (!counted_) {
         sought = seek_from(target_ns);
         check_seek(target_ns);
         decoding_->flush();
@@ -1273,7 +1316,7 @@ void FfmpegNativeVideo::Session::make_seek() {
         // Counted stream: jump via keyframe index for backward or far-forward
         // seeks; decode forward directly for short forward hops (<= counted_decode_on_ns).
         const std::int64_t stream_ns = target_ns + origin_ns_.value_or(0);
-        const bool behind = stream_ns - counted_time_ns(1) / 2 < counted_time_ns(*counted_);
+        const bool behind = counted_number(stream_ns) < *counted_;
         const bool far_ahead = stream_ns - counted_time_ns(*counted_) > counted_decode_on_ns;
         std::optional<RawKeyframe> start;
         std::optional<ContainerKeyframes::Start> placed;
@@ -1285,7 +1328,7 @@ void FfmpegNativeVideo::Session::make_seek() {
             placed = container_map_->start_for(counted_number(stream_ns), stop);
         }
         if (stopped) {
-            return;  // Interrupted by cancel or a newer seek.
+            return false;  // Interrupted by cancel or a newer seek.
         }
         // Fall back to reopening from frame 0 if a keyframe seek failed.
         bool from_start = behind;
@@ -1297,17 +1340,19 @@ void FfmpegNativeVideo::Session::make_seek() {
         } else if (placed && !from_start) {
             // Already positioned at the target keyframe.
         } else if (from_start) {
-            std::unique_ptr<Decoding> again = open_video(path_, *video_.device_, decoding_->hardware, interrupt_, why_,
-                                                         grain_, vvdec_missing_, info_.fps);
+            std::unique_ptr<Decoding> again = open_video(info_, *video_.device_, decoding_->hardware, interrupt_, why_,
+                                                         grain_, vvdec_missing_);
             sought = again != nullptr;
             if (again) {
                 decoding_ = std::move(again);
                 counted_ = 0;
                 at_end_ = false;
             }
+        } else {
+            resume = true;  // Counted stream continuing from the same decoder.
         }
     }
-    // Decode accurately up to `target_ns`, emitting frames starting half a frame before it.
+    requested_ns_ = target_ns;
     const std::int64_t frame_ns = counted_ ? counted_time_ns(1) : decoding_->frame_ns;
     keep_from_ns_ = target_ns - frame_ns / 2;
     hold_first_ = true;
@@ -1320,6 +1365,7 @@ void FfmpegNativeVideo::Session::make_seek() {
     if (at_end_) {
         mailbox_.say_ended();  // Sought past the end of an already-exhausted counted stream.
     }
+    return resume;
 }
 
 // Return the shared keyframe map for raw VVC/HEVC streams, or nullptr.
@@ -1407,6 +1453,7 @@ bool FfmpegNativeVideo::Session::start_at_packet(const ContainerKeyframes::Start
 
 // Seek backward to a keyframe at or before `time_ns` (relative to origin_ns_).
 bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
+    last_decoded_ns_.reset();
     seek_from_ns_ = time_ns;
     to_keyframe_ = seeks_to_any_packet(info_);
     const std::int64_t stamp = av_rescale_q(*origin_ns_ + time_ns, AVRational{1, 1'000'000'000}, decoding_->time_base);
@@ -1559,20 +1606,24 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         }
         if (seek_check_ns_) {
             // If the first decoded frame overshot the target, seek further back.
-            if (*time - *origin_ns_ > due_ns() + decoding_->frame_ns / 2 && seek_further_back()) {
+            if (presentation_frame(*time - *origin_ns_) > presentation_frame(due_ns()) && seek_further_back()) {
                 decoding_->unref_frame();
                 continue;
             }
             seek_check_ns_.reset();
         }
-        if (*time - *origin_ns_ >= keep_from_ns_) {
+        last_decoded_ns_ = *time - *origin_ns_;
+        const bool wanted = requested_ns_ ? presentation_frame(*last_decoded_ns_) >= presentation_frame(*requested_ns_)
+                                          : *last_decoded_ns_ >= keep_from_ns_;
+        if (wanted) {
             const std::int64_t own_ns = *time - *origin_ns_;
             std::int64_t given_ns = own_ns;
             const std::int64_t frame_ns = decoding_->frame_ns;
+            const auto requested = requested_ns_.value_or(0);
             const bool held = hold_first_ && video_.lead_ns_ < 0 && own_ns <= -video_.lead_ns_ + frame_ns / 2 &&
-                              own_ns > std::max<std::int64_t>(0, keep_from_ns_ + frame_ns);
+                              presentation_frame(own_ns) > presentation_frame(requested);
             if (held) {
-                given_ns = std::max<std::int64_t>(0, keep_from_ns_ + frame_ns / 2);  // Hold first frame.
+                given_ns = requested;
             }
             hold_first_ = false;
             // When holding a delayed first frame at `given_ns`, also emit it at
@@ -1581,6 +1632,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
                 last_given_ns_ = own_ns;
+                requested_ns_.reset();
             }
         }
         decoding_->unref_frame();
@@ -1599,6 +1651,17 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
             counted_ = 0;
         }
         time = counted_time_ns((*counted_)++);
+    } else if (!time && decoding_->draining && decoding_->format && last_decoded_ns_ &&
+               !info_.is_variable_frame_rate() && !info_.soft_pulldown) {
+        // A reordered stream with only decode timestamps can run out of
+        // timestamps on the final picture. Require a known frame count and
+        // its immediate predecessor from this decode, never the seek request.
+        const AVStream& stream = *decoding_->format->streams[decoding_->stream];
+        if (stream.nb_frames < 2 ||
+            presentation_frame(*last_decoded_ns_ + video_.lead_ns_) != stream.nb_frames - 2) {
+            return std::nullopt;
+        }
+        time = *origin_ns_ + *last_decoded_ns_ + decoding_->frame_ns;
     } else if (!time) {
         return std::nullopt;
     }
@@ -1609,9 +1672,13 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     } else if (!origin_ns_) {
         origin_ns_ = *time + video_.lead_ns_;
         const AVFormatContext* format = decoding_->format;  // Null for AV2 (starts at 0).
-        const std::int64_t file_start = format == nullptr || format->start_time == AV_NOPTS_VALUE
-                                            ? 0
-                                            : av_rescale(format->start_time, 1'000'000'000, AV_TIME_BASE);
+        std::int64_t file_start = 0;
+        if (decoding_->from_header) {
+            // Audio and edit lists can put the file origin before the first picture.
+            file_start = std::llround(*info_.file_start_seconds * 1e9);
+        } else if (format != nullptr && format->start_time != AV_NOPTS_VALUE) {
+            file_start = av_rescale(format->start_time, 1'000'000'000, AV_TIME_BASE);
+        }
         mailbox_.set_first_frame(static_cast<int>(std::llround(static_cast<double>(*origin_ns_ - file_start) / 1e6)));
     }
     return time;
@@ -1620,7 +1687,7 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
 // Reopen in software after a hardware decoder failure and resume after last_given_ns_.
 bool FfmpegNativeVideo::Session::decode_on_in_software() {
     std::unique_ptr<Decoding> software =
-        open_video(path_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
+        open_video(info_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_);
     if (!software) {
         if (!mailbox_.cancelled()) {
             mailbox_.fail(why_);
@@ -1629,6 +1696,7 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
     }
     note_film_grain();  // VVdeC is only available in software mode.
     decoding_ = std::move(software);
+    last_decoded_ns_.reset();
     reported_ = false;
     if (counted_) {
         // Re-decode from frame 0 and skip up to the frame after last_given_ns_.

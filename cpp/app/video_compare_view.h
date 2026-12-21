@@ -236,7 +236,7 @@ private:
     // Helper steps for tick().
     long long paired_target(long long target) const;
     void take_due_frames(long long target, long long paired);
-    std::optional<long long> newest_common_frame() const;
+    std::optional<long long> newest_common_frame(long long target) const;
     void wait_for_pair(long long target);
     void show_pair(long long frame, long long target);
     void pool_status();

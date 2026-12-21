@@ -152,6 +152,9 @@ struct VideoInfo {
     std::optional<bool> with_film_grain;
     // Whether the container has an audio stream (nullopt if not probed); avoids spawning ffplay without audio.
     std::optional<bool> has_audio;
+    // Absolute container origin in seconds from the current import, for playback only.
+    // Absent in saved results until the file is probed again.
+    std::optional<double> file_start_seconds;
 
     // Effective frame dimensions entering the comparison pipeline (`scaled_to` or native).
     std::pair<int, int> frame_size() const { return scaled_to.value_or(std::pair(width, height)); }

@@ -488,6 +488,7 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
     info.color_primaries = string_member(*video, "color_primaries");
     info.chroma_location = string_member(*video, "chroma_location");
     info.start_offset = start_offset(*video, format);
+    info.file_start_seconds = float_of(member(format, "start_time"));
     return info;
 }
 

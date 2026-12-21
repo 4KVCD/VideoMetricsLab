@@ -560,7 +560,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         const bool changed = selected_ != selected;
         selected_ = selected;
         comparison_ = series_[static_cast<std::size_t>(selected)];
-        frame_ = static_cast<long long>(std::nearbyint(timestamp / 1000.0 * comparison.fps));
+        frame_ = playback_frame_at_ms(timestamp, comparison.fps);
 #ifdef VML_NATIVE_PLAYBACK
         if (native_pool_) {
             if (changed) {
@@ -607,7 +607,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         series_ = played;
         selected_ = selected;
         comparison_ = series_[static_cast<std::size_t>(selected)];
-        frame_ = static_cast<long long>(std::nearbyint(timestamp / 1000.0 * comparison.fps));
+        frame_ = playback_frame_at_ms(timestamp, comparison.fps);
         try {
             native_pool_->set_series(played, selected, previous);
         } catch (const std::exception& error) {
@@ -624,7 +624,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
     selected_ = selected;
     comparison_ = comparison;
     colors_ = colors;
-    frame_ = static_cast<long long>(std::nearbyint(position_ms / 1000.0 * comparison.fps));
+    frame_ = playback_frame_at_ms(position_ms, comparison.fps);
     wanted_playing_ = playing;
     restart_decoder(playing);
     return true;
@@ -655,7 +655,29 @@ void VideoCompareView::set_position(int position_ms) {
     if (!comparison_ || comparison_->fps <= 0) {
         return;
     }
-    frame_ = std::max(0LL, static_cast<long long>(std::nearbyint(position_ms / 1000.0 * comparison_->fps)));
+    frame_ = std::max(0LL, playback_frame_at_ms(position_ms, comparison_->fps));
+    // A paused FFmpeg worker has a short history and a queue of upcoming
+    // frames. Reuse an exact pair without restarting the decoder processes.
+    if (pool_active_ && !wanted_playing_ && presented_ >= 0 && !series_.empty()) {
+        const auto target = std::max(0LL, playback_frame_at_ms(position_ms, series_.front().fps));
+        const auto available = [target](const PlayedVideo* video) {
+            return video && !video->failure &&
+                   (video->frames.contains(target) || video->decoder->latest_frame_number().value_or(-1) >= target);
+        };
+        if (std::ranges::all_of(shown_videos(), available)) {
+            take_due_frames(target, target);
+            const auto contains = [target](const PlayedVideo* video) { return video->frames.contains(target); };
+            // On rewind a neighbor already beyond this frame cannot catch up.
+            const bool can_switch = target >= presented_ || std::ranges::all_of(pool_, [target](const auto& entry) {
+                return entry.second.frames.contains(target);
+            });
+            if (can_switch && std::ranges::all_of(shown_videos(), contains)) {
+                clock_frame_ = target;
+                show_pair(target, target);
+                return;
+            }
+        }
+    }
     restart_decoder(wanted_playing_);
 }
 
@@ -926,7 +948,7 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame) {
     pool_active_ = true;
     wanted_playing_ = realtime;
     is_playing_ = realtime;
-    clock_frame_ = static_cast<long long>(std::nearbyint(position() / 1000.0 * series_.front().fps));
+    clock_frame_ = playback_frame_at_ms(position(), series_.front().fps);
     clock_started_.reset();
     buffering_ = true;
     sound_held_back_ = false;  // fresh start: audio starts with the first pair
@@ -1083,7 +1105,7 @@ void VideoCompareView::tick() {
     check_audio_ended();
     const long long target = target_frame();
     take_due_frames(target, paired_target(target));
-    const std::optional<long long> common = newest_common_frame();
+    const std::optional<long long> common = newest_common_frame(target);
     if (!common) {
         wait_for_pair(target);
         return;
@@ -1140,15 +1162,15 @@ void VideoCompareView::take_due_frames(long long target, long long paired) {
     }
 }
 
-// Returns the highest frame number buffered by both visible streams, if any.
-std::optional<long long> VideoCompareView::newest_common_frame() const {
+// Paused rewinds leave newer frames in the history for forward stepping.
+std::optional<long long> VideoCompareView::newest_common_frame(long long target) const {
     const auto [source, distorted] = shown_videos();
     std::optional<long long> newest;
     if (source == nullptr || distorted == nullptr) {
         return newest;
     }
     for (const auto& [number, pixels] : source->frames) {
-        if (distorted->frames.contains(number)) {
+        if (number <= target && distorted->frames.contains(number)) {
             newest = number;  // map is ordered, so the last match is newest
         }
     }
@@ -1231,7 +1253,7 @@ void VideoCompareView::native_tick() {
     NativePool& pool = *native_pool_;
     try {
         const int position = pool.poll();
-        const auto frame = static_cast<long long>(std::nearbyint(position / 1000.0 * comparison_->fps));
+        const auto frame = playback_frame_at_ms(position, comparison_->fps);
         if (frame != frame_) {
             frame_ = frame;
             emit position_changed(position);
