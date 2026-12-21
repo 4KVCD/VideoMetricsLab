@@ -82,7 +82,7 @@ std::string_view verdict_word(WindowMatch::Verdict verdict) {
 
 bool lengths_alone_differ(const VideoInfo& reference, const VideoInfo& test) {
     if (reference.duration <= 0 || test.duration <= 0 || reference.fps <= 0 || test.fps <= 0 ||
-        reference.is_raw_stream() || test.is_raw_stream() || durations_match(reference, test)) {
+        durations_match(reference, test)) {
         return false;
     }
     // Non-length mismatches (e.g. frame rate) take precedence over content alignment.

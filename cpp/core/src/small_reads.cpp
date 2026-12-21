@@ -160,6 +160,8 @@ bool read_by_ffmpeg(const VideoToRead& video, const std::vector<FrameRun>& runs,
                ":flags=" + small_luma_scaler + ",format=" +
                (as_it_is ? video.info.pix_fmt + ",extractplanes=y" : "gray");
     std::vector<std::string> command = ffmpeg_command_start(video.ffmpeg, {"-loglevel", "error"});
+    const auto options = video.info.input_options();
+    command.insert(command.end(), options.begin(), options.end());
     const std::vector<std::string> input = with_seek({as_stored}, seek);
     command.insert(command.end(), input.begin(), input.end());
     command.insert(command.end(), {"-i", input_path(video.info.path), "-map", "0:" + std::string(video_stream), "-an",

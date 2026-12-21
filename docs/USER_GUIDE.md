@@ -186,7 +186,7 @@ While checking, **Media info** shows *checking alignment...*. Possible outcomes:
 | **Drift or no match** | *(error message)* | Frames were dropped/added mid-video, or content doesn't match. Excluded from scoring with the reason shown. |
 | **Uncertain** | *(prompt on run)* | Only one end matched from frame 0. Clicking **Calculate metrics** offers **Score the common length anyway**. |
 
-Alignment results are cached (~3 KB per pair) and shared with the CLI. For codecs that cannot seek cleanly by frame number (VP9, MPEG-2, VC-1, AV1, or grain-synthesized video), alignment decodes from the start—controlled by **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on by default). You can disable auto-alignment entirely under **Settings > Storage > Reading videos > Align test videos to the reference by content**. Raw streams (`.264`, `.265`) cannot be auto-aligned yet.
+Alignment results are cached (~3 KB per pair) and shared with the CLI. For codecs that cannot seek cleanly by frame number (VP9, MPEG-2, VC-1, AV1, or grain-synthesized video), alignment decodes from the start—controlled by **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on by default). You can disable auto-alignment entirely under **Settings > Storage > Reading videos > Align test videos to the reference by content**. Raw streams with a known frame rate can be aligned by content. VML reads them from the beginning and matches pictures by frame number.
 
 ### Manual Lead (frame or time offset)
 
@@ -499,7 +499,7 @@ invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting op
 | `diff` | 2 | invalid CLI arguments or bad --segments |
 | `diff` | 4 | unreadable run, or the --settings file could not be read |
 | `align` | 0 | videos align (from frame 0 or at an offset) |
-| `align` | 1 | drift, uncertain, no match, non-alignable pair (e.g., raw stream), check failed, or JSON write error |
+| `align` | 1 | drift, uncertain, no match, non-alignable pair (e.g., unknown frame rate), check failed, or JSON write error |
 | `align` | 2 | invalid CLI arguments or unusable FFmpeg |
 | `align` | 4 | unreadable video, or the --settings file could not be read |
 | `align` | 130 | canceled by Ctrl+C |

@@ -187,6 +187,11 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     try {
         reference = probe_video(reference_path, tools->ffprobe.path);
         test = probe_video(test_path, tools->ffprobe.path);
+        for (VideoInfo* input : {&reference, &test}) {
+            if (input->is_raw_stream()) {
+                *input = raw_stream_as_found(std::move(*input), tools->ffprobe.path, CancelToken{});
+            }
+        }
         reference.path = reference_path;
         test.path = test_path;
     } catch (const std::exception& error) {
@@ -197,10 +202,6 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     if (const std::optional<PairProblem> problem = pair_problem(reference, test, ComparedRange{});
         problem && !problem->lengths_alone) {
         print_error("Not lined up: " + problem->text);
-        return exit_failed;
-    }
-    if (reference.is_raw_stream() || test.is_raw_stream()) {
-        print_error("Not lined up: a raw stream's frames cannot be lined up by content yet.");
         return exit_failed;
     }
     PairAlignmentRequest request;

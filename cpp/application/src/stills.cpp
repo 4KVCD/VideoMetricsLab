@@ -163,6 +163,11 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
     try {
         reference = probe_video(request.reference, request.ffprobe);
         test = probe_video(request.test, request.ffprobe);
+        for (VideoInfo* input : {&reference, &test}) {
+            if (input->is_raw_stream()) {
+                *input = raw_stream_as_found(std::move(*input), request.ffprobe, CancelToken{});
+            }
+        }
         reference.path = request.reference;
         test.path = request.test;
     } catch (const std::exception& error) {
@@ -183,9 +188,6 @@ FrameComparison unscored_pair(const UnscoredPairRequest& request,
     if (request.source_lead || request.test_lead) {
         options.leads = Leads{request.source_lead.value_or(0), request.test_lead.value_or(0)};
     } else if (request.align && needs_alignment_check(reference, test, ComparedRange{}, false)) {
-        if (reference.is_raw_stream() || test.is_raw_stream()) {
-            throw std::runtime_error("Not lined up: a raw stream's frames cannot be lined up by content yet.");
-        }
         PairAlignmentRequest check;
         check.ffmpeg = request.ffmpeg;
         check.ffprobe = request.ffprobe;

@@ -172,7 +172,7 @@ private:
 std::optional<RangeSeek> VideoReads::proved_seek(long long first, const std::string& decoder,
                                                  const CancelToken& cancel) {
     const VideoInfo& info = video_.info;
-    if (!seeks_ || !range_may_seek(first, frame_rate(info))) {
+    if (info.is_raw_stream() || !seeks_ || !range_may_seek(first, frame_rate(info))) {
         return std::nullopt;
     }
     if (decoder == ffmpeg_decodes) {
@@ -277,8 +277,8 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
                                            const std::function<bool(const Fingerprints&)>& enough,
                                            const std::function<void(double)>& progress, const CancelToken& cancel) {
     const VideoInfo& info = video_.info;
-    if (info.is_raw_stream()) {
-        throw std::runtime_error("a raw stream's frames cannot be lined up by content");
+    if (info.is_raw_stream() && !info.timed_raw) {
+        throw std::runtime_error("content alignment requires a frame rate");
     }
     if (decoders_.empty()) {
         throw std::runtime_error(platform::path_text(info.path.filename()) + ": " +

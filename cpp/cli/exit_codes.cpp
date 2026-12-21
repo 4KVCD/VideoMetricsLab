@@ -67,7 +67,7 @@ constexpr ExitCodeFact diff[] = {
 };
 constexpr ExitCodeFact align[] = {
     {0, "videos align (from frame 0 or at an offset)"},
-    {1, "drift, uncertain, no match, non-alignable pair (e.g., raw stream), check failed, or JSON write error"},
+    {1, "drift, uncertain, no match, non-alignable pair (e.g., unknown frame rate), check failed, or JSON write error"},
     {2, "invalid CLI arguments or unusable FFmpeg"},
     {4, "unreadable video, or " VML_SETTINGS_FILE},
     {130, "canceled by Ctrl+C"},
