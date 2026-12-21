@@ -102,8 +102,15 @@ HWY_INLINE V FastLog2f(const DF df, V x) {
 // 2D sum as libjxl so rounding matches per SIMD width.
 class Separable5Row {
 public:
+#ifdef VML_KEEP_AVX2_BLUR_TAIL
+    // Keep the scalar tail at the AVX2 boundary. Its 2D sum rounds
+    // differently from the vectorized separable convolution.
+    using D = HWY_CAPPED(float, 8);
+    using DI32 = HWY_CAPPED(int32_t, 8);
+#else
     using D = HWY_CAPPED(float, 16);
     using DI32 = HWY_CAPPED(int32_t, 16);
+#endif
     using V = Vec<D>;
     using VI32 = Vec<DI32>;
     using I = decltype(SetTableIndices(D(), static_cast<int32_t*>(nullptr)));

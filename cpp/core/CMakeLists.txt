@@ -208,8 +208,8 @@ target_include_directories(vml_core PRIVATE src)
 # thread, Core Ultra 9 285K: SSIMULACRA2 376.8 -> 266.9 ms, Butteraugli
 # 919.9 -> 707.2 ms). Its objects link with MSVC's, and its scores are
 # bit-identical to MSVC's: no fused multiply-adds the source does not ask
-# for (-ffp-contract=off), and the same instruction sets as MSVC's build
-# (AVX2 and SSE2: MSVC's Highway compiles no AVX-512, SSE4 or SSSE3 code).
+# for (-ffp-contract=off). Butteraugli also dispatches to Highway AVX3
+# (AVX-512) where supported. Keep AVX2 and SSE2 for older CPUs.
 # Without clang-cl (LLVM's installer, or Visual Studio's "C++ Clang tools"),
 # MSVC compiles them: same scores, slower.
 set(vml_engine_sources
@@ -242,13 +242,19 @@ if(VML_CLANG_CL)
     add_dependencies(vml_core vml_engine_compiler)
     foreach(source IN LISTS vml_engine_sources)
         cmake_path(GET source STEM name)
+        set(disabled_targets "HWY_AVX3|(HWY_AVX3-1)|HWY_SSE4|HWY_SSSE3")
+        set(engine_options "")
+        if(name STREQUAL "butteraugli_kernels")
+            set(disabled_targets "(HWY_AVX3-1)|HWY_SSE4|HWY_SSSE3")
+            set(engine_options /DVML_KEEP_AVX2_BLUR_TAIL)
+        endif()
         set(object ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>/${name}.obj)
         set(depfile ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>/${name}.d)
         add_custom_command(OUTPUT ${object}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>
             COMMAND ${VML_CLANG_CL} /nologo /c /std:c++20 /EHsc /permissive- /utf-8 /W4 /WX
                 /clang:-ffp-contract=off
-                "/DHWY_DISABLED_TARGETS=(HWY_AVX3|(HWY_AVX3-1)|HWY_SSE4|HWY_SSSE3)"
+                "/DHWY_DISABLED_TARGETS=(${disabled_targets})" ${engine_options}
                 /I ${CMAKE_CURRENT_SOURCE_DIR}/include /I ${CMAKE_CURRENT_SOURCE_DIR}/src /imsvc ${vml_hwy_dir}
                 "$<IF:$<CONFIG:Debug>,/MDd;/Od;/Z7,/MD;/O2;/DNDEBUG>"
                 /clang:-MMD /clang:-MF${depfile} /Fo${object} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
