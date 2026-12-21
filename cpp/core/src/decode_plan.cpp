@@ -335,10 +335,10 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     const FilmGrainScoring grain = effective_film_grain(info);
     const bool software_only = only_the_app_adds(grain);
     if (info.is_raw_stream() && !decoded_by_the_app(info)) {
-        // PacketReader supplies a clock for untimed packets. Progressive
-        // pictures can then take the next timestamp in display order, even
-        // with B frames. Field pairs need not map one packet to one picture.
-        if (!info.timed_raw || !(info.fps > 0) || info.marked_interlaced() ||
+        // H.264 and MPEG-2 parsers combine complementary fields into
+        // picture packets. Other field-coded streams still need FFmpeg.
+        const bool fields = info.marked_interlaced() && codec != "h264" && codec != "mpeg2video";
+        if (!info.timed_raw || !(info.fps > 0) || fields ||
             (codec != "h264" && codec != "hevc" && codec != "av1" && codec != "mpeg2video")) {
             throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
         }

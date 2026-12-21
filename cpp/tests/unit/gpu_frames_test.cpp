@@ -775,6 +775,12 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     hevc.timed_raw = true;
     hevc.fps = 24000.0 / 1001;
     EXPECT_TRUE(plan_decode(hevc, std::nullopt).untimed);
+    hevc.field_order = "tt";
+    EXPECT_THROW(plan_decode(hevc, std::nullopt), GpuDecodeUnavailableError);
+    hevc.codec_name = "h264";
+    hevc.format_name = "h264";
+    hevc.pix_fmt = "yuv420p";
+    EXPECT_TRUE(plan_decode(hevc, std::nullopt).untimed);
 }
 
 // ProRes's 10-bit 4:2:2 is decoded here, by the software decoder or Apple's: handed back 4:2:0, or as it is for Vship. Its
