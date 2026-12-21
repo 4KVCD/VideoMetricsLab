@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Geen exportmap: kies er een in Instellingen.",
     "Download FFmpeg": "FFmpeg downloaden",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Klik op FFmpeg downloaden om het op te halen, of op ffmpeg.exe zoeken om het aan te wijzen.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab kan FFmpeg voor u downloaden (ongeveer 200 MB, van het project FFmpeg-Builds op GitHub), of u kunt een ffmpeg.exe aanwijzen die u al hebt.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab kan FFmpeg voor u downloaden (ongeveer 250 MB, van het project GyanD/codexffmpeg op GitHub), of u kunt een ffmpeg.exe aanwijzen die u al hebt.",
     "Not now": "Niet nu",
     "FFmpeg download failed": "Downloaden van FFmpeg mislukt",
     "FFmpeg download canceled": "Downloaden van FFmpeg geannuleerd",

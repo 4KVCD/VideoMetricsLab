@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "ไม่มีโฟลเดอร์ส่งออก: เลือกได้ในการตั้งค่า",
     "Download FFmpeg": "ดาวน์โหลด FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  คลิก ดาวน์โหลด FFmpeg เพื่อรับมา หรือ ค้นหา ffmpeg.exe เพื่อระบุตำแหน่ง",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab สามารถดาวน์โหลด FFmpeg ให้คุณได้ (ประมาณ 200 MB จากโปรเจกต์ FFmpeg-Builds บน GitHub) หรือคุณสามารถระบุ ffmpeg.exe ที่มีอยู่แล้วได้",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab สามารถดาวน์โหลด FFmpeg ให้คุณได้ (ประมาณ 250 MB จากโปรเจกต์ GyanD/codexffmpeg บน GitHub) หรือคุณสามารถระบุ ffmpeg.exe ที่มีอยู่แล้วได้",
     "Not now": "ไว้ทีหลัง",
     "FFmpeg download failed": "ดาวน์โหลด FFmpeg ไม่สำเร็จ",
     "FFmpeg download canceled": "ยกเลิกการดาวน์โหลด FFmpeg แล้ว",

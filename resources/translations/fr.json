@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Aucun dossier d'export : choisissez-en un dans les Paramètres.",
     "Download FFmpeg": "Télécharger FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Cliquez sur « Télécharger FFmpeg » pour l'obtenir, ou sur « Localiser ffmpeg.exe » pour l'indiquer.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab peut télécharger FFmpeg pour vous (environ 200 Mo, depuis le projet FFmpeg-Builds sur GitHub), ou vous pouvez lui indiquer un ffmpeg.exe que vous avez déjà.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab peut télécharger FFmpeg pour vous (environ 250 Mo, depuis le projet GyanD/codexffmpeg sur GitHub), ou vous pouvez lui indiquer un ffmpeg.exe que vous avez déjà.",
     "Not now": "Pas maintenant",
     "FFmpeg download failed": "Échec du téléchargement de FFmpeg",
     "FFmpeg download canceled": "Téléchargement de FFmpeg annulé",

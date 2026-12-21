@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "エクスポート先フォルダーがありません。設定で選んでください。",
     "Download FFmpeg": "FFmpeg をダウンロード",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  ［FFmpeg をダウンロード］をクリックして入手するか、［ffmpeg.exe の場所を指定］をクリックして指定してください。",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab が FFmpeg をダウンロードできます（約 200 MB、GitHub の FFmpeg-Builds プロジェクトから）。すでにある ffmpeg.exe を指定することもできます。",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab が FFmpeg をダウンロードできます（約 250 MB、GitHub の GyanD/codexffmpeg プロジェクトから）。すでにある ffmpeg.exe を指定することもできます。",
     "Not now": "後で",
     "FFmpeg download failed": "FFmpeg のダウンロードに失敗しました",
     "FFmpeg download canceled": "FFmpeg のダウンロードを取り消しました",

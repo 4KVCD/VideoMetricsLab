@@ -1,4 +1,4 @@
-// Downloads and verifies the latest Windows FFmpeg build from GitHub (FFmpeg-Builds) into an
+// Downloads and verifies the latest Windows FFmpeg build from GitHub (GyanD/codexffmpeg) into an
 // app-managed directory with a progress dialog, SHA-256 verification, and background unpacking.
 #pragma once
 
@@ -39,7 +39,6 @@ signals:
 
 private:
     void on_release(QNetworkReply* reply);
-    void on_checksums(QNetworkReply* reply);
     void download_build();
     void on_build_data();
     void on_build_finished();

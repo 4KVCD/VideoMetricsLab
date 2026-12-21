@@ -72,7 +72,7 @@ QString ffmpeg_setup_text(const ToolsStatus& status) {
                                 app::tr("\nffprobe at:\n  {path}", {{"path", status.ffprobe.path}});
 #ifdef _WIN32
     return problems.join("\n") + found_where +
-           app::tr("\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on "
+           app::tr("\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on "
                    "GitHub), or you can point it at an ffmpeg.exe you already have.");
 #elif defined(__APPLE__)
     return problems.join("\n") + app::tr("  Install it with Homebrew: brew install ffmpeg-full.") + found_where;

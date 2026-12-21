@@ -104,6 +104,10 @@ void FfmpegDownload::on_release(QNetworkReply* reply) {
                      {{"version", QString::fromStdString(format_version(minimum_ffmpeg_version))}}));
         return;
     }
+    if (build->sha256.empty()) {
+        fail(app::tr("The release gives no checksum to check the download against."));
+        return;
+    }
     build_ = *build;
     std::error_code error;
     std::filesystem::create_directories(folder_, error);
@@ -116,32 +120,6 @@ void FfmpegDownload::on_release(QNetworkReply* reply) {
                       {"free", static_cast<long long>(space.available) / mb}}));
         return;
     }
-    if (!build_.sha256.empty()) {
-        download_build();
-    } else if (build_.checksums_url.empty()) {
-        fail(app::tr("The release gives no checksum to check the download against."));
-    } else {
-        reply_ = get(build_.checksums_url, release_timeout_seconds);
-        connect(reply_, &QNetworkReply::finished, this, [this, reply = reply_] { on_checksums(reply); });
-    }
-}
-
-void FfmpegDownload::on_checksums(QNetworkReply* reply) {
-    reply->deleteLater();
-    reply_ = nullptr;
-    if (done_) {
-        return;
-    }
-    if (const QString problem = reply_problem(reply); !problem.isEmpty()) {
-        fail(problem);
-        return;
-    }
-    const std::optional<std::string> sha256 = checksum_from_list(reply->readAll().toStdString(), build_.name);
-    if (!sha256) {
-        fail(app::tr("The release gives no checksum to check the download against."));
-        return;
-    }
-    build_.sha256 = *sha256;
     download_build();
 }
 

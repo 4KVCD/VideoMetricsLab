@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Dışa aktarma klasörü yok: Ayarlar'da bir tane seçin.",
     "Download FFmpeg": "FFmpeg'i indir",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Edinmek için \"FFmpeg'i indir\" düğmesine, konumunu göstermek için \"ffmpeg.exe'yi bul\" düğmesine tıklayın.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab FFmpeg'i sizin için indirebilir (yaklaşık 200 MB, GitHub'daki FFmpeg-Builds projesinden) ya da zaten sahip olduğunuz bir ffmpeg.exe'yi gösterebilirsiniz.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab FFmpeg'i sizin için indirebilir (yaklaşık 250 MB, GitHub'daki GyanD/codexffmpeg projesinden) ya da zaten sahip olduğunuz bir ffmpeg.exe'yi gösterebilirsiniz.",
     "Not now": "Şimdi değil",
     "FFmpeg download failed": "FFmpeg indirilemedi",
     "FFmpeg download canceled": "FFmpeg indirmesi iptal edildi",

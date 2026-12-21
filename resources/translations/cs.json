@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Žádná složka exportu: zvolte ji v Nastavení.",
     "Download FFmpeg": "Stáhnout FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Klikněte na Stáhnout FFmpeg, nebo na Najít ffmpeg.exe a zadejte jeho umístění.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab může FFmpeg stáhnout za vás (asi 200 MB, z projektu FFmpeg-Builds na GitHubu), nebo ho můžete nasměrovat na ffmpeg.exe, který už máte.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab může FFmpeg stáhnout za vás (asi 250 MB, z projektu GyanD/codexffmpeg na GitHubu), nebo ho můžete nasměrovat na ffmpeg.exe, který už máte.",
     "Not now": "Teď ne",
     "FFmpeg download failed": "Stažení FFmpeg se nezdařilo",
     "FFmpeg download canceled": "Stahování FFmpeg zrušeno",

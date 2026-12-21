@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Немає теки експорту: виберіть її в «Налаштуваннях».",
     "Download FFmpeg": "Завантажити FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Натисніть «Завантажити FFmpeg», щоб отримати його, або «Знайти ffmpeg.exe», щоб указати його.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab може завантажити FFmpeg для вас (близько 200 МБ, з проєкту FFmpeg-Builds на GitHub), або ви можете вказати вже наявний ffmpeg.exe.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab може завантажити FFmpeg для вас (близько 250 МБ, з проєкту GyanD/codexffmpeg на GitHub), або ви можете вказати вже наявний ffmpeg.exe.",
     "Not now": "Не зараз",
     "FFmpeg download failed": "Не вдалося завантажити FFmpeg",
     "FFmpeg download canceled": "Завантаження FFmpeg скасовано",

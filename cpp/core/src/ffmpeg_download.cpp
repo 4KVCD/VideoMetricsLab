@@ -7,10 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <fstream>
+#include <limits>
 #include <regex>
-#include <sstream>
 #include <system_error>
 #include <vector>
 
@@ -41,13 +40,6 @@ std::optional<std::string> sha256_text(std::string_view text) {
 std::string text_field(const Json& object, const char* key) {
     const auto found = object.find(key);
     return found != object.end() && found->is_string() ? found->get<std::string>() : std::string();
-}
-
-// Parses a non-throwing decimal int (prevents std::stoi from throwing in Qt slots).
-std::optional<int> small_number(const std::string& digits) {
-    int value = 0;
-    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
-    return error == std::errc() && end == digits.data() + digits.size() ? std::optional(value) : std::nullopt;
 }
 
 // Binaries extracted from the FFmpeg zip archive.
@@ -122,62 +114,33 @@ std::optional<FfmpegBuild> choose_ffmpeg_build(const std::string& release_json) 
     if (!release.is_object() || !release.contains("assets") || !release["assets"].is_array()) {
         return std::nullopt;
     }
-    // Matches static GPL release zips like "ffmpeg-n9.0-latest-win64-gpl-9.0.zip".
-    static const std::regex stable_build(R"(ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-[\d.]+\.zip)");
-    std::optional<FfmpegBuild> chosen;
-    std::vector<int> chosen_version;
-    std::string checksums_url;
+    // Gyan publishes dated snapshots alongside stable releases.
+    const std::string tag = text_field(release, "tag_name");
+    static const std::regex stable(R"((\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?)");
+    std::smatch match;
+    if (!std::regex_match(tag, match, stable) ||
+        (release.contains("prerelease") && release["prerelease"] != false)) {
+        return std::nullopt;
+    }
+    // Each component is at most nine decimal digits, so it fits in an int.
+    const std::vector<int> version{std::stoi(match[1]), std::stoi(match[2]),
+                                   match[3].matched ? std::stoi(match[3]) : 0};
+    if (version < minimum_ffmpeg_version) {
+        return std::nullopt;
+    }
+    const std::string name = "ffmpeg-" + tag + "-full_build.zip";
+    const std::string url = "https://github.com/GyanD/codexffmpeg/releases/download/" + tag + "/" + name;
     for (const Json& asset : release["assets"]) {
-        if (!asset.is_object()) {
+        if (text_field(asset, "name") != name || text_field(asset, "browser_download_url") != url) {
             continue;
         }
-        const std::string name = text_field(asset, "name");
-        if (name == "checksums.sha256") {
-            checksums_url = text_field(asset, "browser_download_url");
-        }
-        std::smatch match;
-        if (!std::regex_match(name, match, stable_build)) {
-            continue;
-        }
-        const std::optional<int> major = small_number(match[1]);
-        const std::optional<int> minor = small_number(match[2]);
-        if (!major || !minor) {
-            continue;
-        }
-        const std::vector<int> version{*major, *minor};
-        const std::string url = text_field(asset, "browser_download_url");
         const auto size = asset.find("size");
-        if (version < minimum_ffmpeg_version || url.empty() || size == asset.end() || !size->is_number_integer() ||
-            (chosen && version <= chosen_version)) {
+        if (size == asset.end() || !size->is_number_unsigned() || *size == 0 ||
+            *size > std::numeric_limits<int>::max()) {
             continue;
         }
-        chosen = FfmpegBuild{name, match[1].str() + "." + match[2].str(), url, size->get<long long>(),
-                             sha256_from_digest(text_field(asset, "digest")).value_or(""), ""};
-        chosen_version = version;
-    }
-    if (chosen) {
-        chosen->checksums_url = checksums_url;
-    }
-    return chosen;
-}
-
-std::optional<std::string> checksum_from_list(const std::string& text, std::string_view name) {
-    std::istringstream lines(text);
-    std::string line;
-    while (std::getline(lines, line)) {
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        // Lines are "<hex>  <name>" or "<hex> *<name>" (binary mode).
-        const std::size_t space = line.find(' ');
-        if (space == std::string::npos) {
-            continue;
-        }
-        std::string_view listed = std::string_view(line).substr(space);
-        listed.remove_prefix(std::min(listed.find_first_not_of(" *"), listed.size()));
-        if (listed == name) {
-            return sha256_text(std::string_view(line).substr(0, space));
-        }
+        return FfmpegBuild{name, tag, url, size->get<long long>(),
+                           sha256_from_digest(text_field(asset, "digest")).value_or("")};
     }
     return std::nullopt;
 }

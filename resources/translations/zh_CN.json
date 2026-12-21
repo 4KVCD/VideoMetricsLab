@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "没有导出文件夹：请在“设置”中选择。",
     "Download FFmpeg": "下载 FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  点击“下载 FFmpeg”来获取它，或点击“定位 ffmpeg.exe”来指定它的位置。",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab 可以为你下载 FFmpeg（约 200 MB，来自 GitHub 上的 FFmpeg-Builds 项目），你也可以指定一个已有的 ffmpeg.exe。",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab 可以为你下载 FFmpeg（约 250 MB，来自 GitHub 上的 GyanD/codexffmpeg 项目），你也可以指定一个已有的 ffmpeg.exe。",
     "Not now": "以后再说",
     "FFmpeg download failed": "FFmpeg 下载失败",
     "FFmpeg download canceled": "FFmpeg 下载已取消",

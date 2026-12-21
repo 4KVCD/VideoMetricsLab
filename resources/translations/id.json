@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Tidak ada folder ekspor: pilih satu di Pengaturan.",
     "Download FFmpeg": "Unduh FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Klik Unduh FFmpeg untuk mendapatkannya, atau Cari ffmpeg.exe untuk menunjuknya.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab dapat mengunduh FFmpeg untuk Anda (sekitar 200 MB, dari proyek FFmpeg-Builds di GitHub), atau Anda dapat menunjukkan ffmpeg.exe yang sudah Anda miliki.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab dapat mengunduh FFmpeg untuk Anda (sekitar 250 MB, dari proyek GyanD/codexffmpeg di GitHub), atau Anda dapat menunjukkan ffmpeg.exe yang sudah Anda miliki.",
     "Not now": "Nanti saja",
     "FFmpeg download failed": "Unduhan FFmpeg gagal",
     "FFmpeg download canceled": "Unduhan FFmpeg dibatalkan",

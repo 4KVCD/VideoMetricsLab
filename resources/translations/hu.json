@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Nincs exportálási mappa: válasszon egyet a Beállításokban.",
     "Download FFmpeg": "FFmpeg letöltése",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Kattintson az FFmpeg letöltése gombra a beszerzéséhez, vagy az ffmpeg.exe keresése gombra a megadásához.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nA VideoMetricsLab letöltheti Önnek az FFmpeg-et (kb. 200 MB, a GitHubon lévő FFmpeg-Builds projektből), vagy megadhat egy már meglévő ffmpeg.exe-t.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nA VideoMetricsLab letöltheti Önnek az FFmpeg-et (kb. 250 MB, a GitHubon lévő GyanD/codexffmpeg projektből), vagy megadhat egy már meglévő ffmpeg.exe-t.",
     "Not now": "Most nem",
     "FFmpeg download failed": "Az FFmpeg letöltése nem sikerült",
     "FFmpeg download canceled": "Az FFmpeg letöltése megszakítva",

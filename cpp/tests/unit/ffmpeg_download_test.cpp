@@ -17,67 +17,37 @@
 namespace vml {
 namespace {
 
-// A release's files as GitHub lists them (trimmed from FFmpeg-Builds'
-// latest release of 2026-11-16).
-std::string release(const std::string& digest_of_9) {
-    const auto asset = [](const std::string& name, const std::string& digest) {
-        return R"({"name": ")" + name + R"(", "size": 194908247, "digest": )" +
-               (digest.empty() ? std::string("null") : "\"" + digest + "\"") +
-               R"(, "browser_download_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/)" +
-               name + "\"}";
-    };
-    const std::string sha = "sha256:53328634D32826537ADB68BB2021E81FD7BB113CB026545426F263FA06681909";
-    return R"({"tag_name": "latest", "assets": [)" + asset("checksums.sha256", "") + "," +
-           asset("ffmpeg-master-latest-win64-gpl.zip", sha) + "," + asset("ffmpeg-n8.1-latest-win64-gpl-8.1.zip", sha) +
-           "," + asset("ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip", sha) + "," +
-           asset("ffmpeg-n9.0-latest-win64-lgpl-9.0.zip", sha) + "," +
-           asset("ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz", sha) + "," +
-           asset("ffmpeg-n9.0-latest-win64-gpl-9.0.zip", digest_of_9) + "]}";
+std::string release(std::string tag, std::string archive, std::string digest) {
+    return R"({"tag_name":")" + tag + R"(","assets":[{"name":")" + archive +
+           R"(","size":264268459,"digest":")" + digest +
+           R"(","browser_download_url":"https://github.com/GyanD/codexffmpeg/releases/download/)" + tag + "/" +
+           archive + R"("}]})";
 }
 
-// The stable Windows x64 GPL build of version 9 or newer, with its SHA-256
-// from the release, else the release's checksums file to get it from.
-TEST(FfmpegDownload, ChoosesTheNewestStableWindowsBuild) {
-    const std::optional<FfmpegBuild> build =
-        choose_ffmpeg_build(release("sha256:53328634D32826537ADB68BB2021E81FD7BB113CB026545426F263FA06681909"));
-    ASSERT_TRUE(build);
-    EXPECT_EQ(build->name, "ffmpeg-n9.0-latest-win64-gpl-9.0.zip");
-    EXPECT_EQ(build->version, "9.0");
-    EXPECT_EQ(build->size, 194908247);
-    EXPECT_EQ(build->url,
-              "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/"
-              "ffmpeg-n9.0-latest-win64-gpl-9.0.zip");
-    EXPECT_EQ(build->sha256, "53328634d32826537adb68bb2021e81fd7bb113cb026545426f263fa06681909");
-    EXPECT_EQ(build->checksums_url,
-              "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/checksums.sha256");
-
-    EXPECT_EQ(choose_ffmpeg_build(release(""))->sha256, "");  // no digest: the checksums file then
-    EXPECT_EQ(choose_ffmpeg_build(release("md5:0123"))->sha256, "");
-
-    std::string newer = release("");
-    newer.insert(newer.rfind(']'), R"(, {"name": "ffmpeg-n10.1-latest-win64-gpl-10.1.zip", "size": 5,
-        "browser_download_url": "https://example.invalid/10.1.zip"})");
-    EXPECT_EQ(choose_ffmpeg_build(newer)->version, "10.1");
-    std::string too_long = release("");  // a number no int holds: left out, not thrown
-    too_long.insert(too_long.rfind(']'), R"(, {"name": "ffmpeg-n99999999999.0-latest-win64-gpl-1.zip", "size": 5,
-        "browser_download_url": "https://example.invalid/1.zip"})");
-    EXPECT_EQ(choose_ffmpeg_build(too_long)->version, "9.0");
-
-    std::string only_8 = release("");
-    only_8.replace(only_8.find("ffmpeg-n9.0-latest-win64-gpl-9.0"), 32, "ffmpeg-n8.0-latest-win64-gpl-8.0");
-    EXPECT_FALSE(choose_ffmpeg_build(only_8));  // too old for the app
+TEST(FfmpegDownload, SelectsOnlyTheMatchingFullRelease) {
+    const std::string digest = "sha256:" + std::string(64, 'A');
+    for (const std::string tag : {"9.1", "9.0.2", "10.0"}) {
+        const auto build = choose_ffmpeg_build(release(tag, "ffmpeg-" + tag + "-full_build.zip", digest));
+        ASSERT_TRUE(build);
+        EXPECT_EQ(build->version, tag);
+        EXPECT_EQ(build->size, 264268459);
+        EXPECT_EQ(build->sha256, std::string(64, 'a'));
+    }
+    for (const std::string tag : {"8.1", "2026-12-03-git-979c397ce7", "99999999999.0", "9.1-rc1"}) {
+        EXPECT_FALSE(choose_ffmpeg_build(release(tag, "ffmpeg-" + tag + "-full_build.zip", digest)));
+    }
+    for (const char* name : {"ffmpeg-9.1-essentials_build.zip", "ffmpeg-9.1-full_build-shared.zip",
+                             "ffmpeg-9.0-full_build.zip", "ffmpeg-9.1-full_build.7z"}) {
+        EXPECT_FALSE(choose_ffmpeg_build(release("9.1", name, digest)));
+    }
+    for (const char* invalid : {"", "md5:0123", "sha256:abc"}) {
+        const auto build = choose_ffmpeg_build(release("9.1", "ffmpeg-9.1-full_build.zip", invalid));
+        ASSERT_TRUE(build);
+        EXPECT_TRUE(build->sha256.empty());
+    }
     for (const char* answer : {"", "not json", "{}", R"({"assets": 3})", R"({"message": "API rate limit exceeded"})"}) {
         EXPECT_FALSE(choose_ffmpeg_build(answer)) << answer;
     }
-}
-
-TEST(FfmpegDownload, ReadsAChecksumsFile) {
-    const std::string sha = "53328634d32826537adb68bb2021e81fd7bb113cb026545426f263fa06681909";
-    const std::string list = std::string(64, 'a') + "  ffmpeg-n8.1-latest-win64-gpl-8.1.zip\r\n" + sha +
-                             " *ffmpeg-n9.0-latest-win64-gpl-9.0.zip\r\nnot a line\n";
-    EXPECT_EQ(checksum_from_list(list, "ffmpeg-n9.0-latest-win64-gpl-9.0.zip"), sha);
-    EXPECT_EQ(checksum_from_list(list, "ffmpeg-n9.0-latest-win64-gpl-9.0"), std::nullopt);
-    EXPECT_EQ(checksum_from_list("xyz  a.zip\n", "a.zip"), std::nullopt);  // not a SHA-256
 }
 
 // A build's zip with these entries, written to `file`.
@@ -108,10 +78,10 @@ TEST(FfmpegDownload, UnpacksOnlyTheTwoPrograms) {
     const std::filesystem::path out = folder / "ffmpeg folder";
     std::filesystem::create_directories(out);
     std::ofstream(out / "ffmpeg.exe") << "old";
-    write_zip(folder / "build.zip", {{"ffmpeg-n9.0-latest-win64-gpl-9.0/bin/ffmpeg.exe", std::string(70'000, 'f')},
-                                     {"ffmpeg-n9.0-latest-win64-gpl-9.0/bin/ffprobe.exe", "probe"},
-                                     {"ffmpeg-n9.0-latest-win64-gpl-9.0/bin/ffplay.exe", "play"},
-                                     {"ffmpeg-n9.0-latest-win64-gpl-9.0/doc/ffmpeg.html", "doc"}});
+    write_zip(folder / "build.zip", {{"ffmpeg-9.1-full_build/bin/ffmpeg.exe", std::string(70'000, 'f')},
+                                     {"ffmpeg-9.1-full_build/bin/ffprobe.exe", "probe"},
+                                     {"ffmpeg-9.1-full_build/bin/ffplay.exe", "play"},
+                                     {"ffmpeg-9.1-full_build/doc/ffmpeg.html", "doc"}});
     unpack_ffmpeg(folder / "build.zip", out, CancelToken());
     EXPECT_EQ(contents(out / "ffmpeg.exe"), std::string(70'000, 'f'));
     EXPECT_EQ(contents(out / "ffprobe.exe"), "probe");

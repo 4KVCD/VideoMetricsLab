@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "Không có thư mục xuất: hãy chọn trong Cài đặt.",
     "Download FFmpeg": "Tải FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  Bấm Tải FFmpeg để tải về, hoặc Tìm ffmpeg.exe để chỉ đến nó.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab có thể tải FFmpeg cho bạn (khoảng 200 MB, từ dự án FFmpeg-Builds trên GitHub), hoặc bạn có thể chỉ đến ffmpeg.exe mà bạn đã có.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nVideoMetricsLab có thể tải FFmpeg cho bạn (khoảng 250 MB, từ dự án GyanD/codexffmpeg trên GitHub), hoặc bạn có thể chỉ đến ffmpeg.exe mà bạn đã có.",
     "Not now": "Để sau",
     "FFmpeg download failed": "Tải FFmpeg thất bại",
     "FFmpeg download canceled": "Đã hủy tải FFmpeg",

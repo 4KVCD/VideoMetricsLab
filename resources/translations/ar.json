@@ -1285,7 +1285,7 @@
     "No export folder: choose one in Settings.": "لا يوجد مجلد تصدير: اختر واحدًا في «الإعدادات».",
     "Download FFmpeg": "تنزيل FFmpeg",
     "  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.": "  انقر «تنزيل FFmpeg» للحصول عليه، أو «تحديد موقع ffmpeg.exe» للإشارة إليه.",
-    "\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nيمكن لـ VideoMetricsLab تنزيل FFmpeg لك (نحو 200 ميغابايت، من مشروع FFmpeg-Builds على GitHub)، أو يمكنك توجيهه إلى ملف ffmpeg.exe لديك بالفعل.",
+    "\n\nVideoMetricsLab can download FFmpeg for you (about 250 MB, from the GyanD/codexffmpeg project on GitHub), or you can point it at an ffmpeg.exe you already have.": "\n\nيمكن لـ VideoMetricsLab تنزيل FFmpeg لك (نحو 250 ميغابايت، من مشروع GyanD/codexffmpeg على GitHub)، أو يمكنك توجيهه إلى ملف ffmpeg.exe لديك بالفعل.",
     "Not now": "ليس الآن",
     "FFmpeg download failed": "فشل تنزيل FFmpeg",
     "FFmpeg download canceled": "أُلغي تنزيل FFmpeg",
