@@ -233,7 +233,12 @@ std::vector<Fingerprints> VideoReads::read_merged(const std::vector<FrameRun>& r
     std::vector<std::size_t> from_start;
     for (std::size_t i = 0; i < runs.size(); ++i) {
         const std::optional<RangeSeek> seek = proved_seek(runs[i].first, decoder, cancel);
-        if (!seek) {
+        // A long GOP may put a later window's landing inside a stretch
+        // already read from zero. Continue that pass instead of decoding
+        // the overlap twice. Preserve the no-whole-reads policy.
+        const bool continue_linear = seek && whole_reads_ && decoder != ffmpeg_decodes &&
+                                     !from_start.empty() && seek->landed <= runs[from_start.back()].end;
+        if (!seek || continue_linear) {
             from_start.push_back(i);
         } else if (passes.empty() || decoder == ffmpeg_decodes) {
             passes.push_back({{i}, seek});

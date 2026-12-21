@@ -655,17 +655,25 @@ nlohmann::json feed_small_luma(const VideoInfo& info, const SmallLuma& luma, Dec
     }
     const CancelToken& stop = isolated_stop_token();
     std::optional<GpuFrameStream> stream;
-    const auto open_for = [&](long long first) {
-        stream.reset();
+    const auto open_for = [&](long long first, long long at) {
         if (luma.from_seeks) {
-            plan.seek = small_luma_seek(info, luma, first, ffmpeg, ffprobe, stop);
+            const auto target = small_luma_seek(info, luma, first, ffmpeg, ffprobe, stop);
+            // A proved seek at or behind the current picture would read
+            // at least as much as continuing. Keep the same verified grid.
+            if (stream && target && plan.seek && first >= at && target->landed <= at &&
+                target->first_pts == plan.seek->first_pts && target->time_base == plan.seek->time_base &&
+                target->frame_rate == plan.seek->frame_rate) {
+                return;
+            }
+            plan.seek = target;
         }
+        stream.reset();
         stream.emplace(info, plan, 0, 4, decoder, ffmpeg, ffprobe);
         stream->start();
     };
     // Open the decoder before signaling "ready" so open errors are distinct from decode errors.
     // Declare `pipe` after `stream` so it closes first on cancel and unblocks the reader immediately.
-    open_for(luma.runs.front().first);
+    open_for(luma.runs.front().first, 0);
     platform::OutboundPipe pipe(request.at("pipe").get<std::string>(), platform::frame_pipe_bytes);
     send({{"ready", true}});
     pipe.connect();
@@ -704,7 +712,9 @@ nlohmann::json feed_small_luma(const VideoInfo& info, const SmallLuma& luma, Dec
     };
     for (std::size_t run = 0; run < luma.runs.size(); ++run) {
         if (luma.from_seeks && run > 0) {
-            open_for(luma.runs[run].first);
+            open_for(luma.runs[run].first, at);
+            // skip_after_seek validates absolute picture numbers even
+            // when the previous window's decoder remains open.
             at = 0;
         }
         if (!feed_run(luma.runs[run].first, luma.runs[run].second)) {
