@@ -18,6 +18,7 @@
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/video.h"
 
 namespace vml {
 
@@ -192,9 +193,9 @@ bool times_repeat_beside_a_gap(std::vector<long long> times) {
     return usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
 }
 
-bool packets_repeat_timestamps(const std::string& ffprobe, const std::filesystem::path& source,
-                               const std::filesystem::path& distorted) {
-    return timestamps_repeat_early(ffprobe, source) || timestamps_repeat_early(ffprobe, distorted);
+bool packets_repeat_timestamps(const std::string& ffprobe, const VideoInfo& source, const VideoInfo& distorted) {
+    return (!source.timed_raw && timestamps_repeat_early(ffprobe, source.path)) ||
+           (!distorted.timed_raw && timestamps_repeat_early(ffprobe, distorted.path));
 }
 
 void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {

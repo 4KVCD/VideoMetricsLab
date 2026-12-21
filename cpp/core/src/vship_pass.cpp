@@ -562,7 +562,7 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
     text["device"] = vship_device_json(plan.device);
     text["decoding"] = decoding_json(plan.decoding);
     text["vship_build"] = std::string(vship_build_value(plan.build));
-    add_pair_facts(text, request.environment.ffprobe, request.source.path, request.distorted.path);
+    add_pair_facts(text, request.environment.ffprobe, request.source, request.distorted);
     return text;
 }
 
@@ -575,7 +575,7 @@ PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const Pa
         [&](bool native) { return VshipPass(request, planned, native, on_progress, on_status, cancel).run(); },
         on_status, cancel,
         !app_decoding_refused(request.source.path, request.distorted.path) &&
-            !packets_repeat_timestamps(request.environment.ffprobe, request.source.path, request.distorted.path),
+            !packets_repeat_timestamps(request.environment.ffprobe, request.source, request.distorted),
         [&](bool gpu_wrong) {
             const std::optional<HardwareDecoding> other =
                 other_chroma_on_the_cpu(planned.decoding, request.source, request.distorted, gpu_wrong);

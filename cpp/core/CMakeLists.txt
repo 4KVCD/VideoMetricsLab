@@ -124,6 +124,7 @@ add_library(vml_core
     src/options.cpp
     src/packet_listing.cpp
     src/packet_reader.cpp
+    src/raw_packets.cpp
     src/pair_pass.cpp
     src/pair_transport.cpp
     src/pass_clock.cpp
@@ -302,6 +303,8 @@ target_include_directories(vml_core PUBLIC ../../native/grain)
 # splot's structures as the app mirrors them (native/av2/splot_api.h), for
 # decoding AV2 videos (splot_library.h); public with that header.
 target_include_directories(vml_core PUBLIC ../../native)
+set_property(SOURCE src/raw_packets.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+             "${CMAKE_CURRENT_SOURCE_DIR}/../../native/ffmpeg/include")
 # libvmaf-fast's public headers, at the commit of the library the app ships
 # (third_party/README.md). SYSTEM: their warnings are not ours to fix.
 target_include_directories(vml_core SYSTEM PUBLIC ../third_party/libvmaf-fast/include)

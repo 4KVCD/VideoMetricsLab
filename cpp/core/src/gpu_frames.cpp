@@ -196,7 +196,11 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (plan.codec == "av2") {
         const Rational rate = frame_rate(info);
         state.reader = std::make_unique<Av2PacketSource>(info.path, Rational{rate.denominator, rate.numerator}, start);
-    } else {
+    } else if (plan.untimed && !plan.seek && !start && info.timed_raw && info.fps > 0 && !info.marked_interlaced()) {
+        state.reader = raw_packets(info);
+        state.reader_started = state.reader != nullptr;
+    }
+    if (!state.reader) {
         auto reader = std::make_unique<PacketReader>(ffmpeg, info.path, plan.codec, reader_options, plan.untimed);
         reader->decode_with_stream_parameter_sets(ffprobe);
         // Start FFmpeg now so initial packets (~50-100 ms) arrive while the decoder and scorer initialize;
@@ -204,8 +208,8 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         reader->start();
         state.reader = std::move(reader);
         state.reader_started = true;
+        state.configuration = configuration(ffprobe, info.path, plan.codec);
     }
-    state.configuration = configuration(ffprobe, info.path, plan.codec);
     // vvdec-vulkan always uses handover (either on GPU or into imported host memory).
     state.handover = backend == nvidia_decoder || backend == vvdec_decoder || (handover && can_hand_over(plan, backend));
     std::string said;

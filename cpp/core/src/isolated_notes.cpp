@@ -17,6 +17,7 @@
 #include "vml/isolated.h"
 #include "vml/platform/paths.h"
 #include "vml/range_seek_proof.h"
+#include "vml/video.h"
 
 namespace vml {
 
@@ -120,13 +121,17 @@ std::vector<std::filesystem::path> request_videos(const nlohmann::json& request)
 
 }  // namespace isolated_parts
 
-void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const std::filesystem::path& source,
-                    const std::filesystem::path& distorted) {
-    request["app_decoding_refused"] = app_decoding_refused(source, distorted);
+void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const VideoInfo& source,
+                    const VideoInfo& distorted) {
+    request["app_decoding_refused"] = app_decoding_refused(source.path, distorted.path);
     nlohmann::json answers = nlohmann::json::object();
     for (const auto& [side, file] : {std::pair{"source", &source}, std::pair{"distorted", &distorted}}) {
-        timestamps_repeat_early(ffprobe, *file);  // Cached per file so ffprobe runs at most once.
-        const std::optional<bool> known = timestamps_repeat_known(*file);
+        if (file->timed_raw) {
+            answers[side] = nullptr;  // No container timestamps to check or cache.
+            continue;
+        }
+        timestamps_repeat_early(ffprobe, file->path);
+        const std::optional<bool> known = timestamps_repeat_known(file->path);
         answers[side] = known ? nlohmann::json(*known) : nlohmann::json(nullptr);
     }
     request["timestamps_repeat"] = std::move(answers);

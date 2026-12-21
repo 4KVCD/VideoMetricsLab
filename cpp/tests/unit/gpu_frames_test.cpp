@@ -934,6 +934,16 @@ TEST(GpuFrames, AnAnswerGivenByTheParentProcessIsNotAskedAgain) {
     note_timestamps_repeat(file, true);
     EXPECT_TRUE(timestamps_repeat_early("no-such-ffprobe", file));
     EXPECT_EQ(timestamps_repeat_known(file), std::optional<bool>(true));
+    VideoInfo container;
+    container.path = file;
+    VideoInfo raw;
+    raw.path = "untimed.hevc";
+    raw.format_name = "hevc";
+    raw.timed_raw = true;
+    note_timestamps_repeat(raw.path, true);  // Irrelevant to the synthetic clock.
+    EXPECT_FALSE(packets_repeat_timestamps("no-such-ffprobe", raw, raw));
+    EXPECT_TRUE(packets_repeat_timestamps("no-such-ffprobe", raw, container));
+    EXPECT_TRUE(packets_repeat_timestamps("no-such-ffprobe", container, raw));
 }
 
 // A test video encoded again under the same name, as an encoder overwrites its output, is no longer given the

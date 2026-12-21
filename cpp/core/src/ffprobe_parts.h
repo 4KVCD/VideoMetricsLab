@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,8 +13,17 @@
 #include "vml/app_log.h"
 #include "vml/cancel.h"
 #include "vml/platform/system.h"
+#include "vml/video.h"
 
 namespace vml::ffprobe_parts {
+
+struct RawFacts {
+    double reported_rate = 0;
+    long long packets = 0;
+};
+
+std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
+                                  const CancelToken& cancel);
 
 // Shared ffprobe logger.
 inline const app_log::Logger logger("vml.ffprobe");

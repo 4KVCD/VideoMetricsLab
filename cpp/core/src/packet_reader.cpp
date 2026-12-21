@@ -36,7 +36,7 @@ bool is_annex_b(const std::vector<unsigned char>& extradata) {
 }
 
 // Returns true if an Annex B H.264, HEVC, or VVC packet contains both an SPS and a PPS.
-bool has_parameter_sets(std::string_view codec, const std::vector<std::uint8_t>& packet) {
+bool has_parameter_sets(std::string_view codec, std::span<const std::uint8_t> packet) {
     using namespace bitstream;
     const std::optional<NalCodec> units = nal_codec(codec);
     if (!units) {

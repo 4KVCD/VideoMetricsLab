@@ -299,7 +299,7 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
                                   const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::optional<std::pair<std::string, std::string>> decoders =
         app_decoders(run.source, run.distorted, run.decoding);
-    if (decoders && packets_repeat_timestamps(run.environment.ffprobe, run.source.path, run.distorted.path)) {
+    if (decoders && packets_repeat_timestamps(run.environment.ffprobe, run.source, run.distorted)) {
         logger.info(doing(plan) + ": the videos are decoded by FFmpeg (a video's packets repeat timestamps)");
         refuse_app_decoding(run.source.path, run.distorted.path, on_status);
         decoders.reset();
@@ -633,7 +633,7 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
     request["plan"] = plan_json(plan);
     request["total_frames"] = run.total_frames;
     request["decoding"] = decoding_json(run.decoding);
-    add_pair_facts(request, run.environment.ffprobe, run.source.path, run.distorted.path);
+    add_pair_facts(request, run.environment.ffprobe, run.source, run.distorted);
     ParsedScores scores;
     run_isolated(
         task, "libvmaf", request,

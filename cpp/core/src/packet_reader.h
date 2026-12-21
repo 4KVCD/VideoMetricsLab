@@ -13,10 +13,12 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <numeric>
 #include <optional>
 #include <regex>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -65,7 +67,7 @@ inline long long listing_int(std::string_view text) {
 }
 
 // Abstract source of decode-order elementary packets for the decoder feeder thread:
-// either FFmpeg stream-copy (PacketReader) or the built-in AV2 reader (Av2PacketSource).
+// in-process elementary streams, FFmpeg stream-copy or the built-in AV2 reader.
 class PacketSource {
 public:
     virtual ~PacketSource() = default;
@@ -82,10 +84,13 @@ public:
     virtual std::optional<Rational> wait_time_base(const CancelToken& cancel) = 0;
 };
 
+// Returns an opened reader, or nullptr to keep the FFmpeg stream-copy path.
+std::unique_ptr<PacketSource> raw_packets(const VideoInfo& info);
+
 // Helpers implemented in packet_reader.cpp (extradata and Annex B parameter-set handling).
 std::vector<unsigned char> extradata(const std::string& ffprobe, const std::filesystem::path& video);
 bool is_annex_b(const std::vector<unsigned char>& extradata);
-bool has_parameter_sets(std::string_view codec, const std::vector<std::uint8_t>& packet);
+bool has_parameter_sets(std::string_view codec, std::span<const std::uint8_t> packet);
 std::vector<unsigned char> annex_b_parameter_sets(std::string_view codec, const std::vector<unsigned char>& extradata);
 std::vector<unsigned char> configuration(const std::string& ffprobe, const std::filesystem::path& video,
                                          std::string_view codec);

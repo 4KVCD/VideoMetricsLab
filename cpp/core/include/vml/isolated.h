@@ -22,6 +22,8 @@
 
 namespace vml {
 
+struct VideoInfo;
+
 // Thrown when an isolated child exits without a result or structured error
 // (typically a native crash such as 0xC0000005).
 class IsolatedCrashError : public std::runtime_error {
@@ -133,8 +135,8 @@ int run_waiting_task(std::string_view warm_up, const std::string& pipe_path,
 // Attaches cached per-pair decode facts (app_decoding_refused and
 // timestamps_repeat_early) to a pass `request` so child processes avoid
 // re-probing the same files with ffprobe.
-void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const std::filesystem::path& source,
-                    const std::filesystem::path& distorted);
+void add_pair_facts(nlohmann::json& request, const std::string& ffprobe, const VideoInfo& source,
+                    const VideoInfo& distorted);
 
 // Child-side helper: writes a JSON message line to stdout (thread-safe).
 void send_isolated_message(const nlohmann::json& message);

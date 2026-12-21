@@ -878,7 +878,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
     }
     // Fall back to FFmpeg when packets repeat timestamps (matching score_plan_as_planned).
     if ((feeds.source || feeds.distorted) &&
-        packets_repeat_timestamps(request.environment.ffprobe, source.path, distorted.path)) {
+        packets_repeat_timestamps(request.environment.ffprobe, source, distorted)) {
         logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
                     "repeat timestamps)");
         refuse_app_decoding(source.path, distorted.path, on_status);

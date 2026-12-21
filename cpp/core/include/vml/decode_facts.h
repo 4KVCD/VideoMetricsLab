@@ -10,6 +10,8 @@
 
 namespace vml {
 
+struct VideoInfo;
+
 // Marks a source/distorted pair to bypass in-app decoding for subsequent passes
 // (e.g., after DecodeFailure::timestamps_repeat on a broken stream-copied cut).
 // Does not distrust the GPU. All cached facts are keyed by file_identity so
@@ -25,9 +27,8 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
                              const std::function<bool()>& stop = nullptr);
 
-// Checks both videos of a pair (source first) via timestamps_repeat_early().
-bool packets_repeat_timestamps(const std::string& ffprobe, const std::filesystem::path& source,
-                               const std::filesystem::path& distorted);
+// Checks each container for repeated timestamps. Raw streams use a synthetic clock.
+bool packets_repeat_timestamps(const std::string& ffprobe, const VideoInfo& source, const VideoInfo& distorted);
 
 // Returns the cached timestamps_repeat_early() result without invoking ffprobe
 // (safe for the UI thread; stats the file to verify identity), or std::nullopt.
