@@ -22,7 +22,7 @@ bool cpu_metrics_in_app();
 bool is_cpu_metric(std::string_view key);
 
 // Returns true if `keys` must decode every frame regardless of subsampling
-// (XPSNR alone cannot share a subsampled GPU pass).
+// (XPSNR requires a full-rate side scorer on a sampled pass).
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample);
 
 // Returns true if GPU VMAF and in-app CPU metrics should share a single decode

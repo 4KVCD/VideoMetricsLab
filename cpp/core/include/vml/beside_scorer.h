@@ -61,9 +61,12 @@ public:
     // Finalizes and returns CPU + HDR VMAF scores (throws LibvmafError on frame-count mismatch).
     PairScores finish() override;
 
+    // An XPSNR side pass keeps all pictures while the primary pass samples.
+    unsigned primary_step() const { return primary_step_; }
     const CpuScorer* cpu() const { return cpu_ ? &*cpu_ : nullptr; }
 
 private:
+    unsigned primary_step_ = 1;
     std::optional<CpuScorer> cpu_;
     std::unique_ptr<HdrScorer> hdr_;
     std::unique_ptr<VshipBeside> vship_;

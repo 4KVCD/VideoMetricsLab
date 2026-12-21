@@ -1,5 +1,6 @@
 #include "vml/metric_places.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -42,7 +43,7 @@ bool is_cpu_metric(std::string_view key) {
 }
 
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample) {
-    return keys == std::vector<std::string>{"xpsnr"} && n_subsample > 1;
+    return n_subsample > 1 && std::ranges::find(keys, "xpsnr") != keys.end();
 }
 
 namespace run_parts {

@@ -546,7 +546,10 @@ std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptio
     if (!gpu) {
         return std::nullopt;  // no GPU plan: score everything together on CPU/FFmpeg
     }
-    const VmafOptions cpu_options = part_of(options, true);
+    VmafOptions cpu_options = part_of(options, true);
+    if (cpu_options.switches.on("xpsnr")) {
+        cpu_options.n_subsample = 1;
+    }
     const std::optional<GpuPlan> cpu = cpu_plan(run, cpu_options);
     if (cpu && shares_pass(run, *gpu, *cpu, cpu_options)) {
         try {
@@ -809,6 +812,9 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
         const ProgressCallback progress = passes.next();
         scores = score_gpu_and_cpu(run, others, model, progress, on_status);
         if (!scores) {
+            if (others.switches.on("xpsnr")) {
+                others.n_subsample = 1;
+            }
             scores = score_alone(run, others, model, progress, on_status);
         }
     } else if (!scores) {

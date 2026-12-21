@@ -2197,8 +2197,10 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
     EXPECT_EQ(planned({"vmaf", "xpsnr", "ciede2000"}),
               (Shape{{ffmpeg, {"ciede2000"}, {}, true}, {ffmpeg, {"xpsnr"}, {}, false},
                      {vmaf, {"vmaf"}, {}, false}}));
-    EXPECT_EQ(planned({"psnr", "xpsnr"}),
-              (Shape{{ffmpeg, {"psnr"}, {}, false}, {ffmpeg, {"xpsnr"}, {}, false}}));
+    EXPECT_EQ(planned({"psnr", "xpsnr"}), (Shape{{ffmpeg, {"psnr", "xpsnr"}, {}, false}}));
+    EXPECT_EQ(planned({"vmaf", "xpsnr"}), (Shape{{vmaf, {"vmaf", "xpsnr"}, {"xpsnr"}, false}}));
+    EXPECT_EQ(planned({"vmaf", "psnr", "ssim", "xpsnr"}),
+              (Shape{{vmaf, {"vmaf", "psnr", "ssim", "xpsnr"}, {"psnr", "ssim", "xpsnr"}, false}}));
     options.n_subsample = 1;
 
     // Set to the GPU, and CAMBI refused by the engine: an 8-bit encode of a 10-bit source.

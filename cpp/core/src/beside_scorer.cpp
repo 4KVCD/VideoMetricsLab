@@ -1,8 +1,10 @@
 #include "vml/beside_scorer.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -63,7 +65,12 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
     if (!cpu_metrics.empty()) {
         // No VMAF models here (VMAF is the primary pass). Disable shared GPU memory
         // when HDR VMAF is also beside, since HDR may fall back to host frames.
-        cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, n_subsample, plan.cpu,
+        const bool full_rate = n_subsample > 1 && std::ranges::find(cpu_metrics, "xpsnr") != cpu_metrics.end();
+        if (full_rate) {
+            primary_step_ = static_cast<unsigned>(n_subsample);
+        }
+        const int step = full_rate ? 1 : n_subsample;
+        cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, step, plan.cpu,
                      std::vector<std::pair<std::string, std::string>>{}, hdr ? nullptr : shared);
     }
     if (hdr) {
@@ -207,7 +214,40 @@ void start_vship_beside(std::optional<BesideScorer>& scorer, const PairRequest& 
 
 void add_beside(PairScores& scores, std::optional<BesideScorer>& beside) {
     if (beside) {
-        append_scores(scores, beside->finish(), "The metrics beside them");
+        PairScores more = beside->finish();
+        if (const unsigned step = beside->primary_step(); step > 1) {
+            // Both scorers number decoded pairs from zero, before range trimming.
+            std::size_t sample = 0;
+            for (std::size_t i = 0; i < more.frames.size(); ++i) {
+                if (more.frames[i] != i ||
+                    (i % step == 0 && (sample >= scores.frames.size() || scores.frames[sample++] != i))) {
+                    throw LibvmafError("The sampled frames do not line up with XPSNR");
+                }
+            }
+            if (sample != scores.frames.size()) {
+                throw LibvmafError("XPSNR ended before the sampled scores");
+            }
+            // The process boundary uses a rectangular table. Only XPSNR needs all frames.
+            // Discard padding when the parent builds each metric timeline.
+            const auto expand = [&](std::vector<double>& column) {
+                if (column.size() != scores.frames.size()) {
+                    throw LibvmafError("Incomplete sampled column beside XPSNR");
+                }
+                std::vector<double> values(more.frames.size(), std::numeric_limits<double>::quiet_NaN());
+                for (std::size_t i = 0; i < scores.frames.size(); ++i) {
+                    values.at(scores.frames[i]) = column[i];
+                }
+                column.swap(values);
+            };
+            for (auto& metric : scores.by_metric) {
+                expand(metric.second);
+            }
+            for (auto& metric : scores.exact) {
+                expand(metric.second);
+            }
+            scores.frames = more.frames;
+        }
+        append_scores(scores, std::move(more), "The metrics beside them");
     }
 }
 

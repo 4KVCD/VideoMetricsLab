@@ -377,7 +377,7 @@ bool slow_on_cpu(const std::string& key, const TaskRoutes& routes) {
 
 // Moves fast CPU metrics (PSNR, SSIM, XPSNR, PSNR-HVS) and HDR VMAF into the GPU VMAF
 // task to share its decoded frames, leaving slow CPU metrics in `ffmpeg` so they don't
-// stall the GPU queue. Skips sharing if subsampling requires every frame for CPU metrics.
+// stall the GPU queue. HDR and resolution tests keep their independent XPSNR pass.
 void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string>& keys, const TaskRoutes& routes,
                          MetricTask& ffmpeg, MetricTask& gpu) {
     if (!inputs.share_decode || gpu.metric_keys.empty() ||
@@ -392,7 +392,8 @@ void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string
     }
     std::vector<std::string> cpu_keys = beside;
     std::erase(cpu_keys, "vmaf_hdr");
-    if (cpu_metrics_need_every_frame(cpu_keys, inputs.options.n_subsample)) {
+    if (cpu_metrics_need_every_frame(cpu_keys, inputs.options.n_subsample) &&
+        (inputs.options.resample_test || contains(beside, "vmaf_hdr"))) {
         return;
     }
     std::vector<std::string> scored;
@@ -471,9 +472,18 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // CAMBI, CIEDE2000, and MS-SSIM follow their own GPU settings (TaskRoutes).
     const bool vmaf_on_vulkan = inputs.options.vmaf_on_gpu && context.engine && !vmaf_on_cpu;
     const TaskRoutes routes{inputs.options, context.engine, vmaf_on_vulkan, context.chroma_on_gpu, engine_refused};
-    // A sampled pass cannot supply the intermediate pictures XPSNR needs.
-    const bool separate_xpsnr = inputs.options.n_subsample > 1 && ffmpeg.metric_keys.size() > 1 &&
-                                std::erase(ffmpeg.metric_keys, "xpsnr") != 0;
+    // PSNR reuses XPSNR's squared errors. Only combine light luma metrics at
+    // full rate. Expensive CPU metrics must keep their original sample step.
+    bool separate_xpsnr = false;
+    if (inputs.options.n_subsample > 1 && ffmpeg.metric_keys.size() > 1 && contains(ffmpeg.metric_keys, "xpsnr")) {
+        const bool light = std::ranges::all_of(ffmpeg.metric_keys, [](const std::string& key) {
+            return key == "psnr" || key == "ssim" || key == "xpsnr";
+        });
+        separate_xpsnr = !light || !inputs.share_decode || inputs.options.resample_test.has_value();
+        if (separate_xpsnr) {
+            std::erase(ffmpeg.metric_keys, "xpsnr");
+        }
+    }
     share_decode_beside(inputs, keys, routes, ffmpeg, gpu);
     ffmpeg.vmaf_on_cpu = vmaf_on_cpu;
     HeavyTasks from_ffmpeg = split_heavy(ffmpeg.metric_keys, routes, vmaf_on_cpu);

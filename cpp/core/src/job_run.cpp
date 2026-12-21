@@ -355,7 +355,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
             options.set_metric_enabled(key, true);  // Enable implicitly planned plane metrics.
         }
     }
-    if (plan_[task].metric_keys.size() == 1 && plan_[task].metric_keys.front() == "xpsnr") {
+    if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
         options.n_subsample = 1;
     }
     options.vmaf_on_gpu = vmaf_family_on_gpu(task);

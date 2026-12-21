@@ -612,6 +612,9 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
                 exact != part.exact.end() && exact->second.size() == metric.values.size()) {
                 metric.exact = exact->second;
             }
+            if (options.n_subsample > 1 && options.switches.on("xpsnr") && key != "xpsnr") {
+                metric = sampled_every(std::move(metric), options.n_subsample);
+            }
             result.metric_results.add(std::move(metric));
         }
         result.metric_failures.insert(part.failed.begin(), part.failed.end());
