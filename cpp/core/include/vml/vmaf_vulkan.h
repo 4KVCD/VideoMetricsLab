@@ -37,6 +37,8 @@ struct VulkanDevice {
     std::uint32_t kind = 0;    // VkPhysicalDeviceType (1 = integrated, 2 = discrete)
     bool usable = false;       // supports required shader features (64-bit integers)
     bool has_double = false;   // supports 64-bit floats
+
+    bool is_radeon() const { return vendor == 0x1002; }
 };
 
 // Opaque handle to a Vulkan engine scoring context.
@@ -222,7 +224,7 @@ public:
     // Throws VmafVulkanError if Vulkan initialization or shared memory setup fails.
     VulkanScorer(int width, int height, int bit_depth, std::vector<std::pair<std::string, std::string>> models,
                  int n_subsample = 1, std::optional<int> device = std::nullopt, GpuFrameStream* shared = nullptr,
-                 GpuFrameStream* shared_reference = nullptr);
+                 GpuFrameStream* shared_reference = nullptr, int cpu_threads_limit = 0);
     ~VulkanScorer() override;
     VulkanScorer(const VulkanScorer&) = delete;
     VulkanScorer& operator=(const VulkanScorer&) = delete;
@@ -273,7 +275,9 @@ private:
     unsigned step_ = 1;
     unsigned count_ = 0;
     VulkanContext* context_ = nullptr;
-    std::optional<LibvmafHandles> cpu_motion_;
+    std::optional<LibvmafHandles> cpu_features_;
+    bool cpu_adm_ = false;
+    std::vector<std::pair<std::string, std::size_t>> cpu_columns_;
     std::ptrdiff_t luma_stride_ = 0;
     std::size_t luma_bytes_ = 0;
     std::size_t frame_bytes_ = 0;

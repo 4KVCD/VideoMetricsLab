@@ -262,6 +262,9 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     plan.width = run.width;
     plan.height = run.height;
     plan.bit_depth = run.depth;
+    if (run.depth == 12) {
+        plan.cpu.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(run.environment.cores);
+    }
     plan.backend = backend.backend == GpuApi::vulkan ? PlanRoute::vulkan : PlanRoute::cuda;
     plan.device = backend.backend == GpuApi::vulkan && backend.device ? *backend.device : -1;
     if (std::any_of(gpu.begin(), gpu.end(), [](const auto& entry) { return entry.first == "vmaf_v1"; })) {

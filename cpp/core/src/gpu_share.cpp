@@ -230,13 +230,12 @@ bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, 
 
 bool gpu_is_small_integrated(const VulkanDevice& device) {
     constexpr std::uint32_t integrated = 1;
-    constexpr std::uint32_t amd = 0x1002;
     if (device.kind != integrated) {
         return false;
     }
     // Match both Windows ("AMD Radeon(TM) 8060S Graphics") and Linux RADV names.
-    const bool ryzen_ai_max = device.vendor == amd && (device.name.find("8060S") != std::string::npos ||
-                                                       device.name.find("8065S") != std::string::npos);
+    const bool ryzen_ai_max = device.is_radeon() && (device.name.find("8060S") != std::string::npos ||
+                                                    device.name.find("8065S") != std::string::npos);
     return !ryzen_ai_max && !is_apples(device);
 }
 

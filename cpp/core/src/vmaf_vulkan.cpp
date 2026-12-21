@@ -8,6 +8,7 @@
 #include "vml/gpu_choice.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
+#include "vml/libvmaf_cpu.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -295,7 +296,8 @@ SharedSlots::Next SharedSlots::next() {
 
 VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
                            std::vector<std::pair<std::string, std::string>> models, int n_subsample,
-                           std::optional<int> device, GpuFrameStream* shared, GpuFrameStream* shared_reference)
+                           std::optional<int> device, GpuFrameStream* shared, GpuFrameStream* shared_reference,
+                           int cpu_threads_limit)
     : engine_(vulkan_engine()), models_(std::move(models)), step_(static_cast<unsigned>(std::max(1, n_subsample))) {
     libvmaf();  // Fail fast if libvmaf cannot load (needed for score prediction at finish()).
     if (!device) {
@@ -308,14 +310,46 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
     // The CPU filters frame differences, while the Vulkan v0 kernel subtracts
     // separately rounded blurs. Preserve the existing 12-bit motion scores.
     if (bit_depth == 12 && !models_.empty()) {
-        auto& motion = cpu_motion_.emplace(libvmaf());
-        motion.start(0, 1);
-        check_libvmaf(motion.library.use_feature(motion.context, "motion", nullptr), "Starting motion");
+        // Radeon passed the integer probe but its 12-bit ADM2 still differed
+        // from libvmaf on real frames. Share motion's luma pool for ADM.
+        cpu_adm_ = std::ranges::any_of(vulkan_devices(), [&](const VulkanDevice& gpu) {
+            return gpu.index == *device && gpu.is_radeon();
+        });
+        const int threads = cpu_adm_ ? std::clamp(cpu_threads_limit, 1, 6) : 0;
+        const int pairs = cpu_adm_ ? cpu_pairs(width, height, bit_depth, threads, false, false, CpuMetricsCost::heavy)
+                                   : 2;
+        auto& cpu = cpu_features_.emplace(libvmaf());
+        cpu.start(std::min(threads, pairs - 1), n_subsample);
+        check_libvmaf(cpu.library.use_feature(cpu.context, "motion", nullptr), "Starting motion");
+        cpu_columns_.emplace_back("VMAF_integer_feature_motion2_score", motion2);
+        if (cpu_adm_) {
+            for (const bool neg : {false, true}) {
+                const auto matches = [neg](const auto& model) { return is_neg_model(model.second) == neg; };
+                if (std::ranges::none_of(models_, matches)) {
+                    continue;
+                }
+                VmafFeatureDictionary* options = nullptr;
+                if (neg && cpu.library.feature_dictionary_set(&options, "adm_enhn_gain_limit", "1.0") != 0) {
+                    cpu.library.feature_dictionary_free(&options);
+                    throw LibvmafError("Setting the ADM enhancement gain limit failed");
+                }
+                check_libvmaf(cpu.library.use_feature(cpu.context, "adm", options), "Starting ADM");
+                cpu_columns_.emplace_back(neg ? "integer_adm2_egl_1" : "VMAF_integer_feature_adm2_score",
+                                          neg ? adm2_neg : adm2);
+            }
+        }
         const VmafPictureConfiguration pool{
-            {static_cast<unsigned>(width), static_cast<unsigned>(height), 12, VMAF_PIX_FMT_YUV400P}, 4};
-        check_libvmaf(motion.library.preallocate_pictures(motion.context, pool), "Allocating motion pictures");
+            {static_cast<unsigned>(width), static_cast<unsigned>(height), 12, VMAF_PIX_FMT_YUV400P},
+            static_cast<unsigned>(2 * pairs)};
+        check_libvmaf(cpu.library.preallocate_pictures(cpu.context, pool), "Allocating feature pictures");
     }
-    const int flags = vulkan_context_flags(shared != nullptr, shared != nullptr && shared_reference != nullptr);
+    int flags = vulkan_context_flags(shared != nullptr, shared != nullptr && shared_reference != nullptr);
+    if (cpu_features_) {
+        flags |= 1 << 16;  // skip motion
+        if (cpu_adm_) {
+            flags |= 4 << 16;  // skip ADM
+        }
+    }
     check(engine_.create(&context_, *device, width, height, bit_depth, flags), "Starting Vulkan");
     if (shared != nullptr) {
         try {
@@ -373,10 +407,13 @@ void VulkanScorer::add_planes(const FramePlanes& reference, const FramePlanes& d
                        score ? 1 : 0) < 0) {
         fail(engine_, "Scoring frame " + std::to_string(count_));
     }
-    if (cpu_motion_) {
-        PooledPair pair(cpu_motion_->library, cpu_motion_->context);
+    if (cpu_features_) {
+        PooledPair pair(cpu_features_->library, cpu_features_->context);
         copy_rows(reference[0], static_cast<std::size_t>(luma_stride_), pair.reference.h[0],
                   static_cast<std::uint8_t*>(pair.reference.data[0]), pair.reference.stride[0]);
+        if (score && cpu_adm_) {
+            fill_picture(pair.distorted, distorted, 2, {0});
+        }
         pair.score(count_);
     }
     ++count_;
@@ -496,8 +533,9 @@ void VulkanScorer::add_shared_mixed(HostSide host, const std::function<void(std:
 
 VulkanFeatures VulkanScorer::features() {
     check(engine_.flush(context_), "Scoring");
-    if (cpu_motion_) {
-        check_libvmaf(cpu_motion_->library.read_pictures(cpu_motion_->context, nullptr, nullptr, 0), "Finishing motion");
+    if (cpu_features_) {
+        check_libvmaf(cpu_features_->library.read_pictures(cpu_features_->context, nullptr, nullptr, 0),
+                      "Finishing CPU features");
     }
     VulkanFeatures result;
     for (unsigned frame = 0; frame < count_; frame += step_) {
@@ -511,10 +549,10 @@ VulkanFeatures VulkanScorer::features() {
         if (engine_.features(context_, result.frames[slot], row.data()) < 0) {
             fail(engine_, "Reading frame " + std::to_string(result.frames[slot]));
         }
-        if (cpu_motion_) {
-            const int error = cpu_motion_->library.feature_score_at_index(
-                cpu_motion_->context, "VMAF_integer_feature_motion2_score", &row[motion2], result.frames[slot]);
-            check_libvmaf(error, "Reading motion");
+        for (const auto& [name, column] : cpu_columns_) {
+            const int error = cpu_features_->library.feature_score_at_index(
+                cpu_features_->context, name.c_str(), &row[column], result.frames[slot]);
+            check_libvmaf(error, "Reading CPU features");
         }
         for (std::size_t feature = 0; feature < vulkan_feature_count; ++feature) {
             result.columns[feature][slot] = row[feature];

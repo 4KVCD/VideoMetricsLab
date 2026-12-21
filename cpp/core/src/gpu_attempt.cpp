@@ -90,7 +90,7 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
         break;
     case PassKind::vulkan:
         s.scorer = std::make_unique<VulkanScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
-                                                  plan.device);
+                                                  plan.device, nullptr, nullptr, plan.cpu.threads);
         break;
     }
     start_beside(s.beside, plan, n_subsample);
