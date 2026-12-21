@@ -41,6 +41,7 @@ struct Probe {
     std::timed_mutex mutex;  // Held for the duration of a probe.
     std::optional<GpuVmafBackend> found;
     std::chrono::steady_clock::time_point found_at;
+    std::chrono::steady_clock::time_point retry_12_bit{};
 };
 
 // Retry interval after a failed GPU probe (stale_failure()).
@@ -153,6 +154,23 @@ GpuVmafBackend probe_backends(const CancelToken& cancel) {
     return {GpuApi::none, std::nullopt, reasons, failed};
 }
 
+// Test 12-bit arithmetic only when requested. A failure here must not
+// disable the device for ordinary 8- and 10-bit comparisons.
+bool verified_12_bit(int device, const CancelToken& cancel) {
+    try {
+        if (!isolation_program()) {
+            return vulkan_12_bit_matches(device);
+        }
+        return run_gpu_check("vulkan-probe", "the 12-bit Vulkan VMAF probe", {{"device12", device}}, cancel)
+            .value("available", false);
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const std::exception& error) {
+        logger.warning("The 12-bit Vulkan probe failed: " + std::string(error.what()));
+        return false;
+    }
+}
+
 }  // namespace
 
 GpuModels gpu_models(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model, bool compute_vmaf_v1,
@@ -179,7 +197,7 @@ GpuModels gpu_models(bool compute_vmaf, bool compute_vmaf_neg, const std::string
     return models;
 }
 
-GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel) {
+GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel, bool check_12_bit) {
     Probe& probe = probe_state();
     const std::unique_lock lock = lock_unless_cancelled(probe.mutex, cancel);
     if (!probe.found) {
@@ -191,7 +209,16 @@ GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel) {
             note_vulkan_proven();
         }
     }
-    return *probe.found;
+    GpuVmafBackend& found = *probe.found;
+    if (check_12_bit && !found.verified_12_bit && found.backend == GpuApi::vulkan && found.device &&
+        std::chrono::steady_clock::now() >= probe.retry_12_bit) {
+        found.verified_12_bit = verified_12_bit(*found.device, cancel);
+        if (!found.verified_12_bit) {
+            probe.retry_12_bit = std::chrono::steady_clock::now() + failed_probe_retry;
+            logger.warning("12-bit Vulkan verification failed. Using CPU VMAF for 12-bit video.");
+        }
+    }
+    return found;
 }
 
 bool stale_failure(bool on_cpu, std::chrono::steady_clock::duration age) {
@@ -219,11 +246,10 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
                         bool compute_vmaf_v1, const std::string& model_v1,
                         std::vector<std::pair<std::string, std::string>>* check_failures,
                         const GpuVmafBackend* backend) {
-    // GPU VMAF is limited to <= 10-bit even dimensions (probe_digests only verifies 8- and 10-bit).
-    if (!enabled || bit_depth > 10 || (size && is_odd_size(size->first, size->second))) {
+    if (!enabled || (bit_depth > 10 && bit_depth != 12) || (size && is_odd_size(size->first, size->second))) {
         return {};
     }
-    GpuModels models = gpu_models(compute_vmaf, compute_vmaf_neg, model, compute_vmaf_v1, model_v1);
+    GpuModels models = gpu_models(compute_vmaf, compute_vmaf_neg, model, compute_vmaf_v1 && bit_depth <= 10, model_v1);
     const auto is_v1 = [](const auto& entry) { return entry.first == "vmaf_v1"; };
     const auto left_out = [check_failures](const std::string& key, const std::string& why) {
         if (check_failures != nullptr) {
@@ -239,8 +265,17 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
     }
     // VMAF v1 always uses Vulkan regardless of which backend handles v0.6.1/NEG.
     if (!std::all_of(models.begin(), models.end(), is_v1)) {
-        if (const GpuVmafBackend found = backend != nullptr ? *backend : gpu_vmaf_backend(cancel);
-            found.backend == GpuApi::none) {
+        const GpuVmafBackend found = backend != nullptr ? *backend : gpu_vmaf_backend(cancel, bit_depth == 12);
+        if (bit_depth == 12) {
+            if (found.backend != GpuApi::vulkan || !found.device || !found.verified_12_bit) {
+                if (!backend && found.backend == GpuApi::vulkan && found.device) {
+                    for (const auto& entry : models) {
+                        left_out(entry.first, "12-bit Vulkan verification failed");
+                    }
+                }
+                return {};
+            }
+        } else if (found.backend == GpuApi::none) {
             for (const auto& entry : models) {
                 if (found.check_failed && !is_v1(entry)) {
                     left_out(entry.first, found.text);

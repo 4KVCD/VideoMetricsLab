@@ -305,6 +305,16 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
         }
         device = chosen->index;
     }
+    // The CPU filters frame differences, while the Vulkan v0 kernel subtracts
+    // separately rounded blurs. Preserve the existing 12-bit motion scores.
+    if (bit_depth == 12 && !models_.empty()) {
+        auto& motion = cpu_motion_.emplace(libvmaf());
+        motion.start(0, 1);
+        check_libvmaf(motion.library.use_feature(motion.context, "motion", nullptr), "Starting motion");
+        const VmafPictureConfiguration pool{
+            {static_cast<unsigned>(width), static_cast<unsigned>(height), 12, VMAF_PIX_FMT_YUV400P}, 4};
+        check_libvmaf(motion.library.preallocate_pictures(motion.context, pool), "Allocating motion pictures");
+    }
     const int flags = vulkan_context_flags(shared != nullptr, shared != nullptr && shared_reference != nullptr);
     check(engine_.create(&context_, *device, width, height, bit_depth, flags), "Starting Vulkan");
     if (shared != nullptr) {
@@ -362,6 +372,12 @@ void VulkanScorer::add_planes(const FramePlanes& reference, const FramePlanes& d
     if (engine_.submit(context_, reference[0].data, reference[0].stride, distorted[0].data, distorted[0].stride,
                        score ? 1 : 0) < 0) {
         fail(engine_, "Scoring frame " + std::to_string(count_));
+    }
+    if (cpu_motion_) {
+        PooledPair pair(cpu_motion_->library, cpu_motion_->context);
+        copy_rows(reference[0], static_cast<std::size_t>(luma_stride_), pair.reference.h[0],
+                  static_cast<std::uint8_t*>(pair.reference.data[0]), pair.reference.stride[0]);
+        pair.score(count_);
     }
     ++count_;
 }
@@ -480,6 +496,9 @@ void VulkanScorer::add_shared_mixed(HostSide host, const std::function<void(std:
 
 VulkanFeatures VulkanScorer::features() {
     check(engine_.flush(context_), "Scoring");
+    if (cpu_motion_) {
+        check_libvmaf(cpu_motion_->library.read_pictures(cpu_motion_->context, nullptr, nullptr, 0), "Finishing motion");
+    }
     VulkanFeatures result;
     for (unsigned frame = 0; frame < count_; frame += step_) {
         result.frames.push_back(frame);
@@ -491,6 +510,11 @@ VulkanFeatures VulkanScorer::features() {
         std::array<double, vulkan_feature_count> row{};
         if (engine_.features(context_, result.frames[slot], row.data()) < 0) {
             fail(engine_, "Reading frame " + std::to_string(result.frames[slot]));
+        }
+        if (cpu_motion_) {
+            const int error = cpu_motion_->library.feature_score_at_index(
+                cpu_motion_->context, "VMAF_integer_feature_motion2_score", &row[motion2], result.frames[slot]);
+            check_libvmaf(error, "Reading motion");
         }
         for (std::size_t feature = 0; feature < vulkan_feature_count; ++feature) {
             result.columns[feature][slot] = row[feature];
@@ -609,6 +633,10 @@ std::string vulkan_probe_sums(int device, int bits) {
         }
     }
     return digest.hexdigest();
+}
+
+bool vulkan_12_bit_matches(int device) {
+    return vulkan_probe_sums(device, 12) == "ac9d371a78d8a7313d1595e387b667c9a6026de9699f841a5239c684b5991fa6";
 }
 
 VulkanProbe probe_vulkan() {

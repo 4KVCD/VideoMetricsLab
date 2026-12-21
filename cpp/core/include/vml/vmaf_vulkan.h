@@ -273,6 +273,7 @@ private:
     unsigned step_ = 1;
     unsigned count_ = 0;
     VulkanContext* context_ = nullptr;
+    std::optional<LibvmafHandles> cpu_motion_;
     std::ptrdiff_t luma_stride_ = 0;
     std::size_t luma_bytes_ = 0;
     std::size_t frame_bytes_ = 0;
@@ -303,6 +304,8 @@ VulkanProbeFrames vulkan_probe_frames(int bits, int count = 3, int width = 320, 
 
 // Returns the SHA-256 hex digest of raw engine sums for the probe frames on `device` at `bits`.
 std::string vulkan_probe_sums(int device, int bits);
+// Additional check for a 12-bit comparison on an already selected device.
+bool vulkan_12_bit_matches(int device);
 
 // Result of probing Vulkan VMAF support on the chosen GPU.
 struct VulkanProbe {

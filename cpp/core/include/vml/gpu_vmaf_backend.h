@@ -42,11 +42,12 @@ struct GpuVmafBackend {
     std::string text;           // human-readable description or refusal reason
     // True when `none` was caused by a probe crash/error/bad score rather than no GPU.
     bool check_failed = false;
+    bool verified_12_bit = false;  // independent of the ordinary 8/10-bit checks
 };
 
 // Probes and caches the GPU VMAF backend (isolated child process when configured).
 // Cancelled probes throw Cancelled without caching.
-GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel);
+GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel, bool check_12_bit = false);
 // Returns true if a non-stale cached backend result is already available.
 bool gpu_vmaf_probe_ready();
 
@@ -58,7 +59,7 @@ bool stale_failure(bool on_cpu, std::chrono::steady_clock::duration age);
 void forget_failed_gpu_vmaf_probe();
 
 // Determines which VMAF/NEG/v1 models can run on the GPU given `enabled`,
-// `bit_depth` (<= 10), even `size`, and GPU probes (appending any probe errors
+// `bit_depth` (12-bit requires verified Vulkan v0/NEG), even `size`, and GPU probes (appending any probe errors
 // to `check_failures`). Reuses `backend` if already probed. Models omitted here
 // fall back to FFmpeg libvmaf on the CPU.
 GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model, bool enabled,

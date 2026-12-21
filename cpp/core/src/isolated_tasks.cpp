@@ -134,7 +134,10 @@ namespace {
 // Built-in isolated tasks: GPU probes, scoring passes, and picture feeds.
 constexpr IsolatedTask app_tasks[] = {
     {"vulkan-probe",
-     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
+         if (request.contains("device12")) {
+             return {{"available", vulkan_12_bit_matches(request.at("device12").get<int>())}};
+         }
          const VulkanProbe probe = probe_vulkan();
          return {{"available", probe.available},
                  {"device", probe.device ? nlohmann::json(*probe.device) : nlohmann::json(nullptr)},

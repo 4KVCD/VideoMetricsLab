@@ -208,7 +208,7 @@ TEST(GpuVmaf, KnowsWhichPipesTheAppClosed) {
 }
 
 // VMAF and NEG go to the GPU with the app's own models; a custom model keeps
-// both on the CPU, as do a comparison deeper than 10 bits, an odd size, and
+// both on the CPU, as do an unsupported bit depth, an odd size, and
 // VMAF set to the CPU.
 TEST(GpuVmaf, ScoresOnTheGpuWhatThePythonAppDoes) {
     EXPECT_EQ(gpu_models(true, true, "version=vmaf_v0.6.1"),
@@ -220,7 +220,17 @@ TEST(GpuVmaf, ScoresOnTheGpuWhatThePythonAppDoes) {
 
     const std::string model = "version=vmaf_v0.6.1";
     EXPECT_TRUE(scores_on_gpu(true, true, model, false, 8, std::pair(1920, 1080), CancelToken()).empty());
-    EXPECT_TRUE(scores_on_gpu(true, true, model, true, 12, std::pair(1920, 1080), CancelToken()).empty());
+    EXPECT_TRUE(scores_on_gpu(true, true, model, true, 16, std::pair(1920, 1080), CancelToken()).empty());
+    const auto at_12_bits = [&](const GpuVmafBackend& gpu) {
+        return scores_on_gpu(true, true, model, true, 12, std::pair(1920, 1080), CancelToken(), true, "", nullptr,
+                             &gpu);
+    };
+    EXPECT_TRUE(at_12_bits({GpuApi::cuda, std::nullopt, "CUDA"}).empty());
+    GpuVmafBackend vulkan{GpuApi::vulkan, 0, "Vulkan"};
+    EXPECT_TRUE(at_12_bits(vulkan).empty());
+    vulkan.verified_12_bit = true;
+    EXPECT_EQ(at_12_bits(vulkan), gpu_models(true, true, model));
+    EXPECT_TRUE(scores_on_gpu(false, false, model, true, 12, std::nullopt, CancelToken(), true).empty());
     EXPECT_TRUE(scores_on_gpu(true, true, model, true, 10, std::pair(1919, 1080), CancelToken()).empty());
     EXPECT_TRUE(scores_on_gpu(true, true, model, true, 10, std::pair(1920, 1079), CancelToken()).empty());
     EXPECT_TRUE(scores_on_gpu(true, true, "path=C:/models/mine.json", true, 8, std::nullopt, CancelToken()).empty());

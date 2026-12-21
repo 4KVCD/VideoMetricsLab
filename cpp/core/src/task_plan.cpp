@@ -474,7 +474,8 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
-    gpu.feeds_vship = inputs.share_vship && inputs.gpu.vship_beside;
+    // Vship sharing needs native decoder frames. The 12-bit pass uses FFmpeg pipes.
+    gpu.feeds_vship = context.depth <= 10 && inputs.share_vship && inputs.gpu.vship_beside;
     return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),
                     std::move(engines), std::move(perceptual_cpu));
 }
