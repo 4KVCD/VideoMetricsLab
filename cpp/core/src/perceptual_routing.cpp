@@ -177,10 +177,34 @@ private:
 
     // ------------------------------------------------------------ CPU execution
 
-    // Runs CPU perceptual metrics one pass per metric to limit peak RAM (~2.4 GB each at 4K)
-    // and surface each metric's scores as soon as it finishes. Retains partial results if
-    // one metric fails; throws the first error only if no metric succeeds.
+    // Both CPU metrics sample the same frames. Share the decode and publish both together.
+    // Retry separately on scorer failure so the other metric can still finish.
     PerceptualTaskOutput run_on_cpu(const std::vector<std::string>& keys, const std::optional<CropPair>& crops) {
+        if (keys.size() == 2) {
+            if (hooks_.on_pass) {
+                hooks_.on_pass(1, 1, keys);
+            }
+            std::optional<PerceptualTaskOutput> shared;
+            try {
+                shared = routes_.run_cpu(request_, keys, crops, hooks_.on_progress, hooks_.on_status, cancel_);
+            } catch (const VideoSizeChanged&) {
+                throw;
+            } catch (const std::exception& error) {
+                if (cancel_.cancelled()) {
+                    throw Cancelled();
+                }
+                if (ends_the_run(error)) {
+                    throw;
+                }
+                logger.warning(std::string("Retrying CPU metrics separately: ") + error.what());
+            }
+            if (shared) {
+                if (hooks_.on_pass_done && !shared->metrics.empty()) {
+                    hooks_.on_pass_done(*shared);
+                }
+                return std::move(*shared);
+            }
+        }
         PerceptualTaskOutput all;
         std::exception_ptr first_error;
         PartsInSequence passes(hooks_.on_progress, static_cast<int>(keys.size()));

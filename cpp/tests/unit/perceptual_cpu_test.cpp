@@ -404,11 +404,7 @@ TEST(PerceptualRouting, WithoutAGpuCvvdpFailsAndTheOthersRunOnTheCpu) {
     }
 }
 
-// On the CPU, SSIMULACRA2 and Butteraugli are each scored in a pass of their
-// own (each heavy in CPU time and memory there), the task's progress running
-// over both, each pass shown as it starts and the first's scores as soon as
-// they are done.
-TEST(PerceptualRouting, OnTheCpuEachMetricIsScoredInAPassOfItsOwn) {
+TEST(PerceptualRouting, CpuMetricsShareOnePassAndReportBothScoresTogether) {
     Routed routed;
     std::vector<std::vector<std::string>> calls;
     PerceptualRoutes routes = stand_in_routes(
@@ -416,7 +412,9 @@ TEST(PerceptualRouting, OnTheCpuEachMetricIsScoredInAPassOfItsOwn) {
         [&calls](const std::vector<std::string>& keys, const ProgressCallback& on_progress) {
             calls.push_back(keys);
             on_progress(10, 10, 5.0);
-            return scored(keys.front(), 80.0f, "cpu");
+            auto result = scored(keys.front(), 80.0f, "cpu");
+            result.metrics.add_all(scored(keys.back(), 1.0f, "cpu").metrics);
+            return result;
         });
     PerceptualHooks hooks = recording_hooks(routed);
     std::vector<std::string> passes;
@@ -427,12 +425,12 @@ TEST(PerceptualRouting, OnTheCpuEachMetricIsScoredInAPassOfItsOwn) {
     hooks.on_pass_done = [&shown](const PerceptualTaskOutput& output) { shown.push_back(output.metrics.keys()); };
     const PerceptualTaskOutput output =
         run_perceptual_task(routed_request(), {"ssimulacra2", "butteraugli"}, false, hooks, CancelToken(), routes);
-    EXPECT_EQ(calls, (std::vector<std::vector<std::string>>{{"ssimulacra2"}, {"butteraugli"}}));
+    EXPECT_EQ(calls, (std::vector<std::vector<std::string>>{{"ssimulacra2", "butteraugli"}}));
     EXPECT_EQ(output.metrics.keys(), (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
     EXPECT_EQ(output.compared_frame_count, 1);
-    EXPECT_EQ(passes, (std::vector<std::string>{"1/2 ssimulacra2", "2/2 butteraugli"}));
+    EXPECT_EQ(passes, (std::vector<std::string>{"1/1 ssimulacra2"}));
     EXPECT_EQ(shown, calls);
-    EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/20 at 5", "20/20 at 5"}));
+    EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/10 at 5"}));
 }
 
 // The GPU failed two metrics, and then the CPU one of them, the first or the second: the other's scores stay, and the
@@ -449,7 +447,7 @@ TEST(PerceptualRouting, AMetricThatFailsOnTheCpuLeavesTheOthersTheirScores) {
                 return output;
             },
             [&fails](const std::vector<std::string>& keys, const ProgressCallback&) {
-                if (keys.front() == fails) {
+                if (keys.size() == 2 || keys.front() == fails) {
                     throw PerceptualRunError("its scorer ended");
                 }
                 return scored(keys.front(), 80.0f, "cpu");

@@ -155,9 +155,8 @@ std::vector<std::vector<PlannedPass>> passes_of(const std::vector<MetricTask>& p
     std::vector<std::vector<PlannedPass>> tasks;
     for (const MetricTask& task : plan) {
         std::vector<std::vector<std::string>> passes{task.metric_keys};
-        if (task.perceptual()) {
-            // CPU perceptual metrics always run one pass per metric (run_on_cpu).
-            passes = vship_passes(task.metric_keys, job.options.n_subsample, gpu_metrics_together && task.on_gpu());
+        if (task.perceptual() && task.on_gpu()) {
+            passes = vship_passes(task.metric_keys, job.options.n_subsample, gpu_metrics_together);
         }
         tasks.emplace_back();
         for (const std::vector<std::string>& keys : passes) {
