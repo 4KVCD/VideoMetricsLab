@@ -59,10 +59,10 @@ $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/ffmpeg'
 $headers = Join-Path $projectDirectory 'native/ffmpeg'
 $work = Join-Path $buildCache "ffmpeg-$version"
-$decoders = 'h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,ffv1,prores,' +
+$decoders = 'h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,ffv1,prores,dnxhd,' +
     'aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3float,mp2float,alac,wmav1,wmav2,wmapro,' +
     'pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_bluray,pcm_dvd'
-$parsers = 'h264,hevc,vvc,vp9,av1,mpegvideo,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio'
+$parsers = 'h264,hevc,vvc,vp9,av1,mpegvideo,dnxhd,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio'
 $demuxers = 'matroska,mov,mpegts,mpegps,avi,mxf,ogg,flv,asf,ivf,obu,h264,hevc,vvc,mpegvideo'
 # Both of each: a *_d3d11va2 decoder is built from the *_d3d11va one's file.
 $hwaccels = ((@('h264', 'hevc', 'vp9', 'av1', 'mpeg2') | ForEach-Object { "${_}_d3d11va,${_}_d3d11va2" }) +

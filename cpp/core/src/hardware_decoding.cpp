@@ -612,20 +612,15 @@ std::optional<std::string> other_chroma_format(const VideoInfo& video) {
     return formats.contains(format) ? std::optional(format) : std::nullopt;
 }
 
-// True if the container marks the stream interlaced (rejected by in-app progressive-only GPU decoders).
-bool said_interlaced(const VideoInfo& video) {
-    return !video.field_order.empty() && video.field_order != "progressive" && video.field_order != "unknown";
-}
-
 // VideoToolbox on Apple Silicon rejects interlaced H.264.
 bool interlaced_h264(const VideoInfo& video) {
-    return ascii_lower(video.codec_name) == "h264" && said_interlaced(video);
+    return ascii_lower(video.codec_name) == "h264" && video.marked_interlaced();
 }
 
 // pick_decode() for 4:2:2 / 4:4:4 formats (decoded in-app only; excludes H.264 4:4:4/unknown profiles).
 std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                              const VideoInfo& video, const std::string& format, MacGpuDecoding mac) {
-    if (mac == MacGpuDecoding::off || is_odd_size(video.width, video.height) || said_interlaced(video) ||
+    if (mac == MacGpuDecoding::off || is_odd_size(video.width, video.height) || video.marked_interlaced() ||
         h264_444_profile(video) || h264_profile_unknown(video)) {
         return std::nullopt;
     }
@@ -702,7 +697,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     }
     if (other_chroma_format(info) && !is_odd_size(info.width, info.height)) {
         // Supported 4:2:2 / 4:4:4 codecs are checked against the GPU's probed list (no_decoder_here).
-        if (said_interlaced(info)) {
+        if (info.marked_interlaced()) {
             return "it is interlaced " + info.pix_fmt;
         }
         return std::nullopt;

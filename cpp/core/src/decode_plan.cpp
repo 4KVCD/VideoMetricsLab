@@ -326,6 +326,9 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         throw GpuDecodeUnavailableError((info.codec_name.empty() ? "this codec" : info.codec_name) +
                                         " is decoded by FFmpeg");
     }
+    if (codec == "dnxhd" && info.marked_interlaced()) {
+        throw GpuDecodeUnavailableError("interlaced DNxHD is decoded by FFmpeg");
+    }
     if (info.vvc_palette) {
         throw GpuDecodeUnavailableError("VVC with the palette mode is decoded by FFmpeg");
     }

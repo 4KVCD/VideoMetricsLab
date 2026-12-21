@@ -679,9 +679,29 @@ TEST(GpuFrames, VideoToolboxPicturesComeThroughTheAppsAppleDecoder) {
     for (const std::string_view codec : {"h264", "hevc", "vp9", "av1"}) {
         EXPECT_TRUE(decodes_codec(codec, apple_decoder)) << codec;
     }
-    for (const std::string_view codec : {"vvc", "mpeg2video", "ffv1"}) {
+    for (const std::string_view codec : {"vvc", "mpeg2video", "ffv1", "dnxhd"}) {
         EXPECT_FALSE(decodes_codec(codec, apple_decoder)) << codec;
     }
+}
+
+TEST(GpuFrames, DnxUsesTheSoftwareDecoderForProgressiveYuv) {
+    VideoInfo info;
+    info.path = "clip.mxf";
+    info.format_name = "mxf";
+    info.codec_name = "dnxhd";
+    info.width = 1920;
+    info.height = 1080;
+    info.pix_fmt = "yuv422p10le";
+    info.field_order = "unknown";
+    EXPECT_TRUE(decodes_codec(info.codec_name, software_decoder));
+    EXPECT_EQ(plan_decode(info, std::nullopt).codec, "dnxhd");
+    info.field_order = "tt";
+    EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+    info.field_order = "progressive";
+    info.pix_fmt = "gbrp10le";
+    EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+    info.pix_fmt = "yuv444p12le";
+    EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
 }
 
 // ProRes on FFmpeg's Vulkan decoder, beside any maker's decoder of the other video.
@@ -792,7 +812,7 @@ TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
     info.height = 1080;
     info.color_range = "pc";
     constexpr std::size_t luma = 1920 * 1080;
-    for (const char* codec : {"h264", "hevc", "av1", "vp9", "mpeg2video", "ffv1"}) {
+    for (const char* codec : {"h264", "hevc", "av1", "vp9", "mpeg2video", "ffv1", "dnxhd"}) {
         info.codec_name = codec;
         info.pix_fmt = "yuv422p";
         EXPECT_EQ(plan_decode(info, std::nullopt).frame_bytes(), luma * 3 / 2);

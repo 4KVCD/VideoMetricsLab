@@ -262,13 +262,13 @@ std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view 
 
 // Returns true if a seek landing on `packet` decodes cleanly from that picture onward
 // without referencing earlier pictures:
-// - ProRes: all intra frames.
+// - ProRes and DNx: all intra frames.
 // - H.264: IDR or recovery-point I-frame (Blu-ray open-GOP keyframes; pre-point frames
 //   are dropped/skipped before the range).
 // - HEVC/VVC: IRAP (IDR/BLA/CRA; leading RASL pictures are skipped by LeadingPictures).
 // - AV1: shown keyframe.
 bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
-    if (codec == "prores") {
+    if (codec == "prores" || codec == "dnxhd") {
         return true;
     }
     if (codec == "h264") {
@@ -342,7 +342,8 @@ Landing landing_of(const VideoInfo& info, std::string_view codec, long long deco
 
 // Codecs with verified random-access landing checks (opens_without_earlier_pictures).
 bool codec_seeks(std::string_view codec) {
-    return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1" || codec == "prores";
+    return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1" || codec == "prores" ||
+           codec == "dnxhd";
 }
 
 // Decoder consuming the seeked stream: in-app GpuFrameStream or FFmpeg.

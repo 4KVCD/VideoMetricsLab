@@ -24,7 +24,7 @@ namespace vml::frames_parts {
 //   DTS (N - 1e9) so FFmpeg stream copy preserves raw PTS on Matroska VVC and
 //   open-GOP HEVC cuts without "repairing" timestamps.
 // - MPEG-2: dump_extra=freq=keyframe prepends container sequence headers.
-// - AV1/FFV1/VP9/ProRes: packets pass through as-is (extradata sent separately).
+// - AV1/FFV1/VP9/ProRes/DNx: packets pass through as-is (extradata sent separately).
 struct Codec {
     std::string_view name;
     int number;
@@ -40,6 +40,7 @@ inline constexpr Codec codecs[] = {
     {"mpeg2video", CODEC_MPEG2, "dump_extra=freq=keyframe", false},
     {"ffv1", CODEC_FFV1, "", false},
     {"prores", CODEC_PRORES, "", false},
+    {"dnxhd", CODEC_DNXHD, "", false},  // FFmpeg uses one decoder for DNxHD and DNxHR.
     {"av2", CODEC_AV2, "", false},  // read by av2_stream.h (FFmpeg has no AV2 demuxer)
 };
 

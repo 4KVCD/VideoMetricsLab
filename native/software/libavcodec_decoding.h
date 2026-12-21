@@ -175,6 +175,7 @@ const char *decoder_name(int codec) {
     case CODEC_VP9: return "vp9";
     case CODEC_MPEG2: return "mpeg2video";
     case CODEC_FFV1: return "ffv1";
+    case CODEC_DNXHD: return "dnxhd";
     case CODEC_PRORES: return "prores";
     default: return nullptr;
     }

@@ -870,6 +870,12 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
     // Demux only the video stream; audio is handled separately.
     read_only(*decoding->format, decoding->stream);
     const AVStream* stream = decoding->format->streams[decoding->stream];
+    if (codec->id == AV_CODEC_ID_DNXHD &&
+        (info.marked_interlaced() || (stream->codecpar->field_order != AV_FIELD_UNKNOWN &&
+                                     stream->codecpar->field_order != AV_FIELD_PROGRESSIVE))) {
+        error = QStringLiteral("Interlaced DNxHD needs external FFmpeg");
+        return nullptr;
+    }
     decoding->time_base = stream->time_base;
     const AVRational rate = stream->avg_frame_rate.num > 0 ? stream->avg_frame_rate : stream->r_frame_rate;
     decoding->frame_ns = rate.num > 0 ? av_rescale(1'000'000'000, rate.den, rate.num) : 41'666'667;

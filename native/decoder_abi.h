@@ -23,10 +23,10 @@ enum FailureKind {
                                 // (FFmpeg's NVIDIA AV1 hwaccel silently produces wrong frames on bit-depth switches).
 };
 
-// Codec IDs matching NVIDIA's `cudaVideoCodec` numbering, plus app-defined IDs (>= 100) for VVC, FFV1, AV2, and ProRes.
+// Codec IDs matching NVIDIA's `cudaVideoCodec` numbering, plus app-defined IDs (>= 100) for VVC, FFV1, AV2, ProRes and DNx.
 enum Codec {
     CODEC_MPEG2 = 1, CODEC_H264 = 4, CODEC_HEVC = 8, CODEC_VP9 = 10, CODEC_AV1 = 11, CODEC_VVC = 100, CODEC_FFV1 = 101,
-    CODEC_AV2 = 102, CODEC_PRORES = 103
+    CODEC_AV2 = 102, CODEC_PRORES = 103, CODEC_DNXHD = 104
 };
 
 // Chroma subsampling layout: 4:2:0, 4:2:2, or 4:4:4.

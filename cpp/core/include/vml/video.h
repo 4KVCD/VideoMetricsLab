@@ -164,6 +164,10 @@ struct VideoInfo {
     long long estimated_frame_count() const;
     // True for raw streams without a known frame rate (cannot be compared until set).
     bool frame_rate_unknown() const { return is_raw_stream() && !timed_raw; }
+    // Containers may omit field order even for progressive DNxHR.
+    bool marked_interlaced() const {
+        return !field_order.empty() && field_order != "progressive" && field_order != "unknown";
+    }
     // Assigns `frames_per_second` (>0) to a raw stream and derives duration/bitrate from `nb_frames`.
     void set_frame_rate(double frames_per_second);
     // Clears guessed/assigned raw-stream frame rate, duration, and bitrate.
