@@ -317,12 +317,32 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
 
 // Vship's metrics join VMAF's task, whose pass then decodes the videos once for all, where that pass can score them;
 // else they stay tasks of Vship's, beside VMAF's.
+TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
+    MetricTask primary{TaskKind::gpu_vmaf, {"vmaf"}};
+    primary.feeds_vship = true;
+    MetricTask engine{TaskKind::ffmpeg, {"ms_ssim", "cambi"}};
+    engine.engine_lane = true;
+    engine.gpu_planned = engine.metric_keys;
+    const auto initial = arrange_gpu_tasks({primary, {TaskKind::perceptual, {"cvvdp"}}, engine}, false, 1920, 1080);
+    const auto shared = share_vmafs_pass(initial, true, true, 1920, 1080, true, true);
+    EXPECT_EQ(shared[0].gpu_planned, engine.metric_keys);
+    EXPECT_EQ(shared[0].vship_beside, Keys{"cvvdp"});
+    EXPECT_EQ(shared[2].stands_by_for, engine.metric_keys);
+    EXPECT_TRUE(shared[2].metric_keys.empty());
+    EXPECT_GT(shared[2].memory_beside_mb, 0);
+    EXPECT_EQ(shared[0].gpu_cost.memory_mb,
+              initial[0].gpu_cost.memory_mb + shared[1].memory_beside_mb + shared[2].memory_beside_mb);
+    const auto apart = share_vmafs_pass(initial, true, false, 1920, 1080, true, true);
+    EXPECT_EQ(apart[2].metric_keys, engine.metric_keys);
+    EXPECT_FALSE(apart[2].stands_by());
+}
+
 TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {
     MetricTask vmaf{TaskKind::gpu_vmaf, {"vmaf"}};
     vmaf.feeds_vship = true;
     const auto arranged = [](const MetricTask& first, const Keys& vship, int capacity, bool cvvdp_joins = true) {
         return share_vmafs_pass(arrange_gpu_tasks({first, {TaskKind::perceptual, vship}}, false, 3840, 2160),
-                                capacity, cvvdp_joins, 3840, 2160);
+                                capacity != gpu_pass_alone, cvvdp_joins, 3840, 2160);
     };
     const std::vector<MetricTask> joined = arranged(vmaf, {"ssimulacra2"}, gpu_pass_capacity);
     ASSERT_EQ(joined.size(), 2u);
@@ -360,9 +380,18 @@ TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {
 
     // CVVDP widens a range in frames to whole seconds, and scores the frames that a subsampled pass skips.
     VmafOptions options;
-    EXPECT_TRUE(vmafs_pass_has_cvvdps_frames(options));
+    VideoInfo video_info;
+    video_info.fps = 30;
+    const auto fits = [&] { return vmafs_pass_has_cvvdps_frames(options, video_info, video_info); };
+    EXPECT_TRUE(fits());
+    options.set_compared_range({30, 90, RangeUnit::frames});
+    EXPECT_TRUE(fits());
+    options.set_compared_range({35, 80, RangeUnit::frames});
+    EXPECT_FALSE(fits());
+    options.set_compared_range({1000, 3000, RangeUnit::milliseconds});
+    EXPECT_TRUE(fits());
     options.n_subsample = 2;
-    EXPECT_FALSE(vmafs_pass_has_cvvdps_frames(options));
+    EXPECT_FALSE(fits());
 }
 
 }  // namespace

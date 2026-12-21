@@ -34,7 +34,7 @@ struct MetricTask {
     std::vector<std::string> cpu_beside{};
     // Vship metrics piggybacking on GPU VMAF's decode pass (share_vmafs_pass()).
     std::vector<std::string> vship_beside{};
-    // For standby Vship tasks: metrics delegated to VMAF's `vship_beside`.
+    // For standby Vship and Vulkan tasks: metrics delegated to VMAF's pass.
     // Remains unqueued until VMAF's task finishes, then runs only leftovers.
     std::vector<std::string> stands_by_for{};
     int memory_beside_mb = 0;  // GPU VRAM required for these metrics inside VMAF's pass
@@ -65,12 +65,13 @@ struct MetricTask {
 
 // Cached GPU preflight results used by plan_tasks(). Unset fields assume GPU
 // availability until probed; `vship_beside` is true when Vulkan VMAF and
-// Vship-fast can share a process on this GPU vendor (not yet AMD).
+// Vship-fast can share a process on this GPU vendor.
 struct GpuAnswers {
     std::optional<EnginePlace> engine;
     bool vship = true;
     std::optional<GpuVmafBackend> vmaf;
     bool vship_beside = false;
+    bool shares_when_serial = false;
 };
 
 // True if planning `metric_keys` needs gpu_vmaf_backend() (GPU VMAF enabled
@@ -107,14 +108,13 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
                                           double fps = 0, bool deep = true);
 
 // Moves Vship metrics into GPU VMAF's `vship_beside` when `feeds_vship` is true
-// and `capacity != gpu_pass_alone` (including CVVDP only if `cvvdp_joins`),
+// and the device supports sharing (including CVVDP only if `cvvdp_joins`),
 // leaving the original Vship tasks on standby in case VRAM limits eject them.
-std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, bool cvvdp_joins, int width,
-                                         int height, bool deep = true);
+std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
+                                         int height, bool deep = true, bool share_engine = false);
 
-// True if VMAF's pass decodes every frame CVVDP needs (no subsampling, full
-// video or whole-second range; CVVDP widens frame/ms ranges to whole seconds).
-bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options);
+// CVVDP rounds to the nearest second and needs temporal context.
+bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& test);
 
 // Copies saved Y-plane scores (from either the YUV plane or plain PSNR/SSIM)
 // into `kept` for any requested PSNR YUV / PSNR YUV (MSE) / SSIM YUV metrics so

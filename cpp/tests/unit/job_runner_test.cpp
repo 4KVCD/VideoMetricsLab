@@ -1497,7 +1497,7 @@ TEST(JobRunner, TheMetricThatTakesTheMostMemoryLeavesVmafsPassFirst) {
         video->pix_fmt = "yuv420p10le";
     }
     const std::vector<MetricTask> tasks = share_vmafs_pass(arrange_gpu_tasks(job.tasks, false, 1920, 1080),
-                                                           gpu_pass_capacity, true, 1920, 1080);
+                                                           true, true, 1920, 1080);
     struct Apart {  // as in the app, whose scorers have processes of their own: the free memory is read only then
         Apart() { set_isolation_program(platform::executable_path()); }
         ~Apart() { set_isolation_program(std::nullopt); }

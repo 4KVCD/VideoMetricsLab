@@ -108,9 +108,15 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     }
     const auto [width, height] = size;
     const bool deep = bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt})) > 8;
+    const bool cvvdp_joins = contains(job.metric_keys, "cvvdp") &&
+                             vmafs_pass_has_cvvdps_frames(job.options, job.source_info, job.distorted_info);
+    // One decoder feeding two libraries is still one task. Keep the
+    // independent Vulkan lane separate on serial GPUs even during fallback.
+    const bool parallel = gpu_capacity != gpu_pass_alone;
+    const bool share_engine = parallel && job.share_decode && job.options.n_subsample == 1;
     std::vector<MetricTask> tasks =
         share_vmafs_pass(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
-                         gpu_capacity, vmafs_pass_has_cvvdps_frames(job.options), width, height, deep);
+                         parallel || job.gpu_answers.shares_when_serial, cvvdp_joins, width, height, deep, share_engine);
     if (job.options.gpu_decode) {  // Add extra VRAM for 4:2:2 / 4:4:4 GPU decode buffers on each GPU task.
         // Conservative estimate without probing whether this GPU supports the chroma format.
         int more = 0;
@@ -159,6 +165,9 @@ std::vector<std::vector<PlannedPass>> passes_of(const std::vector<MetricTask>& p
             passes = vship_passes(task.metric_keys, job.options.n_subsample, gpu_metrics_together);
         }
         tasks.emplace_back();
+        if (task.stands_by()) {
+            continue;
+        }
         for (const std::vector<std::string>& keys : passes) {
             PlannedPass pass{task.on_gpu() || task.engine_lane ? Device::gpu : Device::cpu, {}};
             for (const std::string& key : keys) {
@@ -511,6 +520,9 @@ bool JobRun::make_wrong_tasks_again(std::size_t ended) {
 void JobRun::leave_to_vships_passes(std::size_t task, ComparisonResult* output, const std::string& why,
                                     Restart restart) {
     for (std::size_t own = 0; own < plan_.size(); ++own) {
+        if (plan_[own].engine_lane) {
+            continue;  // The side scorer handles Vulkan failures and CPU retries itself.
+        }
         std::vector<std::string> left;
         std::string reason = why;
         for (const std::string& key : plan_[own].stands_by_for) {
@@ -533,12 +545,15 @@ void JobRun::leave_to_vships_passes(std::size_t task, ComparisonResult* output, 
 }
 
 void JobRun::leave_what_does_not_fit(std::size_t task, int room_mb) {
-    while (plan_[task].gpu_cost.memory_mb > room_mb && !plan_[task].vship_beside.empty()) {
+    while (plan_[task].feeds_vship && plan_[task].gpu_cost.memory_mb > room_mb) {
         // Pick the standby task with the largest VRAM footprint that has not yet been split off.
         const auto beside_mb = [](const MetricTask& other) {
             return other.stands_by() && other.metric_keys.empty() ? other.memory_beside_mb : -1;
         };
         const auto most = std::ranges::max_element(plan_, {}, beside_mb);
+        if (beside_mb(*most) < 0) {
+            break;
+        }
         leave_to(task, static_cast<std::size_t>(most - plan_.begin()), most->stands_by_for,
                  "the GPU has too little free memory for all in one", Restart::none);
     }
@@ -547,7 +562,7 @@ void JobRun::leave_what_does_not_fit(std::size_t task, int room_mb) {
 void JobRun::leave_to(std::size_t task, std::size_t own, const std::vector<std::string>& keys, const std::string& why,
                       Restart restart) {
     MetricTask& planned = plan_[task];
-    for (std::vector<std::string>* from : {&planned.metric_keys, &planned.vship_beside}) {
+    for (std::vector<std::string>* from : {&planned.metric_keys, &planned.vship_beside, &planned.gpu_planned}) {
         std::erase_if(*from, [&keys](const std::string& key) { return contains(keys, key); });
     }
     planned.gpu_cost.memory_mb -= plan_[own].memory_beside_mb;  // Keep cost accurate if `task` retries.

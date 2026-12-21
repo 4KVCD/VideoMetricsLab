@@ -28,6 +28,7 @@
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/python_text.h"
+#include "vml/run_checks.h"
 #include "vml/task_kinds.h"
 #include "vml/video.h"
 #include "vml/vship.h"
@@ -203,6 +204,8 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
         answers.vship = device.has_value();
         if (device && takes_two_libraries(*device) && options.vmaf_on_gpu && has_vmaf_model_key(metric_keys)) {
             answers.vship_beside = engine_place(gpu_probes_token()).on_engine;
+            const GpuDecoder* maker = decoder_of_vendor(device->vendor.value_or(GpuVendor::none));
+            answers.shares_when_serial = maker && maker->shares_when_serial;
         }
     }
     return answers;
@@ -505,10 +508,10 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     return arranged;
 }
 
-std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capacity, bool cvvdp_joins, int width,
-                                         int height, bool deep) {
+std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
+                                         int height, bool deep, bool share_engine) {
     const auto vmaf = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.feeds_vship; });
-    if (vmaf == tasks.end() || capacity == gpu_pass_alone || vmaf->gpu_cost.weight >= gpu_runs_alone_weight) {
+    if (!can_share || vmaf == tasks.end() || vmaf->gpu_cost.weight >= gpu_runs_alone_weight) {
         return tasks;
     }
     // Subtract shared per-process overhead (decoders + GPU context) since both run in one process.
@@ -528,12 +531,39 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, int capa
         cost.memory_mb += vship.memory_beside_mb;
         cost.beside = cost.weight - heaviest;
     }
+    // The side scorer can also feed a Vulkan metric lane from the same
+    // pictures. Keep its original task for a low-memory hand-off at dispatch.
+    if (share_engine && !vmaf->vship_beside.empty()) {
+        const auto lane = std::ranges::find_if(tasks, &MetricTask::engine_lane);
+        if (lane != tasks.end()) {
+            const int base = gpu_task_cost(false, {}, width, height, false, 0, deep).memory_mb;
+            lane->memory_beside_mb = lane->gpu_cost.memory_mb - base;
+            lane->stands_by_for = std::exchange(lane->metric_keys, {});
+            append(vmaf->metric_keys, lane->stands_by_for);
+            append(vmaf->gpu_planned, lane->gpu_planned);
+            cost.memory_mb += lane->memory_beside_mb;
+            cost.weight += lane->gpu_cost.weight;
+            cost.beside = cost.weight - std::max(heaviest, lane->gpu_cost.weight);
+        }
+    }
     return tasks;
 }
 
-bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options) {
+bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& test) {
+    if (options.n_subsample != 1) {
+        return false;
+    }
     const ComparedRange range = options.compared_range();
-    return options.n_subsample == 1 && (range.whole() || range.in_seconds());
+    if (range.whole() || range.in_seconds()) {
+        return true;
+    }
+    if (!(source.fps > 0)) {
+        return false;
+    }
+    const FrameRange available = run_range(options, source, true);
+    const FrameRange needed = vship_ranges(options, source, test, 1, {"cvvdp"}).pass;
+    return available.decode_start <= needed.decode_start &&
+           (!available.decode_end || (needed.decode_end && *available.decode_end >= *needed.decode_end));
 }
 
 }  // namespace vml

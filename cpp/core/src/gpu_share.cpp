@@ -278,7 +278,7 @@ std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* own
     if (closed_for_ != nullptr || !alone_queue_.empty()) {
         return std::nullopt;
     }
-    if (load_.tasks == 0 && capacity != gpu_pass_alone) {
+    if (load_.tasks == 0 && (capacity != gpu_pass_alone || cost.beside > 0)) {
         const std::optional<GpuFreeMemory> free = free_memory_ != nullptr ? free_memory_() : std::nullopt;
         memory_budget_mb_ = gpu_memory_budget_mb(free);
         logger.info("GPU metrics side by side may hold " + std::to_string(memory_budget_mb_) +

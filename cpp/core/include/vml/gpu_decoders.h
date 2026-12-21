@@ -79,6 +79,8 @@ struct GpuDecoder {
     // True if VMAF and Vship can safely score frames in the same process on
     // this vendor's GPU without changing scores; otherwise Vship runs separately.
     bool feeds_two_libraries = false;
+    // Verified with a single GPU task at a time on a small integrated GPU.
+    bool shares_when_serial = false;
     // True if decoder supports 8/10-bit 4:2:2 and 4:4:4 (probed via `probe`).
     bool takes_other_chroma = false;
     std::string_view probe = {};

@@ -16,17 +16,14 @@ constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", 
 // Documented reasons for missing per-vendor capabilities (enforced by gpu_frames_test).
 constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
 constexpr std::string_view downloads_unchecked = "not checked that two of its streams can download at the same time";
-constexpr std::string_view one_pass_not_run =
-    "the two-library test passed (Radeon 780M), the app's pass with both has not run there yet";
 constexpr std::array<Gap, 3> intel_gaps{{
     {Capability::hands_over, GapKind::decided, "keeping its pictures on the GPU was found to bring nothing"},
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
 }};
-constexpr std::array<Gap, 4> amd_gaps{{
+constexpr std::array<Gap, 3> amd_gaps{{
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
-    {Capability::feeds_two_libraries, GapKind::todo, one_pass_not_run},
     {Capability::takes_other_chroma, GapKind::hardware, "no AMD decoder of other layouts is known"},
 }};
 constexpr std::array<Gap, 1> apple_gaps{{
@@ -69,6 +66,8 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .ffmpeg_downloads = true,
      .library = "amf_frames",
      .hand_over = HandOver::when_unscaled,
+     .feeds_two_libraries = true,
+     .shares_when_serial = true,
      .gaps = amd_gaps},
     // VideoToolbox's engine in the software decoder's library (native/videotoolbox_frames.h).
     {.name = apple_decoder,
