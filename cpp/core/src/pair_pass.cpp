@@ -222,6 +222,9 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         }
         if (count == 0) {
             first_pair = std::chrono::steady_clock::now();
+            logger.info("First decoded pair ready, steady ns " +
+                        std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           first_pair.time_since_epoch()).count()));
             if (on_progress) {
                 // Emit an immediate 0-fps report when the first pair arrives so job_runner
                 // anchors pass FPS timing here rather than missing the first 250 ms of frames.

@@ -181,8 +181,12 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Device pool) {
             (!admission.started && in_flight_.size() >= max_videos_in_flight)) {
             continue;
         }
+        // Only tasks from the same JobRun can share a pass. With no
+        // sibling the first task always fits, so avoid probing free VRAM.
+        // The ledger still checks memory for work packed beside the task.
+        const int capacity = run->task_count() == 1 ? gpu_pass_alone : pass_capacity();
         std::optional<GpuShare> share =
-            pool == Device::gpu ? gpu_ledger().try_take(run->gpu_cost(task), run, pass_capacity()) : std::nullopt;
+            pool == Device::gpu ? gpu_ledger().try_take(run->gpu_cost(task), run, capacity) : std::nullopt;
         if (pool == Device::gpu) {
             gpu_held_elsewhere_ = !share && busy_[slot_of(pool)] == 0;
             if (!share) {

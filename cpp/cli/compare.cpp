@@ -74,13 +74,20 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
     const VmafOptions options = row_options(arguments, settings, metrics);
     StartedGpuChecks started;
     const GpuChecks gpu = gpu_checks_for(options, metrics, perceptual_backends(arguments));
-    add_child_warm_up(started.warm_up, gpu);
+    // The scoring worker already starts Vulkan alongside the decoders.
+    // Warming it in the handoff as well blocks the first task until the
+    // driver loads. Multi-metric runs can hide that behind the VRAM query.
+    if (metrics.size() > 1) {
+        add_child_warm_up(started.warm_up, gpu);
+    }
     std::shared_future<void> checked;
     if (!gpu_checks_ready(gpu)) {
         checked = std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }).share();
         started.checks.push_back(checked);
     }
-    if (gpu.gpu_kind) {
+    // A single metric normally has no competing GPU pass. If planning
+    // splits it, the ledger still reads the budget on demand.
+    if (gpu.gpu_kind && metrics.size() > 1) {
         started.memory_reads = std::async(std::launch::async, [checked] {
             if (checked.valid()) {
                 checked.wait();
