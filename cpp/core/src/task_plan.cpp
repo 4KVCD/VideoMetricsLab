@@ -477,8 +477,10 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
-    // Vship sharing needs native decoder frames. The 12-bit pass uses FFmpeg pipes.
-    gpu.feeds_vship = context.depth <= 10 && inputs.share_vship && inputs.gpu.vship_beside;
+    // Without a Vship request there is no Vship device probe. The Vulkan
+    // engine can still consume native frames. The 12-bit pass uses pipes.
+    const bool engine_only = vship.metric_keys.empty() && !engines.metric_keys.empty();
+    gpu.feeds_vship = context.depth <= 10 && inputs.share_vship && (inputs.gpu.vship_beside || engine_only);
     return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),
                     std::move(engines), std::move(perceptual_cpu));
 }
@@ -533,7 +535,10 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can
     }
     // The side scorer can also feed a Vulkan metric lane from the same
     // pictures. Keep its original task for a low-memory hand-off at dispatch.
-    if (share_engine && !vmaf->vship_beside.empty()) {
+    const bool has_vship = std::ranges::any_of(tasks, [](const MetricTask& task) {
+        return task.kind == TaskKind::perceptual;
+    });
+    if (share_engine && (!has_vship || !vmaf->vship_beside.empty())) {
         const auto lane = std::ranges::find_if(tasks, &MetricTask::engine_lane);
         if (lane != tasks.end()) {
             const int base = gpu_task_cost(false, {}, width, height, false, 0, deep).memory_mb;

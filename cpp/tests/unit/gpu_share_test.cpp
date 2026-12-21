@@ -335,6 +335,11 @@ TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     const auto apart = share_vmafs_pass(initial, true, false, 1920, 1080, true, true);
     EXPECT_EQ(apart[2].metric_keys, engine.metric_keys);
     EXPECT_FALSE(apart[2].stands_by());
+    const auto without_vship = arrange_gpu_tasks({primary, engine}, false, 1920, 1080);
+    const auto joined = share_vmafs_pass(without_vship, true, false, 1920, 1080, true, true);
+    EXPECT_EQ(joined[0].gpu_planned, engine.metric_keys);
+    EXPECT_EQ(joined[1].stands_by_for, engine.metric_keys);
+    EXPECT_FALSE(share_vmafs_pass(without_vship, true, false, 1920, 1080, true, false)[1].stands_by());
 }
 
 TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {
