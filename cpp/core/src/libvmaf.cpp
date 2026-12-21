@@ -10,6 +10,8 @@
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 
+#include "vml/app_log.h"
+
 namespace vml {
 
 namespace {
@@ -68,6 +70,9 @@ std::vector<double> predict(const std::function<int(VmafModel**, VmafModelConfig
         double score = 0.0;
         check_frame(library.score_at_index(handles.context, handles.model, &score, frame), "Predicting frame ",
                     frame);
+        if (scores.empty()) {
+            app_log::Logger("vml.benchmark").info("First VMAF prediction available");
+        }
         scores.push_back(to_6_decimals(score));
     }
     return scores;

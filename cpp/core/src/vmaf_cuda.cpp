@@ -16,6 +16,8 @@
 #include "vml/platform/system.h"
 #include "vml/vmaf_vulkan.h"
 
+#include "vml/app_log.h"
+
 namespace vml {
 
 namespace {
@@ -485,6 +487,9 @@ PairScores CudaScorer::finish() {
             const int error = library_.score_at_index(context_, model, &value, frame);
             if (error != 0) {
                 check_libvmaf(error, "Reading " + name + " for frame " + std::to_string(frame));
+            }
+            if (scores.empty()) {
+                app_log::Logger("vml.benchmark").info("First VMAF prediction available");
             }
             scores.push_back(to_6_decimals(value));
         }

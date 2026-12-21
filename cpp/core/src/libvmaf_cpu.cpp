@@ -743,6 +743,9 @@ PairScores CpuScorer::finish() {
                 double score = 0;
                 check_libvmaf(library_.score_at_index(context_, model->second, &score, frame),
                               "Reading " + metric + " for frame " + std::to_string(frame));
+                if (column.empty()) {
+                    app_log::Logger("vml.benchmark").info("First VMAF prediction available");
+                }
                 column.push_back(to_6_decimals(score));  // Match libvmaf JSON log precision.
             }
             result.by_metric.emplace_back(metric, std::move(column));

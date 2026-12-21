@@ -208,6 +208,7 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     FrameRate rate;
     std::chrono::steady_clock::time_point first_pair;  // timestamp of first decoded pair
     bool start_logged = false;  // whether the first post-pair progress milestone has been logged
+    auto submitted = started;
     long long count = 0;
     while (!limit || count < *limit) {
         const std::optional<GpuFrameStream::Picture> test_picture = test.next(cancel);
@@ -234,10 +235,11 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         ++count;
         const auto now = std::chrono::steady_clock::now();
         if (count == 1) {
+            submitted = now;
             rate.first(now, skipped + count);
             logger.info("The decoders gave their first pictures " + seconds_text(first_pair - started) +
                         (range.decode_start > 0 ? " after the frames before the range" : " after they started") +
-                        "; the first pair was scored in " + seconds_text(now - first_pair));
+                        "; the first pair was submitted in " + seconds_text(now - first_pair));
         }
         if (on_progress && now - reported >= std::chrono::milliseconds(250)) {
             if (!start_logged) {
@@ -247,6 +249,13 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
             }
             reported = now;
             on_progress(skipped + count, whole_so_far(skipped + count, whole), rate.fps(now, skipped + count));
+        }
+    }
+    if (count > 1) {
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - submitted).count();
+        if (elapsed > 0) {
+            logger.info("Sustained pair submissions after the first pair: " +
+                        std::to_string(static_cast<double>(count - 1) / elapsed) + " fps");
         }
     }
     // Emit a final progress report so passes shorter than 250 ms still report their count and FPS.
