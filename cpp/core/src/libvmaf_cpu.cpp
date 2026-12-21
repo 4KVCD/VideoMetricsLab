@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -393,6 +394,15 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
     frame_bytes_ = packed_.bytes();
     const ExtractorOptions cambi_with = cambi_options(how.cambi, width, height, bit_depth);
     start_gpu(width, height, bit_depth, how, cambi_with, shared_decoder);
+    // libvmaf applies one interval to both extractors. Keep every XPSNR pair,
+    // feeding only selected luma planes to a small independent SSIM context.
+    if (step_ == 1 && how.ssim_step > 1 && has(libvmaf_metrics_, "xpsnr") && has(libvmaf_metrics_, "ssim")) {
+        ssim_step_ = static_cast<unsigned>(how.ssim_step);
+        sampled_ssim_.emplace(library_);
+        sampled_ssim_->start(1, 1);
+        check_libvmaf(library_.use_feature(sampled_ssim_->context, "float_ssim", nullptr), "Starting sampled SSIM");
+        std::erase(libvmaf_metrics_, "ssim");
+    }
     // Run VMAF YUV U/V in dedicated ChromaVmaf contexts when not handled on GPU.
     std::vector<std::string> chroma_vmaf;
     std::ranges::copy_if(libvmaf_metrics_, std::back_inserter(chroma_vmaf), is_chroma_vmaf);
@@ -406,7 +416,9 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
               (gpu_ && !gpu_->takes_shared() && cpu_metrics_read_chroma(gpu_->metrics()));
     decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
     const CpuThreads split = cpu_threads(width, height, bit_depth, threads, libvmaf_metrics_, chroma_);
-    const int pairs = split.pairs;
+    // Each context can retain two different history frames. Leave one
+    // additional pair available so the decoder can always make progress.
+    const int pairs = sampled_ssim_ ? std::max(5, split.pairs) : split.pairs;
     const VmafConfiguration configuration{VMAF_LOG_LEVEL_ERROR, split.frame_threads, step_, 0, 0};
     VmafContext* context = nullptr;
     check_libvmaf(library_.init(&context, configuration), "Starting libvmaf");
@@ -489,6 +501,7 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& h
 }
 
 void CpuScorer::release() {
+    sampled_ssim_.reset();  // Release shared pictures before closing their pool.
     // Unpin CUDA-registered host buffers before vmaf_close() frees the underlying VmafPictures.
     for (const auto& [address, stream] : pinned_) {
         if (stream != nullptr) {
@@ -509,6 +522,9 @@ void CpuScorer::release() {
 }
 
 void CpuScorer::score(PooledPair& pair) {
+    if (sampled_ssim_ && count_ % ssim_step_ == 0) {
+        pair.share_with(sampled_ssim_->context, count_ / ssim_step_);
+    }
     // Feed every frame to ChromaVmaf (needed for temporal motion) and to host-fed GPU metrics.
     if (chroma_vmaf_) {
         chroma_vmaf_->add(pair.reference, pair.distorted);
@@ -734,6 +750,22 @@ PairScores CpuScorer::finish() {
         result.frames.push_back(frame);
     }
     for (const std::string& metric : metrics_) {
+        if (sampled_ssim_ && metric == "ssim") {
+            // Match the full-rate child protocol. The parent discards padding
+            // at the requested interval, including in the unrounded column.
+            VmafContext* sampled = sampled_ssim_->context;
+            check_libvmaf(library_.read_pictures(sampled, nullptr, nullptr, 0), "Finishing sampled SSIM");
+            std::vector<double> column(count_, std::numeric_limits<double>::quiet_NaN());
+            auto& exact = result.exact[metric];
+            exact = column;
+            for (unsigned i = 0; i < count_; i += ssim_step_) {
+                check_libvmaf(library_.feature_score_at_index(sampled, "float_ssim", &exact[i], i / ssim_step_),
+                              "Reading sampled SSIM");
+                column[i] = python_round(exact[i], cpu_feature(metric)->decimals);
+            }
+            result.by_metric.emplace_back(metric, std::move(column));
+            continue;
+        }
         const auto model = std::find_if(models_.begin(), models_.end(),
                                         [&metric](const auto& loaded) { return loaded.first == metric; });
         if (model != models_.end()) {

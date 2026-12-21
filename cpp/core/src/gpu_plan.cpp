@@ -56,6 +56,7 @@ nlohmann::json plan_json(const GpuPlan& plan) {
         {"beside", plan.beside},
         {"threads", plan.cpu.threads},
         {"frame_rate", plan.cpu.frame_rate},
+        {"ssim_step", plan.cpu.ssim_step},
         {"cambi", {cambi.width, cambi.height, cambi.bit_depth, cambi.pq}},
         {"extra_gpu", gpu_json(plan.cpu.gpu)},
         {"kept_on_cpu", plan.cpu.kept_on_cpu},
@@ -94,6 +95,7 @@ GpuPlan plan_from(const nlohmann::json& text) {
     text.at("beside").get_to(plan.beside);
     text.at("threads").get_to(plan.cpu.threads);
     text.at("frame_rate").get_to(plan.cpu.frame_rate);
+    plan.cpu.ssim_step = text.value("ssim_step", 1);
     const nlohmann::json& cambi = text.at("cambi");
     plan.cpu.cambi = {cambi.at(0).get<int>(), cambi.at(1).get<int>(), cambi.at(2).get<int>(),
                       cambi.at(3).get<bool>()};

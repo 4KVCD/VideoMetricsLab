@@ -5,6 +5,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <memory>
 
 #include "vml/model_select.h"
 #include "vml/number_format.h"
@@ -104,6 +105,54 @@ PooledPair::~PooledPair() {
     }
 }
 
+void PooledPair::share_with(VmafContext* other, unsigned index) {
+    // libvmaf takes ownership on submission. Give both contexts independent
+    // picture handles, with one shared lifetime for the underlying pool slot.
+    const auto share = [&](VmafPicture& original) {
+        using Owner = std::shared_ptr<VmafPicture>;
+        auto owner = Owner(new VmafPicture{}, [lib = &library_](VmafPicture* p) {
+            lib->picture_unref(p);
+            delete p;
+        });
+        *owner = original;
+        original = {};
+        const auto wrap = [&](VmafPicture& destination) {
+            auto cookie = std::make_unique<Owner>(owner);
+            VmafPictureWrapped view{};
+            view.pix_fmt = owner->pix_fmt;
+            view.bpc = owner->bpc;
+            view.w = owner->w[0];
+            view.h = owner->h[0];
+            for (int i = 0; i < 3; ++i) {
+                view.data[i] = owner->data[i];
+                view.stride[i] = owner->stride[i];
+            }
+            view.cookie = cookie.get();
+            view.release_picture = [](VmafPicture*, void* data) {
+                delete static_cast<Owner*>(data);
+                return 0;
+            };
+            VmafPicture wrapped{};
+            check_libvmaf(library_.picture_wrap(&wrapped, view), "Sharing picture");
+            destination = wrapped;
+            cookie.release();
+        };
+        wrap(original);
+        VmafPicture second{};
+        wrap(second);
+        return second;
+    };
+    VmafPicture ref = share(reference);
+    VmafPicture dist{};
+    try {
+        dist = share(distorted);
+    } catch (...) {
+        library_.picture_unref(&ref);
+        throw;
+    }
+    check_libvmaf(library_.read_pictures(other, &ref, &dist, index), "Scoring shared pictures");
+}
+
 void PooledPair::score(unsigned index) {
     held_ = false;  // Clear before the call: vmaf_read_pictures() consumes both refs even on failure.
     if (const int error = library_.read_pictures(context_, &reference, &distorted, index); error != 0) {
@@ -176,6 +225,7 @@ Libvmaf::Libvmaf(const std::filesystem::path& path)
       fetch_preallocated_picture(
           library.function<decltype(fetch_preallocated_picture)>("vmaf_fetch_preallocated_picture")),
       picture_unref(library.function<decltype(picture_unref)>("vmaf_picture_unref")),
+      picture_wrap(library.function<decltype(picture_wrap)>("vmaf_picture_wrap")),
       read_pictures(library.function<decltype(read_pictures)>("vmaf_read_pictures")),
       feature_score_at_index(library.function<decltype(feature_score_at_index)>("vmaf_feature_score_at_index")),
       model_load_from_path(library.function<decltype(model_load_from_path)>("vmaf_model_load_from_path")),

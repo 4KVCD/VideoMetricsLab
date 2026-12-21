@@ -589,6 +589,7 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     plan.backend = PlanRoute::cpu;
     plan.cpu.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(cores);
     plan.cpu.frame_rate = frame_rate.value_or(0);
+    plan.cpu.ssim_step = options.ssim_step;
     plan.cpu.cambi = cambi_input(source, distorted, distorted_crop);
     return plan;
 }

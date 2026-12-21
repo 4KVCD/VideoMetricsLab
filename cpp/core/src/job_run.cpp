@@ -355,6 +355,9 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
             options.set_metric_enabled(key, true);  // Enable implicitly planned plane metrics.
         }
     }
+    if (contains(plan_[task].metric_keys, "xpsnr")) {
+        options.ssim_step = options.n_subsample;
+    }
     if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
         options.n_subsample = 1;
     }

@@ -255,6 +255,7 @@ nlohmann::json options_json(const VmafOptions& options) {
         {"extra_features", options.extra_features},
         {"n_threads", options.n_threads},
         {"n_subsample", options.n_subsample},
+        {"ssim_step", options.ssim_step},
         {"scale_algorithm", options.scale_algorithm},
         {"scale_direction", static_cast<int>(options.scale_direction)},
         {"model_choice_v1", options.model_choice_v1},
@@ -307,6 +308,7 @@ VmafOptions options_from(const nlohmann::json& text) {
     text.at("extra_features").get_to(options.extra_features);
     text.at("n_threads").get_to(options.n_threads);
     text.at("n_subsample").get_to(options.n_subsample);
+    options.ssim_step = text.value("ssim_step", 1);
     text.at("scale_algorithm").get_to(options.scale_algorithm);
     options.scale_direction = static_cast<ScaleDirection>(text.at("scale_direction").get<int>());
     // Core VMAF/XPSNR switches are required; plane and optional switches default to false.

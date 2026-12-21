@@ -276,7 +276,8 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
                 .gpu = 0,  // the first GPU, not none
                 .kept_on_cpu = {"cambi"},
                 .vmaf_model = "version=vmaf_4k_v0.6.1",
-                .vmaf_on_vulkan = true};
+                .vmaf_on_vulkan = true,
+                .ssim_step = 7};
     plan.hdr = {.colours = {{VMAF_COLOR_RANGE_FULL, VMAF_COLOR_PRIMARIES_BT2020, VMAF_COLOR_TRC_SMPTE2084,
                              VMAF_COLOR_MATRIX_BT2020_NCL},
                             {VMAF_COLOR_RANGE_LIMITED, VMAF_COLOR_PRIMARIES_SMPTE432, VMAF_COLOR_TRC_BT709,

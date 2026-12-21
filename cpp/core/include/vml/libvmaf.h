@@ -53,6 +53,7 @@ struct Libvmaf {
     decltype(&::vmaf_preallocate_pictures) preallocate_pictures;
     decltype(&::vmaf_fetch_preallocated_picture) fetch_preallocated_picture;
     decltype(&::vmaf_picture_unref) picture_unref;
+    decltype(&::vmaf_picture_wrap) picture_wrap;
     decltype(&::vmaf_read_pictures) read_pictures;
     decltype(&::vmaf_feature_score_at_index) feature_score_at_index;
     // File-based model loading and output (VMAF v1).
@@ -114,6 +115,8 @@ public:
     // Transfers ownership of both pictures to vmaf_read_pictures() at `index`
     // (libvmaf unrefs them even on error; throws LibvmafError on failure).
     void score(unsigned index);
+    // Submit a second view while retaining pool ownership until both readers finish.
+    void share_with(VmafContext* other, unsigned index);
 
     VmafPicture reference{};
     VmafPicture distorted{};

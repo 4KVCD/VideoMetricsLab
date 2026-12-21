@@ -130,6 +130,7 @@ struct CpuPart {
     // VMAF model spec and Vulkan eligibility for VMAF YUV U/V planes.
     std::string vmaf_model{};
     bool vmaf_on_vulkan = false;
+    int ssim_step = 1;
 };
 
 // In-process PairScorer running libvmaf-fast CPU extractors (and optional
@@ -209,6 +210,8 @@ private:
     std::vector<std::pair<std::string, VmafModel*>> models_;
     std::string cambi_feature_;  // option-qualified CAMBI feature name in libvmaf
     unsigned step_ = 1;
+    unsigned ssim_step_ = 1;
+    std::optional<LibvmafHandles> sampled_ssim_;
     unsigned count_ = 0;
     VmafContext* context_ = nullptr;
     bool chroma_ = false;  // true if pictures include U/V planes

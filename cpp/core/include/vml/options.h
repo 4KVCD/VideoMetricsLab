@@ -104,6 +104,7 @@ struct VmafOptions {
     std::vector<std::string> extra_features;  // libvmaf features, e.g. "name=psnr", "name=float_ssim"
     int n_threads = 0;                        // 0 = auto (all cores)
     int n_subsample = 1;
+    int ssim_step = 1;  // Internal: retain the requested interval when XPSNR forces a full-rate pass.
     std::string scale_algorithm = std::string(default_scaler);
     ScaleDirection scale_direction = ScaleDirection::source_to_distorted;
     // Boolean-switched metrics (use metric_enabled() / set_metric_enabled() for all FFmpeg metrics).
