@@ -130,7 +130,8 @@ struct GpuFrameStream::State {
                     }
                     checks.fed(pts, (flags & discard_flag) != 0, leading_may_drop && pts < *first_pts);
                 }
-                if (library->push(decoder_handle, data.data(), static_cast<int>(data.size()), pts) != 0) {
+                const auto bytes = reader->payload(data);
+                if (library->push(decoder_handle, bytes.data(), static_cast<int>(bytes.size()), pts) != 0) {
                     return;  // Decoder error or close: reported by next().
                 }
             }
@@ -196,8 +197,8 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (plan.codec == "av2") {
         const Rational rate = frame_rate(info);
         state.reader = std::make_unique<Av2PacketSource>(info.path, Rational{rate.denominator, rate.numerator}, start);
-    } else if (plan.untimed && !plan.seek && !start && info.timed_raw && info.fps > 0 && !info.marked_interlaced()) {
-        state.reader = raw_packets(info);
+    } else if (!plan.seek && !start && (!plan.untimed || (info.timed_raw && info.fps > 0))) {
+        state.reader = direct_packets(info);
         state.reader_started = state.reader != nullptr;
     }
     if (!state.reader) {

@@ -54,6 +54,10 @@ public:
         // Sample bitrates in the same ffprobe wave since CLI waits for all probes before running.
         rules.rate_sample_now = true;
         rules.fps = arguments.fps;
+        if (arguments.frames && !arguments.list && !arguments.source_lead && !arguments.test_lead &&
+            !arguments.source_lead_near && !arguments.test_lead_near && !arguments.align.value_or(false)) {
+            rules.raw_end = arguments.frames->second;
+        }
         rules.size = arguments.size;
         rules.pix_fmt = arguments.pix_fmt;
         rules.timestamps_repeat = true;  // Re-checked when each video starts scoring.

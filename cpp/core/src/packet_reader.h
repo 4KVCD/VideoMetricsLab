@@ -76,6 +76,8 @@ public:
     // Reads the next packet into `data`, `pts`, and `flags` (key_flag, discard_flag,
     // no_picture_flag). Returns false at EOF; throws GpuDecodeFailedError on error.
     virtual bool next(std::vector<std::uint8_t>& data, long long& pts, int& flags) = 0;
+    // A direct reader can lend its packet until the next read.
+    virtual std::span<const std::uint8_t> payload(const std::vector<std::uint8_t>& data) const { return data; }
     // Stops reading; safe to call from another thread or more than once.
     // Subsequent next() calls return false without error.
     virtual void close() = 0;
@@ -85,7 +87,7 @@ public:
 };
 
 // Returns an opened reader, or nullptr to keep the FFmpeg stream-copy path.
-std::unique_ptr<PacketSource> raw_packets(const VideoInfo& info);
+std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info);
 
 // Helpers implemented in packet_reader.cpp (extradata and Annex B parameter-set handling).
 std::vector<unsigned char> extradata(const std::string& ffprobe, const std::filesystem::path& video);

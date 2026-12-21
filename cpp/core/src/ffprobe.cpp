@@ -493,7 +493,8 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
     if (is_av2_file(path)) {
         return probe_av2(path, cancel);  // ffprobe cannot read AV2
     }
-    const std::string probe = format_and_streams(path, ffprobe, cancel);
+    const auto native = raw_metadata(path, cancel);
+    const std::string probe = native ? *native : format_and_streams(path, ffprobe, cancel);
     const std::optional<std::string> writer = matroska_writing_app(path);
     const VideoInfo probed = video_info_from_probe(path, probe, std::nullopt, writer);
     const bool sampled_now = rate_sample == RateSample::now && needs_rate_sample(probed);

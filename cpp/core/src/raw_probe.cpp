@@ -101,9 +101,9 @@ std::optional<double> frame_rate_in_stream(const VideoInfo& info, const std::str
     }
 }
 
-VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel) {
+VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel, long long end) {
     std::optional<double> rate;
-    if (const auto facts = raw_facts(info, rate_no_stream_stores, true, cancel)) {
+    if (const auto facts = raw_facts(info, rate_no_stream_stores, true, cancel, end)) {
         rate = stored_frame_rate(info.codec_name, facts->reported_rate);
         info.nb_frames = facts->packets;
     } else {
@@ -120,10 +120,11 @@ VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const 
     return info;
 }
 
-VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe, const CancelToken& cancel) {
+VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe, const CancelToken& cancel,
+                           long long end) {
     info.timed_raw = true;  // used by probe_options() when reading raw YUV files
     info.fps = fps;
-    if (const auto facts = raw_facts(info, python_repr(fps), true, cancel)) {
+    if (const auto facts = raw_facts(info, python_repr(fps), true, cancel, end)) {
         info.nb_frames = facts->packets;
     } else if (info.codec_name != "av2") {  // AV2 temporal units were already counted in av2_probe.h
         info.nb_frames = counted_frames(info, ffprobe, cancel);

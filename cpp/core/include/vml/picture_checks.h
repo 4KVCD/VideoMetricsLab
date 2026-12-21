@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,7 +34,7 @@ public:
         : vvc_(codec == "vvc"), open_(codec == "hevc" || codec == "vvc") {}
 
     // Classifies the next Annex B packet in decode order.
-    Verdict take(const std::vector<std::uint8_t>& packet);
+    Verdict take(std::span<const std::uint8_t> packet);
 
     // Count of packets skipped or hidden so far.
     int skipped() const { return skipped_; }

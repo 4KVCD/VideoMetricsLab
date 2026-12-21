@@ -75,7 +75,7 @@ std::optional<std::pair<std::size_t, std::size_t>> find_inserted_configuration(c
     return std::nullopt;
 }
 
-LeadingPictures::Verdict LeadingPictures::take(const std::vector<std::uint8_t>& packet) {
+LeadingPictures::Verdict LeadingPictures::take(std::span<const std::uint8_t> packet) {
     if (!open_) {
         return Verdict::feed;  // past all leading pictures: no further NAL scanning needed
     }

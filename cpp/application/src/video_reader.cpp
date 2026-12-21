@@ -53,8 +53,8 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
     VideoInfo info = probe_video(path, rules.ffprobe, cancel,
                                  rules.rate_sample_now ? RateSample::now : RateSample::later, for_sample, alongside);
     if (info.is_raw_stream()) {
-        info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel)
-                         : raw_stream_as_found(std::move(info), rules.ffprobe, cancel);
+        info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel, rules.raw_end)
+                         : raw_stream_as_found(std::move(info), rules.ffprobe, cancel, rules.raw_end);
     }
     if (scans(info)) {
         if (!start) {

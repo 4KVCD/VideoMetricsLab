@@ -1,5 +1,5 @@
-// Elementary streams already have the packet layout expected by the decoders.
-// Read them on the existing feeder thread without a child process or framecrc pipe.
+// Read elementary streams and supported container packets on the existing
+// feeder thread without a child process or framecrc pipe.
 #include "packet_reader.h"
 
 #include <memory>
@@ -11,6 +11,7 @@
 #endif
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/pixdesc.h>
 #include <libavformat/avformat.h>
 }
 #ifdef _MSC_VER
@@ -54,7 +55,7 @@ public:
 
     bool open_input(const VideoInfo& info, const char* rate = nullptr) {
         const auto& name = info.format_name;
-        if (name != "h264" && name != "hevc" && name != "obu" && name != "mpegvideo") {
+        if (name != "h264" && name != "hevc" && name != "vvc" && name != "obu" && name != "mpegvideo") {
             return false;
         }
         if (!api_.compatible()) {
@@ -82,7 +83,7 @@ public:
     }
 
     std::optional<ffprobe_parts::RawFacts> probe(const VideoInfo& info, const std::string& rate, bool count,
-                                                const CancelToken& cancel) {
+                                                const CancelToken& cancel, long long end) {
         cancel_ = &cancel;
         if (!open_input(info, rate.c_str())) {
             return std::nullopt;
@@ -104,6 +105,11 @@ public:
             int result;
             while ((result = api_.read(input_, packet_)) >= 0) {
                 cancel.throw_if_cancelled();
+                if (end > 0 && facts.packets == end) {
+                    // Never report a prefix as the whole file's duration or bit rate.
+                    facts.packets = 0;
+                    return facts;
+                }
                 ++facts.packets;
                 api_.unref(packet_);
             }
@@ -114,14 +120,144 @@ public:
         return facts;
     }
 
+    // For MP4/MKV convert four-byte NAL lengths in place. Prepend the
+    // configuration only once, preserving later in-band parameter updates.
+    bool container(const VideoInfo& info) {
+        if ((info.format_name != "matroska,webm" && info.format_name != "mov,mp4,m4a,3gp,3g2,mj2") ||
+            (info.codec_name != "h264" && info.codec_name != "hevc") || !api_.compatible() || !packet_) {
+            return false;
+        }
+        if (api_.open(&input_, platform::path_text(info.path).c_str(), nullptr, nullptr) < 0 ||
+            info.format_name != input_->iformat->name) {
+            return false;
+        }
+        for (unsigned i = 0; i < input_->nb_streams; ++i) {
+            const AVStream& stream = *input_->streams[i];
+            const auto& p = *stream.codecpar;
+            if (p.codec_type != AVMEDIA_TYPE_VIDEO || (stream.disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+                continue;
+            }
+            if (p.codec_id != (info.codec_name == "h264" ? AV_CODEC_ID_H264 : AV_CODEC_ID_HEVC) ||
+                stream.time_base.num <= 0 || stream.time_base.den <= 0 ||
+                !p.extradata || p.extradata_size < 7 || p.extradata[0] != 1) {
+                return false;
+            }
+            stream_ = stream.index;
+            clock_ = Rational{stream.time_base.num, stream.time_base.den};
+            const std::vector<unsigned char> config(p.extradata, p.extradata + p.extradata_size);
+            if (p.codec_id == AV_CODEC_ID_H264 && (config[4] & 3) == 3) {
+                initial_ = annex_b_parameter_sets("h264", config);
+            } else if (p.codec_id == AV_CODEC_ID_HEVC && config.size() >= 23 && (config[21] & 3) == 3) {
+                std::size_t pos = 23;
+                for (unsigned i_array = 0; i_array < config[22]; ++i_array) {
+                    if (config.size() - pos < 3) {
+                        return false;
+                    }
+                    const int count = config[pos + 1] * 256 + config[pos + 2];
+                    pos += 3;
+                    for (int j = 0; j < count; ++j) {
+                        if (config.size() - pos < 2) {
+                            return false;
+                        }
+                        const std::size_t size = config[pos] * 256U + config[pos + 1];
+                        pos += 2;
+                        if (size < 2 || size > config.size() - pos) {
+                            return false;
+                        }
+                        initial_.insert(initial_.end(), {0, 0, 0, 1});
+                        initial_.insert(initial_.end(), config.data() + pos, config.data() + pos + size);
+                        pos += size;
+                    }
+                }
+            }
+            if (!has_parameter_sets(info.codec_name, initial_) || read_packet() < 0 ||
+                packet_->pts != 0 || !(packet_->flags & AV_PKT_FLAG_KEY) || packet_->side_data_elems ||
+                (input_->start_time != 0 && input_->start_time != AV_NOPTS_VALUE)) {
+                return false;
+            }
+            input_->interrupt_callback = {[](void* opaque) noexcept -> int {
+                return static_cast<RawPackets*>(opaque)->closed_.load();
+            }, this};
+            return true;
+        }
+        return false;
+    }
+
+    int read_packet() {
+        for (;;) {
+            const int result = api_.read(input_, packet_);
+            if (result < 0 || !clock_ || packet_->stream_index == stream_) {
+                return result;
+            }
+            api_.unref(packet_);
+        }
+    }
+
+    void unpack() {
+        if (packet_->pts == AV_NOPTS_VALUE || packet_->side_data_elems || writable_(packet_) < 0) {
+            throw GpuDecodeFailedError("unexpected packet metadata or unavailable packet storage");
+        }
+        auto* cursor = packet_->data;
+        auto remaining = static_cast<std::size_t>(packet_->size);
+        while (remaining > 0) {
+            if (remaining < 4) {
+                throw GpuDecodeFailedError("incomplete NAL length");
+            }
+            const std::size_t length = (static_cast<std::size_t>(cursor[0]) << 24) |
+                                       (cursor[1] << 16) | (cursor[2] << 8) | cursor[3];
+            if (!length || length > remaining - 4) {
+                throw GpuDecodeFailedError("invalid NAL length");
+            }
+            cursor[0] = cursor[1] = cursor[2] = 0;
+            cursor[3] = 1;
+            remaining -= 4 + length;
+            cursor += 4 + length;
+        }
+        if (!initial_.empty()) {
+            if (initial_.size() > static_cast<std::size_t>(INT_MAX - packet_->size)) {
+                throw GpuDecodeFailedError("oversized configuration");
+            }
+            initial_.insert(initial_.end(), packet_->data, packet_->data + packet_->size);
+        }
+    }
+
+    std::optional<std::string> prefix(const VideoInfo& info, const CancelToken& cancel) {
+        cancel_ = &cancel;
+        if (!open(info)) {
+            return std::nullopt;
+        }
+        std::string bytes;
+        for (int i = 0; i < 3; ++i) {
+            cancel.throw_if_cancelled();
+            if (i) {
+                api_.unref(packet_);
+                const int status = read_packet();
+                if (status == AVERROR_EOF) {
+                    break;
+                }
+                if (status < 0) {
+                    return std::nullopt;
+                }
+            }
+            if (packet_->size <= 0 || !packet_->data || (packet_->flags & (AV_PKT_FLAG_CORRUPT | AV_PKT_FLAG_DISCARD))) {
+                return std::nullopt;
+            }
+            bytes.append(reinterpret_cast<const char*>(packet_->data), static_cast<std::size_t>(packet_->size));
+        }
+        return bytes;
+    }
+
     bool open(const VideoInfo& info) {
+        if (!info.is_raw_stream()) {
+            return container(info);
+        }
         // A known elementary format needs neither auto-detection nor a
         // stream-info scan. Validate the first packet before committing.
         if (!open_input(info) || api_.read(input_, packet_) < 0 || !(packet_->flags & AV_PKT_FLAG_KEY) ||
             packet_->size <= 0 || !packet_->data) {
             return false;
         }
-        if (info.codec_name == "h264" || info.codec_name == "hevc") {
+        if (info.codec_name == "h264" || info.codec_name == "hevc" || info.codec_name == "vvc") {
             if (!has_parameter_sets(info.codec_name, {packet_->data, static_cast<std::size_t>(packet_->size)})) {
                 return false;  // The pipe can recover parameter sets from extradata.
             }
@@ -132,29 +268,41 @@ public:
     void start() override {}  // Already primed by open().
     void close() override { closed_ = true; }
     std::optional<Rational> wait_time_base(const CancelToken&) override {
-        return Rational{rate_.denominator, rate_.numerator};
+        return clock_.value_or(Rational{rate_.denominator, rate_.numerator});
+    }
+
+    std::span<const std::uint8_t> payload(const std::vector<std::uint8_t>&) const override {
+        if (!initial_.empty()) {
+            return initial_;
+        }
+        return {packet_->data, static_cast<std::size_t>(packet_->size)};
     }
 
     bool next(std::vector<std::uint8_t>& data, long long& pts, int& flags) override {
         while (!closed_) {
             if (!first_) {
                 api_.unref(packet_);
-                const int result = api_.read(input_, packet_);
+                if (!initial_.empty()) {
+                    std::vector<unsigned char>().swap(initial_);
+                }
+                const int result = read_packet();
                 if (closed_ || result == AVERROR_EOF) {
                     return false;
                 }
                 if (result < 0) {
-                    throw GpuDecodeFailedError("reading a raw video packet failed (" + std::to_string(result) + ")");
+                    throw GpuDecodeFailedError("reading a video packet failed (" + std::to_string(result) + ")");
                 }
             }
             first_ = false;
             if (packet_->size <= 0 || !packet_->data || (packet_->flags & AV_PKT_FLAG_CORRUPT)) {
-                throw GpuDecodeFailedError("a raw video packet is empty or damaged");
+                throw GpuDecodeFailedError("a video packet is empty or damaged");
             }
-            data.assign(packet_->data, packet_->data + packet_->size);
-            const auto verdict = leading_.take(data);
+            if (clock_) {
+                unpack();
+            }
+            const auto verdict = leading_.take(payload(data));
             if (verdict == LeadingPictures::Verdict::refuse) {
-                throw GpuDecodeFailedError("the raw stream starts with unsupported leading pictures");
+                throw GpuDecodeFailedError("the stream starts with unsupported leading pictures");
             }
             if (verdict == LeadingPictures::Verdict::skip) {
                 continue;
@@ -163,9 +311,9 @@ public:
             if (verdict == LeadingPictures::Verdict::hide) {
                 flags |= no_picture_flag;
             }
-            // One tick per picture. GpuFrameStream assigns these ticks in
-            // display order, regardless of how the codec reorders B frames.
-            pts = number_++;
+            // Preserve container timestamps. For raw video GpuFrameStream
+            // assigns one tick per picture in display order.
+            pts = clock_ ? packet_->pts : number_++;
             return true;
         }
         return false;
@@ -173,6 +321,11 @@ public:
 
 private:
     RawApi api_;
+    decltype(&av_packet_make_writable) writable_ =
+        api_.codec.function<decltype(&av_packet_make_writable)>("av_packet_make_writable");
+    int stream_ = 0;
+    std::optional<Rational> clock_;
+    std::vector<unsigned char> initial_;
     const CancelToken* cancel_ = nullptr;
     LeadingPictures leading_;
     Rational rate_;
@@ -185,12 +338,12 @@ private:
 
 }  // namespace
 
-std::unique_ptr<PacketSource> raw_packets(const VideoInfo& info) {
+std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info) {
     const auto& name = info.format_name;
     try {
         auto reader = std::make_unique<RawPackets>(info);
         if (reader->open(info)) {
-            logger.info(platform::path_text(info.path.filename()) + ": reading raw " + name + " packets in-process");
+            logger.info(platform::path_text(info.path.filename()) + (info.is_raw_stream() ? ": reading raw " : ": reading container ") + name + " packets in-process");
             return reader;
         }
     } catch (const platform::LibraryError& error) {
@@ -203,14 +356,122 @@ std::unique_ptr<PacketSource> raw_packets(const VideoInfo& info) {
 
 namespace vml::ffprobe_parts {
 
-std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
-                                  const CancelToken& cancel) {
+// Only replace ffprobe for recognized, single elementary streams. Let the
+// demuxer identify the file so a renamed container never gets a synthetic clock.
+std::optional<std::string> raw_metadata(const std::filesystem::path& path, const CancelToken& cancel) {
+    const auto extension = ascii_lower(text(path.extension()));
+    if (extension != ".h264" && extension != ".264" && extension != ".hevc" && extension != ".265" &&
+        extension != ".h265" && extension != ".m2v" && extension != ".obu") {
+        return std::nullopt;
+    }
+    try {
+        frames_parts::RawApi api;
+        if (!api.compatible()) {
+            return std::nullopt;
+        }
+        AVFormatContext* input = api.allocate();
+        if (!input) {
+            return std::nullopt;
+        }
+        struct Owner {
+            frames_parts::RawApi& api;
+            AVFormatContext*& input;
+            ~Owner() { api.close(&input); }
+        } owner{api, input};
+        input->interrupt_callback = {[](void* token) noexcept -> int {
+            return static_cast<const CancelToken*>(token)->cancelled();
+        }, const_cast<CancelToken*>(&cancel)};
+        if (api.open(&input, text(path).c_str(), nullptr, nullptr) < 0 || input->nb_streams != 1) {
+            return std::nullopt;
+        }
+        const std::string format = input->iformat->name;
+        if (format != "h264" && format != "hevc" && format != "mpegvideo" && format != "obu") {
+            return std::nullopt;
+        }
+        AVDictionary* options = nullptr;
+        // This context is discarded after probing. Do not retain packets
+        // for playback or allocate a parallel frame decoder per input.
+        input->flags |= AVFMT_FLAG_NOBUFFER;
+        const bool ok = api.set(&options, "threads", "1", 0) >= 0 &&
+                        api.set(&options, "export_side_data", "film_grain", 0) >= 0 &&
+                        api.analyse(input, &options) >= 0;
+        api.clear(&options);
+        cancel.throw_if_cancelled();
+        if (!ok || input->nb_streams != 1) {
+            return std::nullopt;
+        }
+        const auto& stream = *input->streams[0];
+        const auto& p = *stream.codecpar;
+        if (p.width <= 0 || p.height <= 0 || p.format < 0 || p.codec_type != AVMEDIA_TYPE_VIDEO ||
+            p.nb_coded_side_data || stream.metadata || input->metadata) {
+            return std::nullopt;
+        }
+        const auto ratio = [](AVRational value, char sep) {
+            return std::to_string(value.num) + sep + std::to_string(value.den);
+        };
+        Json video{{"codec_type", "video"}, {"width", p.width}, {"height", p.height}, {"level", p.level},
+                   {"avg_frame_rate", ratio(stream.avg_frame_rate, '/')}, {"r_frame_rate", ratio(stream.r_frame_rate, '/')},
+                   {"has_b_frames", p.video_delay}};
+        auto add = [&](const char* key, const char* value) {
+            if (value) {
+                video[key] = value;
+            }
+        };
+        add("codec_name", api.codec.function<decltype(&avcodec_get_name)>("avcodec_get_name")(p.codec_id));
+        add("profile", api.codec.function<decltype(&avcodec_profile_name)>("avcodec_profile_name")(p.codec_id, p.profile));
+        add("pix_fmt", api.util.function<decltype(&av_get_pix_fmt_name)>("av_get_pix_fmt_name")(static_cast<AVPixelFormat>(p.format)));
+        if (!video.contains("pix_fmt")) {
+            return std::nullopt;
+        }
+        if (p.sample_aspect_ratio.num > 0 && p.sample_aspect_ratio.den > 0) {
+            video["sample_aspect_ratio"] = ratio(p.sample_aspect_ratio, ':');
+        }
+        constexpr const char* fields[] = {nullptr, "progressive", "tt", "bb", "tb", "bt"};
+        if (static_cast<unsigned>(p.field_order) < std::size(fields)) {
+            add("field_order", fields[p.field_order]);
+        }
+        if (p.color_range != AVCOL_RANGE_UNSPECIFIED) {
+            add("color_range", api.util.function<decltype(&av_color_range_name)>("av_color_range_name")(p.color_range));
+        }
+        if (p.color_space != AVCOL_SPC_UNSPECIFIED) {
+            add("color_space", api.util.function<decltype(&av_color_space_name)>("av_color_space_name")(p.color_space));
+        }
+        if (p.color_trc != AVCOL_TRC_UNSPECIFIED) {
+            add("color_transfer", api.util.function<decltype(&av_color_transfer_name)>("av_color_transfer_name")(p.color_trc));
+        }
+        if (p.color_primaries != AVCOL_PRI_UNSPECIFIED) {
+            add("color_primaries", api.util.function<decltype(&av_color_primaries_name)>("av_color_primaries_name")(p.color_primaries));
+        }
+        if (p.chroma_location != AVCHROMA_LOC_UNSPECIFIED) {
+            add("chroma_location", api.util.function<decltype(&av_chroma_location_name)>("av_chroma_location_name")(p.chroma_location));
+        }
+        logger.info(text(path.filename()) + ": read raw metadata in-process");
+        return Json{{"streams", Json::array({video})}, {"format", {{"format_name", format}}}}.dump();
+    } catch (const platform::LibraryError&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<std::string> raw_start(const VideoInfo& info, const CancelToken& cancel) {
     cancel.throw_if_cancelled();
     try {
-        auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel);
+        auto bytes = frames_parts::RawPackets(info).prefix(info, cancel);
+        cancel.throw_if_cancelled();
+        return bytes;
+    } catch (const platform::LibraryError&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
+                                  const CancelToken& cancel, long long end) {
+    cancel.throw_if_cancelled();
+    try {
+        auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel, end);
         cancel.throw_if_cancelled();
         if (facts) {
-            logger.info(text(info.path.filename()) + (count ? ": counted raw packets in-process" :
+            logger.info(text(info.path.filename()) + (count && !facts->packets ? ": bounded raw packet scan" :
+                                                   count ? ": counted raw packets in-process" :
                                                               ": read raw frame rate in-process"));
         }
         return facts;

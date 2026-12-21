@@ -42,6 +42,7 @@ struct ReadRules {
     // Sample missing bitrates during stage 1 instead of stage 2 (avoids a
     // second ffprobe wave for CLI callers that wait for bitrates anyway).
     bool rate_sample_now = false;
+    long long raw_end = 0;  // Exclusive frame limit, zero requests exact totals.
 };
 
 // Thrown when probing a `.yuv` file without `--size`, `--pix-fmt`, and `--fps`.

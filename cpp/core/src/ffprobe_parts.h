@@ -17,13 +17,17 @@
 
 namespace vml::ffprobe_parts {
 
+std::optional<std::string> raw_metadata(const std::filesystem::path& path, const CancelToken& cancel);
+
+std::optional<std::string> raw_start(const VideoInfo& info, const CancelToken& cancel);
+
 struct RawFacts {
     double reported_rate = 0;
     long long packets = 0;
 };
 
 std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
-                                  const CancelToken& cancel);
+                                  const CancelToken& cancel, long long end = 0);
 
 // Shared ffprobe logger.
 inline const app_log::Logger logger("vml.ffprobe");

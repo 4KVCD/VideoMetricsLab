@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "bitstream.h"
+#include "ffprobe_parts.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/ffprobe.h"
@@ -362,6 +363,15 @@ StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, 
     }
     if (codec != "h264" && codec != "hevc" && codec != "vvc" && codec != "av1") {
         return {0u, false};
+    }
+    if (info.is_raw_stream() && codec != "vvc") {
+        if (const auto start = ffprobe_parts::raw_start(info, cancel)) {
+            logger.info(platform::path_text(info.path.filename()) + ": checked film grain in-process");
+            if (codec == "av1") {
+                return {film_grain_in_av1(*start), false};
+            }
+            return {film_grain_in_annex_b(*start, codec), codec == "h264" && h264_monochrome_in_annex_b(*start)};
+        }
     }
     platform::ProcessOutput output;
     // Without the stream analysis first; with it where FFmpeg fails without

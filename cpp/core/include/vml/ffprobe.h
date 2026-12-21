@@ -109,12 +109,13 @@ std::optional<double> frame_rate_in_stream(const VideoInfo& info, const std::str
 
 // Completes a raw stream's VideoInfo by counting its frames and applying its
 // header frame rate (or marking frame_rate_unknown). Throws ProbeError or Cancelled.
-VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel);
+VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel,
+                              long long end = 0);
 
 // Completes a raw stream's VideoInfo using an explicit `fps`, counting frames
 // without decoding and deriving duration and bitrate. Throws ProbeError or Cancelled.
 VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe,
-                           const CancelToken& cancel = CancelToken());
+                           const CancelToken& cancel = CancelToken(), long long end = 0);
 
 // Parses a user-entered frame rate as an exact integer fraction ("24000/1001",
 // numerator/denominator < 2^53) or decimal ("23.976"), or std::nullopt.
