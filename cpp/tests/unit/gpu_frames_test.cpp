@@ -742,7 +742,7 @@ TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
 // A video scored with H.274's film grain, which only the software decoder
 // adds as it should, is decoded by it alone, which then also decodes it as
 // a raw stream: FFmpeg could not decode it instead. Every VVC video's raw
-// stream is decoded by VVdeC too; another codec's is left to FFmpeg.
+// stream is decoded by VVdeC too.
 TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     VideoInfo info;
     info.path = "encode.266";
@@ -764,7 +764,7 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     info.format_name = "matroska,webm";
     const DecodePlan without = plan_decode(info, std::nullopt, 0, false, std::pair(1280, 720));
     EXPECT_FALSE(without.software_only || without.untimed);
-    // HEVC: its raw stream left to FFmpeg.
+    // Other elementary streams need a known display rate.
     VideoInfo hevc = info;
     hevc.codec_name = "hevc";
     hevc.film_grain.reset();
@@ -772,6 +772,9 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     hevc.path = "encode.hevc";
     hevc.format_name = "hevc";
     EXPECT_THROW(plan_decode(hevc, std::nullopt), GpuDecodeUnavailableError);
+    hevc.timed_raw = true;
+    hevc.fps = 24000.0 / 1001;
+    EXPECT_TRUE(plan_decode(hevc, std::nullopt).untimed);
 }
 
 // ProRes's 10-bit 4:2:2 is decoded here, by the software decoder or Apple's: handed back 4:2:0, or as it is for Vship. Its

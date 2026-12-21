@@ -335,8 +335,13 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     const FilmGrainScoring grain = effective_film_grain(info);
     const bool software_only = only_the_app_adds(grain);
     if (info.is_raw_stream() && !decoded_by_the_app(info)) {
-        // Raw streams lack packet timestamps; only app-decoded codecs (VVC/AV2) use them here.
-        throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
+        // PacketReader supplies a clock for untimed packets. Progressive
+        // pictures can then take the next timestamp in display order, even
+        // with B frames. Field pairs need not map one packet to one picture.
+        if (!info.timed_raw || !(info.fps > 0) || info.marked_interlaced() ||
+            (codec != "h264" && codec != "hevc" && codec != "av1" && codec != "mpeg2video")) {
+            throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
+        }
     }
     const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(ascii_lower(info.pix_fmt));
     if (!format) {
