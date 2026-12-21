@@ -350,7 +350,7 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
         return false;
     }
     bool written = true;
-    std::set<std::filesystem::path> reserved;
+    auto reserved = reporter.reserved_for(folder);
     for (TestVideo& video : videos) {
         if (!video.result) {
             continue;

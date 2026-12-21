@@ -63,7 +63,7 @@ struct FrameCoverage {
 };
 
 // Returns effective FrameCoverage for `key` given `n_subsample`: libvmaf metrics,
-// SSIMULACRA2, and Butteraugli honor subsampling; CVVDP and standalone XPSNR score every frame.
+// SSIMULACRA2, and Butteraugli honor subsampling; CVVDP and XPSNR score every frame.
 FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample);
 
 // Cache-key specification for one metric within a comparison.

@@ -539,7 +539,8 @@ void ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo
     if (progress_ != nullptr && !entry.options.resample_test &&
         (near ? entry.options.compared_range().whole()
               : aligning && !arguments_.source_lead && !arguments_.test_lead && !entry.options.leads.any() &&
-                    needs_alignment_check(source_, *video.info, entry.options.compared_range(),
+                    needs_alignment_check(source_, *video.info,
+                                          arguments_.align.value_or(false) ? ComparedRange{} : entry.options.compared_range(),
                                           entry.options.resample_test.has_value()))) {
         aligned = aligned_entry(video, entry, ffmpeg);
         if (!aligned) {
@@ -610,9 +611,26 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
         // Record the alignment outcome as a video note or error for later reporting.
         if (found.common) {
             ComparisonEntry common = entry;
-            common.options.set_compared_range(*found.common);
+            ComparedRange selected = *found.common;
+            if (!entry.options.compared_range().whole()) {
+                const auto [first, end] = compared_frames(entry.options.compared_range(), source_.fps);
+                if (first < selected.start || first >= selected.end || (end && *end > selected.end)) {
+                    video.error = "The requested range lies outside the aligned reference frames " +
+                                  std::to_string(selected.start) + "-" + std::to_string(selected.end - 1) + ".";
+                    video.error_code = codes::not_comparable;
+                    return std::nullopt;
+                }
+                selected = ComparedRange{first, end.value_or(selected.end), RangeUnit::frames};
+            }
+            common.options.set_compared_range(selected);
             common.options.leads = found.leads;
-            video.note(codes::aligned_by_content, found.message);
+            const std::string note = entry.options.compared_range().whole()
+                                         ? found.message
+                                         : "Aligned by content. Scoring reference frames " +
+                                               std::to_string(selected.start) + "-" + std::to_string(selected.end - 1) +
+                                               " with test frames " + std::to_string(selected.start + found.leads.shift()) +
+                                               "-" + std::to_string(selected.end - 1 + found.leads.shift()) + ".";
+            video.note(codes::aligned_by_content, note);
             return common;
         }
         video.error = found.message + lead_hint(found.alignment);

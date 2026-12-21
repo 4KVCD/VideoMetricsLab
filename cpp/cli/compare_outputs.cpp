@@ -286,8 +286,11 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
                    bool cancelled, const std::optional<bool>& timed_out, const RunRecord& record,
                    const nlohmann::ordered_json& profile, const NameFields& fields,
                    StillsFfmpeg& stills_ffmpeg, Progress& progress) {
-    const Reporter reporter{[&progress](const std::string& text) { progress.message(text); },
+    Reporter reporter{[&progress](const std::string& text) { progress.message(text); },
                             [&progress](const std::string& text) { progress.problem(text); }};
+    for (const auto& output : output_files(arguments)) {
+        reporter.destinations.push_back(output.second);
+    }
     bool written = true;
     std::string tables;
     nlohmann::ordered_json batch = nlohmann::ordered_json::array();

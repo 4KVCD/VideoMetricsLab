@@ -104,7 +104,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--duration SECONDS` | Score only the first `SECONDS` (`90`, `1.5`, `1:30.25`). |
 | `--range START-END` | Score from `START` to `END` (`1:00-1:30.5`; omit `END` for end of video). Rounded to whole seconds for CVVDP. |
 | `--frames START-END` | Score a specific 0-based reference frame range (e.g., `0-999`). |
-| `--align on\|off` | Auto-align test videos whose duration differs from the reference (same CFR, no range given). Sets common range and/or lead automatically (`aligned_by_content` note) or fails with `not_aligned`. Default: matches Settings (on). Legacy `auto` is accepted as `on`. |
+| `--align on\|off` | For same-CFR videos of different lengths, `--align on` finds the common span before scoring. An explicit range stays on the reference timeline and must fit inside that span. Without the flag, whole-video jobs follow Settings and explicit ranges use the supplied offsets. Legacy `auto` is accepted as `on`. |
 | `--align-whole-video on\|off` | Allow alignment to decode non-seekable codecs (VP9, MPEG-2, VC-1, AV1, grain-synthesized) from frame 0. Default: matches Settings (on). |
 | `--source-lead LEAD`, `--test-lead LEAD` | Skip frames at the start of the reference or test video. An integer skips exact frames (disables auto-align); a timestamp (`8:00`, `480.5`) searches ±30 s around that point. Cannot combine a time lead with another lead, a range, or `--resolution-test`. |
 | `--color pq-bt2020\|hlg-bt2020\|bt709` | Override color tags for untagged inputs (e.g., `.y4m`/`.yuv`). Tagged videos keep their own. Scores with forced color are not cached. |
@@ -134,7 +134,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | Option | Meaning |
 | --- | --- |
 | `--json FILE` | Write results JSON (`-` prints JSON to stdout instead of tables; see [RESULTS_JSON.md](RESULTS_JSON.md)). |
-| `--csv FOLDER` | Write per-frame scores as `<video>.csv`. |
+| `--csv FOLDER` | Write per-frame scores as `<video>.csv`. Generated exports use a numbered name if an explicit report reserves the same path. |
 | `--frames-json FOLDER` | Write per-frame scores as `<video>.frames.json`. |
 | `--score-summary FOLDER` | Write `<reference>.score-summary.json` and `.csv` (also supported by `saved show` and `report`). |
 | `--run-dir FOLDER` | Write portable `<video>.metrics.json` run files that can be imported into the GUI on any PC. |
@@ -349,7 +349,7 @@ Helper commands for automated encode-score-iterate loops:
 ```
 
 - **`target`:** Interpolates the PCHIP rate-distortion curve at `--value` (linear extrapolation outside the scored range is flagged `extrapolated: true`). Use `--by COLUMN` to interpolate against a CSV column like `crf` instead of `ln(kbps)`, `--stat` for non-mean stats (JSON inputs only), and `--sequence NAME` to filter. Output format: `target-1`.
-- **`diff OLD NEW`:** Accepts `.metrics.json` files or saved comparison IDs (≥6 hex chars). Shows per-metric deltas for overall score and worst 1% (all stats in `diff-1` JSON). With `--segments`, classifies weak segments as `fixed`, `remaining`, or `appeared`.
+- **`diff OLD NEW`:** Accepts `.metrics.json` files or saved comparison IDs (≥6 hex chars). Shows per-metric deltas for overall score and worst 1% (all stats in `diff-1` JSON). Each shared metric shows the old, new and shared sample counts. The scores use each run's own samples. With `--segments`, dips outside the other run's coverage appear under `unverified_old` or `unverified_new` instead of counting as fixed or newly appeared.
 
 ---
 

@@ -211,8 +211,9 @@ TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
     EXPECT_EQ(result.model, "version=vmaf_v0.6.1");  // from the task that calculated VMAF
     for (const std::string key : {"vmaf", "psnr", "xpsnr"}) {
         ASSERT_NE(result.metric_results.frame(key), nullptr) << key;
-        // XPSNR on the frames the subsampled VMAF and PSNR have.
-        EXPECT_EQ(result.metric_results.frame(key)->frame, (std::vector<int>{0, 2, 4})) << key;
+        const std::vector<int> expected = key == "xpsnr" ? std::vector<int>{0, 1, 2, 3, 4, 5}
+                                                         : std::vector<int>{0, 2, 4};
+        EXPECT_EQ(result.metric_results.frame(key)->frame, expected) << key;
     }
 }
 
@@ -2191,10 +2192,13 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
                      {ffmpeg, {"ciede2000"}, {}, true},
                      {vmaf, {"vmaf", "psnr"}, {"psnr"}, false}}));
     EXPECT_EQ(planned({"vmaf", "ms_ssim"}), (Shape{{ffmpeg, {"ms_ssim"}, {}, false}, {vmaf, {"vmaf"}, {}, false}}));
-    // XPSNR alone needs every frame where only some are scored: it stays with CIEDE2000, whose task scores those.
+    // XPSNR needs the intervening frames even when CIEDE2000 and VMAF use a sample.
     options.n_subsample = 2;
     EXPECT_EQ(planned({"vmaf", "xpsnr", "ciede2000"}),
-              (Shape{{ffmpeg, {"xpsnr", "ciede2000"}, {}, true}, {vmaf, {"vmaf"}, {}, false}}));
+              (Shape{{ffmpeg, {"ciede2000"}, {}, true}, {ffmpeg, {"xpsnr"}, {}, false},
+                     {vmaf, {"vmaf"}, {}, false}}));
+    EXPECT_EQ(planned({"psnr", "xpsnr"}),
+              (Shape{{ffmpeg, {"psnr"}, {}, false}, {ffmpeg, {"xpsnr"}, {}, false}}));
     options.n_subsample = 1;
 
     // Set to the GPU, and CAMBI refused by the engine: an 8-bit encode of a 10-bit source.
@@ -2300,8 +2304,7 @@ TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
 
 // A metric calculated alone takes the others from the saved scores: VMAF
 // with its model and v1 with its model and choice, the run having calculated
-// neither (its result names no VMAF model), and PSNR on the frames XPSNR,
-// scored on every frame, is cut back to with subsampling.
+// neither (its result names no VMAF model), and sampled PSNR alongside full XPSNR.
 TEST(JobRunner, AMetricCalculatedAloneJoinsTheSavedScores) {
     VmafJob neg = job_of({{TaskKind::ffmpeg, {"vmaf_neg"}}});
     neg.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1"};
@@ -2333,7 +2336,7 @@ TEST(JobRunner, AMetricCalculatedAloneJoinsTheSavedScores) {
     }
     const ComparisonResult& with_xpsnr = reported.finished.at(1);
     ASSERT_TRUE(with_xpsnr.metric_results.frame("xpsnr"));
-    EXPECT_EQ(with_xpsnr.metric_results.frame("xpsnr")->frame, (std::vector<int>{0, 2, 4}));
+    EXPECT_EQ(with_xpsnr.metric_results.frame("xpsnr")->frame, (std::vector<int>{0, 1, 2, 3, 4}));
     EXPECT_EQ(with_xpsnr.metric_results.frame("psnr")->frame, (std::vector<int>{0, 2, 4}));
 }
 

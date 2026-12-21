@@ -12,6 +12,7 @@
 #include "vml/export_csv.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
+#include "vml/platform/paths.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/results_document.h"
@@ -21,6 +22,23 @@
 #include "vml/time_format.h"
 
 namespace vml::cli {
+
+// Explicit reports may be written after the generated files. Reserve their names
+// using the same spelling of the parent folder as the generated candidates.
+std::set<std::filesystem::path> Reporter::reserved_for(const std::filesystem::path& folder) const {
+    std::set<std::filesystem::path> names;
+    for (const auto& destination : destinations) {
+        if (!destination || destination->empty() || *destination == "-") {
+            continue;
+        }
+        const auto path = python_path(*destination);
+        if (resolved(folder / path.filename()) == resolved(path)) {
+            const std::string name = platform::name_as_compared(platform::path_text(path.filename()));
+            names.insert(folder / platform::path_from_text(name));
+        }
+    }
+    return names;
+}
 
 namespace {
 
@@ -457,7 +475,7 @@ bool write_csvs(std::vector<TestVideo>& videos, const std::filesystem::path& fol
         return false;
     }
     bool written = true;
-    std::set<std::filesystem::path> reserved;
+    auto reserved = reporter.reserved_for(folder);
     for (TestVideo& video : videos) {
         const std::string name = video.file_stem();
         if (video.result) {
@@ -499,7 +517,7 @@ bool write_score_summary(const std::vector<TestVideo>& videos, const std::filesy
         reporter.failed("The score summary folder could not be made: " + python_os_error(error, folder));
         return false;
     }
-    std::set<std::filesystem::path> reserved;
+    auto reserved = reporter.reserved_for(folder);
     const std::string name = platform::path_text(reference.stem());
     const std::filesystem::path json = unique_output_path(folder, name, ".score-summary.json", reserved);
     const std::filesystem::path csv = unique_output_path(folder, name, ".score-summary.csv", reserved);
@@ -551,7 +569,7 @@ bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path
         return false;
     }
     bool written = true;
-    std::set<std::filesystem::path> reserved;
+    auto reserved = reporter.reserved_for(folder);
     for (TestVideo& video : videos) {
         const std::string name = video.file_stem();
         if (video.result) {
@@ -572,7 +590,7 @@ bool write_difference_csv(const std::vector<TestVideo>& videos, const std::files
         return true;  // Fewer than two scored videos; tables already explain which video failed.
     }
     // `write_csvs` has already created `folder` (or reported why it failed).
-    std::set<std::filesystem::path> reserved;
+    auto reserved = reporter.reserved_for(folder);
     const std::filesystem::path path =
         unique_output_path(folder, difference_label(videos[0].file_stem(), videos[1].file_stem()), ".csv", reserved);
     const std::string names = videos[0].name() + " minus " + videos[1].name();

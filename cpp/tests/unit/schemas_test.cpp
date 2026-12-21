@@ -614,6 +614,27 @@ TEST(Schemas, TargetsAreAnsweredAndListed) {
 // diff matches weak segments by overlapping frames, chained: those of the
 // old run nothing new overlaps are fixed, the new ones nothing old overlaps
 // appeared; its JSON holds to its schema.
+TEST(Schemas, AFrameNeverRetestedIsNotFixed) {
+    const ComparisonResult before = *scored_video().result;
+    ComparisonResult after = before;
+    after.metric_results.add(FrameMetricResult{"vmaf", {3, 4}, {3 / 24.0, 4 / 24.0}, {70, 95}, {}});
+    const SegmentRules rules{{WeakCondition{"vmaf", '<', 85.0}}};
+    const auto diff = diff_json(before, "old", after, "new", rules);
+    const auto& samples = diff.at("metrics").at("vmaf").at("samples");
+    EXPECT_EQ(samples.at("old"), 3);
+    EXPECT_EQ(samples.at("new"), 2);
+    EXPECT_EQ(samples.at("shared"), 0);
+    const auto& segments = diff.at("segments");
+    EXPECT_TRUE(segments.at("fixed").empty());
+    EXPECT_TRUE(segments.at("appeared").empty());
+    EXPECT_EQ(segments.at("unverified_old").size(), 1u);
+    EXPECT_EQ(segments.at("unverified_new").size(), 1u);
+    after.metric_results.add(FrameMetricResult{"vmaf", {0, 2}, {0.0, 2 / 24.0}, {95, 95}, {}});
+    const auto sparse = diff_json(before, "old", after, "new", rules);
+    EXPECT_TRUE(sparse.at("segments").at("fixed").empty());
+    EXPECT_EQ(sparse.at("metrics").at("vmaf").at("samples").at("shared"), 2);
+}
+
 TEST(Schemas, DiffsMatchSegmentsAndHoldToTheirSchema) {
     const auto segment = [](int first, int last) {
         WeakSegment made;

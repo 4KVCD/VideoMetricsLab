@@ -221,6 +221,54 @@ Json run_json(const ComparisonResult& result, const std::string& item) {
                 {"fps", result.fps}};
 }
 
+// Summary deltas use each run's own population. Count actual shared sample
+// positions separately, including disjoint ranges with equal sample counts.
+Json sample_counts(const ComparisonResult& before, const ComparisonResult& after, const std::string& key) {
+    const auto a = score_samples(before.metric_results, key).value_or(ScoreSamples{});
+    const auto b = score_samples(after.metric_results, key).value_or(ScoreSamples{});
+    std::size_t shared = 0;
+    std::size_t j = 0;
+    for (const int frame : a.frame) {
+        while (j < b.frame.size() && b.frame[j] < frame) {
+            ++j;
+        }
+        if (j < b.frame.size() && b.frame[j] == frame) {
+            ++shared;
+            ++j;
+        }
+    }
+    return Json{{"old", a.frame.size()}, {"new", b.frame.size()}, {"shared", shared}};
+}
+
+// A missing observation cannot establish that a dip disappeared or appeared.
+// Retain the indices into each run's original list, even for unverified dips.
+Json unverified(std::vector<std::size_t>& indices, const std::vector<WeakSegment>& segments,
+                const ComparisonResult& from, const ComparisonResult& other, const SegmentRules& rules) {
+    Json unknown = Json::array();
+    std::erase_if(indices, [&](std::size_t index) {
+        const WeakSegment& segment = segments[index];
+        for (const auto& condition : rules.conditions) {
+            const auto a = score_samples(from.metric_results, condition.key);
+            const auto b = score_samples(other.metric_results, condition.key);
+            if (!a || !b || b->frame.empty() || b->frame.front() > segment.first_frame ||
+                (b->per_second ? last_compared_frame(other) : b->frame.back()) < segment.last_frame) {
+                unknown.push_back(index);
+                return true;
+            }
+            const auto first = std::ranges::lower_bound(a->frame, segment.first_frame);
+            const auto last = std::ranges::upper_bound(a->frame, segment.last_frame);
+            const auto start = std::ranges::lower_bound(b->frame, segment.first_frame);
+            const auto end = std::ranges::upper_bound(b->frame, segment.last_frame);
+            if (!std::includes(start, end, first, last)) {
+                unknown.push_back(index);
+                return true;
+            }
+        }
+        return false;
+    });
+    return unknown;
+}
+
 // Extracts a numeric statistic from a metric summary JSON, if present.
 std::optional<double> stat_of(const std::optional<Json>& summary, const std::string& stat) {
     return summary && summary->contains(stat) ? summary_number(summary->at(stat)) : std::nullopt;
@@ -269,6 +317,7 @@ Json diff_json(const ComparisonResult& old_result, const std::string& old_item, 
             }
         }
         scores[key] = Json{{"better", metric.direction == MetricDirection::lower_is_better ? "lower" : "higher"},
+                           {"samples", sample_counts(old_result, new_result, key)},
                            {"stats", std::move(stats)}};
     }
     document["metrics"] = std::move(scores);
@@ -285,13 +334,17 @@ Json diff_json(const ComparisonResult& old_result, const std::string& old_item, 
     // Evaluate each run using only conditions for metrics it actually has.
     const std::vector<WeakSegment> old_segments = weak_segments(old_result, old_rules);
     const std::vector<WeakSegment> new_segments = weak_segments(new_result, new_rules);
-    const SegmentMatch match = match_segments(old_segments, new_segments);
+    SegmentMatch match = match_segments(old_segments, new_segments);
+    const Json old_unknown = unverified(match.fixed, old_segments, old_result, new_result, rules);
+    const Json new_unknown = unverified(match.appeared, new_segments, new_result, old_result, rules);
     Json remaining = Json::array();
     for (const SegmentMatch::Remaining& group : match.remaining) {
         remaining.push_back(Json{{"old", group.old_segments}, {"new", group.new_segments}});
     }
     document["segments"] = Json{{"old", segments_json(old_segments, old_rules, old_left_out)},
                                 {"new", segments_json(new_segments, new_rules, new_left_out)},
+                                {"unverified_old", old_unknown},
+                                {"unverified_new", new_unknown},
                                 {"fixed", match.fixed},
                                 {"remaining", std::move(remaining)},
                                 {"appeared", match.appeared}};

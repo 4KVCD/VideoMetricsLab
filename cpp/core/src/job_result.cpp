@@ -34,20 +34,19 @@ bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const
     return same_box(saved.source_crop, source_crop, source) && same_box(saved.distorted_crop, distorted_crop, distorted);
 }
 
-// Subsamples frame metrics to match `job.options.n_subsample` when any non-XPSNR libvmaf metric is requested
-// (e.g. XPSNR scored standalone returns every frame and must align with subsampled metrics).
+// Preserve the full XPSNR timeline when combining it with sampled frame metrics.
 void conform(ComparisonResult& result, const VmafJob& job) {
     const bool libvmaf = std::any_of(job.metric_keys.begin(), job.metric_keys.end(), [](const std::string& key) {
         return key != "xpsnr" && metric_definition(key).ffmpeg_binding;
     });
     const int step = libvmaf ? job.options.n_subsample : 1;
-    if (step <= 1) {
+    if (step <= 1 || (result.has_metric("xpsnr") && result.metric_results.keys().size() == 1)) {
         return;
     }
     MetricResultSet conformed;
     for (const std::string& key : result.metric_results.keys()) {
         if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
-            conformed.add(sampled_every(*frame, step));
+            conformed.add(key == "xpsnr" ? *frame : sampled_every(*frame, step));
         } else {
             conformed.add(*result.metric_results.sequence(key));
         }

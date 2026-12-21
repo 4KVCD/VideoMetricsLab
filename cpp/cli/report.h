@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ struct OutputArguments;
 struct Reporter {
     std::function<void(const std::string&)> message;  // Informational status (suppressed by -q).
     std::function<void(const std::string&)> failed;   // Write error or filename-collision warning.
+    std::vector<std::optional<std::string>> destinations{};
+    std::set<std::filesystem::path> reserved_for(const std::filesystem::path& folder) const;
 };
 
 // Per-metric summary statistics matching the GUI Metric Graphs tab (results_summary.h).

@@ -24,7 +24,7 @@ bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, c
                   std::size_t count, const SegmentRules& rules, const std::filesystem::path& folder,
                   const Reporter& reporter) {
     bool all = true;
-    std::set<std::filesystem::path> reserved;
+    auto reserved = reporter.reserved_for(folder);
     std::error_code no_folder;  // If folder creation fails, the first still write reports the error.
     std::filesystem::create_directories(folder, no_folder);
     for (TestVideo& video : videos) {

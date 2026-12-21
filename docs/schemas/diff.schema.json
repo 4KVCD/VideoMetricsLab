@@ -53,6 +53,15 @@
               "lower"
             ]
           },
+          "samples": {
+            "type": "object",
+            "required": ["old", "new", "shared"],
+            "properties": {
+              "old": {"type": "integer", "minimum": 0},
+              "new": {"type": "integer", "minimum": 0},
+              "shared": {"type": "integer", "minimum": 0}
+            }
+          },
           "stats": {
             "type": "object",
             "additionalProperties": {
@@ -91,6 +100,14 @@
             },
             "new": {
               "$ref": "#/$defs/segments"
+            },
+            "unverified_old": {
+              "type": "array",
+              "items": {"type": "integer"}
+            },
+            "unverified_new": {
+              "type": "array",
+              "items": {"type": "integer"}
             },
             "fixed": {
               "type": "array",

@@ -101,7 +101,7 @@ bool report_groups(OutputArguments output, const Settings& settings, std::vector
                                     print_error(text);
                                 }
                             },
-                            print_error};
+                            print_error, {output.json_path, output.segments_report}};
     StillsFfmpeg stills_ffmpeg(settings);
     std::vector<std::string> asked;
     for (const Group& group : groups) {

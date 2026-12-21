@@ -102,7 +102,9 @@ FrameCoverage frame_coverage(const std::string& key, const std::vector<std::stri
         return key == "cvvdp" ? FrameCoverage{"full", 1}
                               : FrameCoverage{subsampled ? "sampled" : "full", n_subsample};
     }
-    // libvmaf metrics share `n_subsample`; standalone XPSNR always scores every frame.
+    if (key == "xpsnr") {
+        return FrameCoverage{"full", 1};
+    }
     const bool libvmaf_requested = std::any_of(metric_keys.begin(), metric_keys.end(), [](const std::string& asked) {
         return metric_definition(asked).ffmpeg_binding.has_value() && asked != "xpsnr";
     });
@@ -215,7 +217,7 @@ std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& optio
     }
     std::vector<MetricRequestSpec> specs;
     std::set<std::string> found;  // deduplicate by serialized identity
-    for (const std::vector<std::string>& keys : {ffmpeg, std::vector<std::string>{"xpsnr"}, perceptual}) {
+    for (const std::vector<std::string>& keys : {ffmpeg, perceptual}) {
         // Film grain belongs to the recipe, not individual metric specs.
         for (MetricRequestSpec& spec : analysis_request(options, keys, {}, cvvdp, VideoInfo{}, VideoInfo{}).metrics) {
             if (found.insert(spec.identity().dump()).second) {

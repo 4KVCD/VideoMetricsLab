@@ -53,7 +53,7 @@ TEST(PairJob, ARangeWithNoSubsampledFrameIsRefusedBeforeTheRun) {
 }
 
 // A range off the subsampling's grid is scored where no metric asked follows the subsampling: XPSNR alone and CVVDP
-// score every frame (both were refused, saved scores too). XPSNR beside a libvmaf metric follows it, and is refused.
+// score every frame (both were refused, saved scores too). Mixed requests still need at least one sample for PSNR.
 TEST(PairJob, ARangeOffTheGridIsScoredByMetricsThatScoreEveryFrame) {
     VideoInfo video;
     video.path = "video.mp4";

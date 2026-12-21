@@ -409,9 +409,10 @@ options:
                         inclusive (omit LAST for end of video; CVVDP rounds to
                         whole seconds)
   --align {on,off}      on: auto-align differing durations by content (same CFR)
-                        and score the common range; off: reject mismatched
-                        durations (default: app setting, on; "auto" accepted as
-                        "on")
+                        and score the common range. With an explicit range,
+                        use --align on to align before selecting frames.
+                        off: reject mismatched durations for whole videos
+                        (default: app setting, on; "auto" accepted as "on")
   --align-whole-video {on,off}
                         on: allow decoding from frame 0 for non-seekable codecs
                         during alignment; off: reject those pairs (default: app

@@ -75,8 +75,8 @@
      "identity": "{\"coverage\":{\"mode\":\"sampled\",\"step\":3},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"ssim\",\"parameters\":{}}"
     },
     {
-     "hash": "7924e5c014ba39cf8e99a419c2f8296fe34bd8f1f638b6e2da73edc975980666",
-     "identity": "{\"coverage\":{\"mode\":\"sampled\",\"step\":3},\"implementation_compatibility_id\":\"ffmpeg-xpsnr-v2\",\"key\":\"xpsnr\",\"parameters\":{}}"
+     "hash": "a991719296a82a834bc1e8d9f9bc514e500aaf801e4daad31308a2f67e552f7c",
+     "identity": "{\"coverage\":{\"mode\":\"full\",\"step\":1},\"implementation_compatibility_id\":\"ffmpeg-xpsnr-v2\",\"key\":\"xpsnr\",\"parameters\":{}}"
     }
    ]
   },
@@ -2554,7 +2554,7 @@
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"vmaf_hdr\",\"parameters\":{\"model\":\"\",\"model_choice\":\"__auto__\"}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"psnr\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"ssim\",\"parameters\":{}}",
-     "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-xpsnr-v2\",\"key\":\"xpsnr\",\"parameters\":{}}",
+     "{\"coverage\":{\"mode\":\"full\",\"step\":1},\"implementation_compatibility_id\":\"ffmpeg-xpsnr-v2\",\"key\":\"xpsnr\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"psnr_yuv\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"psnr_yuv_y\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"psnr_yuv_u\",\"parameters\":{}}",
@@ -2579,7 +2579,6 @@
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"vmaf_yuv_y\",\"parameters\":{\"custom_model\":\"\",\"model\":\"\",\"model_choice\":\"__auto__\"}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"vmaf_yuv_u\",\"parameters\":{\"custom_model\":\"\",\"model\":\"\",\"model_choice\":\"__auto__\"}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ffmpeg-libvmaf-v1\",\"key\":\"vmaf_yuv_v\",\"parameters\":{\"custom_model\":\"\",\"model\":\"\",\"model_choice\":\"__auto__\"}}",
-     "{\"coverage\":{\"mode\":\"full\",\"step\":1},\"implementation_compatibility_id\":\"ffmpeg-xpsnr-v2\",\"key\":\"xpsnr\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"ssimulacra2-vship51-or-libjxl-cpu-v1\",\"key\":\"ssimulacra2\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"sampled\",\"step\":2},\"implementation_compatibility_id\":\"butteraugli-vship51-or-libjxl-cpu-v1\",\"key\":\"butteraugli\",\"parameters\":{}}",
      "{\"coverage\":{\"mode\":\"full\",\"step\":1},\"implementation_compatibility_id\":\"cvvdp-vship-gpu-v1\",\"key\":\"cvvdp\",\"parameters\":{\"display\":{\"ambient_lux\":250.0,\"contrast\":1000.0,\"diagonal_inches\":30.0,\"exposure\":1.0,\"hdr\":false,\"peak_luminance\":200.0,\"reflectivity\":0.005,\"resolution\":[3840,2160],\"viewing_distance_m\":0.7472},\"resize_to_display\":false}}"

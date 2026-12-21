@@ -201,6 +201,14 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
         rows.push_back(std::move(row));
     }
     add_table(lines, rows, false);
+    for (const auto& [key, entry] : document.at("metrics").items()) {
+        const Json& counts = entry.at("samples");
+        lines.push_back(std::string(metric_definition(key).short_label) + " samples: " + counts.at("old").dump() +
+                        " old, " + counts.at("new").dump() + " new, " + counts.at("shared").dump() + " shared" +
+                        (counts.at("old") != counts.at("shared") || counts.at("new") != counts.at("shared")
+                             ? ". Scores summarize different samples."
+                             : ""));
+    }
     for (const auto& [key, label] : {std::pair{"only_old", "only in the old run: "},
                                      std::pair{"only_new", "only in the new run: "}}) {
         if (!document.at(key).empty()) {
@@ -223,6 +231,12 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
                         std::to_string(new_list.size()) + " new; " + std::to_string(segments.at("fixed").size()) +
                         " fixed, " + std::to_string(segments.at("remaining").size()) + " remaining, " +
                         std::to_string(segments.at("appeared").size()) + " appeared");
+        for (const Json& index : segments.at("unverified_old")) {
+            lines.push_back("  not retested  " + frames_text(old_list, Json::array({index})));
+        }
+        for (const Json& index : segments.at("unverified_new")) {
+            lines.push_back("  no baseline   " + frames_text(new_list, Json::array({index})));
+        }
         for (const Json& index : segments.at("fixed")) {
             lines.push_back("  fixed      was frames " + frames_text(old_list, Json::array({index})));
         }

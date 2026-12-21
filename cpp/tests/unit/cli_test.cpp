@@ -593,6 +593,19 @@ TEST(CommandLine, AFurtherDisplayThatCannotBeComparedSaysWhy) {
 
 // --csv: a further display's scores beside the video's; a name taken is kept,
 // and the new file's name said and given in the JSON.
+TEST(CommandLine, GeneratedCsvRespectsAnExplicitDestinationBeforeItExists) {
+    const test::Folder temporary;
+    const auto folder = temporary / "scores";
+    std::vector<TestVideo> videos(1);
+    videos.front().path = "a.mp4";
+    videos.front().result.emplace().metric_results.add(FrameMetricResult{"psnr", {0}, {0.0}, {36.0F}, {}});
+    const auto ignore = [](const std::string&) {};
+    const Reporter reporter{ignore, ignore, {platform::path_text(folder / "." / "a.csv")}};
+    ASSERT_TRUE(write_csvs(videos, folder, reporter));
+    EXPECT_FALSE(std::filesystem::exists(folder / "a.csv"));
+    EXPECT_TRUE(std::filesystem::exists(folder / "a_2.csv"));
+}
+
 TEST(CommandLine, CsvFilesKeepWhatIsThereAndSayWhereTheyWent) {
     const test::Folder temporary;
     const std::filesystem::path folder = temporary / "scores";

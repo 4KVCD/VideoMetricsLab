@@ -471,9 +471,15 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // CAMBI, CIEDE2000, and MS-SSIM follow their own GPU settings (TaskRoutes).
     const bool vmaf_on_vulkan = inputs.options.vmaf_on_gpu && context.engine && !vmaf_on_cpu;
     const TaskRoutes routes{inputs.options, context.engine, vmaf_on_vulkan, context.chroma_on_gpu, engine_refused};
+    // A sampled pass cannot supply the intermediate pictures XPSNR needs.
+    const bool separate_xpsnr = inputs.options.n_subsample > 1 && ffmpeg.metric_keys.size() > 1 &&
+                                std::erase(ffmpeg.metric_keys, "xpsnr") != 0;
     share_decode_beside(inputs, keys, routes, ffmpeg, gpu);
     ffmpeg.vmaf_on_cpu = vmaf_on_cpu;
     HeavyTasks from_ffmpeg = split_heavy(ffmpeg.metric_keys, routes, vmaf_on_cpu);
+    if (separate_xpsnr) {
+        from_ffmpeg.apart.push_back(MetricTask{TaskKind::ffmpeg, {"xpsnr"}});
+    }
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
