@@ -5,10 +5,15 @@
 
 #include <gtest/gtest.h>
 
+#include <QByteArray>
+#include <QCryptographicHash>
+
+#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "ffmpeg_api.h"
+#include "native_dav1d.h"
 #include "native_device.h"
 
 namespace vml::app {
@@ -71,6 +76,58 @@ TEST(NativeProbe, AFileThatCannotBeOpenedSaysSo) {
     const MediaOpening no_video = opening_of("README.md");
     EXPECT_EQ(no_video.step, MediaOpening::Step::not_opened);
     EXPECT_EQ(no_video.error, AVERROR_INVALIDDATA);
+}
+
+// A single 64x64 grey keyframe encoded with libaom film-grain-test=1.
+// The expected visible I420 bytes were hashed after ordinary libdav1d decoding.
+TEST(NativeDav1d, GrainIsAppliedOnlyWhenPreparingThePictureForDisplay) {
+    if (!ffmpeg_loaded() || Dav1dVideo::unavailable()) {
+        GTEST_SKIP() << "the bundled playback libraries are not there";
+    }
+    QByteArray obu = QByteArray::fromHex(
+        "12000a0a00000002afff9b5f2018327a1000c000000280003615fc2000331043205340615071108700a520c330e32101"
+        "611f513d6165708100014401c583c685a8869a086a8a8d0910001c603850426050686c607a708970a9b0e80804680808"
+        "034e455804dd280804f8080805c9662805a87a7808051808080619f6780608d1c8f7c00972e00d9009ac");
+    AVPacket packet{};
+    packet.data = reinterpret_cast<std::uint8_t*>(obu.data());
+    packet.size = static_cast<int>(obu.size());
+    packet.pts = 123;
+    const auto hash = [](const AVFrame& frame) {
+        QCryptographicHash digest(QCryptographicHash::Sha256);
+        for (int plane = 0; plane < 3; ++plane) {
+            const int size = plane == 0 ? 64 : 32;
+            for (int y = 0; y < size; ++y) {
+                const auto* row = frame.data[plane] + y * frame.linesize[plane];
+                digest.addData(QByteArrayView(reinterpret_cast<const char*>(row), size));
+            }
+        }
+        return digest.result().toHex();
+    };
+    QByteArray plain;
+    for (const bool grain : {false, true}) {
+        Dav1dVideo decoder(AVCodecParameters{}, grain);
+        AVFrame frame{};
+        ASSERT_EQ(decoder.send(&packet), 0);
+        ASSERT_EQ(decoder.send(nullptr), 0);
+        ASSERT_EQ(decoder.receive(&frame), 0);
+        ASSERT_EQ(frame.format, AV_PIX_FMT_YUV420P);
+        ASSERT_EQ(frame.width, 64);
+        ASSERT_EQ(frame.height, 64);
+        if (!grain) {
+            plain = hash(frame);
+        }
+        EXPECT_EQ(hash(frame), plain);
+        ASSERT_EQ(decoder.prepare_for_display(&frame), 0);
+        EXPECT_EQ(frame.pts, 123);
+        if (grain) {
+            EXPECT_NE(hash(frame), plain);
+            EXPECT_EQ(hash(frame), QByteArray("0da92664ca6cdd9b2b16c98a2ff7bce4b8f05ad050a356636b6f16fc5e3d61b1"));
+        } else {
+            EXPECT_EQ(hash(frame), plain);
+        }
+        decoder.release();
+        decoder.flush();
+    }
 }
 
 }  // namespace vml::app

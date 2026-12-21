@@ -23,6 +23,8 @@ public:
     // Receive next decoded picture into `frame` (buffers valid until release()).
     // Returns 0, AVERROR(EAGAIN), AVERROR_EOF, or a negative error code.
     virtual int receive(AVFrame* frame) = 0;
+    // Finish a retained picture once before upload. Seek preroll skips this.
+    virtual int prepare_for_display(AVFrame*) { return 0; }
     // Release the most recently received picture's buffers.
     virtual void release() = 0;
     // Discard buffered packets and pictures for seeking.
@@ -38,6 +40,7 @@ public:
     // extradata before the first packet and after each flush). Throws on failure.
     Dav1dVideo(const AVCodecParameters& stream, bool apply_grain);
     ~Dav1dVideo() override;
+    int prepare_for_display(AVFrame* frame) override;
     Dav1dVideo(const Dav1dVideo&) = delete;
     Dav1dVideo& operator=(const Dav1dVideo&) = delete;
 

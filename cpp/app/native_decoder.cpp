@@ -1628,7 +1628,8 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             hold_first_ = false;
             // When holding a delayed first frame at `given_ns`, also emit it at
             // `own_ns` so stepping forward from the pre-seek buffer lands on it.
-            if (!give(decoding_->frame, given_ns) || (held && !give(decoding_->frame, own_ns))) {
+            if ((decoding_->software && decoding_->software->prepare_for_display(decoding_->frame) < 0) ||
+                !give(decoding_->frame, given_ns) || (held && !give(decoding_->frame, own_ns))) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
                 last_given_ns_ = own_ns;

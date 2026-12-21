@@ -32,6 +32,7 @@ struct Dav1dLibrary {
     int (*open)(void**, const Dav1dSettings*) = nullptr;
     int (*send_data)(void*, Dav1dData*) = nullptr;
     int (*get_picture)(void*, Dav1dPicture*) = nullptr;
+    int (*apply_grain)(void*, Dav1dPicture*, const Dav1dPicture*) = nullptr;
     void (*flush)(void*) = nullptr;
     void (*close)(void**) = nullptr;
     std::uint8_t* (*data_create)(Dav1dData*, std::size_t) = nullptr;
@@ -55,6 +56,9 @@ struct Dav1dLibrary {
             bind(open, "dav1d_open");
             bind(send_data, "dav1d_send_data");
             bind(get_picture, "dav1d_get_picture");
+            if (loaded.find("dav1d_apply_grain")) {
+                bind(apply_grain, "dav1d_apply_grain");
+            }
             bind(flush, "dav1d_flush");
             bind(close, "dav1d_close");
             bind(data_create, "dav1d_data_create");
@@ -108,13 +112,15 @@ struct Dav1dDecoder {
     bool asked_since_data = false;
     // Currently held output picture (valid until release()).
     Dav1dPicture picture{};
+    const bool defer_grain;
     bool finished = false;
     AVColorSpace matrix = AVCOL_SPC_UNSPECIFIED;
     AVColorRange range = AVCOL_RANGE_UNSPECIFIED;
     AVColorPrimaries primaries = AVCOL_PRI_UNSPECIFIED;
     AVColorTransferCharacteristic transfer = AVCOL_TRC_UNSPECIFIED;
 
-    Dav1dDecoder(const Dav1dLibrary& library, bool apply_grain) : api(library) {
+    Dav1dDecoder(const Dav1dLibrary& library, bool apply_grain)
+        : api(library), defer_grain(apply_grain && library.apply_grain != nullptr) {
         if (!api.library) {
             throw std::runtime_error(api.problem.toStdString());
         }
@@ -125,7 +131,7 @@ struct Dav1dDecoder {
         settings.all_layers = 0;
         settings.n_threads = 0;
         settings.max_frame_delay = 0;
-        settings.apply_grain = apply_grain ? 1 : 0;
+        settings.apply_grain = apply_grain && !defer_grain ? 1 : 0;
         settings.logger_callback = nullptr;
         if (api.open(&context, &settings) < 0) {
             throw std::runtime_error("dav1d could not start");
@@ -215,11 +221,7 @@ struct Dav1dDecoder {
             frame->format = format;
             frame->width = picture.p.w;
             frame->height = picture.p.h;
-            const int planes = picture.p.layout == kDav1dI400 ? 1 : 3;
-            for (int plane = 0; plane < planes; ++plane) {
-                frame->data[plane] = static_cast<std::uint8_t*>(picture.data[plane]);
-                frame->linesize[plane] = static_cast<int>(picture.stride[plane == 0 ? 0 : 1]);
-            }
+            point_to_planes(frame);
             frame->pts = picture.m.timestamp;
             frame->best_effort_timestamp = picture.m.timestamp;
             frame->colorspace = matrix;
@@ -228,6 +230,30 @@ struct Dav1dDecoder {
             frame->color_trc = transfer;
             return 0;
         }
+    }
+
+    void point_to_planes(AVFrame* frame) const {
+        const int planes = picture.p.layout == kDav1dI400 ? 1 : 3;
+        for (int plane = 0; plane < planes; ++plane) {
+            frame->data[plane] = static_cast<std::uint8_t*>(picture.data[plane]);
+            frame->linesize[plane] = static_cast<int>(picture.stride[plane == 0 ? 0 : 1]);
+        }
+    }
+
+    int prepare_for_display(AVFrame* frame) {
+        if (!defer_grain) {
+            return 0;
+        }
+        // dav1d returns a new reference even when this picture has no grain.
+        Dav1dPicture output{};
+        const int result = api.apply_grain(context, &output, &picture);
+        if (result < 0) {
+            return result;
+        }
+        api.picture_unref(&picture);
+        picture = output;
+        point_to_planes(frame);
+        return 0;
     }
 
     void release() {
@@ -427,6 +453,7 @@ Dav1dVideo::Dav1dVideo(const AVCodecParameters& stream, bool apply_grain)
 Dav1dVideo::~Dav1dVideo() = default;
 int Dav1dVideo::send(const AVPacket* packet) { return state_->send(packet); }
 int Dav1dVideo::receive(AVFrame* frame) { return state_->receive(frame); }
+int Dav1dVideo::prepare_for_display(AVFrame* frame) { return state_->prepare_for_display(frame); }
 void Dav1dVideo::release() { state_->release(); }
 void Dav1dVideo::flush() { state_->flush(); }
 
