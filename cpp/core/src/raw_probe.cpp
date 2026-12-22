@@ -101,13 +101,13 @@ std::optional<double> frame_rate_in_stream(const VideoInfo& info, const std::str
     }
 }
 
-VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel, long long end,
+VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel,
                               std::string* prefix) {
     std::optional<double> rate;
     if (prefix) {
         prefix->clear();
     }
-    if (auto facts = raw_facts(info, rate_no_stream_stores, true, cancel, end, prefix != nullptr)) {
+    if (auto facts = raw_facts(info, rate_no_stream_stores, true, cancel, prefix != nullptr)) {
         if (prefix) {
             *prefix = std::move(facts->prefix);
         }
@@ -128,13 +128,13 @@ VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const 
 }
 
 VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe, const CancelToken& cancel,
-                           long long end, std::string* prefix) {
+                           std::string* prefix) {
     info.timed_raw = true;  // used by probe_options() when reading raw YUV files
     info.fps = fps;
     if (prefix) {
         prefix->clear();
     }
-    if (auto facts = raw_facts(info, python_repr(fps), true, cancel, end, prefix != nullptr)) {
+    if (auto facts = raw_facts(info, python_repr(fps), true, cancel, prefix != nullptr)) {
         if (prefix) {
             *prefix = std::move(facts->prefix);
         }

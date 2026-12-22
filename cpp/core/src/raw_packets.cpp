@@ -83,7 +83,7 @@ public:
     }
 
     std::optional<ffprobe_parts::RawFacts> probe(const VideoInfo& info, const std::string& rate, bool count,
-                                                const CancelToken& cancel, long long end, bool collect_prefix) {
+                                                const CancelToken& cancel, bool collect_prefix) {
         cancel_ = &cancel;
         if (!open_input(info, rate.c_str())) {
             return std::nullopt;
@@ -103,11 +103,9 @@ public:
         if (count) {
             // Count packets before leading-picture filtering, just like -count_packets.
             int result;
-            // The bounded count may finish before the three-packet scan.
-            // In that case leave the separate scan in charge.
             // This counting context keeps the packets buffered during rate detection.
             // The separate metadata-only context uses NOBUFFER and cannot supply this prefix.
-            bool capture = collect_prefix && (!end || end >= 3) &&
+            bool capture = collect_prefix &&
                            (info.codec_name == "h264" || info.codec_name == "hevc" || info.codec_name == "av1");
             while ((result = api_.read(input_, packet_)) >= 0) {
                 if (capture && facts.packets < 3) {
@@ -122,11 +120,6 @@ public:
                     }
                 }
                 cancel.throw_if_cancelled();
-                if (end > 0 && facts.packets == end) {
-                    // Never report a prefix as the whole file's duration or bit rate.
-                    facts.packets = 0;
-                    return facts;
-                }
                 ++facts.packets;
                 api_.unref(packet_);
             }
@@ -545,18 +538,17 @@ std::optional<std::string> raw_start(const VideoInfo& info, const CancelToken& c
 }
 
 std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
-                                  const CancelToken& cancel, long long end, bool collect_prefix) {
+                                  const CancelToken& cancel, bool collect_prefix) {
     if (info.codec_name == "av2") {
         return std::nullopt;  // FFmpeg's reader of .obu files is for AV1; av2_probe.h counted the pictures
     }
     cancel.throw_if_cancelled();
     try {
-        auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel, end, collect_prefix);
+        auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel, collect_prefix);
         cancel.throw_if_cancelled();
         if (facts) {
-            logger.info(text(info.path.filename()) + (count && !facts->packets ? ": bounded raw packet scan" :
-                                                   count ? ": counted raw packets in-process" :
-                                                              ": read raw frame rate in-process"));
+            logger.info(text(info.path.filename()) +
+                        (count ? ": counted raw packets in-process" : ": read raw frame rate in-process"));
         }
         return facts;
     } catch (const platform::LibraryError&) {

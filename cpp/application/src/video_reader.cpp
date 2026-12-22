@@ -55,8 +55,8 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
     std::string prefix;
     if (info.is_raw_stream()) {
         auto* collect = !start && scans(info) ? &prefix : nullptr;
-        info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel, rules.raw_end, collect)
-                         : raw_stream_as_found(std::move(info), rules.ffprobe, cancel, rules.raw_end, collect);
+        info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel, collect)
+                         : raw_stream_as_found(std::move(info), rules.ffprobe, cancel, collect);
     }
     if (scans(info)) {
         if (!start) {
