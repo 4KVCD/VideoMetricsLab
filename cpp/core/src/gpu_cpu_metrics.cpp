@@ -144,17 +144,24 @@ struct GpuMetricsScorer::State {
             check(error, "Scoring pair " + std::to_string(count));
         }
     }
-    bool reads_chroma() const { return cpu_metrics_read_chroma(metrics); }
-    // Whether a metric but U's and V's VMAF, which reads its one chroma plane, reads the chroma planes, the source's
-    // luma, or a luma plane at all.
-    bool pairs_chroma() const { return any_but_chroma_vmaf(&MetricDefinition::reads_chroma); }
-    bool reads_reference_luma() const { return any_but_chroma_vmaf(&MetricDefinition::reads_reference); }
-    bool reads_luma() const { return !std::ranges::all_of(metrics, is_chroma_vmaf); }
-    bool any_but_chroma_vmaf(bool MetricDefinition::* reads) const {
-        return std::ranges::any_of(metrics, [reads](const std::string& key) {
-            return !is_chroma_vmaf(key) && metric_definition(key).*reads;
-        });
+    // Y, U and V are bits 0, 1 and 2. Between scored frames only the
+    // source's VMAF chroma planes are needed for temporal features.
+    unsigned reference_planes = 0;
+    unsigned test_planes = 0;
+    void plan_planes() {
+        reference_planes = test_planes = vmaf_planes;
+        for (const auto& key : metrics) {
+            if (!is_chroma_vmaf(key)) {
+                const auto& metric = metric_definition(key);
+                const unsigned planes = metric.reads_chroma ? 7U : 1U;
+                test_planes |= planes;
+                if (metric.reads_reference) {
+                    reference_planes |= planes;
+                }
+            }
+        }
     }
+    bool reads_chroma() const { return (test_planes & 6U) != 0; }
     bool scores_next() const { return count % step == 0; }
     bool reads_next() const { return scores_next() || vmaf_planes != 0; }
     // The pair given to the engine, in its words.
@@ -276,6 +283,7 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
             })) {
             s.vmaf_planes = vmaf_planes;
         }
+        s.plan_planes();
     };
     const auto drop_context = [&] {
         s.metrics.clear();
@@ -349,8 +357,7 @@ bool GpuMetricsScorer::scores_next() const { return state_->scores_next(); }
 bool GpuMetricsScorer::reads_next() const { return state_->reads_next(); }
 
 bool GpuMetricsScorer::reads_reference() const {
-    return std::ranges::any_of(state_->metrics,
-                               [](const std::string& key) { return metric_definition(key).reads_reference; });
+    return state_->reference_planes != 0;
 }
 
 void GpuMetricsScorer::add(const FramePlanes& reference, const FramePlanes& distorted) {
@@ -378,7 +385,7 @@ void GpuMetricsScorer::add(const FramePlanes& reference, const FramePlanes& dist
 }
 
 bool GpuMetricsScorer::takes_luma_alone() const {
-    return !state_->reads_chroma() && state_->reads_reference_luma();
+    return state_->reference_planes == 1U && !state_->reads_chroma();
 }
 
 void GpuMetricsScorer::add_decoded(const std::function<void(std::uint8_t*, std::uint8_t*)>& write) {
@@ -430,21 +437,22 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
         const std::array<std::int64_t, 3> pitches{next.pitch, chroma.stride, chroma.stride};
         // The address of chroma plane `plane` (1 U, 2 V) as the slot's `index`th, 0 (not copied) where none reads it.
         const auto at = [&](unsigned plane, std::uint64_t base, std::uint64_t index) -> std::uint64_t {
-            const bool read = (score && s.pairs_chroma()) || (s.vmaf_planes & (1U << plane)) != 0;
+            const unsigned mask = !score ? s.vmaf_planes : (index < 2 ? s.reference_planes : s.test_planes);
+            const bool read = (mask & (1U << plane)) != 0;
             return read ? base + chroma.offset + index * chroma.spacing : 0;
         };
         reference.copy_planes(reference_slot,
-                              {score && s.reads_reference_luma() ? next.reference : 0, at(1, next.base, 0),
+                              {score && (s.reference_planes & 1U) ? next.reference : 0, at(1, next.base, 0),
                                at(2, next.base, 1)},
                               pitches);
         if (score) {
             test.copy_planes(test_slot,
-                             {s.reads_luma() ? next.distorted : 0, at(1, next.distorted_base, 2),
+                             {(s.test_planes & 1U) ? next.distorted : 0, at(1, next.distorted_base, 2),
                               at(2, next.distorted_base, 3)},
                              pitches);
         }
     } else {
-        if (s.reads_reference_luma()) {
+        if (s.reference_planes & 1U) {
             reference.copy_luma(reference_slot, next.reference, next.pitch);
         }
         test.copy_luma(test_slot, next.distorted, next.pitch);
