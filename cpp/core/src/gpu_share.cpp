@@ -82,11 +82,17 @@ struct BoundShare {
 };
 thread_local BoundShare bound_share;
 
-// Queries system-wide free VRAM for a discrete GPU by adapter name; returns nullopt for integrated GPUs.
+// Prefer the exact Windows adapter. With an older engine or no LUID,
+// use the lowest free-memory reading among namesakes as before.
 std::optional<std::uint64_t> free_of_all_programs(const VulkanDevice& device) {
     constexpr std::uint32_t discrete = 2;
     std::optional<std::uint64_t> least;
     if (device.kind == discrete) {
+        const auto query = vulkan_engine().device_luid;
+        if (const auto luid = query ? query(device.index) : 0) {
+            // A failed query must not substitute another card's memory.
+            return platform::gpu_free_memory(luid);
+        }
         for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
             const std::optional<std::uint64_t> free =
                 adapter.name == device.name ? platform::gpu_free_memory(adapter.luid) : std::nullopt;

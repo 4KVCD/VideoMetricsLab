@@ -90,6 +90,7 @@ void append_sample(std::vector<std::uint8_t>& frame, std::int64_t value, bool wi
 VulkanEngine::VulkanEngine(const std::filesystem::path& path)
     : library(path),
       device(library.function<decltype(device)>("vv_device")),
+      device_luid(optional_function<decltype(device_luid)>(library, "vv_device_luid")),
       create(library.function<decltype(create)>("vv_create")),
       destroy(library.function<decltype(destroy)>("vv_destroy")),
       error(library.function<decltype(error)>("vv_error")),

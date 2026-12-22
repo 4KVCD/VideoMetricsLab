@@ -53,6 +53,7 @@ struct VulkanEngine {
     platform::DynamicLibrary library;
     int (*device)(int index, char* name, int name_bytes, std::uint32_t* vendor, std::uint32_t* type,
                   std::uint32_t* flags);
+    std::uint64_t (*device_luid)(int index);  // Optional on older engines.
     int (*create)(VulkanContext** out, int device, int width, int height, int bit_depth, int flags);
     void (*destroy)(VulkanContext* context);
     const char* (*error)();
