@@ -375,12 +375,19 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
 }
 
 #ifdef __APPLE__
-// Downloads an unscaled VideoToolbox NV12/P010/P416 frame directly into `host`.
+// Downloads a VideoToolbox picture into `host`.
 static int download_videotoolbox(Decoder *d, Slot &held, uint8_t *host) {
     const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(held.frame->data[3]));
     if (!planes.ok()) {
         d->fail(VT_UNREADABLE);
         return NVF_ERROR;
+    }
+    if (d->params.shift == 4 && (is_scaled(d->params) || d->makes_chroma())) {
+        if (!d->apple_scale.read(d->params, planes, host)) {
+            d->fail("could not convert a 12-bit VideoToolbox picture");
+            return NVF_ERROR;
+        }
+        return 0;
     }
     if (d->params.shift == 4)
         vt_pack12(d->params, planes, reinterpret_cast<uint16_t *>(host));

@@ -93,7 +93,8 @@ VvdecUse vvdec_use(bool test_chosen, bool reference_chosen, bool cpu_metrics_bes
 
 bool can_lend_planes(const DecodePlan& plan, std::string_view backend) {
     // Matches native/software_frames.cpp's nvf_slot_planes direct-borrow conditions.
-    return backend == software_decoder && !plan.scaled() && plan.widen == 0 && (plan.bit_depth <= 8 || plan.shift != 0);
+    return backend == software_decoder && !plan.scaled() && plan.widen == 0 && plan.shift != 4 &&
+           (plan.bit_depth <= 8 || plan.shift != 0);
 }
 
 bool hands_over_textures(std::string_view backend) {
@@ -326,9 +327,9 @@ std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo&
     if (source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
         return std::nullopt;
     }
-    // For 12-bit pairs both sides must support the same output precision.
+    // The software partner can widen 8/10-bit luma but cannot decode 12-bit ProRes.
     if ((decoding.source == "videotoolbox") != (decoding.distorted == "videotoolbox") &&
-        (bit_depth(source.pix_fmt) > 10 || bit_depth(distorted.pix_fmt) > 10)) {
+        bit_depth(decoding.source == "videotoolbox" ? distorted.pix_fmt : source.pix_fmt) > 10) {
         return std::nullopt;
     }
     return decoders_here(decoding);

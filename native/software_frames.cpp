@@ -306,13 +306,15 @@ static void *open_decoder(const Params *params, const StreamFormat &format, Engi
     // Validate the extra 12-bit output mode here only. Other backends
     // keep their existing 8/10-bit ABI and scaler constraints.
     Params checked = *params;
-    if (params->shift == 4 && engine == Engine::videotoolbox) {
+    if (params->shift == 4 && (engine == Engine::videotoolbox || !decodes_on_gpu(engine))) {
         const bool prores = params->codec == CODEC_PRORES && params->bit_depth == 12 &&
-                            format.chroma == CHROMA_444 && (params->luma_only || format.out_chroma == CHROMA_444);
-        const bool partner = params->luma_only &&
+                            format.chroma == CHROMA_444 && engine == Engine::videotoolbox;
+        const bool partner = (params->luma_only || (engine == Engine::videotoolbox && format.chroma == CHROMA_420)) &&
                              ((params->bit_depth == 8 && params->widen == WIDEN_SHIFT) ||
                               (params->bit_depth == 10 && !params->widen));
-        if ((!prores && !partner) || is_scaled(*params)) {
+        if ((!prores && !partner) || two_steps(*params) ||
+            (is_scaled(*params) && (!prores || format.out_chroma != CHROMA_420)) ||
+            (!params->luma_only && !prores && ((params->crop_w | params->crop_h) & 1))) {
             copy_text(error, error_size, "unsupported 12-bit VideoToolbox conversion");
             return nullptr;
         }
@@ -451,7 +453,7 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 
 // Returns true when `nvf_download` needs no scaling, widening, or 10-bit bit-shifting.
 static bool copied_as_is(const Params &p) {
-    return !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
+    return p.shift != 4 && !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
 }
 
 // Downloads the cropped (and optionally scaled) frame in `slot` into tightly packed planar `host`.
@@ -460,7 +462,19 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     Slot *held = held_slot(d, slot);
     if (!held) return NVF_ERROR;
     uint8_t *out = static_cast<uint8_t *>(host);
-    if (is_scaled(d->params)) {
+    if (d->params.shift == 4 && !decodes_on_gpu(d->engine)) {
+        // Software partner of a 12-bit Apple comparison. Only limited-range
+        // planar luma is requested, so leave both chroma planes untouched.
+        const CroppedPicture crop = decoded_crop(d, *held);
+        auto *dst = reinterpret_cast<uint16_t *>(out);
+        for (int row = 0; row < d->params.crop_h; ++row) {
+            const uint8_t *line = crop.plane[0] + row * crop.pitch[0];
+            for (int x = 0; x < d->params.crop_w; ++x)
+                *dst++ = d->params.bit_depth == 8 ? line[x] << 4 : reinterpret_cast<const uint16_t *>(line)[x] << 2;
+        }
+        return 0;
+    }
+    if (is_scaled(d->params) && d->params.shift != 4) {
         memcpy(out, held->scaled.data(), held->scaled.size());
         return 0;
     }

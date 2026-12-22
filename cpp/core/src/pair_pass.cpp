@@ -35,7 +35,11 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
                                   int bit_depth, bool luma_only, const std::string& scale_algorithm,
                                   const std::pair<std::string, std::string>& decoders) {
     const bool twelve = bit_depth == 12;
-    if (twelve && (!luma_only || decoders.first != apple_decoder || decoders.second != apple_decoder)) {
+    const auto takes_twelve = [luma_only](const std::string& decoder) {
+        return decoder == apple_decoder || (luma_only && decoder == software_decoder);
+    };
+    if (twelve && ((decoders.first != apple_decoder && decoders.second != apple_decoder) ||
+                   !takes_twelve(decoders.first) || !takes_twelve(decoders.second))) {
         throw GpuDecodeUnavailableError("FFmpeg converts this 12-bit pair");
     }
     std::vector<DecodePlan> plans;
@@ -43,6 +47,10 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
         const VideoInfo& info = test_video ? distorted : source;
         DecodePlan plan =
             plan_decode(info, test_video ? distorted_crop : source_crop, twelve ? 4 : 6, luma_only, size, scale_algorithm);
+        if (twelve && (test_video ? decoders.second : decoders.first) == software_decoder &&
+            (plan.bit_depth > 10 || plan.scaled() || plan.codec == "vvc")) {
+            throw GpuDecodeUnavailableError("FFmpeg converts this software partner");
+        }
         if (!twelve || plan.bit_depth == 8) {
             widen_to(plan, info, bit_depth);
         }

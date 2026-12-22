@@ -58,6 +58,9 @@ bool decodes_on_gpu(Engine engine) { return engine == Engine::videotoolbox || en
 enum class Reading { download, scaling, chroma };
 
 struct Decoder : FrameQueue {
+#ifdef __APPLE__
+    AppleScale12 apple_scale;
+#endif
     Params params{};
     StreamFormat format{};                 // Defaults to 4:2:0 unless opened via `nvf_open_stream`.
     long long displayed = 0;               // Total frames queued for `nvf_pop` (checked by `error_reported`).
@@ -105,8 +108,8 @@ bool scale_ahead(Decoder *d, Slot &slot);
 
 // Runs optional chroma downsampling and ahead-of-time scaling on `slot`, then queues it for `nvf_pop`.
 bool queue_picture(Decoder *d, int slot, long long pts) {
-    if (d->makes_chroma() && !make_chroma(d, d->slots[slot])) return false;
-    if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
+    if (d->params.shift != 4 && d->makes_chroma() && !make_chroma(d, d->slots[slot])) return false;
+    if (d->params.shift != 4 && is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot].held = true;
     d->ready.push_back({slot, pts});
@@ -287,6 +290,7 @@ Decoder *allocate_decoder(const Params &params, const StreamFormat &format, Engi
 // Precomputes chroma-halving and scaling filters (both stages for two-step resolution tests).
 // Returns false with `LEFT_TO_FFMPEG_DOWNSCALE` if the downscale ratio exceeds filter limits.
 bool prepare_scaling(Decoder *d, std::string &why) {
+    if (d->params.shift == 4) return true;  // Converted on download.
     const int chroma = d->format.out_chroma;
     if (d->makes_chroma()) prepare_halver(d->params, d->halver, d->format.chroma);
     if (!is_scaled(d->params)) return true;

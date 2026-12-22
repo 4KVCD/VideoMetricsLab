@@ -813,7 +813,13 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     EXPECT_EQ(twelve.bit_depth, 12);
     EXPECT_EQ(twelve.frame_bytes(), luma);
     EXPECT_FALSE(twelve.makes_chroma());
-    EXPECT_THROW(plan_decode(info, std::nullopt, 4, true, std::pair(1280, 720)), GpuDecodeUnavailableError);
+    EXPECT_EQ(plan_decode(info, std::nullopt, 4, true, std::pair(1280, 720)).frame_bytes(), 1280u * 720 * 2);
+    EXPECT_EQ(plan_decode(info, std::nullopt, 4, false).frame_bytes(), luma * 3 / 2);
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4, false, std::pair(1280, 720), "bicubic", true),
+                 GpuDecodeUnavailableError);
+    info.color_range = "pc";
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4, false), GpuDecodeUnavailableError);
+    info.color_range.clear();
     info.profile = "XQ";
     const DecodePlan full = plan_decode(info, std::nullopt, 4, false, std::nullopt, "bicubic", true);
     EXPECT_EQ(full.frame_bytes(), luma * 3);

@@ -147,6 +147,129 @@ private:
     bool locked_ = false;
 };
 
+extern "C" {
+#include "libswscale/swscale.h"
+}
+
+inline void vt_pack12(const Params &p, const VtPlanes &src, uint16_t *out);
+
+// Load only the scaler beside the already verified bundled libavutil.
+// No lookup on PATH and no dependency for plain luma downloads.
+class AppleScale12 {
+    struct Api {
+        decltype(&::sws_getContext) create = nullptr;
+        decltype(&::sws_scale) scale = nullptr;
+        decltype(&::sws_free_context) release = nullptr;
+
+        Api() {
+            Dl_info where{};
+            if (!dladdr(reinterpret_cast<const void *>(g_av.avutil_version), &where) || !where.dli_fname) return;
+            const std::string path(where.dli_fname);
+            if (path.empty() || path.front() != '/') return;
+            const auto file = path.substr(0, path.rfind('/') + 1) + "libswscale.10.dylib";
+            void *library = dlopen(file.c_str(), RTLD_LOCAL | RTLD_LAZY);
+            if (!library) return;
+            std::string missing;
+            bind(library, create, "sws_getContext", missing);
+            bind(library, scale, "sws_scale", missing);
+            bind(library, release, "sws_free_context", missing);
+        }
+    };
+    static const Api &api() {
+        static const Api functions;
+        return functions;
+    }
+    SwsContext *convert = nullptr;
+    SwsContext *resize = nullptr;
+    AVPixelFormat input = AV_PIX_FMT_NONE;
+    std::vector<uint8_t> planar, resized;
+
+    // Allow padding for vector stores, then copy just the visible samples.
+    static int pitch(int columns) { return (columns * 2 + 63) & ~63; }
+    static void storage(std::vector<uint8_t> &bytes, uint8_t **planes, int *stride, int w, int h) {
+        const size_t y = size_t(pitch(w)) * h;
+        const size_t uv = size_t(pitch((w + 1) / 2)) * ((h + 1) / 2);
+        bytes.resize(y + 2 * uv + 64);
+        planes[0] = bytes.data();
+        planes[1] = planes[0] + y;
+        planes[2] = planes[1] + uv;
+        stride[0] = pitch(w);
+        stride[1] = stride[2] = pitch((w + 1) / 2);
+    }
+
+public:
+    ~AppleScale12() {
+        if (convert) api().release(&convert);
+        if (resize) api().release(&resize);
+    }
+
+    bool read(const Params &p, const VtPlanes &src, uint8_t *out) {
+        const auto &lib = api();
+        if (!lib.create || !lib.scale || !lib.release) return false;
+        const AVPixelFormat fmt = src.packed ? AV_PIX_FMT_AYUV64LE : AV_PIX_FMT_P416LE;
+        const int w = p.crop_w, h = p.crop_h, ow = out_width(p), oh = out_height(p);
+        if (p.luma_only) {
+            // Skip chroma resampling entirely for a luma-only resize.
+            if (!resize) {
+                constexpr int flags[] = {SWS_BILINEAR, SWS_BICUBIC, SWS_LANCZOS, SWS_SPLINE};
+                resize = lib.create(w, h, AV_PIX_FMT_GRAY12LE, ow, oh, AV_PIX_FMT_GRAY12LE,
+                                    flags[p.scaler], nullptr, nullptr, nullptr);
+            }
+            planar.resize(size_t(w) * h * 2 + 64);
+            resized.resize(size_t(pitch(ow)) * oh + 64);
+            vt_pack12(p, src, reinterpret_cast<uint16_t *>(planar.data()));
+            const uint8_t *in[4] = {planar.data()};
+            uint8_t *dest[4] = {resized.data()};
+            const int lines[4] = {2 * w}, result[4] = {pitch(ow)};
+            if (!resize || lib.scale(resize, in, lines, 0, h, dest, result) != oh) return false;
+            for (int row = 0; row < oh; ++row)
+                std::memcpy(out + size_t(row) * ow * 2, resized.data() + size_t(row) * pitch(ow), ow * 2);
+            return true;
+        }
+        if (!convert) {
+            input = fmt;
+            convert = lib.create(w, h, fmt, w, h, AV_PIX_FMT_YUV420P12LE, SWS_BICUBIC, nullptr, nullptr, nullptr);
+        }
+        if (!convert || input != fmt) return false;
+        const size_t y = p.crop_y, x = p.crop_x;
+        const uint8_t *in[4] = {src.packed ? src.packed + y * src.pitch + x * 8 : src.y + y * src.pitch + x * 2,
+                                src.packed ? nullptr : src.uv + y * src.uv_pitch + x * 4};
+        const int lines[4] = {int(src.pitch), int(src.uv_pitch)};
+        uint8_t *planes[4]{};
+        int strides[4]{};
+        // Aligned, full rows need no staging or second copy.
+        if (!is_scaled(p) && w % 64 == 0 && h % 2 == 0 && reinterpret_cast<uintptr_t>(out) % 16 == 0) {
+            planes[0] = out;
+            planes[1] = out + size_t(w) * h * 2;
+            planes[2] = planes[1] + size_t(w) * h / 2;
+            strides[0] = w * 2;
+            strides[1] = strides[2] = w;
+            return lib.scale(convert, in, lines, 0, h, planes, strides) == h;
+        }
+        storage(planar, planes, strides, w, h);
+        if (lib.scale(convert, in, lines, 0, h, planes, strides) != h) return false;
+        // FFmpeg applies the requested resize after conversion to the analysis format.
+        if (is_scaled(p)) {
+            constexpr int flags[] = {SWS_BILINEAR, SWS_BICUBIC, SWS_LANCZOS, SWS_SPLINE};
+            if (!resize)
+                resize = lib.create(w, h, AV_PIX_FMT_YUV420P12LE, ow, oh, AV_PIX_FMT_YUV420P12LE,
+                                    flags[p.scaler], nullptr, nullptr, nullptr);
+            const uint8_t *before[4] = {planes[0], planes[1], planes[2]};
+            const int before_stride[4] = {strides[0], strides[1], strides[2]};
+            storage(resized, planes, strides, ow, oh);
+            if (!resize || lib.scale(resize, before, before_stride, 0, h, planes, strides) != oh) return false;
+        }
+        for (int c = 0; c < 3; ++c) {
+            const int bytes = 2 * (c ? (ow + 1) / 2 : ow);
+            for (int row = 0; row < (c ? (oh + 1) / 2 : oh); ++row) {
+                std::memcpy(out, planes[c] + size_t(row) * strides[c], bytes);
+                out += bytes;
+            }
+        }
+        return true;
+    }
+};
+
 // Match FFmpeg's P416 -> planar 12-bit rounding, including saturated whites.
 // A 10-bit P010 partner already has six zero low bits. NV12 widens by four.
 inline uint16_t vt_sample12(uint16_t word) {
@@ -180,7 +303,18 @@ inline void vt_pack12(const Params &p, const VtPlanes &src, uint16_t *out) {
             const auto *luma = reinterpret_cast<const uint16_t *>(line) + p.crop_x;
             for (size_t x = 0; x < width; ++x) out[x] = vt_sample12(luma[x]);
         }
-        if (!p.luma_only) {
+        if (!p.luma_only && p.bit_depth < 12 && row % 2 == 0) {
+            // NV12 and P010 already have the desired chroma sampling.
+            const uint8_t *line_uv = src.uv + (y / 2) * src.uv_pitch;
+            const auto *wide_uv = reinterpret_cast<const uint16_t *>(line_uv);
+            auto *u = out - row * width + samples + size_t(row / 2) * (width / 2);
+            auto *v = u + samples / 4;
+            for (size_t i = 0; i < width / 2; ++i) {
+                const size_t x = p.crop_x + 2 * i;
+                u[i] = p.bit_depth == 8 ? line_uv[x] << 4 : vt_sample12(wide_uv[x]);
+                v[i] = p.bit_depth == 8 ? line_uv[x + 1] << 4 : vt_sample12(wide_uv[x + 1]);
+            }
+        } else if (!p.luma_only && p.bit_depth == 12) {
             const auto *uv = reinterpret_cast<const uint16_t *>(src.uv + y * src.uv_pitch) + 2 * p.crop_x;
             for (size_t x = 0; x < width; ++x) {
                 out[samples + x] = vt_sample12(uv[2 * x]);

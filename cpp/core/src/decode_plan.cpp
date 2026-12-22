@@ -271,8 +271,8 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
 }
 
 Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg) {
-    if (!plan.scaled() && !plan.makes_chroma()) {
-        return ROUNDING_X86;  // unused: no filter runs
+    if (plan.shift == 4 || (!plan.scaled() && !plan.makes_chroma())) {
+        return ROUNDING_X86;  // No custom filter runs on these paths.
     }
     const std::string scaler = plan.scaled() ? plan.scaler : std::string(format_scaler);
     return ffmpeg_column_rounding(ffmpeg, scaler).value_or(ROUNDING_X86);
@@ -416,8 +416,9 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     }
     // Luma has full resolution in every YUV layout. A 4:2:2 or 4:4:4
     // partner therefore needs no chroma resampling in a luma-only pass.
-    if (shift == 4 && (plan.scaled() || info.full_range() ||
-                       (!luma_only && !(plan.bit_depth == 12 && keep_chroma)))) {
+    if (shift == 4 && (plan.via_w || (plan.scaled() && (plan.bit_depth != 12 || keep_chroma)) ||
+                       info.full_range() ||
+                       (!luma_only && plan.bit_depth != 12 && plan.chroma != ChromaLayout::yuv420))) {
         throw GpuDecodeUnavailableError("FFmpeg converts this 12-bit comparison");
     }
     plan.shift = plan.bit_depth > 8 || shift == 4 ? shift : 0;
@@ -433,6 +434,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
 std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg,
                                            const CancelToken& cancel) {
     constexpr const char* scales_otherwise = "this FFmpeg's scale filter scales differently from the decoders";
+    if (plan.shift == 4) return std::nullopt;  // Uses the bundled scaler directly.
     if (plan.makes_chroma() && !ffmpeg_column_rounding(ffmpeg, std::string(format_scaler), cancel)) {
         return scales_otherwise;
     }
