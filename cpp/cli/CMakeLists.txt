@@ -34,6 +34,7 @@ add_library(vml_cli STATIC
 )
 target_include_directories(vml_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(vml_cli PUBLIC vml_application PRIVATE vml_compile_options)
+vml_precompile_headers(vml_cli ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)
 
 add_executable(vml-cli main.cpp)
 target_link_libraries(vml-cli PRIVATE vml_cli vml_compile_options)

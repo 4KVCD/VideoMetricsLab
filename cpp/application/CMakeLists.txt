@@ -22,3 +22,4 @@ add_library(vml_application STATIC
 )
 target_include_directories(vml_application PUBLIC include)
 target_link_libraries(vml_application PUBLIC vml_core PRIVATE vml_compile_options)
+vml_precompile_headers(vml_application ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)
