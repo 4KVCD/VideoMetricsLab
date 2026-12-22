@@ -407,8 +407,15 @@ std::exception_ptr JobRun::cut_short_before(std::size_t task) const {
 void JobRun::report_pass(std::size_t task, const PerceptualTaskOutput& output) {
     const std::lock_guard lock(mutex_);
     pass_outputs_.emplace_back(task, output);
-    tasks_[task].pass_gave_scores = true;
-    tell_state([&](StateWriter& video) { video.made(task, output.metrics.keys()); });
+    TaskState& state = tasks_[task];
+    state.pass_gave_scores = true;
+    // The frames counted, not output.compared_frame_count, which leaves out those scored around a part of the video.
+    const double fps =
+        state.pass_clock.fps_so_far(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), state.counted);
+    tell_state([&](StateWriter& video) {
+        video.timed(task, fps);  // First: a pass with all its scores ends in made(), before close_pass().
+        video.made(task, output.metrics.keys());
+    });
     send_state();
     if (job_.metric_keys.size() > 1) {  // Single-metric jobs emit their final result immediately.
         send_result_so_far();

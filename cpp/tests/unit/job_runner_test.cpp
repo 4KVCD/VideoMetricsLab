@@ -1168,6 +1168,8 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     Reported reported;
     std::mutex mutex;
     std::vector<std::vector<std::vector<std::string>>> passes_shown;
+    std::vector<double> ended_fps;  // of each state's passes that ended after a progress report
+    FakeClock clock;
     RunEvents events = reported.events();
     test::hold_to_the_rules(events, [&](std::size_t, const VideoState& state) {
         std::vector<std::vector<std::string>> passes;
@@ -1178,6 +1180,11 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             }
         }
         const std::lock_guard lock(mutex);
+        for (const PassState& pass : state.passes) {
+            if (pass.phase == PassPhase::ended && pass.frames > 0) {
+                ended_fps.push_back(pass.fps);
+            }
+        }
         passes_shown.push_back(passes);
     });
     int updates_seen_by_second_pass = -1;
@@ -1191,7 +1198,10 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             EXPECT_EQ(keys, (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
             EXPECT_TRUE(together);
             hooks.on_pass(1, 2, {"ssimulacra2"});
-            hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
+            hooks.on_progress(24, 96);
+            clock.advance(2.0);
+            hooks.on_progress(48, 96);
+            hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 20));  // 28 of the frames were around its part
             {
                 const std::lock_guard lock(reported.mutex);
                 updates_seen_by_second_pass = reported.updates;
@@ -1201,8 +1211,11 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             output.failures = {{"butteraugli", "out of GPU memory"}};
             return output;
         },
-        true, gpu_pass_capacity, CancelToken());
+        true, gpu_pass_capacity, CancelToken([&clock] { return clock.now(); }));
 
+    // SSIMULACRA2's pass, ended by its scores: 24 frames in the 2 s after its first report, in every state from then on.
+    EXPECT_FALSE(ended_fps.empty());
+    EXPECT_TRUE(std::all_of(ended_fps.begin(), ended_fps.end(), [](double fps) { return fps == 12.0; }));
     EXPECT_GE(updates_seen_by_second_pass, 1);  // the first pass's scores, kept before the second started
     // The planned pass from the start, while the task waits for VMAF, then the passes as they start.
     const std::vector<std::vector<std::string>> one_each{{"vmaf"}, {"ssimulacra2"}, {"butteraugli"}};

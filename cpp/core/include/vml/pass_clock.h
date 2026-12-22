@@ -25,12 +25,18 @@ public:
     // Records the first progress callback (marking end of setup); subsequent calls are no-ops.
     void first_report(double now, double paused, long long count);
 
+    // The open pass's FPS up to `now`, by the rule of close(); 0 before the first progress callback.
+    double fps_so_far(double now, double paused, long long frames_now) const;
+
     // Finishes the pass and returns its PassTiming (active/paused/setup seconds,
     // frames, and fps), or std::nullopt if no pass is open.
     std::optional<PassTiming> close(double now, double paused, long long frames_now,
                                     std::optional<long long> frames = std::nullopt);
 
 private:
+    // FPS over the pass's `frames`, setup excluded; 0 before the first progress callback.
+    double fps_of(long long frames, double now, double paused) const;
+
     bool open_ = false;
     std::vector<std::string> keys_;
     double began_ = 0.0;
