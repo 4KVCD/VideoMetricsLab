@@ -288,7 +288,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
     }
 
     ParsedScores scores;
-    if (!uses_vmaf_model(options) && options.extra_features.empty()) {
+    if (!uses_vmaf_model(options) && options.libvmaf_features().empty()) {
         // XPSNR alone, from its stats file.
         for (const auto& [frame, value] : parse_xpsnr_log(*xpsnr_log_path)) {
             scores.frame.push_back(frame);

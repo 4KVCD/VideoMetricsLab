@@ -457,17 +457,6 @@ namespace {
 
 // ----------------------------------------------- PSNR, SSIM and XPSNR in the app
 
-// Maps an FFmpeg libvmaf extra-feature string to its in-app metric key, if supported.
-std::optional<std::string> cpu_metric_of_feature(const std::string& feature) {
-    if (feature == "name=psnr") {
-        return "psnr";
-    }
-    if (feature == "name=float_ssim") {
-        return "ssim";
-    }
-    return std::nullopt;
-}
-
 // Returns the integer FPS FFmpeg's xpsnr filter would use (av_guess_frame_rate), or nullopt if ambiguous.
 // When nullopt, 8-bit XPSNR stays with FFmpeg's filter (higher bit depths are handled by ffmpeg_scores_xpsnr).
 std::optional<int> xpsnr_frame_rate(const VideoInfo& info) {
@@ -541,13 +530,9 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
         models.emplace_back("vmaf_v1", options.model_v1);  // Resolved model path (resolve_run_models).
     }
     std::vector<std::string> metrics;
-    for (const std::string& feature : options.extra_features) {
-        const std::optional<std::string> metric = cpu_metric_of_feature(feature);
-        if (!metric) {
-            return std::nullopt;
-        }
-        if (std::find(metrics.begin(), metrics.end(), *metric) == metrics.end()) {
-            metrics.push_back(*metric);
+    for (const char* key : {"psnr", "ssim"}) {
+        if (options.switches.on(key)) {
+            metrics.emplace_back(key);
         }
     }
     bool app_only = false;  // True if any selected metric cannot be scored by FFmpeg filters.

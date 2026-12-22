@@ -34,12 +34,12 @@ auto fields_of(const VideoInfo& video) {
 }
 
 auto fields_of(const VmafOptions& options) {
-    const auto& [model, model_choice, custom_model_path, extra_features, n_threads, n_subsample, ssim_step, scale_algorithm,
+    const auto& [model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                  scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
                  range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu, ciede2000_on_gpu,
                  ms_ssim_on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop, resample_test,
                  range_seeks, vship_beside, cvvdp_beside, leads, source_lead_near, test_lead_near] = options;
-    return std::tie(model, model_choice, custom_model_path, extra_features, n_threads, n_subsample, ssim_step, scale_algorithm,
+    return std::tie(model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                     scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
                     range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu,
                     ciede2000_on_gpu, ms_ssim_on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop,
@@ -144,7 +144,6 @@ TEST(RunJson, APassIsToldEveryOption) {
     options.model = "version=vmaf_4k_v0.6.1";
     options.model_choice = "4k";
     options.custom_model_path = "C:/models/own.json";
-    options.extra_features = {"name=psnr"};
     options.n_threads = 3;
     options.n_subsample = 2;
     options.ssim_step = 7;

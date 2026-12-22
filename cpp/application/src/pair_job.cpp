@@ -13,8 +13,7 @@
 namespace vml {
 
 VmafOptions options_for_metrics(VmafOptions options, const std::vector<std::string>& metric_keys) {
-    // Disable all FFmpeg-bound metrics first so re-enabling them preserves
-    // `metric_keys` order in the libvmaf feature list.
+    // Enable only the FFmpeg-bound metrics listed in `metric_keys`.
     for (const MetricDefinition& metric : metrics()) {
         if (metric.ffmpeg_binding) {
             options.set_metric_enabled(metric.key, false);

@@ -12,15 +12,15 @@ namespace vml {
 namespace {
 
 // A run's options switch on exactly the FFmpeg-bound metrics asked for: one
-// switched on before but not asked is off, and libvmaf's features follow the
-// asked order, whatever order they were switched on in.
+// switched on before but not asked is off, and libvmaf's features follow
+// registry order (PSNR, then SSIM).
 TEST(PairJob, TheOptionsSwitchOnTheMetricsAskedFor) {
     VmafOptions options;
     options.set_metric_enabled("ssim", true);
     options.set_metric_enabled("psnr", true);
     options.set_metric_enabled("xpsnr", true);
-    const VmafOptions run = options_for_metrics(options, {"psnr", "ssim", "vmaf_yuv", "vmaf"});
-    EXPECT_EQ(run.extra_features, (std::vector<std::string>{"name=psnr", "name=float_ssim"}));
+    const VmafOptions run = options_for_metrics(options, {"ssim", "psnr", "vmaf_yuv", "vmaf"});
+    EXPECT_EQ(run.libvmaf_features(), (std::vector<std::string>{"name=psnr", "name=float_ssim"}));
     EXPECT_FALSE(run.metric_enabled("xpsnr"));
     EXPECT_TRUE(run.switches.on("vmaf"));  // VMAF YUV's "vmaf", asked with it
     EXPECT_FALSE(options_for_metrics(options, {"psnr"}).switches.on("vmaf"));

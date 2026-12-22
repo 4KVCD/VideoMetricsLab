@@ -31,7 +31,7 @@ struct Threshold {
 // Best/worst highlight classification across compared videos.
 enum class ScoreMark { none, best, worst };
 
-// FFmpeg option binding: either a boolean switch or a libvmaf feature name.
+// FFmpeg option binding: boolean switch plus optional libvmaf feature name.
 struct FfmpegMetricBinding {
     std::string_view bool_option;
     std::string_view libvmaf_feature;

@@ -314,8 +314,6 @@ struct Settings {
     // Configured directory paths, or nullopt if empty.
     std::optional<std::filesystem::path> ffmpeg_dir_path() const;
     std::optional<std::filesystem::path> cache_dir_path() const;
-    // Default libvmaf extra features (PSNR, SSIM).
-    std::vector<std::string> default_extra_features() const;
     // Copies default FFmpeg/libvmaf metric toggles into `options` (excluding perceptual metrics).
     void take_default_metrics(VmafOptions& options) const;
     // Copies default decode/compute routes (GPU decode, GPU VMAF/CAMBI/CIEDE2000/MS-SSIM,

@@ -77,9 +77,8 @@ struct RangeSeeks {
     bool operator==(const RangeSeeks&) const = default;
 };
 
-// Bitset of boolean-switched metrics (FfmpegMetricBinding::bool_option), indexed
-// by position in metrics() (PSNR and SSIM live in VmafOptions::extra_features).
-// Defaults to VMAF on only.
+// Bitset of boolean-switched FFmpeg metrics (FfmpegMetricBinding::bool_option),
+// indexed by position in metrics(). Defaults to VMAF on only.
 class MetricSwitches {
 public:
     MetricSwitches();
@@ -101,7 +100,6 @@ struct VmafOptions {
     // User's model selection used to compute `model`.
     std::string model_choice = std::string(auto_model_choice);
     std::string custom_model_path;
-    std::vector<std::string> extra_features;  // libvmaf features, e.g. "name=psnr", "name=float_ssim"
     int n_threads = 0;                        // 0 = auto (all cores)
     int n_subsample = 1;
     int ssim_step = 1;  // Internal: retain the requested interval when XPSNR forces a full-rate pass.
@@ -180,6 +178,8 @@ struct VmafOptions {
     bool metric_enabled(std::string_view key) const;
     // Enables or disables an FFmpeg/libvmaf metric (throws std::invalid_argument otherwise).
     void set_metric_enabled(std::string_view key, bool enabled);
+    // FFmpeg libvmaf `feature=` strings for enabled feature metrics (PSNR, SSIM) in registry order.
+    std::vector<std::string> libvmaf_features() const;
     // Returns a copy with only the metrics matching `wanted` enabled.
     VmafOptions with_only(const std::function<bool(const std::string& key)>& wanted) const;
     // Returns whether `key` is configured to run on the GPU.
@@ -199,7 +199,7 @@ inline constexpr std::array<MetricGpuRoute, 3> metric_gpu_routes{{
     {RouteChoice::ms_ssim, &VmafOptions::ms_ssim_on_gpu},
 }};
 
-// Non-plane metric keys controlled by MetricSwitches (excludes PSNR/SSIM and planes).
+// Non-plane metric keys controlled by MetricSwitches (all FFmpeg/libvmaf metrics, excluding planes).
 const std::vector<std::string_view>& switched_metrics();
 
 // All enabled metric keys across `options` and `extra` (perceptual metrics),

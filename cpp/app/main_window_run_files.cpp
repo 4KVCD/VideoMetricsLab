@@ -35,13 +35,6 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     const auto has = [&result](std::string_view key) {
         return result.metric_results.frame(std::string(key)) != nullptr;
     };
-    options.extra_features.clear();
-    if (has("psnr")) {
-        options.extra_features.emplace_back("name=psnr");
-    }
-    if (has("ssim")) {
-        options.extra_features.emplace_back("name=float_ssim");
-    }
     for (const std::string_view key : switched_metrics()) {
         options.set_metric_enabled(key, has(key));
     }

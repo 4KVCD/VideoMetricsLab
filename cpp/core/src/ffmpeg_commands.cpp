@@ -51,8 +51,8 @@ std::vector<std::string> libvmaf_options(const VmafOptions& options, const std::
     if (options.n_subsample > 1) {
         made.push_back("n_subsample=" + std::to_string(options.n_subsample));
     }
-    if (!options.extra_features.empty()) {
-        made.push_back("feature=" + join(options.extra_features, "|"));
+    if (const std::vector<std::string> features = options.libvmaf_features(); !features.empty()) {
+        made.push_back("feature=" + join(features, "|"));
     }
     for (const std::string& option : framesync_opts()) {
         made.push_back(option);
@@ -76,7 +76,7 @@ std::string libvmaf_stage(const VmafOptions& options, const std::string& log_nam
     }
     std::string main_label = "main";
     std::string ref_label = "ref";
-    if (!uses_vmaf_model(options) && options.extra_features.empty()) {
+    if (!uses_vmaf_model(options) && options.libvmaf_features().empty()) {
         return xpsnr_filter(ref_label, main_label, *xpsnr_log_name);  // XPSNR alone needs no libvmaf
     }
     std::vector<std::string> chains;
@@ -243,8 +243,8 @@ std::string build_filtergraph(const VideoInfo& source, const VideoInfo& distorte
                               const std::optional<std::string>& xpsnr_log_name, unsigned cores) {
     // Run XPSNR and libvmaf in separate filtergraphs so FFmpeg executes them on
     // separate threads (~44 fps vs ~31 fps chained at 4K).
-    const bool split =
-        options.switches.on("xpsnr") && xpsnr_log_name && (uses_vmaf_model(options) || !options.extra_features.empty());
+    const bool split = options.switches.on("xpsnr") && xpsnr_log_name &&
+                       (uses_vmaf_model(options) || !options.libvmaf_features().empty());
     VideoChains chains = video_chains(source, distorted, options, source_crop, distorted_crop, decoding, split);
     // Clear mismatched color tags so FFmpeg 9 doesn't auto-insert a color
     // conversion before dual-input filters (libvmaf/xpsnr compare raw samples).

@@ -1014,7 +1014,7 @@
      "0x1.0000000000000p+5"
     ]
    ],
-   "bool_option": null,
+   "bool_option": "compute_psnr",
    "libvmaf_feature": "name=psnr",
    "backend_id": null,
    "format_value": [
@@ -1258,7 +1258,7 @@
      "0x1.e666666666666p-1"
     ]
    ],
-   "bool_option": null,
+   "bool_option": "compute_ssim",
    "libvmaf_feature": "name=float_ssim",
    "backend_id": null,
    "format_value": [

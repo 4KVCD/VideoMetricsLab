@@ -752,7 +752,7 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
     model_hdr_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_hdr"); }));
     const bool uses_libvmaf = any([](const VmafOptions& item) {
         return item.switches.on("vmaf") || item.switches.on("vmaf_neg") || item.switches.on("vmaf_v1") ||
-               item.switches.on("vmaf_hdr") || !item.extra_features.empty();
+               item.switches.on("vmaf_hdr") || item.switches.on("psnr") || item.switches.on("ssim");
     });
     threads_spin->setEnabled(uses_libvmaf);
     // Keep subsample enabled whenever > 1 so users can reset it to 1 (required for CVVDP).

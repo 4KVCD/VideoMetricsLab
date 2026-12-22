@@ -93,9 +93,10 @@ VmafOptions options_named(const std::string& choice, const std::string& setting)
         options.model_v1 = "path=models/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json";  // only its file name is used
     }
     if (choice == "vmaf, psnr, ssim" || choice == "all") {
-        options.extra_features = {"name=psnr", "name=float_ssim"};
+        options.switches.set("psnr", true);
+        options.switches.set("ssim", true);
     } else if (choice == "psnr, xpsnr") {
-        options.extra_features = {"name=psnr"};
+        options.switches.set("psnr", true);
     }
     if (setting == "plain") {
         options.n_threads = 12;

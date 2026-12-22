@@ -867,17 +867,6 @@ std::optional<std::string> Settings::save_to(const std::filesystem::path& path) 
     return save_text(path, [this] { return text(); });
 }
 
-std::vector<std::string> Settings::default_extra_features() const {
-    std::vector<std::string> features;
-    if (default_compute_psnr) {
-        features.emplace_back("name=psnr");
-    }
-    if (default_compute_ssim) {
-        features.emplace_back("name=float_ssim");
-    }
-    return features;
-}
-
 std::set<std::string> Settings::default_extra_metrics() const {
     std::set<std::string> keys;
     for (const MetricDefinition& metric : metrics()) {
@@ -947,7 +936,6 @@ void Settings::take_default_routes(VmafOptions& options) const {
 }
 
 void Settings::take_default_metrics(VmafOptions& options) const {
-    options.extra_features = default_extra_features();
     for (const std::string_view key : switched_metrics()) {
         if (const bool* ticked = default_compute(key)) {
             options.set_metric_enabled(key, *ticked);
@@ -965,7 +953,6 @@ void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const V
         take(route.option);
     }
     take(&VmafOptions::vship_build);
-    take(&VmafOptions::extra_features);
     for (const std::string_view key : switched_metrics()) {
         if (was.metric_enabled(key) != now.metric_enabled(key)) {
             options.set_metric_enabled(key, now.metric_enabled(key));

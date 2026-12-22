@@ -189,7 +189,6 @@ void visit_options(Visit& field, Options& options) {
     field("model", options.model);
     field("model_choice", options.model_choice);
     field("custom_model_path", options.custom_model_path);
-    field("extra_features", options.extra_features);
     field("n_threads", options.n_threads);
     field("n_subsample", options.n_subsample);
     field("ssim_step", options.ssim_step);

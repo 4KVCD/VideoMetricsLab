@@ -51,7 +51,26 @@ Work work_of(std::string_view task) {
     return task == "grain-feed" ? Work::pictures : Work::check;
 }
 
-Json asked(std::string_view, const Json& request) { return request; }
+Json asked(std::string_view, const Json& request) {
+    Json shown = request;
+    if (auto options = shown.find("options"); options != shown.end() && options->is_object()) {
+        Json features = Json::array();
+        if (const auto psnr = options->find("compute_psnr"); psnr != options->end()) {
+            if (psnr->get<bool>()) {
+                features.push_back("name=psnr");
+            }
+            options->erase(psnr);
+        }
+        if (const auto ssim = options->find("compute_ssim"); ssim != options->end()) {
+            if (ssim->get<bool>()) {
+                features.push_back("name=float_ssim");
+            }
+            options->erase(ssim);
+        }
+        (*options)["extra_features"] = std::move(features);
+    }
+    return shown;
+}
 
 bool answer_check(std::string_view task, const Json& request, Gpu gpu) {
     if (task == "vulkan-probe") {

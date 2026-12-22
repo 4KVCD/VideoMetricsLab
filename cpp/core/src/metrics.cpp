@@ -26,8 +26,9 @@ constexpr std::array<Threshold, 6> xpsnr_thresholds{{
 constexpr std::array<Threshold, 6> ssimulacra2_thresholds{{
     {'>', 90.0}, {'>', 80.0}, {'>', 70.0}, {'<', 70.0}, {'<', 50.0}, {'<', 30.0}}};
 
-constexpr FfmpegMetricBinding bool_option(std::string_view name) { return {name, {}}; }
-constexpr FfmpegMetricBinding libvmaf_feature(std::string_view name) { return {{}, name}; }
+constexpr FfmpegMetricBinding bool_option(std::string_view name, std::string_view feature = {}) {
+    return {name, feature};
+}
 
 // Minimum dimension for VMAF (matches vmaf_vulkan's limit and avoids libvmaf CPU over-reads below 17 px / 8 rows).
 constexpr int vmaf_smallest_side = 32;
@@ -70,12 +71,12 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = psnr_thresholds,
      .scorer = libvmaf_or_ffmpeg, .looks_around = false, .reads_chroma = false,
-     .smallest_side = 0, .ffmpeg_binding = libvmaf_feature("name=psnr"),
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr", "name=psnr"),
      .section = MetricSection::general_purpose},
     {.key = "ssim", .label = "SSIM", .short_label = "SSIM", .table_header = "SSIM", .axis_label = "SSIM", .decimals = 4,
      .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .thresholds = ssim_thresholds,
      .scorer = libvmaf_or_ffmpeg, .looks_around = false, .reads_chroma = false,
-     .smallest_side = 11, .ffmpeg_binding = libvmaf_feature("name=float_ssim"),
+     .smallest_side = 11, .ffmpeg_binding = bool_option("compute_ssim", "name=float_ssim"),
      .section = MetricSection::general_purpose},
     // Identical luma frames produce +inf; aggregated via square_mean_root_db (stats.h).
     {.key = "xpsnr", .label = "XPSNR", .short_label = "XPSNR", .table_header = "XPSNR", .axis_label = "XPSNR (dB)",

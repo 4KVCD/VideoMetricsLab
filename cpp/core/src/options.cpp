@@ -28,16 +28,9 @@ const MetricDefinition& switched_metric(std::string_view key) {
     throw std::logic_error("no option called compute_" + std::string(key));
 }
 
-// True if `options` enables `metric` (either via its switch or extra_features).
+// True if `options` enables `metric` via its switch.
 bool asks_for(const VmafOptions& options, const MetricDefinition& metric) {
-    if (!metric.ffmpeg_binding) {
-        return false;
-    }
-    if (metric.has_switch()) {
-        return options.switches.on(metric);
-    }
-    const std::vector<std::string>& features = options.extra_features;
-    return std::find(features.begin(), features.end(), metric.ffmpeg_binding->libvmaf_feature) != features.end();
+    return metric.has_switch() && options.switches.on(metric);
 }
 
 }  // namespace
@@ -182,19 +175,20 @@ bool VmafOptions::on_gpu_chosen(std::string_view key) const {
 
 void VmafOptions::set_metric_enabled(std::string_view key, bool enabled) {
     const MetricDefinition& metric = metric_definition(key);
-    if (!metric.ffmpeg_binding) {
+    if (!metric.has_switch()) {
         throw std::invalid_argument("metric '" + std::string(key) + "' is not provided by the FFmpeg options backend");
     }
-    if (metric.has_switch()) {
-        switches.set(metric, enabled);
-        return;
+    switches.set(metric, enabled);
+}
+
+std::vector<std::string> VmafOptions::libvmaf_features() const {
+    std::vector<std::string> features;
+    for (const MetricDefinition& metric : metrics()) {
+        if (metric.has_switch() && !metric.ffmpeg_binding->libvmaf_feature.empty() && switches.on(metric)) {
+            features.emplace_back(metric.ffmpeg_binding->libvmaf_feature);
+        }
     }
-    const std::string feature(metric.ffmpeg_binding->libvmaf_feature);
-    if (!enabled) {
-        extra_features.erase(std::remove(extra_features.begin(), extra_features.end(), feature), extra_features.end());
-    } else if (std::find(extra_features.begin(), extra_features.end(), feature) == extra_features.end()) {
-        extra_features.push_back(feature);
-    }
+    return features;
 }
 
 VmafOptions VmafOptions::with_only(const std::function<bool(const std::string& key)>& wanted) const {

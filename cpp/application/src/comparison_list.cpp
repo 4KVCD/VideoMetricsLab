@@ -69,7 +69,6 @@ std::optional<ComparisonEntry> cvvdp_display_entry(const ComparisonEntry& entry,
     for (const std::string_view key : switched_metrics()) {
         other.options.set_metric_enabled(key, false);
     }
-    other.options.extra_features.clear();
     other.metrics = {"cvvdp"};
     return other;
 }
