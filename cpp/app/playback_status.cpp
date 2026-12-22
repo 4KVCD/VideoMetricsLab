@@ -28,7 +28,7 @@ QStringList decoding_parts(const NativeDecoding& decoding, const QString& side) 
         QString::fromUtf8("%1\xC3\x97%2 %3")
             .arg(decoding.width)
             .arg(decoding.height)
-            .arg(decoding.ten_bit ? QStringLiteral("P010_10LE") : QStringLiteral("NV12")),
+            .arg(decoding.pixel_format),
         QStringLiteral("memory:") + decoding.memory,
         decoding.gpu ? QStringLiteral("%1 GPU: %2 %3").arg(side, *decoding.gpu, decoding.decoder)
                      : QStringLiteral("%1 software: %2").arg(side, decoding.decoder)};

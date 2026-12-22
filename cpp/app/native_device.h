@@ -84,6 +84,8 @@ public:
     // FFmpeg 9.0.2 does not flush VideoToolbox's internal reference list.
     static constexpr bool keeps_references = true;
     static constexpr bool warm_prores = true;
+    // Zero for a surface the Metal presenter cannot sample.
+    static int picture_depth(PixelBuffer picture);
     // Synchronizes texture cache, scaler, and presenter work.
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const { return false; }

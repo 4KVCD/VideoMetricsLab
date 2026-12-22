@@ -22,7 +22,7 @@ struct NativeDecoding {
 
     int width = 0;
     int height = 0;
-    bool ten_bit = false;
+    QString pixel_format = QStringLiteral("NV12");
     QString memory;              // Surface type, e.g. "D3D11Memory" or "IOSurface".
     std::optional<QString> gpu;  // Hardware backend ("d3d11va"/"videotoolbox"), or nullopt for software.
     QString decoder;             // Decoder name (e.g. "h264", "libdav1d", "splot").

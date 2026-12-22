@@ -12,8 +12,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <future>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -75,7 +75,14 @@ bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pic
     }
 }
 
+bool supported_prores(AVPixelFormat format) {
+    return format == AV_PIX_FMT_YUV422P10LE || format == AV_PIX_FMT_YUV444P12LE ||
+           format == AV_PIX_FMT_YUVA444P12LE;
+}
+
 #ifdef _WIN32
+bool ready_prores(const AVFrame*) { return false; }
+
 // Compute HEVC MaxDpbSize from level and coded picture size (H.265 Annex A.4.2),
 // defaulting to the standard maximum (16) if level is unknown or exceeded.
 int hevc_buffered_pictures(const AVCodecContext& context) {
@@ -331,6 +338,14 @@ private:
     RECT source_{};
 };
 #else
+bool ready_prores(const AVFrame* frame) {
+    if (frame->format != AV_PIX_FMT_VIDEOTOOLBOX || !frame->data[3]) {
+        return false;
+    }
+    const auto picture = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
+    return NativeDevice::picture_depth(picture) > 8;
+}
+
 // FFmpeg get_format callback on macOS: select VideoToolbox for supported YUV
 // formats the Metal presenter supports, or return AV_PIX_FMT_NONE for software fallback.
 AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* formats) {
@@ -338,7 +353,7 @@ AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* 
     const bool drawn = software == AV_PIX_FMT_YUV420P || software == AV_PIX_FMT_YUVJ420P ||
                        software == AV_PIX_FMT_YUV420P10LE || software == AV_PIX_FMT_NV12 ||
                        software == AV_PIX_FMT_P010LE ||
-                       (context->codec_id == AV_CODEC_ID_PRORES && software == AV_PIX_FMT_YUV422P10LE);
+                       (context->codec_id == AV_CODEC_ID_PRORES && supported_prores(software));
     for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
         if (*format == AV_PIX_FMT_VIDEOTOOLBOX && drawn) {
             return *format;
@@ -655,7 +670,7 @@ struct FfmpegNativeVideo::Decoding {
                     const bool ready = picture && avcodec_open2(next.get(), next->codec, nullptr) >= 0 &&
                                        avcodec_send_packet(next.get(), sample.get()) >= 0 &&
                                        avcodec_receive_frame(next.get(), picture) >= 0 &&
-                                       picture->format == AV_PIX_FMT_VIDEOTOOLBOX;
+                                       ready_prores(picture);
                     av_frame_free(&picture);
                     if (!ready) {
                         return {};
@@ -1810,12 +1825,9 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
 #else
         // Reference the VideoToolbox CVPixelBuffer via a cloned AVFrame.
         made->picture = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
-        const OSType layout = CVPixelBufferGetPixelFormatType(made->picture);
-        made->ten_bit = layout == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-                        layout == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange ||
-                        layout == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange ||
-                        layout == kCVPixelFormatType_422YpCbCr10BiPlanarFullRange;
-        if (CVPixelBufferGetPlaneCount(made->picture) != 2) {
+        const int depth = NativeDevice::picture_depth(made->picture);
+        made->ten_bit = depth > 8;
+        if (!depth) {
             return false;
         }
 #endif
@@ -1838,7 +1850,7 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
         scale_down(frame, *made);
     }
     // MOV headers may not identify the pixel format until the first decode.
-    if (decoding_->start_prores_hardware && frame->format != AV_PIX_FMT_YUV422P10LE) {
+    if (decoding_->start_prores_hardware && !supported_prores(static_cast<AVPixelFormat>(frame->format))) {
         decoding_->start_prores_hardware = false;
     }
     report(*made);
@@ -1974,16 +1986,26 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
         return;
     }
     reported_ = true;
+    QString pixel_format = made.ten_bit ? QStringLiteral("P010_10LE") : QStringLiteral("NV12");
 #ifdef _WIN32
     const QString memory = QStringLiteral("D3D11Memory");
     const QString gpu_decoder = QStringLiteral("d3d11va");
 #else
+    // Report the surface after optional scaling, which can produce P010.
+    switch (CVPixelBufferGetPixelFormatType(made.picture)) {
+        case kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange:
+        case kCVPixelFormatType_422YpCbCr10BiPlanarFullRange: pixel_format = QStringLiteral("P210_10LE"); break;
+        case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
+        case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange: pixel_format = QStringLiteral("P410_10LE"); break;
+        case kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange: pixel_format = QStringLiteral("P416_16LE"); break;
+        default: break;
+    }
     const QString memory = QStringLiteral("IOSurface");
     const QString gpu_decoder = QStringLiteral("videotoolbox");
 #endif
     mailbox_.say_decoding({.width = made.width,
                            .height = made.height,
-                           .ten_bit = made.ten_bit,
+                           .pixel_format = pixel_format,
                            .memory = memory,
                            .gpu = decoding_->hardware ? std::optional(gpu_decoder) : std::nullopt,
                            .decoder = QString::fromStdString(decoding_->codec_name),

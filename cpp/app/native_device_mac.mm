@@ -186,6 +186,11 @@ std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBu
     case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
     case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
         return std::pair(MTLPixelFormatR8Unorm, MTLPixelFormatRG8Unorm);
+    // ProRes 4444's 12-bit pictures arrive as full-resolution 16-bit
+    // luma and interleaved chroma (sv44). Sample both without truncation.
+    case kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange:
+    case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
+    case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange:
     case kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange:
     case kCVPixelFormatType_422YpCbCr10BiPlanarFullRange:
     case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
@@ -353,6 +358,20 @@ HeldPixelBuffer NativeDevice::take_buffer(int width, int height, bool ten_bit) {
     return HeldPixelBuffer(buffer, [](PixelBuffer held) { CVPixelBufferRelease(held); });
 }
 
+int NativeDevice::picture_depth(PixelBuffer picture) {
+    if (!picture || CVPixelBufferGetPlaneCount(picture) != 2) {
+        return 0;
+    }
+    const auto formats = plane_formats(picture);
+    if (!formats) {
+        return 0;
+    }
+    if (CVPixelBufferGetPixelFormatType(picture) == kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange) {
+        return 16;
+    }
+    return formats->first == MTLPixelFormatR16Unorm ? 10 : 8;
+}
+
 HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4>& crop, std::pair<int, int> size) {
     // Decoder threads lack an outer autorelease pool; wrap Metal allocations here.
     @autoreleasepool {
@@ -411,7 +430,7 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
                 release_held();
                 return nullptr;
             }
-            // Input chroma may be 420 or 422. Crop coordinates use luma pixels.
+            // Input chroma may be 420, 422 or 444. Crop coordinates use luma pixels.
             const float sx = CVPixelBufferGetWidthOfPlane(picture, plane) < CVPixelBufferGetWidthOfPlane(picture, 0)
                                  ? 2.0f : 1.0f;
             const float sy = CVPixelBufferGetHeightOfPlane(picture, plane) < CVPixelBufferGetHeightOfPlane(picture, 0)

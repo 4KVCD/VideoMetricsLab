@@ -1088,7 +1088,9 @@ TEST_F(FramePanelTest, AdvancedInfoIsAPanelToSelectAndCopy) {
     EXPECT_TRUE(text->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
 
     status.playing = true;
+    status.test->pixel_format = QStringLiteral("P416_16LE");
     playback_status(*panel, status);  // changed while open
+    EXPECT_TRUE(info->text().contains("P416_16LE"));
     EXPECT_TRUE(info->text().startsWith("Playing\n")) << info->text().toStdString();
     const QString kept = QApplication::clipboard()->text();  // the developer's, put back after
     info->copy_button()->click();
