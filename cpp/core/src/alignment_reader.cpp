@@ -154,8 +154,8 @@ private:
                                         const std::string& decoder, const ReadSize& size,
                                         const std::function<bool(const Fingerprints&)>& enough,
                                         const std::function<void(double)>& progress, const CancelToken& cancel);
-    std::vector<Fingerprints> read_merged(const std::vector<FrameRun>& runs, const std::string& decoder,
-                                          const ReadSize& size,
+    std::vector<Fingerprints> read_merged(std::vector<FrameRun>& runs, const std::string& decoder,
+                                          const ReadSize& size, const FrameSpan& tail,
                                           const std::function<bool(const Fingerprints&)>& enough,
                                           const std::function<void(double)>& progress, const CancelToken& cancel);
     std::optional<RangeSeek> proved_seek(long long first, const std::string& decoder, const CancelToken& cancel);
@@ -217,10 +217,23 @@ std::vector<Fingerprints> VideoReads::read_runs(const std::vector<FrameRun>& run
     return prints.take(ended && !prints.stopped());
 }
 
+std::vector<FrameRun> merged_runs(std::vector<FrameRun> merged) {
+    std::ranges::sort(merged, {}, &FrameRun::first);
+    std::vector<FrameRun> runs;
+    for (const FrameRun& run : merged) {
+        if (!runs.empty() && run.first <= runs.back().end) {
+            runs.back().end = std::max(runs.back().end, run.end);
+        } else {
+            runs.push_back(run);
+        }
+    }
+    return runs;
+}
+
 // Executes `runs` on `decoder`, grouping seekable runs (or one per FFmpeg) and
 // combining unseekable runs into a single pass from frame 0.
-std::vector<Fingerprints> VideoReads::read_merged(const std::vector<FrameRun>& runs, const std::string& decoder,
-                                                  const ReadSize& size,
+std::vector<Fingerprints> VideoReads::read_merged(std::vector<FrameRun>& runs, const std::string& decoder,
+                                                  const ReadSize& size, const FrameSpan& tail,
                                                   const std::function<bool(const Fingerprints&)>& enough,
                                                   const std::function<void(double)>& progress,
                                                   const CancelToken& cancel) {
@@ -254,6 +267,18 @@ std::vector<Fingerprints> VideoReads::read_merged(const std::vector<FrameRun>& r
         throw WholeReadNeeded(platform::path_text(video_.info.path.filename()) +
                               " can't be read from the middle, so lining it up means decoding it from its "
                               "start, and reading whole videos to line them up is turned off");
+    }
+    // A timestamp gap can put the estimated end past EOF. Retain the
+    // backup window only on a pass that already decodes through it.
+    // Merge it with any overlapping middle checks before feeding the decoder.
+    if (whole_reads_ && !enough && tail.lookbehind > 0 && video_.info.nb_frames <= 0 &&
+        from_start.size() == runs.size() && tail.first > 0) {
+        auto expanded = runs;
+        expanded.push_back({std::max(0LL, tail.first - tail.lookbehind), tail.first});
+        expanded = merged_runs(std::move(expanded));
+        auto result = read_runs(expanded, std::nullopt, decoder, size, enough, progress, cancel);
+        runs = std::move(expanded);  // Only publish after success, so retries still prove the original seeks.
+        return result;
     }
     if (!from_start.empty()) {
         passes.push_back({from_start, std::nullopt});
@@ -313,16 +338,7 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
         }
         return kept;
     }
-    std::vector<FrameRun> merged = asked;
-    std::ranges::sort(merged, {}, &FrameRun::first);
-    std::vector<FrameRun> runs;
-    for (const FrameRun& run : merged) {
-        if (!runs.empty() && run.first <= runs.back().end) {
-            runs.back().end = std::max(runs.back().end, run.end);
-        } else {
-            runs.push_back(run);
-        }
-    }
+    std::vector<FrameRun> runs = merged_runs(asked);
     std::vector<Fingerprints> read;
     double furthest = 0;  // keep progress monotonic across decoder/seek retries
     const std::function<void(double)> onward = [&](double share) {
@@ -334,7 +350,7 @@ std::vector<Fingerprints> VideoReads::read(const std::vector<FrameSpan>& spans, 
     while (true) {
         const std::size_t tried = decoder_;
         try {
-            read = read_merged(runs, decoders_[tried], read_size(width, height), enough_of_one, onward,
+            read = read_merged(runs, decoders_[tried], read_size(width, height), spans.front(), enough_of_one, onward,
                                cancel);
             break;
         } catch (const Cancelled&) {

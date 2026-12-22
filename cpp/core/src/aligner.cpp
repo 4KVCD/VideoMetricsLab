@@ -327,7 +327,7 @@ WindowMatch Aligner::end_chain(const CancelToken& end_cancel) {
     const long long end_reach = 4 * (window_ + skip_);
     long long first = std::max(0LL, shorter_ - window_ - skip_);
     const long long end_frames = test_frames_ > shorter_ ? std::max(1LL, shorter_ - first) : end_reach;
-    std::vector<FrameSpan> spans{{first, end_frames}};
+    std::vector<FrameSpan> spans{{first, end_frames, window_ + skip_}};
     std::vector<std::pair<std::string, long long>> middles;
     for (const double share : options_.interior_probes) {
         const long long t0 = test_lo_ + std::llround(share * static_cast<double>(shorter_ - test_lo_));

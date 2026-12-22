@@ -46,6 +46,8 @@ using FingerprintReader = std::function<Fingerprints(
 struct FrameSpan {
     long long first = 0;
     long long max_frames = 0;
+    // Optional earlier frames to cache only when decoding through them anyway.
+    long long lookbehind = 0;
 };
 using FingerprintSpansReader = std::function<std::vector<Fingerprints>(
     AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
