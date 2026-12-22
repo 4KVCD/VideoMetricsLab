@@ -1,10 +1,12 @@
 #include "vml/av2_probe.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "av2/splot_api.h"
 #include "vml/av2_stream.h"
@@ -105,24 +107,48 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
     return json;
 }
 
+// Whether every packet time falls on one of evenly spaced pictures, the last packet's being number `pictures`: within
+// one tick (container times are rounded to ticks) and less than a quarter of a picture (a tick can be a whole one).
+bool evenly_spaced(std::span<const long long> packet_times, long long pictures) {
+    const double first = static_cast<double>(packet_times.front());
+    const double span = static_cast<double>(packet_times.back()) - first;
+    const double count = static_cast<double>(pictures);
+    return std::ranges::all_of(packet_times, [&](long long time) {
+        // Scaled by `count`, so that a picture lasts `span`, a tick `count`, and all are whole numbers.
+        const double off = std::abs(std::remainder((static_cast<double>(time) - first) * count, span));
+        return off <= count && 4 * off < span;
+    });
+}
+
 }  // namespace
 
 bool is_av2_file(const std::filesystem::path& path) { return av2::container_of(path).has_value(); }
+
+long long pictures_before_last_packet(std::span<const long long> packet_times, long long decoded) {
+    constexpr long long most_waiting = 16;  // AV2 keeps at most 16 reference pictures
+    if (packet_times.empty() || packet_times.back() <= packet_times.front()) {
+        return decoded;
+    }
+    for (long long pictures = decoded; pictures >= std::max(1LL, decoded - most_waiting); pictures--) {
+        if (evenly_spaced(packet_times, pictures)) {
+            return pictures;
+        }
+    }
+    return decoded;
+}
 
 nlohmann::json av2_probe_task(const nlohmann::json& request) {
     const std::filesystem::path path = platform::path_from_text(request.at("path").get<std::string>());
     av2::Reader reader(path, av2::Payloads::skipped);
     nlohmann::json result = first_picture(path);
     // Derive frame rate from container PTS span between frame 0 and the last
-    // closed-loop keyframe (where reorder buffers are flushed), else the last frame.
-    long long units = 0, first_pts = 0, last_start = 0, last_pts = 0, key_start = 0, key_pts = 0;
+    // closed-loop keyframe (where reorder buffers are flushed), else the last packet.
+    long long units = 0, last_start = 0, key_start = 0, key_pts = 0;
+    std::vector<long long> packet_times;
     while (std::optional<av2::TemporalUnit> unit = reader.next()) {
         if (unit->index == 0) {
-            if (units == 0) {
-                first_pts = unit->container_pts;
-            }
             last_start = unit->number;
-            last_pts = unit->container_pts;
+            packet_times.push_back(unit->container_pts);
             if (unit->kind.closed_key && unit->number > 0) {
                 key_start = unit->number;
                 key_pts = unit->container_pts;
@@ -136,7 +162,9 @@ nlohmann::json av2_probe_task(const nlohmann::json& request) {
                                                                            : "obu";
     result["frames"] = units;
     result["time_base"] = {base.numerator, base.denominator};
-    result["rate_pictures"] = key_start > 0 ? key_start : last_start;
+    const long long first_pts = units > 0 ? packet_times.front() : 0;
+    const long long last_pts = units > 0 ? packet_times.back() : 0;
+    result["rate_pictures"] = key_start > 0 ? key_start : pictures_before_last_packet(packet_times, last_start);
     result["rate_ticks"] = (key_start > 0 ? key_pts : last_pts) - first_pts;
     return result;
 }

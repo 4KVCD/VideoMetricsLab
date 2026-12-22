@@ -2,10 +2,11 @@
 // temporal units, in AOM's IVF and in WebM (two of them in one frame or
 // block, as avmenc writes them) and as a Section 5 stream; the display
 // times of the decoder's pictures (av2/display_order.h); where splot's
-// pictures start (av2/splot_api.h); and the probe's refusal where splot is
-// not bundled (av2_probe.h).
+// pictures start (av2/splot_api.h); and the probe's frame rate and its
+// refusal where splot is not bundled (av2_probe.h).
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>
@@ -405,6 +406,26 @@ TEST(Av2Stream, SplotsPicturesSayTheirColour) {
     EXPECT_FALSE(splot_says_colour(SplotColor{2, 2, 2, 0}));
     EXPECT_TRUE(splot_says_colour(SplotColor{2, 2, 2, 1}));
     EXPECT_TRUE(splot_says_colour(SplotColor{9, 16, 9, 0}));
+}
+
+// The frame rate comes from the picture the last packet shows: a stream can end
+// with pictures decoded before it and shown after it, without packets of their own.
+TEST(Av2Stream, ThePicturesBeforeTheLastPacketAreCountedAsShown) {
+    // SVT-AV2's packets: picture 0, then one for every second picture.
+    const auto packets = [](long long last, double ticks) {
+        std::vector<long long> times{0};
+        for (long long picture = 1; picture <= last; picture += 2) {
+            times.push_back(std::llround(static_cast<double>(picture) * ticks));
+        }
+        return times;
+    };
+    for (const double ticks : {1.0, 1000.0 / 24}) {  // IVF's at one a picture; Matroska's rounded milliseconds
+        EXPECT_EQ(pictures_before_last_packet(packets(31, ticks), 32), 31) << ticks;  // 33 pictures, the last waiting
+        EXPECT_EQ(pictures_before_last_packet(packets(47, ticks), 47), 47) << ticks;  // 48, none waiting
+    }
+    EXPECT_EQ(pictures_before_last_packet(std::vector<long long>{0, 1, 3, 4}, 5), 4);  // 5 is a quarter picture off
+    EXPECT_EQ(pictures_before_last_packet(std::vector<long long>{0, 40, 97, 130, 211, 240}, 5), 5);  // variable rate
+    EXPECT_EQ(pictures_before_last_packet(std::vector<long long>{0}, 0), 0);
 }
 
 // Where splot is not bundled, an AV2 video is refused by that name,

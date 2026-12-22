@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <span>
 
 #include <nlohmann/json.hpp>
 
@@ -20,6 +21,12 @@ VideoInfo probe_av2(const std::filesystem::path& path, const CancelToken& cancel
 
 // Isolated child-process handler for task "av2-probe" (`{"path"}` -> metadata JSON).
 nlohmann::json av2_probe_task(const nlohmann::json& request);
+
+// Returns how many pictures are shown before the last packet's first one. `packet_times` are the packets' container
+// times, in order; `decoded` is how many pictures were decoded before the last packet, which is more where a stream
+// ends with pictures decoded early and shown without a packet of their own. Returns `decoded` where no count fits
+// evenly spaced pictures (variable frame rate).
+long long pictures_before_last_packet(std::span<const long long> packet_times, long long decoded);
 
 // Converts `av2_probe_task()` JSON output into a VideoInfo.
 VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json& result);
