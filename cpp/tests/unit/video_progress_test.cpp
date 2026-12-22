@@ -289,8 +289,7 @@ TEST(VideoProgress, TheWaitForTheGpusProgramsIsInNoFps) {
 }
 
 // A slow metric on the CPU (4 s per frame) has no measured FPS until two post-startup
-// samples span at least 0.5 s (frame 3), and then shows its measured pace; once ended,
-// VideoProgress retains that pace for finished-pass reporting.
+// samples span at least 0.5 s (frame 3), and then shows its measured pace.
 TEST(VideoProgress, ASlowMetricOnTheCpuShowsMeasuredFps) {
     Played run(480);
     run.takes(cpu_task);
@@ -301,8 +300,6 @@ TEST(VideoProgress, ASlowMetricOnTheCpuShowsMeasuredFps) {
     run.plays(cpu_task, 2, 3, 480, 0.25);
     EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
     run.plays(cpu_task, 3, 4, 480, 0.25);
-    EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
-    run.ends(cpu_task);
     EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
 }
 

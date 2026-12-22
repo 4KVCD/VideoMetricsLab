@@ -74,6 +74,8 @@ public:
     void decodes(std::size_t task, const std::optional<HardwareDecoding>& decoding);
     // Marks `keys` done while the task continues running other metrics.
     void made(std::size_t task, const std::vector<std::string>& keys);
+    // Gives `task`'s active passes the FPS of their saved timing (PassTiming::fps); told just before they end.
+    void timed(std::size_t task, double fps);
     // Finalizes `task`, setting each metric's outcome via `came_out`.
     void ends(std::size_t task, const std::function<MetricEnd(const std::string& key)>& came_out);
     // Transfers `keys` permanently to a new pass in task `other` (which had none) due to `why`.

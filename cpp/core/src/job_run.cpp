@@ -1223,6 +1223,7 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     if (!pass) {
         return;
     }
+    tell_state([&](StateWriter& video) { video.timed(task, pass->fps); });
     pass->task = plan_[task].kind;
     // Attribute the pass to GPU unless it fell back to CPU, or if every metric in a CPU-route task ran on GPU.
     const std::vector<std::string>& keys = pass->metric_keys;

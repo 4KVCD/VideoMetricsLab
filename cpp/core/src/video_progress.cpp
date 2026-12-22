@@ -223,22 +223,7 @@ void VideoProgress::work_out(VideoState& state, double now) {
     note_counts(state, now);
     for (PassState& pass : state.passes) {
         if (pass.under_way()) {
-            pass.fps = fps_to_show(pass);
-            if (pass.fps > 0.0) {
-                played_[pass.id].last_fps = pass.fps;
-            }
-        } else if (pass.phase == PassPhase::ended) {
-            if (const auto found = played_.find(pass.id); found != played_.end()) {
-                double fps = found->second.last_fps;
-                if (fps == 0.0 && found->second.counts.size() >= 2) {
-                    const Count& first = found->second.counts.front();
-                    const Count& last = found->second.counts.back();
-                    if (last.at > first.at) {
-                        fps = static_cast<double>(last.frames - first.frames) / (last.at - first.at);
-                    }
-                }
-                pass.fps = fps;
-            }
+            pass.fps = fps_to_show(pass);  // An ended pass keeps its timing's (StateWriter::timed).
         }
     }
     const std::optional<Rest> rest = longest_chain(state);

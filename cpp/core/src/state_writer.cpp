@@ -496,6 +496,13 @@ void StateWriter::made(std::size_t task, const std::vector<std::string>& keys) {
     changed();
 }
 
+void StateWriter::timed(std::size_t task, double fps) {
+    for (const int id : tasks_[task].now) {
+        pass(id).fps = fps;
+    }
+    changed();
+}
+
 void StateWriter::ends(std::size_t task, const std::function<MetricEnd(const std::string& key)>& came_out) {
     Task& own = tasks_[task];
     own.now.clear();

@@ -837,6 +837,8 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     RunEvents events = reported.events();
     std::vector<RunFacts> facts;
     events.job_facts = [&facts](std::size_t, const RunFacts& sent) { facts.push_back(sent); };
+    VideoState shown;
+    events.video_state = [&shown](std::size_t, const VideoState& state) { shown = state; };
     const HardwareDecoding decode{"cuda", std::nullopt};
     run_jobs(
         {job}, events,
@@ -886,6 +888,10 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
         *cpu,
         (PassTiming{
             TaskKind::ffmpeg, {"psnr", "xpsnr"}, Device::cpu, 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}}));
+    // Its last progress says that speed too, though two reports are too few to measure one from.
+    EXPECT_TRUE(std::any_of(shown.passes.begin(), shown.passes.end(), [](const PassState& pass) {
+        return pass.phase == PassPhase::ended && pass.frames == 40 && pass.fps == 24.0;
+    }));
     nlohmann::ordered_json entry;
     add_video_record(entry, &video, nullptr, "");
     const auto planned = std::find_if(entry["decode_plan"].begin(), entry["decode_plan"].end(),

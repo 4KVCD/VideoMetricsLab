@@ -68,7 +68,7 @@ struct PassState {
     long long frames = 0;                        // frames scored in this attempt
     std::optional<long long> length{};           // expected total frames; nullopt if unknown
     bool past_length = false;                    // true if stream exceeded `length`
-    double fps = 0.0;                            // recent scoring throughput; 0 if unknown
+    double fps = 0.0;                            // recent speed; the whole attempt's once ended; 0 if unknown
     std::optional<HardwareDecoding> decoding{};  // active decode plan once reported
 
     bool under_way() const { return phase != PassPhase::queued && phase != PassPhase::ended; }

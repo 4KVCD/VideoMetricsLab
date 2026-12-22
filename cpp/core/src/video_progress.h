@@ -50,7 +50,6 @@ private:
         Count first{};               // Second sample (excludes initial decoder startup)
         std::deque<Count> counts;
         std::optional<double> pace_before;  // Seconds/frame carried over from the prior attempt
-        double last_fps = 0.0;              // Most recent measured FPS (retained for ended passes)
     };
     // Remaining time estimate for a pass or dependency chain.
     struct Rest {
