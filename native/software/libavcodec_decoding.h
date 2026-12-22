@@ -231,7 +231,11 @@ bool decodes_with_vulkan(const Params &p, std::string &why) {
 bool decodes_with_videotoolbox(const Params &p, std::string &why) {
 #ifdef __APPLE__
     if (!hardware_bound(why)) return false;
-    if (!videotoolbox_decoder_name(p.codec) || !vt_hardware_decodes(p.codec)) {
+    const bool supported = p.codec == CODEC_PRORES && p.bit_depth == 12
+                               ? VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444) ||
+                                     VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444XQ)
+                               : vt_hardware_decodes(p.codec);
+    if (!videotoolbox_decoder_name(p.codec) || !supported) {
         why = "this Mac's VideoToolbox does not decode this codec";
         return false;
     }
@@ -371,14 +375,17 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
 }
 
 #ifdef __APPLE__
-// Downloads an unscaled 4:2:0 VideoToolbox NV12/P010 frame directly into `host`.
+// Downloads an unscaled VideoToolbox NV12/P010/P416 frame directly into `host`.
 static int download_videotoolbox(Decoder *d, Slot &held, uint8_t *host) {
     const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(held.frame->data[3]));
     if (!planes.ok()) {
         d->fail(VT_UNREADABLE);
         return NVF_ERROR;
     }
-    convert_frame(d->params, planes.y, planes.uv, planes.pitch, true, host);
+    if (d->params.shift == 4)
+        vt_pack12(d->params, planes, reinterpret_cast<uint16_t *>(host));
+    else
+        convert_frame(d->params, planes.y, planes.uv, planes.pitch, true, host);
     return 0;
 }
 #endif

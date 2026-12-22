@@ -784,7 +784,7 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
 }
 
 // ProRes's 10-bit 4:2:2 is decoded here, by the software decoder or Apple's: handed back 4:2:0, or as it is for Vship. Its
-// 12-bit 4:4:4 and a crop that cuts a 4:2:2 picture's odd rows are FFmpeg's.
+// 12-bit 4:4:4 needs a matching output mode. Odd 4:2:2 crops still need FFmpeg.
 TEST(GpuFrames, ProResIsDecodedHere) {
     VideoInfo info;
     info.path = "film.mov";
@@ -808,6 +808,16 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     EXPECT_THROW(plan_decode(info, CropBox{0, 141, 1920, 798}), GpuDecodeUnavailableError);
     info.pix_fmt = "yuv444p12le";
     EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+    info.profile = "4444";
+    const DecodePlan twelve = plan_decode(info, std::nullopt, 4, true);
+    EXPECT_EQ(twelve.bit_depth, 12);
+    EXPECT_EQ(twelve.frame_bytes(), luma);
+    EXPECT_FALSE(twelve.makes_chroma());
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4, true, std::pair(1280, 720)), GpuDecodeUnavailableError);
+    info.profile = "XQ";
+    const DecodePlan full = plan_decode(info, std::nullopt, 4, false, std::nullopt, "bicubic", true);
+    EXPECT_EQ(full.frame_bytes(), luma * 3);
+    EXPECT_FALSE(full.makes_chroma());
 }
 
 // Every codec's 4:2:2 and 4:4:4 at 8 and 10 bits is decoded here, on the CPU or where a GPU takes it; not RGB in

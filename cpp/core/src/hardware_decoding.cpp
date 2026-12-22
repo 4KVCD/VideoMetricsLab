@@ -111,8 +111,7 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     return decodes(capabilities, candidate, codec) ? candidate : std::nullopt;
 }
 
-// ProRes 4444 needs FFmpeg's 16-bit VideoToolbox surface. The in-app
-// scoring decoder only handles 8- and 10-bit pictures.
+// Both the in-app decoder and the FFmpeg fallback read a 16-bit VideoToolbox surface.
 bool prores_4444_format(const std::string& format) {
     return format == "yuv444p12le" || format == "yuva444p12le";
 }

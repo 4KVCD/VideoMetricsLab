@@ -303,7 +303,23 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 // Shared opener for software, VideoToolbox, and Vulkan decoders.
 static void *open_decoder(const Params *params, const StreamFormat &format, Engine engine, char *error,
                           int error_size) {
-    if (const char *problem = params_problem(*params, true)) {
+    // Validate the extra 12-bit output mode here only. Other backends
+    // keep their existing 8/10-bit ABI and scaler constraints.
+    Params checked = *params;
+    if (params->shift == 4 && engine == Engine::videotoolbox) {
+        const bool prores = params->codec == CODEC_PRORES && params->bit_depth == 12 &&
+                            format.chroma == CHROMA_444 && (params->luma_only || format.out_chroma == CHROMA_444);
+        const bool partner = params->luma_only && format.chroma == CHROMA_420 &&
+                             ((params->bit_depth == 8 && params->widen == WIDEN_SHIFT) ||
+                              (params->bit_depth == 10 && !params->widen));
+        if ((!prores && !partner) || is_scaled(*params)) {
+            copy_text(error, error_size, "unsupported 12-bit VideoToolbox conversion");
+            return nullptr;
+        }
+        checked.shift = 0;
+        if (prores) checked.bit_depth = 10;
+    }
+    if (const char *problem = params_problem(checked, true)) {
         copy_text(error, error_size, problem);
         return nullptr;
     }
@@ -337,7 +353,9 @@ static bool takes_layout(Engine engine, int codec, int bit_depth, int chroma) {
     if (chroma == CHROMA_420) return true;
     if (chroma != CHROMA_422 && chroma != CHROMA_444) return false;
     if (!decodes_on_gpu(engine)) return true;
-    if (codec == CODEC_PRORES) return chroma == CHROMA_422 && bit_depth == 10;
+    if (codec == CODEC_PRORES)
+        return (chroma == CHROMA_422 && bit_depth == 10) ||
+               (engine == Engine::videotoolbox && chroma == CHROMA_444 && bit_depth == 12);
     return engine == Engine::videotoolbox && codec == CODEC_HEVC;
 }
 
@@ -447,7 +465,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
         return 0;
     }
 #ifdef __APPLE__
-    if (d->engine == Engine::videotoolbox && d->format.chroma == CHROMA_420)
+    if (d->engine == Engine::videotoolbox && (d->format.chroma == CHROMA_420 || d->params.shift == 4))
         return download_videotoolbox(d, *held, out);
 #endif
 #ifdef _WIN32
@@ -607,6 +625,15 @@ NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, 
 // Like `nvf_supports_videotoolbox`, additionally checking `chroma` via `takes_layout`.
 NVF_API int nvf_supports_videotoolbox_stream(int device, int codec, int bit_depth, int chroma, int width, int height,
                                              char *error, int error_size) {
+    if (codec == CODEC_PRORES && chroma == CHROMA_444 && bit_depth == 12 && width > 0 && height > 0) {
+        Params p{};
+        p.codec = codec;
+        p.bit_depth = bit_depth;
+        std::string why;
+        if (decodes_with_videotoolbox(p, why)) return 1;
+        copy_text(error, error_size, why);
+        return 0;
+    }
     if (takes_layout(Engine::videotoolbox, codec, bit_depth, chroma))
         return nvf_supports_videotoolbox(device, codec, bit_depth, width, height, error, error_size);
     copy_text(error, error_size, "VideoToolbox's decoding here takes 4:2:2 and 4:4:4 of H.265, and ProRes 422");

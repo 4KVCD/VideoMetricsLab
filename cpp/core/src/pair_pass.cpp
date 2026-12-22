@@ -10,6 +10,7 @@
 #include <future>
 
 #include "vml/app_log.h"
+#include "vml/gpu_decoders.h"
 #include "vml/number_format.h"
 #include "vml/run_status.h"
 
@@ -33,12 +34,18 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
                                   const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
                                   int bit_depth, bool luma_only, const std::string& scale_algorithm,
                                   const std::pair<std::string, std::string>& decoders) {
+    const bool twelve = bit_depth == 12;
+    if (twelve && (!luma_only || decoders.first != apple_decoder || decoders.second != apple_decoder)) {
+        throw GpuDecodeUnavailableError("FFmpeg converts this 12-bit pair");
+    }
     std::vector<DecodePlan> plans;
     for (const bool test_video : {true, false}) {
         const VideoInfo& info = test_video ? distorted : source;
         DecodePlan plan =
-            plan_decode(info, test_video ? distorted_crop : source_crop, 6, luma_only, size, scale_algorithm);
-        widen_to(plan, info, bit_depth);
+            plan_decode(info, test_video ? distorted_crop : source_crop, twelve ? 4 : 6, luma_only, size, scale_algorithm);
+        if (!twelve || plan.bit_depth == 8) {
+            widen_to(plan, info, bit_depth);
+        }
         const auto [supported, refusal] = decoder_supports(0, plan, test_video ? decoders.second : decoders.first);
         if (!supported) {
             throw GpuDecodeUnavailableError(refusal);

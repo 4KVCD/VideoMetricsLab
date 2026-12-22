@@ -497,7 +497,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
     // Without a Vship request there is no Vship device probe. The Vulkan
-    // engine can still consume native frames. The 12-bit pass uses pipes.
+    // engine can still consume native frames. 12-bit passes keep separate metric groups.
     const bool engine_only = vship.metric_keys.empty() && !engines.metric_keys.empty();
     gpu.feeds_vship = context.depth <= 10 && inputs.share_vship && (inputs.gpu.vship_beside || engine_only);
     return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),

@@ -401,6 +401,19 @@ void VulkanScorer::add(std::span<const std::uint8_t> reference, std::span<const 
     add_planes(FramePlanes{Plane{reference.data(), luma_stride_}}, FramePlanes{Plane{distorted.data(), luma_stride_}});
 }
 
+// Both piped and directly decoded 12-bit frames need CPU motion. Read
+// staging planes before commit hands their storage back to the GPU.
+static void score_cpu_features(LibvmafHandles& cpu, unsigned index, Plane reference, Plane distorted,
+                               std::ptrdiff_t row_bytes, bool adm) {
+    PooledPair pair(cpu.library, cpu.context);
+    copy_rows(reference, static_cast<std::size_t>(row_bytes), pair.reference.h[0],
+              static_cast<std::uint8_t*>(pair.reference.data[0]), pair.reference.stride[0]);
+    if (adm) {
+        fill_picture(pair.distorted, FramePlanes{distorted}, 2, {0});
+    }
+    pair.score(index);
+}
+
 void VulkanScorer::add_planes(const FramePlanes& reference, const FramePlanes& distorted) {
     const bool score = count_ % step_ == 0;
     // Format the error string only on failure to avoid per-frame allocations.
@@ -409,13 +422,7 @@ void VulkanScorer::add_planes(const FramePlanes& reference, const FramePlanes& d
         fail(engine_, "Scoring frame " + std::to_string(count_));
     }
     if (cpu_features_) {
-        PooledPair pair(cpu_features_->library, cpu_features_->context);
-        copy_rows(reference[0], static_cast<std::size_t>(luma_stride_), pair.reference.h[0],
-                  static_cast<std::uint8_t*>(pair.reference.data[0]), pair.reference.stride[0]);
-        if (score && cpu_adm_) {
-            fill_picture(pair.distorted, distorted, 2, {0});
-        }
-        pair.score(count_);
+        score_cpu_features(*cpu_features_, count_, reference[0], distorted[0], luma_stride_, score && cpu_adm_);
     }
     ++count_;
 }
@@ -443,6 +450,10 @@ void VulkanScorer::add_decoded(const std::function<void(std::uint8_t*)>& referen
     fill(reference, reference_plane);
     if (score) {
         fill(distorted, distorted_plane);
+    }
+    if (cpu_features_) {
+        score_cpu_features(*cpu_features_, count_, {reference_plane, stride}, {distorted_plane, stride},
+                           luma_stride_, score && cpu_adm_);
     }
     if (engine_.commit(context_, score ? 1 : 0) < 0) {
         fail(engine_, "Scoring frame " + std::to_string(count_));

@@ -166,7 +166,7 @@ private:
     std::unique_ptr<GpuFrameStream> native_decoder(const VideoPlan& video, const std::string& backend) {
         static const std::map<std::string, int, std::less<>> shifts{
             {"yuv420p", 0}, {"yuv420p16le", 0}, {"yuv420p10le", 6}, {"yuv422p", 0},
-            {"yuv422p10le", 6}, {"yuv444p", 0}, {"yuv444p10le", 6}};
+            {"yuv422p10le", 6}, {"yuv444p", 0}, {"yuv444p10le", 6}, {"yuv444p12le", 4}};
         std::string reason;  // Logged if falling back to FFmpeg.
         const auto shift = shifts.find(video.image.pixel_format);
         if (shift == shifts.end()) {

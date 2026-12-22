@@ -54,8 +54,8 @@ void fall_back_to_ffmpeg(const GpuDecodeFailedError& error, std::string_view fai
 
 std::optional<HardwareDecoding> other_chroma_on_the_cpu(const HardwareDecoding& decoding, const VideoInfo& source,
                                                         const VideoInfo& distorted, bool gpu_wrong) {
-    const bool of_source = decoding.source && !downloads_from_gpu(source.pix_fmt, source.width, source.height);
-    const bool of_test = decoding.distorted && !downloads_from_gpu(distorted.pix_fmt, distorted.width, distorted.height);
+    const bool of_source = decoding.source && !ffmpeg_hwaccel(decoding.source, source);
+    const bool of_test = decoding.distorted && !ffmpeg_hwaccel(decoding.distorted, distorted);
     if (!of_source && !of_test) {
         return std::nullopt;
     }

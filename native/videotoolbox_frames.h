@@ -3,13 +3,14 @@
 //
 // Driven via FFmpeg's `videotoolbox` hwaccel in the same library as software decoding so both share
 // libavcodec's process-wide log callback. VideoToolbox returns biplanar IOSurface `CVPixelBuffer`s
-// (NV12/P010, NV16/P210, NV24/P410) in unified memory, avoiding an extra GPU-to-CPU copy.
+// (NV12/P010, NV16/P210, NV24/P410/P416) in unified memory, avoiding an extra GPU-to-CPU copy.
 
 #pragma once
 
 #include <CoreVideo/CoreVideo.h>
 #include <VideoToolbox/VideoToolbox.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -53,6 +54,8 @@ struct VtFormats {
     OSType video_range, full_range;
 };
 inline VtFormats vt_formats(int chroma, int bit_depth) {
+    if (chroma == CHROMA_444 && bit_depth == 12)
+        return {kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange, kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange};
     const bool deep = bit_depth > 8;
     if (chroma == CHROMA_444)
         return deep ? VtFormats{kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange,
@@ -129,3 +132,33 @@ private:
     CVPixelBufferRef buffer_;
     bool locked_ = false;
 };
+
+// Match FFmpeg's P416 -> planar 12-bit rounding, including saturated whites.
+// A 10-bit P010 partner already has six zero low bits. NV12 widens by four.
+inline uint16_t vt_sample12(uint16_t word) {
+    return static_cast<uint16_t>(std::min((word + 8) >> 4, 4095));
+}
+
+// Directly pack the scorer's planes. VMAF reads only Y. Standalone Vship
+// reads all three planes at native 4:4:4 resolution, with a separate UV pitch.
+inline void vt_pack12(const Params &p, const VtPlanes &src, uint16_t *out) {
+    const size_t width = p.crop_w, samples = width * p.crop_h;
+    for (int row = 0; row < p.crop_h; ++row) {
+        const size_t y = p.crop_y + row;
+        const auto *line = src.y + y * src.pitch;
+        if (p.bit_depth == 8) {
+            for (size_t x = 0; x < width; ++x) out[x] = static_cast<uint16_t>(line[p.crop_x + x] << 4);
+        } else {
+            const auto *luma = reinterpret_cast<const uint16_t *>(line) + p.crop_x;
+            for (size_t x = 0; x < width; ++x) out[x] = vt_sample12(luma[x]);
+        }
+        if (!p.luma_only) {
+            const auto *uv = reinterpret_cast<const uint16_t *>(src.uv + y * src.uv_pitch) + 2 * p.crop_x;
+            for (size_t x = 0; x < width; ++x) {
+                out[samples + x] = vt_sample12(uv[2 * x]);
+                out[2 * samples + x] = vt_sample12(uv[2 * x + 1]);
+            }
+        }
+        out += width;
+    }
+}

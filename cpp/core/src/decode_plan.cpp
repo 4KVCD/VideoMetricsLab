@@ -254,7 +254,8 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
                         plan.crop_h,
                         plan.shift,
                         plan.luma_only ? 1 : 0,
-                        pool,
+                        // Two P416 slots overlap decode and scoring without retaining four 48 MB surfaces at 4K.
+                        plan.bit_depth == 12 ? std::min(pool, 2) : pool,
                         extradata.empty() ? nullptr : extradata.data(),
                         static_cast<int>(extradata.size()),
                         out_w,
@@ -301,7 +302,12 @@ std::optional<StreamFormat> stream_format(const DecodePlan& plan) {
     if (plan.chroma == ChromaLayout::yuv420) {
         return std::nullopt;
     }
-    return StreamFormat{native_chroma(plan.chroma), native_chroma(plan.out_chroma), prores_tag(plan.profile)};
+    unsigned tag = prores_tag(plan.profile);
+    if (plan.codec == "prores" && plan.bit_depth == 12) {
+        // Little-endian MOV FourCC (ap4h or ap4x) for libavcodec.
+        tag = plan.profile == "XQ" ? 0x78347061U : 0x68347061U;
+    }
+    return StreamFormat{native_chroma(plan.chroma), native_chroma(plan.out_chroma), tag};
 }
 
 }  // namespace frames_parts
@@ -343,7 +349,14 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
             throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
         }
     }
-    const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(ascii_lower(info.pix_fmt));
+    const std::string pixel = ascii_lower(info.pix_fmt);
+    auto format = decoded_format(pixel);
+    // Only the 12-bit VideoToolbox consumer requests shift 4. Other
+    // callers (previews, alignment and software decoding) stay on FFmpeg.
+    if (shift == 4 && codec == "prores" && (pixel == "yuv444p12le" || pixel == "yuva444p12le") &&
+        (info.profile == "4444" || info.profile == "XQ") && !info.marked_interlaced()) {
+        format = std::pair{12, ChromaLayout::yuv444};
+    }
     if (!format) {
         throw GpuDecodeUnavailableError((info.pix_fmt.empty() ? "this pixel format" : info.pix_fmt) +
                                         " is decoded by FFmpeg");
@@ -402,7 +415,11 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
             throw GpuDecodeUnavailableError("a resolution test with an odd crop is scaled by FFmpeg");
         }
     }
-    plan.shift = plan.bit_depth > 8 ? shift : 0;
+    if (shift == 4 && (plan.scaled() || info.full_range() ||
+                       (plan.bit_depth == 12 ? !luma_only && !keep_chroma : plan.chroma != ChromaLayout::yuv420))) {
+        throw GpuDecodeUnavailableError("FFmpeg converts this 12-bit comparison");
+    }
+    plan.shift = plan.bit_depth > 8 || shift == 4 ? shift : 0;
     plan.luma_only = luma_only;
     plan.scaler = is_scaler(algorithm) ? algorithm : std::string(default_scaler);
     plan.film_grain = decoder_film_grain(grain);
