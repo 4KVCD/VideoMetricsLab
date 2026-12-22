@@ -105,7 +105,9 @@ public:
             int result;
             // The bounded count may finish before the three-packet scan.
             // In that case leave the separate scan in charge.
-            bool capture = collect_prefix && info.timed_raw && (!end || end >= 3) &&
+            // This counting context keeps the packets buffered during rate detection.
+            // The separate metadata-only context uses NOBUFFER and cannot supply this prefix.
+            bool capture = collect_prefix && (!end || end >= 3) &&
                            (info.codec_name == "h264" || info.codec_name == "hevc" || info.codec_name == "av1");
             while ((result = api_.read(input_, packet_)) >= 0) {
                 if (capture && facts.packets < 3) {

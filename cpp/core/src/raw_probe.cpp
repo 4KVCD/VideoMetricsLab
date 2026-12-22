@@ -101,9 +101,16 @@ std::optional<double> frame_rate_in_stream(const VideoInfo& info, const std::str
     }
 }
 
-VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel, long long end) {
+VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const CancelToken& cancel, long long end,
+                              std::string* prefix) {
     std::optional<double> rate;
-    if (const auto facts = raw_facts(info, rate_no_stream_stores, true, cancel, end)) {
+    if (prefix) {
+        prefix->clear();
+    }
+    if (auto facts = raw_facts(info, rate_no_stream_stores, true, cancel, end, prefix != nullptr)) {
+        if (prefix) {
+            *prefix = std::move(facts->prefix);
+        }
         rate = stored_frame_rate(info.codec_name, facts->reported_rate);
         info.nb_frames = facts->packets;
     } else {

@@ -15,6 +15,7 @@
 #include "compare_options.h"
 #include "compare_parts.h"
 #include "path_arguments.h"
+#include "vml/compared_range.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/platform/system.h"
@@ -54,9 +55,16 @@ public:
         // Sample bitrates in the same ffprobe wave since CLI waits for all probes before running.
         rules.rate_sample_now = true;
         rules.fps = arguments.fps;
-        if (arguments.frames && !arguments.list && !arguments.source_lead && !arguments.test_lead &&
+        if (!arguments.list && !arguments.source_lead && !arguments.test_lead &&
             !arguments.source_lead_near && !arguments.test_lead_near && !arguments.align.value_or(false)) {
-            rules.raw_end = arguments.frames->second;
+            const auto end = arguments.range_ms ? arguments.range_ms->second : arguments.duration_ms.value_or(0);
+            if (arguments.frames) {
+                rules.raw_end = arguments.frames->second;
+            } else if (rules.fps && *rules.fps > 0 && *rules.fps <= 1000 && end > 0 && end <= 86400000) {
+                // Only bound the packet scan when the scoring rate is known before opening.
+                // Keep exact counts for unusual rates and durations outside the normal timecode range.
+                rules.raw_end = compared_frames(time_range_of(0, end), *rules.fps).second.value_or(0);
+            }
         }
         rules.size = arguments.size;
         rules.pix_fmt = arguments.pix_fmt;
