@@ -26,9 +26,16 @@ using namespace isolated_parts;
 namespace isolated_parts {
 
 // Converts ChildWarmUp to/from its CLI argument token.
-std::string warm_up_word(ChildWarmUp warm_up) { return warm_up.vulkan ? "vulkan" : "none"; }
+std::string warm_up_word(ChildWarmUp warm_up) {
+    if (warm_up.video_toolbox) {
+        return warm_up.vulkan ? "vulkan+vt" : "vt";
+    }
+    return warm_up.vulkan ? "vulkan" : "none";
+}
 
-ChildWarmUp warm_up_from(std::string_view word) { return {word == "vulkan"}; }
+ChildWarmUp warm_up_from(std::string_view word) {
+    return {word == "vulkan" || word == "vulkan+vt", word == "vt" || word == "vulkan+vt"};
+}
 
 }  // namespace isolated_parts
 

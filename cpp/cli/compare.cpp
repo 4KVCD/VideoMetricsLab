@@ -96,6 +96,7 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
         });
     }
     if (options.gpu_decode) {
+        started.warm_up.video_toolbox = platform::has_video_toolbox;
         // Probe hardware decoder capabilities (0.05-0.25 s) while videos are probed.
         started.checks.push_back(
             std::async(std::launch::async, [ffmpeg] { DecodingCapabilities::remembered(ffmpeg); }).share());

@@ -47,6 +47,9 @@ std::string cpu_model_name();
 #ifdef __APPLE__
 // Apple Silicon / Mac CPU brand string (e.g. "Apple M1 Pro"), or empty if unavailable.
 std::string chip_name();
+inline constexpr bool has_video_toolbox = true;
+#else
+inline constexpr bool has_video_toolbox = false;
 #endif
 
 // Acquires (`awake = true`) or releases a system-sleep prevention request so

@@ -85,15 +85,11 @@ void report_crashes_into(const std::filesystem::path& folder) {
 }
 
 // Pre-warms GPU drivers in a standby child; errors are ignored here and reported on actual task use.
-void warm_up(ChildWarmUp what) {
-    if (what.vulkan) {
-        try {
-            static_cast<void>(vulkan_devices());
-        } catch (const std::exception&) {
-        }
+void warm_vulkan() {
+    try {
+        static_cast<void>(vulkan_devices());
+    } catch (const std::exception&) {
     }
-    // Always warm VideoToolbox on macOS (CPU passes may still use it for decoding); no-op elsewhere.
-    warm_video_toolbox();
 }
 
 int run_task(std::string_view task, const std::filesystem::path& request_file,
@@ -115,10 +111,15 @@ int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_
     std::ifstream tasks(platform::path_from_text(pipe_path), std::ios::binary);
     std::string task;
     std::string folder;
+    const auto what = warm_up_from(warm_up_argument);
+    // Keep the future through run_task. VideoToolbox can initialize while
+    // the task starts, and its once_flag also covers the task's own warm-up.
+    const std::future<void> apple =
+        what.video_toolbox ? std::async(std::launch::async, warm_video_toolbox) : std::future<void>{};
     {
-        // Overlap driver warm-up with waiting on the pipe; wait for warm-up to finish before running the task.
+        // Finish any requested Vulkan enumeration before using the device list.
         const std::future<void> warming =
-            std::async(std::launch::async, [what = warm_up_from(warm_up_argument)] { warm_up(what); });
+            what.vulkan ? std::async(std::launch::async, warm_vulkan) : std::future<void>{};
         if (!tasks || !std::getline(tasks, task) || task.empty() || !std::getline(tasks, folder) || folder.empty()) {
             return 0;  // Parent closed the pipe without assigning a task.
         }

@@ -88,9 +88,10 @@ int asked_children_ending();
 bool wait_for_asked_children(std::chrono::steady_clock::time_point deadline);
 
 // Pre-initialization performed by a pre-spawned waiting child (ChildrenAhead):
-// loads the Vulkan driver (~250-330 ms) without creating a GPU context or VRAM.
+// enumerate Vulkan devices or start VideoToolbox alongside task setup.
 struct ChildWarmUp {
     bool vulkan = false;
+    bool video_toolbox = false;
 };
 
 // RAII pre-spawner that keeps at most one warmed child process ready for the

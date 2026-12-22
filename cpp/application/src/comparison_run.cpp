@@ -425,6 +425,7 @@ private:
         ChildWarmUp warm_up;
         for (const VmafJob& job : scheduler_.jobs()) {
             add_child_warm_up(warm_up, gpu_checks_for(job.options, job.metric_keys, job.perceptual_backends));
+            warm_up.video_toolbox = warm_up.video_toolbox || (platform::has_video_toolbox && job.options.gpu_decode);
         }
         return warm_up;
     }
