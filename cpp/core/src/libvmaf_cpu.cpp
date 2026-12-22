@@ -708,7 +708,11 @@ void CpuScorer::download(VmafPicture& picture, GpuFrameStream& stream, int slot,
                 pinned_[address] = stream.pin(address, bytes) ? &stream : nullptr;
             }
         }
-        if (chroma_) {
+        // One DMA for contiguous YUV. Keep pitched transfers for padded rows
+        // and luma-only reads, which can be smaller than the decoder slot.
+        if (chroma_ && laid_out_packed(picture)) {
+            stream.download(slot, {static_cast<std::uint8_t*>(address), decoded_bytes_});
+        } else if (chroma_) {
             stream.download_planes(slot, {address, picture.data[1], picture.data[2]},
                                    {picture.stride[0], picture.stride[1], picture.stride[2]});
         } else {
