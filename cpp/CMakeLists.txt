@@ -38,6 +38,30 @@ option(VML_DEPLOY_QT "On Windows, put Qt beside the window and its tests after b
 # Off on GitHub (.github/workflows/ci.yml), where the tests that need the
 # libraries skip themselves.
 option(VML_BUILD_NATIVE_LIBRARIES "On Windows, build the libraries of native/ with the app when they are not its source's" ON)
+option(VML_USE_PCH "Use precompiled headers for faster builds" ON)
+
+set(VML_STD_PCH_HEADERS
+    <algorithm> <array> <chrono> <cstddef> <cstdint> <filesystem> <functional>
+    <map> <memory> <optional> <set> <span> <string> <string_view> <utility> <vector>)
+
+set(VML_QT_PCH_HEADERS
+    <QAbstractItemModel> <QAction> <QApplication> <QBoxLayout> <QCheckBox> <QColor>
+    <QComboBox> <QDialog> <QEvent> <QFileDialog> <QFont> <QFormLayout> <QFrame>
+    <QGridLayout> <QHeaderView> <QIcon> <QLabel> <QLineEdit> <QList> <QMap> <QMenu>
+    <QModelIndex> <QPainter> <QPixmap> <QPoint> <QPushButton> <QRect> <QScrollArea>
+    <QSet> <QSize> <QSpinBox> <QString> <QStringList> <QTableView> <QTableWidget>
+    <QTimer> <QToolButton> <QVariant> <QWidget>)
+
+function(vml_precompile_headers target)
+    if(NOT VML_USE_PCH)
+        return()
+    endif()
+    set(cxx_headers)
+    foreach(header IN LISTS ARGN)
+        list(APPEND cxx_headers "$<$<COMPILE_LANGUAGE:CXX>:${header}>")
+    endforeach()
+    target_precompile_headers(${target} PRIVATE ${cxx_headers})
+endfunction()
 
 # Visual Studio's generator compiles one file at a time within a project
 # (MSBuild's /m only builds projects side by side). MSBuild's MultiToolTask

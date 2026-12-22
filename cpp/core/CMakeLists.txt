@@ -279,6 +279,7 @@ else()
     # Apple chip has SVE.
     set_property(SOURCE ${vml_engine_sources} APPEND PROPERTY COMPILE_DEFINITIONS
         "HWY_DISABLED_TARGETS=HWY_ALL_SVE")
+    set_property(SOURCE ${vml_engine_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
 endif()
 # The app's version, for every part of it: shown, compared by the update
 # check with GitHub's latest release, and written into what the app saves
@@ -305,6 +306,8 @@ target_include_directories(vml_core PUBLIC ../../native/grain)
 target_include_directories(vml_core PUBLIC ../../native)
 set_property(SOURCE src/raw_packets.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
              "${CMAKE_CURRENT_SOURCE_DIR}/../../native/ffmpeg/include")
+set_property(SOURCE src/raw_packets.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+vml_precompile_headers(vml_core ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)
 # libvmaf-fast's public headers, at the commit of the library the app ships
 # (third_party/README.md). SYSTEM: their warnings are not ours to fix.
 target_include_directories(vml_core SYSTEM PUBLIC ../third_party/libvmaf-fast/include)

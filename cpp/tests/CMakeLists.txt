@@ -108,8 +108,10 @@ if(WIN32 AND MSVC)
     # its window, drawn by Direct3D 11's software rasteriser. One file: it
     # includes d3d11_tonemap.cpp, which a second would define again.
     target_sources(vml_tests PRIVATE unit/present_picture_test.cpp)
+    set_property(SOURCE unit/present_picture_test.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
     target_link_libraries(vml_tests PRIVATE d3d11 d3dcompiler dxgi gdi32 user32)
 endif()
+vml_precompile_headers(vml_tests ${VML_STD_PCH_HEADERS} <gtest/gtest.h> <nlohmann/json.hpp>)
 target_compile_definitions(vml_tests PRIVATE
     VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for source_limits_test.cpp, os_branches_test.cpp and dialog_rules_test.cpp
     VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference"
@@ -248,6 +250,7 @@ if(TARGET vml_app)
     )
     target_include_directories(vml_app_tests PRIVATE unit)
     target_link_libraries(vml_app_tests PRIVATE vml_app Qt6::Test vml_compile_options nlohmann_json gtest)
+    vml_precompile_headers(vml_app_tests ${VML_STD_PCH_HEADERS} ${VML_QT_PCH_HEADERS} <QTest> <gtest/gtest.h> <nlohmann/json.hpp>)
     target_compile_definitions(vml_app_tests PRIVATE
         VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for theme_colours_test.cpp
         VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference"

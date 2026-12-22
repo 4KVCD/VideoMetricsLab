@@ -143,6 +143,7 @@ add_library(vml_app STATIC
 set_target_properties(vml_app PROPERTIES AUTOMOC ON)
 target_include_directories(vml_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(vml_app PUBLIC vml_application Qt6::Concurrent Qt6::Network Qt6::Widgets PRIVATE vml_compile_options)
+vml_precompile_headers(vml_app ${VML_STD_PCH_HEADERS} ${VML_QT_PCH_HEADERS})
 # The display's HDR state for Video Compare (display_hdr.h): macOS asks its
 # NSScreen (AppKit), the others vml_platform.
 # The watch on the app being hidden (app_hide.h) is macOS's alone.
