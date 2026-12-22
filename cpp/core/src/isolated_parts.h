@@ -29,6 +29,11 @@ inline constexpr std::string_view message_mark = "\x1E" "vml:";
 inline constexpr std::string_view crash_report_name = "crash.txt";
 inline constexpr std::string_view request_name = "request.json";
 
+// Scoring pass tasks that can reuse a pre-warmed child (probes and picture feeds spawn their own).
+inline bool is_pass_task(std::string_view task) {
+    return task == "gpu-run" || task == "cpu-metrics" || task == "vship-pass" || task == "cpu-perceptual";
+}
+
 // ---- isolated.cpp
 
 // Configured isolated executable path and default launch options.

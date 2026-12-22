@@ -287,6 +287,12 @@ void console_lines_to(ConsoleLine console) {
 
 bool enabled(Level level) { return static_cast<int>(level) >= threshold; }
 
+void Logger::mark(std::string_view event) const {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    info(std::string(event) + ", steady ns " +
+         std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()));
+}
+
 void write(Level level, std::string_view name, std::string_view text) { write(static_cast<int>(level), name, text); }
 
 void write(int level, std::string_view name, std::string_view text) {

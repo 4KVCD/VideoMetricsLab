@@ -65,6 +65,8 @@ class Logger {
 public:
     explicit constexpr Logger(std::string_view name) : name_(name) {}
 
+    // Monotonic timestamps can be compared across the parent and scoring processes.
+    void mark(std::string_view event) const;
     void info(std::string_view text) const { write(Level::info, name_, text); }
     void warning(std::string_view text) const { write(Level::warning, name_, text); }
     void error(std::string_view text) const { write(Level::error, name_, text); }

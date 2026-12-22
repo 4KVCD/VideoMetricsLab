@@ -218,6 +218,9 @@ int run_task(std::string_view task, const std::filesystem::path& request_file,
         std::ifstream file(request_file, std::ios::binary);
         const nlohmann::json request = nlohmann::json::parse(file);
         apply_parent_notes(request);
+        if (is_pass_task(task)) {
+            app_log::Logger("vml.isolated").mark(std::string(task) + " worker ready");
+        }
         const IsolatedTask* found = find_task(task, more_tasks);
         if (found == nullptr) {
             throw std::invalid_argument("there is no task " + std::string(task));

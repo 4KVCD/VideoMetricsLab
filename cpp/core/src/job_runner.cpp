@@ -330,6 +330,7 @@ bool Scheduler::run_taken(Device pool, Taken taken) {
             bound.emplace(*taken.share);
         }
         try {
+            logger.mark("Task admitted " + std::to_string(task));
             complete = run->begin() && run->run_task(task, taken.share ? std::optional(taken.share->room_mb()) : std::nullopt);
             if (complete) {
                 run->finish();

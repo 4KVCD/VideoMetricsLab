@@ -434,6 +434,9 @@ private:
         hold(0, source_slot);
         hold(1, distorted_slot);
         scorers_->give(frame, source_slot, distorted_slot);
+        if (frame == 0) {
+            logger.mark("Vship first pair submitted");
+        }
         report_progress((frame + 1) * frames_.step, rate.frames_per_second(frame + 1));
     }
 
@@ -451,6 +454,9 @@ private:
                 break;
             }
             try {
+                if (frame == 0) {
+                    logger.mark("Vship first decoded pair ready");
+                }
                 give_pair(frame, source_slot, distorted_slot, rate);
                 ++frame;
             } catch (...) {

@@ -410,11 +410,6 @@ void end_on_its_own(std::shared_ptr<ChildState> state, std::shared_ptr<const Chi
     }
 }
 
-// Scoring pass tasks that can reuse a pre-warmed child (probes and picture feeds spawn their own).
-bool is_pass_task(std::string_view task) {
-    return task == "gpu-run" || task == "cpu-metrics" || task == "vship-pass" || task == "cpu-perceptual";
-}
-
 }  // namespace
 
 namespace isolated_parts {
@@ -566,7 +561,9 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
     const auto folder = std::make_shared<const ChildFolder>();
     const std::filesystem::path request_file = write_request(folder->path(), sent, what);
     if (is_pass_task(task)) {
-        if (const std::unique_ptr<WaitingChild> waiting = take_child_ahead()) {
+        const std::unique_ptr<WaitingChild> waiting = take_child_ahead();
+        app_log::Logger("vml.isolated").mark(std::string(task) + (waiting ? " standby handoff" : " fresh launch"));
+        if (waiting) {
             waiting->run_hold.reset();  // Replaced by converse()'s cancel attachment.
             if (hand_over(*waiting, task, folder->path(), cancel)) {
                 if (std::optional<nlohmann::json> result = converse(std::move(waiting->child), folder, task, what,

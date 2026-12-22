@@ -98,6 +98,9 @@ void MainWindow::on_run_clicked(bool asked) {
     if (run_ != nullptr || closing_) {
         return;
     }
+    if (asked) {
+        logger.mark("Calculate requested");
+    }
     // Commit any pending typed inputs (F5 keeps focus in place) before starting:
     // panel leads, Settings folders, and an edited reference path (only on
     // explicit user triggers, not auto-resumes after waiting).
