@@ -188,6 +188,7 @@ std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBu
         return std::pair(MTLPixelFormatR8Unorm, MTLPixelFormatRG8Unorm);
     // ProRes 4444's 12-bit pictures arrive as full-resolution 16-bit
     // luma and interleaved chroma (sv44). Sample both without truncation.
+    case kCVPixelFormatType_4444AYpCbCr16:
     case kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange:
     case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
     case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange:
@@ -204,6 +205,22 @@ std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBu
 std::pair<id<MTLTexture>, CVMetalTextureRef> plane_texture(CVMetalTextureCacheRef cache, CVPixelBufferRef buffer,
                                                          size_t plane, MTLPixelFormat format) {
     CVMetalTextureRef texture = nullptr;
+    if (CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_4444AYpCbCr16) {
+        // Give both shaders their usual Y and CbCr channels as views of the
+        // same packed A,Y,Cb,Cr texture. No intermediate planar frame.
+        if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, buffer, nullptr,
+                                                      MTLPixelFormatRGBA16Unorm, CVPixelBufferGetWidth(buffer),
+                                                      CVPixelBufferGetHeight(buffer), 0, &texture) != kCVReturnSuccess) {
+            return {nil, nullptr};
+        }
+        id<MTLTexture> packed = CVMetalTextureGetTexture(texture);
+        const auto channels = MTLTextureSwizzleChannelsMake(
+            plane == 0 ? MTLTextureSwizzleGreen : MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha,
+            MTLTextureSwizzleZero, MTLTextureSwizzleOne);
+        return {[packed newTextureViewWithPixelFormat:MTLPixelFormatRGBA16Unorm textureType:MTLTextureType2D
+                                              levels:NSMakeRange(0, 1) slices:NSMakeRange(0, 1) swizzle:channels],
+                texture};
+    }
     if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, buffer, nullptr, format,
                                                   CVPixelBufferGetWidthOfPlane(buffer, plane),
                                                   CVPixelBufferGetHeightOfPlane(buffer, plane), plane,
@@ -359,6 +376,10 @@ HeldPixelBuffer NativeDevice::take_buffer(int width, int height, bool ten_bit) {
 }
 
 int NativeDevice::picture_depth(PixelBuffer picture) {
+    if (picture && CVPixelBufferGetPixelFormatType(picture) == kCVPixelFormatType_4444AYpCbCr16) {
+        return !CVPixelBufferIsPlanar(picture) && CVPixelBufferGetBytesPerRow(picture) >= 8 * CVPixelBufferGetWidth(picture)
+                   ? 16 : 0;
+    }
     if (!picture || CVPixelBufferGetPlaneCount(picture) != 2) {
         return 0;
     }
@@ -431,12 +452,10 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
                 return nullptr;
             }
             // Input chroma may be 420, 422 or 444. Crop coordinates use luma pixels.
-            const float sx = CVPixelBufferGetWidthOfPlane(picture, plane) < CVPixelBufferGetWidthOfPlane(picture, 0)
-                                 ? 2.0f : 1.0f;
-            const float sy = CVPixelBufferGetHeightOfPlane(picture, plane) < CVPixelBufferGetHeightOfPlane(picture, 0)
-                                 ? 2.0f : 1.0f;
-            const float width = static_cast<float>(CVPixelBufferGetWidthOfPlane(picture, plane));
-            const float height = static_cast<float>(CVPixelBufferGetHeightOfPlane(picture, plane));
+            const float sx = source.width < CVPixelBufferGetWidth(picture) ? 2.0f : 1.0f;
+            const float sy = source.height < CVPixelBufferGetHeight(picture) ? 2.0f : 1.0f;
+            const float width = static_cast<float>(source.width);
+            const float height = static_cast<float>(source.height);
             const float out_width = static_cast<float>(target.width);
             const float out_height = static_cast<float>(target.height);
             struct {

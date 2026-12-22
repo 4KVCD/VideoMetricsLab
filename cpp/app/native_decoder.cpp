@@ -1997,6 +1997,7 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
         case kCVPixelFormatType_422YpCbCr10BiPlanarFullRange: pixel_format = QStringLiteral("P210_10LE"); break;
         case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
         case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange: pixel_format = QStringLiteral("P410_10LE"); break;
+        case kCVPixelFormatType_4444AYpCbCr16: pixel_format = QStringLiteral("AYUV64LE"); break;
         case kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange: pixel_format = QStringLiteral("P416_16LE"); break;
         default: break;
     }

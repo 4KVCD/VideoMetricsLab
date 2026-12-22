@@ -76,6 +76,16 @@ inline VtFormats vt_formats(int chroma, int bit_depth) {
 // Validates a VideoToolbox `CVPixelBuffer` against expected format, dimensions, and (for 4:2:0) matching plane pitches.
 inline std::optional<Failure> vt_picture_wrong(CVPixelBufferRef buffer, const Params &p, int chroma) {
     const OSType format = CVPixelBufferGetPixelFormatType(buffer);
+    // ProRes with alpha uses a single packed AY'CbCr surface, not two planes.
+    if (format == kCVPixelFormatType_4444AYpCbCr16 && p.shift == 4 && p.bit_depth == 12 &&
+        p.codec == CODEC_PRORES && chroma == CHROMA_444) {
+        if (CVPixelBufferIsPlanar(buffer) || CVPixelBufferGetWidth(buffer) != static_cast<size_t>(p.width) ||
+            CVPixelBufferGetHeight(buffer) != static_cast<size_t>(p.height) ||
+            CVPixelBufferGetBytesPerRow(buffer) < static_cast<size_t>(p.width) * 8 ||
+            (CVPixelBufferGetBytesPerRow(buffer) & 1))
+            return Failure{FAILURE_OTHER, "invalid packed VideoToolbox ProRes picture"};
+        return std::nullopt;
+    }
     const VtFormats expected = vt_formats(chroma, p.bit_depth);
     if ((format != expected.video_range && format != expected.full_range) || CVPixelBufferGetPlaneCount(buffer) != 2) {
         char text[200];
@@ -109,7 +119,10 @@ class VtPlanes {
 public:
     explicit VtPlanes(CVPixelBufferRef buffer) : buffer_(buffer) {
         locked_ = CVPixelBufferLockBaseAddress(buffer_, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess;
-        if (locked_) {
+        if (locked_ && CVPixelBufferGetPixelFormatType(buffer_) == kCVPixelFormatType_4444AYpCbCr16) {
+            packed = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(buffer_));
+            pitch = CVPixelBufferGetBytesPerRow(buffer_);
+        } else if (locked_) {
             y = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(buffer_, 0));
             uv = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(buffer_, 1));
             pitch = CVPixelBufferGetBytesPerRowOfPlane(buffer_, 0);
@@ -122,8 +135,9 @@ public:
     VtPlanes(const VtPlanes &) = delete;
     VtPlanes &operator=(const VtPlanes &) = delete;
 
-    bool ok() const { return locked_ && y != nullptr && uv != nullptr; }
+    bool ok() const { return locked_ && (packed || (y && uv)); }
 
+    const uint8_t *packed = nullptr;
     const uint8_t *y = nullptr;
     const uint8_t *uv = nullptr;
     size_t pitch = 0, uv_pitch = 0;
@@ -145,6 +159,20 @@ inline void vt_pack12(const Params &p, const VtPlanes &src, uint16_t *out) {
     const size_t width = p.crop_w, samples = width * p.crop_h;
     for (int row = 0; row < p.crop_h; ++row) {
         const size_t y = p.crop_y + row;
+        if (src.packed) {
+            // y416 stores little-endian 16-bit A, Y, Cb, Cr. Match the
+            // software metrics by comparing color without compositing alpha.
+            const auto *ayuv = reinterpret_cast<const uint16_t *>(src.packed + y * src.pitch) + 4 * p.crop_x;
+            for (size_t x = 0; x < width; ++x) out[x] = vt_sample12(ayuv[4 * x + 1]);
+            if (!p.luma_only) {
+                for (size_t x = 0; x < width; ++x) {
+                    out[samples + x] = vt_sample12(ayuv[4 * x + 2]);
+                    out[2 * samples + x] = vt_sample12(ayuv[4 * x + 3]);
+                }
+            }
+            out += width;
+            continue;
+        }
         const auto *line = src.y + y * src.pitch;
         if (p.bit_depth == 8) {
             for (size_t x = 0; x < width; ++x) out[x] = static_cast<uint16_t>(line[p.crop_x + x] << 4);

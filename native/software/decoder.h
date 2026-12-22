@@ -186,7 +186,8 @@ bool read_crop(Decoder *d, Slot &slot, Reading reading, const Use &use) {
 #ifdef __APPLE__
     if (d->engine == Engine::videotoolbox) {
         const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
-        if (!planes.ok()) {
+        // Packed y416 is read only by the dedicated 12-bit downloader.
+        if (!planes.ok() || planes.packed) {
             d->fail(VT_UNREADABLE);
             return false;
         }
