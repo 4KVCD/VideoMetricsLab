@@ -157,6 +157,8 @@ inline void vt_pack12(const Params &p, const VtPlanes &src, uint16_t *out);
 // No lookup on PATH and no dependency for plain luma downloads.
 class AppleScale12 {
     struct Api {
+        decltype(&::sws_alloc_context) allocate = nullptr;
+        decltype(&::sws_scale_frame) convert_frame = nullptr;
         decltype(&::sws_getContext) create = nullptr;
         decltype(&::sws_scale) scale = nullptr;
         decltype(&::sws_free_context) release = nullptr;
@@ -170,6 +172,8 @@ class AppleScale12 {
             void *library = dlopen(file.c_str(), RTLD_LOCAL | RTLD_LAZY);
             if (!library) return;
             std::string missing;
+            bind(library, allocate, "sws_alloc_context", missing);
+            bind(library, convert_frame, "sws_scale_frame", missing);
             bind(library, create, "sws_getContext", missing);
             bind(library, scale, "sws_scale", missing);
             bind(library, release, "sws_free_context", missing);
@@ -179,6 +183,38 @@ class AppleScale12 {
         static const Api functions;
         return functions;
     }
+    SwsContext *parallel = nullptr;
+    AVFrame *source = nullptr;
+    AVFrame *target = nullptr;
+
+    // The two videos already download in parallel. Let swscale split the
+    // heavier 4:4:4 conversion internally, retaining its filter boundaries.
+    bool convert_rows(AVPixelFormat fmt, int w, int h, const uint8_t **in, const int *lines,
+                      uint8_t **out, const int *strides) {
+        const auto &lib = api();
+        if (!parallel) {
+            parallel = lib.allocate();
+            if (!parallel) return false;
+            parallel->threads = 2;
+            parallel->flags = SWS_BICUBIC;
+            parallel->backends = SWS_BACKEND_LEGACY;
+        }
+        if (!source) source = g_av.av_frame_alloc();
+        if (!target) target = g_av.av_frame_alloc();
+        if (!source || !target) return false;
+        source->width = target->width = w;
+        source->height = target->height = h;
+        source->format = fmt;
+        target->format = AV_PIX_FMT_YUV420P12LE;
+        for (int i = 0; i < 3; ++i) {
+            source->data[i] = const_cast<uint8_t *>(in[i]);
+            source->linesize[i] = lines[i];
+            target->data[i] = out[i];
+            target->linesize[i] = strides[i];
+        }
+        return lib.convert_frame(parallel, target, source) >= 0;
+    }
+
     SwsContext *convert = nullptr;
     SwsContext *resize = nullptr;
     AVPixelFormat input = AV_PIX_FMT_NONE;
@@ -199,6 +235,9 @@ class AppleScale12 {
 
 public:
     ~AppleScale12() {
+        if (parallel) api().release(&parallel);
+        if (source) g_av.av_frame_free(&source);
+        if (target) g_av.av_frame_free(&target);
         if (convert) api().release(&convert);
         if (resize) api().release(&resize);
     }
@@ -226,11 +265,12 @@ public:
                 std::memcpy(out + size_t(row) * ow * 2, resized.data() + size_t(row) * pitch(ow), ow * 2);
             return true;
         }
-        if (!convert) {
+        const bool split = !is_scaled(p) && w >= 1280 && h >= 720 && lib.allocate && lib.convert_frame;
+        if (!split && !convert) {
             input = fmt;
             convert = lib.create(w, h, fmt, w, h, AV_PIX_FMT_YUV420P12LE, SWS_BICUBIC, nullptr, nullptr, nullptr);
         }
-        if (!convert || input != fmt) return false;
+        if (!split && (!convert || input != fmt)) return false;
         const size_t y = p.crop_y, x = p.crop_x;
         const uint8_t *in[4] = {src.packed ? src.packed + y * src.pitch + x * 8 : src.y + y * src.pitch + x * 2,
                                 src.packed ? nullptr : src.uv + y * src.uv_pitch + x * 4};
@@ -244,10 +284,13 @@ public:
             planes[2] = planes[1] + size_t(w) * h / 2;
             strides[0] = w * 2;
             strides[1] = strides[2] = w;
+            if (split) return convert_rows(fmt, w, h, in, lines, planes, strides);
             return lib.scale(convert, in, lines, 0, h, planes, strides) == h;
         }
         storage(planar, planes, strides, w, h);
-        if (lib.scale(convert, in, lines, 0, h, planes, strides) != h) return false;
+        if (split) {
+            if (!convert_rows(fmt, w, h, in, lines, planes, strides)) return false;
+        } else if (lib.scale(convert, in, lines, 0, h, planes, strides) != h) return false;
         // FFmpeg applies the requested resize after conversion to the analysis format.
         if (is_scaled(p)) {
             constexpr int flags[] = {SWS_BILINEAR, SWS_BICUBIC, SWS_LANCZOS, SWS_SPLINE};
@@ -306,13 +349,21 @@ inline void vt_pack12(const Params &p, const VtPlanes &src, uint16_t *out) {
         if (!p.luma_only && p.bit_depth < 12 && row % 2 == 0) {
             // NV12 and P010 already have the desired chroma sampling.
             const uint8_t *line_uv = src.uv + (y / 2) * src.uv_pitch;
-            const auto *wide_uv = reinterpret_cast<const uint16_t *>(line_uv);
-            auto *u = out - row * width + samples + size_t(row / 2) * (width / 2);
-            auto *v = u + samples / 4;
-            for (size_t i = 0; i < width / 2; ++i) {
-                const size_t x = p.crop_x + 2 * i;
-                u[i] = p.bit_depth == 8 ? line_uv[x] << 4 : vt_sample12(wide_uv[x]);
-                v[i] = p.bit_depth == 8 ? line_uv[x + 1] << 4 : vt_sample12(wide_uv[x + 1]);
+            // The locked input and the two planar output rows are disjoint.
+            auto * __restrict u = out - row * width + samples + size_t(row / 2) * (width / 2);
+            auto * __restrict v = out - row * width + samples + samples / 4 + size_t(row / 2) * (width / 2);
+            if (p.bit_depth == 8) {
+                const uint8_t * __restrict uv = line_uv + p.crop_x;
+                for (size_t i = 0; i < width / 2; ++i) {
+                    u[i] = uv[2 * i] << 4;
+                    v[i] = uv[2 * i + 1] << 4;
+                }
+            } else {
+                const auto *uv = reinterpret_cast<const uint16_t *>(line_uv) + p.crop_x;
+                for (size_t i = 0; i < width / 2; ++i) {
+                    u[i] = vt_sample12(uv[2 * i]);
+                    v[i] = vt_sample12(uv[2 * i + 1]);
+                }
             }
         } else if (!p.luma_only && p.bit_depth == 12) {
             const auto *uv = reinterpret_cast<const uint16_t *>(src.uv + y * src.uv_pitch) + 2 * p.crop_x;
