@@ -284,7 +284,9 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
                              VMAF_COLOR_MATRIX_BT709}},
                 .model_file = "C:/\xC3\x84 models/hdr.json",  // UTF-8
                 .threads = 12,
-                .gpu = 1};
+                .gpu = 1,
+                .speed_on_cpu = true};
+    plan.speed_on_cpu = true;
     const nlohmann::json written = plan_json(plan);
     EXPECT_EQ(plan_json(plan_from(written)), written);
     const nlohmann::json untouched = plan_json(GpuPlan{});
@@ -293,8 +295,7 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
     for (const auto& [key, value] : written.items()) {
         EXPECT_NE(untouched.at(key), value) << key;
     }
-    // SpEED's two switches are written only where they are set.
-    plan.speed_on_cpu = true;
+    plan.hdr.speed_on_cpu = false;
     EXPECT_TRUE(plan_from(plan_json(plan)).speed_on_cpu && !plan_from(plan_json(plan)).hdr.speed_on_cpu);
     plan.hdr.speed_on_cpu = true;
     EXPECT_TRUE(plan_from(plan_json(plan)).hdr.speed_on_cpu);

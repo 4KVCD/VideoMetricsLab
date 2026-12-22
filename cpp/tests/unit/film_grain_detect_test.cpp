@@ -326,7 +326,7 @@ TEST(FilmGrainDetect, MonochromeH264IsKeptInRunFilesAndTheRecipe) {
     VideoInfo info;
     info.path = "clip.mkv";
     info.codec_name = "h264";
-    EXPECT_FALSE(video_json(info).contains("monochrome_h264"));
+    EXPECT_FALSE(video_from(video_json(info)).monochrome_h264);
     ComparisonRecipe recipe;
     const nlohmann::json others = recipe.identity();
     EXPECT_FALSE(others.contains("monochrome_h264"));
