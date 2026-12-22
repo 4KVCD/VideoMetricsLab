@@ -186,6 +186,8 @@ std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBu
     case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
     case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
         return std::pair(MTLPixelFormatR8Unorm, MTLPixelFormatRG8Unorm);
+    case kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange:
+    case kCVPixelFormatType_422YpCbCr10BiPlanarFullRange:
     case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
     case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
         return std::pair(MTLPixelFormatR16Unorm, MTLPixelFormatRG16Unorm);
@@ -409,8 +411,11 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
                 release_held();
                 return nullptr;
             }
-            // Chroma plane is half luma resolution in both axes (4:2:0).
-            const float shrink = plane == 0 ? 1.0f : 2.0f;
+            // Input chroma may be 420 or 422. Crop coordinates use luma pixels.
+            const float sx = CVPixelBufferGetWidthOfPlane(picture, plane) < CVPixelBufferGetWidthOfPlane(picture, 0)
+                                 ? 2.0f : 1.0f;
+            const float sy = CVPixelBufferGetHeightOfPlane(picture, plane) < CVPixelBufferGetHeightOfPlane(picture, 0)
+                                 ? 2.0f : 1.0f;
             const float width = static_cast<float>(CVPixelBufferGetWidthOfPlane(picture, plane));
             const float height = static_cast<float>(CVPixelBufferGetHeightOfPlane(picture, plane));
             const float out_width = static_cast<float>(target.width);
@@ -419,11 +424,11 @@ HeldPixelBuffer NativeDevice::scale(PixelBuffer picture, const std::array<int, 4
                 float source[4];
                 float output[2];
                 float taps[2];
-            } constants{{static_cast<float>(crop[0]) / shrink / width, static_cast<float>(crop[1]) / shrink / height,
-                         static_cast<float>(crop[2]) / shrink / width, static_cast<float>(crop[3]) / shrink / height},
+            } constants{{static_cast<float>(crop[0]) / sx / width, static_cast<float>(crop[1]) / sy / height,
+                         static_cast<float>(crop[2]) / sx / width, static_cast<float>(crop[3]) / sy / height},
                         {out_width, out_height},
-                        {std::clamp(std::ceil(static_cast<float>(crop[2]) / shrink / out_width), 1.0f, 16.0f),
-                         std::clamp(std::ceil(static_cast<float>(crop[3]) / shrink / out_height), 1.0f, 16.0f)}};
+                        {std::clamp(std::ceil(static_cast<float>(crop[2]) / sx / out_width), 1.0f, 16.0f),
+                         std::clamp(std::ceil(static_cast<float>(crop[3]) / sy / out_height), 1.0f, 16.0f)}};
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
             pass.colorAttachments[0].texture = target;
             pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;

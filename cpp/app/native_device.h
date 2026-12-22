@@ -47,6 +47,7 @@ public:
     AVBufferRef* hardware() const { return hardware_; }
     // D3D11VA passes reference lists explicitly per frame, so flushes don't leak stale refs.
     static constexpr bool keeps_references = false;
+    static constexpr bool warm_prores = false;
     // Synchronizes immediate-context use across FFmpeg decode, uploads, and presentation.
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const;
@@ -82,6 +83,7 @@ public:
     AVBufferRef* hardware() const { return hardware_; }
     // FFmpeg 9.0.2 does not flush VideoToolbox's internal reference list.
     static constexpr bool keeps_references = true;
+    static constexpr bool warm_prores = true;
     // Synchronizes texture cache, scaler, and presenter work.
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const { return false; }

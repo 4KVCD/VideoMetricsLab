@@ -10,7 +10,9 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -329,13 +331,14 @@ private:
     RECT source_{};
 };
 #else
-// FFmpeg get_format callback on macOS: select VideoToolbox for 8/10-bit 4:2:0
+// FFmpeg get_format callback on macOS: select VideoToolbox for supported YUV
 // formats the Metal presenter supports, or return AV_PIX_FMT_NONE for software fallback.
 AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* formats) {
     const AVPixelFormat software = context->sw_pix_fmt;
     const bool drawn = software == AV_PIX_FMT_YUV420P || software == AV_PIX_FMT_YUVJ420P ||
                        software == AV_PIX_FMT_YUV420P10LE || software == AV_PIX_FMT_NV12 ||
-                       software == AV_PIX_FMT_P010LE;
+                       software == AV_PIX_FMT_P010LE ||
+                       (context->codec_id == AV_CODEC_ID_PRORES && software == AV_PIX_FMT_YUV422P10LE);
     for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
         if (*format == AV_PIX_FMT_VIDEOTOOLBOX && drawn) {
             return *format;
@@ -625,6 +628,45 @@ struct FfmpegNativeVideo::Decoding {
     bool from_header = false;
     std::int64_t frame_ns = 0;  // Nominal frame duration in nanoseconds.
     bool hardware = false;
+    bool start_prores_hardware = false;
+    struct FreeCodec {
+        void operator()(AVCodecContext* value) const { avcodec_free_context(&value); }
+    };
+    using Codec = std::unique_ptr<AVCodecContext, FreeCodec>;
+    std::future<Codec> warming;
+
+    // Prime a private decoder with one independent picture. Keep delivering
+    // software frames until the hardware session actually produces output.
+    void warm_prores(AVBufferRef* device) {
+        start_prores_hardware = false;
+        Codec next(make_decoder(codec->codec, *format->streams[stream], device, 0));
+        if (!next || !next->hw_device_ctx) {
+            return;
+        }
+        const auto release = [](AVPacket* value) { av_packet_free(&value); };
+        std::unique_ptr<AVPacket, decltype(release)> sample(av_packet_clone(packet), release);
+        if (!sample) {
+            return;
+        }
+        try {
+            warming = std::async(std::launch::async,
+                [next = std::move(next), sample = std::move(sample)]() mutable -> Codec {
+                    AVFrame* picture = av_frame_alloc();
+                    const bool ready = picture && avcodec_open2(next.get(), next->codec, nullptr) >= 0 &&
+                                       avcodec_send_packet(next.get(), sample.get()) >= 0 &&
+                                       avcodec_receive_frame(next.get(), picture) >= 0 &&
+                                       picture->format == AV_PIX_FMT_VIDEOTOOLBOX;
+                    av_frame_free(&picture);
+                    if (!ready) {
+                        return {};
+                    }
+                    avcodec_flush_buffers(next.get());
+                    return std::move(next);
+                });
+        } catch (const std::system_error&) {
+            // No spare thread. Continue with the working software decoder.
+        }
+    }
     std::string codec_name;
 #ifdef _WIN32
     ComPtr<ID3D11Texture2D> staging;
@@ -919,12 +961,23 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
             export_grain = true;
         }
     }
+    // ProRes pictures are independent. Show one immediately without waiting
+    // for VideoToolbox to create its first decompression session.
+    if constexpr (NativeDevice::warm_prores) {
+        if (hardware && codec->id == AV_CODEC_ID_PRORES) {
+            decoding->start_prores_hardware = true;
+            hardware = false;
+        }
+    }
     decoding->codec = make_decoder(codec, *stream, hardware ? device.hardware() : nullptr,
                                    export_grain ? AV_CODEC_EXPORT_DATA_FILM_GRAIN : 0);
     if (decoding->codec == nullptr) {
         av_dict_free(&options);
         error = QStringLiteral("Out of memory");
         return nullptr;
+    }
+    if (decoding->start_prores_hardware) {
+        decoding->codec->thread_type = FF_THREAD_SLICE;  // No pending frame at the handoff.
     }
     const int result = avcodec_open2(decoding->codec, codec, &options);
     av_dict_free(&options);
@@ -1219,6 +1272,18 @@ void FfmpegNativeVideo::Session::run() {
                 av_packet_unref(decoding_->packet);
                 continue;
             } else {
+                if (decoding_->start_prores_hardware && reported_) {
+                    decoding_->warm_prores(video_.device_->hardware());
+                }
+                auto& warming = decoding_->warming;
+                if (warming.valid() && warming.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                    if (auto next = warming.get()) {
+                        avcodec_free_context(&decoding_->codec);
+                        decoding_->codec = next.release();
+                        decoding_->hardware = true;
+                        reported_ = false;
+                    }
+                }
                 result = decoding_->send(decoding_->packet);
                 av_packet_unref(decoding_->packet);
             }
@@ -1747,7 +1812,12 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
         made->picture = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
         const OSType layout = CVPixelBufferGetPixelFormatType(made->picture);
         made->ten_bit = layout == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-                        layout == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+                        layout == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange ||
+                        layout == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange ||
+                        layout == kCVPixelFormatType_422YpCbCr10BiPlanarFullRange;
+        if (CVPixelBufferGetPlaneCount(made->picture) != 2) {
+            return false;
+        }
 #endif
         AVFrame* kept = av_frame_clone(frame);
         if (kept == nullptr) {
@@ -1766,6 +1836,10 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
     }
     if (video_.scale_to_ && !decoding_->downscale_failed) {
         scale_down(frame, *made);
+    }
+    // MOV headers may not identify the pixel format until the first decode.
+    if (decoding_->start_prores_hardware && frame->format != AV_PIX_FMT_YUV422P10LE) {
+        decoding_->start_prores_hardware = false;
     }
     report(*made);
     mailbox_.deliver(std::move(made));
