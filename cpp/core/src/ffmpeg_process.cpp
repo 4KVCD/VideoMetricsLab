@@ -30,20 +30,16 @@ class ProgressLines {
 public:
     void read(const std::string& line, long long total_frames, const ProgressCallback& on_progress) {
         static const std::regex frame_line(R"(^frame=(\d+))");
-        static const std::regex fps_line(R"(^fps=\s*([\d.]+))");
         std::smatch match;
-        if (std::regex_search(line, match, fps_line)) {
-            last_fps_ = python_float(match[1].str()).value_or(last_fps_);
-        } else if (std::regex_search(line, match, frame_line) && on_progress) {
+        if (std::regex_search(line, match, frame_line) && on_progress) {
             frames_ = std::stoll(match[1].str());
-            on_progress(frames_, whole_so_far(frames_, total_frames), last_fps_);
+            on_progress(frames_, whole_so_far(frames_, total_frames));
         } else if (line.starts_with("progress=end") && on_progress) {
-            on_progress(frames_, frames_, last_fps_);
+            on_progress(frames_, frames_);
         }
     }
 
 private:
-    double last_fps_ = 0.0;
     long long frames_ = 0;
 };
 

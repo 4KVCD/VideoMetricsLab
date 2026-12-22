@@ -209,8 +209,8 @@ private:
 // Thread-safe collector for per-pair CPU metric scores, progress reporting, and first failure.
 class ScoreBook {
 public:
-    ScoreBook(int step, long long total_units, ProgressCallback on_progress, std::function<double(long long)> rate_of)
-        : step_(step), total_units_(total_units), on_progress_(std::move(on_progress)), rate_of_(std::move(rate_of)) {}
+    ScoreBook(int step, long long total_units, ProgressCallback on_progress)
+        : step_(step), total_units_(total_units), on_progress_(std::move(on_progress)) {}
     ScoreBook(const ScoreBook&) = delete;
     ScoreBook& operator=(const ScoreBook&) = delete;
 
@@ -226,7 +226,7 @@ public:
         if (on_progress_ && (finished_ == 1 || now - reported_ >= progress_interval)) {
             reported_ = now;
             const long long units = finished_ * step_;
-            on_progress_(units, whole_so_far(units, total_units_), rate_of_(units));
+            on_progress_(units, whole_so_far(units, total_units_));
         }
     }
 
@@ -254,7 +254,6 @@ private:
     const int step_;
     const long long total_units_;
     const ProgressCallback on_progress_;
-    const std::function<double(long long)> rate_of_;
     mutable std::mutex mutex_;
     std::vector<std::vector<double>> by_pair_;
     long long finished_ = 0;
@@ -760,11 +759,6 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted", gpu_feed,
                                   Restart::none, "\xE2\x80\xA6"));
     }
-    auto started = std::chrono::steady_clock::now();
-    const auto rate_of = [&started](long long units) {
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-        return static_cast<double>(units) / std::max(seconds, 1e-6);
-    };
     const auto [width, height] =
         compared_dimensions(source, distorted, options.scale_direction, source_crop, distorted_crop);
     // Subtract RGB pipe buffers and GPU feed frame pools (up to 3 B/px for 4:2:0, 6 B/px for 4:4:4)
@@ -789,10 +783,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
     const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule};
     const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
-    const auto new_book = [&] {
-        started = std::chrono::steady_clock::now();
-        return std::make_unique<ScoreBook>(step, total_units, on_progress, rate_of);
-    };
+    const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
 
     std::vector<std::vector<double>> by_pair;
     // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
@@ -852,7 +843,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         throw ComparisonCutShortError(*short_reason);
     }
     if (on_progress) {
-        on_progress(total * step, total * step, rate_of(total * step));
+        on_progress(total * step, total * step);
     }
     MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;

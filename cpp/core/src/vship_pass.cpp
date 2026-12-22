@@ -144,13 +144,12 @@ private:
             stream->start();
         }
         start_scorers();
-        PassRate rate(frames_.step);
-        const long long frames = feed_pairs(rate);
+        const long long frames = feed_pairs();
         if (on_progress_ && frames > 0) {  // Signal final frame fed (lanes may still be draining).
-            on_progress_(frames * frames_.step, frames * frames_.step, rate.frames_per_second(frames));
+            on_progress_(frames * frames_.step, frames * frames_.step);
         }
         scorers_->stop();
-        return finish(frames, rate, started);
+        return finish(frames, started);
     }
 
     // Stop scorer lanes before closing streams so no lane reads freed pinned/GPU buffers.
@@ -426,7 +425,7 @@ private:
     }
 
     // Dispatches pair `frame` to all metric lanes, retaining both slots until lanes finish.
-    void give_pair(long long frame, int source_slot, int distorted_slot, PassRate& rate) {
+    void give_pair(long long frame, int source_slot, int distorted_slot) {
         if (const std::exception_ptr failure = scorers_->failure()) {
             // All metrics failed; abort early instead of decoding the rest of the video.
             std::rethrow_exception(failure);
@@ -437,11 +436,11 @@ private:
         if (frame == 0) {
             logger.mark("Vship first pair submitted");
         }
-        report_progress((frame + 1) * frames_.step, rate.frames_per_second(frame + 1));
+        report_progress((frame + 1) * frames_.step);
     }
 
     // Pairs frames 1:1 by frame index (frame_sync) until either stream ends; returns pair count.
-    long long feed_pairs(PassRate& rate) {
+    long long feed_pairs() {
         long long frame = 0;
         while (true) {
             const int distorted_slot = next_frame(1);
@@ -457,7 +456,7 @@ private:
                 if (frame == 0) {
                     logger.mark("Vship first decoded pair ready");
                 }
-                give_pair(frame, source_slot, distorted_slot, rate);
+                give_pair(frame, source_slot, distorted_slot);
                 ++frame;
             } catch (...) {
                 drop(1, distorted_slot);
@@ -472,7 +471,7 @@ private:
     }
 
     // Throttles progress reports to at most 10 Hz (IPC overhead when running in a child process).
-    void report_progress(long long done, double fps) {
+    void report_progress(long long done) {
         if (!on_progress_) {
             return;
         }
@@ -481,12 +480,12 @@ private:
             return;
         }
         last_report_ = now;
-        on_progress_(done, whole_so_far(done, frames_.total_units), fps);
+        on_progress_(done, whole_so_far(done, frames_.total_units));
     }
 
     // ------------------------------------------------------------ results
 
-    PerceptualTaskOutput finish(long long pairs, PassRate& rate, std::chrono::steady_clock::time_point started) {
+    PerceptualTaskOutput finish(long long pairs, std::chrono::steady_clock::time_point started) {
         if (pairs == 0) {
             throw VshipUnavailableError("FFmpeg produced no frame pairs for Vship.");
         }
@@ -529,9 +528,7 @@ private:
                          message_of(error));
         }
         if (on_progress_) {
-            // Fall back to whole-pass elapsed time if the pass finished within warmup_seconds.
-            const double fps = rate.frames_per_second(pairs);
-            on_progress_(scored, scored, fps != 0.0 ? fps : static_cast<double>(scored) / elapsed);
+            on_progress_(scored, scored);
         }
         return output;
     }

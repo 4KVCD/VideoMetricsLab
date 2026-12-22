@@ -34,9 +34,9 @@ ProgressCallback PartsInSequence::next() {
     if (!on_progress_) {
         return nullptr;
     }
-    return [this, before = reached_.load(), left = left_](long long done, long long whole, double fps) {
+    return [this, before = reached_.load(), left = left_](long long done, long long whole) {
         reached_ = before + done;
-        on_progress_(before + done, whole > 0 ? before + left * whole : 0, fps);
+        on_progress_(before + done, whole > 0 ? before + left * whole : 0);
     };
 }
 
@@ -168,8 +168,8 @@ RunStatus gpu_decoding_off_status(const std::string& reason, Restart restart) {
             .backup = BackupUsed{Backup::cpu_decoding, {}, std::string(without_full_stop(reason))}};
 }
 
-void send_child_progress(long long done, long long whole, double fps) {
-    send_isolated_message({{"progress", {done, whole, fps}}});
+void send_child_progress(long long done, long long whole) {
+    send_isolated_message({{"progress", {done, whole}}});
 }
 
 void send_child_status(const RunStatus& status) { send_isolated_message({{"status", status_json(status)}}); }
@@ -178,7 +178,7 @@ void take_child_report(const nlohmann::json& message, const ProgressCallback& on
                        const StatusCallback& on_status, bool& vvdec_used) {
     if (message.contains("progress") && on_progress) {
         const nlohmann::json& counts = message["progress"];
-        on_progress(counts.at(0).get<long long>(), counts.at(1).get<long long>(), counts.at(2).get<double>());
+        on_progress(counts.at(0).get<long long>(), counts.at(1).get<long long>());
     } else if (message.contains("status")) {
         take_child_status(status_from_json(message["status"]), on_status, vvdec_used);
     }

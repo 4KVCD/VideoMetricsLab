@@ -22,8 +22,8 @@ namespace vml {
 
 class GpuDecodeFailedError;  // decode_errors.h
 
-// Called with (frames done, frames expected, frames per second).
-using ProgressCallback = std::function<void(long long, long long, double)>;
+// Called with (frames done, frames expected).
+using ProgressCallback = std::function<void(long long, long long)>;
 
 // Expected total frame count for an in-progress report: `whole` while below it,
 // `whole + 1` at `done == whole` (since the stream may still have more frames),
@@ -268,7 +268,7 @@ void take_child_status(const RunStatus& status, const StatusCallback& on_status,
 
 // Sends/receives progress and status messages over isolated child-process IPC
 // (send_isolated_message / take_child_status).
-void send_child_progress(long long done, long long whole, double fps);
+void send_child_progress(long long done, long long whole);
 void send_child_status(const RunStatus& status);
 void take_child_report(const nlohmann::json& message, const ProgressCallback& on_progress,
                        const StatusCallback& on_status, bool& vvdec_used);

@@ -36,7 +36,6 @@ struct TaskWait {
 struct TaskCount {
     long long done = 0;
     long long total = 0;  // 0 if unknown
-    double fps = 0.0;
 };
 
 // Final outcome of one metric when its task finishes.

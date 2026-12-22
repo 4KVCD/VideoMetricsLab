@@ -529,7 +529,7 @@ private:
             now(scorer, part.keys, Doing::runs, part.place);
         }
         const long long before = std::exchange(scorer.counted, -1);
-        part.progress(part.done, part.ended ? part.done : whole_so_far(part.done, part.promised), 24.0);
+        part.progress(part.done, part.ended ? part.done : whole_so_far(part.done, part.promised));
         const bool said = scorer.counted >= 0;  // else another part is behind, and starts over
         scorer.counted = said ? scorer.counted : before;
         told(scorer, listed(part.keys) + " has " + std::to_string(part.done) + " frames",
@@ -548,9 +548,9 @@ private:
     ComparisonResult score_plainly(std::size_t video, const Keys& asked, const ProgressCallback& progress,
                                    const StatusCallback& status, const CancelToken& cancel) {
         Scorer scorer = this->scorer(video, asked, cancel);
-        const ProgressCallback counted = [&scorer, &progress](long long done, long long total, double fps) {
+        const ProgressCallback counted = [&scorer, &progress](long long done, long long total) {
             scorer.counted = done;
-            progress(done, total, fps);
+            progress(done, total);
         };
         try {
             play_plainly(scorer, counted, status);
@@ -711,9 +711,9 @@ private:
             Part part{.keys = keys,
                       .place = place,
                       .progress =
-                          [&scorer, &progress](long long done, long long total, double fps) {
+                          [&scorer, &progress](long long done, long long total) {
                               scorer.counted = done;
-                              progress(done, total, fps);
+                              progress(done, total);
                           },
                       .status = status};
             part.length = keys == Keys{"cvvdp"} ? video_frames : video_frames * 3 / 5;

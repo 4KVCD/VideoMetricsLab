@@ -138,32 +138,6 @@ bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long test_c
     }
 }
 
-// Computes steady-state FPS starting from the first delivered frame, excluding
-// decoder startup latency (e.g. tens of seconds of GPU VVC shader compilation)
-// that would otherwise skew early ETA estimates. Returns 0 until a second frame arrives.
-class FrameRate {
-public:
-    using Clock = std::chrono::steady_clock;
-
-    // Records the timestamp and frame count of the first frame; subsequent calls are no-ops.
-    void first(Clock::time_point now, long long frames) {
-        if (!first_) {
-            first_ = {now, frames};
-        }
-    }
-
-    double fps(Clock::time_point now, long long frames) const {
-        if (!first_ || frames <= first_->second) {
-            return 0.0;
-        }
-        const double seconds = std::chrono::duration<double>(now - first_->first).count();
-        return seconds > 0 ? static_cast<double>(frames - first_->second) / seconds : 0.0;
-    }
-
-private:
-    std::optional<std::pair<Clock::time_point, long long>> first_;
-};
-
 // Formats a duration as "1.2 s" for startup timing logs.
 std::string seconds_text(std::chrono::steady_clock::duration span) {
     return format_fixed(std::chrono::duration<double>(span).count(), 1) + " s";
@@ -173,7 +147,7 @@ std::string seconds_text(std::chrono::steady_clock::duration span) {
 
 void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const FrameRange& range,
                        long long total_frames, const std::function<void(int, int)>& score,
-                       const std::function<void(long long, long long, double)>& on_progress,
+                       const std::function<void(long long, long long)>& on_progress,
                        const CancelToken& cancel, const SlotReleases& releases) {
     SlotReleases release = releases;
     if (!release.test) {
@@ -191,15 +165,10 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     // Log startup milestones (first decoded frames, first scored pair, first progress tick)
     // to diagnose slow pass startups.
     auto started = std::chrono::steady_clock::now();
-    FrameRate skip_rate;
     if ((test_skip > 0 || reference_skip > 0) &&
         !skip_both(test, reference, test_skip, reference_skip, cancel, [&](long long done) {
             if (on_progress) {
-                const auto now = std::chrono::steady_clock::now();
-                if (done > 0) {  // skip_both also invokes callback with 0 while waiting for first frame
-                    skip_rate.first(now, done);
-                }
-                on_progress(done, whole, skip_rate.fps(now, done));
+                on_progress(done, whole);
             }
         })) {
         return;  // at least one video ended before reaching the start of the range
@@ -212,7 +181,6 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     const std::optional<long long> limit =
         range.decode_end ? std::optional(*range.decode_end - range.decode_start) : std::nullopt;
     auto reported = std::chrono::steady_clock::now();
-    FrameRate rate;
     std::chrono::steady_clock::time_point first_pair;  // timestamp of first decoded pair
     bool start_logged = false;  // whether the first post-pair progress milestone has been logged
     auto submitted = started;
@@ -233,10 +201,10 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
                         std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                            first_pair.time_since_epoch()).count()));
             if (on_progress) {
-                // Emit an immediate 0-fps report when the first pair arrives so job_runner
+                // Emit an immediate report when the first pair arrives so job_runner
                 // anchors pass FPS timing here rather than missing the first 250 ms of frames.
                 reported = first_pair;
-                on_progress(skipped, whole, 0.0);
+                on_progress(skipped, whole);
             }
         }
         score(test_picture->slot, reference_picture->slot);
@@ -246,7 +214,6 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         const auto now = std::chrono::steady_clock::now();
         if (count == 1) {
             submitted = now;
-            rate.first(now, skipped + count);
             logger.info("The decoders gave their first pictures " + seconds_text(first_pair - started) +
                         (range.decode_start > 0 ? " after the frames before the range" : " after they started") +
                         "; the first pair was submitted in " + seconds_text(now - first_pair));
@@ -258,7 +225,7 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
                             " after the first came");
             }
             reported = now;
-            on_progress(skipped + count, whole_so_far(skipped + count, whole), rate.fps(now, skipped + count));
+            on_progress(skipped + count, whole_so_far(skipped + count, whole));
         }
     }
     if (count > 1) {
@@ -268,9 +235,9 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
                         std::to_string(static_cast<double>(count - 1) / elapsed) + " fps");
         }
     }
-    // Emit a final progress report so passes shorter than 250 ms still report their count and FPS.
+    // Emit a final progress report so passes shorter than 250 ms still report their count.
     if (on_progress && count > 0) {
-        on_progress(skipped + count, skipped + count, rate.fps(std::chrono::steady_clock::now(), skipped + count));
+        on_progress(skipped + count, skipped + count);
     }
 }
 

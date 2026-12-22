@@ -402,7 +402,7 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
         return score(run, on_progress);
     }
     CancelToken pass = run.cancel.child();
-    const ProgressCallback progress = [&](long long done, long long whole, double fps) {
+    const ProgressCallback progress = [&](long long done, long long whole) {
         // Progress runs on FFmpeg reader threads and must not throw; ignore failed memory queries.
         try {
             if (watch.check(done)) {
@@ -417,7 +417,7 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
             return;  // Drop trailing progress updates after cancellation.
         }
         if (on_progress) {
-            on_progress(done, whole, fps);
+            on_progress(done, whole);
         }
     };
     try {

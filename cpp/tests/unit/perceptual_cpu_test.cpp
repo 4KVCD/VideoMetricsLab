@@ -335,9 +335,8 @@ PerceptualRoutes stand_in_routes(
 
 PerceptualHooks recording_hooks(Routed& routed) {
     PerceptualHooks hooks;
-    hooks.on_progress = [&routed](long long current, long long total, double fps) {
-        routed.events.push_back(std::to_string(current) + "/" + std::to_string(total) + " at " +
-                                std::to_string(static_cast<int>(fps)));
+    hooks.on_progress = [&routed](long long current, long long total) {
+        routed.events.push_back(std::to_string(current) + "/" + std::to_string(total));
     };
     hooks.on_status = [&routed](const RunStatus& status) {
         routed.statuses.push_back(status.text);
@@ -411,7 +410,7 @@ TEST(PerceptualRouting, CpuMetricsShareOnePassAndReportBothScoresTogether) {
         routed, std::nullopt, [](const auto&, const auto&) -> PerceptualTaskOutput { throw std::logic_error("GPU"); },
         [&calls](const std::vector<std::string>& keys, const ProgressCallback& on_progress) {
             calls.push_back(keys);
-            on_progress(10, 10, 5.0);
+            on_progress(10, 10);
             auto result = scored(keys.front(), 80.0f, "cpu");
             result.metrics.add_all(scored(keys.back(), 1.0f, "cpu").metrics);
             return result;
@@ -430,7 +429,7 @@ TEST(PerceptualRouting, CpuMetricsShareOnePassAndReportBothScoresTogether) {
     EXPECT_EQ(output.compared_frame_count, 1);
     EXPECT_EQ(passes, (std::vector<std::string>{"1/1 ssimulacra2"}));
     EXPECT_EQ(shown, calls);
-    EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/10 at 5"}));
+    EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/10"}));
 }
 
 // The GPU failed two metrics, and then the CPU one of them, the first or the second: the other's scores stay, and the
@@ -486,11 +485,11 @@ TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
     const PerceptualRoutes routes = stand_in_routes(
         routed, test_gpu,
         [](const auto&, const PerceptualHooks& hooks) {
-            hooks.on_progress(1, 1, 10.0);
+            hooks.on_progress(1, 1);
             return scored("ssimulacra2", 91.0f, "gpu");
         },
         [](const auto&, const ProgressCallback& on_progress) {
-            on_progress(1, 1, 8.0);
+            on_progress(1, 1);
             return scored("butteraugli", 0.2f, "cpu");
         });
     PerceptualRequest request = routed_request();
@@ -503,7 +502,7 @@ TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
     EXPECT_EQ(output.metrics.keys(), (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
     EXPECT_EQ(output.metrics.frame("ssimulacra2")->provenance.compute_backend, "gpu");
     EXPECT_EQ(output.metrics.frame("butteraugli")->provenance.compute_backend, "cpu");
-    EXPECT_EQ(routed.events, (std::vector<std::string>{"1/1 at 10", "cpu: butteraugli", "1/1 at 8"}));
+    EXPECT_EQ(routed.events, (std::vector<std::string>{"1/1", "cpu: butteraugli", "1/1"}));
 
     Routed cpu_only;
     const PerceptualRoutes cpu_routes = stand_in_routes(

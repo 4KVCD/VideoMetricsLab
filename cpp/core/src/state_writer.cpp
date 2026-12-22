@@ -106,9 +106,8 @@ std::optional<long long> promised(const TaskCount& counted) {
 // Updates frame progress (`length` == nullopt when total is no longer known). Scorers signal
 // the final frame by reporting total == done, or total == done + 1 when the file exceeded
 // its estimated length (whole_so_far).
-void count(PassState& pass, long long frames, std::optional<long long> length, double fps) {
+void count(PassState& pass, long long frames, std::optional<long long> length) {
     pass.frames = frames;
-    pass.fps = fps;
     if (frames > 0) {
         pass.phase = length == frames ? PassPhase::finishing : PassPhase::playing;
         pass.check.reset();
@@ -333,7 +332,7 @@ bool StateWriter::counts(std::size_t task, const TaskCount& counted) {
         if (fell) {
             count_falls(now);
         } else if (frames >= now.frames && (now.phase != PassPhase::finishing || own.now.size() == 1)) {
-            count(now, frames, length, counted.fps);  // Otherwise this report is from a slower parallel part (counts_part).
+            count(now, frames, length);  // Otherwise this report is from a slower parallel part (counts_part).
         }
     }
     changed();
@@ -355,7 +354,7 @@ bool StateWriter::counts_part(std::size_t task, const std::vector<std::string>& 
         if (counted.done < now.frames) {
             count_falls(now);
         } else {
-            count(now, counted.done, promised(counted), counted.fps);
+            count(now, counted.done, promised(counted));
         }
     }
     if (of_a_pass) {

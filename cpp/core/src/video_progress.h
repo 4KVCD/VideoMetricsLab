@@ -47,11 +47,10 @@ private:
         int attempt = 0;
         std::vector<Device> places;  // Device assignment per metric
         long long told = 0;          // Last observed frame count
-        double first_told_at = 0.0;  // Timestamp of the first non-zero frame count
-        bool waited = false;         // True if a long gap followed frame 1 (e.g., GPU shader compilation)
         Count first{};               // Second sample (excludes initial decoder startup)
         std::deque<Count> counts;
         std::optional<double> pace_before;  // Seconds/frame carried over from the prior attempt
+        double last_fps = 0.0;              // Most recent measured FPS (retained for ended passes)
     };
     // Remaining time estimate for a pass or dependency chain.
     struct Rest {
@@ -62,7 +61,7 @@ private:
     void note_counts(const VideoState& state, double now);
     // Rolling seconds/frame once settled (or from the prior attempt); nullopt if not yet settled.
     std::optional<double> own_pace(const PassState& pass) const;
-    // Display FPS: from own_pace(), else recent samples, else scorer FPS (0 if GPU stalled after frame 1).
+    // Display FPS: from own_pace(), else recent samples once >= first_fps_seconds, else 0.
     double fps_to_show(const PassState& pass) const;
     // Whole-attempt average seconds/frame (used to scale other passes without transient stalls).
     std::optional<double> average_pace(const PassState& pass) const;

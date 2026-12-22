@@ -61,7 +61,7 @@ const app_log::Logger logger("vml.job_runner");
         if (!cancel.paused() && tick % 10 == 0) {
             current = std::min(current + 12, total * 3 / 5);
             if (on_progress) {
-                on_progress(current, total, 120.0);
+                on_progress(current, total);
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

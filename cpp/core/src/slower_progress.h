@@ -26,10 +26,10 @@ public:
         if (!on_progress_) {
             return nullptr;
         }
-        return [this, index](long long done, long long whole, double fps) {
+        return [this, index](long long done, long long whole) {
             const std::lock_guard lock(mutex_);
             Part& part = parts_[index];
-            part.latest = Progress{done, whole, fps};
+            part.latest = Progress{done, whole};
             tell_own_count(part);
             report();
         };
@@ -99,7 +99,6 @@ private:
     struct Progress {
         long long done = 0;
         long long whole = 0;
-        double fps = 0;
     };
     struct Part {
         std::vector<std::string> keys{};  // Metrics in this part, used when reporting part counts.
@@ -141,7 +140,7 @@ private:
             }
         }
         if (behind && on_progress_) {
-            on_progress_(behind->done, behind->whole, behind->fps);
+            on_progress_(behind->done, behind->whole);
         }
     }
 

@@ -250,9 +250,9 @@ private:
     // Maps one pass's progress into cumulative task progress (`done` already completed, `left`
     // equal-length passes remaining including this one) so retries stay monotonic.
     ProgressCallback pass_progress(std::size_t slot, long long done, int left) {
-        return [this, slot, done, left](long long current, long long total, double fps) {
+        return [this, slot, done, left](long long current, long long total) {
             reached_[slot] = current;
-            hooks_.on_progress(done + current, total > 0 ? done + left * total : 0, fps);
+            hooks_.on_progress(done + current, total > 0 ? done + left * total : 0);
         };
     }
 

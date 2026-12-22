@@ -121,7 +121,7 @@ private:
     PerceptualTaskOutput execute_perceptual(std::size_t task);
     // Returns an earlier perceptual task's ComparisonCutShortError so sibling perceptual tasks fail fast.
     std::exception_ptr cut_short_before(std::size_t task) const;
-    void report_progress(std::size_t task, long long current, long long total, double fps);
+    void report_progress(std::size_t task, long long current, long long total);
     void report_status(std::size_t task, const RunStatus& status);
     // Records an intermediate GPU pass output and emits updated partial results.
     void report_pass(std::size_t task, const PerceptualTaskOutput& output);

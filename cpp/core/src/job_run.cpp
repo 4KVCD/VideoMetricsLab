@@ -366,7 +366,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     options.cvvdp_beside = job_.cvvdp;
     ComparisonResult result = scheduler_.runner(
         job_, options,
-        [this, task](long long current, long long total, double fps) { report_progress(task, current, total, fps); },
+        [this, task](long long current, long long total) { report_progress(task, current, total); },
         [this, task](const RunStatus& status) { report_status(task, status); }, cancel_);
     conform(result, job_);
     return result;
@@ -377,8 +377,8 @@ PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
         throw std::logic_error("no runner for the perceptual metrics");
     }
     PerceptualHooks hooks;
-    hooks.on_progress = [this, task](long long current, long long total, double fps) {
-        report_progress(task, current, total, fps);
+    hooks.on_progress = [this, task](long long current, long long total) {
+        report_progress(task, current, total);
     };
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
     hooks.on_pass_done = [this, task](const PerceptualTaskOutput& output) { report_pass(task, output); };
@@ -612,7 +612,7 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
 }
 
 // Scorers throttle progress updates to a few per second, so forward every report.
-void JobRun::report_progress(std::size_t task, long long current, long long total, double fps) {
+void JobRun::report_progress(std::size_t task, long long current, long long total) {
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
     if (!std::exchange(state.counts, true)) {
@@ -623,7 +623,7 @@ void JobRun::report_progress(std::size_t task, long long current, long long tota
         tell_state([&](StateWriter& video) { video.places(task, unplaced, {}); });
     }
     bool fell = false;
-    tell_state([&](StateWriter& video) { fell = video.counts(task, {current, total, fps}); });
+    tell_state([&](StateWriter& video) { fell = video.counts(task, {current, total}); });
     if (fell) {
         logger.warning(name() + ": " + task_name(task) + " count from " + std::to_string(current) + " again after " +
                        std::to_string(state.counted) + ", and no status said why");
@@ -664,7 +664,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     }
     if (status.kind == StatusKind::part_counts) {
         const std::lock_guard lock(mutex_);
-        const TaskCount counted{status.progress->done, status.progress->total, 0.0};
+        const TaskCount counted{status.progress->done, status.progress->total};
         bool of_a_pass = false;
         tell_state([&](StateWriter& video) { of_a_pass = video.counts_part(task, status.counting, counted); });
         if (of_a_pass) {

@@ -368,28 +368,4 @@ private:
     std::vector<CvvdpWindow> windows_;
 };
 
-// Measures effective video FPS from the first frame pair onward (excluding startup/open
-// overhead), scaled by subsampling `step` to match reported frame counts.
-class PassRate {
-public:
-    explicit PassRate(int step) : step_(step) {}
-
-    double frames_per_second(long long pairs) {
-        const auto now = std::chrono::steady_clock::now();
-        if (!first_at_) {
-            first_at_ = now;
-            first_pairs_ = pairs;
-            return 0.0;
-        }
-        const double span = std::chrono::duration<double>(now - *first_at_).count();
-        return span >= warmup_seconds ? static_cast<double>(pairs - first_pairs_) * step_ / span : 0.0;
-    }
-
-private:
-    static constexpr double warmup_seconds = 0.5;
-    int step_;
-    std::optional<std::chrono::steady_clock::time_point> first_at_;
-    long long first_pairs_ = 0;
-};
-
 }  // namespace vml::vship_parts

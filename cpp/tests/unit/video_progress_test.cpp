@@ -56,7 +56,7 @@ public:
         for (long long frames = from; frames < to;) {
             now_ += between_reports;
             frames = std::min(to, from + static_cast<long long>((now_ - began) * fps));
-            writer_.counts(task, {frames, frames > total ? 0 : std::max(frames, total), fps});
+            writer_.counts(task, {frames, frames > total ? 0 : std::max(frames, total)});
             look();
         }
     }
@@ -288,14 +288,22 @@ TEST(VideoProgress, TheWaitForTheGpusProgramsIsInNoFps) {
     }
 }
 
-// A slow metric on the CPU makes no programs: its scorer's fps is shown from its first frame on, 4 s apart.
-TEST(VideoProgress, ASlowMetricOnTheCpuAlwaysHasAnFps) {
+// A slow metric on the CPU (4 s per frame) has no measured FPS until two post-startup
+// samples span at least 0.5 s (frame 3), and then shows its measured pace; once ended,
+// VideoProgress retains that pace for finished-pass reporting.
+TEST(VideoProgress, ASlowMetricOnTheCpuShowsMeasuredFps) {
     Played run(480);
     run.takes(cpu_task);
-    for (long long frame = 0; frame < 4; ++frame) {
-        run.plays(cpu_task, frame, frame + 1, 480, 0.25);
-        EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
-    }
+    run.plays(cpu_task, 0, 1, 480, 0.25);
+    EXPECT_EQ(run.state().passes[0].fps, 0.0);
+    run.plays(cpu_task, 1, 2, 480, 0.25);
+    EXPECT_EQ(run.state().passes[0].fps, 0.0);
+    run.plays(cpu_task, 2, 3, 480, 0.25);
+    EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
+    run.plays(cpu_task, 3, 4, 480, 0.25);
+    EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
+    run.ends(cpu_task);
+    EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
 }
 
 // The GPU fails at 90 %, and the pass begins again: the percent keeps what it had and goes on from there, more slowly, the

@@ -38,7 +38,7 @@ struct PairRequest {
     const std::string& ffprobe;
     bool want_vvdec = false;                 // vvdec_wanted()
     std::function<void()> on_vvdec_opening;  // invoked before vvdec-vulkan opens
-    std::function<void(long long, long long, double)> on_progress;
+    std::function<void(long long, long long)> on_progress;
     const CancelToken& cancel;
     VshipWork* vship = nullptr;  // optional VshipBeside state sharing this pass
 };
@@ -71,7 +71,7 @@ struct SlotReleases {
 // releasing slots via `releases`. Reports progress every 250 ms.
 void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const FrameRange& range,
                        long long total_frames, const std::function<void(int, int)>& score,
-                       const std::function<void(long long, long long, double)>& on_progress,
+                       const std::function<void(long long, long long)>& on_progress,
                        const CancelToken& cancel, const SlotReleases& releases = {});
 
 // Builds and validates {distorted, source} DecodePlans for `request` (checking

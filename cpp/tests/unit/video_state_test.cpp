@@ -81,19 +81,19 @@ TEST(VideoState, APassGoesFromItsQueueToItsLastFrame) {
     EXPECT_EQ(pass_with(run, "ssimulacra2").phase, PassPhase::black_bars);
     EXPECT_EQ(pass_with(run, "ssimulacra2").check, bars.progress);
     run.says(vship, {"TEXT"});
-    run.counts(vship, {0, 200, 0.0});
+    run.counts(vship, {0, 200});
     EXPECT_EQ(pass_with(run, "ssimulacra2").phase, PassPhase::starting);
     EXPECT_EQ(pass_with(run, "ssimulacra2").length, 100);
-    run.counts(vship, {40, 200, 5.0});
+    run.counts(vship, {40, 200});
     EXPECT_EQ(pass_with(run, "ssimulacra2").phase, PassPhase::playing);
-    run.counts(vship, {100, 200, 5.0});
+    run.counts(vship, {100, 200});
     EXPECT_EQ(pass_with(run, "ssimulacra2").phase, PassPhase::finishing);
     run.made(vship, {"ssimulacra2"});
     EXPECT_EQ(pass_with(run, "ssimulacra2").phase, PassPhase::ended);
     EXPECT_EQ(pass_with(run, "ssimulacra2").metrics[0].phase, MetricPhase::done);
 
     run.begins_pass(vship, {"butteraugli"}, 1);  // its frames are its own, though the task counts on
-    run.counts(vship, {110, 200, 5.0});
+    run.counts(vship, {110, 200});
     EXPECT_EQ(pass_with(run, "butteraugli").frames, 10);
     EXPECT_EQ(pass_with(run, "butteraugli").length, 100);
 }
@@ -104,7 +104,7 @@ TEST(VideoState, ALengthTooShortIsPassed) {
     StateWriter run = video();
     run.takes(cpu_task);
     const auto after = [&run](long long done, long long total) {
-        run.counts(cpu_task, {done, total, 5.0});
+        run.counts(cpu_task, {done, total});
         return pass_with(run, "vmaf");
     };
     EXPECT_EQ(after(99, 100).length, 100);
@@ -125,7 +125,7 @@ TEST(VideoState, APassStartsOverAsItsNextAttempt) {
     run.says(cpu_task, over(Restart::no_gpu, {"vmaf"}, {"vmaf"}));  // as it begins
     EXPECT_EQ(pass_with(run, "vmaf").attempt, 1);
     EXPECT_EQ(pass_with(run, "vmaf").restarting, Keys{"vmaf"});
-    run.counts(cpu_task, {50, 100, 5.0});
+    run.counts(cpu_task, {50, 100});
     EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::none);
     run.says(cpu_task, over(Restart::other_decoder));
     run.says(cpu_task, over(Restart::decoding));
@@ -136,7 +136,7 @@ TEST(VideoState, APassStartsOverAsItsNextAttempt) {
     EXPECT_EQ(again.restart, Restart::decoding);
     EXPECT_EQ(again.restarting, (Keys{"vmaf", "psnr"}));
     EXPECT_EQ(again.length, 100);  // the files' promise stands
-    run.counts(cpu_task, {1, 100, 0.0});
+    run.counts(cpu_task, {1, 100});
     EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::none);
 }
 
@@ -144,11 +144,11 @@ TEST(VideoState, APassStartsOverAsItsNextAttempt) {
 TEST(VideoState, ACountThatFallsIsAStartOver) {
     StateWriter run = video();
     run.takes(cpu_task);
-    run.counts(cpu_task, {60, 100, 5.0});
-    run.counts(cpu_task, {1, 100, 5.0});
+    run.counts(cpu_task, {60, 100});
+    run.counts(cpu_task, {1, 100});
     EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::error);
     EXPECT_EQ(pass_with(run, "vmaf").attempt, 1);
-    run.counts(cpu_task, {2, 100, 5.0});
+    run.counts(cpu_task, {2, 100});
     EXPECT_EQ(pass_with(run, "vmaf").frames, 2);
 }
 
@@ -157,15 +157,15 @@ TEST(VideoState, ACountThatFallsIsAStartOver) {
 TEST(VideoState, APartThatStartsOverLeavesItsPass) {
     StateWriter run = video();
     run.takes(cpu_task);
-    run.counts(cpu_task, {60, 100, 5.0});
+    run.counts(cpu_task, {60, 100});
     run.says(cpu_task, over(Restart::read_problem, {"psnr"}));
     EXPECT_EQ(keys_of(pass_with(run, "psnr")), Keys{"psnr"});
     EXPECT_EQ(pass_with(run, "psnr").restart, Restart::read_problem);
     EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::none);
-    run.counts(cpu_task, {10, 100, 5.0});
+    run.counts(cpu_task, {10, 100});
     EXPECT_EQ(pass_with(run, "psnr").frames, 10);
     EXPECT_EQ(pass_with(run, "vmaf").frames, 60);
-    run.counts(cpu_task, {70, 100, 5.0});
+    run.counts(cpu_task, {70, 100});
     EXPECT_EQ(pass_with(run, "psnr").frames, 70);
     EXPECT_EQ(pass_with(run, "vmaf").frames, 70);
 }
@@ -176,10 +176,10 @@ TEST(VideoState, ASharedPassIsMadeAgainInTwo) {
     StateWriter run = video(true);
     run.takes(vship);
     run.begins_pass(vship, {"ssimulacra2", "butteraugli"}, 1);
-    run.counts(vship, {100, 250, 5.0});
+    run.counts(vship, {100, 250});
     run.says(vship, over(Restart::gpu_error, {"ssimulacra2", "butteraugli"}));
     run.begins_pass(vship, {"ssimulacra2"}, 2);
-    run.counts(vship, {110, 600, 5.0});
+    run.counts(vship, {110, 600});
     EXPECT_EQ(pass_with(run, "ssimulacra2").frames, 10);
     EXPECT_EQ(pass_with(run, "ssimulacra2").length, 250);
     EXPECT_EQ(pass_with(run, "butteraugli").phase, PassPhase::queued);
@@ -197,7 +197,7 @@ TEST(VideoState, APassMadeAgainAloneWaitsForTheGpusOthers) {
     run.takes(0);
     run.takes(1);
     run.begins_pass(1, {"cvvdp"}, 1);
-    run.counts(1, {50, 100, 5.0});
+    run.counts(1, {50, 100});
     run.says(1, gpu_retry_alone_status({"cvvdp"}, true));
     EXPECT_EQ(pass_with(run, "cvvdp").phase, PassPhase::queued);
     EXPECT_EQ(pass_with(run, "cvvdp").wait, PassWait{{pass_with(run, "vmaf").id}});
@@ -205,7 +205,7 @@ TEST(VideoState, APassMadeAgainAloneWaitsForTheGpusOthers) {
     run.ends(0, [](const std::string&) { return MetricEnd{}; });
     EXPECT_EQ(pass_with(run, "cvvdp").wait, PassWait{});
     run.begins_pass(1, {"cvvdp"}, 1);
-    run.counts(1, {10, 100, 5.0});
+    run.counts(1, {10, 100});
     EXPECT_EQ(pass_with(run, "cvvdp").attempt, 2);
     EXPECT_EQ(pass_with(run, "cvvdp").frames, 10);
 }
@@ -217,14 +217,14 @@ TEST(VideoState, MetricsGoOnOnTheCpu) {
     const Keys both{"ssimulacra2", "butteraugli"};
     run.takes(vship);
     run.begins_pass(vship, {"ssimulacra2"}, 2);
-    run.counts(vship, {30, 200, 5.0});
+    run.counts(vship, {30, 200});
     run.begins_pass(vship, {"butteraugli"}, 1);  // the first gave no scores: not known yet whether it has failed
     EXPECT_EQ(pass_with(run, "ssimulacra2").metrics[0].phase, MetricPhase::to_do);
-    run.counts(vship, {60, 130, 5.0});
+    run.counts(vship, {60, 130});
     run.says(vship, over(Restart::gpu_error, both, both));
     run.goes_on_on_cpu(vship, both);
     run.begins_pass(vship, {"ssimulacra2"}, 2);
-    run.counts(vship, {5, 200, 1.0});
+    run.counts(vship, {5, 200});
     const PassState first = pass_with(run, "ssimulacra2");
     EXPECT_EQ(first.attempt, 2);
     EXPECT_EQ(first.frames, 5);
@@ -246,7 +246,7 @@ TEST(VideoState, MetricsGoOnOnTheCpu) {
 TEST(VideoState, AFinishedTaskIsCalculatedAgain) {
     StateWriter run = video();
     run.takes(cpu_task);
-    run.counts(cpu_task, {100, 100, 5.0});
+    run.counts(cpu_task, {100, 100});
     run.ends(cpu_task, [](const std::string&) { return MetricEnd{}; });
     run.starts_afresh(cpu_task, Restart::other_decoder, true);
     const PassState again = pass_with(run, "vmaf");
@@ -260,7 +260,7 @@ TEST(VideoState, AFinishedTaskIsCalculatedAgain) {
 TEST(VideoState, ABrokenRuleIsNamed) {
     StateWriter run = video();
     run.takes(cpu_task);
-    run.counts(cpu_task, {10, 100, 5.0});
+    run.counts(cpu_task, {10, 100});
     const VideoState right = run.state();
     EXPECT_EQ(broken_rule(right), "");
     const auto broken = [&right](const auto& change) {

@@ -264,14 +264,14 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRun) {
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress, const StatusCallback&,
             const CancelToken&) {
             asked.push_back(options.requested_metrics());
-            on_progress(5, 10, 30.0);
+            on_progress(5, 10);
             return result_with({{"psnr", {0, 1}}, {"xpsnr", {0, 1}}, {"vmaf", {0, 1}}}, "version=vmaf_v0.6.1");
         },
         CancelToken());
 
     EXPECT_EQ(asked, (std::vector<std::vector<std::string>>{{"vmaf", "psnr", "xpsnr"}}));
-    EXPECT_TRUE(said.contains("runs | CPU metrics: PSNR, XPSNR   50.0% (30.0 fps, 0:00:01 remaining) | "
-                              "GPU metrics: VMAF v0.6.1   50.0% (30.0 fps, 0:00:01 remaining)"))
+    EXPECT_TRUE(said.contains("runs | CPU metrics: PSNR, XPSNR   50.0% | "
+                              "GPU metrics: VMAF v0.6.1   50.0%"))
         << testing::PrintToString(said);
     ASSERT_EQ(reported.finished.size(), 1u);
     for (const std::string key : {"vmaf", "psnr", "xpsnr"}) {
@@ -295,8 +295,8 @@ TEST(JobRunner, FramesDonePastTheEstimateHaveNoTotal) {
         jobs, events,
         [](const VmafJob&, const VmafOptions&, const ProgressCallback& on_progress, const StatusCallback&,
            const CancelToken&) {
-            on_progress(9, 10, 30.0);
-            on_progress(12, 10, 30.0);
+            on_progress(9, 10);
+            on_progress(12, 10);
             return result_with({{"psnr", {0, 1}}});
         },
         CancelToken());
@@ -749,7 +749,7 @@ TEST(JobRunner, ACancelledTaskIsShownCancelled) {
                 EXPECT_EQ(under_way.wait_for(std::chrono::seconds(30)), std::future_status::ready);
                 return result_with({{"vmaf", {0, 1}}});
             }
-            on_progress(5, 10, 30.0);
+            on_progress(5, 10);
             cpu_started.set_value();
             for (int waited = 0; !token.cancelled() && waited < 60000; ++waited) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -850,12 +850,12 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
             status(planned);
             status({"Calculating", StatusKind::step, Activity::none, Restart::none, decode});
             clock.advance(1.0);
-            progress(24, 48, 24.0);
+            progress(24, 48);
             cancel.pause();
             clock.advance(2.0);
             cancel.resume();
             clock.advance(1.0);
-            progress(40, 48, 24.0);  // the last report comes before the end
+            progress(40, 48);  // the last report comes before the end
             ComparisonResult result = result_with({{"psnr", {0, 1}}, {"xpsnr", {0, 1}}});
             result.compared_frame_count = 48;
             return result;
@@ -1084,7 +1084,7 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
             }
             status({metrics_on_gpu_text({"vmaf_yuv_u", "vmaf_yuv_v"}, {"vmaf_yuv_u", "vmaf_yuv_v"}),
                     StatusKind::metrics_on_gpu});
-            progress(1, 2, 30.0);
+            progress(1, 2);
             return result_with({{"vmaf", {0, 1}}, {"vmaf_yuv_u", {0, 1}}, {"vmaf_yuv_v", {0, 1}}});
         },
         CancelToken());
@@ -1379,7 +1379,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
             {job}, events,
             [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress,
                 const StatusCallback& on_status, const CancelToken&) {
-                on_progress(10, 100, 5.0);
+                on_progress(10, 100);
                 ran.shared = said;
                 if (vmaf_to_cpu) {
                     on_status({.text = "VMAF on the CPU",
@@ -1424,8 +1424,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
         run([] { return result_with({{"vmaf", {0, 1}}, {"ssimulacra2", {0, 1}}}); }, scored);
     EXPECT_EQ(beside.beside, std::vector<std::string>{"ssimulacra2"});
     EXPECT_EQ(beside.vship_passes, 0);
-    EXPECT_EQ(beside.shared,
-              "runs | GPU metrics: VMAF v0.6.1, SSIMULACRA2   10.0% (5.0 fps, 0:00:18 remaining)");
+    EXPECT_EQ(beside.shared, "runs | GPU metrics: VMAF v0.6.1, SSIMULACRA2   10.0%");
     EXPECT_EQ(beside.ends(), Ends{"done"});
     EXPECT_TRUE(beside.result.has_metric("vmaf") && beside.result.has_metric("ssimulacra2"));
 
@@ -1481,7 +1480,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
     EXPECT_TRUE(in_turn.beside.empty());
     EXPECT_EQ(in_turn.vship_passes, 1);
     EXPECT_TRUE(in_turn.vmaf_in);
-    EXPECT_EQ(in_turn.shared, "runs | GPU metrics 1 of 2: VMAF v0.6.1   10.0% (5.0 fps, 0:00:18 remaining)");
+    EXPECT_EQ(in_turn.shared, "runs | GPU metrics 1 of 2: VMAF v0.6.1   10.0%");
     EXPECT_EQ(in_turn.own, "Starting | GPU metrics 2 of 2: SSIMULACRA2");
     EXPECT_TRUE(in_turn.result.has_metric("vmaf") && in_turn.result.has_metric("ssimulacra2"));
 }
