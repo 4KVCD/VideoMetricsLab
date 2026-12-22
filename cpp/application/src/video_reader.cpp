@@ -52,13 +52,15 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
     }
     VideoInfo info = probe_video(path, rules.ffprobe, cancel,
                                  rules.rate_sample_now ? RateSample::now : RateSample::later, for_sample, alongside);
+    std::string prefix;
     if (info.is_raw_stream()) {
-        info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel, rules.raw_end)
+        auto* collect = !start && scans(info) ? &prefix : nullptr;
+        info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel, rules.raw_end, collect)
                          : raw_stream_as_found(std::move(info), rules.ffprobe, cancel, rules.raw_end);
     }
     if (scans(info)) {
         if (!start) {
-            start = scan_stream_start(info, rules.ffmpeg, cancel);
+            start = scan_stream_start(info, rules.ffmpeg, cancel, prefix);
         }
         info.film_grain = start->film_grain;
         info.monochrome_h264 = start->monochrome_h264;

@@ -24,10 +24,11 @@ std::optional<std::string> raw_start(const VideoInfo& info, const CancelToken& c
 struct RawFacts {
     double reported_rate = 0;
     long long packets = 0;
+    std::string prefix;
 };
 
 std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
-                                  const CancelToken& cancel, long long end = 0);
+                                  const CancelToken& cancel, long long end = 0, bool collect_prefix = false);
 
 // Shared ffprobe logger.
 inline const app_log::Logger logger("vml.ffprobe");

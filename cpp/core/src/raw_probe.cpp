@@ -121,10 +121,16 @@ VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const 
 }
 
 VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe, const CancelToken& cancel,
-                           long long end) {
+                           long long end, std::string* prefix) {
     info.timed_raw = true;  // used by probe_options() when reading raw YUV files
     info.fps = fps;
-    if (const auto facts = raw_facts(info, python_repr(fps), true, cancel, end)) {
+    if (prefix) {
+        prefix->clear();
+    }
+    if (auto facts = raw_facts(info, python_repr(fps), true, cancel, end, prefix != nullptr)) {
+        if (prefix) {
+            *prefix = std::move(facts->prefix);
+        }
         info.nb_frames = facts->packets;
     } else if (info.codec_name != "av2") {  // AV2 temporal units were already counted in av2_probe.h
         info.nb_frames = counted_frames(info, ffprobe, cancel);

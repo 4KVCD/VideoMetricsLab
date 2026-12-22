@@ -83,7 +83,7 @@ public:
     }
 
     std::optional<ffprobe_parts::RawFacts> probe(const VideoInfo& info, const std::string& rate, bool count,
-                                                const CancelToken& cancel, long long end) {
+                                                const CancelToken& cancel, long long end, bool collect_prefix) {
         cancel_ = &cancel;
         if (!open_input(info, rate.c_str())) {
             return std::nullopt;
@@ -103,7 +103,22 @@ public:
         if (count) {
             // Count packets before leading-picture filtering, just like -count_packets.
             int result;
+            // The bounded count may finish before the three-packet scan.
+            // In that case leave the separate scan in charge.
+            bool capture = collect_prefix && info.timed_raw && (!end || end >= 3) &&
+                           (info.codec_name == "h264" || info.codec_name == "hevc" || info.codec_name == "av1");
             while ((result = api_.read(input_, packet_)) >= 0) {
+                if (capture && facts.packets < 3) {
+                    if (!packet_->data || packet_->size <= 0 ||
+                        (packet_->flags & (AV_PKT_FLAG_CORRUPT | AV_PKT_FLAG_DISCARD)) ||
+                        (!facts.packets && !valid_start(info))) {
+                        capture = false;
+                        facts.prefix.clear();
+                    } else {
+                        facts.prefix.append(reinterpret_cast<const char*>(packet_->data),
+                                            static_cast<std::size_t>(packet_->size));
+                    }
+                }
                 cancel.throw_if_cancelled();
                 if (end > 0 && facts.packets == end) {
                     // Never report a prefix as the whole file's duration or bit rate.
@@ -307,8 +322,15 @@ public:
         }
         // A known elementary format needs neither auto-detection nor a
         // stream-info scan. Validate the first packet before committing.
-        if (!open_input(info) || api_.read(input_, packet_) < 0 || !(packet_->flags & AV_PKT_FLAG_KEY) ||
+        if (!open_input(info) || api_.read(input_, packet_) < 0 ||
             packet_->size <= 0 || !packet_->data) {
+            return false;
+        }
+        return valid_start(info);
+    }
+
+    bool valid_start(const VideoInfo& info) const {
+        if (!(packet_->flags & AV_PKT_FLAG_KEY)) {
             return false;
         }
         if (info.codec_name == "h264" || info.codec_name == "hevc" || info.codec_name == "vvc") {
@@ -521,10 +543,10 @@ std::optional<std::string> raw_start(const VideoInfo& info, const CancelToken& c
 }
 
 std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
-                                  const CancelToken& cancel, long long end) {
+                                  const CancelToken& cancel, long long end, bool collect_prefix) {
     cancel.throw_if_cancelled();
     try {
-        auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel, end);
+        auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel, end, collect_prefix);
         cancel.throw_if_cancelled();
         if (facts) {
             logger.info(text(info.path.filename()) + (count && !facts->packets ? ": bounded raw packet scan" :

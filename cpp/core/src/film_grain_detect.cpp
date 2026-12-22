@@ -356,7 +356,8 @@ bool palette_in_header_trace(std::string_view trace) {
     return line.ends_with("= 1");
 }
 
-StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, const CancelToken& cancel) {
+StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, const CancelToken& cancel,
+                              std::string_view prefix) {
     const std::string codec = ascii_lower(info.codec_name);
     if (codec == "av2") {
         return {info.film_grain, false};  // found as the video was probed (av2_probe.h): FFmpeg cannot read AV2
@@ -365,12 +366,20 @@ StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, 
         return {0u, false};
     }
     if (info.is_raw_stream() && codec != "vvc") {
-        if (const auto start = ffprobe_parts::raw_start(info, cancel)) {
+        cancel.throw_if_cancelled();
+        std::optional<std::string> bytes;
+        if (prefix.empty()) {
+            bytes = ffprobe_parts::raw_start(info, cancel);
+            if (bytes) {
+                prefix = *bytes;
+            }
+        }
+        if (!prefix.empty()) {
             logger.info(platform::path_text(info.path.filename()) + ": checked film grain in-process");
             if (codec == "av1") {
-                return {film_grain_in_av1(*start), false};
+                return {film_grain_in_av1(prefix), false};
             }
-            return {film_grain_in_annex_b(*start, codec), codec == "h264" && h264_monochrome_in_annex_b(*start)};
+            return {film_grain_in_annex_b(prefix, codec), codec == "h264" && h264_monochrome_in_annex_b(prefix)};
         }
     }
     platform::ProcessOutput output;

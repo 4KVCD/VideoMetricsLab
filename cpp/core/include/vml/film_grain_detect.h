@@ -69,6 +69,7 @@ struct StreamStart {
 };
 
 // Inspects the first frames of `info` via film_grain_scan_command(). Throws Cancelled.
-StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, const CancelToken& cancel);
+StreamStart scan_stream_start(const VideoInfo& info, const std::string& ffmpeg, const CancelToken& cancel,
+                              std::string_view prefix = {});
 
 }  // namespace vml
