@@ -171,7 +171,7 @@ std::string analysis_pix_fmt(const std::vector<std::string>& pix_fmts) {
 
 std::string hw_native_format(const std::string& pix_fmt) {
     if (prores_4444_format(ascii_lower(pix_fmt))) {
-        return "p416le";
+        return ascii_lower(pix_fmt) == "yuva444p12le" ? "ayuv64le" : "p416le";
     }
     return bit_depth(pix_fmt) > 8 ? "p010le" : "nv12";
 }

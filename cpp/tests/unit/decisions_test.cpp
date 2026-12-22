@@ -259,6 +259,7 @@ TEST(Decisions, ProRes4444UsesOnlyTheMatchingVideoToolboxProfileAndKeepsTwelveBi
     EXPECT_FALSE(app_decoders(video, video, {decoder, std::nullopt}));
     EXPECT_FALSE(app_decoders(video, video, {std::nullopt, decoder}));
     EXPECT_EQ(hw_native_format(video.pix_fmt), "p416le");
+    EXPECT_EQ(hw_native_format("yuva444p12le"), "ayuv64le");
     EXPECT_EQ(analysis_pix_fmt({video.pix_fmt, "yuv420p"}), "yuv420p12le");
     EXPECT_FALSE(ffmpeg_hwaccel("vulkan", video));
     EXPECT_FALSE(pick_decode(mac, GpuVendor::none, video));
