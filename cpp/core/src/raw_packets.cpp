@@ -191,12 +191,22 @@ public:
         if (seek) {
             // Accept only the exact random-access packet already proved by the range planner.
             // With a different index, clock or landing keep the stream-copy reader.
-            if (*clock_ != seek->time_base || input_->start_time > 0 || !std::isfinite(seek->start) ||
+            if (*clock_ != seek->time_base || !std::isfinite(seek->start) ||
                 seek->start < 0 || seek->start > 1e10) {
                 return false;
             }
             const auto move = api_.format.function<decltype(&avformat_seek_file)>("avformat_seek_file");
-            const auto target = std::llround(seek->start * AV_TIME_BASE);
+            // FFmpeg input -ss is relative to the container start. Without
+            // stream analysis MOV may leave start_time unset. Try the proved
+            // video origin in that case, still requiring the exact landing.
+            const auto relative = std::llround(seek->start * AV_TIME_BASE);
+            const auto origin = input_->start_time != AV_NOPTS_VALUE ? input_->start_time :
+                std::llround(static_cast<double>(seek->first_pts) * clock_->numerator /
+                             clock_->denominator * AV_TIME_BASE);
+            if (origin < 0 || origin > INT64_MAX - relative) {
+                return false;
+            }
+            const auto target = origin + relative;
             if (move(input_, -1, INT64_MIN, target, target, 0) < 0) {
                 return false;
             }
