@@ -166,7 +166,7 @@ std::vector<VulkanDevice> vulkan_devices() {
         std::array<char, 256> name{};
         std::uint32_t vendor = 0, kind = 0, flags = 0;
         engine.device(index, name.data(), static_cast<int>(name.size()), &vendor, &kind, &flags);
-        found.push_back({index, replace_invalid_utf8(name.data()), vendor, kind, (flags & 1) != 0, (flags & 2) != 0});
+        found.push_back({index, replace_invalid_utf8(name.data()), vendor, kind, (flags & 1) != 0});
     }
     return found;
 }

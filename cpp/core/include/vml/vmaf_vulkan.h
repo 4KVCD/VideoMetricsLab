@@ -36,7 +36,6 @@ struct VulkanDevice {
     std::uint32_t vendor = 0;  // PCI vendor ID (0x10DE NVIDIA, 0x8086 Intel, 0x1002 AMD)
     std::uint32_t kind = 0;    // VkPhysicalDeviceType (1 = integrated, 2 = discrete)
     bool usable = false;       // supports required shader features (64-bit integers)
-    bool has_double = false;   // supports 64-bit floats
 
     bool is_radeon() const { return vendor == 0x1002; }
 };

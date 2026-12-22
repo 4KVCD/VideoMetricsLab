@@ -51,10 +51,10 @@ TEST(VmafVulkan, VmafRunsOnTheGpuChosen) {
     EXPECT_EQ(chosen_among({"AMD Radeon(TM) Graphics"}, "titan"), std::nullopt);
     EXPECT_EQ(chosen_among({"AMD Radeon(TM) Graphics"}, ""), std::nullopt);
 
-    const std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 5090", 0x10DE, 2, true, true},
-                                          {1, "AMD Radeon(TM) Graphics", 0x1002, 1, true, true},
-                                          {2, "llvmpipe", 0x10005, 4, true, true},
-                                          {3, "Intel(R) UHD Graphics 770", 0x8086, 1, false, true}};
+    const std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 5090", 0x10DE, 2, true},
+                                          {1, "AMD Radeon(TM) Graphics", 0x1002, 1, true},
+                                          {2, "llvmpipe", 0x10005, 4, true},
+                                          {3, "Intel(R) UHD Graphics 770", 0x8086, 1, false}};
     const auto index_of = [&found] {
         const std::optional<VulkanDevice> device = chosen_vulkan_device(found);
         return device ? device->index : -1;
@@ -83,8 +83,8 @@ TEST(VmafVulkan, APartOfTwoGpusNamesNamesNeither) {
     EXPECT_EQ(chosen_among(directx, "amd radeon(tm) graphics"), 1u);
     EXPECT_EQ(chosen_among(directx, "7900"), 0u);
 
-    const std::vector<VulkanDevice> found{{0, "AMD Radeon(TM) Graphics", 0x1002, 1, true, true},
-                                          {1, "AMD Radeon RX 7900 XTX", 0x1002, 2, true, true}};
+    const std::vector<VulkanDevice> found{{0, "AMD Radeon(TM) Graphics", 0x1002, 1, true},
+                                          {1, "AMD Radeon RX 7900 XTX", 0x1002, 2, true}};
     const std::optional<std::string> before = chosen_gpu();
     choose_gpu("radeon");
     const std::optional<VulkanDevice> device = chosen_vulkan_device(found);
@@ -166,8 +166,8 @@ TEST(VmafVulkan, TheSecondOfTwoGpusOfOneNameCanBeChosen) {
     EXPECT_EQ(chosen_among(directx, "rtx 3070"), std::nullopt);  // a part of two names
     EXPECT_EQ(chosen_among({"NVIDIA GeForce RTX 3070"}, "NVIDIA GeForce RTX 3070 #1"), 0u);
 
-    const std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true, true},
-                                          {1, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true, true}};
+    const std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true},
+                                          {1, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true}};
     const std::optional<std::string> before = chosen_gpu();
     choose_gpu("NVIDIA GeForce RTX 3070 #2");
     const std::optional<VulkanDevice> device = chosen_vulkan_device(found);
