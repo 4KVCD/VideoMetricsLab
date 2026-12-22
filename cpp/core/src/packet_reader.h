@@ -34,6 +34,7 @@
 #include "vml/ffmpeg_log.h"
 #include "vml/frame_sync.h"
 #include "vml/picture_checks.h"
+#include "vml/range_seek.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
@@ -87,7 +88,7 @@ public:
 };
 
 // Returns an opened reader, or nullptr to keep the FFmpeg stream-copy path.
-std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info);
+std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::optional<RangeSeek>& seek);
 
 // Helpers implemented in packet_reader.cpp (extradata and Annex B parameter-set handling).
 std::vector<unsigned char> extradata(const std::string& ffprobe, const std::filesystem::path& video);

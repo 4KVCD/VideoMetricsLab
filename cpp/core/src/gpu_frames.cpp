@@ -197,8 +197,8 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (plan.codec == "av2") {
         const Rational rate = frame_rate(info);
         state.reader = std::make_unique<Av2PacketSource>(info.path, Rational{rate.denominator, rate.numerator}, start);
-    } else if (!plan.seek && !start && (!plan.untimed || (info.timed_raw && info.fps > 0))) {
-        state.reader = direct_packets(info);
+    } else if (!start && (!plan.untimed || (!plan.seek && info.timed_raw && info.fps > 0))) {
+        state.reader = direct_packets(info, plan.seek);
         state.reader_started = state.reader != nullptr;
     }
     if (!state.reader) {

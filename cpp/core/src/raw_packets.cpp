@@ -120,11 +120,16 @@ public:
         return facts;
     }
 
-    // For MP4/MKV convert four-byte NAL lengths in place. Prepend the
+    // Convert four-byte NAL lengths in place and expand shorter prefixes. Prepend the
     // configuration only once, preserving later in-band parameter updates.
-    bool container(const VideoInfo& info) {
+    bool container(const VideoInfo& info, const std::optional<RangeSeek>& seek) {
+        const auto codec = info.codec_name == "h264" ? AV_CODEC_ID_H264 :
+                           info.codec_name == "hevc" ? AV_CODEC_ID_HEVC :
+                           info.codec_name == "prores" ? AV_CODEC_ID_PRORES :
+                           info.codec_name == "dnxhd" ? AV_CODEC_ID_DNXHD : AV_CODEC_ID_NONE;
+        const bool intra = codec == AV_CODEC_ID_PRORES || codec == AV_CODEC_ID_DNXHD;
         if ((info.format_name != "matroska,webm" && info.format_name != "mov,mp4,m4a,3gp,3g2,mj2") ||
-            (info.codec_name != "h264" && info.codec_name != "hevc") || !api_.compatible() || !packet_) {
+            codec == AV_CODEC_ID_NONE || (intra && info.format_name == "matroska,webm") || !api_.compatible() || !packet_) {
             return false;
         }
         if (api_.open(&input_, platform::path_text(info.path).c_str(), nullptr, nullptr) < 0 ||
@@ -137,17 +142,21 @@ public:
             if (p.codec_type != AVMEDIA_TYPE_VIDEO || (stream.disposition & AV_DISPOSITION_ATTACHED_PIC)) {
                 continue;
             }
-            if (p.codec_id != (info.codec_name == "h264" ? AV_CODEC_ID_H264 : AV_CODEC_ID_HEVC) ||
-                stream.time_base.num <= 0 || stream.time_base.den <= 0 ||
-                !p.extradata || p.extradata_size < 7 || p.extradata[0] != 1) {
+            if (p.codec_id != codec || stream.time_base.num <= 0 || stream.time_base.den <= 0 ||
+                (!intra && (!p.extradata || p.extradata_size < 7 || p.extradata[0] != 1))) {
                 return false;
             }
             stream_ = stream.index;
             clock_ = Rational{stream.time_base.num, stream.time_base.den};
+            if (intra) {
+                return prime(seek);
+            }
             const std::vector<unsigned char> config(p.extradata, p.extradata + p.extradata_size);
-            if (p.codec_id == AV_CODEC_ID_H264 && (config[4] & 3) == 3) {
+            if (p.codec_id == AV_CODEC_ID_H264) {
+                length_bytes_ = (config[4] & 3U) + 1;
                 initial_ = annex_b_parameter_sets("h264", config);
-            } else if (p.codec_id == AV_CODEC_ID_HEVC && config.size() >= 23 && (config[21] & 3) == 3) {
+            } else if (p.codec_id == AV_CODEC_ID_HEVC && config.size() >= 23) {
+                length_bytes_ = (config[21] & 3U) + 1;
                 std::size_t pos = 23;
                 for (unsigned i_array = 0; i_array < config[22]; ++i_array) {
                     if (config.size() - pos < 3) {
@@ -170,17 +179,38 @@ public:
                     }
                 }
             }
-            if (!has_parameter_sets(info.codec_name, initial_) || read_packet() < 0 ||
-                packet_->pts != 0 || !(packet_->flags & AV_PKT_FLAG_KEY) || packet_->side_data_elems ||
-                (input_->start_time != 0 && input_->start_time != AV_NOPTS_VALUE)) {
-                return false;
-            }
-            input_->interrupt_callback = {[](void* opaque) noexcept -> int {
-                return static_cast<RawPackets*>(opaque)->closed_.load();
-            }, this};
-            return true;
+            return length_bytes_ != 3 && has_parameter_sets(info.codec_name, initial_) && prime(seek);
         }
         return false;
+    }
+
+    bool prime(const std::optional<RangeSeek>& seek) {
+        input_->interrupt_callback = {[](void* opaque) noexcept -> int {
+            return static_cast<RawPackets*>(opaque)->closed_.load();
+        }, this};
+        if (seek) {
+            // Accept only the exact random-access packet already proved by the range planner.
+            // With a different index, clock or landing keep the stream-copy reader.
+            if (*clock_ != seek->time_base || input_->start_time > 0 || !std::isfinite(seek->start) ||
+                seek->start < 0 || seek->start > 1e10) {
+                return false;
+            }
+            const auto move = api_.format.function<decltype(&avformat_seek_file)>("avformat_seek_file");
+            const auto target = std::llround(seek->start * AV_TIME_BASE);
+            if (move(input_, -1, INT64_MIN, target, target, 0) < 0) {
+                return false;
+            }
+        }
+        if (read_packet() < 0 || packet_->pts == AV_NOPTS_VALUE || !(packet_->flags & AV_PKT_FLAG_KEY) ||
+            (packet_->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT)) || packet_->side_data_elems) {
+            return false;
+        }
+        if (seek) {
+            return picture_number_at(packet_->pts, seek->first_pts, *clock_, seek->frame_rate) == seek->landed;
+        }
+        // Keep the file clock for frame-number pairing. Negative preroll or an
+        // edit which hides the first picture still needs FFmpeg's edit handling.
+        return packet_->pts >= 0 && (input_->start_time == AV_NOPTS_VALUE || input_->start_time >= 0);
     }
 
     int read_packet() {
@@ -194,26 +224,40 @@ public:
     }
 
     void unpack() {
-        if (packet_->pts == AV_NOPTS_VALUE || packet_->side_data_elems || writable_(packet_) < 0) {
+        if (packet_->pts == AV_NOPTS_VALUE || packet_->side_data_elems ||
+            (length_bytes_ == 4 && writable_(packet_) < 0)) {
             throw GpuDecodeFailedError("unexpected packet metadata or unavailable packet storage");
+        }
+        if (!length_bytes_) {
+            return;  // MOV ProRes and DNx samples already contain complete frames.
         }
         auto* cursor = packet_->data;
         auto remaining = static_cast<std::size_t>(packet_->size);
         while (remaining > 0) {
-            if (remaining < 4) {
+            if (remaining < length_bytes_) {
                 throw GpuDecodeFailedError("incomplete NAL length");
             }
-            const std::size_t length = (static_cast<std::size_t>(cursor[0]) << 24) |
-                                       (cursor[1] << 16) | (cursor[2] << 8) | cursor[3];
-            if (!length || length > remaining - 4) {
+            std::size_t length = 0;
+            for (unsigned i = 0; i < length_bytes_; ++i) {
+                length = (length << 8) | cursor[i];
+            }
+            if (!length || length > remaining - length_bytes_) {
                 throw GpuDecodeFailedError("invalid NAL length");
             }
-            cursor[0] = cursor[1] = cursor[2] = 0;
-            cursor[3] = 1;
-            remaining -= 4 + length;
-            cursor += 4 + length;
+            if (length_bytes_ == 4) {
+                cursor[0] = cursor[1] = cursor[2] = 0;
+                cursor[3] = 1;
+            } else {
+                if (initial_.size() + length + 4 > INT_MAX) {
+                    throw GpuDecodeFailedError("oversized NAL packet");
+                }
+                initial_.insert(initial_.end(), {0, 0, 0, 1});
+                initial_.insert(initial_.end(), cursor + length_bytes_, cursor + length_bytes_ + length);
+            }
+            remaining -= length_bytes_ + length;
+            cursor += length_bytes_ + length;
         }
-        if (!initial_.empty()) {
+        if (length_bytes_ == 4 && !initial_.empty()) {
             if (initial_.size() > static_cast<std::size_t>(INT_MAX - packet_->size)) {
                 throw GpuDecodeFailedError("oversized configuration");
             }
@@ -247,9 +291,9 @@ public:
         return bytes;
     }
 
-    bool open(const VideoInfo& info) {
+    bool open(const VideoInfo& info, const std::optional<RangeSeek>& seek = std::nullopt) {
         if (!info.is_raw_stream()) {
-            return container(info);
+            return container(info, seek);
         }
         // A known elementary format needs neither auto-detection nor a
         // stream-info scan. Validate the first packet before committing.
@@ -282,8 +326,10 @@ public:
         while (!closed_) {
             if (!first_) {
                 api_.unref(packet_);
-                if (!initial_.empty()) {
+                if (length_bytes_ == 4 && !initial_.empty()) {
                     std::vector<unsigned char>().swap(initial_);
+                } else {
+                    initial_.clear();
                 }
                 const int result = read_packet();
                 if (closed_ || result == AVERROR_EOF) {
@@ -323,6 +369,7 @@ private:
     RawApi api_;
     decltype(&av_packet_make_writable) writable_ =
         api_.codec.function<decltype(&av_packet_make_writable)>("av_packet_make_writable");
+    unsigned length_bytes_ = 0;
     int stream_ = 0;
     std::optional<Rational> clock_;
     std::vector<unsigned char> initial_;
@@ -338,11 +385,11 @@ private:
 
 }  // namespace
 
-std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info) {
+std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::optional<RangeSeek>& seek) {
     const auto& name = info.format_name;
     try {
         auto reader = std::make_unique<RawPackets>(info);
-        if (reader->open(info)) {
+        if (reader->open(info, seek)) {
             logger.info(platform::path_text(info.path.filename()) + (info.is_raw_stream() ? ": reading raw " : ": reading container ") + name + " packets in-process");
             return reader;
         }
