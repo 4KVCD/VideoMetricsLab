@@ -94,6 +94,12 @@ MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& p
     if (video && video->path == path && video_header_ready(*format, *video)) {
         return {Step::from_header, 0};
     }
+    // A transport stream still needs track discovery, but playback already
+    // knows the duration. Avoid the extra seeks and reads at the end of the file.
+    if (video && video->path == path && video->format_name == "mpegts" && video->duration > 0 &&
+        video->file_start_seconds && std::strcmp(format->iformat->name, "mpegts") == 0) {
+        format->skip_estimate_duration_from_pts = 1;
+    }
     if (const int error = avformat_find_stream_info(format, nullptr); error < 0) {
         return {Step::not_probed, error};
     }
