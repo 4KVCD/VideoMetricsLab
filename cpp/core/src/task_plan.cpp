@@ -491,6 +491,9 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         from_ffmpeg.apart.push_back(MetricTask{TaskKind::ffmpeg, {"xpsnr"}});
     }
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
+    if (context.engine && inputs.options.vmaf_on_gpu && contains(ffmpeg.metric_keys, "vmaf_hdr")) {
+        ffmpeg.reserve_hdr = true;
+    }
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
     // Without a Vship request there is no Vship device probe. The Vulkan
@@ -506,8 +509,12 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     std::vector<MetricTask> arranged;
     arranged.reserve(tasks.size() + 2);
     const auto add = [&](MetricTask task) {
-        if (task.on_gpu() || task.engine_lane) {
-            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::perceptual, task.metric_keys, width, height,
+        if (task.reserves_gpu()) {
+            auto keys = task.kind == TaskKind::ffmpeg && !task.engine_lane ? task.gpu_planned : task.metric_keys;
+            if (task.reserve_hdr) {
+                keys.emplace_back("vmaf_hdr");
+            }
+            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::perceptual, keys, width, height,
                                           task.heavy_cpu, fps, deep);
         }
         arranged.push_back(std::move(task));

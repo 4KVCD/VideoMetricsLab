@@ -56,8 +56,14 @@ struct MetricTask {
     // on Vulkan) for initial UI placement until the scorer reports actual placement.
     std::vector<std::string> gpu_planned{};
 
-    // True if queued on the GPU queue (note: `engine_lane` is handled separately by callers).
+    // HDR may use Vulkan for features even though prediction runs on CPU.
+    bool reserve_hdr = false;
+
+    // Native GPU task kinds. Mixed FFmpeg tasks can also reserve GPU memory.
     bool on_gpu() const { return kind == TaskKind::gpu_vmaf || kind == TaskKind::perceptual; }
+
+    // Even without a main VMAF pass, HDR and chroma scoring can use Vulkan.
+    bool reserves_gpu() const { return on_gpu() || engine_lane || reserve_hdr || !gpu_planned.empty(); }
 
     // True for SSIMULACRA2, Butteraugli, or CVVDP tasks.
     bool perceptual() const { return kind == TaskKind::perceptual || kind == TaskKind::perceptual_cpu; }

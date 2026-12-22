@@ -47,7 +47,7 @@ public:
     // Scheduler queue (CPU or GPU) that owns `task`.
     Device pool_of(std::size_t task) const {
         const MetricTask& planned = plan_[task];
-        return planned.on_gpu() || planned.engine_lane ? Device::gpu : Device::cpu;
+        return planned.reserves_gpu() ? Device::gpu : Device::cpu;
     }
     bool heavy_cpu(std::size_t task) const { return plan_[task].heavy_cpu; }
     // True if `task` is held in standby (queued later via take_again() only if needed).

@@ -2121,6 +2121,17 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
         plan_tasks_of(source, test, options, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"}, {}, {});
     ASSERT_EQ(chroma.size(), 1u);
     EXPECT_EQ(chroma[0].gpu_planned, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
+    EXPECT_TRUE(chroma[0].reserves_gpu());
+    EXPECT_EQ(arrange_gpu_tasks(chroma, false, 3840, 2160).front().gpu_cost.weight, 5);
+    const auto hdr = plan_tasks_of(source, test, options, {"vmaf_hdr", "psnr"}, {}, {});
+    ASSERT_EQ(hdr.size(), 1u);
+    EXPECT_TRUE(hdr.front().reserves_gpu());
+    const auto planned = arrange_gpu_tasks(hdr, false, 3840, 2160, 24, true);
+    EXPECT_EQ(planned.front().gpu_cost.memory_mb,
+              gpu_task_cost(false, {"vmaf_hdr"}, 3840, 2160, false, 24, true).memory_mb);
+    options.vmaf_on_gpu = false;
+    EXPECT_FALSE(plan_tasks_of(source, test, options, {"vmaf_hdr"}, {}, {}).front().reserves_gpu());
+    options.vmaf_on_gpu = true;
     // No engine: on the CPU, as before (AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask).
     for (const MetricTask& task :
          plan_tasks({source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true, std::nullopt}})) {

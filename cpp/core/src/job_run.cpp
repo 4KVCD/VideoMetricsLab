@@ -169,7 +169,7 @@ std::vector<std::vector<PlannedPass>> passes_of(const std::vector<MetricTask>& p
             continue;
         }
         for (const std::vector<std::string>& keys : passes) {
-            PlannedPass pass{task.on_gpu() || task.engine_lane ? Device::gpu : Device::cpu, {}};
+            PlannedPass pass{task.reserves_gpu() ? Device::gpu : Device::cpu, {}};
             for (const std::string& key : keys) {
                 pass.metrics.emplace_back(key, planned_place(task, key, job.options.vmaf_on_gpu));
             }
@@ -1229,7 +1229,7 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     const bool all_on_gpu = !keys.empty() && std::all_of(keys.begin(), keys.end(), [&state](const std::string& key) {
         return contains(state.gpu_keys, key);
     });
-    const bool gpu_route = pool_of(task) == Device::gpu && !plan_[task].engine_lane && !state.on_cpu;
+    const bool gpu_route = plan_[task].on_gpu() && !state.on_cpu;
     pass->on = gpu_route || all_on_gpu ? Device::gpu : Device::cpu;
     pass->gpu_keys = video_.on_gpu(task, keys);
     pass->end = state.pass_gave_scores ? "done" : end;  // Mark done if scores were already emitted.
