@@ -148,11 +148,8 @@ struct V1Scorer::State {
 
     void check(int error, const std::string& what) const { check_vulkan(engine, error, what); }
 
-    // Enables GPU CAMBI if supported by both the engine and the model's options.
+    // Enables GPU CAMBI if supported by the model's options.
     void start_cambi_on_gpu(const ModelOptions& options) {
-        if (engine.v1_cambi == nullptr || engine.v1_cambi_scores == nullptr) {
-            return;
-        }
         if (const std::optional<std::array<double, 9>> cambi = cambi_gpu_options(options.at(v1_cambi))) {
             const int code = engine.v1_cambi(gpu, cambi->data());
             if (code == 0) {
@@ -162,12 +159,8 @@ struct V1Scorer::State {
             }
         }
     }
-    // Enables GPU SpEED if supported by both the engine and the model's options.
+    // Enables GPU SpEED if supported by the model's options.
     void start_speed_on_gpu(const ModelOptions& options) {
-        if (engine.v1_speed == nullptr || engine.submit_v1 == nullptr || engine.chroma_staging == nullptr ||
-            engine.v1_speed_scores == nullptr) {
-            return;
-        }
         if (const std::optional<std::array<double, 7>> speed = speed_gpu_options(options.at(v1_speed))) {
             const int code = engine.v1_speed(gpu, speed->data());
             if (code == 0) {
@@ -180,15 +173,12 @@ struct V1Scorer::State {
     // Configures GPU-side chroma handover (for SpEED) and imports a decoder timeline semaphore
     // (preferring `test`, else `reference`) so Vulkan waits on copies without stalling the CPU.
     void connect_handover(GpuFrameStream& test, GpuFrameStream* reference) {
-        if (on_gpu.contains(v1_speed) && engine.shared_chroma != nullptr && test.copies_planes() &&
+        if (on_gpu.contains(v1_speed) && test.copies_planes() &&
             (reference == nullptr || reference->copies_planes())) {
             SharedChroma chroma;
             if (engine.shared_chroma(gpu, &chroma.offset, &chroma.spacing, &chroma.stride) == 0) {
                 shared_chroma = chroma;
             }
-        }
-        if (engine.import_timeline == nullptr || engine.commit_after == nullptr) {
-            return;
         }
         for (GpuFrameStream* stream : {&test, reference}) {
             if (stream == nullptr) {
@@ -354,9 +344,6 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
     : state_(std::make_unique<State>()) {
     State& s = *state_;
     const VulkanEngine& engine = s.engine;
-    if (engine.create_v1 == nullptr || engine.features_v1 == nullptr) {
-        throw VmafV1Error("the bundled Vulkan engine has no VMAF v1");
-    }
     s.model = model;
     s.name = how.name;
     s.step = static_cast<unsigned>(std::max(1, how.n_subsample));
@@ -375,21 +362,15 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
         device = chosen->index;
     }
     const std::array<double, 10> values = adm_motion_values(options.at(v1_adm3), options.at(v1_motion3));
-    const bool skip_scale0 = values[9] != 0.0;
-    if (skip_scale0 && engine.create_v1_ex == nullptr) {
-        throw VmafV1Error("the bundled Vulkan engine has no ADM adm_skip_scale0 (HDR VMAF)");
-    }
     const bool shared = how.shared != nullptr;
     int flags = vulkan_context_flags(shared, shared && how.shared_reference != nullptr);
     if (how.converts) {
         flags |= vulkan_convert_flag;
-    } else if (how.pictures && shared && engine.pictures != nullptr && engine.pictures_mode != nullptr) {
+    } else if (how.pictures && shared) {
         flags |= pictures_flag;
     }
-    s.check(engine.create_v1_ex != nullptr
-                ? engine.create_v1_ex(&s.gpu, *device, width, height, bit_depth, flags, values.data(),
-                                      static_cast<int>(values.size()))
-                : engine.create_v1(&s.gpu, *device, width, height, bit_depth, flags, values.data()),
+    s.check(engine.create_v1_ex(&s.gpu, *device, width, height, bit_depth, flags, values.data(),
+                                static_cast<int>(values.size())),
             "Starting Vulkan");
     if (shared) {
         if (is_odd_size(width, height)) {
@@ -563,10 +544,6 @@ bool V1Scorer::start_mixed(std::string& why) {
         why = "the scorer shares no memory with a decoder";
         return false;
     }
-    if (s.engine.shared_host_plane == nullptr) {
-        why = "this libvmaf-fast takes no host planes beside a decoder's";
-        return false;
-    }
     if (s.pictures || s.converting) {
         why = "the engine reads or converts the decoder's pictures";
         return false;
@@ -665,10 +642,6 @@ bool V1Scorer::can_convert_on_gpu(std::string& why) const {
         why = "libvmaf's CPU code calculates CAMBI or SpEED here, from the converted pictures";
         return false;
     }
-    if (s.engine.v1_convert == nullptr || s.engine.test_convert == nullptr) {
-        why = "the bundled Vulkan engine has no picture conversion";
-        return false;
-    }
     return true;
 }
 
@@ -679,10 +652,6 @@ bool V1Scorer::convert_on_gpu(const std::array<std::span<const std::uint32_t>, 2
     }
     const std::array<const std::uint32_t*, 2> words{plans[0].data(), plans[1].data()};
     const std::array<std::size_t, 2> counts{plans[0].size(), plans[1].size()};
-    if (s.shared && s.engine.convert_source == nullptr) {
-        why = "the bundled Vulkan engine converts no decoder's pictures";
-        return false;
-    }
     const auto refused = [&s, &why] {
         const char* said = s.engine.error();
         why = std::string("the Vulkan engine refused the conversion: ") + (said != nullptr ? said : "");

@@ -191,8 +191,6 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     bool ok = false;
     if (plan.chroma == ChromaLayout::yuv420 || !gpu_decoder(backend).takes_other_chroma) {
         ok = library->supports(library_device, codec, plan.bit_depth, plan.width, plan.height, error.data(), size) != 0;
-    } else if (library->supports_stream == nullptr) {
-        return {false, "this build of the " + std::string(backend) + " decoder takes 4:2:0 video"};
     } else {
         ok = library->supports_stream(library_device, codec, plan.bit_depth, native_chroma(plan.chroma), plan.width,
                                       plan.height, error.data(), size) == 1;
@@ -225,13 +223,10 @@ bool nvidia_decodes_10bit_h264() {
         throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
     }
     const DecoderLibrary& library = load_decoder(nvidia_decoder);
-    // Older builds without supports_or_unknown cannot distinguish "unsupported" from a query error.
-    const bool tells = library.supports_or_unknown != nullptr;
-    const auto supports = tells ? library.supports_or_unknown : library.supports;
     std::array<char, 512> error{};
-    const int answer = supports(*device, find_codec("h264")->number, 10, 1920, 1080, error.data(),
-                                static_cast<int>(error.size()));
-    if (answer < 0 || (answer == 0 && !tells)) {
+    const int answer = library.supports_or_unknown(*device, find_codec("h264")->number, 10, 1920, 1080, error.data(),
+                                                   static_cast<int>(error.size()));
+    if (answer < 0) {
         throw GpuDecodeUnavailableError(buffer_text(error.data(), error.size()));
     }
     return answer == 1;

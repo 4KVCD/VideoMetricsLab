@@ -83,10 +83,13 @@ struct DecoderLibrary {
         }
         if (gpu_decoder(backend).takes_other_chroma) {
             const bool apple = backend == apple_decoder;
-            open_stream = optional_function<decltype(open_stream)>(
-                library, apple ? "nvf_open_videotoolbox_stream" : "nvf_open_stream");
-            supports_stream = optional_function<decltype(supports_stream)>(
-                library, apple ? "nvf_supports_videotoolbox_stream" : "nvf_supports_stream");
+            open_stream = library.function<decltype(open_stream)>(
+                apple ? "nvf_open_videotoolbox_stream" : "nvf_open_stream");
+            supports_stream = library.function<decltype(supports_stream)>(
+                apple ? "nvf_supports_videotoolbox_stream" : "nvf_supports_stream");
+        }
+        if (backend == nvidia_decoder) {
+            supports_or_unknown = library.function<decltype(supports_or_unknown)>("nvf_supports_or_unknown");
         }
         open_keeping_chroma =
             optional_function<decltype(open_keeping_chroma)>(library, "nvf_open_keeping_chroma");
@@ -97,20 +100,19 @@ struct DecoderLibrary {
         copy_luma_async = optional_function<decltype(copy_luma_async)>(library, "nvf_copy_luma_async");
         copy_planes_async = optional_function<decltype(copy_planes_async)>(library, "nvf_copy_planes_async");
         slot_texture = optional_function<decltype(slot_texture)>(library, "nvf_slot_texture");
-        supports_or_unknown = optional_function<decltype(supports_or_unknown)>(library, "nvf_supports_or_unknown");
         if (backend == software_decoder || backend == apple_decoder || backend == vulkan_decoder) {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
-            open_stream = optional_function<decltype(open_stream)>(
-                library, backend == apple_decoder    ? "nvf_open_videotoolbox_stream"
-                         : backend == vulkan_decoder ? "nvf_open_vulkan_stream"
-                                                     : "nvf_open_stream");
-            set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
-            keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
-            previews_luma = optional_function<decltype(previews_luma)>(library, "nvf_previews_luma");
-            sampled_keyframes = optional_function<decltype(sampled_keyframes)>(library, "nvf_sampled_keyframes");
-            list_packets = optional_function<decltype(list_packets)>(library, "nvf_list_packets");
+            open_stream = library.function<decltype(open_stream)>(
+                backend == apple_decoder    ? "nvf_open_videotoolbox_stream"
+                : backend == vulkan_decoder ? "nvf_open_vulkan_stream"
+                                            : "nvf_open_stream");
+            set_demuxer = library.function<decltype(set_demuxer)>("nvf_set_demuxer");
+            keyframe_luma = library.function<decltype(keyframe_luma)>("nvf_keyframe_luma");
+            previews_luma = library.function<decltype(previews_luma)>("nvf_previews_luma");
+            sampled_keyframes = library.function<decltype(sampled_keyframes)>("nvf_sampled_keyframes");
+            list_packets = library.function<decltype(list_packets)>("nvf_list_packets");
         }
         if (backend == intel_decoder || amd) {
             scale_note = library.function<decltype(scale_note)>("nvf_scale_note");

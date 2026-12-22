@@ -63,11 +63,11 @@ struct Libvmaf {
     decltype(&::vmaf_picture_alloc) picture_alloc;
     // Per-frame helper thread pool (used by MS-SSIM and MS-SSIM YUV).
     decltype(&::vmaf_set_helper_threads) set_helper_threads;
-    // Optional zimg-backed picture conversion (HDR VMAF).
+    // zimg-backed picture conversion (HDR VMAF).
     decltype(&::vmaf_picture_convert_context_init) picture_convert_context_init = nullptr;
     decltype(&::vmaf_picture_convert) picture_convert = nullptr;
     decltype(&::vmaf_picture_convert_context_close) picture_convert_context_close = nullptr;
-    // Optional GPU conversion plan export for Vulkan VMAF v1 (`vv_v1_convert`).
+    // GPU conversion plan export for Vulkan VMAF v1 (`vv_v1_convert`).
     decltype(&::vmaf_picture_convert_gpu_plan) picture_convert_gpu_plan = nullptr;
     decltype(&::vmaf_picture_convert_gpu_plan_free) picture_convert_gpu_plan_free = nullptr;
     // Optional CUDA VMAF API (nullptr in non-CUDA builds).

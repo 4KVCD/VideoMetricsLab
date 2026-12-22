@@ -53,7 +53,7 @@ struct VulkanEngine {
     platform::DynamicLibrary library;
     int (*device)(int index, char* name, int name_bytes, std::uint32_t* vendor, std::uint32_t* type,
                   std::uint32_t* flags);
-    std::uint64_t (*device_luid)(int index);  // Optional on older engines.
+    std::uint64_t (*device_luid)(int index);  // Optional until macos_vmaf_vulkan_commit moves past 7a33707a.
     int (*create)(VulkanContext** out, int device, int width, int height, int bit_depth, int flags);
     void (*destroy)(VulkanContext* context);
     const char* (*error)();
@@ -68,10 +68,7 @@ struct VulkanEngine {
     // Shared GPU memory export and slot acquisition for GPU-decoder handoff.
     int (*export_memory)(VulkanContext* context, int slot, void** handle, std::uint64_t* bytes);
     int (*shared_next)(VulkanContext* context, int* slot, std::uint32_t* stride, std::uint32_t* distorted_offset);
-    // VMAF v1 entry points (nullptr if not present in the loaded engine).
-    int (*create_v1)(VulkanContext** out, int device, int width, int height, int bit_depth, int flags,
-                     const double* options);
-    // Extended create_v1 accepting `count` options (adds adm_skip_scale0 for HDR VMAF).
+    // VMAF v1 context creation accepting `count` options (9 base options + optional HDR adm_skip_scale0).
     int (*create_v1_ex)(VulkanContext** out, int device, int width, int height, int bit_depth, int flags,
                         const double* options, int count);
     int (*features_v1)(VulkanContext* context, double* out, unsigned frames);

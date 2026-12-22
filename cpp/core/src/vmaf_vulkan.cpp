@@ -71,12 +71,6 @@ constexpr int probe_width = 320, probe_height = 192;
     throw VmafVulkanError(what + " failed: " + replace_invalid_utf8(said != nullptr ? said : ""));
 }
 
-// Looks up an optional symbol in the engine library, returning nullptr if absent.
-template <typename F>
-F optional_function(const platform::DynamicLibrary& library, const char* name) {
-    return reinterpret_cast<F>(library.find(name));
-}
-
 // Appends one 8-bit or little-endian 16-bit sample to a synthetic probe frame.
 void append_sample(std::vector<std::uint8_t>& frame, std::int64_t value, bool wide) {
     frame.push_back(static_cast<std::uint8_t>(value & 0xFF));
@@ -90,7 +84,7 @@ void append_sample(std::vector<std::uint8_t>& frame, std::int64_t value, bool wi
 VulkanEngine::VulkanEngine(const std::filesystem::path& path)
     : library(path),
       device(library.function<decltype(device)>("vv_device")),
-      device_luid(optional_function<decltype(device_luid)>(library, "vv_device_luid")),
+      device_luid(reinterpret_cast<decltype(device_luid)>(library.find("vv_device_luid"))),
       create(library.function<decltype(create)>("vv_create")),
       destroy(library.function<decltype(destroy)>("vv_destroy")),
       error(library.function<decltype(error)>("vv_error")),
@@ -102,33 +96,32 @@ VulkanEngine::VulkanEngine(const std::filesystem::path& path)
       commit(library.function<decltype(commit)>("vv_commit")),
       export_memory(library.function<decltype(export_memory)>("vv_export")),
       shared_next(library.function<decltype(shared_next)>("vv_shared_next")),
-      create_v1(optional_function<decltype(create_v1)>(library, "vv_create_v1")),
-      create_v1_ex(optional_function<decltype(create_v1_ex)>(library, "vv_create_v1_ex")),
-      features_v1(optional_function<decltype(features_v1)>(library, "vv_features_v1")),
-      v1_cambi(optional_function<decltype(v1_cambi)>(library, "vv_v1_cambi")),
-      v1_cambi_scores(optional_function<decltype(v1_cambi_scores)>(library, "vv_v1_cambi_scores")),
-      v1_speed(optional_function<decltype(v1_speed)>(library, "vv_v1_speed")),
-      v1_speed_scores(optional_function<decltype(v1_speed_scores)>(library, "vv_v1_speed_scores")),
-      v1_ciede(optional_function<decltype(v1_ciede)>(library, "vv_v1_ciede")),
-      v1_ciede_scores(optional_function<decltype(v1_ciede_scores)>(library, "vv_v1_ciede_scores")),
-      v1_ms_ssim(optional_function<decltype(v1_ms_ssim)>(library, "vv_v1_ms_ssim")),
-      v1_ms_ssim_scores(optional_function<decltype(v1_ms_ssim_scores)>(library, "vv_v1_ms_ssim_scores")),
-      v1_vmaf(optional_function<decltype(v1_vmaf)>(library, "vv_v1_vmaf")),
-      v1_vmaf_features(optional_function<decltype(v1_vmaf_features)>(library, "vv_v1_vmaf_features")),
-      submit_v1(optional_function<decltype(submit_v1)>(library, "vv_submit_v1")),
-      chroma_staging(optional_function<decltype(chroma_staging)>(library, "vv_chroma_staging")),
-      shared_chroma(optional_function<decltype(shared_chroma)>(library, "vv_shared_chroma")),
-      shared_device(optional_function<decltype(shared_device)>(library, "vv_shared_device")),
-      import_timeline(optional_function<decltype(import_timeline)>(library, "vv_import_timeline")),
-      commit_after(optional_function<decltype(commit_after)>(library, "vv_commit_after")),
-      pictures(optional_function<decltype(pictures)>(library, "vv_pictures")),
-      pictures_mode(optional_function<decltype(pictures_mode)>(library, "vv_pictures_mode")),
-      shared_host_plane(optional_function<decltype(shared_host_plane)>(library, "vv_shared_host_plane")),
-      export_part(optional_function<decltype(export_part)>(library, "vv_export_part")),
-      v1_convert(optional_function<decltype(v1_convert)>(library, "vv_v1_convert")),
-      test_convert(optional_function<decltype(test_convert)>(library, "vv_test_convert")),
-      convert_source(optional_function<decltype(convert_source)>(library, "vv_convert_source")),
-      memory(optional_function<decltype(memory)>(library, "vv_memory")) {}
+      create_v1_ex(library.function<decltype(create_v1_ex)>("vv_create_v1_ex")),
+      features_v1(library.function<decltype(features_v1)>("vv_features_v1")),
+      v1_cambi(library.function<decltype(v1_cambi)>("vv_v1_cambi")),
+      v1_cambi_scores(library.function<decltype(v1_cambi_scores)>("vv_v1_cambi_scores")),
+      v1_speed(library.function<decltype(v1_speed)>("vv_v1_speed")),
+      v1_speed_scores(library.function<decltype(v1_speed_scores)>("vv_v1_speed_scores")),
+      v1_ciede(library.function<decltype(v1_ciede)>("vv_v1_ciede")),
+      v1_ciede_scores(library.function<decltype(v1_ciede_scores)>("vv_v1_ciede_scores")),
+      v1_ms_ssim(library.function<decltype(v1_ms_ssim)>("vv_v1_ms_ssim")),
+      v1_ms_ssim_scores(library.function<decltype(v1_ms_ssim_scores)>("vv_v1_ms_ssim_scores")),
+      v1_vmaf(library.function<decltype(v1_vmaf)>("vv_v1_vmaf")),
+      v1_vmaf_features(library.function<decltype(v1_vmaf_features)>("vv_v1_vmaf_features")),
+      submit_v1(library.function<decltype(submit_v1)>("vv_submit_v1")),
+      chroma_staging(library.function<decltype(chroma_staging)>("vv_chroma_staging")),
+      shared_chroma(library.function<decltype(shared_chroma)>("vv_shared_chroma")),
+      shared_device(library.function<decltype(shared_device)>("vv_shared_device")),
+      import_timeline(library.function<decltype(import_timeline)>("vv_import_timeline")),
+      commit_after(library.function<decltype(commit_after)>("vv_commit_after")),
+      pictures(library.function<decltype(pictures)>("vv_pictures")),
+      pictures_mode(library.function<decltype(pictures_mode)>("vv_pictures_mode")),
+      shared_host_plane(library.function<decltype(shared_host_plane)>("vv_shared_host_plane")),
+      export_part(library.function<decltype(export_part)>("vv_export_part")),
+      v1_convert(library.function<decltype(v1_convert)>("vv_v1_convert")),
+      test_convert(library.function<decltype(test_convert)>("vv_test_convert")),
+      convert_source(library.function<decltype(convert_source)>("vv_convert_source")),
+      memory(library.function<decltype(memory)>("vv_memory")) {}
 
 void check_vulkan(const VulkanEngine& engine, int error, const std::string& what) {
     if (error < 0) {
@@ -152,9 +145,6 @@ const VulkanEngine& vulkan_engine() {
 std::optional<GpuMemory> vulkan_memory(int device) {
     try {
         const VulkanEngine& engine = vulkan_engine();
-        if (engine.memory == nullptr) {
-            return std::nullopt;
-        }
         GpuMemory memory;
         if (engine.memory(device, &memory.used, &memory.budget, &memory.spilled) < 0) {
             return std::nullopt;
@@ -223,19 +213,12 @@ SharedSlots::SharedSlots(const VulkanEngine& engine, VulkanContext* context, Gpu
     : engine_(engine), context_(context), decoder_(decoder), reference_(reference) {
     try {
         // Query exporter UUIDs/memory type (required for AMD decoder Vulkan imports).
-        std::optional<SharedDevice> exporter;
-        if (engine_.shared_device != nullptr) {
-            SharedDevice described;
-            check_vulkan(engine_,
-                         engine_.shared_device(context_, described.device_uuid.data(), described.driver_uuid.data(),
-                                               &described.memory_type),
-                         "Sharing Vulkan's memory");
-            exporter = described;
-        }
+        SharedDevice exporter;
+        check_vulkan(engine_,
+                     engine_.shared_device(context_, exporter.device_uuid.data(), exporter.driver_uuid.data(),
+                                           &exporter.memory_type),
+                     "Sharing Vulkan's memory");
         // With two decoders, export separate allocations per side (a second import of one handle fails).
-        if (reference_ != nullptr && engine_.export_part == nullptr) {
-            throw VmafVulkanError("the bundled Vulkan engine cannot give each decoder memory of its own");
-        }
         const auto import_slot = [&](GpuFrameStream& into, Imports& imports, int part) {
             void* handle = nullptr;
             std::uint64_t size = 0;
@@ -245,7 +228,7 @@ SharedSlots::SharedSlots(const VulkanEngine& engine, VulkanContext* context, Gpu
                 return false;  // No more slots.
             }
             const std::optional<std::pair<std::uint64_t, void*>> imported =
-                into.import_memory(handle, size, exporter ? &*exporter : nullptr);
+                into.import_memory(handle, size, &exporter);
             platform::close_native_handle(handle);
             if (!imported) {
                 throw VmafVulkanError("the decoder cannot write into Vulkan's memory");
@@ -361,8 +344,7 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
         }
         // Import one Vulkan decoder's timeline semaphore (preferring distorted) for GPU-side copy sync.
         for (GpuFrameStream* decoder : {shared, shared_reference}) {
-            if (decoder == nullptr || !decodes_with_vulkan(decoder->backend()) || engine_.import_timeline == nullptr ||
-                engine_.commit_after == nullptr) {
+            if (decoder == nullptr || !decodes_with_vulkan(decoder->backend())) {
                 continue;
             }
             if (void* const timeline = decoder->timeline(); timeline != nullptr) {
@@ -510,7 +492,7 @@ void copy_packed_rows(const std::uint8_t* packed, std::size_t row_bytes, std::si
     }
 }
 
-bool VulkanScorer::takes_host_planes() const { return shared_.has_value() && engine_.shared_host_plane != nullptr; }
+bool VulkanScorer::takes_host_planes() const { return shared_.has_value(); }
 
 void VulkanScorer::add_shared_mixed(HostSide host, const std::function<void(std::uint8_t*)>& write,
                                     const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& copy) {

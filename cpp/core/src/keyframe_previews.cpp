@@ -38,21 +38,17 @@ const DecoderLibrary* keyframe_library(std::string& why) {
     if (!ready && !refusal) {
         try {
             const DecoderLibrary& library = load_decoder(software_decoder);
-            if (library.set_demuxer == nullptr || library.keyframe_luma == nullptr) {
-                refusal = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
+            // Re-opening already-loaded FFmpeg DLLs by path returns their existing module handles.
+            libraries.reserve(3);
+            for (const char* name : {ffmpeg_libraries[0], ffmpeg_libraries[1], demuxer_library}) {
+                libraries.emplace_back(software_folder() / name);
+            }
+            std::array<char, 512> said{};
+            if (library.set_demuxer(libraries[0].native_handle(), libraries[1].native_handle(),
+                                    libraries[2].native_handle(), said.data(), static_cast<int>(said.size())) == 0) {
+                ready = &library;
             } else {
-                // Re-opening already-loaded FFmpeg DLLs by path returns their existing module handles.
-                libraries.reserve(3);
-                for (const char* name : {ffmpeg_libraries[0], ffmpeg_libraries[1], demuxer_library}) {
-                    libraries.emplace_back(software_folder() / name);
-                }
-                std::array<char, 512> said{};
-                if (library.set_demuxer(libraries[0].native_handle(), libraries[1].native_handle(),
-                                        libraries[2].native_handle(), said.data(), static_cast<int>(said.size())) == 0) {
-                    ready = &library;
-                } else {
-                    refusal = buffer_text(said.data(), said.size());
-                }
+                refusal = buffer_text(said.data(), said.size());
             }
         } catch (const GpuDecodeUnavailableError& error) {
             refusal = error.what();
@@ -275,10 +271,6 @@ PacketsRead software_list_packets(const std::filesystem::path& path, const std::
     if (library == nullptr) {
         return PacketsRead::refused;
     }
-    if (library->list_packets == nullptr) {
-        why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
-        return PacketsRead::refused;
-    }
     PacketCalls calls{stop, sink};
     std::array<char, 512> said{};
     const int result =
@@ -319,10 +311,6 @@ KeyframeLuma software_previews_luma(const std::filesystem::path& path, const std
     if (library == nullptr) {
         return KeyframeLuma::refused;
     }
-    if (library->previews_luma == nullptr) {
-        why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
-        return KeyframeLuma::refused;
-    }
     KeyframeCalls calls{stop, target};
     std::array<char, 512> said{};
     pictures.assign(starts_us.size(), -1);
@@ -341,10 +329,6 @@ SampledKeyframes software_sampled_keyframes(const std::filesystem::path& path, c
                                             std::string& why) {
     const DecoderLibrary* library = keyframe_library(why);
     if (library == nullptr) {
-        return SampledKeyframes::refused;
-    }
-    if (library->sampled_keyframes == nullptr) {
-        why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
         return SampledKeyframes::refused;
     }
     std::vector<long long> microseconds;

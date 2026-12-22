@@ -195,9 +195,6 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
     s.luma_row_bytes = static_cast<std::size_t>(width) * bytes_per_sample(bit_depth);
     s.luma_bytes = s.luma_row_bytes * static_cast<std::size_t>(height);
     const VulkanEngine& engine = s.engine;
-    if (engine.create_v1 == nullptr || engine.submit_v1 == nullptr) {
-        throw VmafVulkanError("the bundled Vulkan engine has no VMAF v1 context");
-    }
     if (device < 0) {
         const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
         if (!chosen) {
@@ -210,16 +207,15 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         const bool chroma_only = std::all_of(metrics.begin(), metrics.end(), [&](const std::string& key) {
             return is_chroma_vmaf(key) || has(left_out, key);
         });
-        return engine.create_v1(&s.gpu, device, width, height, bit_depth,
-                                vulkan_context_flags(sharing, false) | vulkan_no_vmaf_features_flags |
-                                    (chroma_only ? vulkan_chroma_only_flag : 0),
-                                unused_adm_motion.data());
+        return engine.create_v1_ex(&s.gpu, device, width, height, bit_depth,
+                                   vulkan_context_flags(sharing, false) | vulkan_no_vmaf_features_flags |
+                                       (chroma_only ? vulkan_chroma_only_flag : 0),
+                                   unused_adm_motion.data(), static_cast<int>(unused_adm_motion.size()));
     };
     // Enable GPU-to-GPU shared memory when dimensions are even (odd sizes have
     // larger decoder chroma planes) and chroma sharing is supported if needed.
-    const bool shares =
-        shared != nullptr && !is_odd_size(width, height) &&
-        (!cpu_metrics_read_chroma(metrics) || (engine.shared_chroma != nullptr && shared->copies_planes()));
+    const bool shares = shared != nullptr && !is_odd_size(width, height) &&
+                        (!cpu_metrics_read_chroma(metrics) || shared->copies_planes());
     // Metrics refused by the GPU engine are recorded in `left_out` for CPU fallback.
     // On a shared context, any refusal or error marks `unusable` to retry via system memory;
     // on an unshared context, any non-unsupported_options error (e.g. shader compile failure)
@@ -259,28 +255,16 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         libvmaf();  // it predicts their scores at the end: one that cannot load fails the run now
     }
     const auto start_all = [&] {
-        start({"ciede2000"}, [&] {
-            return engine.v1_ciede != nullptr && engine.v1_ciede_scores != nullptr ? engine.v1_ciede(s.gpu)
-                                                                                   : unsupported_options;
-        });
+        start({"ciede2000"}, [&] { return engine.v1_ciede(s.gpu); });
         start({"cambi"}, [&] {
             const std::optional<std::array<double, 9>> values = cambi_gpu_values(cambi_options);
-            return engine.v1_cambi != nullptr && engine.v1_cambi_scores != nullptr && values
-                       ? engine.v1_cambi(s.gpu, values->data())
-                       : unsupported_options;
+            return values ? engine.v1_cambi(s.gpu, values->data()) : unsupported_options;
         });
-        if (start({"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v"}, [&] {
-                return engine.v1_ms_ssim != nullptr && engine.v1_ms_ssim_scores != nullptr
-                           ? engine.v1_ms_ssim(s.gpu, ms_ssim_planes)
-                           : unsupported_options;
-            })) {
+        if (start({"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v"},
+                  [&] { return engine.v1_ms_ssim(s.gpu, ms_ssim_planes); })) {
             s.ms_ssim_planes = ms_ssim_planes;
         }
-        if (start({vmaf_u_key, vmaf_v_key}, [&] {
-                return engine.v1_vmaf != nullptr && engine.v1_vmaf_features != nullptr
-                           ? engine.v1_vmaf(s.gpu, vmaf_planes)
-                           : unsupported_options;
-            })) {
+        if (start({vmaf_u_key, vmaf_v_key}, [&] { return engine.v1_vmaf(s.gpu, vmaf_planes); })) {
             s.vmaf_planes = vmaf_planes;
         }
         s.plan_planes();

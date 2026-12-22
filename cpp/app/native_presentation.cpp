@@ -59,11 +59,10 @@ const PresenterApi& presenter_api() {
         };
         if (!(bind(loaded.create, "vmaf_present_create") && bind(loaded.follow, "vmaf_present_follow") &&
               bind(loaded.wait, "vmaf_present_wait") && bind(loaded.frame, "vmaf_present_frame") &&
-              bind(loaded.destroy, "vmaf_present_destroy"))) {
+              bind(loaded.destroy, "vmaf_present_destroy") && bind(loaded.prepare, "vmaf_present_prepare") &&
+              bind(loaded.clear, "vmaf_present_clear"))) {
             loaded.problem = QStringLiteral("the native video presenter is out of date (d3d11_tonemap.dll)");
         }
-        bind(loaded.prepare, "vmaf_present_prepare");  // Optional in older DLL builds.
-        bind(loaded.clear, "vmaf_present_clear");      // Optional in older DLL builds.
         return loaded;
     }();
     return api;
@@ -81,7 +80,7 @@ std::optional<QString> NativePresentation::unavailable() { return presenter_api(
 
 void NativePresentation::prepare() {
     const PresenterApi& api = presenter_api();
-    if (!api.problem && api.prepare != nullptr) {
+    if (!api.problem) {
         api.prepare();
     }
 }
@@ -96,7 +95,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, HWN
         const std::lock_guard lock(device_->lock());
         presenter_ = api.create(device_->device(), window_, hdr_display ? 1 : 0);
         // Clear to the dark surround immediately so stale tab pixels don't show before frame 1.
-        if (presenter_ != nullptr && api.clear != nullptr) {
+        if (presenter_ != nullptr) {
             api.clear(presenter_, background.data());
         }
     }

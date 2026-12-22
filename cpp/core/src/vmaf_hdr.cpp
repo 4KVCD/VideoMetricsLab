@@ -424,9 +424,6 @@ HdrScorer::HdrScorer(int width, int height, int bit_depth, const HdrPart& how, i
                      GpuFrameStream* shared)
     : state_(std::make_unique<State>(libvmaf())) {
     State& s = *state_;
-    if (s.library.picture_convert == nullptr) {
-        throw LibvmafError("the bundled libvmaf cannot convert pictures for HDR VMAF");
-    }
     // Convert from UTF-8 explicitly; std::filesystem::path(std::string) uses the Windows ACP.
     s.model_file = platform::path_from_text(how.model_file);
     const HdrModelTarget model = hdr_model_target(s.model_file);
@@ -519,10 +516,6 @@ void HdrScorer::State::start_converters() {
 std::optional<ConversionPlans> HdrScorer::State::conversion_plans(std::string& why) const {
     if (bit_depth <= 8) {
         why = "the GPU converts 10- and 12-bit pictures";
-        return std::nullopt;
-    }
-    if (library.picture_convert_gpu_plan == nullptr || library.picture_convert_gpu_plan_free == nullptr) {
-        why = "the bundled libvmaf has no conversion plan";
         return std::nullopt;
     }
     // Generate each side's GPU conversion plan from a descriptor picture (format, size, color).
