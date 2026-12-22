@@ -101,9 +101,17 @@ tool_record() {
     {
         clang --version
         if [[ "$1" == splot ]]; then rustc --version; fi
-        cat "$script" "$project/scripts/tools.sh" "$app_files/tools/libvmaf/libvmaf-fast.json"
+        cat "$script" "$project/scripts/tools.sh"
         for key in $(sed -n 's/.*"$(pin \([a-z0-9_]*\))".*/\1/p' "$script"); do pin "$key"; done
-        find "$project/scripts/patches" "$project/native" -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum
+        case "$1" in
+            splot) ;;  # Rust source is pinned. No VML source or patches.
+            ffmpeg_decoders)
+                find "$project/scripts/patches/ffmpeg" "$project/scripts/patches/vvdec" -type f |
+                    LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum ;;
+            *)
+                cat "$app_files/tools/libvmaf/libvmaf-fast.json"
+                find "$project/scripts/patches" "$project/native" -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum ;;
+        esac
         tr '\n' '\0' <<< "$files" | xargs -0 shasum
     } 2>&1 | shasum | cut -d' ' -f1
 }
