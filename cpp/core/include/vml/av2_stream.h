@@ -85,6 +85,8 @@ public:
     int width() const { return width_; }
     int height() const { return height_; }
     Rational time_base() const { return time_base_; }
+    // How long a Matroska track states its frames last, in ns (0: not stated).
+    long long frame_duration_ns() const { return frame_duration_ns_; }
 
     // Returns the next temporal unit, or nullopt at EOF or corruption (until seek()).
     std::optional<TemporalUnit> next();
@@ -111,6 +113,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     Rational time_base_{1, 1};
+    long long frame_duration_ns_ = 0;
     long long units_read_ = 0;
     // Matroska track number, active cluster timestamp, and seek-restored block timestamp.
     std::uint64_t track_ = 0;

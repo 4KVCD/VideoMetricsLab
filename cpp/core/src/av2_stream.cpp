@@ -42,6 +42,7 @@ struct MatroskaTrack {
     int width = 0;
     int height = 0;
     long long timecode_scale = mkv::default_timecode_scale;
+    long long frame_duration_ns = 0;
     std::int64_t first_cluster = 0;
 };
 
@@ -55,6 +56,8 @@ std::optional<MatroskaTrack> av2_track_entry(std::istream& in, std::int64_t end)
             encoded = true;
         } else if (element.id == mkv::track_number) {
             track.number = read_unsigned(in, element.size).value_or(0);
+        } else if (element.id == mkv::default_duration) {
+            track.frame_duration_ns = static_cast<long long>(read_unsigned(in, element.size).value_or(0));
         } else if (element.id == mkv::codec_id && element.size <= 64) {
             codec.resize(element.size);
             in.read(codec.data(), static_cast<std::streamsize>(element.size));
@@ -386,6 +389,7 @@ Reader::Reader(const std::filesystem::path& path, Payloads payloads)
             throw Av2StreamError("its Matroska headers could not be read");
         }
         track_ = track->number;
+        frame_duration_ns_ = track->frame_duration_ns;
         width_ = track->width;
         height_ = track->height;
         // Convert Matroska timecode scale (ns/tick) to a reduced rational time base.

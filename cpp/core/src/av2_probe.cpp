@@ -120,7 +120,35 @@ bool evenly_spaced(std::span<const long long> packet_times, long long pictures) 
     });
 }
 
+// The rate whose frames last `duration_ns`, which is a whole number of ns: the exact whole or NTSC (n * 1000/1001)
+// rate that rounds to it, where there is one.
+double rate_of_duration(long long duration_ns) {
+    const double rate = 1e9 / static_cast<double>(duration_ns);
+    for (const double exact : {std::round(rate), std::round(rate * 1.001) * 1000 / 1001}) {
+        if (exact > 0 && std::abs(1e9 / exact - static_cast<double>(duration_ns)) < 1) {
+            return exact;
+        }
+    }
+    return rate;
+}
+
 }  // namespace
+
+double av2_frame_rate(long long pictures, long long ticks, Rational time_base, long long stated_ns) {
+    constexpr long long shortest_ns = 1'000'000, longest_ns = 10'000'000'000;  // 1000 fps to one picture in 10 s
+    const double numerator = static_cast<double>(time_base.numerator);
+    const double denominator = static_cast<double>(time_base.denominator);
+    if (stated_ns >= shortest_ns && stated_ns <= longest_ns) {
+        const double tick_ns = 1e9 * numerator / denominator;
+        const double off = static_cast<double>(pictures) * static_cast<double>(stated_ns) - static_cast<double>(ticks) * tick_ns;
+        // The last time is rounded to a tick, and the stated duration to 1 ns for every picture.
+        if (std::abs(off) <= tick_ns + static_cast<double>(pictures)) {
+            return rate_of_duration(stated_ns);
+        }
+    }
+    // One division of whole numbers, so that a whole rate comes out exact. A single picture counts as one tick long.
+    return static_cast<double>(std::max(pictures, 1LL)) * denominator / (static_cast<double>(std::max(ticks, 1LL)) * numerator);
+}
 
 bool is_av2_file(const std::filesystem::path& path) { return av2::container_of(path).has_value(); }
 
@@ -162,6 +190,7 @@ nlohmann::json av2_probe_task(const nlohmann::json& request) {
                                                                            : "obu";
     result["frames"] = units;
     result["time_base"] = {base.numerator, base.denominator};
+    result["frame_duration_ns"] = reader.frame_duration_ns();
     const long long first_pts = units > 0 ? packet_times.front() : 0;
     const long long last_pts = units > 0 ? packet_times.back() : 0;
     result["rate_pictures"] = key_start > 0 ? key_start : pictures_before_last_packet(packet_times, last_start);
@@ -190,15 +219,12 @@ VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json&
         info.color_space = std::string(ffmpeg_matrix_name(colour->at(2).get<int>()).value_or(""));
         info.color_range = colour->at(3).get<int>() ? "pc" : "tv";
     }
-    // Compute FPS and duration for timed containers (IVF/Matroska; fallback 1 tick for single-frame files).
+    // Compute FPS and duration for timed containers (IVF/Matroska).
     if (info.format_name != "obu") {
         const Rational base{result.at("time_base").at(0).get<long long>(),
                             result.at("time_base").at(1).get<long long>()};
-        const long long pictures = result.at("rate_pictures").get<long long>();
-        const long long ticks = result.at("rate_ticks").get<long long>();
-        const double seconds = static_cast<double>(ticks > 0 ? ticks : 1) * static_cast<double>(base.numerator) /
-                               static_cast<double>(base.denominator);
-        info.fps = static_cast<double>(pictures > 0 ? pictures : 1) / seconds;
+        info.fps = av2_frame_rate(result.at("rate_pictures").get<long long>(), result.at("rate_ticks").get<long long>(),
+                                  base, result.at("frame_duration_ns").get<long long>());
         info.nominal_fps = info.average_fps = info.fps;
         info.duration = static_cast<double>(info.nb_frames) / info.fps;
     }

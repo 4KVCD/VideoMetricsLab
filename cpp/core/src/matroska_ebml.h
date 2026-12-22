@@ -13,7 +13,8 @@ namespace mkv {
 constexpr std::uint64_t ebml = 0x1A45DFA3, segment = 0x18538067, info = 0x1549A966, timecode_scale = 0x2AD7B1,
                         writing_app = 0x5741,
                         tracks = 0x1654AE6B, track_entry = 0xAE, track_number = 0xD7, codec_id = 0x86, video = 0xE0,
-                        content_encodings = 0x6D80, pixel_width = 0xB0, pixel_height = 0xBA,
+                        default_duration = 0x23E383, content_encodings = 0x6D80, pixel_width = 0xB0,
+                        pixel_height = 0xBA,
                         cluster = 0x1F43B675, timecode = 0xE7,
                         block_group = 0xA0, block = 0xA1, simple_block = 0xA3;
 constexpr std::uint64_t unknown_size = ~0ULL;

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "vml/cancel.h"
+#include "vml/frame_sync.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -27,6 +28,10 @@ nlohmann::json av2_probe_task(const nlohmann::json& request);
 // ends with pictures decoded early and shown without a packet of their own. Returns `decoded` where no count fits
 // evenly spaced pictures (variable frame rate).
 long long pictures_before_last_packet(std::span<const long long> packet_times, long long decoded);
+
+// The frame rate of `pictures` shown in `ticks` of `time_base`. A container's times are rounded (to 1 ms in
+// Matroska), so the frame duration it states, `stated_ns` (0: none), gives the rate where the times agree with it.
+double av2_frame_rate(long long pictures, long long ticks, Rational time_base, long long stated_ns);
 
 // Converts `av2_probe_task()` JSON output into a VideoInfo.
 VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json& result);

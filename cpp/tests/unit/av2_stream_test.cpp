@@ -128,19 +128,19 @@ enum class Variant { plain, encoded, laced };
 // A WebM file with the four units at 1 ms ticks, as libwebm lays it out: a
 // SeekHead, a Void, its Info, its Tracks and its Tags before the first
 // cluster. A soundtrack (track 2) comes before the AV2 track (1, of `codec`;
-// with ContentEncodings in Variant::encoded). The AV2 track's blocks are a
+// with ContentEncodings in Variant::encoded), which states 24000/1001 fps. The AV2 track's blocks are a
 // simple block in a first cluster (8-byte size, with a CRC-32, the
 // soundtrack's block and a Void element) and, in a second cluster of unknown
 // size, as a live stream writes, a block group with two units and a simple
 // block 40 ticks after it (laced in Variant::laced).
 Bytes webm(const std::string& codec, Variant variant = Variant::plain) {
-    Bytes av2_track = joined({element(0xD7, {1}), element(0x86, text(codec)),
+    Bytes av2_track = joined({element(0xD7, {1}), element(0x86, text(codec)), element(0x23E383, {0x02, 0x7C, 0x6A, 0x5D}),
                               element(0xE0, joined({element(0xB0, {64}), element(0xBA, {48})}))});
     if (variant == Variant::encoded) {
         av2_track = joined({av2_track, element(0x6D80, element(0x6240, element(0x5034, {0})))});
     }
     const Bytes tracks = element(0x1654AE6B,
-                                 joined({element(0xAE, joined({element(0xD7, {2}), element(0x86, text("A_OPUS"))})),
+                                 joined({element(0xAE, joined({element(0xD7, {2}), element(0x23E383, {0x01}), element(0x86, text("A_OPUS"))})),
                                          element(0xAE, av2_track)}),
                                  Size::two);
     const Bytes first = element(0x1F43B675,
@@ -175,6 +175,7 @@ TEST(Av2Stream, ReadsAndSeeksTheUnitsOfAWebmFile) {
     EXPECT_EQ(reader.width(), 64);
     EXPECT_EQ(reader.height(), 48);
     EXPECT_EQ(reader.time_base(), (Rational{1, 1000}));
+    EXPECT_EQ(reader.frame_duration_ns(), 41708125);
     const std::vector<Bytes> units{key_unit, inter_unit, other_inter, open_unit};
     const std::vector<long long> pts{0, 40, 40, 80};
     std::optional<av2::TemporalUnit> third;
@@ -406,6 +407,22 @@ TEST(Av2Stream, SplotsPicturesSayTheirColour) {
     EXPECT_FALSE(splot_says_colour(SplotColor{2, 2, 2, 0}));
     EXPECT_TRUE(splot_says_colour(SplotColor{2, 2, 2, 1}));
     EXPECT_TRUE(splot_says_colour(SplotColor{9, 16, 9, 0}));
+}
+
+// Matroska's times are whole milliseconds, so the rate comes from the frame
+// duration it states where the times agree with that, and is exact: a second
+// starts on the picture it should.
+TEST(Av2Stream, AStatedFrameDurationThatFitsTheTimesGivesTheRate) {
+    const Rational ms{1, 1000};
+    EXPECT_EQ(av2_frame_rate(23, 383, ms, 16'666'667), 60.0);
+    EXPECT_EQ(av2_frame_rate(23, 383, ms, 16'666'666), 60.0);  // as FFmpeg cuts it
+    EXPECT_EQ(av2_frame_rate(23, 959, ms, 41'708'333), 24000.0 / 1001);
+    EXPECT_EQ(av2_frame_rate(0, 0, ms, 41'666'667), 24.0);  // a single picture
+    EXPECT_NEAR(av2_frame_rate(23, 383, ms, 33'333'333), 60.052, 0.001);  // the times say otherwise
+    EXPECT_NEAR(av2_frame_rate(23, 383, ms, 0), 60.052, 0.001);
+    for (long long pictures = 1; pictures < 300; pictures++) {
+        ASSERT_EQ(av2_frame_rate(pictures, pictures, {1, 60}, 0), 60.0) << pictures;
+    }
 }
 
 // The frame rate comes from the picture the last packet shows: a stream can end
