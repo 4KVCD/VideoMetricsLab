@@ -23,7 +23,7 @@ int bit_depth(const std::string& pix_fmt);
 // (`yuv420p`, `yuv420p10le`, or `yuv420p12le`).
 std::string analysis_pix_fmt(const std::vector<std::string>& pix_fmts);
 
-// Host download format for GPU decoder surfaces (`p010le` for >8-bit, else `nv12`).
+// Host download format for GPU decoder surfaces (NV12, P010 or VideoToolbox P416).
 std::string hw_native_format(const std::string& pix_fmt);
 
 // Selected FFmpeg `-hwaccel` per video (std::nullopt = software decoding).
@@ -44,6 +44,8 @@ struct DecodingCapabilities {
     bool hwaccels_said = true;
     std::vector<GpuVendor> vendors;
     std::set<std::string> videotoolbox_codecs;
+    bool videotoolbox_prores_4444 = false;
+    bool videotoolbox_prores_xq = false;
     // Codecs with a hardware decoder profile on the D3D11VA adapter (Windows);
     // std::nullopt if unknown (tries all supported codecs).
     std::optional<std::set<std::string>> d3d11va_codecs;
@@ -138,8 +140,7 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
                                         const VideoInfo& source, const VideoInfo& distorted,
                                         MacGpuDecoding mac = MacGpuDecoding::on);
 
-// Filters `hwaccel` for direct FFmpeg execution (strips ProRes VideoToolbox/Vulkan
-// which are only handled by in-app decoders).
+// Filters out in-app-only decoders such as ProRes 422 for direct FFmpeg execution.
 std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwaccel, const VideoInfo& video);
 
 // Selects a seek-safe `-hwaccel` for `-ss` reads (black-bar previews, alignment):

@@ -331,6 +331,12 @@ std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo&
     if (source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
         return std::nullopt;
     }
+    // Keep 12-bit VideoToolbox decoding on FFmpeg's P416 path. Trying
+    // the 10-bit in-app decoder first would trigger a software retry.
+    if ((decoding.source == "videotoolbox" && bit_depth(source.pix_fmt) > 10) ||
+        (decoding.distorted == "videotoolbox" && bit_depth(distorted.pix_fmt) > 10)) {
+        return std::nullopt;
+    }
     return decoders_here(decoding);
 }
 

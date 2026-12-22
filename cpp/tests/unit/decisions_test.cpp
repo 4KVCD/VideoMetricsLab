@@ -16,6 +16,7 @@
 #include "test_scopes.h"
 #include "vml/crop_detect.h"
 #include "vml/decode_fallback.h"
+#include "vml/decoder_choice.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_sync.h"
@@ -196,8 +197,7 @@ TEST(Decisions, AMacsGpuDecodesWhereTheCallerAllowsIt) {
               (std::vector<std::string>{"-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"}));
 }
 
-// ProRes's 4:2:2 is VideoToolbox's where the Mac's hardware decodes it, for the app's own decoder alone: an FFmpeg the
-// app starts decodes it in software. Its 4:4:4, a profile not known and other codecs' 4:2:2 are not.
+// ProRes 422 uses the in-app decoder. Support for 422 alone does not imply 4444 support.
 TEST(Decisions, AMacsGpuDecodesProRes422) {
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
@@ -241,6 +241,35 @@ TEST(Decisions, AMacsGpuDecodesProRes422) {
     EXPECT_EQ(ffmpeg_hwaccel("vulkan", video), std::nullopt);
     other.pix_fmt = "yuv422p10le";  // HEVC
     EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, other), std::nullopt);
+}
+
+TEST(Decisions, ProRes4444UsesOnlyTheMatchingVideoToolboxProfileAndKeepsTwelveBits) {
+    DecodingCapabilities mac;
+    mac.hwaccels = {"videotoolbox"};
+    mac.videotoolbox_prores_4444 = true;
+    VideoInfo video;
+    video.width = 1920;
+    video.height = 1080;
+    video.codec_name = "prores";
+    video.profile = "4444";
+    video.pix_fmt = "yuv444p12le";
+    const auto decoder = pick_decode(mac, GpuVendor::automatic, video);
+    EXPECT_EQ(decoder, "videotoolbox");
+    EXPECT_EQ(ffmpeg_hwaccel(decoder, video), decoder);
+    EXPECT_FALSE(app_decoders(video, video, {decoder, std::nullopt}));
+    EXPECT_FALSE(app_decoders(video, video, {std::nullopt, decoder}));
+    EXPECT_EQ(hw_native_format(video.pix_fmt), "p416le");
+    EXPECT_EQ(analysis_pix_fmt({video.pix_fmt, "yuv420p"}), "yuv420p12le");
+    EXPECT_FALSE(ffmpeg_hwaccel("vulkan", video));
+    EXPECT_FALSE(pick_decode(mac, GpuVendor::none, video));
+    EXPECT_FALSE(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::off));
+    video.profile = "XQ";
+    EXPECT_FALSE(pick_decode(mac, GpuVendor::automatic, video));
+    mac.videotoolbox_prores_xq = true;
+    video.pix_fmt = "yuva444p12le";
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video), decoder);
+    video.width = 1919;
+    EXPECT_FALSE(pick_decode(mac, GpuVendor::automatic, video));
 }
 
 // D3D11VA, AMD's route, decodes a video only where the GPU offers a decoder

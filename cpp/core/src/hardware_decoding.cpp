@@ -43,11 +43,11 @@ std::optional<std::string> preferred_hwaccel(GpuVendor vendor) {
     return decoder ? std::optional(std::string(decoder->hwaccel)) : std::nullopt;
 }
 
-// Returns FFmpeg codec names supported by VideoToolbox hardware decoding on this Mac (empty on other OSes).
+// Record the codecs and ProRes profiles supported by VideoToolbox on this Mac.
 // Registers supplemental VP9/AV1 decoders first (matching libavcodec and NativeDevice::gpu_decoders).
-std::set<std::string> codecs_this_mac_decodes() {
-    std::set<std::string> codecs;
+void probe_video_toolbox([[maybe_unused]] DecodingCapabilities& capabilities) {
 #ifdef __APPLE__
+    auto& codecs = capabilities.videotoolbox_codecs;
     VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
     VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
     const std::array<std::pair<CMVideoCodecType, const char*>, 5> known{{
@@ -68,8 +68,9 @@ std::set<std::string> codecs_this_mac_decodes() {
     if (std::all_of(prores.begin(), prores.end(), VTIsHardwareDecodeSupported)) {
         codecs.insert("prores");
     }
+    capabilities.videotoolbox_prores_4444 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444);
+    capabilities.videotoolbox_prores_xq = VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444XQ);
 #endif
-    return codecs;
 }
 
 // True if FFmpeg supports `hwaccel` for `codec` (also checking queried D3D11VA profiles when available).
@@ -110,8 +111,19 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     return decodes(capabilities, candidate, codec) ? candidate : std::nullopt;
 }
 
-// True for even-sized 10-bit 4:2:2 ProRes with a known profile tag (supported by VideoToolbox and FFmpeg Vulkan;
-// 12-bit ProRes 4:4:4 stays on CPU).
+// ProRes 4444 needs FFmpeg's 16-bit VideoToolbox surface. The in-app
+// scoring decoder only handles 8- and 10-bit pictures.
+bool prores_4444_format(const std::string& format) {
+    return format == "yuv444p12le" || format == "yuva444p12le";
+}
+
+bool is_prores_4444(const VideoInfo& video) {
+    return ascii_lower(video.codec_name) == "prores" && prores_4444_format(ascii_lower(video.pix_fmt)) &&
+           !is_odd_size(video.width, video.height) && !video.marked_interlaced() &&
+           (video.profile == "4444" || video.profile == "XQ");
+}
+
+// Even-sized 10-bit 4:2:2 with a known profile tag (VideoToolbox or FFmpeg Vulkan).
 bool is_prores_422(const VideoInfo& video) {
     return ascii_lower(video.codec_name) == "prores" && ascii_lower(video.pix_fmt) == "yuv422p10le" &&
            !is_odd_size(video.width, video.height) && frames_parts::prores_tag(video.profile) != 0;
@@ -158,7 +170,12 @@ std::string analysis_pix_fmt(const std::vector<std::string>& pix_fmts) {
     return depth <= 10 ? "yuv420p10le" : "yuv420p12le";
 }
 
-std::string hw_native_format(const std::string& pix_fmt) { return bit_depth(pix_fmt) > 8 ? "p010le" : "nv12"; }
+std::string hw_native_format(const std::string& pix_fmt) {
+    if (prores_4444_format(ascii_lower(pix_fmt))) {
+        return "p416le";
+    }
+    return bit_depth(pix_fmt) > 8 ? "p010le" : "nv12";
+}
 
 namespace {
 
@@ -387,7 +404,7 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
     if (vulkan_prores.valid()) {
         capabilities.vulkan_prores = vulkan_prores.get();
     }
-    capabilities.videotoolbox_codecs = codecs_this_mac_decodes();
+    probe_video_toolbox(capabilities);
     if (capabilities.videotoolbox_codecs.contains("hevc")) {
         // All Apple Silicon GPUs (M1+) support 8/10-bit 4:2:2 and 4:4:4 HEVC; VideoToolbox falls back to CPU if not.
         capabilities.other_chroma["videotoolbox"] = {"hevc yuv422p", "hevc yuv422p10le", "hevc yuv444p",
@@ -636,6 +653,15 @@ std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabil
 
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac) {
+    if (is_prores_4444(video)) {
+        const bool supported = video.profile == "4444" ? capabilities.videotoolbox_prores_4444
+                                                        : capabilities.videotoolbox_prores_xq;
+        if (supported && mac == MacGpuDecoding::on && vendor != GpuVendor::none &&
+            capabilities.hwaccels.contains("videotoolbox")) {
+            return "videotoolbox";
+        }
+        return std::nullopt;
+    }
     if (is_prores_422(video)) {
         if (mac == MacGpuDecoding::off || vendor == GpuVendor::none) {  // MacGpuDecoding::off means FFmpeg decodes it.
             return std::nullopt;
@@ -692,7 +718,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     if (info.scaled_to) {
         return what_changes(info);
     }
-    if (is_prores_422(info)) {
+    if (is_prores_422(info) || is_prores_4444(info)) {
         return std::nullopt;
     }
     if (other_chroma_format(info) && !is_odd_size(info.width, info.height)) {
@@ -786,6 +812,9 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
 }
 
 std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwaccel, const VideoInfo& video) {
+    if (hwaccel == "videotoolbox" && is_prores_4444(video)) {
+        return hwaccel;
+    }
     return downloads_from_gpu(video.pix_fmt, video.width, video.height) ? hwaccel : std::nullopt;
 }
 
