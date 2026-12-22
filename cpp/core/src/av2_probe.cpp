@@ -40,7 +40,7 @@ std::string name_of(const std::map<int, std::string_view>& names, int code) {
 
 // Decodes the first picture via splot to inspect dimensions, bit depth, chroma
 // layout, colour tags, and film-grain presence.
-nlohmann::json first_picture(const std::filesystem::path& path) {
+nlohmann::json first_picture(const std::filesystem::path& path, const av2::Colour& track_colour) {
     // Check bundle presence before loading so missing builds produce a clean error.
     if (std::error_code ignored; !std::filesystem::is_regular_file(splot_library_path(), ignored)) {
         throw std::runtime_error("splot is not bundled");
@@ -94,9 +94,11 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
                 {"bit_depth", picture.bit_depth},
                 {"layout", picture.layout},
                 {"film_grain", picture.film_grain_state != kSplotFilmGrainNone}};
-        if (splot_says_colour(picture.color)) {
-            json["colour"] = {picture.color.primaries, picture.color.transfer, picture.color.matrix,
-                              picture.color.full_range};
+        const av2::Colour colour = av2_colour(
+            {picture.color.primaries, picture.color.transfer, picture.color.matrix, picture.color.full_range != 0},
+            track_colour);
+        if (colour != av2::Colour{}) {
+            json["colour"] = {colour.primaries, colour.transfer, colour.matrix, colour.full_range};
         }
         api.picture_unref(&picture);
     }
@@ -150,6 +152,12 @@ double av2_frame_rate(long long pictures, long long ticks, Rational time_base, l
     return static_cast<double>(std::max(pictures, 1LL)) * denominator / (static_cast<double>(std::max(ticks, 1LL)) * numerator);
 }
 
+av2::Colour av2_colour(const av2::Colour& stream, const av2::Colour& track) {
+    const auto stated = [](int code, int otherwise) { return code != av2::Colour::unspecified ? code : otherwise; };
+    return {stated(stream.primaries, track.primaries), stated(stream.transfer, track.transfer),
+            stated(stream.matrix, track.matrix), stream == av2::Colour{} ? track.full_range : stream.full_range};
+}
+
 bool is_av2_file(const std::filesystem::path& path) { return av2::container_of(path).has_value(); }
 
 long long pictures_before_last_packet(std::span<const long long> packet_times, long long decoded) {
@@ -168,7 +176,7 @@ long long pictures_before_last_packet(std::span<const long long> packet_times, l
 nlohmann::json av2_probe_task(const nlohmann::json& request) {
     const std::filesystem::path path = platform::path_from_text(request.at("path").get<std::string>());
     av2::Reader reader(path, av2::Payloads::skipped);
-    nlohmann::json result = first_picture(path);
+    nlohmann::json result = first_picture(path, reader.colour());
     // Derive frame rate from container PTS span between frame 0 and the last
     // closed-loop keyframe (where reorder buffers are flushed), else the last packet.
     long long units = 0, last_start = 0, key_start = 0, key_pts = 0;
@@ -217,7 +225,7 @@ VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json&
         info.color_primaries = name_of(primaries_names, colour->at(0).get<int>());
         info.color_transfer = name_of(transfer_names, colour->at(1).get<int>());
         info.color_space = std::string(ffmpeg_matrix_name(colour->at(2).get<int>()).value_or(""));
-        info.color_range = colour->at(3).get<int>() ? "pc" : "tv";
+        info.color_range = colour->at(3).get<bool>() ? "pc" : "tv";
     }
     // Compute FPS and duration for timed containers (IVF/Matroska).
     if (info.format_name != "obu") {

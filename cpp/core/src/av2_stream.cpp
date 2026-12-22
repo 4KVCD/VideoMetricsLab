@@ -43,8 +43,29 @@ struct MatroskaTrack {
     int height = 0;
     long long timecode_scale = mkv::default_timecode_scale;
     long long frame_duration_ns = 0;
+    Colour colour;
     std::int64_t first_cluster = 0;
 };
+
+// Reads a track's Colour element; what is missing or malformed stays unspecified.
+Colour track_colour(std::istream& in, std::int64_t end) {
+    Colour colour;
+    each_child(in, end, [&](const Element& field) {
+        int* const code = field.id == mkv::primaries                  ? &colour.primaries
+                          : field.id == mkv::transfer_characteristics ? &colour.transfer
+                          : field.id == mkv::matrix_coefficients      ? &colour.matrix
+                                                                      : nullptr;
+        if (code != nullptr) {
+            const std::uint64_t value = read_unsigned(in, field.size).value_or(Colour::unspecified);
+            *code = value <= 255 ? static_cast<int>(value) : Colour::unspecified;
+        } else if (field.id == mkv::colour_range) {
+            constexpr std::uint64_t full = 2;  // 1 is limited; 0 and 3 state neither
+            colour.full_range = read_unsigned(in, field.size) == full;
+        }
+        return true;
+    });
+    return colour;
+}
 
 // Parses a Matroska TrackEntry; returns metadata if it is an uncompressed/unstripped AV2 track.
 std::optional<MatroskaTrack> av2_track_entry(std::istream& in, std::int64_t end) {
@@ -66,6 +87,8 @@ std::optional<MatroskaTrack> av2_track_entry(std::istream& in, std::int64_t end)
                 if (field.id == mkv::pixel_width || field.id == mkv::pixel_height) {
                     const int value = static_cast<int>(read_unsigned(in, field.size).value_or(0));
                     (field.id == mkv::pixel_width ? track.width : track.height) = value;
+                } else if (field.id == mkv::colour) {
+                    track.colour = track_colour(in, end_of(in, field));
                 }
                 return true;
             });
@@ -154,6 +177,39 @@ void each_obu(std::span<const std::uint8_t> unit, Visit&& visit) {
 // True for stateful OBU types that persist across frames (TemporalUnit::carried).
 bool is_kept_setting(ObuType type) {
     return type == ObuType::film_grain || type == ObuType::quantization_matrix || type == ObuType::multi_frame_header;
+}
+
+bool is_reserved(ObuType type) { return type == ObuType::reserved || static_cast<int>(type) >= 26; }
+
+// True for the OBUs a stream may have between its first temporal delimiter and its sequence header.
+bool precedes_sequence_header(ObuType type) {
+    return type == ObuType::layer_configuration || type == ObuType::atlas_segment ||
+           type == ObuType::operating_points || type == ObuType::multi_stream;
+}
+
+// True if `start`, the first bytes of a file, is a Section 5 stream: a header-only temporal delimiter, then a
+// sequence header, with only the OBUs that may precede it in between (so that raw YUV is not taken for AV2).
+bool starts_as_section5(std::span<const std::uint8_t> start) {
+    for (std::size_t at = 0; at < start.size();) {
+        const auto size = leb128(start.subspan(at));
+        if (!size || size->first == 0 || at + size->second >= start.size()) {
+            return false;
+        }
+        const std::uint8_t header = start[at + size->second];
+        const ObuType type = type_of(header);
+        if (at == 0) {
+            const std::size_t header_bytes = (header & 0x80) ? 2 : 1;
+            if (type != ObuType::temporal_delimiter || size->first != header_bytes) {
+                return false;
+            }
+        } else if (type == ObuType::sequence_header) {
+            return true;
+        } else if (!precedes_sequence_header(type) || size->first > start.size() - at - size->second) {
+            return false;
+        }
+        at += size->second + size->first;
+    }
+    return false;
 }
 
 // MSB-first bit reader for AV2 OBU header syntax (`f(n)` and `uvlc()`).
@@ -327,7 +383,7 @@ UnitKind kind_of(std::span<const std::uint8_t> unit) {
 
 std::optional<Container> container_of(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
-    std::array<std::uint8_t, 16> start{};
+    std::array<std::uint8_t, 512> start{};
     file.read(reinterpret_cast<char*>(start.data()), start.size());
     const std::size_t got = static_cast<std::size_t>(file.gcount());
     if (got >= 12 && std::memcmp(start.data(), "DKIF", 4) == 0) {
@@ -339,24 +395,7 @@ std::optional<Container> container_of(const std::filesystem::path& path) {
         file.seekg(0);
         return matroska_av2_track(file) ? std::optional(Container::matroska) : std::nullopt;
     }
-    // Section 5 OBU stream starts with a header-only temporal delimiter followed
-    // by a sequence header (checking both avoids false positives on raw YUV files).
-    const auto delimiter = leb128(std::span(start).first(got));
-    if (!delimiter || delimiter->second >= got) {
-        return std::nullopt;
-    }
-    const std::uint8_t header = start[delimiter->second];
-    const std::size_t header_bytes = (header & 0x80) ? 2 : 1;
-    const std::size_t next = delimiter->second + delimiter->first;
-    if (type_of(header) != ObuType::temporal_delimiter || delimiter->first != header_bytes || next >= got) {
-        return std::nullopt;
-    }
-    const auto sequence = leb128(std::span(start).first(got).subspan(next));
-    if (sequence && sequence->first > 0 && next + sequence->second < got &&
-        type_of(start[next + sequence->second]) == ObuType::sequence_header) {
-        return Container::section5;
-    }
-    return std::nullopt;
+    return starts_as_section5(std::span(start).first(got)) ? std::optional(Container::section5) : std::nullopt;
 }
 
 Reader::Reader(const std::filesystem::path& path, Payloads payloads)
@@ -390,6 +429,7 @@ Reader::Reader(const std::filesystem::path& path, Payloads payloads)
         }
         track_ = track->number;
         frame_duration_ns_ = track->frame_duration_ns;
+        colour_ = track->colour;
         width_ = track->width;
         height_ = track->height;
         // Convert Matroska timecode scale (ns/tick) to a reduced rational time base.
@@ -417,17 +457,21 @@ std::optional<TemporalUnit> Reader::next() {
 namespace {
 
 // Finds the end offset of the temporal unit starting at `from` (at the next
-// temporal delimiter or end of `bytes`).
+// temporal delimiter or end of `bytes`). Reserved OBUs before a delimiter belong
+// to its unit where no unit precedes them.
 std::size_t unit_end(const std::vector<std::uint8_t>& bytes, std::size_t from) {
     std::size_t at = from;
+    bool begun = false;
     while (at < bytes.size()) {
         const auto size = leb128(std::span(bytes).subspan(at));
         if (!size || size->first == 0 || size->first > bytes.size() - at - size->second) {
             return bytes.size();  // truncated/corrupt: consume remaining bytes as one unit
         }
-        if (at > from && type_of(bytes[at + size->second]) == ObuType::temporal_delimiter) {
+        const ObuType type = type_of(bytes[at + size->second]);
+        if (begun && type == ObuType::temporal_delimiter) {
             return at;
         }
+        begun = begun || !is_reserved(type);
         at += size->second + size->first;
     }
     return bytes.size();
@@ -436,14 +480,17 @@ std::size_t unit_end(const std::vector<std::uint8_t>& bytes, std::size_t from) {
 }  // namespace
 
 bool Reader::read_ivf_frame() {
-    frame_offset_ = static_cast<std::int64_t>(file_.tellg());
     std::array<std::uint8_t, ivf_frame_header_bytes> header{};
-    file_.read(reinterpret_cast<char*>(header.data()), header.size());
-    if (file_.gcount() != static_cast<std::streamsize>(header.size())) {
-        return false;
+    std::uint32_t size = 0;
+    while (size == 0) {  // a record without data holds no picture
+        frame_offset_ = static_cast<std::int64_t>(file_.tellg());
+        file_.read(reinterpret_cast<char*>(header.data()), header.size());
+        if (file_.gcount() != static_cast<std::streamsize>(header.size())) {
+            return false;
+        }
+        size = le32(header.data());
     }
-    const std::uint32_t size = le32(header.data());
-    if (size == 0 || size > largest_unit) {
+    if (size > largest_unit) {
         return false;
     }
     frame_pts_ = static_cast<long long>(le32(header.data() + 4)) | (static_cast<long long>(le32(header.data() + 8)) << 32);
@@ -630,13 +677,13 @@ void Reader::seek(const TemporalUnit& unit) {
     }
 }
 
-bool Reader::read_obu(std::vector<std::uint8_t>& obu) {
+Reader::ObuRead Reader::read_obu(std::vector<std::uint8_t>& obu) {
     obu.clear();
     // Read LEB128 size prefix (up to 8 bytes).
     for (int i = 0; i < 8; i++) {
         const int byte = file_.get();
         if (byte == std::char_traits<char>::eof()) {
-            return false;
+            return obu.empty() ? ObuRead::ended : ObuRead::cut;
         }
         obu.push_back(static_cast<std::uint8_t>(byte));
         if (!(byte & 0x80)) {
@@ -645,7 +692,7 @@ bool Reader::read_obu(std::vector<std::uint8_t>& obu) {
     }
     const auto size = leb128(obu);
     if (!size || size->first == 0 || size->first > largest_unit) {
-        return false;
+        return ObuRead::ended;
     }
     const std::size_t field = obu.size();
     if (payloads_ == Payloads::skipped && !is_kept_setting(type_of(static_cast<std::uint8_t>(file_.peek())))) {
@@ -653,11 +700,11 @@ bool Reader::read_obu(std::vector<std::uint8_t>& obu) {
         const std::int64_t next = position(file_) + static_cast<std::int64_t>(size->first);
         obu = {1, static_cast<std::uint8_t>(file_.get())};
         file_.seekg(next);
-        return file_ && next <= static_cast<std::int64_t>(file_size_);
+        return file_ && next <= static_cast<std::int64_t>(file_size_) ? ObuRead::whole : ObuRead::cut;
     }
     obu.resize(field + size->first);
     file_.read(reinterpret_cast<char*>(obu.data() + field), static_cast<std::streamsize>(size->first));
-    return file_.gcount() == static_cast<std::streamsize>(size->first);
+    return file_.gcount() == static_cast<std::streamsize>(size->first) ? ObuRead::whole : ObuRead::cut;
 }
 
 std::optional<TemporalUnit> Reader::next_section5() {
@@ -665,7 +712,7 @@ std::optional<TemporalUnit> Reader::next_section5() {
     std::vector<std::uint8_t> obu;
     if (pending_.empty()) {
         pending_offset_ = static_cast<std::int64_t>(file_.tellg());
-        if (!read_obu(obu)) {
+        if (read_obu(obu) != ObuRead::whole) {
             return std::nullopt;
         }
         pending_ = std::move(obu);
@@ -673,10 +720,15 @@ std::optional<TemporalUnit> Reader::next_section5() {
     unit.offset = pending_offset_;
     unit.data = std::move(pending_);
     pending_.clear();
+    const std::size_t delimiter_bytes = unit.data.size();
     // Accumulate OBUs until the next temporal delimiter (or EOF/corruption).
     while (true) {
         const std::int64_t at = position(file_);
-        if (!read_obu(obu)) {
+        const ObuRead result = read_obu(obu);
+        if (result != ObuRead::whole) {
+            if (result == ObuRead::cut || unit.data.size() == delimiter_bytes) {
+                return std::nullopt;  // the file was cut inside this unit, which gives no whole picture
+            }
             ended_ = true;
             break;
         }

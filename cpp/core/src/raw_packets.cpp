@@ -546,6 +546,9 @@ std::optional<std::string> raw_start(const VideoInfo& info, const CancelToken& c
 
 std::optional<RawFacts> raw_facts(const VideoInfo& info, const std::string& rate, bool count,
                                   const CancelToken& cancel, long long end, bool collect_prefix) {
+    if (info.codec_name == "av2") {
+        return std::nullopt;  // FFmpeg's reader of .obu files is for AV1; av2_probe.h counted the pictures
+    }
     cancel.throw_if_cancelled();
     try {
         auto facts = frames_parts::RawPackets(info).probe(info, rate, count, cancel, end, collect_prefix);

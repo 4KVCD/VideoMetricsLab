@@ -294,6 +294,9 @@ struct SplotDecoder {
     // Currently held output picture (valid until release()).
     SplotPicture picture{};
     bool holding = false;
+    // For what the stream leaves unspecified.
+    AVColorSpace matrix = AVCOL_SPC_UNSPECIFIED;
+    AVColorRange range = AVCOL_RANGE_UNSPECIFIED;
     // Display-order timestamp tracker for fed temporal units.
     Av2DisplayOrder display_order;
     bool finished = false;
@@ -391,14 +394,16 @@ struct SplotDecoder {
             }
             frame->pts = *time;
             frame->best_effort_timestamp = *time;
-            frame->colorspace = AVCOL_SPC_UNSPECIFIED;
-            frame->color_range = AVCOL_RANGE_UNSPECIFIED;
+            frame->colorspace = matrix;
+            frame->color_range = range;
             frame->color_primaries = AVCOL_PRI_UNSPECIFIED;
             frame->color_trc = AVCOL_TRC_UNSPECIFIED;
             if (splot_says_colour(picture.color)) {
                 frame->color_primaries = static_cast<AVColorPrimaries>(picture.color.primaries);  // H.273 codes match FFmpeg.
                 frame->color_trc = static_cast<AVColorTransferCharacteristic>(picture.color.transfer);
-                frame->colorspace = static_cast<AVColorSpace>(picture.color.matrix);
+                if (picture.color.matrix != AVCOL_SPC_UNSPECIFIED) {
+                    frame->colorspace = static_cast<AVColorSpace>(picture.color.matrix);
+                }
                 frame->color_range = picture.color.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
             }
             return 0;
@@ -466,7 +471,15 @@ std::optional<QString> SplotVideo::unavailable() {
     return splot.library ? std::nullopt : std::optional(QString::fromStdString(splot.problem));
 }
 
-SplotVideo::SplotVideo(bool apply_grain) : state_(std::make_unique<State>(splot_library(), apply_grain)) {}
+SplotVideo::SplotVideo(bool apply_grain, const std::string& color_space, const std::string& color_range)
+    : state_(std::make_unique<State>(splot_library(), apply_grain)) {
+    if (const int matrix = av_color_space_from_name(color_space.c_str()); matrix >= 0) {
+        state_->matrix = static_cast<AVColorSpace>(matrix);
+    }
+    if (const int range = av_color_range_from_name(color_range.c_str()); range >= 0) {
+        state_->range = static_cast<AVColorRange>(range);
+    }
+}
 
 SplotVideo::~SplotVideo() = default;
 int SplotVideo::send(const AVPacket* packet) { return state_->send(packet); }

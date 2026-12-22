@@ -7,8 +7,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "vml/av2_stream.h"
 #include "vml/cancel.h"
-#include "vml/frame_sync.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -32,6 +32,9 @@ long long pictures_before_last_packet(std::span<const long long> packet_times, l
 // The frame rate of `pictures` shown in `ticks` of `time_base`. A container's times are rounded (to 1 ms in
 // Matroska), so the frame duration it states, `stated_ns` (0: none), gives the rate where the times agree with it.
 double av2_frame_rate(long long pictures, long long ticks, Rational time_base, long long stated_ns);
+
+// The colour a video has: what its `stream` states, and what only its container's `track` states for the rest.
+av2::Colour av2_colour(const av2::Colour& stream, const av2::Colour& track);
 
 // Converts `av2_probe_task()` JSON output into a VideoInfo.
 VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json& result);

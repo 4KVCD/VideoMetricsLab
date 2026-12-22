@@ -123,19 +123,23 @@ const Bytes open_unit = joined({obu(av2::ObuType::temporal_delimiter), obu(av2::
                                 obu(av2::ObuType::leading_tile_group, {0x02})});
 
 // What a test WebM file holds beyond the four units.
-enum class Variant { plain, encoded, laced };
+enum class Variant { plain, encoded, laced, bad_colour };
 
 // A WebM file with the four units at 1 ms ticks, as libwebm lays it out: a
 // SeekHead, a Void, its Info, its Tracks and its Tags before the first
 // cluster. A soundtrack (track 2) comes before the AV2 track (1, of `codec`;
-// with ContentEncodings in Variant::encoded), which states 24000/1001 fps. The AV2 track's blocks are a
+// with ContentEncodings in Variant::encoded), which states 24000/1001 fps and
+// an HDR colour (malformed in Variant::bad_colour). The AV2 track's blocks are a
 // simple block in a first cluster (8-byte size, with a CRC-32, the
 // soundtrack's block and a Void element) and, in a second cluster of unknown
 // size, as a live stream writes, a block group with two units and a simple
 // block 40 ticks after it (laced in Variant::laced).
 Bytes webm(const std::string& codec, Variant variant = Variant::plain) {
+    const Bytes colour = variant == Variant::bad_colour
+                             ? Bytes{0x55, 0xB1, 0xFF}
+                             : joined({element(0x55B1, {9}), element(0x55B9, {2}), element(0x55BA, {16}), element(0x55BB, {9})});
     Bytes av2_track = joined({element(0xD7, {1}), element(0x86, text(codec)), element(0x23E383, {0x02, 0x7C, 0x6A, 0x5D}),
-                              element(0xE0, joined({element(0xB0, {64}), element(0xBA, {48})}))});
+                              element(0xE0, joined({element(0xB0, {64}), element(0xBA, {48}), element(0x55B0, colour)}))});
     if (variant == Variant::encoded) {
         av2_track = joined({av2_track, element(0x6D80, element(0x6240, element(0x5034, {0})))});
     }
@@ -176,6 +180,7 @@ TEST(Av2Stream, ReadsAndSeeksTheUnitsOfAWebmFile) {
     EXPECT_EQ(reader.height(), 48);
     EXPECT_EQ(reader.time_base(), (Rational{1, 1000}));
     EXPECT_EQ(reader.frame_duration_ns(), 41708125);
+    EXPECT_EQ(reader.colour(), (av2::Colour{9, 16, 9, true}));
     const std::vector<Bytes> units{key_unit, inter_unit, other_inter, open_unit};
     const std::vector<long long> pts{0, 40, 40, 80};
     std::optional<av2::TemporalUnit> third;
@@ -212,6 +217,8 @@ TEST(Av2Stream, ReadsAndSeeksTheUnitsOfAWebmFile) {
         EXPECT_FALSE(ended.next()) << name;
         EXPECT_FALSE(ended.next()) << name;  // and stays ended
     }
+    write(folder / "bad_colour.webm", webm("V_AV2", Variant::bad_colour));
+    EXPECT_EQ(av2::Reader(folder / "bad_colour.webm").colour(), av2::Colour{});
     write(folder / "encoded.webm", webm("V_AV2", Variant::encoded));
     write(folder / "av1.webm", webm("V_AV1"));
     for (const char* name : {"encoded.webm", "av1.webm"}) {
@@ -381,6 +388,56 @@ TEST(Av2Stream, ACutFileEndsAtItsLastWholeFrameAndOtherFilesAreRefused) {
     }
 }
 
+// An IVF record without data holds no picture and does not end the file, and a
+// reserved OBU before a frame's temporal delimiter belongs to its unit.
+TEST(Av2Stream, EmptyIvfRecordsAndLeadingReservedObusAddNoUnits) {
+    const test::Folder folder;
+    const Bytes led = joined({obu(av2::ObuType::reserved), inter_unit});
+    write(folder / "a.ivf", ivf({{}, key_unit, {}, led, other_inter}));
+    av2::Reader reader(folder / "a.ivf");
+    std::vector<av2::TemporalUnit> units;
+    while (std::optional<av2::TemporalUnit> unit = reader.next()) {
+        units.push_back(std::move(*unit));
+    }
+    ASSERT_EQ(units.size(), 3u);
+    EXPECT_EQ(units[1].data, led);
+    EXPECT_EQ(units[1].container_pts, 9);
+    reader.seek(units[1]);
+    EXPECT_EQ(reader.next()->data, led);
+    EXPECT_EQ(reader.next()->data, other_inter);
+}
+
+// A raw stream cut inside a unit ends before it, read whole or by its headers;
+// zeros after its last unit take nothing from it. It may have layer and
+// operating point OBUs before its sequence header, and is no AV2 without one.
+TEST(Av2Stream, ARawStreamEndsAtItsLastWholeUnit) {
+    const test::Folder folder;
+    const auto units_in = [&](const Bytes& bytes, av2::Payloads payloads) {
+        write(folder / "raw.obu", bytes);
+        av2::Reader reader(folder / "raw.obu", payloads);
+        int units = 0;
+        while (reader.next()) {
+            units++;
+        }
+        return units;
+    };
+    const Bytes three = joined({key_unit, inter_unit, other_inter});
+    for (const av2::Payloads payloads : {av2::Payloads::read, av2::Payloads::skipped}) {
+        EXPECT_EQ(units_in(three, payloads), 3);
+        EXPECT_EQ(units_in(joined({three, Bytes(40)}), payloads), 3);
+        // Inside the last unit's picture, then right after its delimiter
+        for (std::size_t cut = 1; cut <= other_inter.size() - 2; cut++) {
+            EXPECT_EQ(units_in(Bytes(three.begin(), three.end() - static_cast<std::ptrdiff_t>(cut)), payloads), 2) << cut;
+        }
+    }
+    const Bytes layers = joined({obu(av2::ObuType::temporal_delimiter), obu(av2::ObuType::layer_configuration, Bytes(30)),
+                                 obu(av2::ObuType::operating_points, {1})});
+    write(folder / "layers.obu", joined({layers, obu(av2::ObuType::sequence_header, {1, 2})}));
+    EXPECT_EQ(av2::container_of(folder / "layers.obu"), av2::Container::section5);
+    write(folder / "none.obu", joined({layers, obu(av2::ObuType::closed_loop_key, {1, 2})}));
+    EXPECT_FALSE(av2::container_of(folder / "none.obu"));
+}
+
 // The decoder's pictures come in display order, each with the stamp of the
 // unit that decoded it, as dav2d gave them for avmenc's 20-picture test stream: the
 // first unit's picture at once, nothing for the next four (decoded ahead),
@@ -407,6 +464,16 @@ TEST(Av2Stream, SplotsPicturesSayTheirColour) {
     EXPECT_FALSE(splot_says_colour(SplotColor{2, 2, 2, 0}));
     EXPECT_TRUE(splot_says_colour(SplotColor{2, 2, 2, 1}));
     EXPECT_TRUE(splot_says_colour(SplotColor{9, 16, 9, 0}));
+}
+
+// The container's colour is used for what the stream leaves unspecified, its
+// range only where the stream states nothing.
+TEST(Av2Stream, TheContainersColourFillsWhatTheStreamLeavesOut) {
+    const av2::Colour none, hdr{9, 16, 9, true}, sdr{1, 1, 1, false};
+    EXPECT_EQ(av2_colour(none, hdr), hdr);
+    EXPECT_EQ(av2_colour(sdr, hdr), sdr);
+    EXPECT_EQ(av2_colour({2, 16, 2, false}, hdr), (av2::Colour{9, 16, 9, false}));
+    EXPECT_EQ(av2_colour(none, none), none);
 }
 
 // Matroska's times are whole milliseconds, so the rate comes from the frame

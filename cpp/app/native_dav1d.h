@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 struct AVCodecParameters;
 struct AVFrame;
@@ -59,9 +60,10 @@ public:
     // Returns an error message if splot is unavailable, or nullopt if usable.
     static std::optional<QString> unavailable();
 
-    // Open a splot AV2 decoder (colour metadata comes from decoded pictures).
+    // Open a splot AV2 decoder. Its pictures have the colour the stream states, else the video's `color_space`
+    // and `color_range` (FFmpeg's names), which its container may have stated.
     // Throws std::runtime_error if splot is unavailable or fails to open.
-    explicit SplotVideo(bool apply_grain);
+    SplotVideo(bool apply_grain, const std::string& color_space, const std::string& color_range);
     ~SplotVideo() override;
     SplotVideo(const SplotVideo&) = delete;
     SplotVideo& operator=(const SplotVideo&) = delete;

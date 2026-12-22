@@ -867,8 +867,9 @@ FfmpegNativeVideo::~FfmpegNativeVideo() {
 namespace {
 
 // Open an AV2 stream using the built-in reader and software splot decoder.
-std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::path& path, bool hardware, double fps,
-                                                       QString& error, const GrainDecoding& grain) {
+std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::path& path, bool hardware,
+                                                       const VideoInfo& info, QString& error,
+                                                       const GrainDecoding& grain) {
     if (hardware) {
         error = QStringLiteral("no GPU decoder for av2");
         return nullptr;
@@ -881,14 +882,14 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
         return nullptr;
     }
     try {
-        decoding->software = std::make_unique<SplotVideo>(grain.apply_grain);
+        decoding->software = std::make_unique<SplotVideo>(grain.apply_grain, info.color_space, info.color_range);
         decoding->av2_keyframes = av2::closed_keyframes(path);
         decoding->av2_reader.emplace(path);
     } catch (const std::exception& problem) {
         error = QStringLiteral("AV2 cannot be decoded: %1").arg(QString::fromUtf8(problem.what()));
         return nullptr;
     }
-    const Rational rate = limit_denominator(fps > 0 ? fps : 25.0);
+    const Rational rate = limit_denominator(info.fps > 0 ? info.fps : 25.0);
     decoding->stream = 0;
     decoding->time_base = AVRational{static_cast<int>(rate.denominator), static_cast<int>(rate.numerator)};
     decoding->frame_ns = av_rescale(1'000'000'000, rate.denominator, rate.numerator);
@@ -904,7 +905,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
                                                          bool& vvdec_missing) {
     const auto& path = info.path;
     if (av2::container_of(path)) {
-        return open_av2(path, hardware, info.fps, error, grain);  // FFmpeg lacks an AV2 demuxer.
+        return open_av2(path, hardware, info, error, grain);  // FFmpeg lacks an AV2 demuxer.
     }
     auto decoding = std::make_unique<FfmpegNativeVideo::Decoding>();
     // A software retry always runs the full probe, including after a hardware failure.
