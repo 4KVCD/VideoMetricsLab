@@ -91,6 +91,18 @@ TEST(Ffprobe, TimestampsInDecodingOrderAreToldFromRightOnes) {
     EXPECT_FALSE(stamps_go_back_as_shown({0, 42, 83, 125, 167}));
 }
 
+TEST(Ffprobe, ReadsStaticHdrWithoutAFrameProbe) {
+    const auto info = video_info_from_probe(
+        "video.mkv", R"({"streams":[{"codec_type":"video","codec_name":"hevc","width":1920,"height":1080,
+        "pix_fmt":"yuv420p10le","r_frame_rate":"24/1","avg_frame_rate":"24/1","duration":"1.0",
+        "side_data_list":[{"side_data_type":"Mastering display metadata","max_luminance":"10000000/10000"},
+        {"side_data_type":"Content light level metadata","max_content":810,"max_average":270}]}],
+        "format":{"duration":"1.0"}})");
+    EXPECT_EQ(info.mastering_display.at("max_luminance"), "10000000/10000");
+    EXPECT_EQ(info.content_light.at("max_content"), 810u);
+    EXPECT_EQ(info.content_light.at("max_average"), 270u);
+}
+
 TEST(Ffprobe, ReadsARotationTagAndAPairMustShareIt) {
     const auto video_turned = [](const std::string& side_data) {
         return video_info_from_probe(

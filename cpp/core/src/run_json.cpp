@@ -144,6 +144,12 @@ nlohmann::json video_json(const VideoInfo& info) {
             {"start_offset", info.start_offset},
             {"lead_in", info.lead_in},
             {"timed_raw", info.timed_raw}};
+    if (!info.mastering_display.empty()) {
+        text["mastering_display"] = info.mastering_display;
+    }
+    if (!info.content_light.empty()) {
+        text["content_light"] = info.content_light;
+    }
     // Omit optional flags/fields when unset so unchanged VideoInfo JSON stays compact and stable.
     if (info.bit_rate_estimated) {
         text["bit_rate_estimated"] = true;
@@ -202,6 +208,8 @@ VideoInfo video_from(const nlohmann::json& text) {
     text.at("color_space").get_to(info.color_space);
     text.at("color_transfer").get_to(info.color_transfer);
     text.at("color_primaries").get_to(info.color_primaries);
+    info.mastering_display = text.value("mastering_display", decltype(info.mastering_display){});
+    info.content_light = text.value("content_light", decltype(info.content_light){});
     text.at("chroma_location").get_to(info.chroma_location);
     text.at("format_name").get_to(info.format_name);
     text.at("start_offset").get_to(info.start_offset);

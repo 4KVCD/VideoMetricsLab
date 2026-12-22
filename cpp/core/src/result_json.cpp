@@ -52,6 +52,12 @@ nlohmann::ordered_json video_info_to_dict(const VideoInfo& info) {
             {"color_transfer", info.color_transfer},
             {"color_primaries", info.color_primaries},
             {"chroma_location", info.chroma_location}};
+    if (!info.mastering_display.empty()) {
+        dict["mastering_display"] = info.mastering_display;
+    }
+    if (!info.content_light.empty()) {
+        dict["content_light"] = info.content_light;
+    }
     // Omit optional fields when unset to preserve byte-identical output with older saves.
     // (When profile is absent, pick_decode treats H.264 conservatively on Intel/AMD GPUs.)
     if (!info.profile.empty()) {
@@ -95,6 +101,8 @@ VideoInfo video_info_from_dict(const nlohmann::json& data) {
     info.color_space = data.value("color_space", std::string());
     info.color_transfer = data.value("color_transfer", std::string());
     info.color_primaries = data.value("color_primaries", std::string());
+    info.mastering_display = data.value("mastering_display", decltype(info.mastering_display){});
+    info.content_light = data.value("content_light", decltype(info.content_light){});
     info.chroma_location = data.value("chroma_location", std::string());
     info.profile = data.value("profile", std::string());  // added in v2.3
     // Added in v3.0.

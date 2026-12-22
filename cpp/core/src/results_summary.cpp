@@ -230,6 +230,12 @@ void add_file_context(Json& entry, const VideoInfo& info) {
                            {"transfer", text_or_null(info.color_transfer)},
                            {"primaries", text_or_null(info.color_primaries)},
                            {"chroma_location", text_or_null(info.chroma_location)}};
+    if (!info.mastering_display.empty()) {
+        entry["mastering_display"] = info.mastering_display;
+    }
+    if (!info.content_light.empty()) {
+        entry["content_light"] = info.content_light;
+    }
     entry["writing_library"] = text_or_null(info.writing_library);
     entry["encoder"] = text_or_null(info.encoder);
     entry["encoder_settings"] = text_or_null(info.encoder_settings);

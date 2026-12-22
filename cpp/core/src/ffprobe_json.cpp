@@ -486,6 +486,30 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
     info.color_space = string_member(*video, "color_space");
     info.color_transfer = string_member(*video, "color_transfer");
     info.color_primaries = string_member(*video, "color_primaries");
+    // Only use stream metadata already returned by the import probe. Never
+    // decode an extra picture or infer static tags from a later scene.
+    if (const Json* items = member(*video, "side_data_list"); items && items->is_array()) {
+        for (const auto& item : *items) {
+            if (!item.is_object()) {
+                continue;
+            }
+            const auto type = string_member(item, "side_data_type");
+            if (type == "Mastering display metadata") {
+                for (const auto* key : {"red_x", "red_y", "green_x", "green_y", "blue_x", "blue_y",
+                                        "white_point_x", "white_point_y", "min_luminance", "max_luminance"}) {
+                    if (const auto* value = member(item, key); value && value->is_string()) {
+                        info.mastering_display[key] = value->get<std::string>();
+                    }
+                }
+            } else if (type == "Content light level metadata") {
+                for (const auto* key : {"max_content", "max_average"}) {
+                    if (const auto* value = member(item, key); value && value->is_number_unsigned() && *value <= 65535) {
+                        info.content_light[key] = value->get<unsigned>();
+                    }
+                }
+            }
+        }
+    }
     info.chroma_location = string_member(*video, "chroma_location");
     info.start_offset = start_offset(*video, format);
     info.file_start_seconds = float_of(member(format, "start_time"));

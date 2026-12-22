@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -155,6 +156,9 @@ struct VideoInfo {
     // Absolute container origin in seconds from the current import, for playback only.
     // Absent in saved results until the file is probed again.
     std::optional<double> file_start_seconds;
+    // Static HDR tags reported by the container. Keep exact rational values for export.
+    std::map<std::string, std::string> mastering_display;
+    std::map<std::string, unsigned> content_light;
 
     // Effective frame dimensions entering the comparison pipeline (`scaled_to` or native).
     std::pair<int, int> frame_size() const { return scaled_to.value_or(std::pair(width, height)); }
