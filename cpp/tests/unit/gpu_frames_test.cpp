@@ -818,6 +818,14 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     const DecodePlan full = plan_decode(info, std::nullopt, 4, false, std::nullopt, "bicubic", true);
     EXPECT_EQ(full.frame_bytes(), luma * 3);
     EXPECT_FALSE(full.makes_chroma());
+    info.pix_fmt = "yuva444p12le";
+    EXPECT_EQ(plan_decode(info, std::nullopt, 4, true).frame_bytes(), luma);
+    info.profile = "HQ";
+    info.pix_fmt = "yuv422p10le";
+    const auto partner = plan_decode(info, std::nullopt, 4, true);
+    EXPECT_EQ(partner.shift, 4);
+    EXPECT_FALSE(partner.makes_chroma());
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4, false), GpuDecodeUnavailableError);
 }
 
 // Every codec's 4:2:2 and 4:4:4 at 8 and 10 bits is decoded here, on the CPU or where a GPU takes it; not RGB in

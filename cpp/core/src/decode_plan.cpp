@@ -254,8 +254,7 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
                         plan.crop_h,
                         plan.shift,
                         plan.luma_only ? 1 : 0,
-                        // Two P416 slots overlap decode and scoring without retaining four 48 MB surfaces at 4K.
-                        plan.bit_depth == 12 ? std::min(pool, 2) : pool,
+                        pool,
                         extradata.empty() ? nullptr : extradata.data(),
                         static_cast<int>(extradata.size()),
                         out_w,
@@ -415,8 +414,10 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
             throw GpuDecodeUnavailableError("a resolution test with an odd crop is scaled by FFmpeg");
         }
     }
+    // Luma has full resolution in every YUV layout. A 4:2:2 or 4:4:4
+    // partner therefore needs no chroma resampling in a luma-only pass.
     if (shift == 4 && (plan.scaled() || info.full_range() ||
-                       (plan.bit_depth == 12 ? !luma_only && !keep_chroma : plan.chroma != ChromaLayout::yuv420))) {
+                       (!luma_only && !(plan.bit_depth == 12 && keep_chroma)))) {
         throw GpuDecodeUnavailableError("FFmpeg converts this 12-bit comparison");
     }
     plan.shift = plan.bit_depth > 8 || shift == 4 ? shift : 0;

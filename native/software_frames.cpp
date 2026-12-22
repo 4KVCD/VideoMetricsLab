@@ -309,7 +309,7 @@ static void *open_decoder(const Params *params, const StreamFormat &format, Engi
     if (params->shift == 4 && engine == Engine::videotoolbox) {
         const bool prores = params->codec == CODEC_PRORES && params->bit_depth == 12 &&
                             format.chroma == CHROMA_444 && (params->luma_only || format.out_chroma == CHROMA_444);
-        const bool partner = params->luma_only && format.chroma == CHROMA_420 &&
+        const bool partner = params->luma_only &&
                              ((params->bit_depth == 8 && params->widen == WIDEN_SHIFT) ||
                               (params->bit_depth == 10 && !params->widen));
         if ((!prores && !partner) || is_scaled(*params)) {

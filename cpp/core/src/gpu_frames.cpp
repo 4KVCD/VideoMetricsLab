@@ -1,5 +1,6 @@
 #include "vml/gpu_frames.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -158,6 +159,11 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
                                bool handover, std::optional<double> start)
     : state_(std::make_shared<State>(backend)) {
     State& state = *state_;
+    // One retained picture and one ahead are enough for the unscaled
+    // high-chroma Apple path. A 4K P210 surface alone occupies 32 MB.
+    if (backend == apple_decoder && plan.chroma != ChromaLayout::yuv420 && !plan.scaled()) {
+        pool = std::min(pool, 2);
+    }
     state.file_name = platform::path_text(info.path.filename());
     state.video = info.path;
     if (!decodes_codec(plan.codec, backend)) {
