@@ -38,7 +38,7 @@
 
   "vship_fast_about": "Its perf-metrics branch on 2026-12-10",
   "vship_fast_url": "https://github.com/4KVCD/Vship-fast.git",
-  "vship_fast_commit": "dea0cc56c30956773d282841d582df443d8c7de1",
+  "vship_fast_commit": "41b249bff76b8c83d7313b14bed59138b5135b0d",
 
   "vship51_about": "Stock Vship v5.1.2, 2026-10-06, taken from Vship-fast's history; Windows' DLL of it is committed, built by v2.1",
   "vship51_commit": "5a627933274196219f782b3b74e13fad47cd6370",
