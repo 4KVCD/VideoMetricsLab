@@ -2,7 +2,7 @@
 
 ## v3.3
 
-v3.3 contains 34 small performance optimizations alongside native raw stream and DNxHD/DNxHR decoding, 12-bit GPU VMAF, hardware ProRes 4444 decoding on Apple Silicon, broader shared decoding across metrics, and faster opening and seeking in Video Compare.
+v3.3 contains 34 small performance optimizations including native raw stream and DNxHD/DNxHR decoding, 12-bit GPU VMAF, hardware ProRes 4444 decoding on Apple Silicon, broader shared decoding across metrics, and faster opening and seeking in Video Compare.
 
 ### Highlights
 - **Native raw stream & DNxHD/DNxHR decoding:** **3.1× faster** raw H.264/HEVC/AV1/MPEG-2 scoring and **2.7× faster** DNxHD/DNxHR scoring by decoding directly in-app instead of piping through external FFmpeg.
