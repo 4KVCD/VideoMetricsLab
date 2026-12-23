@@ -53,7 +53,46 @@ Work work_of(std::string_view task) {
 
 Json asked(std::string_view, const Json& request) {
     Json shown = request;
+    // Match the older sparse IPC schema. Keep unknown fields and any
+    // non-default values visible so changes still fail the route check.
+    const auto omit = [](Json& object, const char* name, const Json& value) {
+        const auto found = object.find(name);
+        if (found != object.end() && *found == value) {
+            object.erase(found);
+        }
+    };
+    for (const char* side : {"source", "distorted", "video"}) {
+        if (auto video = shown.find(side); video != shown.end()) {
+            for (const char* name : {"bit_rate_estimated", "coded_at_another_size", "keeps_its_size",
+                                     "monochrome_h264", "soft_pulldown", "vvc_palette"}) {
+                omit(*video, name, false);
+            }
+            omit(*video, "rotation", 0);
+            omit(*video, "content_light", Json::object());
+            omit(*video, "mastering_display", Json::object());
+        }
+    }
+    if (auto plan = shown.find("plan"); plan != shown.end()) {
+        omit(*plan, "speed_on_cpu", false);
+        omit(*plan, "hdr_speed_on_cpu", false);
+        omit(*plan, "ssim_step", 1);
+    }
     if (auto options = shown.find("options"); options != shown.end() && options->is_object()) {
+        for (const char* name : {"compute_ms_ssim_yuv_u", "compute_ms_ssim_yuv_v", "compute_ms_ssim_yuv_y",
+                                 "compute_psnr_hvs_u", "compute_psnr_hvs_v", "compute_psnr_hvs_y",
+                                 "compute_psnr_yuv_u", "compute_psnr_yuv_v", "compute_psnr_yuv_y",
+                                 "compute_ssim_yuv_u", "compute_ssim_yuv_v", "compute_ssim_yuv_y",
+                                 "compute_vmaf_yuv_u", "compute_vmaf_yuv_v", "compute_vmaf_yuv_y"}) {
+            omit(*options, name, false);
+        }
+        omit(*options, "ssim_step", 1);
+        omit(*options, "source_lead_near", 0.0);
+        omit(*options, "test_lead_near", 0.0);
+        if (options->contains("source_lead_frames") && options->at("source_lead_frames") == 0 &&
+            options->contains("test_lead_frames") && options->at("test_lead_frames") == 0) {
+            options->erase("source_lead_frames");
+            options->erase("test_lead_frames");
+        }
         Json features = Json::array();
         if (const auto psnr = options->find("compute_psnr"); psnr != options->end()) {
             if (psnr->get<bool>()) {
