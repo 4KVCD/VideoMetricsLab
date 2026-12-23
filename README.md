@@ -2,16 +2,16 @@
 
 **19 video quality metrics on any GPU—2x–15x faster on CPU and 10x–37x faster on GPU—with 120 fps 4K HDR frame-exact A/B playback.**
 
-[Download v3.2 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [CLI Reference](docs/CLI.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
+[Download v3.3 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [CLI Reference](docs/CLI.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
 
 VideoMetricsLab is a free, open-source native C++ app for Windows and macOS that calculates up to 19 exact video quality metrics—including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—accelerated on NVIDIA, AMD, Intel, and Apple GPUs with zero accuracy shortcuts.
 
-## What's New in v3.2
+## What's New in v3.3
 
-- **Native & GPU 4:2:2, 4:4:4, and ProRes 422 decoding:** Up to 3–4x faster than external FFmpeg pipes, with hardware decoding on NVIDIA, Intel, AMD (Vulkan), and Apple Silicon.
-- **Major CPU SIMD & AVX-512 speedups:** Up to 4x faster CIEDE2000, 2.7x faster PSNR-HVS-M, ~2x faster VMAF & CAMBI, 43–64% faster Butteraugli, and up to 46% less CPU time on XPSNR.
-- **Major GPU & AV2 speedups:** Up to 3.6–5.4x faster GPU CAMBI, 94% faster SSIMULACRA2 on Apple Silicon, 34–90% faster HDR VMAF, and 62% faster AV2 decoding.
-- **Faster workflow & better UX:** Up to 12.6x faster late-range seeking, background black-bar detection, redesigned per-video progress lines, smarter update notices, and automatic shifted-crop detection.
+- **Native raw video decoding** speeds up 4K H.264 and HEVC comparisons by **3.1×** in a VMAF test.
+- **Professional video formats** gain in-app DNxHD and DNxHR decoding, GPU scoring for 12-bit VMAF and NEG, and hardware decoding for ProRes 4444 and 4444 XQ comparisons on supported Macs.
+- **Shared decoding** makes a four-metric comparison **75% faster** on an RTX 3070 while keeping every XPSNR frame.
+- **Video Compare** opens videos sooner and responds faster to short jumps and rapid changes of direction.
 
 See the full [changelog](CHANGELOG.md).
 
@@ -168,7 +168,7 @@ extract it, and run `VideoMetricsLab.exe` (Windows) or `VideoMetricsLab.app`
 Settings > Privacy & Security > Open Anyway.
 
 The app requires **FFmpeg 9 or newer with libvmaf**. FFmpeg is not bundled. On Windows, when it is not on `PATH`, the
-app offers to download it (the latest stable build from the FFmpeg-Builds project, checked against its published
+app offers to download it (the latest stable full Windows build from Gyan, checked against its published
 SHA-256) or to locate it. On macOS, `brew install ffmpeg-full` installs it (with zscale, which HDR video needs to be
 shown in SDR).
 

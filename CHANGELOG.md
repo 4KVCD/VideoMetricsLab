@@ -1,5 +1,85 @@
 # Changelog
 
+## v3.3
+
+v3.3 brings faster scoring for raw video streams and professional formats, shares decoded frames across more metrics, and makes Video Compare more responsive when opening videos and jumping between frames.
+
+### Highlights
+- **Native raw video decoding** speeds up 4K H.264 and HEVC comparisons by **3.1×** in a VMAF test.
+- **Professional video formats** gain in-app DNxHD and DNxHR decoding, GPU scoring for 12-bit VMAF and NEG, and hardware decoding for ProRes 4444 and 4444 XQ comparisons on supported Macs.
+- **Shared decoding** makes a four-metric comparison **75% faster** on an RTX 3070 while keeping every XPSNR frame.
+- **Video Compare** opens videos sooner and responds faster to short jumps and rapid changes of direction.
+
+### Performance and decoding
+
+#### Raw streams and professional formats
+
+| Format | Speedup | What changed |
+|---|---|---|
+| **Raw H.264, HEVC, AV1 and MPEG-2** | **3.1×** for 4K H.264 vs. HEVC (6.38 → 2.06 s) | VML reads compressed packets and decodes supported streams directly, using hardware decoding where available. |
+| **DNxHD and DNxHR** | **2.7×** for 4K DNxHR HQ vs. HEVC (6.97 → 2.57 s) | The built-in decoder handles supported 8- and 10-bit YUV footage for scoring and Video Compare. |
+| **12-bit VMAF and NEG** | **2.5×** for a 4K ProRes 4444 comparison (10.24 → 4.03 s) | Compatible GPUs run the built-in VMAF v0.6.1 and NEG models after a separate 12-bit accuracy check. The comparison also included PSNR, SSIM and XPSNR. |
+
+These tests used a Core Ultra 9 285K and RTX 5090. The first two measured 600 frames of VMAF. The last measured 180 frames.
+
+#### Mac ProRes hardware decoding
+
+On supported Macs, VML reads VideoToolbox frames directly for ProRes 4444 and 4444 XQ, including footage with transparency. It keeps 12-bit precision and skips chroma conversion when only brightness is needed.
+
+An M1 Pro comparing ProRes 4444 against H.264 with VMAF and NEG gave these results compared with software ProRes decoding.
+
+| Resolution | Calculation time | CPU time | Peak memory (RSS) |
+|---|---|---|---|
+| **1080p, 288 frames** | 1.63 → 1.42 s (**15% faster**) | 8.84 → 1.31 s (**85% less**) | 280 → 163 MB |
+| **4K, 96 frames** | 1.91 → 1.59 s (**20% faster**) | 11.51 → 1.39 s (**88% less**) | 1,057 → 446 MB |
+
+Hardware and software ProRes decoders can produce slightly different scores. Disable GPU decoding to reproduce the software decode.
+
+#### Multiple metrics and CPU usage
+
+| Metrics | Result | What changed |
+|---|---|---|
+| **VMAF, PSNR, SSIM and XPSNR** | **75% faster** at 1080p (5.165 → 2.944 s) and **59% faster** at 4K (2.964 → 1.868 s) on RTX 3070 | XPSNR uses every decoded frame while the other metrics sample every seventh frame. Shared decoding saves a second pass. |
+| **VMAF, MS-SSIM, CAMBI and CIEDE2000** | **21% faster** at 4K (1.812 → 1.497 s) on RTX 5090 | More GPU metrics can use the same decoded frames, even when no Vship metric is selected. |
+| **SSIM YUV** | **26% faster** at 4K (2.227 → 1.765 s), **8% less CPU time** on Core Ultra 9 285K and RTX 5090 | One transfer for packed YUV frames and fewer repeated calculations in the AVX2 filter. |
+| **VMAF and NEG** | **6% faster** on 4K 10-bit HEVC (2.035 → 1.927 s) on Radeon 780M | The Radeon GPU does less arithmetic in VMAF’s visual information fidelity (VIF) calculation. |
+| **Butteraugli** | **5.5% less CPU time** at 4K on Ryzen 7 8845HS | Uses AVX-512 on supported processors in Windows clang-cl builds. |
+
+- CVVDP reuses more pixels at tile edges. Across all GPU kernels for 12 frames of 4K Big Buck Bunny, it ran **3.0% faster** on RTX 3070 (770.5 → 748.3 ms) and **6.4% faster** on RTX 5090 (195.4 → 183.6 ms). These timings exclude decoding.
+- Compatible GPU comparisons can share frames with SSIMULACRA2, Butteraugli and CVVDP. VML splits work into separate passes when GPU memory is limited.
+- CPU SSIMULACRA2 and Butteraugli can share a single decode. Their results appear together when the pass finishes.
+
+### Video Compare
+
+- Uses information from the container header to open videos sooner and reuses buffered frames for nearby jumps.
+- On an M1 Pro, short forward jumps in paired 1080p H.264 MP4 videos fell from **41 to 16 ms**. Rapid changes of direction fell from **201 to 41 ms**.
+- Skips AV1 film grain processing for frames discarded during a seek. Average time to reach the requested 4K frame fell from **254 to 195 ms**.
+- On supported Macs, ProRes 422 and 4444 start on the CPU while VideoToolbox initializes. ProRes 4444 used **26% less CPU time** on an M1 Pro, with first-frame time essentially unchanged (17.16 → 17.26 ms). Peak memory rose from 133 to 157 MB. Hardware and software ProRes decoders can produce slightly different pixels.
+
+### Startup and alignment
+
+- Starts the decoder and scoring engine in parallel for single-metric jobs. Launch to the first decoded pair on raw H.264 and HEVC fell from **506 to 455 ms** at 1080p and **546 to 486 ms** at 4K on RTX 5090.
+- Reads more MP4, MKV and MOV files directly, including videos with nonzero start times and ranges where VML can verify the starting keyframe.
+- Aligns raw streams by frame number when their frame rate is known. Reuses overlapping sections of video during alignment, reducing one long-GOP 1080p alignment from **3.36 to 2.89 s**.
+
+### Command line and installation
+
+- Updated the AV2 decoder to splot 0.16.0.
+- The Windows downloader now installs Gyan’s stable full FFmpeg build and verifies its SHA-256 checksum. Existing installations stay in place.
+- Updated command-line help, metric descriptions and documentation. The CLI now uses American spelling and accepts both `--color` and `--colour` (thanks to @jakejackson for the spelling changes).
+
+### Bug fixes
+
+- Fixed XPSNR skipping frames when calculated alongside subsampled metrics.
+- Fixed `--align on` being ignored when a comparison specified a frame range.
+- Fixed Video Compare missing the final frame of some AVI files.
+- Fixed generated exports overwriting explicitly named reports.
+- Fixed `vml-cli diff` reporting untested segments as fixed or newly affected. It now reports sample overlap for each metric.
+- Fixed Windows reading GPU memory usage from the wrong adapter when multiple GPUs had the same name.
+- Fixed standalone HDR and chroma VMAF jobs starting without reserving their share of GPU memory.
+- Fixed incorrect frame rates and color information in some AV2 videos and missing final frames in cut or padded AV2 files.
+- Fixed repeated decoder names when several comparisons ran together.
+
 ## v3.2
 
 v3.2 adds native in-app and GPU decoding for 4:2:2, 4:4:4, and ProRes 422 video, speeds up most CPU metrics with new SIMD and AVX-512 code, brings major GPU metric speedups, and redesigns per-video progress reporting.
