@@ -58,6 +58,8 @@ function(vml_precompile_headers target)
     endif()
     set(cxx_headers)
     foreach(header IN LISTS ARGN)
+        # Keep the header terminator inside the C++ condition on mixed Objective-C++ targets.
+        string(REPLACE ">" "$<ANGLE-R>" header "${header}")
         list(APPEND cxx_headers "$<$<COMPILE_LANGUAGE:CXX>:${header}>")
     endforeach()
     target_precompile_headers(${target} PRIVATE ${cxx_headers})
