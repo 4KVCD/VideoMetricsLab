@@ -255,9 +255,20 @@ std::string decoded_where(const std::vector<DecodingView>& decoding, bool Decodi
         return decoded_on(gpu);
     }
     std::string text;
-    for (const DecodingView& one : decoding) {
-        text += (text.empty() ? "" : " / ") +
-                in_brackets(decoded_on(one.*on_gpu), listed(one.metrics, wording), wording);
+    // The opposite video can change decoder independently. Group each
+    // side by its own device, keeping the first device and metric order.
+    for (const bool device : {gpu, !gpu}) {
+        std::vector<std::string> names;
+        for (const DecodingView& one : decoding) {
+            if (one.*on_gpu == device) {
+                for (const auto& name : one.metrics) {
+                    if (std::find(names.begin(), names.end(), name) == names.end()) {
+                        names.push_back(name);
+                    }
+                }
+            }
+        }
+        text += (text.empty() ? "" : " / ") + in_brackets(decoded_on(device), listed(names, wording), wording);
     }
     return text;
 }

@@ -203,6 +203,14 @@ std::string catalog() {
     return text;
 }
 
+TEST(VideoWords, GroupsEachVideosDecodersIndependently) {
+    VideoView view;
+    view.decoding = {{{"A"}, false, false}, {{"B"}, false, true}, {{"C"}, true, true}};
+    EXPECT_EQ(video_words(view).decoder, "Decoder: Source: CPU (A, B) / GPU (C), test video: CPU (A) / GPU (B, C)");
+    view.decoding.pop_back();
+    EXPECT_EQ(video_words(view).decoder, "Decoder: Source: CPU, test video: CPU (A) / GPU (B)");
+}
+
 // A resolution test scales the reference itself: no test video is decoded.
 TEST(VideoWords, AResolutionTestNamesOneDecoder) {
     VideoState state;
