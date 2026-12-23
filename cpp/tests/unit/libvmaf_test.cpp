@@ -29,12 +29,12 @@ TEST(Libvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
     if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
         GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
     }
-    // The headers in third_party/libvmaf-fast are release v1.5's. A local
-    // build after it ("v1.5-2-g...") has the same while the fork keeps
+    // The headers in third_party/libvmaf-fast are release v1.6's. A local
+    // build after it ("v1.6-2-g...") has the same while the fork keeps
     // libvmaf's headers as they are; another release needs its own.
     const std::string bundled = libvmaf_fast_version();
-    EXPECT_TRUE(bundled == "v1.5" || bundled.starts_with("v1.5-"))
-        << bundled << ": the headers in third_party/libvmaf-fast are release v1.5's; copy this library's with it";
+    EXPECT_TRUE(bundled == "v1.6" || bundled.starts_with("v1.6-"))
+        << bundled << ": the headers in third_party/libvmaf-fast are release v1.6's; copy this library's with it";
     const nlohmann::json reference = test::load_reference("predict.json");
     ASSERT_FALSE(reference.empty());
     for (const nlohmann::json& expected : reference) {
