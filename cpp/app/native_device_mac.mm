@@ -146,39 +146,21 @@ const char* reason(NSError* error) { return error != nil ? error.localizedDescri
 
 }  // namespace
 
-std::optional<std::string> load_ffmpeg_libraries() {
-    static std::mutex mutex;
-    static std::optional<std::string> problem;
-    static bool tried = false;
-    const std::lock_guard lock(mutex);
-    if (tried) {
-        return problem;
-    }
-    tried = true;
+std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder) {
     // Weakly linked via @rpath (cpp/app/CMakeLists.txt); symbols are null if missing.
     constexpr std::array<const char*, 5> names{"libavutil.61.dylib", "libswresample.7.dylib", "libavcodec.63.dylib",
                                                "libavformat.63.dylib", "libswscale.10.dylib"};
-    const std::filesystem::path folder = resource_folder() / "tools" / "ffmpeg";
     for (const char* name : names) {
         std::error_code ignored;
         if (!std::filesystem::is_regular_file(folder / name, ignored)) {
-            problem = std::string("FFmpeg's libraries are not bundled (") + name + " is missing)";
-            return problem;
+            return std::string("FFmpeg's libraries are not bundled (") + name + " is missing)";
         }
     }
     if (&avutil_version == nullptr || &avcodec_version == nullptr || &avformat_version == nullptr ||
         &swscale_version == nullptr || &swr_alloc == nullptr) {
-        problem = "FFmpeg's libraries did not load as the app started";
-        return problem;
+        return "FFmpeg's libraries did not load as the app started";
     }
-    if (avutil_version() >> 16 != LIBAVUTIL_VERSION_MAJOR || avcodec_version() >> 16 != LIBAVCODEC_VERSION_MAJOR ||
-        avformat_version() >> 16 != LIBAVFORMAT_VERSION_MAJOR || swscale_version() >> 16 != LIBSWSCALE_VERSION_MAJOR) {
-        problem = "FFmpeg's libraries are not the version this app was built for";
-        return problem;
-    }
-    // Silence FFmpeg console logs, matching Windows.
-    av_log_set_level(AV_LOG_QUIET);
-    return problem;
+    return std::nullopt;
 }
 
 std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBufferRef buffer) {

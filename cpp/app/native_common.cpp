@@ -5,10 +5,34 @@
 #include <tuple>
 #include <utility>
 
+#include "ffmpeg_api.h"
 #include "native_presentation.h"
+#include "vml/model_select.h"
 #include "vml/native_playback.h"
 
 namespace vml::app {
+
+namespace {
+
+std::optional<std::string> load_checked_ffmpeg() {
+    if (std::optional<std::string> problem = load_bundled_ffmpeg(resource_folder() / "tools" / "ffmpeg")) {
+        return problem;
+    }
+    if (avutil_version() >> 16 != LIBAVUTIL_VERSION_MAJOR || avcodec_version() >> 16 != LIBAVCODEC_VERSION_MAJOR ||
+        avformat_version() >> 16 != LIBAVFORMAT_VERSION_MAJOR || swscale_version() >> 16 != LIBSWSCALE_VERSION_MAJOR) {
+        return "FFmpeg's libraries are not the version this app was built for";
+    }
+    // Silence FFmpeg console logs; decoder fallbacks are reported in the UI status line.
+    av_log_set_level(AV_LOG_QUIET);
+    return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<std::string> load_ffmpeg_libraries() {
+    static const std::optional<std::string> problem = load_checked_ffmpeg();  // tried once, whichever thread is first
+    return problem;
+}
 
 const std::array<float, 12>& rows_for(const NativeFrame& frame) {
     static std::mutex mutex;

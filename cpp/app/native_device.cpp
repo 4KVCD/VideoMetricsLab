@@ -16,37 +16,20 @@ using Microsoft::WRL::ComPtr;
 
 namespace vml::app {
 
-std::optional<std::string> load_ffmpeg_libraries() {
-    static std::mutex mutex;
+std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder) {
     static std::vector<platform::DynamicLibrary> loaded;
-    static std::optional<std::string> problem;
-    static bool tried = false;
-    const std::lock_guard lock(mutex);
-    if (tried) {
-        return problem;
-    }
-    tried = true;
     // Load in dependency order so each DLL resolves its imports from already-loaded DLLs.
     constexpr std::array<const char*, 5> names{"avutil-61.dll", "swresample-7.dll", "avcodec-63.dll",
                                                "avformat-63.dll", "swscale-10.dll"};
-    const std::filesystem::path folder = resource_folder() / "tools" / "ffmpeg";
     try {
         for (const char* name : names) {
             loaded.emplace_back(folder / name);
         }
     } catch (const std::exception& error) {
         loaded.clear();
-        problem = std::string("FFmpeg's libraries are not bundled (") + error.what() + ")";
-        return problem;
+        return std::string("FFmpeg's libraries are not bundled (") + error.what() + ")";
     }
-    if (avutil_version() >> 16 != LIBAVUTIL_VERSION_MAJOR || avcodec_version() >> 16 != LIBAVCODEC_VERSION_MAJOR ||
-        avformat_version() >> 16 != LIBAVFORMAT_VERSION_MAJOR || swscale_version() >> 16 != LIBSWSCALE_VERSION_MAJOR) {
-        problem = "FFmpeg's libraries are not the version this app was built for";
-        return problem;
-    }
-    // Silence FFmpeg console logs; decoder fallbacks are reported in the UI status line.
-    av_log_set_level(AV_LOG_QUIET);
-    return problem;
+    return std::nullopt;
 }
 
 std::shared_ptr<NativeDevice> NativeDevice::shared() {
