@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 namespace vml {
 namespace {
@@ -331,8 +332,8 @@ struct StructuralGpu::State {
 
         // Reserve the optional slot last. Only use it for the measured
         // configurations, and return one RGB pair to the host reader pool.
-        const bool tuned =
-            upload == StructuralUpload::automatic && w == 3840 && h == 2160 && (concurrent || name == "Apple M1 Pro");
+        const bool tuned = upload == StructuralUpload::automatic && w == 3840 && h == 2160 &&
+                           (concurrent || std::string_view(props.deviceName) == "Apple M1 Pro");
         if (overlap || tuned) {
             try {
                 allocate(alternate, 8ull * pitch, !staged, true);

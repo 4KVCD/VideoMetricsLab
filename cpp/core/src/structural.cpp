@@ -226,10 +226,14 @@ Means windows(Tag d, Floats f, StructuralScratch& scratch, Size w, Size h, const
             if (psnr)
                 *input.error = total;
         };
-        if (first && input.error)
-            moments(true);
-        else
+        if constexpr (first) {
+            if (input.error)
+                moments(true);
+            else
+                moments(false);
+        } else {
             moments(false);
+        }
         // The moment ring now owns the original data. Only three-region
         // classification needs to revisit pixels, and it never reduces.
         if (reduce && y % 2) {
