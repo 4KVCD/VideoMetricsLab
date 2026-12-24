@@ -67,7 +67,7 @@ public:
     // refuses the stream, or platform::ProcessError if FFmpeg fails to launch.
     GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, int device, int pool, std::string_view backend,
                    const std::string& ffmpeg, const std::string& ffprobe, bool handover = false,
-                   std::optional<double> start = std::nullopt);
+                   std::optional<double> start = std::nullopt, bool shared_output = false);
     ~GpuFrameStream();
     GpuFrameStream(const GpuFrameStream&) = delete;
     GpuFrameStream& operator=(const GpuFrameStream&) = delete;
@@ -86,6 +86,12 @@ public:
 
     // Starts the background packet-feeding thread (or in-process AV2 reader).
     void start();
+
+    // Optional two-slot output pool, installed before start(). Keep both
+    // addresses valid until stop_feeder() succeeds, even on cancellation.
+    bool accepts_output_slots() const;
+    void set_output_slots(std::uint64_t first, std::uint64_t second, std::uint64_t bytes);
+    bool stop_feeder();
 
     // Decoded frame handle: pool slot index and presentation timestamp.
     struct Picture {

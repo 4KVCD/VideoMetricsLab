@@ -117,6 +117,10 @@ int nvf_supports_or_unknown(int device, int codec, int bit_depth, int width, int
                             int error_size);
 
 // GPU hand-over and pinned-memory transfers (NVIDIA, AMD, vvdec-vulkan, and FFmpeg Vulkan).
+// Optional NVIDIA hook before the first packet. Addresses belong to the consumer
+// until the feeder has stopped. Each must hold one complete output picture.
+void *nvf_open_slots(const Params *params, char *error, int error_size);
+int nvf_output_slots(void *decoder, unsigned long long first, unsigned long long second, unsigned long long bytes);
 int nvf_copy_luma(void *decoder, int slot, unsigned long long address, long long pitch);
 int nvf_copy_planes(void *decoder, int slot, const unsigned long long *addresses, const long long *pitches);
 int nvf_pin(void *decoder, void *host, unsigned long long bytes);

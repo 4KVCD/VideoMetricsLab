@@ -77,6 +77,7 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
     // The scoring worker already starts Vulkan alongside the decoders.
     // Warming it in the handoff as well blocks the first task until the
     // driver loads. Multi-metric runs can hide that behind the VRAM query.
+    started.warm_up.structural = gpu.structural;
     if (metrics.size() > 1) {
         add_child_warm_up(started.warm_up, gpu);
     }

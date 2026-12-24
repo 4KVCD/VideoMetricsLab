@@ -33,6 +33,7 @@
 #include "vml/grain_feed.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_decoders.h"
+#include "vml/decoder_choice.h"
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
@@ -47,7 +48,6 @@
 #include "vml/ssimulacra2.h"
 #include "vml/structural.h"
 #include "vml/structural_gpu.h"
-#include "vml/vmaf_vulkan.h"
 #include "vml/stats.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"
@@ -849,6 +849,97 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
     }
 }
 
+// Each worker holds at most one picture from each decoder. Software frames
+// stay borrowed until scoring ends. Hardware downloads reuse the worker's
+// two native-size buffers and release the decoder slots immediately.
+static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuFrameStream& b,
+                                                         const std::vector<std::string>& keys, const FrameRange& range,
+                                                         int step, long long total_units,
+                                                         const ProgressCallback& on_progress, const CancelToken& cancel,
+                                                         StructuralOptions config, std::array<StructuralYuv, 2> layout,
+                                                         std::size_t width, std::size_t height, std::size_t workers) {
+    ScoreBook book(step, total_units, on_progress);
+    std::mutex input;
+    long long number = 0;
+    bool ended = false;
+    auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
+    const auto get = [&](GpuFrameStream& decoder, int slot, StructuralYuv& frame,
+                         std::unique_ptr<std::uint8_t[]>& data) {
+        if (decoder.gives_planes()) {
+            const auto planes = decoder.slot_planes(slot);
+            for (std::size_t p = 0; p < 3; ++p) {
+                frame.data[p] = planes[p].data;
+                frame.pitch[p] = planes[p].stride;
+            }
+        } else {
+            const auto pitch = width * (frame.wide ? 2 : 1);
+            const auto y = pitch * height;
+            if (!data)
+                data = std::make_unique_for_overwrite<std::uint8_t[]>(y + y / 2);
+            decoder.download(slot, {data.get(), y + y / 2});
+            decoder.release(slot);
+            frame.data = {data.get(), data.get() + y, data.get() + y + y / 4};
+            const auto stride = static_cast<std::ptrdiff_t>(pitch);
+            frame.pitch = {stride, stride / 2, stride / 2};
+        }
+    };
+    auto run = [&, layout, config]() mutable {
+        try {
+            StructuralScratch scratch;
+            std::unique_ptr<std::uint8_t[]> leftData, rightData;
+            while (!book.stopping()) {
+                std::unique_lock lock(input);
+                if (ended || book.stopping() ||
+                    (range.decode_end && number * step >= *range.decode_end - range.decode_start))
+                    return;
+                if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel))) {
+                    ended = true;
+                    return;
+                }
+                skipA = skipB = step - 1;
+                auto left = a.next(cancel);
+                if (!left) {
+                    ended = true;
+                    return;
+                }
+                auto right = b.next(cancel);
+                if (!right) {
+                    a.release(left->slot);
+                    ended = true;
+                    return;
+                }
+                const auto index = number++;
+                if (!index)
+                    logger.mark("Structural first decoded pair ready");
+                get(a, left->slot, layout[0], leftData);
+                get(b, right->slot, layout[1], rightData);
+                lock.unlock();
+                const auto result = structural_yuv420(config, layout, width, height, scratch);
+                if (a.gives_planes())
+                    a.release(left->slot);
+                if (b.gives_planes())
+                    b.release(right->slot);
+                keep_structural(book, keys, index, result);
+            }
+        } catch (...) {
+            book.fail(std::current_exception());
+        }
+    };
+    logger.info("Structural CPU native YUV420: " + a.backend() + " / " + b.backend() + ", " + std::to_string(workers) +
+                " workers");
+    a.start();
+    b.start();
+    {
+        std::vector<std::jthread> threads;
+        for (std::size_t i = 1; i < workers; ++i)
+            threads.emplace_back(run);
+        run();
+    }
+    if (auto failure = book.failure())
+        std::rethrow_exception(failure);
+    return book.take();
+}
+
 // The streams stay open until the scorer has released both imported buffers.
 static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrameStream& b,
                                                      std::future<std::unique_ptr<StructuralGpu>>& setup,
@@ -859,6 +950,16 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     long long count = 0, completed = 0;
     std::unique_ptr<StructuralGpu> scorer;
     auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
+    // With full-rate, phase-aligned inputs both FIFO pools advance in lockstep.
+    // Keep the copy path when skipping could exhaust or desynchronize the slots.
+    const bool direct = step == 1 && (skipA & 1) == (skipB & 1) && a.accepts_output_slots() && b.accepts_output_slots();
+    if (direct) {
+        scorer = setup.get();
+        scorer->bind(a, b, true);
+    }
+    a.start();
+    b.start();
+    int held = -1;
     for (auto at = range.decode_start; !range.decode_end || at < *range.decode_end; at += step) {
         if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
             break;
@@ -871,15 +972,27 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
             a.release(left->slot);
             break;
         }
-        if (!scorer) {
+        if (!count) {
             logger.mark("Structural first decoded pair ready");
-            scorer = setup.get();
-            scorer->bind(a, b);
+            if (!direct) {
+                scorer = setup.get();
+                scorer->bind(a, b);
+            }
             logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
         }
         auto result = scorer->push_planes(left->slot, right->slot);
-        a.release(left->slot);
-        b.release(right->slot);
+        if (direct) {
+            // push_planes waited for the preceding fence. Only that pair
+            // can be returned to the decoder while this submission runs.
+            if (held >= 0) {
+                a.release(held);
+                b.release(held);
+            }
+            held = left->slot;
+        } else {
+            a.release(left->slot);
+            b.release(right->slot);
+        }
         ++count;
         if (result)
             keep_structural(book, keys, completed++, *result);
@@ -887,6 +1000,10 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     if (scorer) {
         if (auto result = scorer->drain())
             keep_structural(book, keys, completed++, *result);
+        if (held >= 0) {
+            a.release(held);
+            b.release(held);
+        }
         if (completed != count)
             throw PerceptualRunError("Incomplete structural plane scores");
         return book.take();
@@ -959,13 +1076,28 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                 info.chroma_location == "unspecified") &&
                (color.matrix == 9 || color.matrix == 1 || color.matrix == 5 || color.matrix == 6);
     };
-    if (use_vulkan && gpu_feed.source && gpu_feed.distorted && width % 8 == 0 && height % 2 == 0 && height >= 16 &&
-        eligible(source, source_colour, source_crop) && eligible(distorted, distorted_colour, distorted_crop)) {
+    const bool software = borrow && !options.gpu_decode && !options.range_seeks.source &&
+                          !options.range_seeks.distorted && !source.scaled_to && !distorted.scaled_to &&
+                          !fed_to_ffmpeg(source) && !fed_to_ffmpeg(distorted);
+    if (structural_only && ((gpu_feed.source && gpu_feed.distorted) || software) && width % 8 == 0 && height % 2 == 0 &&
+        height >= 16 && eligible(source, source_colour, source_crop) &&
+        eligible(distorted, distorted_colour, distorted_crop) &&
+        (!software || (app_decoders(source, distorted, gpu_feed) &&
+                       !packets_repeat_timestamps(request.environment.ffprobe, source, distorted)))) {
         try {
-            const auto first = gpu_feed_decoder(source, gpu_feed.source);
-            const auto second = gpu_feed_decoder(distorted, gpu_feed.distorted);
+            const auto first =
+                software ? std::optional(std::string(software_decoder)) : gpu_feed_decoder(source, gpu_feed.source);
+            const auto second = software ? std::optional(std::string(software_decoder))
+                                         : gpu_feed_decoder(distorted, gpu_feed.distorted);
             if (!first || !second)
                 throw PerceptualRunError("No matching in-app decoder");
+            const auto workers =
+                use_vulkan ? std::size_t{1}
+                           : std::min<std::size_t>(
+                                 static_cast<std::size_t>(total_units / step),
+                                 in_app_schedule(width, height, keys, platform::logical_cores(), free_memory).workers);
+            const bool two_slots = use_vulkan && step == 1 && *first == nvidia_decoder && *second == nvidia_decoder &&
+                                   range.leads.shift() % 2 == 0;
             const auto open = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
                                   const std::string& backend) {
                 auto plan = plan_decode(info, crop, 6, false, std::nullopt, std::string(default_scaler), true);
@@ -973,27 +1105,42 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                     static_cast<std::size_t>(width) * height * 3 / 2 * (info.pix_fmt == "yuv420p" ? 1 : 2);
                 if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
                     throw PerceptualRunError("Unexpected native plane layout");
-                auto stream = std::make_unique<GpuFrameStream>(info, plan, 0, 4, backend, request.environment.ffmpeg,
-                                                               request.environment.ffprobe);
-                stream->start();
+                auto stream = std::make_unique<GpuFrameStream>(
+                    info, plan, 0,
+                    two_slots  ? 2
+                    : software ? static_cast<int>(workers + 1)
+                               : 4,
+                    backend, request.environment.ffmpeg, request.environment.ffprobe, false, std::nullopt, two_slots);
                 return stream;
             };
-            // Compile the pipelines while the decoders open. Only bind shared
-            // allocations after both decoders have accepted the input.
-            const bool resident = *first == nvidia_decoder && *second == nvidia_decoder;
-            auto setup = std::async(std::launch::async, [&] {
-                auto device = chosen_vulkan_device(vulkan_devices());
-                if (!device)
-                    throw PerceptualRunError("No Vulkan device for structural scoring");
-                return std::make_unique<StructuralGpu>(
-                    device->index, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
-                    StructuralUpload::direct, false, StructuralKernel::automatic,
-                    StructuralInput{resident, source.pix_fmt == "yuv420p" ? 8u : 10u, source_colour.full_range},
-                    StructuralInput{resident, distorted.pix_fmt == "yuv420p" ? 8u : 10u, distorted_colour.full_range});
-            });
-            auto a = open(source, source_crop, *first);
-            auto b = open(distorted, distorted_crop, *second);
-            by_pair = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
+            if (borrow) {
+                auto a = open(source, source_crop, *first);
+                auto b = open(distorted, distorted_crop, *second);
+                std::array<StructuralYuv, 2> layout{};
+                layout[0].wide = source.pix_fmt == "yuv420p10le";
+                layout[0].full = source_colour.full_range;
+                layout[0].matrix = source_colour.matrix;
+                layout[1].wide = distorted.pix_fmt == "yuv420p10le";
+                layout[1].full = distorted_colour.full_range;
+                layout[1].matrix = distorted_colour.matrix;
+                by_pair = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
+                                           width, height, workers);
+            } else {
+                // Compile the pipelines while the decoders open. Only bind shared
+                // allocations after both decoders have accepted the input.
+                const bool resident = *first == nvidia_decoder && *second == nvidia_decoder;
+                auto setup = std::async(std::launch::async, [&] {
+                    return std::make_unique<StructuralGpu>(
+                        -1, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
+                        StructuralUpload::direct, false, StructuralKernel::automatic,
+                        StructuralInput{resident, source.pix_fmt == "yuv420p" ? 8u : 10u, source_colour.full_range},
+                        StructuralInput{resident, distorted.pix_fmt == "yuv420p" ? 8u : 10u,
+                                        distorted_colour.full_range});
+                });
+                auto a = open(source, source_crop, *first);
+                auto b = open(distorted, distorted_crop, *second);
+                by_pair = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
+            }
         } catch (const Cancelled&) {
             throw;
         } catch (const std::exception& error) {
@@ -1009,11 +1156,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             // Leave room for the decoder and OS before enabling a second slot.
             const bool tight = free_memory && *free_memory < 2ull * rgb48_bytes(width, height) + (256ull << 20);
             gpu = std::async(std::launch::async, [width, height, config, tight, metrics = join(keys, ", ")] {
-                      const auto device = chosen_vulkan_device(vulkan_devices());
-                      if (!device)
-                          throw PerceptualRunError("No Vulkan device for structural scoring");
                       auto scorer = std::make_unique<StructuralGpu>(
-                          device->index, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
+                          -1, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
                           tight ? StructuralUpload::direct : StructuralUpload::automatic);
                       logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + metrics);
                       return scorer;

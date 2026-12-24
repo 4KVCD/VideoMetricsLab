@@ -26,6 +26,7 @@
 #include "vml/grain_feed.h"
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
+#include "vml/structural_gpu.h"
 #include "vml/perceptual_cpu.h"
 #include "vml/platform/console.h"
 #include "vml/platform/paths.h"
@@ -114,6 +115,9 @@ int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_
     const auto what = warm_up_from(warm_up_argument);
     // Keep the future through run_task. VideoToolbox can initialize while
     // the task starts, and its once_flag also covers the task's own warm-up.
+    // Do not block handoff. The scorer uses this same instance once ready.
+    const std::future<void> structural =
+        what.structural ? std::async(std::launch::async, warm_structural_gpu) : std::future<void>{};
     const std::future<void> apple =
         what.video_toolbox ? std::async(std::launch::async, warm_video_toolbox) : std::future<void>{};
     {

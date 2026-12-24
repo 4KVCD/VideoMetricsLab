@@ -98,6 +98,31 @@ TEST(CpuPairScorer, ThreadsDoNotChangeTheScores) {
     EXPECT_EQ(scores(bt709, bt709, 32), one_thread);
 }
 
+TEST(Structural, NativePlanesWithMixedDepthPaddingAndVectorTail) {
+    constexpr int w = 184, h = 178, pitch = 192;
+    std::vector<std::uint8_t> a(pitch * h * 3 / 2);
+    std::vector<std::uint16_t> b(a.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        a[i] = static_cast<std::uint8_t>(i * 71 + i / 27);
+        b[i] = static_cast<std::uint16_t>((a[i] * 4 + i % 17) % 1024);
+    }
+    constexpr auto u = pitch * h, v = u + u / 4;
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(b.data());
+    const std::array<StructuralYuv, 2> planes{{
+        {{a.data(), a.data() + u, a.data() + v}, {pitch, pitch / 2, pitch / 2}, false, true, 1},
+        {{bytes, bytes + 2 * u, bytes + 2 * v}, {2 * pitch, pitch, pitch}, true, false, 9},
+    }};
+    StructuralScratch scratch;
+    const StructuralOptions all{true, true, true, true};
+    const auto native = structural_yuv420(all, planes, w, h, scratch);
+    const auto scalar = structural_yuv420(all, planes, w, h, scratch, true);
+    EXPECT_NEAR(native.three, scalar.three, 1e-8);
+    EXPECT_NEAR(native.psnr, scalar.psnr, 1e-6);
+    EXPECT_NEAR(native.ssim, scalar.ssim, 1e-7);
+    EXPECT_NEAR(native.multi, scalar.multi, 1e-7);
+    EXPECT_EQ(native.psnr, structural_yuv420({false, true}, planes, w, h, scratch).psnr);
+}
+
 TEST(Structural, AbsoluteLuminanceAndRange) {
     EXPECT_NEAR(pu21_luminance(100), 256.3838973, .0001);
     EXPECT_NEAR(pu21_luminance(1000), 420.0969214, .0001);

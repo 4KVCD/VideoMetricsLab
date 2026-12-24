@@ -3,6 +3,8 @@
 #include "vml/gpu_frames.h"
 #include "vml/platform/this_process.h"
 #include <semaphore>
+#include <future>
+#include "vml/vmaf_vulkan.h"
 #include <system_error>
 #include <thread>
 #include "vml/platform/library.h"
@@ -49,12 +51,46 @@ U blocks(U n) { return (n + 15) / 16; }
 struct Slice {
     U at = 0, n = 0;
 };
-}  // namespace
-struct StructuralGpu::State {
+struct StructuralInstance {
     VulkanLibrary runtime = open_vulkan_library();
     platform::DynamicLibrary& library = runtime.library;
     PFN_vkCreateInstance CreateInstance = library.function<PFN_vkCreateInstance>("vkCreateInstance");
     PFN_vkDestroyInstance DestroyInstance = library.function<PFN_vkDestroyInstance>("vkDestroyInstance");
+    VkInstance instance{};
+    StructuralInstance() {
+        VkApplicationInfo app{};
+        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+        app.apiVersion = VK_API_VERSION_1_1;
+        VkInstanceCreateInfo ic{};
+        ic.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+        ic.pApplicationInfo = &app;
+        const char* portable = "VK_KHR_portability_enumeration";
+        if (runtime.portability) {
+            ic.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+            ic.enabledExtensionCount = 1;
+            ic.ppEnabledExtensionNames = &portable;
+        }
+        check(CreateInstance(&ic, nullptr, &instance));
+    }
+    ~StructuralInstance() { DestroyInstance(instance, nullptr); }
+};
+StructuralInstance& structural_instance() {
+    static StructuralInstance shared;
+    return shared;
+}
+}  // namespace
+
+void warm_structural_gpu() {
+    try {
+        (void)structural_instance();
+    } catch (const std::exception&) {
+    }  // Retry and report when scoring.
+}
+
+struct StructuralGpu::State {
+    VulkanLibrary& runtime = structural_instance().runtime;
+    platform::DynamicLibrary& library = runtime.library;
+    VkInstance instance = structural_instance().instance;
     PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices =
         library.function<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
     PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties =
@@ -117,7 +153,6 @@ struct StructuralGpu::State {
     PFN_vkResetFences ResetFences = library.function<PFN_vkResetFences>("vkResetFences");
     PFN_vkQueueSubmit QueueSubmit = library.function<PFN_vkQueueSubmit>("vkQueueSubmit");
     PFN_vkDeviceWaitIdle DeviceWaitIdle = library.function<PFN_vkDeviceWaitIdle>("vkDeviceWaitIdle");
-    VkInstance instance{};
     VkPhysicalDevice physical{};
     VkPhysicalDeviceMemoryProperties memory{};
     VkDevice device{};
@@ -133,6 +168,8 @@ struct StructuralGpu::State {
     StructuralInput first, second;
     GpuFrameStream *source_stream = nullptr, *test_stream = nullptr;
     bool external = false;
+    bool shared_slots = false;
+    std::future<void> recording;
     Buffer uploads, alternate;
     std::array<VkCommandBuffer, 2> transfers{};
     bool overlap = false, wide = false;
@@ -185,6 +222,8 @@ struct StructuralGpu::State {
             lanes[i].start();
     }
     ~State() {
+        if (recording.valid())
+            recording.wait();
         if (device) {
             DeviceWaitIdle(device);
             DestroyFence(device, fence, nullptr);
@@ -201,8 +240,6 @@ struct StructuralGpu::State {
             release(alternate);
             DestroyDevice(device, nullptr);
         }
-        if (instance)
-            DestroyInstance(instance, nullptr);
     }
     void release(Buffer& b) {
         if (b.imported)
@@ -285,25 +322,28 @@ struct StructuralGpu::State {
         }
     }
     void init(int index, StructuralUpload upload, bool separate) {
-        VkApplicationInfo app{};
-        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        app.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo ic{};
-        ic.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        ic.pApplicationInfo = &app;
-        const char* portable = "VK_KHR_portability_enumeration";
-        if (runtime.portability) {
-            ic.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
-            ic.enabledExtensionCount = 1;
-            ic.ppEnabledExtensionNames = &portable;
-        }
-        check(CreateInstance(&ic, nullptr, &instance));
         U n = 0;
         check(EnumeratePhysicalDevices(instance, &n, nullptr));
-        if (index < 0 || static_cast<U>(index) >= n)
-            throw std::runtime_error("No selected Vulkan device");
         std::vector<VkPhysicalDevice> devices(n);
         check(EnumeratePhysicalDevices(instance, &n, devices.data()));
+        if (index == -1) {
+            // Use the same ordinals, suitability and user selection as vv_device,
+            // without loading a second engine and creating another instance.
+            const auto features = library.function<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures");
+            std::vector<VulkanDevice> found;
+            for (U i = 0; i < n; ++i) {
+                VkPhysicalDeviceProperties p{};
+                VkPhysicalDeviceFeatures f{};
+                GetPhysicalDeviceProperties(devices[i], &p);
+                features(devices[i], &f);
+                found.push_back(
+                    {static_cast<int>(i), p.deviceName, p.vendorID, static_cast<U>(p.deviceType), f.shaderInt64 != 0});
+            }
+            if (auto selected = chosen_vulkan_device(found))
+                index = selected->index;
+        }
+        if (index < 0 || static_cast<U>(index) >= n)
+            throw std::runtime_error("No selected Vulkan device");
         physical = devices[static_cast<U>(index)];
         VkPhysicalDeviceProperties props{};
         GetPhysicalDeviceProperties(physical, &props);
@@ -477,32 +517,40 @@ struct StructuralGpu::State {
             check(AllocateCommandBuffers(device, &ca, transfers.data()));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
         check(CreateFence(device, &fi, nullptr, &fence));
-        // Only the input slot changes. One fence protects the single
-        // compute workspace and results shared between both command buffers.
-        for (U i = 0; i < ca.commandBufferCount; ++i) {
-            cmd = commands[i];
-            used = 0;
-            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
-            check(BeginCommandBuffer(cmd, &begin));
-            CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1,
-                                  &bindings_by_slot[i % sets], 0, nullptr);
-            if (staged) {
-                VkBufferCopy copy{i * buffers[0].size, 0, buffers[0].size};
-                if (overlap)
-                    check(BeginCommandBuffer(transfers[i], &begin));
-                CmdCopyBuffer(overlap ? transfers[i] : cmd, uploads.handle,
-                              overlap && i ? alternate.handle : buffers[0].handle, 1, &copy);
-                if (overlap)
-                    check(EndCommandBuffer(transfers[i]));
+        // NVDEC needs the output addresses before it can start. Record
+        // pipelines independently so the first picture can arrive meanwhile.
+        auto compile = [this, bindings_by_slot, sets, staged, separate] {
+            // Only the input slot changes. One fence protects the single
+            // compute workspace and results shared between both command buffers.
+            for (U i = 0; i < (pipeline ? 2u : 1u); ++i) {
+                cmd = commands[i];
+                used = 0;
+                VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
+                check(BeginCommandBuffer(cmd, &begin));
+                CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1,
+                                      &bindings_by_slot[i % sets], 0, nullptr);
+                if (staged) {
+                    VkBufferCopy copy{i * buffers[0].size, 0, buffers[0].size};
+                    if (overlap)
+                        check(BeginCommandBuffer(transfers[i], &begin));
+                    CmdCopyBuffer(overlap ? transfers[i] : cmd, uploads.handle,
+                                  overlap && i ? alternate.handle : buffers[0].handle, 1, &copy);
+                    if (overlap)
+                        check(EndCommandBuffer(transfers[i]));
+                }
+                if (options.three)
+                    CmdFillBuffer(cmd, buffers[4].handle, 0, 4, 0);
+                if (staged || options.three)
+                    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                record(separate);
+                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, true);
+                check(EndCommandBuffer(cmd));
             }
-            if (options.three)
-                CmdFillBuffer(cmd, buffers[4].handle, 0, 4, 0);
-            if (staged || options.three)
-                barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-            record(separate);
-            barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, true);
-            check(EndCommandBuffer(cmd));
-        }
+        };
+        if (external)
+            recording = std::async(std::launch::async, compile);
+        else
+            compile();
     }
     void barrier(VkPipelineStageFlags stage, VkAccessFlags access, bool host = false) {
         VkMemoryBarrier m{
@@ -545,16 +593,8 @@ struct StructuralGpu::State {
     void record(bool separate) {
         Params p{};
         if (first.depth) {
-            // Q13 multipliers for BT.601, BT.2020 NCL and BT.709, in Rv/Bu/Gu/Gv order.
-            const auto coeff = [](int matrix, bool full) -> std::array<int, 4> {
-                if (matrix == 5 || matrix == 6)
-                    return full ? std::array{11485, 14516, -2819, -5850} : std::array{13075, 16525, -3209, -6660};
-                if (matrix == 9)
-                    return full ? std::array{12080, 15412, -1348, -4680} : std::array{13752, 17545, -1535, -5328};
-                return full ? std::array{12901, 15201, -1534, -3835} : std::array{14686, 17305, -1747, -4366};
-            };
-            p.coeffA = coeff(options.matrix, first.full);
-            p.coeffB = coeff(options.test_matrix, second.full);
+            p.coeffA = structural::coefficients(options.matrix, first.full);
+            p.coeffB = structural::coefficients(options.test_matrix, second.full);
             p.formatA = (first.depth == 10 ? 1u : 0u) + (first.full ? 2u : 0u);
             p.formatB = (second.depth == 10 ? 1u : 0u) + (second.full ? 2u : 0u);
         }
@@ -622,6 +662,14 @@ struct StructuralGpu::State {
         return submit_pair();
     }
     std::optional<StructuralScores> push_planes(int a, int b) {
+        if (recording.valid())
+            recording.get();
+        if (shared_slots) {
+            if (a != b || a < 0 || a > 1 || (pending && static_cast<U>(a) != slot))
+                throw std::runtime_error("Unexpected shared decoder slot order");
+            slot = static_cast<U>(a);
+            return submit_pair();
+        }
         // The previous submission reads the other input. Both synchronous
         // device copies finish before submit and before freeing decoder slots.
         auto& buffer = slot ? alternate : buffers[0];
@@ -664,8 +712,8 @@ struct StructuralGpu::State {
     std::optional<StructuralScores> drain() {
         if (!pending)
             return std::nullopt;
-        pending = false;
         check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+        pending = false;
         const auto total = [&](Slice s, U component) {
             const float* values = static_cast<const float*>(buffers[3].mapped) + 4 * s.at + component;
             double sum = 0;
@@ -751,14 +799,24 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
         }
     }
 }
-StructuralGpu::~StructuralGpu() = default;
+StructuralGpu::~StructuralGpu() {
+    if (state_->shared_slots) {
+        // Early EOF and cancellation can leave CUDA writing a later picture.
+        // Join before unimporting. If a feeder was detached, keep its backing
+        // allocations alive for the remainder of the isolated worker process.
+        const bool a = state_->source_stream->stop_feeder();
+        const bool b = state_->test_stream->stop_feeder();
+        if (!a || !b)
+            (void)state_.release();
+    }
+}
 const std::string& StructuralGpu::name() const { return state_->name; }
 std::optional<StructuralScores> StructuralGpu::push(const void* source, const void* test) {
     if (state_->first.depth)
         throw std::logic_error("Expected decoder slots");
     return state_->push(source, test);
 }
-void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b) {
+void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b, bool share_slots) {
     if (!state_->first.depth || state_->source_stream)
         throw std::logic_error("Unexpected decoder binding");
     if (state_->external && (!a.copies_planes() || !b.copies_planes() || !a.shares_gpu_memory_with(b)))
@@ -767,6 +825,19 @@ void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b) {
     state_->bind(state_->buffers[0]);
     state_->bind(state_->alternate);
     state_->test_stream = &b;
+    if (share_slots) {
+        if (!state_->external)
+            throw std::logic_error("No device pool to share");
+        const auto offset = 4ull * state_->pitch;
+        auto& front = state_->buffers[0];
+        auto& back = state_->alternate;
+        // If either bind fails neither feeder has started. Discard both
+        // decoders instead of retrying with partially redirected outputs.
+        state_->shared_slots = true;
+        a.set_output_slots(front.address, back.address, offset);
+        b.set_output_slots(front.address + offset, back.address + offset, front.size - offset);
+        state_->name += " (decoder writes Vulkan slots)";
+    }
 }
 std::optional<StructuralScores> StructuralGpu::push_planes(int a, int b) {
     if (!state_->test_stream)

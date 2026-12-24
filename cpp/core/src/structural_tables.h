@@ -37,6 +37,15 @@ struct Weights {
                                           : .0722f) {}
 };
 
+// Q13 multipliers for BT.601, BT.2020 NCL and BT.709, in Rv/Bu/Gu/Gv order.
+inline std::array<int, 4> coefficients(int matrix, bool full) {
+    if (matrix == 5 || matrix == 6)
+        return full ? std::array{11485, 14516, -2819, -5850} : std::array{13075, 16525, -3209, -6660};
+    if (matrix == 9)
+        return full ? std::array{12080, 15412, -1348, -4680} : std::array{13752, 17545, -1535, -5328};
+    return full ? std::array{12901, 15201, -1534, -3835} : std::array{14686, 17305, -1747, -4366};
+}
+
 inline const Tables& tables() {
     static const Tables values;
     return values;

@@ -98,8 +98,16 @@ struct GpuFrameStream::State {
     std::unique_ptr<PacketSource> reader;
     bool reader_started = false;  // FFmpeg reader starts in the constructor; AV2 reader starts in start().
     std::atomic<bool> closing{false};
+    bool stopped = false;
+    bool shared_output = false;
 
     void* open(const DecoderLibrary& opening, const NativeParams& params, std::string& said) {
+        if(shared_output) {
+            std::array<char,1024> message{};
+            void* result=opening.open_slots(&params,message.data(),static_cast<int>(message.size()));
+            if(!result) said=buffer_text(message.data(),message.size());
+            return result;
+        }
         return open_decoder(opening, params, format, keeps_own_chroma, said);
     }
 
@@ -156,7 +164,7 @@ struct GpuFrameStream::State {
 
 GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, int device, int pool,
                                std::string_view backend, const std::string& ffmpeg, const std::string& ffprobe,
-                               bool handover, std::optional<double> start)
+                               bool handover, std::optional<double> start, bool shared_output)
     : state_(std::make_shared<State>(backend)) {
     State& state = *state_;
     // One retained picture and one ahead are enough for the direct
@@ -193,6 +201,8 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     state.codec = plan.codec;
     state.keeps_own_chroma = plan.keeps_own_chroma;
     state.format = stream_format(plan);
+    state.shared_output=shared_output && pool==2 && !state.format && !state.keeps_own_chroma &&
+        state.library->open_slots && state.library->output_slots;
     if (plan.seek) {
         reader_options.insert(reader_options.end(), {"-copyts", "-ss", format_fixed(plan.seek->start, 9)});
     }
@@ -676,12 +686,19 @@ void GpuFrameStream::download_planes(int slot, const std::array<void*, 3>& plane
     }
 }
 
-void GpuFrameStream::close() {
+bool GpuFrameStream::accepts_output_slots() const {
+    return state_->shared_output && state_->handle && !state_->closing && !state_->feeder.joinable();
+}
+
+void GpuFrameStream::set_output_slots(std::uint64_t first, std::uint64_t second, std::uint64_t bytes) {
+    if (!accepts_output_slots() || state_->library->output_slots(state_->handle, first, second, bytes) != 0)
+        throw GpuDecodeUnavailableError("the decoder refused shared output slots");
+}
+
+bool GpuFrameStream::stop_feeder() {
     State& state = *state_;
-    if (state.handle == nullptr) {
-        return;
-    }
-    state.closing = true;
+    if (state.closing.exchange(true) || state.handle == nullptr)
+        return state.stopped;
     if (state.library->scale_note != nullptr) {
         std::array<char, 1024> note{};
         state.library->scale_note(state.handle, note.data(), static_cast<int>(note.size()));
@@ -704,7 +721,14 @@ void GpuFrameStream::close() {
             state.feeder.detach();
         }
     }
-    if (!feeder_stopped) {
+    state.stopped = feeder_stopped;
+    return feeder_stopped;
+}
+
+void GpuFrameStream::close() {
+    State& state = *state_;
+    if (state.handle == nullptr) return;
+    if (!stop_feeder()) {
         // Leak the handle rather than freeing it while the detached thread is still using it.
         logger.error("The " + state.backend + " decoder's feeding thread did not stop; its decoder is left open");
     } else if (!close_decoder(*state.library, state.handle)) {

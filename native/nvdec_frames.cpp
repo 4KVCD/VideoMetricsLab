@@ -238,6 +238,8 @@ struct Decoder : FrameQueue {
     CUvideoparser parser = nullptr;
     CUvideodecoder decoder = nullptr;
     CUdeviceptr pool = 0;
+    CUdeviceptr borrowed[2]{};
+    bool shared_output = false;
     size_t frame_bytes = 0;  // Output picture size in bytes
     size_t slot_bytes = 0;   // frame_bytes plus native U/V storage when keeps_own is true
     int bytes_per_sample = 1;
@@ -255,7 +257,9 @@ struct Decoder : FrameQueue {
         return static_cast<size_t>(plane_width(plane)) * plane_height(plane) * (wide_out(params) ? 2 : 1);
     }
     size_t plane_offset(int plane) const { return plane ? plane_bytes(0) + (plane - 1) * plane_bytes(1) : 0; }
-    CUdeviceptr slot_address(int slot) const { return pool + static_cast<size_t>(slot) * slot_bytes; }
+    CUdeviceptr slot_address(int slot) const {
+        return pool ? pool + static_cast<size_t>(slot) * slot_bytes : borrowed[slot];
+    }
 
     // Native-chroma U/V geometry and byte offset within a slot when keeps_own is true.
     int own_width() const { return chroma_columns(params.crop_w, format.chroma); }
@@ -871,7 +875,7 @@ CUresult upload_filters(Decoder *d, const Filters &filters) {
 
 // Allocates the GPU output frame pool and marks all slots free. Caller must have the CUDA context current.
 CUresult allocate_pool(Decoder *d) {
-    const CUresult result = g_driver.cuMemAlloc(&d->pool, d->slot_bytes * d->params.pool);
+    const CUresult result = d->shared_output ? CUDA_SUCCESS : g_driver.cuMemAlloc(&d->pool, d->slot_bytes * d->params.pool);
     if (result == CUDA_SUCCESS) {
         for (int slot = 0; slot < d->params.pool; slot++) d->free_slots.push_back(slot);
     }
@@ -945,7 +949,7 @@ bool start_parser(Decoder *d, std::string &why) {
 
 // Shared implementation for nvf_open_stream and nvf_open_keeping_chroma (`keeps_own`).
 static void *open_stream(const Params *params, const StreamFormat *format, bool keeps_own, char *error,
-                         int error_size) {
+                         int error_size, bool shared = false) {
     if (!load_driver()) {
         copy_text(error, error_size, g_driver_error);
         return nullptr;
@@ -961,6 +965,7 @@ static void *open_stream(const Params *params, const StreamFormat *format, bool 
         return nullptr;
     }
     Decoder *d = new Decoder();
+    d->shared_output = shared;
     describe_output(d, p, *format, keeps_own);
     Filters filters;
     std::string why;
@@ -972,6 +977,25 @@ static void *open_stream(const Params *params, const StreamFormat *format, bool 
         return nullptr;
     }
     return d;
+}
+
+// A shared-pool open does not allocate private output pictures.
+NVF_API void *nvf_open_slots(const Params *params, char *error, int error_size) {
+    const StreamFormat format{};
+    return open_stream(params, &format, false, error, error_size, true);
+}
+
+// Bind the output pool before feeding starts. The conversion
+// still reads the decode surface exactly once. No codec reference is shared.
+NVF_API int nvf_output_slots(void *handle, unsigned long long first, unsigned long long second,
+                             unsigned long long bytes) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    if (!d || !first || !second || first == second || !d->shared_output || d->borrowed[0] || d->params.pool != 2 ||
+        d->free_slots.size() != 2 || d->keeps_own || bytes != d->slot_bytes)
+        return NVF_ERROR;
+    d->borrowed[0] = first;
+    d->borrowed[1] = second;
+    return 0;
 }
 
 // Opens a decoder for the chroma specified in `format` (native or downsampled to 4:2:0).
@@ -997,6 +1021,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
+    if (d->shared_output && !d->borrowed[0]) return NVF_ERROR;
     CUVIDSOURCEDATAPACKET packet{};
     packet.flags = CUVID_PKT_TIMESTAMP | CUVID_PKT_ENDOFPICTURE;
     packet.payload_size = static_cast<tcu_ulong>(size);

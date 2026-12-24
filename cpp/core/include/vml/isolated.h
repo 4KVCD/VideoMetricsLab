@@ -92,6 +92,7 @@ bool wait_for_asked_children(std::chrono::steady_clock::time_point deadline);
 struct ChildWarmUp {
     bool vulkan = false;
     bool video_toolbox = false;
+    bool structural = false;
 };
 
 // RAII pre-spawner that keeps at most one warmed child process ready for the

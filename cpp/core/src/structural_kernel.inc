@@ -44,6 +44,30 @@ __attribute__((always_inline)) inline F lookup(const auto& table, I index, int o
 #endif
     return v;
 }
+__attribute__((always_inline)) inline F channels(I ri, I gi, I bi, const Tables* lut, float red, float blue) {
+    const auto channel = [&](I index) { return lut ? lookup(lut->pq, index) : __builtin_convertvector(index, F); };
+    const F g = channel(gi);
+    const F y = g + (channel(ri) - g) * red + (channel(bi) - g) * blue;
+    if (!lut)
+        return y * (255.f / 65535);
+    const I bits = __builtin_bit_cast(I, y > .005f ? y : F{} + .005f);
+    const I index = (bits >> 13) - Tables::base;
+    const F part = __builtin_convertvector(bits & 8191, F) * (1.f / 8192);
+#if VML_WIDTH == 16 && defined(__aarch64__)
+    const auto* pu = lut->pu.data();
+    // Read both knots for each pixel, then unzip low and high endpoints.
+    F low, high;
+    __asm__(
+        "ldr d0,[%2]\n\tld1 {v0.d}[1],[%3]\n\tldr d1,[%4]\n\tld1 {v1.d}[1],[%5]\n\t"
+        "uzp1 %0.4s,v0.4s,v1.4s\n\tuzp2 %1.4s,v0.4s,v1.4s"
+        : "=w"(low), "=w"(high)
+        : "r"(pu + index[0]), "r"(pu + index[1]), "r"(pu + index[2]), "r"(pu + index[3]), "m"(lut->pu)
+        : "v0", "v1");
+#else
+    const F low = lookup(lut->pu, index), high = lookup(lut->pu, index, 1);
+#endif
+    return y > .005f ? low + (high - low) * part : F{};
+}
 __attribute__((always_inline)) inline F luminance(const std::uint8_t* rgb, const Tables* lut, float red, float blue) {
     I ri, gi, bi;
 #if VML_WIDTH == 64
@@ -102,28 +126,7 @@ __attribute__((always_inline)) inline F luminance(const std::uint8_t* rgb, const
         : "r"(rgb), "m"(*(const unsigned char(*)[24])rgb)
         : "v0", "v1", "v2");
 #endif
-    const auto channel = [&](I index) { return lut ? lookup(lut->pq, index) : __builtin_convertvector(index, F); };
-    const F g = channel(gi);
-    const F y = g + (channel(ri) - g) * red + (channel(bi) - g) * blue;
-    if (!lut)
-        return y * (255.f / 65535);
-    const I bits = __builtin_bit_cast(I, y > .005f ? y : F{} + .005f);
-    const I index = (bits >> 13) - Tables::base;
-    const F part = __builtin_convertvector(bits & 8191, F) * (1.f / 8192);
-#if VML_WIDTH == 16 && defined(__aarch64__)
-    const auto* pu = lut->pu.data();
-    // Read both knots for each pixel, then unzip low and high endpoints.
-    F low, high;
-    __asm__(
-        "ldr d0,[%2]\n\tld1 {v0.d}[1],[%3]\n\tldr d1,[%4]\n\tld1 {v1.d}[1],[%5]\n\t"
-        "uzp1 %0.4s,v0.4s,v1.4s\n\tuzp2 %1.4s,v0.4s,v1.4s"
-        : "=w"(low), "=w"(high)
-        : "r"(pu + index[0]), "r"(pu + index[1]), "r"(pu + index[2]), "r"(pu + index[3]), "m"(lut->pu)
-        : "v0", "v1");
-#else
-    const F low = lookup(lut->pu, index), high = lookup(lut->pu, index, 1);
-#endif
-    return y > .005f ? low + (high - low) * part : F{};
+    return channels(ri, gi, bi, lut, red, blue);
 }
 #else
 inline float luminance(const std::uint8_t* rgb, const Tables* lut, float red, float blue) {
@@ -151,6 +154,92 @@ inline void convert(const std::uint8_t* input, float* out, Size count, const Tab
     for (; i < count; ++i)
         out[i] = scalar::luminance(input + 6 * i, lut, c.red, c.blue);
 }
+// Match the shader's chroma siting, fixed-point rounding and RGB clipping.
+// One chroma vector supplies two adjacent pixel vectors. Only the resulting
+// luminance rows survive this loop, even for PQ.
+template <class Sample>
+void native_row(const StructuralYuv& picture, Size row, Size width, Size height, float* out, const Tables* lut,
+                Weights c) {
+    const auto coeff = structural::coefficients(picture.matrix, picture.full);
+    const auto get = [&](int plane, Size y) {
+        return picture.data[plane] + static_cast<std::ptrdiff_t>(y) * picture.pitch[plane];
+    };
+    const auto* luma = get(0, row);
+    int first = static_cast<int>((row + 1) / 2) - 2;
+    const std::uint8_t *u[4], *v[4];
+    for (int j = 0; j < 4; ++j) {
+        Size y = static_cast<Size>(std::clamp(first + j, 0, static_cast<int>(height / 2) - 1));
+        u[j] = get(1, y);
+        v[j] = get(2, y);
+    }
+    std::array<int, 4> taps = row % 2 ? std::array{-346, 3572, 985, -115} : std::array{-115, 985, 3572, -346};
+    if (row == 0)
+        taps = {0, 0, 4432, -336};
+    if (row == 2)
+        taps = {0, 959, 3473, -336};
+    constexpr int shift = sizeof(Sample) == 1 ? 3 : 5;
+    const int gain = picture.full ? 8192 : 9539;
+    const int bias = 8192 - 536870912 - (picture.full ? 0 : 8192 * 9539);
+    Size x = 0;
+#if VML_WIDTH
+    using Bytes = std::uint8_t __attribute__((vector_size(VML_WIDTH / 4)));
+    using Words = std::uint16_t __attribute__((vector_size(VML_WIDTH / 2)));
+    using Samples = std::conditional_t<sizeof(Sample) == 1, Bytes, Words>;
+    const auto read = [](const std::uint8_t* p, Size i) {
+        return __builtin_convertvector(load<Samples>(p + i * sizeof(Sample)), I);
+    };
+    for (; x + 2 * floats <= width; x += 2 * floats) {
+        const auto filter = [&](const auto& p) {
+            I sum{};
+            for (int j = 0; j < 4; ++j)
+                sum += read(p[j], x / 2) * taps[j];
+            return (sum >> shift) - 65536;
+        };
+        I cb = filter(u), cr = filter(v);
+        I r = cr * coeff[0], g = cb * coeff[2] + cr * coeff[3], b = cb * coeff[1];
+        const auto pixel = [&](auto half) {
+            const Size at = x + half.value * floats;
+            const I y = (read(luma, at) << (12 - shift)) * gain + bias;
+            const auto clip = [&](I z) {
+                const auto repeat = [&]<Size... k>(std::index_sequence<k...>) {
+                    return __builtin_shufflevector(z, z, (half.value * floats / 2 + k / 2)...);
+                };
+                I t = ((y + repeat(std::make_index_sequence<floats>{})) >> 14) + 32768;
+                return t < 0 ? I{} : (t > 65535 ? I{} + 65535 : t);
+            };
+            store(channels(clip(r), clip(g), clip(b), lut, c.red, c.blue), out + at);
+        };
+        pixel(std::integral_constant<Size, 0>{});
+        pixel(std::integral_constant<Size, 1>{});
+    }
+#endif
+    for (; x < width; ++x) {
+        const auto filter = [&](const auto& p) {
+            int sum = 0;
+            for (int j = 0; j < 4; ++j)
+                sum += load<Sample>(p[j] + x / 2 * sizeof(Sample)) * taps[j];
+            return (sum >> shift) - 65536;
+        };
+        const int cb = filter(u), cr = filter(v);
+        const int y = (load<Sample>(luma + x * sizeof(Sample)) << (12 - shift)) * gain + bias;
+        const auto clip = [&](int z) {
+            return static_cast<std::uint16_t>(std::clamp(((y + z) >> 14) + 32768, 0, 65535));
+        };
+        const std::uint16_t rgb[] = {clip(cr * coeff[0]), clip(cb * coeff[2] + cr * coeff[3]), clip(cb * coeff[1])};
+        out[x] = scalar::luminance(reinterpret_cast<const std::uint8_t*>(rgb), lut, c.red, c.blue);
+    }
+}
+
+void read_row(const std::uint8_t* rgb, const StructuralYuv* planes, Size row, Size w, Size h, float* out,
+              const Tables* lut, Weights c) {
+    if (!planes)
+        convert(rgb + 6 * row * w, out, w, lut, c);
+    else if (planes->wide)
+        native_row<std::uint16_t>(*planes, row, w, h, out, lut, c);
+    else
+        native_row<std::uint8_t>(*planes, row, w, h, out, lut, c);
+}
+
 inline double add(double total, D v, Size n) {
     double lanes[doubles];
     store(v, lanes);
@@ -204,10 +293,11 @@ inline V sobel(const float* top, const float* center, const float* bottom) {
     const auto gx = diag1 + diag2 + (dx + dx), gy = diag1 - diag2 + (dy + dy);
     return gx * gx + gy * gy;
 }
-float max_gradient(const std::uint8_t* rgb, Weights weights, float* image, Size w, Size h) {
+float max_gradient(const std::uint8_t* rgb, const StructuralYuv* planes, Weights weights, float* image, Size w,
+                   Size h) {
     F peak{};
     for (Size y = 0; y < h; ++y) {
-        convert(rgb + 6 * y * w, image + (y % 3) * w, w, nullptr, weights);
+        read_row(rgb, planes, y, w, h, image + (y % 3) * w, nullptr, weights);
         if (y < 2)
             continue;
         const auto* top = image + ((y - 2) % 3) * w;
@@ -293,6 +383,7 @@ struct Input {
     Weights weights;
     double* error;
     int matrix, test_matrix;
+    const StructuralYuv* planes;
 };
 
 void downsample(const float* top, const float* bottom, float* out, Size w) {
@@ -319,7 +410,7 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
     const Size offset = reduce ? (w / 2) * (strip / 2) : 0;
     // Find the reference peak with three rows. Reconvert during the
     // window scan, keeping eight rows for the delayed Sobel centers.
-    const float peak = three ? max_gradient(input.a, Weights(input.matrix), a, w, h) : 0;
+    const float peak = three ? max_gradient(input.a, input.planes, Weights(input.matrix), a, w, h) : 0;
     const double range = three ? 255 : 256;
     const auto c1 = .0001 * range * range;
     const auto c2 = .0009 * range * range;
@@ -332,11 +423,12 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
         float* pa = a + atRow;
         float* pb = b + atRow;
         if constexpr (three) {
-            convert(input.a + 6 * y * w, pa, w, nullptr, Weights(input.matrix));
-            convert(input.b + 6 * y * w, pb, w, nullptr, Weights(input.test_matrix));
+            read_row(input.a, input.planes, y, w, h, pa, nullptr, Weights(input.matrix));
+            read_row(input.b, input.planes ? input.planes + 1 : nullptr, y, w, h, pb, nullptr,
+                     Weights(input.test_matrix));
         } else if constexpr (first) {
-            convert(input.a + 6 * y * w, pa, w, input.tables, input.weights);
-            convert(input.b + 6 * y * w, pb, w, input.tables, input.weights);
+            read_row(input.a, input.planes, y, w, h, pa, input.tables, input.weights);
+            read_row(input.b, input.planes ? input.planes + 1 : nullptr, y, w, h, pb, input.tables, input.weights);
         }
         const auto moments = [&](bool psnr) {
             double total = psnr ? *input.error : 0;
@@ -453,7 +545,8 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
                       Weights(o.primaries),
                       o.psnr ? &error : nullptr,
                       o.matrix,
-                      o.test_matrix ? o.test_matrix : o.matrix};
+                      o.test_matrix ? o.test_matrix : o.matrix,
+                      o.yuv ? o.yuv->data() : nullptr};
     Scale scales[5]{};
     if (o.three || o.ssim || o.multi) {
         Size space = 0;
@@ -492,6 +585,17 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
             for (int i = 0; i < 5; ++i) {
                 const double term = i == 4 ? scales[i].mean.ssim : scales[i].mean.cs;
                 result.multi *= std::pow(std::max(0., term), powers[i]);
+            }
+        }
+    } else if (o.psnr && input.planes) {
+        s.a.resize(w);
+        s.b.resize(w);
+        for (Size row = 0; row < h; ++row) {
+            read_row(a, input.planes, row, w, h, s.a.data(), tables, input.weights);
+            read_row(b, input.planes + 1, row, w, h, s.b.data(), tables, input.weights);
+            for (Size x = 0; x < w; x += doubles) {
+                D delta = promote(load<Half>(s.a.data() + x)) - promote(load<Half>(s.b.data() + x));
+                error = add(error, square(delta), doubles);
             }
         }
     } else if (o.psnr)

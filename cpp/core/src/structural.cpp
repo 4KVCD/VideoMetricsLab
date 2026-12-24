@@ -1,5 +1,5 @@
 // Li & Bovik three-component SSIM and PU21 luminance metrics.
-// The two RGB48 inputs are nonlinear, full range. In particular PQ must be
+// RGB values are nonlinear and full range. In particular PQ must be
 // inverted on each channel BEFORE taking a weighted sum for luminance.
 #include "vml/structural.h"
 #include "structural_tables.h"
@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace vml {
 namespace {
@@ -112,7 +113,7 @@ StructuralScores structural_scores(const StructuralOptions& o, const std::uint16
 StructuralScores structural_rgb48(const StructuralOptions& o, const std::uint8_t* a, const std::uint8_t* b,
                                   std::size_t w, std::size_t h, StructuralScratch& s, bool scalar) {
     const unsigned minimum = o.multi ? 176u : o.three || o.ssim ? 11u : 1u;
-    if (w < minimum || h < minimum)
+    if (w < minimum || h < minimum || (o.yuv && (w % 8 || h % 2 || h < 16)))
         throw std::invalid_argument("Picture too small for structural metric");
     return (scalar ? scalar::score : engine().run)(o, a, b, w, h, s);
 }
