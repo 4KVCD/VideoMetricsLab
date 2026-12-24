@@ -44,31 +44,46 @@ __attribute__((always_inline)) inline F lookup(const auto& table, I index, int o
 #endif
     return v;
 }
-__attribute__((always_inline)) inline F channels(I ri, I gi, I bi, const Tables* lut, float red, float blue) {
-    const auto channel = [&](I index) { return lut ? lookup(lut->pq, index) : __builtin_convertvector(index, F); };
-    const F g = channel(gi);
-    const F y = g + (channel(ri) - g) * red + (channel(bi) - g) * blue;
-    if (!lut)
-        return y * (255.f / 65535);
+__attribute__((always_inline)) inline F pu21_from_linear(F y, const Tables& lut) {
     const I bits = __builtin_bit_cast(I, y > .005f ? y : F{} + .005f);
     const I index = (bits >> 13) - Tables::base;
     const F part = __builtin_convertvector(bits & 8191, F) * (1.f / 8192);
 #if VML_WIDTH == 16 && defined(__aarch64__)
-    const auto* pu = lut->pu.data();
+    const auto* pu = lut.pu.data();
     // Read both knots for each pixel, then unzip low and high endpoints.
     F low, high;
     __asm__(
         "ldr d0,[%2]\n\tld1 {v0.d}[1],[%3]\n\tldr d1,[%4]\n\tld1 {v1.d}[1],[%5]\n\t"
         "uzp1 %0.4s,v0.4s,v1.4s\n\tuzp2 %1.4s,v0.4s,v1.4s"
         : "=w"(low), "=w"(high)
-        : "r"(pu + index[0]), "r"(pu + index[1]), "r"(pu + index[2]), "r"(pu + index[3]), "m"(lut->pu)
+        : "r"(pu + index[0]), "r"(pu + index[1]), "r"(pu + index[2]), "r"(pu + index[3]), "m"(lut.pu)
         : "v0", "v1");
 #else
-    const F low = lookup(lut->pu, index), high = lookup(lut->pu, index, 1);
+    const F low = lookup(lut.pu, index), high = lookup(lut.pu, index, 1);
 #endif
     return y > .005f ? low + (high - low) * part : F{};
 }
+__attribute__((always_inline)) inline F channels(I ri, I gi, I bi, const Tables* lut, float red, float blue) {
+    const auto channel = [&](I index) { return lut ? lookup(lut->pq, index) : __builtin_convertvector(index, F); };
+    const F g = channel(gi);
+    const F y = g + (channel(ri) - g) * red + (channel(bi) - g) * blue;
+    if (!lut)
+        return y * (255.f / 65535);
+    return pu21_from_linear(y, *lut);
+}
 __attribute__((always_inline)) inline F luminance(const std::uint8_t* rgb, const Tables* lut, float red, float blue) {
+#if VML_WIDTH == 32
+    if (lut) {
+        // Read 16-bit RGB directly into PQ table lookups, skipping vector deinterleave and gathers.
+        std::uint16_t p[24];
+        std::memcpy(p, rgb, sizeof(p));
+        const float* pq = lut->pq.data();
+        const F r{pq[p[0]], pq[p[3]], pq[p[6]], pq[p[9]], pq[p[12]], pq[p[15]], pq[p[18]], pq[p[21]]};
+        const F g{pq[p[1]], pq[p[4]], pq[p[7]], pq[p[10]], pq[p[13]], pq[p[16]], pq[p[19]], pq[p[22]]};
+        const F b{pq[p[2]], pq[p[5]], pq[p[8]], pq[p[11]], pq[p[14]], pq[p[17]], pq[p[20]], pq[p[23]]};
+        return pu21_from_linear(g + (r - g) * red + (b - g) * blue, *lut);
+    }
+#endif
     I ri, gi, bi;
 #if VML_WIDTH == 64
     // Select the low word of each gather index directly from two registers.
@@ -181,7 +196,53 @@ void native_row(const StructuralYuv& picture, Size row, Size width, Size height,
     const int gain = picture.full ? 8192 : 9539;
     const int bias = 8192 - 536870912 - (picture.full ? 0 : 8192 * 9539);
     Size x = 0;
-#if VML_WIDTH
+#if VML_WIDTH == 32
+    using Bytes = std::uint8_t __attribute__((vector_size(8)));
+    using Words = std::uint16_t __attribute__((vector_size(16)));
+    using Samples = std::conditional_t<sizeof(Sample) == 1, Bytes, Words>;
+    const auto read = [](const std::uint8_t* p, Size i) {
+        return __builtin_convertvector(load<Samples>(p + i * sizeof(Sample)), I);
+    };
+    const auto load_chroma = [](const std::uint8_t* p, Size i) -> __m128i {
+        if constexpr (sizeof(Sample) == 1)
+            return _mm_cvtepu8_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p + i)));
+        else
+            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i * 2));
+    };
+    const __m256i t01 = _mm256_set1_epi32((static_cast<int>(static_cast<std::uint16_t>(taps[1])) << 16) |
+                                          static_cast<int>(static_cast<std::uint16_t>(taps[0])));
+    const __m256i t23 = _mm256_set1_epi32((static_cast<int>(static_cast<std::uint16_t>(taps[3])) << 16) |
+                                          static_cast<int>(static_cast<std::uint16_t>(taps[2])));
+    for (; x + 2 * floats <= width; x += 2 * floats) {
+        const Size cx = x / 2;
+        const auto filter = [&](const std::uint8_t* const p[4]) -> I {
+            const __m128i s0 = load_chroma(p[0], cx), s1 = load_chroma(p[1], cx);
+            const __m128i s2 = load_chroma(p[2], cx), s3 = load_chroma(p[3], cx);
+            const __m256i s01 = _mm256_set_m128i(_mm_unpackhi_epi16(s0, s1), _mm_unpacklo_epi16(s0, s1));
+            const __m256i s23 = _mm256_set_m128i(_mm_unpackhi_epi16(s2, s3), _mm_unpacklo_epi16(s2, s3));
+            const __m256i sum = _mm256_add_epi32(_mm256_madd_epi16(s01, t01), _mm256_madd_epi16(s23, t23));
+            return (reinterpret_cast<I>(sum) >> shift) - 65536;
+        };
+        const I cb = filter(u), cr = filter(v);
+        const I r = cr * coeff[0], g = cb * coeff[2] + cr * coeff[3], b = cb * coeff[1];
+        const auto pixel = [&](auto half) {
+            const Size at = x + half.value * floats;
+            const I y = (read(luma, at) << (12 - shift)) * gain + bias;
+            const auto clip = [&](I z) {
+                const auto repeat = [&]<Size... k>(std::index_sequence<k...>) {
+                    return __builtin_shufflevector(z, z, (half.value * floats / 2 + k / 2)...);
+                };
+                const __m256i t = reinterpret_cast<__m256i>(
+                    ((y + repeat(std::make_index_sequence<floats>{})) >> 14) + 32768);
+                return reinterpret_cast<I>(_mm256_min_epi32(_mm256_max_epi32(t, _mm256_setzero_si256()),
+                                                            _mm256_set1_epi32(65535)));
+            };
+            store(channels(clip(r), clip(g), clip(b), lut, c.red, c.blue), out + at);
+        };
+        pixel(std::integral_constant<Size, 0>{});
+        pixel(std::integral_constant<Size, 1>{});
+    }
+#elif VML_WIDTH
     using Bytes = std::uint8_t __attribute__((vector_size(VML_WIDTH / 4)));
     using Words = std::uint16_t __attribute__((vector_size(VML_WIDTH / 2)));
     using Samples = std::conditional_t<sizeof(Sample) == 1, Bytes, Words>;
@@ -290,23 +351,48 @@ inline D square(D v) {
 #endif
     return v;
 }
-double psnr_only(const std::uint8_t* a, const std::uint8_t* b, Size count, const Tables& tables, Weights c) {
-    Size i = 0;
-    double error = 0;
-#if VML_WIDTH
-    for (; i + floats <= count; i += floats) {
-        const F l = luminance(a + 6 * i, &tables, c.red, c.blue), r = luminance(b + 6 * i, &tables, c.red, c.blue);
-        Half x[2], y[2];
-        store(l, x);
-        store(r, y);
-        for (int j = 0; j < 2; ++j)
-            error = add(error, square(promote(x[j]) - promote(y[j])), doubles);
-    }
+#if defined(__clang__) || defined(__GNUC__)
+#define VML_INLINE __attribute__((always_inline)) inline
+#else
+#define VML_INLINE __forceinline
 #endif
-    for (; i < count; ++i) {
-        const double l = scalar::luminance(a + 6 * i, &tables, c.red, c.blue);
-        const double r = scalar::luminance(b + 6 * i, &tables, c.red, c.blue);
-        error += (l - r) * (l - r);
+VML_INLINE D fmadd_d(D a, D b, D c) {
+#if VML_WIDTH == 32
+    return reinterpret_cast<D>(
+        _mm256_fmadd_pd(reinterpret_cast<__m256d>(a), reinterpret_cast<__m256d>(b), reinterpret_cast<__m256d>(c)));
+#elif VML_WIDTH == 64
+    return reinterpret_cast<D>(
+        _mm512_fmadd_pd(reinterpret_cast<__m512d>(a), reinterpret_cast<__m512d>(b), reinterpret_cast<__m512d>(c)));
+#else
+    return a * b + c;
+#endif
+}
+double psnr_only(const std::uint8_t* a, const std::uint8_t* b, Size w, Size h, const Tables& tables, Weights c) {
+    double error = 0;
+    for (Size row = 0; row < h; ++row) {
+        const std::uint8_t* ra = a + 6 * row * w;
+        const std::uint8_t* rb = b + 6 * row * w;
+        Size i = 0;
+#if VML_WIDTH
+        D acc{};
+        for (; i + floats <= w; i += floats) {
+            const F l = luminance(ra + 6 * i, &tables, c.red, c.blue),
+                    r = luminance(rb + 6 * i, &tables, c.red, c.blue);
+            Half x[2], y[2];
+            store(l, x);
+            store(r, y);
+            for (int j = 0; j < 2; ++j) {
+                const D d = promote(x[j]) - promote(y[j]);
+                acc = fmadd_d(d, d, acc);
+            }
+        }
+        error = add(error, acc, doubles);
+#endif
+        for (; i < w; ++i) {
+            const double l = scalar::luminance(ra + 6 * i, &tables, c.red, c.blue);
+            const double r = scalar::luminance(rb + 6 * i, &tables, c.red, c.blue);
+            error += (l - r) * (l - r);
+        }
     }
     return error;
 }
@@ -320,9 +406,151 @@ inline V sobel(const float* top, const float* center, const float* bottom) {
     const auto gx = diag1 + diag2 + (dx + dx), gy = diag1 - diag2 + (dy + dy);
     return gx * gx + gy * gy;
 }
+// Single-pass 16-wide integer Sobel max-gradient for native 8-bit/10-bit YUV (excludes gray16).
+// Whenever a 16-pixel block reaches within 64 integer units of best_int, evaluates exact float
+// Sobel in SIMD so peak is bit-identical to the float pass with zero second pass over the frame.
+#if VML_WIDTH == 32
+template <class Sample>
+float max_gradient_yuv_avx2(const StructuralYuv& f, Size w, Size h) {
+    const int lo_clip = f.full ? 0 : (sizeof(Sample) == 2 ? 64 : 16);
+    const int hi_clip = f.full ? (sizeof(Sample) == 2 ? 1023 : 255) : (sizeof(Sample) == 2 ? 940 : 235);
+    const float black = static_cast<float>(lo_clip);
+    const float gain = 255.f / static_cast<float>(hi_clip - lo_clip);
+    const __m256i vlo = _mm256_set1_epi16(static_cast<short>(lo_clip));
+    const __m256i vhi = _mm256_set1_epi16(static_cast<short>(hi_clip));
+    const __m256 vblack = _mm256_set1_ps(black);
+    const __m256 vgain = _mm256_set1_ps(gain);
+    const __m256 vzero = _mm256_setzero_ps();
+    const __m256 v255 = _mm256_set1_ps(255.f);
+    const auto load16 = [&](const std::uint8_t* p) -> __m256i {
+        __m256i v;
+        if constexpr (sizeof(Sample) == 1)
+            v = _mm256_cvtepu8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+        else
+            v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+        return _mm256_min_epi16(_mm256_max_epi16(v, vlo), vhi);
+    };
+    const auto load8f = [&](const std::uint8_t* p) -> __m256 {
+        __m256i vi;
+        if constexpr (sizeof(Sample) == 1)
+            vi = _mm256_cvtepu8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p)));
+        else
+            vi = _mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+        const __m256 y = _mm256_mul_ps(_mm256_sub_ps(_mm256_cvtepi32_ps(vi), vblack), vgain);
+        return _mm256_min_ps(_mm256_max_ps(y, vzero), v255);
+    };
+    const auto exact_sobel8 = [&](const std::uint8_t* t, const std::uint8_t* m, const std::uint8_t* b) -> __m256 {
+        const __m256 d1 = _mm256_sub_ps(load8f(b + sizeof(Sample)), load8f(t - sizeof(Sample)));
+        const __m256 d2 = _mm256_sub_ps(load8f(t + sizeof(Sample)), load8f(b - sizeof(Sample)));
+        const __m256 dx = _mm256_sub_ps(load8f(m + sizeof(Sample)), load8f(m - sizeof(Sample)));
+        const __m256 dy = _mm256_sub_ps(load8f(b), load8f(t));
+        const __m256 gx = _mm256_add_ps(_mm256_add_ps(d1, d2), _mm256_add_ps(dx, dx));
+        const __m256 gy = _mm256_add_ps(_mm256_sub_ps(d1, d2), _mm256_add_ps(dy, dy));
+        return _mm256_add_ps(_mm256_mul_ps(gx, gx), _mm256_mul_ps(gy, gy));
+    };
+    const auto sample_i = [&](const std::uint8_t* p, Size x) -> int {
+        return std::clamp(static_cast<int>(load<Sample>(p + x * sizeof(Sample))), lo_clip, hi_clip);
+    };
+    const auto exact_sobel1 = [&](const std::uint8_t* t, const std::uint8_t* m, const std::uint8_t* b,
+                                  Size x) -> float {
+        const auto norm = [&](const std::uint8_t* r, Size col) {
+            return std::clamp((static_cast<float>(load<Sample>(r + col * sizeof(Sample))) - black) * gain, 0.f, 255.f);
+        };
+        const float d1 = norm(b, x + 1) - norm(t, x - 1);
+        const float d2 = norm(t, x + 1) - norm(b, x - 1);
+        const float dx = norm(m, x + 1) - norm(m, x - 1);
+        const float dy = norm(b, x) - norm(t, x);
+        const float gx = d1 + d2 + (dx + dx), gy = d1 - d2 + (dy + dy);
+        return gx * gx + gy * gy;
+    };
+
+    int best_int = 0;
+    __m256i vthresh = _mm256_set1_epi32(0);  // strict > 0 initially
+    __m256 vpeak = _mm256_setzero_ps();
+    float scalar_peak = 0.f;
+    const bool exact_int_only = (sizeof(Sample) == 1 && f.full);
+    __m256i vmax_i = _mm256_setzero_si256();
+    for (Size y = 1; y + 1 < h; ++y) {
+        const auto* t = f.data[0] + static_cast<std::ptrdiff_t>(y - 1) * f.pitch[0];
+        const auto* m = f.data[0] + static_cast<std::ptrdiff_t>(y) * f.pitch[0];
+        const auto* b = f.data[0] + static_cast<std::ptrdiff_t>(y + 1) * f.pitch[0];
+        Size x = 1;
+        for (; x + 16 + 1 <= w; x += 16) {
+            const Size off = x * sizeof(Sample);
+            const __m256i d1 = _mm256_sub_epi16(load16(b + off + sizeof(Sample)), load16(t + off - sizeof(Sample)));
+            const __m256i d2 = _mm256_sub_epi16(load16(t + off + sizeof(Sample)), load16(b + off - sizeof(Sample)));
+            const __m256i dx = _mm256_sub_epi16(load16(m + off + sizeof(Sample)), load16(m + off - sizeof(Sample)));
+            const __m256i dy = _mm256_sub_epi16(load16(b + off), load16(t + off));
+            const __m256i gx = _mm256_add_epi16(_mm256_add_epi16(d1, d2), _mm256_add_epi16(dx, dx));
+            const __m256i gy = _mm256_add_epi16(_mm256_sub_epi16(d1, d2), _mm256_add_epi16(dy, dy));
+            const __m256i lo = _mm256_unpacklo_epi16(gx, gy);
+            const __m256i hi = _mm256_unpackhi_epi16(gx, gy);
+            const __m256i g2_lo = _mm256_madd_epi16(lo, lo);
+            const __m256i g2_hi = _mm256_madd_epi16(hi, hi);
+            const __m256i g2_max = _mm256_max_epi32(g2_lo, g2_hi);
+            if (exact_int_only) {
+                vmax_i = _mm256_max_epi32(vmax_i, g2_max);
+            } else {
+                const __m256i hit = _mm256_cmpgt_epi32(g2_max, vthresh);
+                if (!_mm256_testz_si256(hit, hit)) {
+                    alignas(32) int lanes[8];
+                    _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), g2_max);
+                    int block_max = best_int;
+                    for (int v : lanes)
+                        block_max = std::max(block_max, v);
+                    if (block_max > best_int) {
+                        best_int = block_max;
+                        vthresh = _mm256_set1_epi32(std::max(0, best_int - 65));
+                    }
+                    vpeak = _mm256_max_ps(vpeak, exact_sobel8(t + off, m + off, b + off));
+                    vpeak = _mm256_max_ps(vpeak, exact_sobel8(t + off + 8 * sizeof(Sample),
+                                                              m + off + 8 * sizeof(Sample),
+                                                              b + off + 8 * sizeof(Sample)));
+                }
+            }
+        }
+        for (; x + 1 < w; ++x) {
+            const int d1 = sample_i(b, x + 1) - sample_i(t, x - 1);
+            const int d2 = sample_i(t, x + 1) - sample_i(b, x - 1);
+            const int dx = sample_i(m, x + 1) - sample_i(m, x - 1);
+            const int dy = sample_i(b, x) - sample_i(t, x);
+            const int gx = d1 + d2 + 2 * dx, gy = d1 - d2 + 2 * dy;
+            const int g2 = gx * gx + gy * gy;
+            if (g2 > best_int) {
+                best_int = g2;
+                vthresh = _mm256_set1_epi32(std::max(0, best_int - 65));
+            }
+            if (g2 > 0 && g2 >= best_int - 64) {
+                scalar_peak = std::max(scalar_peak, exact_int_only ? static_cast<float>(g2) : exact_sobel1(t, m, b, x));
+            }
+        }
+    }
+    if (exact_int_only) {
+        alignas(32) int lanes[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), vmax_i);
+        int int_max = best_int;
+        for (int v : lanes)
+            int_max = std::max(int_max, v);
+        return static_cast<float>(int_max);
+    }
+    alignas(32) float p[8];
+    _mm256_store_ps(p, vpeak);
+    for (float v : p)
+        scalar_peak = std::max(scalar_peak, v);
+    return scalar_peak;
+}
+#endif
+
 float max_gradient(const std::uint8_t* rgb, const StructuralYuv* planes, Weights weights, float* image, Size w,
                    Size h) {
+#if VML_WIDTH == 32
+    if (planes && !planes->gray16) {
+        return planes->wide ? max_gradient_yuv_avx2<std::uint16_t>(*planes, w, h)
+                            : max_gradient_yuv_avx2<std::uint8_t>(*planes, w, h);
+    }
+#endif
     F peak{};
+    float tail_peak = 0.f;
     for (Size y = 0; y < h; ++y) {
         read_row(rgb, planes, y, w, h, image + (y % 3) * w, nullptr, weights);
         if (y < 2)
@@ -330,74 +558,41 @@ float max_gradient(const std::uint8_t* rgb, const StructuralYuv* planes, Weights
         const auto* top = image + ((y - 2) % 3) * w;
         const auto* middle = image + ((y - 1) % 3) * w;
         const auto* bottom = image + (y % 3) * w;
-        for (Size x = 1; x + 1 < w; x += floats) {
-            auto v = sobel<F>(top + x, middle + x, bottom + x);
-#if VML_WIDTH
-            if (x + floats >= w)
-                for (Size j = w - 1 - x; j < floats; j++)
-                    v[j] = 0;
-#endif
+        Size x = 1;
+        for (; x + floats <= w - 1; x += floats) {
+            const auto v = sobel<F>(top + x, middle + x, bottom + x);
             peak = v > peak ? v : peak;
+        }
+        for (; x + 1 < w; ++x) {
+            const float d1 = bottom[x + 1] - top[x - 1];
+            const float d2 = top[x + 1] - bottom[x - 1];
+            const float dx = middle[x + 1] - middle[x - 1];
+            const float dy = bottom[x] - top[x];
+            const float gx = d1 + d2 + (dx + dx), gy = d1 - d2 + (dy + dy);
+            tail_peak = std::max(tail_peak, gx * gx + gy * gy);
         }
     }
     float values[floats];
     store(peak, values);
-    return *std::max_element(values, values + floats);
+    return std::max(tail_peak, *std::max_element(values, values + floats));
 }
-// Symmetric 11-tap convolution. Keep the taps in order, with separate
-// multiply and add instructions for identical rounding on all CPUs.
+// Symmetric 11-tap convolution using balanced FMA tree (3 parallel chains instead of 5-deep serial).
 template <class Load>
-inline D gaussian(Load read) {
-    D sum = .26601172486179436 * read(5);
-    constexpr double weight[] = {.00102838008447911, .007598758135239184, .03600077212843083, .10936068950970002,
-                                 .2130055377112537};
-#if defined(__clang__)
-#pragma clang loop unroll(full)
-#elif defined(__GNUC__)
-#pragma GCC unroll 5
-#endif
-    for (int i = 0; i < 5; i++) {
-#if VML_WIDTH == 16 && defined(__aarch64__)
-        D tmp;
-        __asm__("fadd %1.2d,%2.2d,%3.2d\n\tfmul %1.2d,%1.2d,%4.2d\n\tfadd %0.2d,%0.2d,%1.2d"
-                : "+w"(sum), "=&w"(tmp)
-                : "w"(read(i)), "w"(read(10 - i)), "w"(D{} + weight[i]));
-#elif VML_WIDTH == 16
-        auto pair = read(i);
-        __asm__("addpd %1,%0" : "+x"(pair) : "x"(read(10 - i)));
-        __asm__("mulpd %1,%0" : "+x"(pair) : "x"(D{} + weight[i]));
-        __asm__("addpd %1,%0" : "+x"(sum) : "x"(pair));
-#elif VML_WIDTH
-        D pair;
-        __asm__("vaddpd %2,%1,%0" : "=v"(pair) : "v"(read(i)), "v"(read(10 - i)));
-        D weighted;
-        __asm__("vmulpd %2,%1,%0" : "=v"(weighted) : "v"(pair), "v"(D{} + weight[i]));
-        __asm__("vaddpd %2,%1,%0" : "=v"(sum) : "v"(sum), "v"(weighted));
-#else
-        sum += weight[i] * (read(i) + read(10 - i));
-#endif
-    }
-    return sum;
+VML_INLINE D gaussian(Load read) {
+    const D s5 = read(5);
+    const D s0 = read(0) + read(10);
+    const D s1 = read(1) + read(9);
+    const D s2 = read(2) + read(8);
+    const D s3 = read(3) + read(7);
+    const D s4 = read(4) + read(6);
+    const D a = fmadd_d(s0, D{} + .00102838008447911, s5 * .26601172486179436);
+    const D b = fmadd_d(s1, D{} + .007598758135239184, s2 * .03600077212843083);
+    const D c = fmadd_d(s3, D{} + .10936068950970002, s4 * .2130055377112537);
+    return (a + b) + c;
 }
-// Keep horizontal taps in memory operands. Issue the five
-// independent pair sums before the dependent reduction.
-inline D horizontal(const double* row) {
-#if VML_WIDTH == 32 || VML_WIDTH == 64
-    D sum, a, b, c, d, e;
-    __asm__(
-        "vmovupd 0(%6),%1\n\tvmovupd 8(%6),%2\n\tvmovupd 16(%6),%3\n\t"
-        "vmovupd 24(%6),%4\n\tvmovupd 32(%6),%5\n\tvmovupd 40(%6),%0\n\t"
-        "vaddpd 80(%6),%1,%1\n\tvaddpd 72(%6),%2,%2\n\tvaddpd 64(%6),%3,%3\n\t"
-        "vaddpd 56(%6),%4,%4\n\tvaddpd 48(%6),%5,%5"
-        : "=&v"(sum), "=&v"(a), "=&v"(b), "=&v"(c), "=&v"(d), "=&v"(e)
-        : "r"(row), "m"(*(const double(*)[10 + doubles]) row));
-    return (
-        ((((sum * .26601172486179436 + a * .00102838008447911) + b * .007598758135239184) + c * .03600077212843083) +
-         d * .10936068950970002) +
-        e * .2130055377112537);
-#else
+// Horizontal 11-tap convolution using balanced FMA tree.
+VML_INLINE D horizontal(const double* row) {
     return gaussian([&](int j) { return load<D>(row + j); });
-#endif
 }
 struct Means {
     double ssim, cs;
@@ -414,7 +609,21 @@ struct Input {
 };
 
 void downsample(const float* top, const float* bottom, float* out, Size w) {
-    for (Size x = 0; x < w / 2; ++x) {
+    const Size half = w / 2;
+    Size x = 0;
+#if VML_WIDTH == 32
+    for (; x + 8 <= half; x += 8) {
+        const __m256 t0 = _mm256_loadu_ps(top + 2 * x);
+        const __m256 t1 = _mm256_loadu_ps(top + 2 * x + 8);
+        const __m256 b0 = _mm256_loadu_ps(bottom + 2 * x);
+        const __m256 b1 = _mm256_loadu_ps(bottom + 2 * x + 8);
+        const __m256 sum = _mm256_mul_ps(_mm256_add_ps(_mm256_hadd_ps(t0, t1), _mm256_hadd_ps(b0, b1)),
+                                         _mm256_set1_ps(.25f));
+        const __m256 ordered = _mm256_castpd_ps(_mm256_permute4x64_pd(_mm256_castps_pd(sum), 0xD8));
+        _mm256_storeu_ps(out + x, ordered);
+    }
+#endif
+    for (; x < half; ++x) {
         out[x] = ((top[2 * x] + top[2 * x + 1]) + (bottom[2 * x] + bottom[2 * x + 1])) * .25f;
     }
 }
@@ -458,19 +667,31 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
             read_row(input.b, input.planes ? input.planes + 1 : nullptr, y, w, h, pb, input.tables, input.weights);
         }
         const auto moments = [&](bool psnr) {
-            double total = psnr ? *input.error : 0;
-            for (Size x = 0; x < w; x += lanes) {
+            D acc{};
+            Size x = 0;
+            for (; x + lanes <= w; x += lanes) {
                 const auto l = promote(load<Half>(pa + x));
                 const auto r = promote(load<Half>(pb + x));
                 store(l, row + x);
                 store(r, row + stride + x);
                 store(l * l + r * r, row + 2 * stride + x);
                 store(l * r, row + 3 * stride + x);
-                if (psnr)
-                    total = add(total, (l - r) * (l - r), std::min(lanes, w - x));
+                if (psnr) {
+                    const D d = l - r;
+                    acc = fmadd_d(d, d, acc);
+                }
             }
             if (psnr)
-                *input.error = total;
+                *input.error = add(*input.error, acc, doubles);
+            for (; x < w; ++x) {
+                const double l = pa[x], r = pb[x];
+                row[x] = l;
+                row[stride + x] = r;
+                row[2 * stride + x] = l * l + r * r;
+                row[3 * stride + x] = l * r;
+                if (psnr)
+                    *input.error += (l - r) * (l - r);
+            }
         };
         if constexpr (first) {
             if (input.error)
@@ -488,29 +709,131 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
         }
         if (y < 10 || (y % 2 == 0 && y + 1 < h))
             continue;
-        // Adjacent vertical filters use ten of the same inputs. Finish
-        // both before reusing the ring, then reduce in scanline order.
+        // Adjacent vertical filters share ten inputs. Finish both in place
+        // (overwriting expired rows 0 and 1), then run horizontal pass with SIMD accumulators.
         const Size first_y = y - (y % 2);
+        const bool two_rows = (y != first_y);
         double* lines[12];
         for (Size i = 0; i < 12; ++i)
             lines[i] = rows + ((first_y - 10 + i) % 12) * 4 * stride;
-        // Each output can replace its oldest input. The second filter
-        // starts at line 1, so it never reads the overwritten line 0.
         for (Size i = 0; i < 4 * stride; i += lanes) {
             const auto v = [&](int j) { return load<D>(lines[j] + i); };
             store(gaussian(v), lines[0] + i);
-            if (y != first_y)
+            if (two_rows)
                 store(gaussian([&](int j) { return v(j + 1); }), lines[1] + i);
         }
-        for (Size out = first_y; out <= y; ++out) {
-            const double* temp = lines[out - first_y];
-            for (Size x = 0; x < w - 10; x += lanes) {
-                const auto moment = [&](Size k) { return horizontal(temp + k * stride + x); };
-                const auto l = moment(0), r = moment(1);
-                const auto m = l * l + r * r;
+        const Size valid_w = w - 10;
+        const float thresh_edge = peak * .0144f;
+        const float thresh_smooth = peak * .0036f;
+        D vec_sum0{}, vec_cs{};
+#if VML_WIDTH == 32 || VML_WIDTH == 64
+        D vec_sum1{}, vec_sum2{};
+        (void)vec_sum1;
+        (void)vec_sum2;
+#endif
+        (void)vec_sum0;
+        (void)vec_cs;
+        for (Size u = 0; u <= static_cast<Size>(two_rows); ++u) {
+            const Size out = first_y + u;
+            const double* temp = lines[u];
+            const float* a_top = a + ((out - 6) % 8) * w + 5;
+            const float* a_mid = a + ((out - 5) % 8) * w + 5;
+            const float* a_bot = a + ((out - 4) % 8) * w + 5;
+            const float* b_top = b + ((out - 6) % 8) * w + 5;
+            const float* b_mid = b + ((out - 5) % 8) * w + 5;
+            const float* b_bot = b + ((out - 4) % 8) * w + 5;
+            Size cx = 0;
+            for (; cx + lanes <= valid_w; cx += lanes) {
+                const auto l = horizontal(temp + cx);
+                const auto r = horizontal(temp + stride + cx);
+                const auto m = fmadd_d(l, l, r * r);
                 const auto twice = 2.0 * l * r;
-                const auto cs = (2.0 * moment(3) - twice + c2) / (moment(2) - m + c2);
-                const Size n = std::min(lanes, w - 10 - x);
+                const auto cs = (2.0 * horizontal(temp + 3 * stride + cx) - twice + c2) /
+                                (horizontal(temp + 2 * stride + cx) - m + c2);
+                if constexpr (!three) {
+                    if (reduce)
+                        vec_cs += cs;
+                }
+                if constexpr (full) {
+                    const auto score = (twice + c1) / (m + c1) * cs;
+                    if constexpr (three) {
+                        const auto left = sobel<Half>(a_top + cx, a_mid + cx, a_bot + cx);
+                        const auto right = sobel<Half>(b_top + cx, b_mid + cx, b_bot + cx);
+#if VML_WIDTH == 32
+                        const __m128 lg = reinterpret_cast<__m128>(left);
+                        const __m128 rg = reinterpret_cast<__m128>(right);
+                        const __m128 m_edge = _mm_cmpgt_ps(_mm_max_ps(lg, rg), _mm_set1_ps(thresh_edge));
+                        const __m128 m_smooth = _mm_andnot_ps(m_edge, _mm_cmplt_ps(lg, _mm_set1_ps(thresh_smooth)));
+                        const __m128 m_tex =
+                            _mm_andnot_ps(_mm_or_ps(m_edge, m_smooth), _mm_castsi128_ps(_mm_set1_epi32(-1)));
+                        const __m256d sc = reinterpret_cast<__m256d>(score);
+                        const auto mask64 = [](__m128 m) {
+                            return _mm256_castsi256_pd(_mm256_cvtepi32_epi64(_mm_castps_si128(m)));
+                        };
+                        vec_sum0 = reinterpret_cast<D>(
+                            _mm256_add_pd(reinterpret_cast<__m256d>(vec_sum0), _mm256_and_pd(sc, mask64(m_edge))));
+                        vec_sum1 = reinterpret_cast<D>(
+                            _mm256_add_pd(reinterpret_cast<__m256d>(vec_sum1), _mm256_and_pd(sc, mask64(m_smooth))));
+                        vec_sum2 = reinterpret_cast<D>(
+                            _mm256_add_pd(reinterpret_cast<__m256d>(vec_sum2), _mm256_and_pd(sc, mask64(m_tex))));
+                        const unsigned me = static_cast<unsigned>(_mm_movemask_ps(m_edge));
+                        const unsigned ms = static_cast<unsigned>(_mm_movemask_ps(m_smooth));
+                        const Size ce = static_cast<Size>(std::popcount(me));
+                        const Size cs_cnt = static_cast<Size>(std::popcount(ms));
+                        counts[0] += ce;
+                        counts[1] += cs_cnt;
+                        counts[2] += 4 - ce - cs_cnt;
+#elif VML_WIDTH == 64
+                        const __m256 lg = reinterpret_cast<__m256>(left);
+                        const __m256 rg = reinterpret_cast<__m256>(right);
+                        const unsigned me = static_cast<unsigned>(_mm256_movemask_ps(
+                            _mm256_cmp_ps(_mm256_max_ps(lg, rg), _mm256_set1_ps(thresh_edge), _CMP_GT_OQ)));
+                        const unsigned ms =
+                            (~me) & static_cast<unsigned>(_mm256_movemask_ps(
+                                        _mm256_cmp_ps(lg, _mm256_set1_ps(thresh_smooth), _CMP_LT_OQ)));
+                        const unsigned mt = (~(me | ms)) & 0xFFu;
+                        const __m512d sc = reinterpret_cast<__m512d>(score);
+                        vec_sum0 = reinterpret_cast<D>(_mm512_mask_add_pd(
+                            reinterpret_cast<__m512d>(vec_sum0), static_cast<__mmask8>(me),
+                            reinterpret_cast<__m512d>(vec_sum0), sc));
+                        vec_sum1 = reinterpret_cast<D>(_mm512_mask_add_pd(
+                            reinterpret_cast<__m512d>(vec_sum1), static_cast<__mmask8>(ms),
+                            reinterpret_cast<__m512d>(vec_sum1), sc));
+                        vec_sum2 = reinterpret_cast<D>(_mm512_mask_add_pd(
+                            reinterpret_cast<__m512d>(vec_sum2), static_cast<__mmask8>(mt),
+                            reinterpret_cast<__m512d>(vec_sum2), sc));
+                        const Size ce = static_cast<Size>(std::popcount(me));
+                        const Size cs_cnt = static_cast<Size>(std::popcount(ms));
+                        counts[0] += ce;
+                        counts[1] += cs_cnt;
+                        counts[2] += 8 - ce - cs_cnt;
+#else
+                        const Half groups = ((left > right ? left : right) > thresh_edge)
+                                                ? Half{}
+                                                : (left < thresh_smooth ? Half{} + 1.f : Half{} + 2.f);
+                        double values[doubles];
+                        float group[doubles];
+                        store(score, values);
+                        store(groups, group);
+                        for (Size i = 0; i < lanes; ++i) {
+                            const auto index = static_cast<unsigned>(group[i]);
+                            sums[index] += values[i];
+                            ++counts[index];
+                        }
+#endif
+                    } else {
+                        vec_sum0 += score;
+                    }
+                }
+            }
+            if (cx < valid_w) {
+                const Size n = valid_w - cx;
+                const auto l = horizontal(temp + cx);
+                const auto r = horizontal(temp + stride + cx);
+                const auto m = fmadd_d(l, l, r * r);
+                const auto twice = 2.0 * l * r;
+                const auto cs = (2.0 * horizontal(temp + 3 * stride + cx) - twice + c2) /
+                                (horizontal(temp + 2 * stride + cx) - m + c2);
                 if constexpr (!three) {
                     if (reduce)
                         contrast = add(contrast, cs, n);
@@ -518,15 +841,11 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
                 if constexpr (full) {
                     const auto score = (twice + c1) / (m + c1) * cs;
                     if constexpr (three) {
-                        const auto grad = [&](const float* base) {
-                            const auto* p = base + x + 5;
-                            return sobel<Half>(p + ((out - 6) % 8) * w, p + ((out - 5) % 8) * w,
-                                               p + ((out - 4) % 8) * w);
-                        };
-                        const auto left = grad(a), right = grad(b);
-                        const Half groups = ((left > right ? left : right) > peak * .0144f)
+                        const auto left = sobel<Half>(a_top + cx, a_mid + cx, a_bot + cx);
+                        const auto right = sobel<Half>(b_top + cx, b_mid + cx, b_bot + cx);
+                        const Half groups = ((left > right ? left : right) > thresh_edge)
                                                 ? Half{}
-                                                : (left < peak * .0036f ? Half{} + 1.f : Half{} + 2.f);
+                                                : (left < thresh_smooth ? Half{} + 1.f : Half{} + 2.f);
                         double values[doubles];
                         float group[doubles];
                         store(score, values);
@@ -541,6 +860,18 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
                     }
                 }
             }
+        }
+        if constexpr (!three) {
+            if (reduce)
+                contrast = add(contrast, vec_cs, doubles);
+            if constexpr (full)
+                sums[0] = add(sums[0], vec_sum0, doubles);
+        } else {
+#if VML_WIDTH == 32 || VML_WIDTH == 64
+            sums[0] = add(sums[0], vec_sum0, doubles);
+            sums[1] = add(sums[1], vec_sum1, doubles);
+            sums[2] = add(sums[2], vec_sum2, doubles);
+#endif
         }
     }
     if constexpr (!three) {
@@ -628,14 +959,17 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
         for (Size row = 0; row < h; ++row) {
             read_row(a, input.planes, row, w, h, s.a.data(), tables, input.weights);
             read_row(b, input.planes + 1, row, w, h, s.b.data(), tables, input.weights);
+            D acc{};
             for (Size x = 0; x < w; x += doubles) {
-                D delta = promote(load<Half>(s.a.data() + x)) - promote(load<Half>(s.b.data() + x));
-                error = add(error, square(delta), doubles);
+                const D delta = promote(load<Half>(s.a.data() + x)) - promote(load<Half>(s.b.data() + x));
+                acc = fmadd_d(delta, delta, acc);
             }
+            error = add(error, acc, doubles);
         }
     } else if (o.psnr)
-        error = psnr_only(a, b, count, *tables, input.weights);
+        error = psnr_only(a, b, w, h, *tables, input.weights);
     if (o.psnr)
         result.psnr = error == 0 ? 120 : std::min(120., 10 * std::log10(65536. * static_cast<double>(count) / error));
     return result;
 }
+#undef VML_INLINE

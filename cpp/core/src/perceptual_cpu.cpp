@@ -290,7 +290,11 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
     const auto sharing = [task_cores, structural](std::size_t workers) {
         return InAppSchedule{workers, structural ? 1 : task_cores / workers};
     };
-    InAppSchedule schedule = sharing(structural ? std::min<std::size_t>(task_cores, 8)
+    // Scale structural workers to 3/4 of logical cores on >=12-thread CPUs (matching CPU MS-SSIM:
+    // 12 workers on 8c/16t typical PCs, 18 on 24-core CPUs), while keeping <=8 on <=10-core CPUs.
+    const std::size_t structural_workers =
+        task_cores >= 12 ? (task_cores * 3) / 4 : std::min<std::size_t>(task_cores, 8);
+    InAppSchedule schedule = sharing(structural ? structural_workers
                                                 : std::max<std::size_t>(1, task_cores / 12));
     if (free_memory) {
         const auto columns = static_cast<std::size_t>(std::max(1, width));
