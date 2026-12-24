@@ -1,7 +1,7 @@
 // In-process Butteraugli engine (vml/butteraugli.h). The scalar math is ported
 // from libjxl 0.12 (lib/jxl/butteraugli/butteraugli.cc, lib/jxl/convolve_slow.cc;
-// BSD licence, docs/THIRD_PARTY.md) with identical operation order; SIMD kernels
-// live in butteraugli_kernels.cpp.
+// BSD licence, docs/THIRD_PARTY.md) with identical operation order; the
+// stages that make the rows are in butteraugli_stages.cpp.
 //
 // Unlike libjxl's full-plane comparator (~50 full-size planes, >1 GB at 4K),
 // this engine runs in row-banded steps (butteraugli_image.h). Each stage lags
@@ -24,6 +24,7 @@
 #include <utility>
 
 #include "butteraugli_image.h"
+#include "butteraugli_kernels.h"
 #include "row_pool.h"
 
 namespace vml {
@@ -47,6 +48,7 @@ BlurKernel blur_kernel(float sigma, std::size_t taps) {
     const std::vector<float> kernel = compute_kernel(sigma);
     if (kernel.size() != taps) throw std::logic_error("butteraugli: unexpected blur kernel length");
     BlurKernel blur{};
+    blur.radius = taps / 2;
     float weight_no_border = 0.0f;
     for (std::size_t j = 0; j < taps; ++j) {
         blur.taps[j] = kernel[j];
@@ -57,19 +59,13 @@ BlurKernel blur_kernel(float sigma, std::size_t taps) {
     return blur;
 }
 
-// 5-tap sigma=1.2 blur weights for Separable5.
-WeightsSeparable5 opsin_blur_weights() {
+// 5-tap sigma=1.2 blur weights at distance 0, 1 and 2.
+std::array<float, 3> opsin_blur_weights() {
     const std::vector<float> kernel = compute_kernel(static_cast<float>(1.2));
     float sum_weights = 0.0f;
     for (const float w : kernel) sum_weights += w;
     const float scale = 1.0f / sum_weights;
-    const float w0 = kernel[2] * scale;
-    const float w1 = kernel[1] * scale;
-    const float w2 = kernel[0] * scale;
-    return {
-        {w0, w0, w0, w0, w1, w1, w1, w1, w2, w2, w2, w2},
-        {w0, w0, w0, w0, w1, w1, w1, w1, w2, w2, w2, w2},
-    };
+    return {kernel[2] * scale, kernel[1] * scale, kernel[0] * scale};
 }
 
 // ---- The schedule ----
@@ -309,25 +305,6 @@ struct AlignedFree {
     void operator()(float* p) const { ::operator delete[](p, std::align_val_t{64}); }
 };
 
-// Scalar 5x5 separable convolution for one row (mirrored borders; rows[0..4]
-// are y - 2 .. y + 2). Mirrors libjxl's SlowSeparable5.
-void slow_separable5_row(const float* const rows[5], std::size_t xsize, const WeightsSeparable5& weights,
-                         float* row_out) {
-    const auto width = static_cast<std::int64_t>(xsize);
-    for (std::int64_t x = 0; x < width; ++x) {
-        float mul = 0.0f;
-        for (int dy = -2; dy <= 2; ++dy) {
-            const float wy = weights.vert[std::abs(dy) * 4];
-            const float* row = rows[dy + 2];
-            for (int dx = -2; dx <= 2; ++dx) {
-                const float wx = weights.horz[std::abs(dx) * 4];
-                mul += row[Mirror(x + dx, width)] * wx * wy;
-            }
-        }
-        row_out[x] = mul;
-    }
-}
-
 }  // namespace butteraugli
 
 class Butteraugli::Engine {
@@ -346,6 +323,7 @@ public:
         if (!compares_) return;
         using namespace butteraugli;
         frame_.params.intensity_target = intensity_target;
+        frame_.kernels = &kernels_for(best_simd_level());
         frame_.opsin_blur = opsin_blur_weights();
         frame_.lf_blur = blur_kernel(static_cast<float>(7.15593339443), 33);
         frame_.mf_blur = blur_kernel(static_cast<float>(3.22489901262), 15);

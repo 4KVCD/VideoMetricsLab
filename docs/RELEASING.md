@@ -35,7 +35,7 @@ End-to-end validation and publishing steps for a VideoMetricsLab release.
 
 ## 4. Licensing, Notes & Publishing
 
-10. **Audit third-party notices:** Verify all bundled components, versions, hashes, and licenses in [THIRD_PARTY.md](THIRD_PARTY.md) (Qt 6.12.0 LGPL 3 + BSD 3-Clause translations, MSVC runtime, FFmpeg libraries + VVdeC, dav1d, splot, libvmaf-fast, Vship, nlohmann/json, miniz, Highway, libjxl/skcms).
+10. **Audit third-party notices:** Verify all bundled components, versions, hashes, and licenses in [THIRD_PARTY.md](THIRD_PARTY.md) (Qt 6.12.0 LGPL 3 + BSD 3-Clause translations, MSVC runtime, FFmpeg libraries + VVdeC, dav1d, splot, libvmaf-fast, Vship, nlohmann/json, miniz, libjxl/skcms).
 11. **Write changelog & release notes:**
     - Choose the release version/tag (never derive versions from commit counts). Use patch numbers (`X.Y.Z`) only for important bug fixes to `X.Y`—this triggers the red **Important update** banner for users on `X.Y` (and if `X.(Y+1)` already exists, it must include the fix too).
     - Open with a concise 1-sentence summary before any headings or lists (displayed in the in-app *"What you've missed"* dialog).

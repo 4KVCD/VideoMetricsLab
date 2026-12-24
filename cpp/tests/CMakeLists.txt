@@ -66,6 +66,7 @@ add_executable(vml_tests
     unit/results_summary_test.cpp
     unit/run_file_test.cpp
     unit/run_again_test.cpp
+    unit/simd_kernels_test.cpp
     unit/run_json_test.cpp
     unit/video_words_test.cpp
     unit/run_sequences_test.cpp

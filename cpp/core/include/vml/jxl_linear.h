@@ -2,7 +2,7 @@
 // for VideoMetricsLab's CPU SSIMULACRA2 and Butteraugli engines.
 //
 // Precomputes per-sample transfer curves into a 65536-entry float LUT (matching
-// Highway FMA vs skcms separate-op rounding), leaving only the HLG OOTF and
+// libjxl's fused and skcms's separate rounding), leaving only the HLG OOTF and
 // 3x3 primaries matrix per pixel.
 #pragma once
 
@@ -19,8 +19,8 @@ class JxlLinearRgb {
 public:
     // Builds a converter for the given H.273 transfer and primaries codes
     // (matching how the app tagged PNGs for libjxl), or std::nullopt if
-    // unsupported. `fused_multiply_add` matches Highway's MulAdd behavior on
-    // this CPU (true on AVX2/AVX-512/NEON, false on SSE4).
+    // unsupported. `fused_multiply_add`: whether libjxl's vector code rounds a
+    // multiply-add once on this CPU (true on AVX2/AVX-512/NEON, false on SSE2).
     static std::optional<JxlLinearRgb> make(int transfer, int primaries, bool fused_multiply_add);
 
     // Peak luminance target in nits (10000 for PQ, 1000 for HLG, 255 otherwise).

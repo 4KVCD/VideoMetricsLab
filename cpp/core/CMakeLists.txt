@@ -200,23 +200,43 @@ add_library(vml_core
     src/zip_archive.cpp
 )
 target_include_directories(vml_core PUBLIC include)
-# The engines' vector code includes itself once per instruction set through
-# Highway's foreach_target.h, by its name alone (HWY_TARGET_INCLUDE).
-target_include_directories(vml_core PRIVATE src ../../native/vulkan)
-
-# The SSIMULACRA2 and Butteraugli engines. MSVC has no per-function target
-# attributes, so the AVX2 code Highway compiles in a file built without
-# /arch:AVX2 comes out slow; clang-cl compiles it as AVX2 code (4K frame, one
-# thread, Core Ultra 9 285K: SSIMULACRA2 376.8 -> 266.9 ms, Butteraugli
-# 919.9 -> 707.2 ms). Its objects link with MSVC's, and its scores are
-# bit-identical to MSVC's: no fused multiply-adds the source does not ask
-# for (-ffp-contract=off). Butteraugli also dispatches to Highway AVX3
-# (AVX-512) where supported. Keep AVX2 and SSE2 for older CPUs.
+target_include_directories(vml_core PRIVATE ../../native/vulkan)
+# The CPU engines. SSIMULACRA2 and Butteraugli have one file of vector code per
+# instruction set, compiled for it (simd_level.h); 3-SSIM and PU21 have all of
+# theirs in structural.cpp. The code for the CPU is chosen when the app runs.
+# clang-cl compiles the engines in MSVC's build too: the same scores, faster
+# (Butteraugli's 4K frame on one thread of a Core Ultra 9 285K: 554 -> 505 ms).
+# Its objects link with MSVC's. No fused multiply-adds
+# the source does not ask for (-ffp-contract=off), which would change scores.
 # Without clang-cl (LLVM's installer, or Visual Studio's "C++ Clang tools"),
-# MSVC compiles them: same scores, slower.
+# MSVC compiles them.
 set(vml_engine_sources
-    src/butteraugli.cpp src/butteraugli_kernels.cpp src/jxl_linear.cpp src/ssimulacra2.cpp
-    src/ssimulacra2_kernels.cpp src/structural.cpp)
+    src/butteraugli.cpp src/butteraugli_stages.cpp src/jxl_linear.cpp src/simd_level.cpp src/ssimulacra2.cpp
+    src/structural.cpp)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    list(APPEND vml_engine_sources
+        src/butteraugli_sse2.cpp src/butteraugli_avx2.cpp src/butteraugli_avx512.cpp
+        src/ssimulacra2_sse2.cpp src/ssimulacra2_avx2.cpp)
+else()
+    list(APPEND vml_engine_sources src/butteraugli_neon.cpp src/ssimulacra2_neon.cpp)
+endif()
+# The options `source` needs for the instruction set its name ends with
+# (clang-cl takes MSVC's).
+function(vml_simd_options result source)
+    set(options "")
+    if(source MATCHES "_avx2\\.cpp$")
+        set(options -mavx2 -mfma)
+        if(MSVC)
+            set(options /arch:AVX2)
+        endif()
+    elseif(source MATCHES "_avx512\\.cpp$")
+        set(options -mavx512f -mavx512dq -mavx512bw -mavx512cd -mavx512vl -mfma)
+        if(MSVC)
+            set(options /arch:AVX512)
+        endif()
+    endif()
+    set(${result} ${options} PARENT_SCOPE)
+endfunction()
 if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     find_program(VML_CLANG_CL clang-cl
         HINTS "$ENV{ProgramFiles}/LLVM/bin" "$ENV{LOCALAPPDATA}/Programs/LLVM/bin"
@@ -227,14 +247,12 @@ if(VML_CLANG_CL)
     if(POLICY CMP0147)
         cmake_policy(SET CMP0147 NEW)
     endif()
-    cmake_path(SET vml_hwy_dir NORMALIZE "${PROJECT_SOURCE_DIR}/third_party/highway")
     # What the files are compiled again for: the app's headers, as clang-cl
-    # lists them (-MMD), and by name what -MMD leaves out, Highway's headers
-    # and the compiler with its own and the system's (engine_compiler.cmake).
+    # lists them (-MMD), and by name what -MMD leaves out, the compiler with
+    # its own headers and the system's (engine_compiler.cmake).
     # Not -MD, which lists those too: where LLVM is installed for one user,
     # clang's are in AppData, and Visual Studio's build runs a step with a
     # dependency there every time (seen with CMake 3.31 and 4.4).
-    file(GLOB_RECURSE vml_hwy_headers CONFIGURE_DEPENDS "${vml_hwy_dir}/hwy/*.h")
     set(vml_engine_compiler_file ${CMAKE_CURRENT_BINARY_DIR}/generated/engine_compiler.txt)
     add_custom_target(vml_engine_compiler
         COMMAND ${CMAKE_COMMAND} -DCLANG_CL=${VML_CLANG_CL} -DOUTPUT=${vml_engine_compiler_file}
@@ -244,24 +262,18 @@ if(VML_CLANG_CL)
     add_dependencies(vml_core vml_engine_compiler)
     foreach(source IN LISTS vml_engine_sources)
         cmake_path(GET source STEM name)
-        set(disabled_targets "HWY_AVX3|(HWY_AVX3-1)|HWY_SSE4|HWY_SSSE3")
-        set(engine_options "")
-        if(name STREQUAL "butteraugli_kernels")
-            set(disabled_targets "(HWY_AVX3-1)|HWY_SSE4|HWY_SSSE3")
-            set(engine_options /DVML_KEEP_AVX2_BLUR_TAIL)
-        endif()
+        vml_simd_options(simd_options ${source})
         set(object ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>/${name}.obj)
         set(depfile ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>/${name}.d)
         add_custom_command(OUTPUT ${object}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/clang/$<CONFIG>
             COMMAND ${VML_CLANG_CL} /nologo /c /std:c++20 /EHsc /permissive- /utf-8 /W4 /WX
-                /clang:-ffp-contract=off
-                "/DHWY_DISABLED_TARGETS=(${disabled_targets})" ${engine_options}
-                /I ${CMAKE_CURRENT_SOURCE_DIR}/include /I ${CMAKE_CURRENT_SOURCE_DIR}/src /imsvc ${vml_hwy_dir}
+                /clang:-ffp-contract=off ${simd_options}
+                /I ${CMAKE_CURRENT_SOURCE_DIR}/include /I ${CMAKE_CURRENT_SOURCE_DIR}/../platform/include
                 "$<IF:$<CONFIG:Debug>,/MDd;/Od;/Z7,/MD;/O2;/DNDEBUG>"
                 /clang:-MMD /clang:-MF${depfile} /Fo${object} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
             MAIN_DEPENDENCY ${CMAKE_CURRENT_SOURCE_DIR}/${source}
-            DEPENDS ${vml_hwy_headers} ${vml_engine_compiler_file}
+            DEPENDS ${vml_engine_compiler_file}
             DEPFILE ${depfile}
             COMMENT "clang-cl ${source}"
             COMMAND_EXPAND_LISTS VERBATIM)
@@ -274,12 +286,11 @@ else()
             "delete CMakeCache.txt, or set VML_CLANG_CL.")
     endif()
     target_sources(vml_core PRIVATE ${vml_engine_sources})
-    # No SVE code on Arm: the kernels keep filter state in arrays and structs
-    # of vectors, which SVE's vectors (no size known when compiling) cannot
-    # be, so clang refuses them. NEON compiles them on every Arm CPU, and no
-    # Apple chip has SVE.
-    set_property(SOURCE ${vml_engine_sources} APPEND PROPERTY COMPILE_DEFINITIONS
-        "HWY_DISABLED_TARGETS=HWY_ALL_SVE")
+    foreach(source IN LISTS vml_engine_sources)
+        vml_simd_options(simd_options ${source})
+        set_property(SOURCE ${source} PROPERTY COMPILE_OPTIONS "${simd_options}")
+    endforeach()
+    # The app's precompiled header is compiled for every CPU, unlike these.
     set_property(SOURCE ${vml_engine_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
 endif()
 # The app's version, for every part of it: shown, compared by the update
@@ -312,7 +323,7 @@ vml_precompile_headers(vml_core ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)
 # libvmaf-fast's public headers, at the commit of the library the app ships
 # (third_party/README.md). SYSTEM: their warnings are not ours to fix.
 target_include_directories(vml_core SYSTEM PUBLIC ../third_party/libvmaf-fast/include)
-target_link_libraries(vml_core PUBLIC vml_platform nlohmann_json PRIVATE vml_compile_options vml_miniz vml_hwy vml_sqlite)
+target_link_libraries(vml_core PUBLIC vml_platform nlohmann_json PRIVATE vml_compile_options vml_miniz vml_sqlite)
 if(APPLE)
     # Which codecs the Mac's GPU decodes, and VideoToolbox's set-up ahead of
     # its first decoder (hardware_decoding.cpp).

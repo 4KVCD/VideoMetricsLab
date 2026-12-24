@@ -9,5 +9,3 @@ native/ffnvcodec/**
 native/onevpl/**
 native/vulkan/**
 native/*_spv.h
-# Ported from libjxl with the same Highway code, line for line (see its first comment)
-cpp/core/src/butteraugli_kernels.cpp

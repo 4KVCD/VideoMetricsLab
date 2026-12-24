@@ -89,7 +89,6 @@ constexpr Branches listed[] = {
     {4, "maker", "core/include/vml/vmaf_vulkan.h"},
     {1, "os", "core/src/app_log.cpp"},
     {2, "os", "core/src/butteraugli.cpp"},
-    {2, "os", "core/src/butteraugli_kernels.cpp"},
     {2, "os", "core/src/decoder_choice.cpp"},
     {6, "os", "core/src/ffmpeg_tools.cpp"},
     {1, "os", "core/src/film_grain_scoring.cpp"},

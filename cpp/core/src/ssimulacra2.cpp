@@ -34,9 +34,17 @@
 #include "ssimulacra2_kernels.h"
 
 namespace vml {
-namespace {
 
-namespace kernels = ssimulacra2_kernels;
+const ssimulacra2_kernels::Kernels& ssimulacra2_kernels::kernels_for(SimdLevel level) {
+#if defined(_M_X64) || defined(__x86_64__)
+    return level == SimdLevel::sse2 ? sse2_kernels : avx2_kernels;
+#else
+    static_cast<void>(level);
+    return neon_kernels;
+#endif
+}
+
+namespace {
 
 constexpr std::size_t kMaxScales = 6;
 constexpr std::size_t kChannels = 3;
@@ -606,26 +614,37 @@ private:
         float* xyb[kPictures][kChannels];
         for (std::size_t i = 0; i < kPictures; ++i) {
             for (std::size_t c = 0; c < kChannels; ++c) xyb[i][c] = scale.xyb[i][c].row(y);
-            kernels::positive_xyb_row(linear[i][0], linear[i][1], linear[i][2], opsin_[i].data(), xyb[i][0],
+            kernels_.positive_xyb_row(linear[i][0], linear[i][1], linear[i][2], opsin_[i].data(), xyb[i][0],
                                       xyb[i][1], xyb[i][2], scale.stride);
         }
         for (std::size_t c = 0; c < kChannels; ++c) {
             if (!scale.blurs(c)) continue;
             const float* img1 = xyb[0][c];
             const float* img2 = xyb[1][c];
-            // Blur two rows at a time where possible: means, then squares, then cross-product.
-            kernels::blur_rows2(img1, scale.horizontal[c][kMu1].row(y), img2, scale.horizontal[c][kMu2].row(y),
+            // Two rows at a time, in little more time than one: the means, then the squares.
+            kernels_.blur_rows2(img1, scale.horizontal[c][kMu1].row(y), img2, scale.horizontal[c][kMu2].row(y),
                                 scale.width);
             if (!scale.ssim_map[c]) continue;
             float* products = product_rows(scale.stride);
             float* const squares[2] = {products, products + scale.stride};
-            kernels::multiply_row(img1, img1, squares[0], scale.stride);
-            kernels::multiply_row(img2, img2, squares[1], scale.stride);
-            kernels::blur_rows2(squares[0], scale.horizontal[c][kSigma11].row(y), squares[1],
+            kernels_.multiply_row(img1, img1, squares[0], scale.stride);
+            kernels_.multiply_row(img2, img2, squares[1], scale.stride);
+            kernels_.blur_rows2(squares[0], scale.horizontal[c][kSigma11].row(y), squares[1],
                                 scale.horizontal[c][kSigma22].row(y), scale.width);
-            kernels::multiply_row(img1, img2, products, scale.stride);
-            kernels::blur_row(products, scale.horizontal[c][kSigma12].row(y), scale.width);
         }
+        // Then the cross-products of the channels, two at a time as well.
+        float* const products = product_rows(scale.stride);
+        float* blurred[kProductRows];
+        std::size_t waiting = 0;
+        for (std::size_t c = 0; c < kChannels; ++c) {
+            if (!scale.ssim_map[c]) continue;
+            kernels_.multiply_row(xyb[0][c], xyb[1][c], products + waiting * scale.stride, scale.stride);
+            blurred[waiting++] = scale.horizontal[c][kSigma12].row(y);
+            if (waiting < kProductRows) continue;
+            kernels_.blur_rows2(products, blurred[0], products + scale.stride, blurred[1], scale.width);
+            waiting = 0;
+        }
+        if (waiting != 0) kernels_.blur_row(products, blurred[0], scale.width);
     }
 
     // Runs vertical blur steps [first, end) for one column strip of channel c. Matching
@@ -653,21 +672,21 @@ private:
                     tops[k] = m >= kTopBehind ? horizontal.row(m - kTopBehind) + x0 : nullptr;
                     outs[k] = m >= kWarmUpSteps ? vertical.row(m) + x0 : nullptr;
                 }
-                kernels::blur_column_steps(tops, bottoms, state, outs, static_cast<std::size_t>(steps), count);
+                kernels_.blur_column_steps(tops, bottoms, state, outs, static_cast<std::size_t>(steps), count);
             }
         }
     }
 
     // Accumulates SSIM or edge map rows [first, end) for channel c in row order.
-    static void add_map_rows(Scale& scale, std::size_t c, bool edge, std::int64_t first, std::int64_t end) {
+    void add_map_rows(Scale& scale, std::size_t c, bool edge, std::int64_t first, std::int64_t end) const {
         const Ring* blurred = scale.vertical[c];
         for (std::int64_t n = first; n < end; ++n) {
             const std::int64_t m = n + kWarmUpSteps;
             if (edge) {
-                kernels::add_edge_row(scale.xyb[0][c].row(n), blurred[kMu1].row(m), scale.xyb[1][c].row(n),
+                kernels_.add_edge_row(scale.xyb[0][c].row(n), blurred[kMu1].row(m), scale.xyb[1][c].row(n),
                                       blurred[kMu2].row(m), scale.width, scale.edge_sums[c]);
             } else {
-                kernels::add_ssim_row(blurred[kMu1].row(m), blurred[kMu2].row(m), blurred[kSigma11].row(m),
+                kernels_.add_ssim_row(blurred[kMu1].row(m), blurred[kMu2].row(m), blurred[kSigma11].row(m),
                                       blurred[kSigma22].row(m), blurred[kSigma12].row(m), scale.width, kC2,
                                       scale.ssim_sums[c]);
             }
@@ -707,6 +726,7 @@ private:
         return ssim > 0 ? 100.0 - 10.0 * std::pow(ssim, 0.6276336467831387) : 100.0;
     }
 
+    const ssimulacra2_kernels::Kernels& kernels_ = ssimulacra2_kernels::kernels_for(best_simd_level());
     RowPool pool_;
     std::size_t strip_;  // Column strip width in floats (from strip_floats)
     std::array<JxlLinearRgb, kPictures> readings_;  // [0] source, [1] test
@@ -747,6 +767,6 @@ double Ssimulacra2::score(const std::uint16_t* source, const std::uint16_t* test
 
 const std::vector<Ssimulacra2::ScaleAverages>& Ssimulacra2::averages() const { return engine_->averages(); }
 
-bool Ssimulacra2::fused_multiply_add() { return kernels::fused_multiply_add(); }
+bool Ssimulacra2::fused_multiply_add() { return fuses_multiply_adds(best_simd_level()); }
 
 }  // namespace vml

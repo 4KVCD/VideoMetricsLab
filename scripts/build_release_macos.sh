@@ -303,14 +303,12 @@ if otool -l "$contents/MacOS/VideoMetricsLab" | grep -A2 LC_RPATH | grep -q "$HO
 fi
 
 # The project's terms, the notices of what it bundles, Qt's licence, and the
-# notices of nlohmann/json, miniz and Highway, compiled into both programs.
+# notices of nlohmann/json and miniz, compiled into both programs.
 cp "$project/LICENSE" "$contents/Resources/LICENSE.txt"
 cp "$project/docs/THIRD_PARTY.md" "$contents/Resources/THIRD_PARTY.md"
 ditto "$cpp/packaging/licenses" "$contents/Resources/licenses"
 cp "$cpp/third_party/nlohmann/LICENSE.MIT" "$contents/Resources/licenses/LICENSE.nlohmann-json.txt"
 cp "$cpp/third_party/miniz/LICENSE" "$contents/Resources/licenses/LICENSE.miniz.txt"
-cp "$cpp/third_party/highway/LICENSE" "$contents/Resources/licenses/LICENSE.highway.txt"
-cp "$cpp/third_party/highway/LICENSE-BSD3" "$contents/Resources/licenses/LICENSE.highway-bsd3.txt"
 
 # Everything each Mach-O file links must be in the bundle or be the
 # system's. (A library's list starts with its own name, otool -D's.)

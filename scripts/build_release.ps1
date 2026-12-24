@@ -204,14 +204,12 @@ Copy-Item (Join-Path $projectDirectory 'resources/tools/ffmpeg/licenses/COPYING.
 
 # The project's terms, the notices of what it bundles, the licence of Qt's
 # libraries (the LGPL 3, with the GPL 3 it adds to), and the notices of
-# nlohmann/json, miniz and Highway, which are compiled into both programs.
+# nlohmann/json and miniz, which are compiled into both programs.
 Copy-Item (Join-Path $projectDirectory 'LICENSE') (Join-Path $output 'LICENSE.txt')
 Copy-Item (Join-Path $projectDirectory 'docs/THIRD_PARTY.md') (Join-Path $output 'THIRD_PARTY.md')
 Copy-Item (Join-Path $cppDirectory 'packaging/licenses') (Join-Path $output 'licenses') -Recurse
 Copy-Item (Join-Path $cppDirectory 'third_party/nlohmann/LICENSE.MIT') (Join-Path $output 'licenses/LICENSE.nlohmann-json.txt')
 Copy-Item (Join-Path $cppDirectory 'third_party/miniz/LICENSE') (Join-Path $output 'licenses/LICENSE.miniz.txt')
-Copy-Item (Join-Path $cppDirectory 'third_party/highway/LICENSE') (Join-Path $output 'licenses/LICENSE.highway.txt')
-Copy-Item (Join-Path $cppDirectory 'third_party/highway/LICENSE-BSD3') (Join-Path $output 'licenses/LICENSE.highway-bsd3.txt')
 
 # No bundled library names a folder of this PC's user: a compiler can keep the
 # source's paths (build_splot.ps1 and build_ffmpeg_decoders.ps1 say how not).

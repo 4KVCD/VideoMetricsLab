@@ -83,7 +83,7 @@ float jxl_srgb_to_linear(float x, bool fused) {
                                    6.521209011e-03f};
     constexpr float low_divisor_inverse = 1.0f / 12.92f;
     const float magnitude = x > 0.04045f ? rational_polynomial(x, p, q, fused) : x * low_divisor_inverse;
-    return std::fabs(magnitude);  // Mirrors Highway's AndNot of the sign bit.
+    return std::fabs(magnitude);  // As libjxl's vector code: the sign bit cleared.
 }
 
 // TF_PQ::DisplayFromEncoded for x >= 0 (1.0 = 10000 nits = intensity target, so final scale is 1).
