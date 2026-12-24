@@ -5,13 +5,16 @@
 #include <string>
 
 namespace vml {
-// One persistent command buffer and workspace per comparison.
+// The benchmark can override device tuning without changing application settings.
+enum class StructuralUpload { automatic, direct, staged, concurrent, pipeline };
+// One persistent compute workspace per comparison. One caller owns the queue.
 class StructuralGpu {
 public:
-    StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options, bool staged = false,
-                  bool separate = false, std::optional<bool> parallel = {}, bool pipeline = false);
+    StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options,
+                  StructuralUpload upload = StructuralUpload::automatic, bool separate = false);
     ~StructuralGpu();
     const std::string& name() const;
+    bool pipelined() const;
     // Push returns the preceding result in pipelined mode. Drain once at EOF.
     std::optional<StructuralScores> push(const void* source, const void* test);
     std::optional<StructuralScores> drain();

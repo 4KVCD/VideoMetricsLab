@@ -206,14 +206,14 @@ struct StructuralGpu::State {
                         : " (mapped system memory)";
         }
         if (&buf == &uploads)
-            name += " (staged)";
+            name += pipeline ? " (overlapped staging)" : " (staged)";
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, choice};
         check(AllocateMemory(device, &alloc, nullptr, &buf.memory));
         check(BindBufferMemory(device, buf.handle, buf.memory, 0));
         if (host)
             check(MapMemory(device, buf.memory, 0, size, 0, &buf.mapped));
     }
-    void init(int index, bool staged, bool separate) {
+    void init(int index, StructuralUpload upload, bool separate) {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.apiVersion = VK_API_VERSION_1_1;
@@ -240,6 +240,14 @@ struct StructuralGpu::State {
         // Measured per adapter. The same copy strategy can regress on a slower link.
         concurrent = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && name == "NVIDIA GeForce RTX 5090" &&
                      uint64_t(w) * h >= 3840ull * 2160 && std::thread::hardware_concurrency() >= 8;
+        if (upload != StructuralUpload::automatic)
+            concurrent = upload == StructuralUpload::concurrent;
+        // Cap staging at two UHD pairs. Keep the direct path for smaller
+        // pictures, larger allocations and unmeasured adapters.
+        pipeline =
+            upload == StructuralUpload::pipeline ||
+            (upload == StructuralUpload::automatic && name == "NVIDIA GeForce RTX 3070" && w == 3840 && h == 2160);
+        const bool staged = upload == StructuralUpload::staged || pipeline;
         if (!w || !h || static_cast<VkDeviceSize>(w) * h * 12 + 8 > props.limits.maxStorageBufferRange ||
             props.limits.maxComputeWorkGroupInvocations < 256 || props.limits.maxPerStageDescriptorStorageBuffers < 5 ||
             props.limits.maxComputeSharedMemorySize < 16160 || blocks(w) > props.limits.maxComputeWorkGroupCount[0] ||
@@ -486,8 +494,8 @@ struct StructuralGpu::State {
         return result;
     }
 };
-StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options, bool staged,
-                             bool separate, std::optional<bool> parallel, bool pipeline)
+StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options,
+                             StructuralUpload upload, bool separate)
     : state_(std::make_unique<State>()) {
     const U minimum = options.multi ? 176u : options.three || options.ssim ? 11u : 1u;
     if (width < minimum || height < minimum)
@@ -495,19 +503,19 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     state_->w = width;
     state_->h = height;
     state_->options = options;
-    state_->pipeline = pipeline;
-    state_->init(device, staged || pipeline, separate);
-    if (parallel.value_or(state_->concurrent) && !staged && !pipeline) {
+    state_->init(device, upload, separate);
+    if (state_->concurrent) {
         try {
             state_->start_copy_thread();
             state_->name += " (concurrent uploads)";
         } catch (const std::system_error&) {
-            if (parallel.has_value())
+            if (upload == StructuralUpload::concurrent)
                 throw;
         }
     }
 }
 StructuralGpu::~StructuralGpu() = default;
+bool StructuralGpu::pipelined() const { return state_->pipeline; }
 const std::string& StructuralGpu::name() const { return state_->name; }
 std::optional<StructuralScores> StructuralGpu::push(const void* source, const void* test) {
     return state_->push(source, test);

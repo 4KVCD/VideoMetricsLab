@@ -470,6 +470,8 @@ struct InAppScoring {
     int height;
     InAppSchedule schedule;
     StructuralGpu* gpu = nullptr;
+    // Staged scoring has its own lookahead. Keep one read-ahead pair here.
+    std::size_t reader_frames() const { return gpu && gpu->pipelined() ? 2 : pipe_frames; }
 };
 
 // Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
@@ -481,8 +483,8 @@ public:
         : scoring_(scoring),
           book_(book),
           frame_bytes_(rgb48_bytes(scoring.width, scoring.height)),
-          test_("perceptual-test", frame_bytes_, StreamReader::Framing::raw, pipe_frames),
-          source_("perceptual-source", frame_bytes_, StreamReader::Framing::raw, pipe_frames) {
+          test_("perceptual-test", frame_bytes_, StreamReader::Framing::raw, scoring.reader_frames()),
+          source_("perceptual-source", frame_bytes_, StreamReader::Framing::raw, scoring.reader_frames()) {
         test_.start();
         source_.start();
         try {
@@ -545,12 +547,45 @@ public:
 private:
     StreamReader& reader(std::size_t command) { return command == 0 ? test_ : source_; }
 
+    // The GPU queue has one owner and returns results in submission order.
+    // Drain once even for an odd length or a one-frame comparison.
+    void work_gpu() {
+        long long completed = 0;
+        auto keep = [&](const StructuralScores& result) {
+            std::vector<double> values;
+            values.reserve(scoring_.keys.size());
+            for (const auto& key : scoring_.keys)
+                values.push_back(key == "3ssim"      ? result.three
+                                 : key == "hdr_psnr" ? result.psnr
+                                 : key == "hdr_ssim" ? result.ssim
+                                                     : result.multi);
+            book_.keep(completed++, std::move(values));
+        };
+        while (!book_.stopping()) {
+            std::vector<std::uint8_t>* test_frame = nullptr;
+            std::vector<std::uint8_t>* source_frame = nullptr;
+            if (!take_pair(test_frame, source_frame))
+                break;
+            ++handed_;
+            auto result = scoring_.gpu->push(source_frame->data(), test_frame->data());
+            test_.release(test_frame);
+            source_.release(source_frame);
+            if (result)
+                keep(*result);
+        }
+        if (auto last = scoring_.gpu->drain())
+            keep(*last);
+        if (completed != handed_)
+            throw PerceptualRunError("Incomplete structural GPU scores");
+    }
+
     void work() {
         std::optional<CpuPairScorer> scorer;
         try {
-            if (!scoring_.gpu)
-                scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
-                               scoring_.height, scoring_.schedule.threads);
+            if (scoring_.gpu)
+                return work_gpu();
+            scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
+                           scoring_.height, scoring_.schedule.threads);
         } catch (...) {
             fail(std::current_exception());
             return;
@@ -565,26 +600,6 @@ private:
                     return;
                 }
                 number = handed_++;
-            }
-            if (scoring_.gpu) {
-                try {
-                    const auto result = scoring_.gpu->score(source_frame->data(), test_frame->data());
-                    std::vector<double> values;
-                    for (const auto& key : scoring_.keys)
-                        values.push_back(key == "3ssim"      ? result.three
-                                         : key == "hdr_psnr" ? result.psnr
-                                         : key == "hdr_ssim" ? result.ssim
-                                                             : result.multi);
-                    book_.keep(number, std::move(values));
-                } catch (...) {
-                    test_.release(test_frame);
-                    source_.release(source_frame);
-                    fail(std::current_exception());
-                    return;
-                }
-                test_.release(test_frame);
-                source_.release(source_frame);
-                continue;
             }
             // Copy outside the lock so another worker can pull the next pair immediately,
             // then return the pipe buffers to FFmpeg right away.
@@ -601,7 +616,7 @@ private:
         }
     }
 
-    // Pulls the next matched pair under pairs_mutex_; returns false when either stream
+    // Pulls the next matched pair (multi-worker callers hold pairs_mutex_); returns false when either stream
     // ends (draining the remaining stream so FFmpeg exits cleanly).
     bool take_pair(std::vector<std::uint8_t>*& test_frame, std::vector<std::uint8_t>*& source_frame) {
         try {
@@ -844,15 +859,20 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         StructuralOptions config{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
                                  has("hdr_ms_ssim"),     source_colour.primaries, source_colour.matrix,
                                  distorted_colour.matrix};
-        gpu = std::make_unique<StructuralGpu>(device->index, static_cast<unsigned>(width),
-                                              static_cast<unsigned>(height), config);
+        // free_memory already excludes three RGB pairs. Overlapping transfers
+        // retains one additional pair, so leave room for the decoder and OS.
+        const bool tight = free_memory && *free_memory < 2ull * rgb48_bytes(width, height) + (256ull << 20);
+        gpu =
+            std::make_unique<StructuralGpu>(device->index, static_cast<unsigned>(width), static_cast<unsigned>(height),
+                                            config, tight ? StructuralUpload::direct : StructuralUpload::automatic);
         logger.info("Structural Vulkan scoring on " + gpu->name() + " for " + join(keys, ", "));
     }
     const InAppSchedule schedule =
         gpu ? InAppSchedule{1, 1} : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
-    logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
-                (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
-                " threads each");
+    if (!gpu)
+        logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
+                    (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
+                    " threads each");
     const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule, gpu.get()};
     const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
     const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
