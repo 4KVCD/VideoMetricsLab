@@ -25,9 +25,10 @@ int main(int argc, char** argv) try {
     const bool upload = argc == 8 && std::string(argv[7]) == "--upload";
     const bool pipeline = argc == 8 && std::string(argv[7]) == "--pipeline";
     const bool selected = argc == 8 && std::string(argv[7]) == "--selected";
-    if (argc != 7 && !upload && !pipeline && !selected)
+    const bool overlap = argc == 8 && std::string(argv[7]) == "--overlap";
+    if (argc != 7 && !upload && !pipeline && !selected && !overlap)
         throw std::invalid_argument(
-            "device width height pairs_per_batch timed_batches mask (0 for all) [--upload|--pipeline|--selected]");
+            "device width height pairs_per_batch timed_batches mask (0 for all) [--upload|--pipeline|--selected|--overlap]");
     const int device = std::stoi(argv[1]), w = std::stoi(argv[2]), h = std::stoi(argv[3]), batch = std::stoi(argv[4]),
               n = std::stoi(argv[5]), mask = std::stoi(argv[6]);
     if (w < 176 || h < 176 || w > 8192 || h > 8192 || batch < 1 || batch > 64 || n < 0 || mask < 0 || mask > 15)
@@ -35,7 +36,7 @@ int main(int argc, char** argv) try {
     const size_t pixels = static_cast<size_t>(w) * h, size = 3 * pixels;
     std::vector<uint16_t> rgb(2 * size * batch);
     StructuralScratch s;
-    std::array<std::array<double, 7>, 16> elapsed{};
+    std::array<std::array<double, 9>, 16> elapsed{};
     Values errors{};
     std::vector<Values> solo(batch);
     for (int block = 0; block <= n; ++block) {
@@ -54,6 +55,8 @@ int main(int argc, char** argv) try {
                 variants = {0, pipeline ? 5 : 4};
             if (selected)
                 variants = {3, 6};
+            if (overlap)
+                variants = {6, 7, 8};
             if (block % 2)
                 std::reverse(variants.begin(), variants.end());
             bool first = true;
@@ -61,7 +64,9 @@ int main(int argc, char** argv) try {
                 if (!(k & 1) && variant == 1)
                     continue;
                 using Mode = StructuralUpload;
-                const auto mode = variant == 6   ? Mode::automatic
+                const auto mode = variant == 8   ? Mode::wide
+                                  : variant == 7 ? Mode::overlap
+                                  : variant == 6 ? Mode::automatic
                                   : variant == 5 ? Mode::pipeline
                                   : variant == 4 ? Mode::concurrent
                                   : variant == 0 ? Mode::direct
@@ -70,7 +75,7 @@ int main(int argc, char** argv) try {
                 if (block == 0)
                     fprintf(stderr, "%s mask %d variant %d\n", gpu.name().c_str(), k, variant);
                 gpu.score(rgb.data(), rgb.data() + size);
-                if (pipeline || selected)
+                if (pipeline || selected || overlap)
                     gpu.score(rgb.data(), rgb.data() + size);
                 int done = 0;
                 const auto start = std::chrono::steady_clock::now();
@@ -112,7 +117,7 @@ int main(int argc, char** argv) try {
         }
     }
     for (int k = 1; k < 16; ++k)
-        for (int v = 0; v < 7; ++v)
+        for (int v = 0; v < 9; ++v)
             if (elapsed[k][v] > 0)
                 printf("mask %d variant %d %.3f FPS\n", k, v, n * batch / elapsed[k][v]);
     printf("max errors PSNR %.9g SSIM %.9g MS %.9g Three %.9g\n", errors[0], errors[1], errors[2], errors[3]);

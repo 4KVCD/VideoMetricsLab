@@ -6,7 +6,7 @@
 
 namespace vml {
 // The benchmark can override device tuning without changing application settings.
-enum class StructuralUpload { automatic, direct, staged, concurrent, pipeline };
+enum class StructuralUpload { automatic, direct, staged, concurrent, pipeline, overlap, wide };
 // One persistent compute workspace per comparison. One caller owns the queue.
 class StructuralGpu {
 public:

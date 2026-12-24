@@ -119,7 +119,9 @@ struct StructuralGpu::State {
     VkShaderModule shader{};
     VkFence fence{};
     std::array<VkPipeline, 6> pipelines{};
-    Buffer uploads;
+    Buffer uploads, alternate;
+    std::array<VkCommandBuffer, 2> transfers{};
+    bool overlap = false, wide = false;
     std::array<VkCommandBuffer, 2> commands{};
     U slot = 0;
     bool pending = false, pipeline = false, concurrent = false;
@@ -129,28 +131,43 @@ struct StructuralGpu::State {
     U w = 0, h = 0, pitch = 0, used = 0;
     Slice error, regions;
     std::array<Slice, 5> levels{};
-    // Optional second copy lane for the independent RGB inputs. No new
-    // allocation per picture, and both writes finish before queue submission.
-    std::binary_semaphore ready{0}, copied{0};
-    const void* partner = nullptr;
-    std::thread copy_thread;
-    void start_copy_thread() {
-        copy_thread = std::thread([this] {
-            while (true) {
-                ready.acquire();
-                if (!partner)
-                    return;
-                std::memcpy(static_cast<U*>(buffers[0].mapped) + pitch, partner, 6ull * w * h);
-                copied.release();
+    struct Lane {
+        std::binary_semaphore ready{0}, copied{0};
+        const void* src = nullptr;
+        void* dst = nullptr;
+        size_t bytes = 0;
+        std::thread worker;
+        void start() {
+            worker = std::thread([this] {
+                while (true) {
+                    ready.acquire();
+                    if (!src)
+                        return;
+                    std::memcpy(dst, src, bytes);
+                    copied.release();
+                }
+            });
+        }
+        void copy(void* output, const void* input, size_t n) {
+            dst = output;
+            src = input;
+            bytes = n;
+            ready.release();
+        }
+        ~Lane() {
+            if (worker.joinable()) {
+                src = nullptr;
+                ready.release();
+                worker.join();
             }
-        });
+        }
+    };
+    std::array<Lane, 3> lanes{};
+    void start_copy_thread() {
+        for (U i = 0; i < (wide ? 3u : 1u); ++i)
+            lanes[i].start();
     }
     ~State() {
-        if (copy_thread.joinable()) {
-            partner = nullptr;
-            ready.release();
-            copy_thread.join();
-        }
         if (device) {
             DeviceWaitIdle(device);
             DestroyFence(device, fence, nullptr);
@@ -170,6 +187,7 @@ struct StructuralGpu::State {
             for (auto& b : buffers)
                 release(b);
             release(uploads);
+            release(alternate);
             DestroyDevice(device, nullptr);
         }
         if (instance)
@@ -247,7 +265,14 @@ struct StructuralGpu::State {
         pipeline =
             upload == StructuralUpload::pipeline ||
             (upload == StructuralUpload::automatic && name == "NVIDIA GeForce RTX 3070" && w == 3840 && h == 2160);
-        const bool staged = upload == StructuralUpload::staged || pipeline;
+        const bool extra = upload == StructuralUpload::overlap || upload == StructuralUpload::wide;
+        const bool staged =
+            upload == StructuralUpload::staged || pipeline || (extra && name == "NVIDIA GeForce RTX 3070");
+        if (extra) {
+            pipeline = overlap = true;
+            wide = upload == StructuralUpload::wide;
+            concurrent = wide || !staged;
+        }
         if (!w || !h || static_cast<VkDeviceSize>(w) * h * 12 + 8 > props.limits.maxStorageBufferRange ||
             props.limits.maxComputeWorkGroupInvocations < 256 || props.limits.maxPerStageDescriptorStorageBuffers < 5 ||
             props.limits.maxComputeSharedMemorySize < 16160 || blocks(w) > props.limits.maxComputeWorkGroupCount[0] ||
@@ -279,6 +304,10 @@ struct StructuralGpu::State {
         if (staged)
             allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
         allocate(buffers[0], 8ull * pitch, !staged, true);
+        if (overlap) {
+            allocate(alternate, 8ull * pitch, !staged, true);
+            name += " (alternating GPU slots)";
+        }
         const bool store = options.three || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi ? (w / 2) * (h / 2) : 0)) : 8, false);
         allocate(buffers[2], 4 * (65536 + 22 * 1024 + 1), true, true);
@@ -303,21 +332,25 @@ struct StructuralGpu::State {
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 5,
                                            bindings.data()};
         check(CreateDescriptorSetLayout(device, &li, nullptr, &layout));
-        VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5};
-        VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 1, &count};
+        const U sets = overlap ? 2 : 1;
+        VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * sets};
+        VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, sets, 1, &count};
         check(CreateDescriptorPool(device, &pci, nullptr, &descriptors));
-        VkDescriptorSet set{};
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, descriptors, 1,
-                                       &layout};
-        check(AllocateDescriptorSets(device, &ai, &set));
-        std::array<VkDescriptorBufferInfo, 5> infos{};
-        std::array<VkWriteDescriptorSet, 5> writes{};
-        for (U i = 0; i < 5; ++i) {
-            infos[i] = {buffers[i].handle, 0, buffers[i].size};
-            writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set,       i,      0, 1,
-                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,      nullptr, &infos[i], nullptr};
+        std::array<VkDescriptorSet, 2> bindings_by_slot{};
+        for (U j = 0; j < sets; ++j) {
+            auto& set = bindings_by_slot[j];
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, descriptors, 1,
+                                           &layout};
+            check(AllocateDescriptorSets(device, &ai, &set));
+            std::array<VkDescriptorBufferInfo, 5> infos{};
+            std::array<VkWriteDescriptorSet, 5> writes{};
+            for (U i = 0; i < 5; ++i) {
+                infos[i] = {j && !i ? alternate.handle : buffers[i].handle, 0, buffers[i].size};
+                writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set,       i,      0, 1,
+                             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,      nullptr, &infos[i], nullptr};
+            }
+            UpdateDescriptorSets(device, 5, writes.data(), 0, nullptr);
         }
-        UpdateDescriptorSets(device, 5, writes.data(), 0, nullptr);
         VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Params)};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &layout, 1, &range};
         check(CreatePipelineLayout(device, &pl, nullptr, &pipeline_layout));
@@ -329,6 +362,8 @@ struct StructuralGpu::State {
                                        VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
         ca.commandBufferCount = pipeline ? 2 : 1;
         check(AllocateCommandBuffers(device, &ca, commands.data()));
+        if (staged && overlap)
+            check(AllocateCommandBuffers(device, &ca, transfers.data()));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
         check(CreateFence(device, &fi, nullptr, &fence));
         // Only the transfer source changes. One fence protects the single
@@ -338,10 +373,16 @@ struct StructuralGpu::State {
             used = 0;
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
             check(BeginCommandBuffer(cmd, &begin));
-            CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0, nullptr);
+            CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1,
+                                  &bindings_by_slot[i % sets], 0, nullptr);
             if (staged) {
                 VkBufferCopy copy{i * buffers[0].size, 0, buffers[0].size};
-                CmdCopyBuffer(cmd, uploads.handle, buffers[0].handle, 1, &copy);
+                if (overlap)
+                    check(BeginCommandBuffer(transfers[i], &begin));
+                CmdCopyBuffer(overlap ? transfers[i] : cmd, uploads.handle,
+                              overlap && i ? alternate.handle : buffers[0].handle, 1, &copy);
+                if (overlap)
+                    check(EndCommandBuffer(transfers[i]));
             }
             if (options.three)
                 CmdFillBuffer(cmd, buffers[4].handle, 0, 4, 0);
@@ -425,20 +466,34 @@ struct StructuralGpu::State {
         }
     }
     std::optional<StructuralScores> push(const void* source, const void* test) {
-        auto* dest = static_cast<U*>(uploads.mapped ? uploads.mapped : buffers[0].mapped) + slot * 2ull * pitch;
-        if (copy_thread.joinable()) {
-            partner = test;
-            ready.release();
-            std::memcpy(dest, source, 6ull * w * h);
-            copied.acquire();
+        auto* dest = uploads.mapped ? static_cast<U*>(uploads.mapped) + slot * 2ull * pitch
+                                    : static_cast<U*>(slot ? alternate.mapped : buffers[0].mapped);
+        const size_t n = 6ull * w * h;
+        if (concurrent) {
+            const size_t part = wide ? n / 2 : n;
+            if (wide) {
+                lanes[1].copy(reinterpret_cast<char*>(dest) + part, static_cast<const char*>(source) + part, n - part);
+                lanes[2].copy(reinterpret_cast<char*>(dest + pitch) + part, static_cast<const char*>(test) + part,
+                              n - part);
+            }
+            lanes[0].copy(dest + pitch, test, part);
+            std::memcpy(dest, source, part);
+            for (U i = 0; i < (wide ? 3u : 1u); ++i)
+                lanes[i].copied.acquire();
         } else {
-            std::memcpy(dest, source, 6ull * w * h);
-            std::memcpy(dest + pitch, test, 6ull * w * h);
+            std::memcpy(dest, source, n);
+            std::memcpy(dest + pitch, test, n);
         }
-        auto previous = drain();
         VkSubmitInfo submit{};
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
+        // The other input slot may transfer while the previous compute is
+        // still in flight. Only one submission uses the scoring workspace.
+        if (transfers[slot]) {
+            submit.pCommandBuffers = &transfers[slot];
+            check(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+        }
+        auto previous = drain();
         submit.pCommandBuffers = &commands[slot];
         check(ResetFences(device, 1, &fence));
         check(QueueSubmit(queue, 1, &submit, fence));
@@ -507,9 +562,10 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     if (state_->concurrent) {
         try {
             state_->start_copy_thread();
-            state_->name += " (concurrent uploads)";
+            state_->name += state_->wide ? " (4 copies)" : " (concurrent uploads)";
         } catch (const std::system_error&) {
-            if (upload == StructuralUpload::concurrent)
+            state_->concurrent = false;
+            if (upload != StructuralUpload::automatic)
                 throw;
         }
     }
