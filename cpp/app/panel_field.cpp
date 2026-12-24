@@ -20,12 +20,13 @@ constexpr std::array<PanelField, 4> test_crop_fields{PanelField::manual_test_top
                                                      PanelField::manual_test_left, PanelField::manual_test_right};
 
 // Ordered to match metric_gpu_routes (verified by static_asserts below).
-constexpr std::array<PanelField, 3> metric_route_fields{PanelField::cambi_on_gpu, PanelField::ciede2000_on_gpu,
-                                                        PanelField::ms_ssim_on_gpu};
+constexpr std::array<PanelField, 4> metric_route_fields{PanelField::cambi_on_gpu, PanelField::ciede2000_on_gpu,
+                                                        PanelField::ms_ssim_on_gpu, PanelField::structural_on_gpu};
 static_assert(metric_route_fields.size() == metric_gpu_routes.size());
 static_assert(metric_gpu_routes[0].choice == RouteChoice::cambi &&
               metric_gpu_routes[1].choice == RouteChoice::ciede2000 &&
-              metric_gpu_routes[2].choice == RouteChoice::ms_ssim);
+              metric_gpu_routes[2].choice == RouteChoice::ms_ssim &&
+              metric_gpu_routes[3].choice == RouteChoice::structural);
 
 template <std::size_t N>
 std::optional<std::size_t> index_in(const std::array<PanelField, N>& fields, PanelField field) {
@@ -203,6 +204,7 @@ bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target
         break;
     case PanelField::cambi_on_gpu:
     case PanelField::ciede2000_on_gpu:
+    case PanelField::structural_on_gpu:
     case PanelField::ms_ssim_on_gpu: {
         bool VmafOptions::*const on_gpu = metric_route_of(field)->on_gpu;
         target.*on_gpu = panel.*on_gpu;

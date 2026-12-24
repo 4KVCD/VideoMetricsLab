@@ -1,0 +1,440 @@
+#include "vml/structural_gpu.h"
+#include "vml/platform/library.h"
+#include "vml/vulkan_loader.h"
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
+namespace vml {
+namespace {
+using U = std::uint32_t;
+constexpr U code[] = {
+#include "structural_spv.inc"
+};
+struct Params {
+    U w, h, src, dst, start, flags, pitch, pairs;
+    float r, b, r2, b2;
+};
+struct Buffer {
+    VkBuffer handle{};
+    VkDeviceMemory memory{};
+    void* mapped{};
+    VkDeviceSize size{};
+};
+void check(VkResult status) {
+    if (status != VK_SUCCESS)
+        throw std::runtime_error("Structural Vulkan failure " + std::to_string(status));
+}
+U blocks(U n) { return (n + 15) / 16; }
+struct Slice {
+    U at = 0, n = 0;
+};
+}  // namespace
+struct StructuralGpu::State {
+    VulkanLibrary runtime = open_vulkan_library();
+    platform::DynamicLibrary& library = runtime.library;
+    PFN_vkCreateInstance CreateInstance = library.function<PFN_vkCreateInstance>("vkCreateInstance");
+    PFN_vkDestroyInstance DestroyInstance = library.function<PFN_vkDestroyInstance>("vkDestroyInstance");
+    PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices =
+        library.function<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties =
+        library.function<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties =
+        library.function<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties");
+    PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties =
+        library.function<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
+    PFN_vkCreateDevice CreateDevice = library.function<PFN_vkCreateDevice>("vkCreateDevice");
+    PFN_vkDestroyDevice DestroyDevice = library.function<PFN_vkDestroyDevice>("vkDestroyDevice");
+    PFN_vkGetDeviceQueue GetDeviceQueue = library.function<PFN_vkGetDeviceQueue>("vkGetDeviceQueue");
+    PFN_vkCreateBuffer CreateBuffer = library.function<PFN_vkCreateBuffer>("vkCreateBuffer");
+    PFN_vkDestroyBuffer DestroyBuffer = library.function<PFN_vkDestroyBuffer>("vkDestroyBuffer");
+    PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements =
+        library.function<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements");
+    PFN_vkAllocateMemory AllocateMemory = library.function<PFN_vkAllocateMemory>("vkAllocateMemory");
+    PFN_vkFreeMemory FreeMemory = library.function<PFN_vkFreeMemory>("vkFreeMemory");
+    PFN_vkBindBufferMemory BindBufferMemory = library.function<PFN_vkBindBufferMemory>("vkBindBufferMemory");
+    PFN_vkMapMemory MapMemory = library.function<PFN_vkMapMemory>("vkMapMemory");
+    PFN_vkUnmapMemory UnmapMemory = library.function<PFN_vkUnmapMemory>("vkUnmapMemory");
+    PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout =
+        library.function<PFN_vkCreateDescriptorSetLayout>("vkCreateDescriptorSetLayout");
+    PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout =
+        library.function<PFN_vkDestroyDescriptorSetLayout>("vkDestroyDescriptorSetLayout");
+    PFN_vkCreatePipelineLayout CreatePipelineLayout =
+        library.function<PFN_vkCreatePipelineLayout>("vkCreatePipelineLayout");
+    PFN_vkDestroyPipelineLayout DestroyPipelineLayout =
+        library.function<PFN_vkDestroyPipelineLayout>("vkDestroyPipelineLayout");
+    PFN_vkCreateDescriptorPool CreateDescriptorPool =
+        library.function<PFN_vkCreateDescriptorPool>("vkCreateDescriptorPool");
+    PFN_vkDestroyDescriptorPool DestroyDescriptorPool =
+        library.function<PFN_vkDestroyDescriptorPool>("vkDestroyDescriptorPool");
+    PFN_vkAllocateDescriptorSets AllocateDescriptorSets =
+        library.function<PFN_vkAllocateDescriptorSets>("vkAllocateDescriptorSets");
+    PFN_vkUpdateDescriptorSets UpdateDescriptorSets =
+        library.function<PFN_vkUpdateDescriptorSets>("vkUpdateDescriptorSets");
+    PFN_vkCreateShaderModule CreateShaderModule = library.function<PFN_vkCreateShaderModule>("vkCreateShaderModule");
+    PFN_vkDestroyShaderModule DestroyShaderModule =
+        library.function<PFN_vkDestroyShaderModule>("vkDestroyShaderModule");
+    PFN_vkCreateComputePipelines CreateComputePipelines =
+        library.function<PFN_vkCreateComputePipelines>("vkCreateComputePipelines");
+    PFN_vkDestroyPipeline DestroyPipeline = library.function<PFN_vkDestroyPipeline>("vkDestroyPipeline");
+    PFN_vkCreateCommandPool CreateCommandPool = library.function<PFN_vkCreateCommandPool>("vkCreateCommandPool");
+    PFN_vkDestroyCommandPool DestroyCommandPool = library.function<PFN_vkDestroyCommandPool>("vkDestroyCommandPool");
+    PFN_vkAllocateCommandBuffers AllocateCommandBuffers =
+        library.function<PFN_vkAllocateCommandBuffers>("vkAllocateCommandBuffers");
+    PFN_vkBeginCommandBuffer BeginCommandBuffer = library.function<PFN_vkBeginCommandBuffer>("vkBeginCommandBuffer");
+    PFN_vkEndCommandBuffer EndCommandBuffer = library.function<PFN_vkEndCommandBuffer>("vkEndCommandBuffer");
+    PFN_vkCmdPipelineBarrier CmdPipelineBarrier = library.function<PFN_vkCmdPipelineBarrier>("vkCmdPipelineBarrier");
+    PFN_vkCmdBindPipeline CmdBindPipeline = library.function<PFN_vkCmdBindPipeline>("vkCmdBindPipeline");
+    PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets =
+        library.function<PFN_vkCmdBindDescriptorSets>("vkCmdBindDescriptorSets");
+    PFN_vkCmdPushConstants CmdPushConstants = library.function<PFN_vkCmdPushConstants>("vkCmdPushConstants");
+    PFN_vkCmdDispatch CmdDispatch = library.function<PFN_vkCmdDispatch>("vkCmdDispatch");
+    PFN_vkCmdFillBuffer CmdFillBuffer = library.function<PFN_vkCmdFillBuffer>("vkCmdFillBuffer");
+    PFN_vkCmdCopyBuffer CmdCopyBuffer = library.function<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer");
+    PFN_vkCreateFence CreateFence = library.function<PFN_vkCreateFence>("vkCreateFence");
+    PFN_vkDestroyFence DestroyFence = library.function<PFN_vkDestroyFence>("vkDestroyFence");
+    PFN_vkWaitForFences WaitForFences = library.function<PFN_vkWaitForFences>("vkWaitForFences");
+    PFN_vkResetFences ResetFences = library.function<PFN_vkResetFences>("vkResetFences");
+    PFN_vkQueueSubmit QueueSubmit = library.function<PFN_vkQueueSubmit>("vkQueueSubmit");
+    PFN_vkDeviceWaitIdle DeviceWaitIdle = library.function<PFN_vkDeviceWaitIdle>("vkDeviceWaitIdle");
+    VkInstance instance{};
+    VkPhysicalDevice physical{};
+    VkPhysicalDeviceMemoryProperties memory{};
+    VkDevice device{};
+    VkQueue queue{};
+    VkCommandPool pool{};
+    VkCommandBuffer cmd{};
+    VkDescriptorPool descriptors{};
+    VkDescriptorSetLayout layout{};
+    VkPipelineLayout pipeline_layout{};
+    VkShaderModule shader{};
+    VkFence fence{};
+    std::array<VkPipeline, 6> pipelines{};
+    Buffer uploads;
+    std::array<Buffer, 5> buffers{};
+    std::string name;
+    StructuralOptions options{};
+    U w = 0, h = 0, pitch = 0, used = 0;
+    Slice error, regions;
+    std::array<Slice, 5> levels{};
+    ~State() {
+        if (device) {
+            DeviceWaitIdle(device);
+            DestroyFence(device, fence, nullptr);
+            DestroyCommandPool(device, pool, nullptr);
+            for (auto p : pipelines)
+                DestroyPipeline(device, p, nullptr);
+            DestroyShaderModule(device, shader, nullptr);
+            DestroyPipelineLayout(device, pipeline_layout, nullptr);
+            DestroyDescriptorPool(device, descriptors, nullptr);
+            DestroyDescriptorSetLayout(device, layout, nullptr);
+            const auto release = [&](Buffer& b) {
+                if (b.mapped)
+                    UnmapMemory(device, b.memory);
+                DestroyBuffer(device, b.handle, nullptr);
+                FreeMemory(device, b.memory, nullptr);
+            };
+            for (auto& b : buffers)
+                release(b);
+            release(uploads);
+            DestroyDevice(device, nullptr);
+        }
+        if (instance)
+            DestroyInstance(instance, nullptr);
+    }
+    void allocate(Buffer& buf, VkDeviceSize size, bool host, bool preferLocal = false) {
+        buf.size = size;
+        VkBufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        info.size = size;
+        info.usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        check(CreateBuffer(device, &info, nullptr, &buf.handle));
+        VkMemoryRequirements req{};
+        GetBufferMemoryRequirements(device, buf.handle, &req);
+        const U needed = host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                              : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        U choice = memory.memoryTypeCount;
+        for (U i = 0; i < memory.memoryTypeCount; ++i) {
+            const U f = memory.memoryTypes[i].propertyFlags;
+            if ((req.memoryTypeBits & (1u << i)) && (f & needed) == needed) {
+                choice = i;
+                if (!host || (preferLocal ? (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                                          : (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)))
+                    break;
+            }
+        }
+        if (choice >= memory.memoryTypeCount)
+            throw std::runtime_error("No compatible Vulkan memory");
+        if (&buf == &buffers[0] && host)
+            name += (memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                        ? " (mapped device memory)"
+                        : " (mapped system memory)";
+        if (&buf == &uploads)
+            name += " (staged)";
+        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, choice};
+        check(AllocateMemory(device, &alloc, nullptr, &buf.memory));
+        check(BindBufferMemory(device, buf.handle, buf.memory, 0));
+        if (host)
+            check(MapMemory(device, buf.memory, 0, size, 0, &buf.mapped));
+    }
+    void init(int index, bool staged, bool separate) {
+        VkApplicationInfo app{};
+        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+        app.apiVersion = VK_API_VERSION_1_1;
+        VkInstanceCreateInfo ic{};
+        ic.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+        ic.pApplicationInfo = &app;
+        const char* portable = "VK_KHR_portability_enumeration";
+        if (runtime.portability) {
+            ic.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+            ic.enabledExtensionCount = 1;
+            ic.ppEnabledExtensionNames = &portable;
+        }
+        check(CreateInstance(&ic, nullptr, &instance));
+        U n = 0;
+        check(EnumeratePhysicalDevices(instance, &n, nullptr));
+        if (index < 0 || static_cast<U>(index) >= n)
+            throw std::runtime_error("No selected Vulkan device");
+        std::vector<VkPhysicalDevice> devices(n);
+        check(EnumeratePhysicalDevices(instance, &n, devices.data()));
+        physical = devices[static_cast<U>(index)];
+        VkPhysicalDeviceProperties props{};
+        GetPhysicalDeviceProperties(physical, &props);
+        name = props.deviceName;
+        if (!w || !h || static_cast<VkDeviceSize>(w) * h * 12 + 8 > props.limits.maxStorageBufferRange ||
+            props.limits.maxComputeWorkGroupInvocations < 256 || props.limits.maxPerStageDescriptorStorageBuffers < 5 ||
+            props.limits.maxComputeSharedMemorySize < 16160 || blocks(w) > props.limits.maxComputeWorkGroupCount[0] ||
+            blocks(h) > props.limits.maxComputeWorkGroupCount[1])
+            throw std::runtime_error("Picture or workgroup exceeds structural Vulkan limits");
+        GetPhysicalDeviceMemoryProperties(physical, &memory);
+        GetPhysicalDeviceQueueFamilyProperties(physical, &n, nullptr);
+        std::vector<VkQueueFamilyProperties> fam(n);
+        GetPhysicalDeviceQueueFamilyProperties(physical, &n, fam.data());
+        U family = 0;
+        while (family < n && !(fam[family].queueFlags & VK_QUEUE_COMPUTE_BIT))
+            ++family;
+        if (family == n)
+            throw std::runtime_error("No Vulkan compute queue");
+        float priority = 1;
+        VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, family, 1, &priority};
+        VkDeviceCreateInfo dc{};
+        dc.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+        dc.queueCreateInfoCount = 1;
+        dc.pQueueCreateInfos = &qi;
+        const char* subset = "VK_KHR_portability_subset";
+        if (runtime.portability) {
+            dc.enabledExtensionCount = 1;
+            dc.ppEnabledExtensionNames = &subset;
+        }
+        check(CreateDevice(physical, &dc, nullptr, &device));
+        GetDeviceQueue(device, family, 0, &queue);
+        pitch = (3 * w * h + 1) / 2;
+        if (staged)
+            allocate(uploads, 8ull * pitch, true);
+        allocate(buffers[0], 8ull * pitch, !staged, true);
+        const bool store = options.three || options.ssim || options.multi || separate;
+        allocate(buffers[1], store ? 8ull * (w * h + (options.multi ? (w / 2) * (h / 2) : 0)) : 8, false);
+        allocate(buffers[2], 4 * (65536 + 22 * 1024 + 1), true, true);
+        float* lut = static_cast<float*>(buffers[2].mapped);
+        for (U i = 0; i < 65536; ++i) {
+            const double p = std::pow(static_cast<double>(i) / 65535, 32.0 / 2523);
+            lut[i] = static_cast<float>(
+                10000 * std::pow(std::max(0., p - 3424. / 4096) / (2413. / 128 - 2392. / 128 * p), 16384. / 2610));
+        }
+        for (U i = 0; i <= 22 * 1024; ++i)
+            lut[65536 + i] = pu21_luminance(std::bit_cast<float>((119u * 1024 + i) << 13));
+        allocate(buffers[3], 16ull * (5 * blocks(w) * blocks(h) + 8), true);
+        allocate(buffers[4], 4, false);
+
+        std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
+        for (U i = 0; i < 5; ++i)
+            bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 5,
+                                           bindings.data()};
+        check(CreateDescriptorSetLayout(device, &li, nullptr, &layout));
+        VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5};
+        VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 1, 1, &count};
+        check(CreateDescriptorPool(device, &pci, nullptr, &descriptors));
+        VkDescriptorSet set{};
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, descriptors, 1,
+                                       &layout};
+        check(AllocateDescriptorSets(device, &ai, &set));
+        std::array<VkDescriptorBufferInfo, 5> infos{};
+        std::array<VkWriteDescriptorSet, 5> writes{};
+        for (U i = 0; i < 5; ++i) {
+            infos[i] = {buffers[i].handle, 0, buffers[i].size};
+            writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set,       i,      0, 1,
+                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,      nullptr, &infos[i], nullptr};
+        }
+        UpdateDescriptorSets(device, 5, writes.data(), 0, nullptr);
+        VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Params)};
+        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &layout, 1, &range};
+        check(CreatePipelineLayout(device, &pl, nullptr, &pipeline_layout));
+        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, sizeof(code), code};
+        check(CreateShaderModule(device, &sm, nullptr, &shader));
+        VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, 0, family};
+        check(CreateCommandPool(device, &pc, nullptr, &pool));
+        VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool,
+                                       VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        check(AllocateCommandBuffers(device, &ca, &cmd));
+        VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
+        check(CreateFence(device, &fi, nullptr, &fence));
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
+        check(BeginCommandBuffer(cmd, &begin));
+        CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0, nullptr);
+        if (staged) {
+            VkBufferCopy copy{0, 0, uploads.size};
+            CmdCopyBuffer(cmd, uploads.handle, buffers[0].handle, 1, &copy);
+        }
+        if (options.three)
+            CmdFillBuffer(cmd, buffers[4].handle, 0, 4, 0);
+        if (staged || options.three)
+            barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        record(separate);
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, true);
+        check(EndCommandBuffer(cmd));
+    }
+    void barrier(VkPipelineStageFlags stage, VkAccessFlags access, bool host = false) {
+        VkMemoryBarrier m{
+            VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, access,
+            static_cast<U>(host ? VK_ACCESS_HOST_READ_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)};
+        CmdPipelineBarrier(cmd, stage, host ? VK_PIPELINE_STAGE_HOST_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                           &m, 0, nullptr, 0, nullptr);
+    }
+    Slice dispatch(U op, Params& p, U width, U height, U outputs = 0) {
+        if (!pipelines[op]) {
+            VkSpecializationMapEntry entry{0, 0, sizeof(op)};
+            VkSpecializationInfo spec{1, &entry, sizeof(op), &op};
+            VkComputePipelineCreateInfo ci{};
+            ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            ci.layout = pipeline_layout;
+            ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                        nullptr,
+                        0,
+                        VK_SHADER_STAGE_COMPUTE_BIT,
+                        shader,
+                        "main",
+                        &spec};
+            check(CreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipelines[op]));
+        }
+        p.start = used;
+        p.pairs = blocks(width) * blocks(height);
+        used += p.pairs * outputs;
+        if (16ull * used > buffers[3].size)
+            throw std::runtime_error("Vulkan partial buffer overflow");
+        CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[op]);
+        CmdPushConstants(cmd, pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(p), &p);
+        CmdDispatch(cmd, blocks(width), blocks(height), 1);
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+        return {p.start, p.pairs};
+    }
+    void record(bool separate) {
+        Params p{};
+        p.pitch = pitch;
+        p.w = w;
+        p.h = h;
+        auto weights = [](int c, float& red, float& blue) {
+            red = c == 9 ? .2627f : c == 12 ? .22897456f : c == 5 || c == 6 ? .299f : .2126f;
+            blue = c == 9 ? .0593f : c == 12 ? .07928691f : c == 5 || c == 6 ? .114f : .0722f;
+        };
+        if (options.three) {
+            p.flags = 8;
+            weights(options.matrix, p.r, p.b);
+            weights(options.test_matrix ? options.test_matrix : options.matrix, p.r2, p.b2);
+            dispatch(0, p, w, h);
+            dispatch(3, p, w, h);
+            regions = dispatch(5, p, w - 10, h - 10, 2);
+        }
+        p.flags = (options.psnr ? 1u : 0u) | (options.ssim ? 2u : 0u) | (options.multi ? 4u : 0u);
+        if (!p.flags)
+            return;
+        weights(options.primaries, p.r, p.b);
+        p.r2 = p.r;
+        p.b2 = p.b;
+        error = dispatch(options.psnr && !separate ? 1 : 0, p, w, h, options.psnr && !separate ? 1 : 0);
+        if (options.psnr && separate)
+            error = dispatch(2, p, w, h, 1);
+        for (U level = 0; level < (options.multi ? 5u : options.ssim ? 1u : 0u); ++level) {
+            if (level) {
+                p.dst = p.src ? 0 : w * h;
+                dispatch(4, p, p.w / 2, p.h / 2);
+                p.src = p.dst;
+                p.w /= 2;
+                p.h /= 2;
+            }
+            levels[level] = dispatch(5, p, p.w - 10, p.h - 10, 1);
+        }
+    }
+    StructuralScores run(const void* source, const void* test) {
+        auto* dest = static_cast<U*>(uploads.mapped ? uploads.mapped : buffers[0].mapped);
+        std::memcpy(dest, source, 6ull * w * h);
+        std::memcpy(dest + pitch, test, 6ull * w * h);
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        check(ResetFences(device, 1, &fence));
+        check(QueueSubmit(queue, 1, &submit, fence));
+        check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+        const auto total = [&](Slice s, U component) {
+            const float* values = static_cast<const float*>(buffers[3].mapped) + 4 * s.at + component;
+            double sum = 0;
+            for (U i = 0; i < s.n; ++i)
+                sum += values[4 * i];
+            if (!std::isfinite(sum))
+                throw std::runtime_error("Invalid structural Vulkan result");
+            return sum;
+        };
+        StructuralScores result;
+        if (options.three) {
+            double weight = 0;
+            for (U c = 0; c < 3; ++c) {
+                const double count = total({regions.at + regions.n, regions.n}, c);
+                if (count > 0) {
+                    const double factor = c == 0 ? 2. : 1.;
+                    result.three += factor * total(regions, c) / count;
+                    weight += factor;
+                }
+            }
+            if (!weight)
+                throw std::runtime_error("Empty structural Vulkan result");
+            result.three /= weight;
+        }
+        if (options.psnr) {
+            const double sum = total(error, 0);
+            result.psnr = sum == 0 ? 120 : std::min(120., 10 * std::log10(65536. * w * h / sum));
+        }
+        if (options.ssim)
+            result.ssim = total(levels[0], 0) / ((w - 10) * (h - 10));
+        if (options.multi) {
+            constexpr double exponents[] = {.0448, .2856, .3001, .2363, .1333};
+            result.multi = 1;
+            for (U i = 0; i < 5; ++i) {
+                const double mean = total(levels[i], i == 4 ? 0 : 1) / (((w >> i) - 10) * ((h >> i) - 10));
+                result.multi *= std::pow(std::max(0., mean), exponents[i]);
+            }
+        }
+        return result;
+    }
+};
+StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options, bool staged,
+                             bool separate)
+    : state_(std::make_unique<State>()) {
+    const U minimum = options.multi ? 176u : options.three || options.ssim ? 11u : 1u;
+    if (width < minimum || height < minimum)
+        throw std::invalid_argument("Picture too small for structural metric");
+    state_->w = width;
+    state_->h = height;
+    state_->options = options;
+    state_->init(device, staged, separate);
+}
+StructuralGpu::~StructuralGpu() = default;
+const std::string& StructuralGpu::name() const { return state_->name; }
+StructuralScores StructuralGpu::score(const void* source, const void* test) { return state_->run(source, test); }
+}  // namespace vml

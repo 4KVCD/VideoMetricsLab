@@ -41,6 +41,7 @@ enum class PanelField {
     cambi_on_gpu,
     ciede2000_on_gpu,
     ms_ssim_on_gpu,
+    structural_on_gpu,
     vship_build,
 };
 

@@ -18,6 +18,28 @@
 #include "vml/video.h"
 
 namespace vml {
+VulkanLibrary open_vulkan_library() {
+#ifdef __APPLE__
+    const auto file = vulkan_library_path();
+    try {
+        return {platform::DynamicLibrary(file), true};
+    } catch (const platform::LibraryError&) {
+        throw platform::LibraryError("Vulkan (MoltenVK) is not bundled (" + platform::path_text(file.filename()) + " was not found)");
+    }
+#else
+#ifdef _WIN32
+    const std::string loader = "vulkan-1.dll";
+#else
+    const std::string loader = "libvulkan.so.1";
+#endif
+    try {
+        return {platform::DynamicLibrary::system(loader), false};
+    } catch (const platform::LibraryError&) {
+        throw platform::LibraryError("no Vulkan driver is installed (" + loader + " was not found)");
+    }
+#endif
+}
+
 
 namespace {
 
@@ -95,29 +117,12 @@ std::string gpu_maker_name(std::uint32_t vendor) {
 class VulkanLoader {
 public:
     explicit VulkanLoader(std::uint32_t api_version = vulkan_1_0) {
-#ifdef __APPLE__
-        // macOS has no system Vulkan: load the bundled Khronos loader paired with MoltenVK.
-        const std::filesystem::path vulkan = vulkan_library_path();
         try {
-            library_.emplace(vulkan);
-        } catch (const platform::LibraryError&) {
-            problem_ = "Vulkan (MoltenVK) is not bundled (" + platform::path_text(vulkan.filename()) +
-                       " was not found)";
+            library_.emplace(open_vulkan_library().library);
+        } catch (const platform::LibraryError& error) {
+            problem_ = error.what();
             return;
         }
-#else
-#ifdef _WIN32
-        const std::string loader = "vulkan-1.dll";
-#else
-        const std::string loader = "libvulkan.so.1";
-#endif
-        try {
-            library_.emplace(platform::DynamicLibrary::system(loader));
-        } catch (const platform::LibraryError&) {
-            problem_ = "no Vulkan driver is installed (" + loader + " was not found)";
-            return;
-        }
-#endif
         create_ = library_->function<int (*)(const VkInstanceCreateInfo*, const void*, void**)>("vkCreateInstance");
         enumerate_ =
             library_->function<int (*)(void*, std::uint32_t*, void**)>("vkEnumeratePhysicalDevices");

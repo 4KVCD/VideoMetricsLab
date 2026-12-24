@@ -128,6 +128,7 @@ struct VmafOptions {
     bool cambi_on_gpu = true;
     bool ciede2000_on_gpu = true;
     bool ms_ssim_on_gpu = true;
+    bool structural_on_gpu = false;
     VshipBuild vship_build = VshipBuild::fast;
     CropMode crop_mode = CropMode::automatic;
     // Manual edge crops (used only when crop_mode == CropMode::manual).
@@ -193,10 +194,11 @@ struct MetricGpuRoute {
     RouteChoice choice;
     bool VmafOptions::*on_gpu;
 };
-inline constexpr std::array<MetricGpuRoute, 3> metric_gpu_routes{{
+inline constexpr std::array<MetricGpuRoute, 4> metric_gpu_routes{{
     {RouteChoice::cambi, &VmafOptions::cambi_on_gpu},
     {RouteChoice::ciede2000, &VmafOptions::ciede2000_on_gpu},
     {RouteChoice::ms_ssim, &VmafOptions::ms_ssim_on_gpu},
+    {RouteChoice::structural, &VmafOptions::structural_on_gpu},
 }};
 
 // Non-plane metric keys controlled by MetricSwitches (all FFmpeg/libvmaf metrics, excluding planes).

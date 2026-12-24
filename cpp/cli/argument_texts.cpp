@@ -27,7 +27,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--subsample N] [--threads N]
                                    [--vmaf-on {gpu,cpu}] [--cambi-on {gpu,cpu}]
                                    [--ciede2000-on {gpu,cpu}]
-                                   [--ms-ssim-on {gpu,cpu}]
+                                   [--ms-ssim-on {gpu,cpu}] [--structural-on {gpu,cpu}]
                                    [--vship {vship-fast,vship,vship-hip,vship-cuda}]
                                    [--vship-pass {one,each}] [--cpu]
                                    [--more-gpu-at-once {on,off}]
@@ -457,6 +457,7 @@ options:
   --threads N           libvmaf CPU thread count (default: automatic)
   --vmaf-on {gpu,cpu}   compute device for VMAF v0.6.1, VMAF NEG, and VMAF v1
                         (default: app setting)
+  --structural-on {gpu,cpu}   Score 3-SSIM and PU21 metrics with Vulkan or CPU SIMD (default CPU).
   --cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}, --ms-ssim-on {gpu,cpu}
                         compute device for CAMBI, CIEDE2000, and MS-SSIM (and
                         MS-SSIM YUV), independent of VMAF (default: --vmaf-on /

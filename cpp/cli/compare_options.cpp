@@ -96,6 +96,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     options.cambi_on_gpu = on_gpu(arguments.cambi_on ? arguments.cambi_on : vmaf_on, options.cambi_on_gpu);
     options.ciede2000_on_gpu =
         on_gpu(arguments.ciede2000_on ? arguments.ciede2000_on : vmaf_on, options.ciede2000_on_gpu);
+    options.structural_on_gpu = !arguments.cpu && on_gpu(arguments.structural_on, options.structural_on_gpu);
     options.ms_ssim_on_gpu = on_gpu(arguments.ms_ssim_on ? arguments.ms_ssim_on : vmaf_on, options.ms_ssim_on_gpu);
     if (arguments.vship) {
         options.vship_build = vship_build_from(*arguments.vship);
@@ -301,6 +302,7 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     left_out(arguments.vmaf_on || arguments.cpu, "--vmaf-on");
     left_out(arguments.cambi_on || arguments.vmaf_on || arguments.cpu, "--cambi-on");
     left_out(arguments.ciede2000_on || arguments.vmaf_on || arguments.cpu, "--ciede2000-on");
+    left_out(arguments.structural_on || arguments.cpu, "--structural-on");
     left_out(arguments.ms_ssim_on || arguments.vmaf_on || arguments.cpu, "--ms-ssim-on");
     left_out(arguments.vship.has_value(), "--vship");
     left_out(arguments.more_gpu_at_once.has_value(), "--more-gpu-at-once");

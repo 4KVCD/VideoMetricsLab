@@ -1,0 +1,137 @@
+#version 450
+// RGB48 packed as three little-endian words per two pixels.
+// Generate the embedded module with scripts/embed_structural.cjs.
+layout(local_size_x=16,local_size_y=16) in;
+layout(constant_id=0) const uint op=0;
+layout(binding=0,std430) readonly buffer RGB { uint raw[]; };
+layout(binding=1,std430) buffer Pixels { vec2 y[]; };
+layout(binding=2,std430) readonly buffer Curves { float lut[]; };
+layout(binding=3,std430) buffer Partial { vec4 sums[]; };
+layout(binding=4,std430) buffer Peak { uint peak; };
+layout(push_constant) uniform Params {
+    uint w,h,src,dst,start,flags,pitch,pairs;
+    float r,b,r2,b2;
+};
+const uint PSNR=1,SSIM=2,MS=4,THREE=8;
+shared vec4 accum[256];
+shared vec2 patchY[26*26];
+shared vec4 vert[26*16];
+const float weights[6]=float[](.26601172486,.21300553771,.10936068951,.03600077213,.00759875814,.00102838008);
+
+vec3 rgb(uint i,uint base) {
+    uint at=base+(i*3)/2;
+    uint a=raw[at],c=raw[at+1];
+    return (i&1)==0 ? vec3(a&65535,a>>16,c&65535) : vec3(a>>16,c&65535,c>>16);
+}
+
+float value(vec3 v,float kr,float kb) {
+    if((flags&THREE)==0) v=vec3(lut[uint(v.r)],lut[uint(v.g)],lut[uint(v.b)]);
+    precise float l=v.g+(v.r-v.g)*kr+(v.b-v.g)*kb;
+    if((flags&THREE)!=0) return l*(255./65535.);
+    if(l<=.005) return 0.;
+    uint bits=floatBitsToUint(l);
+    uint i=65536+(bits>>13)-119*1024;
+    precise float pu=lut[i]+(lut[i+1]-lut[i])*(float(bits&8191)*(1./8192.));
+    return pu;
+}
+
+void reduce(vec4 v,uint index) {
+    uint i=gl_LocalInvocationIndex;
+    accum[i]=v;barrier();
+    for(uint step=128;step>0;step>>=1) {
+        if(i<step) accum[i]+=accum[i+step];
+        barrier();
+    }
+    if(i==0) sums[index]=accum[0];
+    barrier();
+}
+
+vec2 sobel(uint i) {
+    vec2 a=y[i+w+1]-y[i-w-1],b=y[i-w+1]-y[i+w-1];
+    vec2 gx=a+b+2.*(y[i+1]-y[i-1]),gy=a-b+2.*(y[i+w]-y[i-w]);
+    return gx*gx+gy*gy;
+}
+
+void main() {
+    uint lane=gl_LocalInvocationIndex;
+    uint block=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    uint x=gl_GlobalInvocationID.x, row=gl_GlobalInvocationID.y;
+    uint pos=row*w+x;
+    bool inside=x<w && row<h;
+    if(op==0 || op==1) {
+        // Independent conversion and fused conversion/error paths.
+        vec2 v=vec2(0);
+        if(inside) {
+            v=vec2(value(rgb(pos,0),r,b),value(rgb(pos,pitch),r2,b2));
+            if((flags&~PSNR)!=0 || op==0) y[pos]=v;
+        }
+        if(op==1) reduce(vec4((v.x-v.y)*(v.x-v.y),0,0,0),start+block);
+        return;
+    }
+    if(op==2) {
+        vec2 v=inside?y[pos]:vec2(0);
+        reduce(vec4((v.x-v.y)*(v.x-v.y),0,0,0),start+block);
+        return;
+    }
+    if(op==3) {
+        float m=0.;
+        if(x>0 && row>0 && x+1<w && row+1<h) m=sobel(pos).x;
+        accum[lane].x=m;barrier();
+        for(uint step=128;step>0;step>>=1) {
+            if(lane<step) accum[lane].x=max(accum[lane].x,accum[lane+step].x);
+            barrier();
+        }
+        if(lane==0) atomicMax(peak,floatBitsToUint(accum[0].x));
+        return;
+    }
+    if(op==4) {
+        if(x<w/2 && row<h/2) {
+            uint i=src+2*pos;
+            precise vec2 v=((y[i]+y[i+1])+(y[i+w]+y[i+w+1]))*.25;
+            y[dst+row*(w/2)+x]=v;
+        }
+        return;
+    }
+    // Each tile owns 16x16 valid window origins. The ten-pixel halo
+    // is shared. Center moments locally before squaring for flat HDR.
+    uvec2 local=gl_LocalInvocationID.xy, origin=gl_WorkGroupID.xy*16;
+    for(uint i=lane;i<676;i+=256) {
+        uvec2 q=min(origin+uvec2(i%26,i/26),uvec2(w,h)-1);
+        patchY[i]=y[src+q.y*w+q.x];
+    }
+    barrier();
+    for(uint i=lane;i<416;i+=256) {
+        vec2 center=patchY[i+5*26],mu=vec2(0),mom=vec2(0);
+        for(int j=0;j<11;++j) {
+            vec2 v=patchY[i+j*26]-center;
+            float a=weights[abs(j-5)];
+            mu+=a*v;mom+=a*vec2(dot(v,v),v.x*v.y);
+        }
+        vert[i]=vec4(center+mu,mom-vec2(dot(mu,mu),mu.x*mu.y));
+    }
+    barrier();
+    vec4 result=vec4(0),counts=vec4(0);
+    if(x+10<w && row+10<h) {
+        uint i=local.y*26+local.x;
+        vec2 center=vert[i+5].xy,mu=vec2(0),mom=vec2(0);
+        for(int j=0;j<11;++j) {
+            vec4 v=vert[i+j];
+            vec2 delta=v.xy-center;
+            float a=weights[abs(j-5)];
+            mu+=a*delta;
+            mom+=a*(v.zw+vec2(dot(delta,delta),delta.x*delta.y));
+        }
+        mom-=vec2(dot(mu,mu),mu.x*mu.y);
+        mu+=center;
+        float c1=(flags&THREE)!=0?6.5025:6.5536,c2=9.*c1;
+        float cs=(2.*mom.y+c2)/(mom.x+c2);
+        float score=cs*((2.*mu.x*mu.y+c1)/(dot(mu,mu)+c1));
+        if((flags&THREE)!=0) {
+            vec2 g=sobel(pos+5*w+5);float m=uintBitsToFloat(peak);
+            int group=max(g.x,g.y)>m*.0144?0:g.x<m*.0036?1:2;
+            result[group]=score;counts[group]=1.;
+        } else result=vec4(score,cs,0,0);
+    }
+    reduce(result,start+block);
+    if((flags&THREE)!=0) reduce(counts,start+pairs+block);
+}

@@ -92,6 +92,7 @@ struct Settings {
     bool default_cambi_on_gpu = true;
     bool default_ciede2000_on_gpu = true;
     bool default_ms_ssim_on_gpu = true;
+    bool default_structural_on_gpu = false;
     // Default Vship build for SSIMULACRA2, Butteraugli, and CVVDP
     // ("vship-fast", "vship", "vship-hip", or "vship-cuda").
     std::string default_vship_build = "vship-fast";

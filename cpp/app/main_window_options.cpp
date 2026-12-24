@@ -228,6 +228,7 @@ void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& pane
         settings_.default_cambi_on_gpu = panel.cambi_on_gpu;
         settings_.default_ciede2000_on_gpu = panel.ciede2000_on_gpu;
         settings_.default_ms_ssim_on_gpu = panel.ms_ssim_on_gpu;
+        settings_.default_structural_on_gpu = panel.structural_on_gpu;
         settings_changed();
     }
 }

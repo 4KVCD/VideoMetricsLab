@@ -52,7 +52,7 @@ long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, c
 // provenance, and optional resolution-test `resample_via` metadata.
 MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
                             int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via);
+                            const std::optional<std::pair<int, int>>& resample_via, bool gpu = false);
 
 // Builds the dual-input FFmpeg filtergraph producing matched 16-bit RGB48
 // `[distorted]` and `[reference]` streams using Vship's color matrix/range rules.

@@ -140,7 +140,7 @@ void expect_scored(const Metric& metric) {
            "measured GPU time and memory in metric_costs (core/src/gpu_share.cpp)");
     expect(metric, has(gpu_metrics_of({metric.key}, {}), metric.key), metric.engine,
            "place in gpu_metrics_of (core/src/gpu_cpu_metrics.cpp, whose GpuMetricsScorer starts and reads it)");
-    expect(metric, metric.entry.route_choice != RouteChoice::vmaf, metric.engine,
+    expect(metric, metric.entry.route_choice != RouteChoice::vmaf, metric.engine || metric.entry.scorer == structural_cpu,
            "GPU/CPU choice of its own (.route_choice in its entry, metric_gpu_routes in vml/options.h)");
 }
 

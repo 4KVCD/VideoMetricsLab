@@ -88,8 +88,9 @@ std::string gpu_switch(const std::string& key) {
     for (const auto& [name, on_gpu] : {std::pair{"VMAF's", &VmafOptions::vmaf_on_gpu},
                                        std::pair{"CAMBI's", &VmafOptions::cambi_on_gpu},
                                        std::pair{"CIEDE2000's", &VmafOptions::ciede2000_on_gpu},
-                                       std::pair{"MS-SSIM's", &VmafOptions::ms_ssim_on_gpu}}) {
+                                       std::pair{"MS-SSIM's", &VmafOptions::ms_ssim_on_gpu}, std::pair{"Structural", &VmafOptions::structural_on_gpu}}) {
         VmafOptions options;
+        options.structural_on_gpu = true;
         options.*on_gpu = false;
         if (!options.on_gpu_chosen(key)) {
             found += name;

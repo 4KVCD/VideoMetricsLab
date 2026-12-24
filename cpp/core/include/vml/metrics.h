@@ -52,7 +52,7 @@ enum class MetricScorer {
 };
 
 // Which GPU/CPU toggle setting governs this metric (VmafOptions::on_gpu_chosen).
-enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim };
+enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim, structural };
 
 // UI section in Add/remove metrics and Settings > Metrics.
 enum class MetricSection { general_purpose, specialized };

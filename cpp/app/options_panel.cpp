@@ -767,17 +767,19 @@ void OptionsPanel::build_metric_routes(QFormLayout* form) {
     // Per-metric GPU/CPU selectors for CAMBI, CIEDE2000, and MS-SSIM (Vulkan engine).
     const std::array<QString, metric_gpu_routes.size()> labels{app::tr("CAMBI compute:"),
                                                                app::tr("CIEDE2000 compute:"),
-                                                               app::tr("MS-SSIM compute:")};
+                                                               app::tr("MS-SSIM compute:"), QStringLiteral("3-SSIM / HDR (PU21)")};
     const std::array<QString, metric_gpu_routes.size()> agreement{
         app::tr("Its scores on the GPU are the CPU's exactly."),
         app::tr("Its scores on the GPU agree with the CPU's to within a few millionths."),
         app::tr("Its scores on the GPU agree with the CPU's to within a few millionths. MS-SSIM YUV follows "
-                "this choice too.")};
+                "this choice too."), QString{}};
     performance_form_ = form;
     for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
         auto* combo = new QComboBox;
         combo->addItems({"GPU", "CPU"});
-        if (vmaf_gpu_possible_) {
+        if (vmaf_gpu_possible_ && metric_gpu_routes[i].choice == RouteChoice::structural) {
+            combo->setToolTip(QStringLiteral("3-SSIM / HDR PSNR / HDR SSIM / HDR MS-SSIM\nGPU (Vulkan) / CPU (SIMD)"));
+        } else if (vmaf_gpu_possible_) {
             combo->setToolTip(
                 app::tr("With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through "
                         "MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; "

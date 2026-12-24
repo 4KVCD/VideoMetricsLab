@@ -43,6 +43,8 @@
 #include "vml/run_status.h"
 #include "vml/ssimulacra2.h"
 #include "vml/structural.h"
+#include "vml/structural_gpu.h"
+#include "vml/vmaf_vulkan.h"
 #include "vml/stats.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"
@@ -460,6 +462,7 @@ struct InAppScoring {
     int width;
     int height;
     InAppSchedule schedule;
+    StructuralGpu* gpu = nullptr;
 };
 
 // Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
@@ -538,7 +541,7 @@ private:
     void work() {
         std::optional<CpuPairScorer> scorer;
         try {
-            scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
+            if(!scoring_.gpu) scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
                            scoring_.height, scoring_.schedule.threads);
         } catch (...) {
             fail(std::current_exception());
@@ -554,6 +557,23 @@ private:
                     return;
                 }
                 number = handed_++;
+            }
+            if (scoring_.gpu) {
+                try {
+                    const auto result = scoring_.gpu->score(source_frame->data(),test_frame->data());
+                    std::vector<double> values;
+                    for(const auto& key:scoring_.keys)
+                        values.push_back(key=="3ssim"?result.three:key=="hdr_psnr"?result.psnr:key=="hdr_ssim"?result.ssim:result.multi);
+                    book_.keep(number,values);
+                } catch (...) {
+                    test_.release(test_frame);
+                    source_.release(source_frame);
+                    fail(std::current_exception());
+                    return;
+                }
+                test_.release(test_frame);
+                source_.release(source_frame);
+                continue;
             }
             // Copy outside the lock so another worker can pull the next pair immediately,
             // then return the pipe buffers to FFmpeg right away.
@@ -681,7 +701,7 @@ std::vector<std::vector<double>> score_in_app(
 
 MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
                             int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via) {
+                            const std::optional<std::pair<int, int>>& resample_via, bool gpu) {
     const auto total = static_cast<long long>(by_pair.size());
     std::vector<int> frames;
     std::vector<double> times;
@@ -718,8 +738,8 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
                 nlohmann::json::array({resample_via->first, resample_via->second}).dump();
         }
         const bool structural = scorer_of(key) == MetricScorer::structural_cpu;
-        MetricProvenance provenance{key, structural ? "structural-v1" : std::string(in_app_scoring_version), "cpu",
-                                    structural ? score_identity::structural_cpu(key) : score_identity::libjxl_cpu(key), std::move(parameters), build_stamp()};
+        MetricProvenance provenance{key, structural ? "structural-v1" : std::string(in_app_scoring_version), gpu ? "gpu" : "cpu",
+                                    gpu ? score_identity::structural_gpu(key) : structural ? score_identity::structural_cpu(key) : score_identity::libjxl_cpu(key), std::move(parameters), build_stamp()};
         mark_range(provenance, range);
         results.add(FrameMetricResult{key, frames, times, std::move(values), std::move(provenance)});
     }
@@ -793,13 +813,22 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (free_memory) {
         *free_memory = *free_memory > pipes ? *free_memory - pipes : 0;
     }
-    const InAppSchedule schedule =
+    std::unique_ptr<StructuralGpu> gpu;
+    const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
+    if(options.structural_on_gpu && std::ranges::all_of(keys,[](const auto& k){return scorer_of(k)==MetricScorer::structural_cpu;})){
+        const auto device=chosen_vulkan_device(vulkan_devices());
+        if(!device) throw PerceptualRunError("No Vulkan device for structural scoring");
+        const auto has=[&](std::string_view key){return std::ranges::find(keys,key)!=keys.end();};
+        StructuralOptions config{has("3ssim"),has("hdr_psnr"),has("hdr_ssim"),has("hdr_ms_ssim"),source_colour.primaries,source_colour.matrix,distorted_colour.matrix};
+        gpu=std::make_unique<StructuralGpu>(device->index,static_cast<unsigned>(width),static_cast<unsigned>(height),config);
+        logger.info("Structural Vulkan scoring on "+gpu->name()+" for "+join(keys,", "));
+    }
+    const InAppSchedule schedule = gpu ? InAppSchedule{1,1} :
         in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
     logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
                 (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
                 " threads each");
-    const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
-    const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule};
+    const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule,gpu.get()};
     const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
     const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
 
@@ -863,7 +892,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (on_progress) {
         on_progress(total * step, total * step);
     }
-    MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via);
+    MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via,gpu!=nullptr);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
@@ -996,11 +1025,31 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
             throw PerceptualRunError("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
         }
     }
-    if (std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural_cpu; })) {
+    if (!request.options.structural_on_gpu && std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural_cpu; })) {
         logger.info(std::string("Structural CPU SIMD: ") + structural_target());
     }
     const CropPair found = crops ? *crops : perceptual_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
+    if(request.options.structural_on_gpu) {
+        std::vector<std::string> gpu, cpu;
+        for(const auto& key:keys) (scorer_of(key)==MetricScorer::structural_cpu?gpu:cpu).push_back(key);
+        if(!gpu.empty()) {
+            PartsInSequence passes(on_progress,cpu.empty()?1:2);
+            try {
+                auto result=score_cpu_task_fitting(request,gpu,found,passes.next(),on_status,cancel);
+                if(cpu.empty())return result;
+                auto other=score_cpu_task_fitting(request,cpu,found,passes.next(),on_status,cancel);
+                result.metrics.add_all(other.metrics);
+                result.failures.insert(result.failures.end(),other.failures.begin(),other.failures.end());
+                return result;
+            } catch(const std::exception& e) {
+                if(cancel.cancelled()||ends_the_run(e))throw;
+                logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ")+e.what());
+                auto fallback=request;fallback.options.structural_on_gpu=false;
+                return score_cpu_task_fitting(fallback,keys,found,on_progress,on_status,cancel);
+            }
+        }
+    }
     return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);
 }
 

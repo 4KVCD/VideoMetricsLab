@@ -1311,7 +1311,7 @@
   "3ssim": {
    "CPU cost": 0,
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
-   "GPU switch": "VMAF's",
+   "GPU switch": "Structural",
    "GPU weight and MB at 4K": [
     0,
     1000
@@ -1344,7 +1344,7 @@
   "hdr_psnr": {
    "CPU cost": 0,
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
-   "GPU switch": "VMAF's",
+   "GPU switch": "Structural",
    "GPU weight and MB at 4K": [
     0,
     1000
@@ -1377,7 +1377,7 @@
   "hdr_ssim": {
    "CPU cost": 0,
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
-   "GPU switch": "VMAF's",
+   "GPU switch": "Structural",
    "GPU weight and MB at 4K": [
     0,
     1000
@@ -1410,7 +1410,7 @@
   "hdr_ms_ssim": {
    "CPU cost": 0,
    "FFmpeg cannot score it at 8, 10 bits": "not asked",
-   "GPU switch": "VMAF's",
+   "GPU switch": "Structural",
    "GPU weight and MB at 4K": [
     0,
     1000

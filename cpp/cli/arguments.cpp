@@ -719,6 +719,7 @@ Parser compare_parser(CompareArguments& parsed) {
         gpu_or_cpu({"--cambi-on"}, parsed.cambi_on),
         gpu_or_cpu({"--ciede2000-on"}, parsed.ciede2000_on),
         gpu_or_cpu({"--ms-ssim-on"}, parsed.ms_ssim_on),
+        gpu_or_cpu({"--structural-on"}, parsed.structural_on),
         words({"--vship"}, vship_words(), parsed.vship),
         words({"--vship-pass"}, WordValues<bool>{{"one", true}, {"each", false}}, parsed.vship_one_pass),
         on_off({"--more-gpu-at-once"}, parsed.more_gpu_at_once),

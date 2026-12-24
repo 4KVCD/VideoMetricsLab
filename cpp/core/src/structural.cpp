@@ -42,7 +42,7 @@ struct Tables {
 };
 
 template <class Tag>
-auto luminance(Tag d, const std::uint16_t* rgb, const Tables* lut, float red, float blue) {
+HWY_INLINE auto luminance(Tag d, const std::uint16_t* rgb, const Tables* lut, float red, float blue) {
     const hn::Rebind<std::uint16_t, Tag> du;
     const hn::RebindToSigned<Tag> di;
     hn::Vec<decltype(du)> r, g, b;
@@ -66,22 +66,71 @@ auto luminance(Tag d, const std::uint16_t* rgb, const Tables* lut, float red, fl
     return hn::IfThenElseZero(hn::Gt(y, hn::Set(d, .005f)), low + (high - low) * part);
 }
 
+struct Weights {
+    float red, blue;
+    explicit Weights(int color)
+        : red(color == 9                 ? .2627f
+              : color == 12              ? .22897456f
+              : color == 6 || color == 5 ? .299f
+                                         : .2126f),
+          blue(color == 9                 ? .0593f
+               : color == 12              ? .07928691f
+               : color == 6 || color == 5 ? .114f
+                                          : .0722f) {}
+};
+
 template <class Tag>
-void convert(Tag d, const std::uint16_t* input, float* out, Size count, const Tables* lut, int color) {
-    const float red = color == 9 ? .2627f : color == 12 ? .22897456f : color == 6 || color == 5 ? .299f : .2126f;
-    const float blue = color == 9 ? .0593f : color == 12 ? .07928691f : color == 6 || color == 5 ? .114f : .0722f;
+HWY_INLINE void convert(Tag d, const std::uint16_t* input, float* out, Size count, const Tables* lut, Weights c) {
     Size i = 0;
     for (; i + hn::Lanes(d) <= count; i += hn::Lanes(d)) {
-        hn::StoreU(luminance(d, input + 3 * i, lut, red, blue), d, out + i);
+        hn::StoreU(luminance(d, input + 3 * i, lut, c.red, c.blue), d, out + i);
+    }
+    const hn::CappedTag<float, 1> one;
+    for (; i < count; ++i)
+        out[i] = hn::GetLane(luminance(one, input + 3 * i, lut, c.red, c.blue));
+}
+
+// Preserve the original left-to-right sum, including across SIMD widths.
+template <class Tag>
+HWY_INLINE double add(Tag d, double total, hn::Vec<Tag> v, Size n) {
+    double lanes[4];
+    hn::StoreU(v, d, lanes);
+    for (Size i = 0; i < n; ++i)
+        total += lanes[i];
+    return total;
+}
+
+template <class Tag, class Vec>
+HWY_INLINE double squared_error(Tag d, double error, Vec a, Vec b) {
+    const auto diff = hn::PromoteTo(d, a) - hn::PromoteTo(d, b);
+    return add(d, error, diff * diff, hn::Lanes(d));
+}
+
+template <class Floats, class Doubles>
+double psnr_only(Floats f, Doubles d, const std::uint16_t* a, const std::uint16_t* b, Size count, const Tables& tables,
+                 Weights c) {
+    Size i = 0;
+    double error = 0;
+    if constexpr (hn::MaxLanes(f) > 1) {
+        const hn::Half<Floats> half;
+        for (; i + hn::Lanes(f) <= count; i += hn::Lanes(f)) {
+            const auto l = luminance(f, a + 3 * i, &tables, c.red, c.blue);
+            const auto r = luminance(f, b + 3 * i, &tables, c.red, c.blue);
+            error = squared_error(d, error, hn::LowerHalf(half, l), hn::LowerHalf(half, r));
+            error = squared_error(d, error, hn::UpperHalf(half, l), hn::UpperHalf(half, r));
+        }
     }
     const hn::CappedTag<float, 1> one;
     for (; i < count; ++i) {
-        out[i] = hn::GetLane(luminance(one, input + 3 * i, lut, red, blue));
+        const double l = hn::GetLane(luminance(one, a + 3 * i, &tables, c.red, c.blue));
+        const double r = hn::GetLane(luminance(one, b + 3 * i, &tables, c.red, c.blue));
+        error += (l - r) * (l - r);
     }
+    return error;
 }
 
 template <class Tag>
-auto sobel(Tag d, const float* center, Size stride) {
+HWY_INLINE auto sobel(Tag d, const float* center, Size stride) {
     const auto load = [&](const float* p) { return hn::LoadU(d, p); };
     const float* top = center - stride;
     const float* bottom = center + stride;
@@ -107,10 +156,13 @@ float max_gradient(Tag d, const float* image, Size w, Size h) {
 // Symmetric 11x11 Gaussian (sigma 1.5), valid windows. Store just eleven
 // rows of four moments (a, b, a² + b², ab). The first scale supplies both SSIMs.
 template <class Tag, class Load>
-auto gaussian(Tag d, Load load) {
+HWY_INLINE auto gaussian(Tag d, Load load) {
     auto sum = hn::Set(d, .26601172486179436) * load(5);
     constexpr double weight[] = {.00102838008447911, .007598758135239184, .03600077212843083, .10936068950970002,
                                  .2130055377112537};
+#if defined(__clang__)
+#pragma clang loop unroll(full)
+#endif
     for (int i = 0; i < 5; ++i)
         sum = sum + hn::Set(d, weight[i]) * (load(i) + load(10 - i));
     return sum;
@@ -119,15 +171,32 @@ auto gaussian(Tag d, Load load) {
 struct Means {
     double ssim, cs;
 };
-template <class Tag>
-Means windows(Tag d, StructuralScratch& scratch, Size w, Size h, bool three) {
+// At the first HDR scale, convert directly into two alternating rows.
+// A consumed pair of rows yields one row of the next level.
+struct Input {
+    const std::uint16_t *a, *b;
+    const Tables* tables;
+    Weights weights;
+    double* error;
+};
+
+void downsample(const float* top, const float* bottom, float* out, Size w) {
+    for (Size x = 0; x < w / 2; ++x) {
+        out[x] = ((top[2 * x] + top[2 * x + 1]) + (bottom[2 * x] + bottom[2 * x + 1])) * .25f;
+    }
+}
+
+template <bool three, bool full, bool first, class Tag, class Floats>
+Means windows(Tag d, Floats f, StructuralScratch& scratch, Size w, Size h, const Input& input, bool reduce) {
     const hn::Rebind<float, Tag> df;
     const Size lanes = hn::Lanes(d);
-    const Size stride = ((w + lanes - 1) / lanes) * lanes;
+    // Stagger row starts across cache sets even for power-of-two widths.
+    const Size stride = (w + 7) / 8 * 8 + 8;
     scratch.rows.resize(48 * stride + 8);
-    const float* a = scratch.a.data();
-    const float* b = scratch.b.data();
-    const float peak = three ? max_gradient(df, a, w, h) : 0;
+    float* a = scratch.a.data();
+    float* b = scratch.b.data();
+    const Size offset = reduce ? (w / 2) * (h / 2) : 0;
+    const float peak = three ? max_gradient(f, a, w, h) : 0;
     const double range = three ? 255 : 256;
     const auto c1 = hn::Set(d, .0001 * range * range);
     const auto c2 = hn::Set(d, .0009 * range * range);
@@ -135,14 +204,36 @@ Means windows(Tag d, StructuralScratch& scratch, Size w, Size h, bool three) {
     Size counts[3]{};
     for (Size y = 0; y < h; ++y) {
         double* row = scratch.rows.data() + (y % 11) * 4 * stride;
-        // Compute vertical moments first, then convolve horizontally.
+        const Size atRow = first ? offset + (y % 2) * w : y * w;
+        float* pa = a + atRow;
+        float* pb = b + atRow;
+        if constexpr (first) {
+            convert(f, input.a + 3 * y * w, pa, w, input.tables, input.weights);
+            convert(f, input.b + 3 * y * w, pb, w, input.tables, input.weights);
+        }
         for (Size x = 0; x < w; x += lanes) {
-            const auto l = hn::PromoteTo(d, hn::LoadU(df, a + y * w + x));
-            const auto r = hn::PromoteTo(d, hn::LoadU(df, b + y * w + x));
+            const auto l = hn::PromoteTo(d, hn::LoadU(df, pa + x));
+            const auto r = hn::PromoteTo(d, hn::LoadU(df, pb + x));
             hn::StoreU(l, d, row + x);
             hn::StoreU(r, d, row + stride + x);
             hn::StoreU(l * l + r * r, d, row + 2 * stride + x);
             hn::StoreU(l * r, d, row + 3 * stride + x);
+        }
+        if constexpr (first) {
+            if (input.error) {
+                double total = *input.error;
+                for (Size x = 0; x < w; x += lanes) {
+                    const auto diff = hn::PromoteTo(d, hn::LoadU(df, pa + x)) - hn::PromoteTo(d, hn::LoadU(df, pb + x));
+                    total = add(d, total, diff * diff, std::min(lanes, w - x));
+                }
+                *input.error = total;
+            }
+        }
+        // The moment ring now owns the original data. Only three-region
+        // classification needs to revisit pixels, and it never reduces.
+        if (reduce && y % 2) {
+            downsample(pa - w, pa, a + (y / 2) * (w / 2), w);
+            downsample(pb - w, pb, b + (y / 2) * (w / 2), w);
         }
         if (y < 10)
             continue;
@@ -161,27 +252,38 @@ Means windows(Tag d, StructuralScratch& scratch, Size w, Size h, bool three) {
             const auto m = l * l + r * r;
             const auto twice = hn::Set(d, 2) * l * r;
             const auto cs = (hn::Set(d, 2) * moment(3) - twice + c2) / (moment(2) - m + c2);
-            const auto score = (twice + c1) / (m + c1) * cs;
-            double values[4], contrasts[4];
-            hn::StoreU(score, d, values);
-            hn::StoreU(cs, d, contrasts);
-            float left[4]{}, right[4]{};
-            if (three) {
-                const Size at = (y - 5) * w + x + 5;
-                hn::StoreU(sobel(df, a + at, w), df, left);
-                hn::StoreU(sobel(df, b + at, w), df, right);
+            const Size n = std::min(lanes, w - 10 - x);
+            if constexpr (!three) {
+                if (reduce)
+                    contrast = add(d, contrast, cs, n);
             }
-            // Accumulate in raster order on every target, including scalar.
-            for (Size i = 0; i < std::min(lanes, w - 10 - x); ++i) {
-                int group = 0;
-                if (three) {
-                    group = std::max(left[i], right[i]) > peak * .0144f ? 0 : left[i] < peak * .0036f ? 1 : 2;
+            if constexpr (full) {
+                const auto score = (twice + c1) / (m + c1) * cs;
+                if constexpr (three) {
+                    const Size at = (y - 5) * w + x + 5;
+                    const auto left = sobel(df, a + at, w), right = sobel(df, b + at, w);
+                    const auto edges = hn::Gt(hn::Max(left, right), hn::Set(df, peak * .0144f));
+                    const auto smooth = hn::Lt(left, hn::Set(df, peak * .0036f));
+                    const auto groups =
+                        hn::IfThenElseZero(hn::Not(edges), hn::IfThenElse(smooth, hn::Set(df, 1), hn::Set(df, 2)));
+                    double values[4];
+                    float group[4];
+                    hn::StoreU(score, d, values);
+                    hn::StoreU(groups, df, group);
+                    for (Size i = 0; i < n; ++i) {
+                        const auto index = static_cast<unsigned>(group[i]);
+                        sums[index] += values[i];
+                        ++counts[index];
+                    }
+                } else {
+                    sums[0] = add(d, sums[0], score, n);
                 }
-                sums[group] += values[i];
-                ++counts[group];
-                contrast += contrasts[i];
             }
         }
+    }
+    if constexpr (!three) {
+        const double size = static_cast<double>((w - 10) * (h - 10));
+        return {sums[0] / size, contrast / size};
     }
     double score = 0, weights = 0;
     for (int i = 0; i < 3; ++i) {
@@ -194,80 +296,46 @@ Means windows(Tag d, StructuralScratch& scratch, Size w, Size h, bool three) {
     return {score / weights, contrast / static_cast<double>((w - 10) * (h - 10))};
 }
 
-void halve(float* p, Size w, Size h) {
-    for (Size y = 0; y < h / 2; ++y) {
-        const float* top = p + 2 * y * w;
-        for (Size x = 0; x < w / 2; ++x) {
-            p[y * (w / 2) + x] = ((top[2 * x] + top[2 * x + 1]) + (top[w + 2 * x] + top[w + 2 * x + 1])) * .25f;
-        }
-    }
-}
-
 template <class Floats, class Doubles>
 StructuralScores score(Floats f, Doubles d, const StructuralOptions& o, const std::uint16_t* a, const std::uint16_t* b,
                        Size w, Size h, StructuralScratch& s) {
     StructuralScores result;
     const Size count = w * h;
-    // For PSNR alone keep the converted pixels in L1. SSIM needs the
-    // complete planes, so reuse those when scoring multiple metrics.
-    constexpr Size tile = 2048;
-    const bool only_psnr = o.psnr && !o.three && !o.ssim && !o.multi;
-    const Size capacity = only_psnr ? std::min(tile, count) : count;
-    s.a.resize(capacity + 8);
-    s.b.resize(capacity + 8);
-    const auto prepare = [&](const Tables* lut, int color) {
-        convert(f, a, s.a.data(), count, lut, color);
-        convert(f, b, s.b.data(), count, lut, !lut && o.test_matrix ? o.test_matrix : color);
-    };
+    static const Tables tables;
+    double error = 0;
+    const Input input{a, b, &tables, Weights(o.primaries), o.psnr ? &error : nullptr};
     if (o.three) {
-        prepare(nullptr, o.matrix);
-        result.three = windows(d, s, w, h, true).ssim;
+        s.a.resize(count + 8);
+        s.b.resize(count + 8);
+        convert(f, a, s.a.data(), count, nullptr, Weights(o.matrix));
+        convert(f, b, s.b.data(), count, nullptr, Weights(o.test_matrix ? o.test_matrix : o.matrix));
+        result.three = windows<true, true, false>(d, f, s, w, h, input, false).ssim;
     }
-    if (o.psnr || o.ssim || o.multi) {
-        static const Tables tables;
-        if (!only_psnr)
-            prepare(&tables, o.primaries);
-        if (o.psnr) {
-            double error = 0;
-            const hn::Rebind<float, Doubles> df;
-            for (Size start = 0; start < count; start += capacity) {
-                const Size size = std::min(capacity, count - start);
-                if (only_psnr) {
-                    convert(f, a + start * 3, s.a.data(), size, &tables, o.primaries);
-                    convert(f, b + start * 3, s.b.data(), size, &tables, o.primaries);
-                }
-                for (Size i = 0; i < size; i += hn::Lanes(d)) {
-                    const auto diff = hn::PromoteTo(d, hn::LoadU(df, s.a.data() + i)) -
-                                      hn::PromoteTo(d, hn::LoadU(df, s.b.data() + i));
-                    double sq[4];
-                    hn::StoreU(diff * diff, d, sq);
-                    for (Size j = 0; j < std::min(size - i, hn::Lanes(d)); ++j)
-                        error += sq[j];
-                }
-            }
-            result.psnr =
-                error == 0 ? 120 : std::min(120., 10 * std::log10(65536.0 * static_cast<double>(count) / error));
+    if (o.ssim || o.multi) {
+        const Size size = (o.multi ? (w / 2) * (h / 2) : 0) + 2 * w + 8;
+        if (s.a.size() < size) {
+            s.a.resize(size);
+            s.b.resize(size);
         }
-        if (o.ssim || o.multi) {
+        const auto first = o.ssim ? windows<false, true, true>(d, f, s, w, h, input, o.multi)
+                                  : windows<false, false, true>(d, f, s, w, h, input, true);
+        if (o.ssim)
+            result.ssim = first.ssim;
+        if (o.multi) {
             constexpr double powers[] = {.0448, .2856, .3001, .2363, .1333};
-            if (o.multi)
-                result.multi = 1;
-            for (int level = 0; level < 5; ++level) {
-                const auto pair = windows(d, s, w, h, false);
-                if (!level && o.ssim)
-                    result.ssim = pair.ssim;
-                if (!o.multi)
-                    break;
-                result.multi *= std::pow(std::max(0.0, level == 4 ? pair.ssim : pair.cs), powers[level]);
-                if (level == 4)
-                    break;
-                halve(s.a.data(), w, h);
-                halve(s.b.data(), w, h);
+            result.multi = std::pow(std::max(0., first.cs), powers[0]);
+            for (int i = 1; i <= 4; ++i) {
                 w /= 2;
                 h /= 2;
+                const double term = i == 4 ? windows<false, true, false>(d, f, s, w, h, input, false).ssim
+                                           : windows<false, false, false>(d, f, s, w, h, input, true).cs;
+                result.multi *= std::pow(std::max(0., term), powers[i]);
             }
         }
-    }
+    } else if (o.psnr)
+        error = psnr_only(f, d, a, b, count, tables, input.weights);
+    if (o.psnr)
+        result.psnr = error == 0 ? 120 : std::min(120., 10 * std::log10(65536. * static_cast<double>(count) / error));
     return result;
 }
 
