@@ -178,12 +178,6 @@ struct StructuralGpu::State {
             DestroyPipelineLayout(device, pipeline_layout, nullptr);
             DestroyDescriptorPool(device, descriptors, nullptr);
             DestroyDescriptorSetLayout(device, layout, nullptr);
-            const auto release = [&](Buffer& b) {
-                if (b.mapped)
-                    UnmapMemory(device, b.memory);
-                DestroyBuffer(device, b.handle, nullptr);
-                FreeMemory(device, b.memory, nullptr);
-            };
             for (auto& b : buffers)
                 release(b);
             release(uploads);
@@ -192,6 +186,16 @@ struct StructuralGpu::State {
         }
         if (instance)
             DestroyInstance(instance, nullptr);
+    }
+    void release(Buffer& b) {
+        if (b.mapped)
+            UnmapMemory(device, b.memory);
+        DestroyBuffer(device, b.handle, nullptr);
+        FreeMemory(device, b.memory, nullptr);
+        b.handle = VK_NULL_HANDLE;
+        b.memory = VK_NULL_HANDLE;
+        b.mapped = nullptr;
+        b.size = 0;
     }
     void allocate(Buffer& buf, VkDeviceSize size, bool host, bool preferLocal = false) {
         buf.size = size;
@@ -217,6 +221,9 @@ struct StructuralGpu::State {
         }
         if (choice >= memory.memoryTypeCount)
             throw std::runtime_error("No compatible Vulkan memory");
+        if (&buf == &alternate && host &&
+            !(memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+            throw std::runtime_error("No local mapped memory for second input");
         if (&buf == &buffers[0] && host) {
             concurrent &= (memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
             name += (memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
@@ -304,10 +311,6 @@ struct StructuralGpu::State {
         if (staged)
             allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
         allocate(buffers[0], 8ull * pitch, !staged, true);
-        if (overlap) {
-            allocate(alternate, 8ull * pitch, !staged, true);
-            name += " (alternating GPU slots)";
-        }
         const bool store = options.three || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi ? (w / 2) * (h / 2) : 0)) : 8, false);
         allocate(buffers[2], 4 * (65536 + 22 * 1024 + 1), true, true);
@@ -325,6 +328,26 @@ struct StructuralGpu::State {
             partials += blocks((w >> level) - 10) * blocks((h >> level) - 10);
         allocate(buffers[3], 16ull * std::max(1u, partials), true);
         allocate(buffers[4], 4, false);
+
+        // Reserve the optional slot last. Only use it for the measured
+        // configurations, and return one RGB pair to the host reader pool.
+        const bool tuned =
+            upload == StructuralUpload::automatic && w == 3840 && h == 2160 && (concurrent || name == "Apple M1 Pro");
+        if (overlap || tuned) {
+            try {
+                allocate(alternate, 8ull * pitch, !staged, true);
+                if (tuned) {
+                    wide = concurrent;
+                    concurrent = true;
+                    pipeline = overlap = true;
+                }
+                name += " (alternating GPU slots)";
+            } catch (const std::runtime_error&) {
+                if (!tuned)
+                    throw;
+                release(alternate);
+            }
+        }
 
         std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
         for (U i = 0; i < 5; ++i)
@@ -366,7 +389,7 @@ struct StructuralGpu::State {
             check(AllocateCommandBuffers(device, &ca, transfers.data()));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
         check(CreateFence(device, &fi, nullptr, &fence));
-        // Only the transfer source changes. One fence protects the single
+        // Only the input slot changes. One fence protects the single
         // compute workspace and results shared between both command buffers.
         for (U i = 0; i < ca.commandBufferCount; ++i) {
             cmd = commands[i];

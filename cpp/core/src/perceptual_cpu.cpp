@@ -296,10 +296,14 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
                             return std::ranges::find(metrics, k) != metrics.end();
                         };
                         if (has("3ssim") || has("hdr_ssim") || has("hdr_ms_ssim")) {
-                            const auto pixels =
-                                has("3ssim") ? columns * rows
-                                             : 2 * columns + (has("hdr_ms_ssim") ? (columns / 2) * (rows / 2) : 0);
-                            bytes += 8 * (pixels + 16 + 48 * (columns + 15));
+                            const bool multi = has("hdr_ms_ssim");
+                            const auto pixels = std::max<std::size_t>(
+                                has("3ssim") ? 8 * columns : 0,
+                                2 * columns + (multi ? (columns / 2) * (structural_strip_rows / 2) : 0));
+                            bytes += 8 * (pixels + 16);
+                            // Twelve rows of four moments, reusing expired rows for output.
+                            for (unsigned i = 0; i < (multi ? 5u : 1u); ++i)
+                                bytes += 8 * 48 * ((columns >> i) + 15);
                         }
                     }
                     accounted = true;
@@ -470,8 +474,11 @@ struct InAppScoring {
     int height;
     InAppSchedule schedule;
     StructuralGpu* gpu = nullptr;
+    std::optional<StructuralOptions> borrowed;
     // Staged scoring has its own lookahead. Keep one read-ahead pair here.
-    std::size_t reader_frames() const { return gpu && gpu->pipelined() ? 2 : pipe_frames; }
+    std::size_t reader_frames() const {
+        return borrowed ? schedule.workers + 1 : gpu && gpu->pipelined() ? 2 : pipe_frames;
+    }
 };
 
 // Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
@@ -547,20 +554,20 @@ public:
 private:
     StreamReader& reader(std::size_t command) { return command == 0 ? test_ : source_; }
 
+    void keep_structural(long long number, const StructuralScores& result) {
+        std::vector<double> values;
+        values.reserve(scoring_.keys.size());
+        for (const auto& key : scoring_.keys)
+            values.push_back(key == "3ssim"      ? result.three
+                             : key == "hdr_psnr" ? result.psnr
+                             : key == "hdr_ssim" ? result.ssim
+                                                 : result.multi);
+        book_.keep(number, std::move(values));
+    }
     // The GPU queue has one owner and returns results in submission order.
     // Drain once even for an odd length or a one-frame comparison.
     void work_gpu() {
         long long completed = 0;
-        auto keep = [&](const StructuralScores& result) {
-            std::vector<double> values;
-            values.reserve(scoring_.keys.size());
-            for (const auto& key : scoring_.keys)
-                values.push_back(key == "3ssim"      ? result.three
-                                 : key == "hdr_psnr" ? result.psnr
-                                 : key == "hdr_ssim" ? result.ssim
-                                                     : result.multi);
-            book_.keep(completed++, std::move(values));
-        };
         while (!book_.stopping()) {
             std::vector<std::uint8_t>* test_frame = nullptr;
             std::vector<std::uint8_t>* source_frame = nullptr;
@@ -571,21 +578,23 @@ private:
             test_.release(test_frame);
             source_.release(source_frame);
             if (result)
-                keep(*result);
+                keep_structural(completed++, *result);
         }
         if (auto last = scoring_.gpu->drain())
-            keep(*last);
+            keep_structural(completed++, *last);
         if (completed != handed_)
             throw PerceptualRunError("Incomplete structural GPU scores");
     }
 
     void work() {
+        StructuralScratch scratch;
         std::optional<CpuPairScorer> scorer;
         try {
             if (scoring_.gpu)
                 return work_gpu();
-            scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
-                           scoring_.height, scoring_.schedule.threads);
+            if (!scoring_.borrowed)
+                scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
+                               scoring_.height, scoring_.schedule.threads);
         } catch (...) {
             fail(std::current_exception());
             return;
@@ -600,6 +609,27 @@ private:
                     return;
                 }
                 number = handed_++;
+            }
+            // Borrow the matched pair until scoring finishes. One extra
+            // pair lets the readers keep filling during the computation.
+            if (scoring_.borrowed) {
+                try {
+                    const auto result = structural_rgb48(*scoring_.borrowed, source_frame->data(), test_frame->data(),
+                                                         scoring_.width, scoring_.height, scratch);
+                    test_.release(test_frame);
+                    test_frame = nullptr;
+                    source_.release(source_frame);
+                    source_frame = nullptr;
+                    keep_structural(number, result);
+                } catch (...) {
+                    if (test_frame)
+                        test_.release(test_frame);
+                    if (source_frame)
+                        source_.release(source_frame);
+                    fail(std::current_exception());
+                    return;
+                }
+                continue;
             }
             // Copy outside the lock so another worker can pull the next pair immediately,
             // then return the pipe buffers to FFmpeg right away.
@@ -823,9 +853,10 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             fed->reset();
         }
     }
-    const bool use_vulkan = options.structural_on_gpu && std::ranges::all_of(keys, [](const auto& k) {
-                                return scorer_of(k) == MetricScorer::structural_cpu;
-                            });
+    const bool structural_only =
+        std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural_cpu; });
+    const bool use_vulkan = options.structural_on_gpu && structural_only;
+    const bool borrow = structural_only && !use_vulkan;
     const auto* progress_text = use_vulkan ? "Calculating perceptual metrics on the GPU as frames are extracted"
                                            : "Calculating perceptual metrics on the CPU as frames are extracted";
     const long long expected = expected_frames(source, distorted, range);
@@ -838,7 +869,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     // Subtract RGB pipe buffers and GPU feed frame pools (up to 3 B/px for 4:2:0, 6 B/px for 4:4:4)
     // from available RAM before sizing worker count.
     std::optional<unsigned long long> free_memory = platform::available_memory();
-    unsigned long long pipes = 2 * pipe_frames * rgb48_bytes(width, height);
+    // The CPU worker estimate already includes one pair per worker.
+    unsigned long long pipes = 2 * (borrow ? 1 : pipe_frames) * rgb48_bytes(width, height);
     for (const auto& [info, accel] : {std::pair{&source, gpu_feed.source}, std::pair{&distorted, gpu_feed.distorted}}) {
         if (accel) {
             const unsigned long long pixel_bytes = downloads_from_gpu(info->pix_fmt, info->width, info->height) ? 3 : 6;
@@ -851,14 +883,14 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     }
     std::unique_ptr<StructuralGpu> gpu;
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
+    const auto has = [&](std::string_view key) { return std::ranges::find(keys, key) != keys.end(); };
+    StructuralOptions config{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
+                             has("hdr_ms_ssim"),     source_colour.primaries, source_colour.matrix,
+                             distorted_colour.matrix};
     if (use_vulkan) {
         const auto device = chosen_vulkan_device(vulkan_devices());
         if (!device)
             throw PerceptualRunError("No Vulkan device for structural scoring");
-        const auto has = [&](std::string_view key) { return std::ranges::find(keys, key) != keys.end(); };
-        StructuralOptions config{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
-                                 has("hdr_ms_ssim"),     source_colour.primaries, source_colour.matrix,
-                                 distorted_colour.matrix};
         // free_memory already excludes three RGB pairs. Overlapping transfers
         // retains one additional pair, so leave room for the decoder and OS.
         const bool tight = free_memory && *free_memory < 2ull * rgb48_bytes(width, height) + (256ull << 20);
@@ -873,7 +905,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
                     (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
                     " threads each");
-    const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule, gpu.get()};
+    const InAppScoring scoring{keys,   source_colour, distorted_colour, width,
+                               height, schedule,      gpu.get(),        borrow ? std::optional(config) : std::nullopt};
     const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
     const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
 

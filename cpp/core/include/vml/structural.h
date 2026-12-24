@@ -16,7 +16,8 @@ struct StructuralOptions {
 struct StructuralScores {
     double three = 0, psnr = 0, ssim = 0, multi = 0;
 };
-// One scratch buffer per worker. Pyramid levels overwrite their consumed parents.
+// Each worker reduces one strip in place and keeps a moment ring per scale.
+inline constexpr std::size_t structural_strip_rows = 128;
 struct StructuralScratch {
     std::vector<float> a, b;
     std::vector<double> rows;
@@ -24,6 +25,9 @@ struct StructuralScratch {
 StructuralScores structural_scores(const StructuralOptions& options, const std::uint16_t* source,
                                    const std::uint16_t* test, std::size_t width, std::size_t height,
                                    StructuralScratch& scratch, bool scalar = false);
+StructuralScores structural_rgb48(const StructuralOptions& options, const std::uint8_t* source,
+                                  const std::uint8_t* test, std::size_t width, std::size_t height,
+                                  StructuralScratch& scratch, bool scalar = false);
 float pu21_luminance(float nits);
 const char* structural_target();
 }  // namespace vml
