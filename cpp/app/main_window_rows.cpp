@@ -194,6 +194,7 @@ void MainWindow::on_add_distorted() {
         chosen.push_back(path_of(path));
     }
     add_test_videos(chosen);
+    show_metrics_hint();
 }
 
 void MainWindow::on_files_dropped_on_table(const QStringList& paths) {
@@ -204,6 +205,7 @@ void MainWindow::on_files_dropped_on_table(const QStringList& paths) {
     if (!videos.empty()) {
         remember_video_dir("test", videos.front());
         add_test_videos(videos);
+        show_metrics_hint();
     }
 }
 

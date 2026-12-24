@@ -3,6 +3,7 @@
 #include "theme.h"
 #include "widgets.h"
 
+#include <QAbstractButton>
 #include <QAccessible>
 #include <QEvent>
 #include <QFont>
@@ -11,6 +12,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -36,7 +38,7 @@ constexpr int arrow = 7;     // Pointer triangle height
 constexpr int radius = 6;    // Card corner radius
 constexpr int pad_x = 14;    // Horizontal card padding
 constexpr int pad_y = 12;    // Vertical card padding
-constexpr int icon = 16;     // Alert icon diameter
+constexpr int icon = 16;     // Sign diameter
 constexpr int icon_gap = 8;  // Gap between icon and text
 
 QColor modern(const char* name) { return theme::modern_colour(name, theme::is_dark()); }
@@ -127,8 +129,8 @@ private:
 
 }  // namespace
 
-Callout::Callout(QWidget* anchor, const QString& title, const QString& text, std::optional<Action> action)
-    : PopupPanel(anchor->window()), anchor_(anchor) {
+Callout::Callout(QWidget* anchor, const QString& title, const QString& text, std::optional<Action> action, Sign sign)
+    : PopupPanel(anchor->window()), anchor_(anchor), sign_(sign) {
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_TranslucentBackground);  // Allows arrow and custom shadow outside card bounds
     setWindowFlag(Qt::FramelessWindowHint);
@@ -183,11 +185,11 @@ Callout::Callout(QWidget* anchor, const QString& title, const QString& text, std
 }
 
 Callout* Callout::open(QWidget* anchor, const QString& title, const QString& text, std::optional<Action> action,
-                       std::vector<Outlined> outlined) {
+                       std::vector<Outlined> outlined, Sign sign) {
     if (Callout* last = open_callout()) {
         last->close();
     }
-    auto* callout = new Callout(anchor, title, text, std::move(action));
+    auto* callout = new Callout(anchor, title, text, std::move(action), sign);
     open_callout() = callout;
     // Outline the anchor slightly outside its border, and related controls outside (or inside sub-rects).
     callout->outlines_.emplace_back(new OutlineMark(anchor, {}, theme::scaled(1)));
@@ -259,8 +261,12 @@ void Callout::place() {
         at.setY(anchor_at.y() + anchor_->height() + gap - margin);
     }
     if (room.isValid()) {
+        // Inside the window's right edge too, shadow and all, for an anchor near it.
+        const QWidget* window = anchor_->window();
+        const int window_right = window->mapToGlobal(window->rect().bottomRight()).x();
         const int leftmost = room.left() - margin;
-        at.setX(std::clamp(at.x(), leftmost, std::max(leftmost, room.right() + 1 + margin - width())));
+        const int rightmost = std::min(room.right() + margin, window_right) + 1 - width();
+        at.setX(std::clamp(at.x(), leftmost, std::max(leftmost, rightmost)));
     }
     // Aim the arrow near the anchor's leading edge, clamped to the card's straight edge.
     const int point = anchor_at.x() + std::min(anchor_->width() / 2, theme::scaled(36)) - at.x();
@@ -310,18 +316,27 @@ void Callout::paintEvent(QPaintEvent* /*event*/) {
     painter.setPen(QPen(modern("border_strong"), 1));
     painter.setBrush(modern("raised"));
     painter.drawPath(card);
-    // Accent-coloured "!" circle icon beside the first title line.
+    paint_sign(painter);
+}
+
+// Accent-coloured "!" or "i" in a circle beside the first title line.
+void Callout::paint_sign(QPainter& painter) const {
     const QColor accent = theme::accent_shown();
     const qreal size = theme::scaled(icon);
     const qreal line_height = title_->fontMetrics().height();
-    const QRectF ring(margin + theme::scaled(pad_x), title_->geometry().top() + (line_height - size) / 2, size, size);
+    const QRectF ring(theme::scaled(shadow) + theme::scaled(pad_x),
+                      title_->geometry().top() + (line_height - size) / 2, size, size);
     const qreal stroke = std::max(1.5, size / 10.5);
     painter.setPen(QPen(accent, stroke, Qt::SolidLine, Qt::RoundCap));
     painter.setBrush(Qt::NoBrush);
     painter.drawEllipse(ring.adjusted(stroke / 2 + 0.5, stroke / 2 + 0.5, -stroke / 2 - 0.5, -stroke / 2 - 0.5));
     const qreal cx = ring.center().x();
-    painter.drawLine(QPointF(cx, ring.top() + size * 0.28), QPointF(cx, ring.top() + size * 0.56));
-    painter.drawPoint(QPointF(cx, ring.top() + size * 0.71));
+    // The "i" is the "!" upside down.
+    const auto at_height = [&](double share) {
+        return QPointF(cx, ring.top() + size * (sign_ == Sign::information ? 1.0 - share : share));
+    };
+    painter.drawLine(at_height(0.28), at_height(0.56));
+    painter.drawPoint(at_height(0.71));
 }
 
 void Callout::changeEvent(QEvent* event) {
@@ -350,6 +365,14 @@ void Callout::keyPressEvent(QKeyEvent* event) {
         return;
     }
     PopupPanel::keyPressEvent(event);
+}
+
+void Callout::mousePressEvent(QMouseEvent* event) {
+    const bool on_anchor = takes_press_on(anchor_, *event);
+    PopupPanel::mousePressEvent(event);  // Closes on a press outside.
+    if (auto* button = qobject_cast<QAbstractButton*>(anchor_.data()); on_anchor && button != nullptr) {
+        QTimer::singleShot(0, button, &QAbstractButton::click);  // Once closed: it may open a panel of its own.
+    }
 }
 
 }  // namespace vml::app

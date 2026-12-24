@@ -96,18 +96,23 @@ void PopupPanel::hideEvent(QHideEvent* event) {
     hold_anchor_down(false);
 }
 
-void PopupPanel::mousePressEvent(QMouseEvent* event) {
-    // Suppress mouse replay when clicking the anchor button to close the popup.
+bool PopupPanel::takes_press_on(QWidget* control, const QMouseEvent& event) {
+    if (control == nullptr || rect().contains(event.position().toPoint())) {
+        return false;
+    }
+    const QPoint at = control->mapFromGlobal(event.globalPosition().toPoint());
+    const bool on_control = control->isVisible() && control->rect().contains(at);
     // On Windows Qt 6.12, WA_NoMouseReplay can still replay after a prior Esc-close,
     // so also record the event timestamp for ClosingPressFilter to swallow.
-    if (anchor_ != nullptr && !rect().contains(event->position().toPoint())) {
-        const QPoint at = anchor_->mapFromGlobal(event->globalPosition().toPoint());
-        const bool on_anchor = anchor_->isVisible() && anchor_->rect().contains(at);
-        setAttribute(Qt::WA_NoMouseReplay, on_anchor);
-        if (on_anchor) {
-            anchor_->setProperty(closing_press, QVariant::fromValue<qulonglong>(event->timestamp()));
-        }
+    setAttribute(Qt::WA_NoMouseReplay, on_control);
+    if (on_control) {
+        control->setProperty(closing_press, QVariant::fromValue<qulonglong>(event.timestamp()));
     }
+    return on_control;
+}
+
+void PopupPanel::mousePressEvent(QMouseEvent* event) {
+    takes_press_on(anchor_, *event);  // A press on the anchor button only closes the popup.
     QFrame::mousePressEvent(event);
 }
 

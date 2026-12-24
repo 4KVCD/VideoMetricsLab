@@ -164,6 +164,8 @@ struct Settings {
     std::string skipped_update_version;
     // Last update notice already auto-opened ("<version> <kind>"), shown once.
     std::string opened_update_notice;
+    // The one-time hint at Add/remove metrics was shown, or the user has changed the shown metrics.
+    bool metrics_hint_shown = false;
     std::string language;
     std::string theme;
     // Custom accent color ("#rrggbb"), or "" for system accent.

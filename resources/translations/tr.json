@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Hesaplanacak videoları ilk sütunda işaretleyin.",
     "Check all": "Tümünü işaretle",
     "{name} has no metrics chosen": "{name} için metrik seçilmedi",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "Gizli metrikler: {metrics}. İstediklerinizi göstermek için “{button}” düğmesine tıklayın.",
+    "YUV versions of {metrics}": "YUV sürümleri ({metrics})",
+    "Got it": "Anladım",
     "Choose its metrics, or uncheck it to calculate the others.": "Metriklerini seçin veya diğerlerini hesaplamak için işaretini kaldırın.",
     "No smaller size to test": "Test edilecek daha küçük boyut yok",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Bu referans zaten en küçük çözünürlük testi kadar küçük ({width} piksel genişliğinde).",
@@ -2021,6 +2024,10 @@
     "{shown} of {count} shown": [
       "{count} içinden {shown} gösteriliyor",
       "{count} içinden {shown} gösteriliyor"
+    ],
+    "{count} more metric is available": [
+      "{count} metrik daha var",
+      "{count} metrik daha var"
     ],
     "Runs shorter than {count} frame are left out.": [
       "{count} kareden kısa diziler dışarıda bırakılır.",

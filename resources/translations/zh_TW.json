@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "請在第一欄勾選要計算的影片。",
     "Check all": "全部勾選",
     "{name} has no metrics chosen": "{name} 沒有選取指標",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "{metrics}已隱藏。按一下「{button}」即可顯示需要的指標。",
+    "YUV versions of {metrics}": "{metrics}的 YUV 版本",
+    "Got it": "知道了",
     "Choose its metrics, or uncheck it to calculate the others.": "請為它選取指標，或取消勾選以計算其他影片。",
     "No smaller size to test": "沒有更小的尺寸可測試",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "此參考影片已與最小的解析度測試一樣小（寬 {width} 像素）。",
@@ -1989,6 +1992,9 @@
     ],
     "{shown} of {count} shown": [
       "已顯示 {shown}/{count} 個"
+    ],
+    "{count} more metric is available": [
+      "還有 {count} 個指標可用"
     ],
     "Runs shorter than {count} frame are left out.": [
       "短於 {count} 影格的連續段不計入。"

@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Đánh dấu các video cần tính, ở cột đầu tiên.",
     "Check all": "Đánh dấu tất cả",
     "{name} has no metrics chosen": "{name} chưa chọn chỉ số nào",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "{metrics} đang bị ẩn. Nhấp {button} để hiện các chỉ số bạn muốn.",
+    "YUV versions of {metrics}": "phiên bản YUV của {metrics}",
+    "Got it": "Đã hiểu",
     "Choose its metrics, or uncheck it to calculate the others.": "Chọn chỉ số cho nó, hoặc bỏ đánh dấu để tính các video khác.",
     "No smaller size to test": "Không có kích thước nhỏ hơn để thử",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Video tham chiếu này đã nhỏ bằng phép thử độ phân giải nhỏ nhất (rộng {width} pixel).",
@@ -1989,6 +1992,9 @@
     ],
     "{shown} of {count} shown": [
       "Đang hiện {shown} trên {count}"
+    ],
+    "{count} more metric is available": [
+      "Còn {count} chỉ số khác"
     ],
     "Runs shorter than {count} frame are left out.": [
       "Các chuỗi ngắn hơn {count} khung hình bị bỏ qua."

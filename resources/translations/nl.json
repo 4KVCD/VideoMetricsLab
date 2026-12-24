@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Vink in de eerste kolom de video's aan die berekend moeten worden.",
     "Check all": "Alles aanvinken",
     "{name} has no metrics chosen": "{name} heeft geen metrieken gekozen",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "{metrics} zijn verborgen. Klik op {button} om te tonen welke u wilt.",
+    "YUV versions of {metrics}": "YUV-versies van {metrics}",
+    "Got it": "Begrepen",
     "Choose its metrics, or uncheck it to calculate the others.": "Kies de metrieken ervan, of vink hem uit om de andere te berekenen.",
     "No smaller size to test": "Geen kleiner formaat om te testen",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Deze referentie is al zo klein als de kleinste resolutietest ({width} pixels breed).",
@@ -2021,6 +2024,10 @@
     "{shown} of {count} shown": [
       "{shown} van {count} getoond",
       "{shown} van {count} getoond"
+    ],
+    "{count} more metric is available": [
+      "Er is nog {count} metriek beschikbaar",
+      "Er zijn nog {count} metrieken beschikbaar"
     ],
     "Runs shorter than {count} frame are left out.": [
       "Reeksen korter dan {count} frame worden weggelaten.",

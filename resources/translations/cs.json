@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Zaškrtněte videa k výpočtu v prvním sloupci.",
     "Check all": "Zaškrtnout vše",
     "{name} has no metrics chosen": "{name} nemá zvolené žádné metriky",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "Skryté: {metrics}. Klikněte na {button} a zobrazte ty, které chcete.",
+    "YUV versions of {metrics}": "verze YUV metrik {metrics}",
+    "Got it": "Rozumím",
     "Choose its metrics, or uncheck it to calculate the others.": "Zvolte jeho metriky, nebo zrušte jeho zaškrtnutí a spočítejte ostatní.",
     "No smaller size to test": "Žádná menší velikost k testu",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Tato reference je už stejně malá jako nejmenší test rozlišení (široký {width} pixelů).",
@@ -2053,6 +2056,11 @@
       "zobrazeno {shown} z {count}",
       "zobrazeno {shown} z {count}",
       "zobrazeno {shown} z {count}"
+    ],
+    "{count} more metric is available": [
+      "K dispozici je {count} další metrika",
+      "K dispozici jsou {count} další metriky",
+      "K dispozici je {count} dalších metrik"
     ],
     "Runs shorter than {count} frame are left out.": [
       "Úseky kratší než {count} snímek se vynechávají.",

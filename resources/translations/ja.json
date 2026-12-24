@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "計算する動画に、最初の列でチェックを入れてください。",
     "Check all": "すべてチェック",
     "{name} has no metrics chosen": "{name} に指標が選ばれていません",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "{metrics}は非表示になっています。［{button}］をクリックすると、必要な指標を表示できます。",
+    "YUV versions of {metrics}": "{metrics} の YUV 版",
+    "Got it": "わかりました",
     "Choose its metrics, or uncheck it to calculate the others.": "指標を選ぶか、チェックを外して他の動画を計算してください。",
     "No smaller size to test": "テストできる小さいサイズがありません",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "この参照動画は、すでに最小の解像度テスト (幅 {width} ピクセル) と同じ小ささです。",
@@ -1989,6 +1992,9 @@
     ],
     "{shown} of {count} shown": [
       "{count} 個中 {shown} 個を表示"
+    ],
+    "{count} more metric is available": [
+      "ほかに {count} 個の指標が使えます"
     ],
     "Runs shorter than {count} frame are left out.": [
       "{count} フレーム未満の連続は除外されます。"

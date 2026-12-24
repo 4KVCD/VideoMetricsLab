@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Jelölje be az első oszlopban a kiszámolandó videókat.",
     "Check all": "Összes bejelölése",
     "{name} has no metrics chosen": "{name}: nincs kiválasztott metrika",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "Rejtett metrikák: {metrics}. Kattintson a(z) „{button}” gombra a kívántak megjelenítéséhez.",
+    "YUV versions of {metrics}": "YUV-változatok ({metrics})",
+    "Got it": "Értem",
     "Choose its metrics, or uncheck it to calculate the others.": "Válasszon hozzá metrikákat, vagy törölje a jelölését a többi kiszámításához.",
     "No smaller size to test": "Nincs kisebb méret a teszthez",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Ez a referencia már olyan kicsi, mint a legkisebb felbontásteszt ({width} képpont széles).",
@@ -2021,6 +2024,10 @@
     "{shown} of {count} shown": [
       "{shown}/{count} látható",
       "{shown}/{count} látható"
+    ],
+    "{count} more metric is available": [
+      "További {count} metrika érhető el",
+      "További {count} metrika érhető el"
     ],
     "Runs shorter than {count} frame are left out.": [
       "A(z) {count} képkockánál rövidebb szakaszok kimaradnak.",

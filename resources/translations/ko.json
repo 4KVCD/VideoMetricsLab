@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "첫 번째 열에서 계산할 영상을 체크하세요.",
     "Check all": "모두 체크",
     "{name} has no metrics chosen": "{name}에 선택된 지표가 없습니다",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "숨겨진 지표: {metrics}. {button}를 클릭하면 원하는 지표를 표시할 수 있습니다.",
+    "YUV versions of {metrics}": "{metrics}의 YUV 버전",
+    "Got it": "알겠습니다",
     "Choose its metrics, or uncheck it to calculate the others.": "지표를 선택하거나, 체크를 해제하고 나머지를 계산하세요.",
     "No smaller size to test": "테스트할 더 작은 크기가 없습니다",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "이 참조 영상은 이미 가장 작은 해상도 테스트(너비 {width}픽셀)만큼 작습니다.",
@@ -1989,6 +1992,9 @@
     ],
     "{shown} of {count} shown": [
       "{count}개 중 {shown}개 표시"
+    ],
+    "{count} more metric is available": [
+      "지표 {count}개를 더 사용할 수 있습니다"
     ],
     "Runs shorter than {count} frame are left out.": [
       "{count}프레임보다 짧은 구간은 제외됩니다."

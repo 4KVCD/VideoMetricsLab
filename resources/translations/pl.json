@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Zaznacz wideo do policzenia w pierwszej kolumnie.",
     "Check all": "Zaznacz wszystkie",
     "{name} has no metrics chosen": "{name} nie ma wybranych metryk",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "Ukryte: {metrics}. Kliknij {button}, aby pokazać te, które chcesz.",
+    "YUV versions of {metrics}": "wersje YUV metryk {metrics}",
+    "Got it": "Rozumiem",
     "Choose its metrics, or uncheck it to calculate the others.": "Wybierz jego metryki albo odznacz je, aby policzyć pozostałe.",
     "No smaller size to test": "Brak mniejszego rozmiaru do testu",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Ta referencja jest już tak mała jak najmniejszy test rozdzielczości ({width} pikseli szerokości).",
@@ -2053,6 +2056,11 @@
       "Pokazane: {shown} z {count}",
       "Pokazane: {shown} z {count}",
       "Pokazane: {shown} z {count}"
+    ],
+    "{count} more metric is available": [
+      "Dostępna jest jeszcze {count} metryka",
+      "Dostępne są jeszcze {count} metryki",
+      "Dostępnych jest jeszcze {count} metryk"
     ],
     "Runs shorter than {count} frame are left out.": [
       "Serie krótsze niż {count} klatka są pomijane.",

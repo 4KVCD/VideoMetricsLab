@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Centang video yang akan dihitung, di kolom pertama.",
     "Check all": "Centang semua",
     "{name} has no metrics chosen": "{name} tidak punya metrik yang dipilih",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "{metrics} disembunyikan. Klik {button} untuk menampilkan yang Anda inginkan.",
+    "YUV versions of {metrics}": "versi YUV dari {metrics}",
+    "Got it": "Mengerti",
     "Choose its metrics, or uncheck it to calculate the others.": "Pilih metriknya, atau hapus centangnya untuk menghitung yang lain.",
     "No smaller size to test": "Tidak ada ukuran lebih kecil untuk diuji",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Referensi ini sudah sekecil uji resolusi terkecil (lebar {width} piksel).",
@@ -1989,6 +1992,9 @@
     ],
     "{shown} of {count} shown": [
       "{shown} dari {count} ditampilkan"
+    ],
+    "{count} more metric is available": [
+      "{count} metrik lain tersedia"
     ],
     "Runs shorter than {count} frame are left out.": [
       "Rangkaian yang lebih pendek dari {count} frame tidak disertakan."

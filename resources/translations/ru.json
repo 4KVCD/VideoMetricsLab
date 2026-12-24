@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "Отметьте видео для вычисления в первом столбце.",
     "Check all": "Отметить все",
     "{name} has no metrics chosen": "Для {name} не выбраны метрики",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "Скрыты: {metrics}. Нажмите «{button}», чтобы показать нужные.",
+    "YUV versions of {metrics}": "YUV-версии {metrics}",
+    "Got it": "Понятно",
     "Choose its metrics, or uncheck it to calculate the others.": "Выберите для него метрики или снимите с него отметку, чтобы вычислить остальные.",
     "No smaller size to test": "Нет меньшего размера для теста",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Этот эталон уже так же мал, как самый маленький тест разрешения (ширина {width} пикселей).",
@@ -2053,6 +2056,11 @@
       "Показано {shown} из {count}",
       "Показано {shown} из {count}",
       "Показано {shown} из {count}"
+    ],
+    "{count} more metric is available": [
+      "Доступна ещё {count} метрика",
+      "Доступны ещё {count} метрики",
+      "Доступно ещё {count} метрик"
     ],
     "Runs shorter than {count} frame are left out.": [
       "Серии короче {count} кадра не учитываются.",

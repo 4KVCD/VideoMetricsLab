@@ -120,6 +120,15 @@ TEST(Callout, SaysWhyOverTheAnchorAndClosesOnItsButtonEscOrAClickElsewhere) {
     EXPECT_EQ(Callout::current(), nullptr);
     EXPECT_EQ(fixed, 1);
 
+    // A press on the anchor: closed, and the anchor clicked, once.
+    QSignalSpy clicked(anchor, &QPushButton::clicked);
+    callout = Callout::open(anchor, "Title", "Text.");
+    QTest::mouseClick(callout, Qt::LeftButton, {},
+                      callout->mapFromGlobal(anchor->mapToGlobal(anchor->rect().center())));
+    settle();
+    EXPECT_EQ(Callout::current(), nullptr);
+    EXPECT_EQ(clicked.count(), 1);
+
     // A new one closes the last.
     Callout* first = Callout::open(anchor, "First", "Text.");
     QPointer<Callout> held(first);
@@ -219,6 +228,13 @@ protected:
     static QPushButton* resolution_test_button() { return window_->add_resample_button_; }
     static QPushButton* add_files_button() { return window_->add_files_button_; }
     static QPushButton* metrics_button() { return window_->metrics_button_; }
+    static std::set<std::string> hidden_metrics() { return window_->hidden_metrics_; }
+    static void set_hidden_metrics(const std::set<std::string>& hidden) { window_->hidden_metrics_ = hidden; }
+    static void hint_not_shown_yet() {
+        window_->settings_.metrics_hint_shown = false;
+        window_->settings_changed();
+    }
+    static void drop_videos(const QStringList& paths) { window_->on_files_dropped_on_table(paths); }
     static QWidget* reference_box() { return window_->source_edit_; }
     static QWidget* table() { return window_->videos_->table().viewport(); }
     static QComboBox* scale_combo() { return window_->options_panel_->scale_direction_combo; }
@@ -554,6 +570,45 @@ TEST_F(CantStartTest, AVideoWithoutMetricsIsNamedWithAddRemoveMetrics) {
     EXPECT_EQ(pressed.count(), 0);  // not under the callout
     settle();
     EXPECT_EQ(pressed.count(), 1);
+}
+
+// The first test videos added by a user with the metrics hidden at first
+// still hidden: one hint at Add/remove metrics, with their number and names,
+// and never again. None where the user has shown one of them.
+TEST_F(CantStartTest, TheFirstVideosAddedSayOnceThatMoreMetricsAreHidden) {
+    const std::set<std::string> hidden = hidden_metrics();
+    ASSERT_FALSE(hidden.empty());
+    hint_not_shown_yet();
+    std::set<std::string> one_shown = hidden;
+    one_shown.erase(metrics_hidden_at_first().front());
+    set_hidden_metrics(one_shown);
+    drop_videos({"a.mkv"});
+    EXPECT_EQ(Callout::current(), nullptr);
+
+    set_hidden_metrics(hidden);
+    drop_videos({"b.mkv"});
+    Callout* callout = Callout::current();
+    ASSERT_NE(callout, nullptr);
+    EXPECT_EQ(callout->title(), QString("%1 more metrics are available").arg(hidden.size()));
+    for (const std::string& key : hidden) {
+        const QString name = QString::fromUtf8(metric_definition(key).short_label).section(" YUV", 0, 0);
+        EXPECT_TRUE(callout->text().contains(name)) << key;
+    }
+    EXPECT_EQ(callout->text().section("YUV versions of ", 1).count("PSNR"), 1);  // which has two YUV metrics
+    const std::vector<QWidget*> marks = callout->outlines();
+    ASSERT_EQ(marks.size(), 1U);
+    EXPECT_TRUE(edges(marks[0], metrics_button()));
+    const QRect inside(window_->mapToGlobal(QPoint(0, 0)), window_->size());
+    EXPECT_LE(callout->geometry().right(), inside.right());
+    ASSERT_NE(callout->action_button(), nullptr);
+    EXPECT_EQ(callout->action_button()->text(), "Got it");
+    callout->action_button()->click();
+    settle();
+    EXPECT_EQ(Callout::current(), nullptr);
+    EXPECT_TRUE(saved_settings().metrics_hint_shown);
+
+    drop_videos({"c.mkv"});
+    EXPECT_EQ(Callout::current(), nullptr);
 }
 
 // A reference no smaller size can be made of: said over Add resolution

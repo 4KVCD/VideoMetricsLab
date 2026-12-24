@@ -118,6 +118,7 @@ constexpr KeyedField saved_fields[] = {
     {"mouse_bindings", JsonObject{&Settings::mouse_bindings_json}},
     {"skipped_update_version", &Settings::skipped_update_version},
     {"opened_update_notice", &Settings::opened_update_notice},
+    {"metrics_hint_shown", &Settings::metrics_hint_shown},
     {"language", &Settings::language},
     {"theme", &Settings::theme},
     {"accent_colour", &Settings::accent_colour},

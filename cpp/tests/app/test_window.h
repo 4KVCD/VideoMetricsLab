@@ -84,8 +84,9 @@ protected:
 
     // `size`: not given, the window's own. `tools`: not valid, the window
     // checks for FFmpeg itself.
-    static void make_window(const Settings& settings, QSize size = {},
-                            std::future<ToolsStatus> tools = tools_found()) {
+    // The one-time hint at Add/remove metrics counts as shown: it would take the keys.
+    static void make_window(Settings settings, QSize size = {}, std::future<ToolsStatus> tools = tools_found()) {
+        settings.metrics_hint_shown = true;
         std::ifstream file(Settings::file(), std::ios::binary);
         settings_file_ = file ? std::optional(std::string(std::istreambuf_iterator<char>(file), {})) : std::nullopt;
         window_ = new MainWindow(settings, test_session(), std::move(tools));

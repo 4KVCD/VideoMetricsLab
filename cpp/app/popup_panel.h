@@ -41,6 +41,9 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
+    // Whether `event`, a press outside this panel, is on `control`. If so, Qt is kept from passing it on to it.
+    bool takes_press_on(QWidget* control, const QMouseEvent& event);
+
 private:
     void hold_anchor_down(bool down);
 

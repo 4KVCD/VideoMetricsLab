@@ -5,17 +5,57 @@
 #include <QLabel>
 #include <QPushButton>
 
+#include <algorithm>
 #include <numeric>
 #include <utility>
 
+#include "callout.h"
+#include "i18n.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "run_status.h"
 #include "options_panel.h"
 #include "settings_panel.h"
+#include "window_helpers.h"
 #include "vml/metrics.h"
 
 namespace vml::app {
+
+namespace {
+
+// "A", "A and B" or "A, B and C".
+QString joined_names(const QStringList& names) {
+    if (names.size() < 2) {
+        return names.join(QString());
+    }
+    return app::tr("{first} and {second}",
+                   {{"first", names.sliced(0, names.size() - 1).join(QStringLiteral(", "))}, {"second", names.last()}});
+}
+
+// Names of the metrics `keys`, in registry order with the YUV ones gathered at the end: "MS-SSIM, CAMBI and
+// YUV versions of PSNR and VMAF".
+QString metric_names(const std::set<std::string>& keys) {
+    QStringList names;
+    QStringList yuv_names;
+    for (const MetricDefinition& metric : metrics()) {
+        if (!keys.contains(std::string(metric.key))) {
+            continue;
+        }
+        const QString label = qt_text(metric.short_label);
+        const qsizetype yuv_at = label.indexOf(QStringLiteral(" YUV"));
+        if (yuv_at < 0) {
+            names.append(label);
+        } else if (const QString name = label.left(yuv_at); !yuv_names.contains(name)) {  // PSNR YUV has two forms.
+            yuv_names.append(name);
+        }
+    }
+    if (!yuv_names.isEmpty()) {
+        names.append(app::tr("YUV versions of {metrics}", {{"metrics", joined_names(yuv_names)}}));
+    }
+    return joined_names(names);
+}
+
+}  // namespace
 
 // ------------------------------------------------------------------ Metrics
 
@@ -104,6 +144,7 @@ void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
         }
     }
     hidden_metrics_ = std::move(hidden);
+    settings_.metrics_hint_shown = true;  // The user has found the list the hint points at.
     settings_changed();
     apply_metric_visibility();
     status_->check_ticks_soon();  // Hidden metrics are excluded from runs.
@@ -128,6 +169,24 @@ void MainWindow::refresh_shown_metrics(bool more_shown) {
         // Reload saved scores so newly unhidden metrics populate immediately.
         reload_saved_scores(every_row);
     }
+}
+
+void MainWindow::show_metrics_hint() {
+    const std::vector<std::string> hidden_at_first = metrics_hidden_at_first();
+    const bool all_still_hidden = std::ranges::all_of(
+        hidden_at_first, [this](const std::string& key) { return hidden_metrics_.contains(key); });
+    if (settings_.metrics_hint_shown || !all_still_hidden || run_active_ || !metrics_button_->isVisible()) {
+        return;
+    }
+    settings_.metrics_hint_shown = true;
+    settings_changed();
+    activateWindow();  // After a drop the app dragged from is still active, and would get the hint's keys.
+    Callout::open(metrics_button_,
+                  app::ntr("{count} more metric is available", "{count} more metrics are available",
+                           static_cast<long long>(hidden_metrics_.size())),
+                  app::tr("{metrics} are hidden. Click {button} to show the ones you want.",
+                          {{"metrics", metric_names(hidden_metrics_)}, {"button", metrics_button_->text()}}),
+                  Callout::Action{app::tr("Got it")}, {}, Callout::Sign::information);
 }
 
 void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column, bool checked, bool set_default) {

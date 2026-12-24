@@ -406,6 +406,8 @@ private:
     void on_metrics_shown_changed(const std::set<std::string>& shown);
     void on_yuv_planes_toggled(bool shown);
     void refresh_shown_metrics(bool more_shown);
+    // Tells a user who adds test videos, once, that more metrics can be shown.
+    void show_metrics_hint();
     void apply_metric_selection(const std::vector<int>& rows, int column, bool checked, bool set_default);
     void on_metric_ticked(int row, int column, bool checked);
     void on_metric_column_toggled(int column, bool checked);

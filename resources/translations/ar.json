@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "حدّد مقاطع الفيديو المراد حسابها في العمود الأول.",
     "Check all": "تحديد الكل",
     "{name} has no metrics chosen": "لم تُختر مقاييس لـ {name}",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "المقاييس المخفية: {metrics}. انقر «{button}» لإظهار ما تريده منها.",
+    "YUV versions of {metrics}": "إصدارات YUV من {metrics}",
+    "Got it": "فهمت",
     "Choose its metrics, or uncheck it to calculate the others.": "اختر مقاييسه، أو ألغِ تحديده لحساب البقية.",
     "No smaller size to test": "لا حجم أصغر للاختبار",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "هذا المرجع صغير بالفعل بقدر أصغر اختبار دقة (عرضه {width} بكسل).",
@@ -2149,6 +2152,14 @@
       "الظاهرة: {shown} من {count}",
       "الظاهرة: {shown} من {count}",
       "الظاهرة: {shown} من {count}"
+    ],
+    "{count} more metric is available": [
+      "مقاييس أخرى متاحة: {count}",
+      "مقاييس أخرى متاحة: {count}",
+      "مقاييس أخرى متاحة: {count}",
+      "مقاييس أخرى متاحة: {count}",
+      "مقاييس أخرى متاحة: {count}",
+      "مقاييس أخرى متاحة: {count}"
     ],
     "Runs shorter than {count} frame are left out.": [
       "تُستبعد السلاسل الأقصر من {count} إطار.",

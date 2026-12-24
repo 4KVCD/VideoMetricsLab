@@ -1565,6 +1565,9 @@
     "Check the videos to calculate, in the first column.": "ทำเครื่องหมายวิดีโอที่จะคำนวณในคอลัมน์แรก",
     "Check all": "ทำเครื่องหมายทั้งหมด",
     "{name} has no metrics chosen": "{name} ยังไม่ได้เลือกเมตริก",
+    "{metrics} are hidden. Click {button} to show the ones you want.": "{metrics} ถูกซ่อนอยู่ คลิก {button} เพื่อแสดงเมตริกที่คุณต้องการ",
+    "YUV versions of {metrics}": "เวอร์ชัน YUV ของ {metrics}",
+    "Got it": "เข้าใจแล้ว",
     "Choose its metrics, or uncheck it to calculate the others.": "เลือกเมตริกของวิดีโอนี้ หรือยกเลิกเครื่องหมายเพื่อคำนวณรายการอื่น",
     "No smaller size to test": "ไม่มีขนาดที่เล็กกว่าให้ทดสอบ",
     "This reference is already as small as the smallest resolution test ({width} pixels wide).": "วิดีโออ้างอิงนี้เล็กเท่ากับการทดสอบความละเอียดที่เล็กที่สุดแล้ว (กว้าง {width} พิกเซล)",
@@ -1989,6 +1992,9 @@
     ],
     "{shown} of {count} shown": [
       "แสดง {shown} จาก {count}"
+    ],
+    "{count} more metric is available": [
+      "มีเมตริกเพิ่มเติมอีก {count} รายการ"
     ],
     "Runs shorter than {count} frame are left out.": [
       "ช่วงที่สั้นกว่า {count} เฟรมจะถูกตัดออก"
