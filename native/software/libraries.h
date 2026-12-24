@@ -128,6 +128,13 @@ bool of_vulkan_device(const void *ptr, const AVClass *kind) {
     return device != nullptr && device->type == AV_HWDEVICE_TYPE_VULKAN;
 }
 
+// Returns true for a message of a container's reader, such as "Referenced QT chapter track not found". The app reads
+// scored videos' packets in this process too (cpp/core/src/raw_packets.cpp) and checks each packet itself: what the
+// container's reader says of the file is no decoding error.
+bool of_container_reader(const AVClass *kind) {
+    return kind != nullptr && kind->class_name != nullptr && strcmp(kind->class_name, "AVFormatContext") == 0;
+}
+
 void count_errors(void *ptr, int level, const char *format, va_list arguments) {
     if (level > AV_LOG_ERROR) return;
     char text[300];
@@ -160,6 +167,7 @@ void count_errors(void *ptr, int level, const char *format, va_list arguments) {
         count(*t_preview_errors);
         return;
     }
+    if (of_container_reader(kind)) return;
     if (of_vulkan_device(ptr, kind)) {
         g_last_vulkan_error = text;
         g_vulkan_errors++;
