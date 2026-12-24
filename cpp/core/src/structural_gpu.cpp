@@ -1,5 +1,7 @@
 #include "vml/structural_gpu.h"
 #include "structural_tables.h"
+#include "vml/gpu_frames.h"
+#include "vml/platform/this_process.h"
 #include <semaphore>
 #include <system_error>
 #include <thread>
@@ -7,6 +9,7 @@
 #include "vml/vulkan_loader.h"
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
+#include "vml/platform/vulkan_export.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,18 +21,25 @@
 namespace vml {
 namespace {
 using U = std::uint32_t;
+constexpr U waveCode[] = {
+#include "structural_wave.inc"
+};
 constexpr U code[] = {
 #include "structural_spv.inc"
 };
 struct Params {
     U w, h, src, dst, start, flags, pitch, pairs;
     float r, b, r2, b2;
+    std::array<int, 4> coeffA, coeffB;
+    U formatA, formatB;
 };
 struct Buffer {
     VkBuffer handle{};
     VkDeviceMemory memory{};
     void* mapped{};
-    VkDeviceSize size{};
+    VkDeviceSize size{}, allocation{};
+    std::uint64_t address{};
+    void* imported{};
 };
 void check(VkResult status) {
     if (status != VK_SUCCESS)
@@ -120,11 +130,17 @@ struct StructuralGpu::State {
     VkShaderModule shader{};
     VkFence fence{};
     std::array<VkPipeline, 6> pipelines{};
+    StructuralInput first, second;
+    GpuFrameStream *source_stream = nullptr, *test_stream = nullptr;
+    bool external = false;
     Buffer uploads, alternate;
     std::array<VkCommandBuffer, 2> transfers{};
     bool overlap = false, wide = false;
     std::array<VkCommandBuffer, 2> commands{};
     U slot = 0;
+    bool baseline = false;
+    bool recycle = false;
+    bool wave = false, fused = false, packed = false;
     bool pending = false, pipeline = false, concurrent = false;
     std::array<Buffer, 5> buffers{};
     std::string name;
@@ -189,6 +205,9 @@ struct StructuralGpu::State {
             DestroyInstance(instance, nullptr);
     }
     void release(Buffer& b) {
+        if (b.imported)
+            source_stream->unimport(b.imported);
+        b.imported = nullptr;
         if (b.mapped)
             UnmapMemory(device, b.memory);
         DestroyBuffer(device, b.handle, nullptr);
@@ -205,6 +224,11 @@ struct StructuralGpu::State {
         info.size = size;
         info.usage =
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        const bool share = external && (&buf == &buffers[0] || &buf == &alternate);
+        VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, nullptr,
+                                             VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT};
+        if (share)
+            info.pNext = &ext;
         check(CreateBuffer(device, &info, nullptr, &buf.handle));
         VkMemoryRequirements req{};
         GetBufferMemoryRequirements(device, buf.handle, &req);
@@ -234,10 +258,31 @@ struct StructuralGpu::State {
         if (&buf == &uploads)
             name += pipeline ? " (overlapped staging)" : " (staged)";
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, choice};
+        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr,
+                                                VK_NULL_HANDLE, buf.handle};
+        VkExportMemoryAllocateInfo exportInfo{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &dedicated,
+                                              ext.handleTypes};
+        if (share)
+            alloc.pNext = &exportInfo;
         check(AllocateMemory(device, &alloc, nullptr, &buf.memory));
         check(BindBufferMemory(device, buf.handle, buf.memory, 0));
+        buf.allocation = req.size;
         if (host)
             check(MapMemory(device, buf.memory, 0, size, 0, &buf.mapped));
+    }
+    void bind(Buffer& buf) {
+        if (external) {
+            auto proc = library.function<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
+            void* handle = platform::export_vulkan_buffer(proc, device, buf.memory);
+            if (!handle)
+                throw std::runtime_error("Cannot export Vulkan decoder input");
+            auto imported = source_stream->import_memory(handle, buf.allocation);
+            platform::close_native_handle(handle);
+            if (!imported)
+                throw std::runtime_error("Decoder cannot import the selected Vulkan device's buffer");
+            buf.address = imported->first;
+            buf.imported = imported->second;
+        }
     }
     void init(int index, StructuralUpload upload, bool separate) {
         VkApplicationInfo app{};
@@ -263,6 +308,22 @@ struct StructuralGpu::State {
         VkPhysicalDeviceProperties props{};
         GetPhysicalDeviceProperties(physical, &props);
         name = props.deviceName;
+        // Only enable fused reductions on adapters checked against the
+        // original per-frame scores. Apple uses the shared tree.
+        const bool rtx = !baseline && (name == "NVIDIA GeForce RTX 3070" || name == "NVIDIA GeForce RTX 5090");
+        if (rtx && props.apiVersion >= VK_API_VERSION_1_1) {
+            VkPhysicalDeviceSubgroupProperties sg{};
+            sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+            VkPhysicalDeviceProperties2 info{};
+            info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            info.pNext = &sg;
+            library.function<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2")(physical, &info);
+            wave = sg.subgroupSize == 32 && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+                   (sg.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
+        }
+        fused = wave;
+        packed = wave || (!baseline && name == "Apple M1 Pro");
+        recycle = fused && name == "NVIDIA GeForce RTX 5090";
         // Measured per adapter. The same copy strategy can regress on a slower link.
         concurrent = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && name == "NVIDIA GeForce RTX 5090" &&
                      uint64_t(w) * h >= 3840ull * 2160 && std::thread::hardware_concurrency() >= 8;
@@ -273,9 +334,15 @@ struct StructuralGpu::State {
         pipeline =
             upload == StructuralUpload::pipeline ||
             (upload == StructuralUpload::automatic && name == "NVIDIA GeForce RTX 3070" && w == 3840 && h == 2160);
+        if (first.depth) {
+            external = first.resident && second.resident;
+            pipeline = overlap = true;
+            concurrent = false;
+            name += external ? " (GPU-resident YUV420)" : " (mapped YUV420)";
+        }
         const bool extra = upload == StructuralUpload::overlap || upload == StructuralUpload::wide;
-        const bool staged =
-            upload == StructuralUpload::staged || pipeline || (extra && name == "NVIDIA GeForce RTX 3070");
+        const bool staged = upload == StructuralUpload::staged || (pipeline && !first.depth) ||
+                            (extra && name == "NVIDIA GeForce RTX 3070");
         if (extra) {
             pipeline = overlap = true;
             wide = upload == StructuralUpload::wide;
@@ -306,14 +373,23 @@ struct StructuralGpu::State {
             dc.enabledExtensionCount = 1;
             dc.ppEnabledExtensionNames = &subset;
         }
+        const char* sharing = "VK_KHR_external_memory_win32";
+        if (external) {
+            dc.enabledExtensionCount = 1;
+            dc.ppEnabledExtensionNames = &sharing;
+        }
         check(CreateDevice(physical, &dc, nullptr, &device));
         GetDeviceQueue(device, family, 0, &queue);
         pitch = (3 * w * h + 1) / 2;
+        if (first.depth)
+            pitch = w * h * 3u / (first.depth == 10 ? 4u : 8u);
+        const auto inputBytes =
+            first.depth ? 4ull * pitch + 3ull * w * h * (second.depth == 10 ? 2 : 1) / 2 : 8ull * pitch;
         if (staged)
             allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
-        allocate(buffers[0], 8ull * pitch, !staged, true);
+        allocate(buffers[0], inputBytes, !staged && !external, true);
         const bool store = options.three || options.ssim || options.multi || separate;
-        allocate(buffers[1], store ? 8ull * (w * h + (options.multi ? (w / 2) * (h / 2) : 0)) : 8, false);
+        allocate(buffers[1], store ? 8ull * (w * h + (options.multi && !recycle ? (w / 2) * (h / 2) : 0)) : 8, false);
         allocate(buffers[2], 4 * (65536 + 22 * 1024 + 1), true, true);
         if (options.psnr || options.ssim || options.multi) {
             const auto& tables = structural::tables();
@@ -324,7 +400,7 @@ struct StructuralGpu::State {
         // One result per workgroup, plus three-region counts and pyramid levels.
         U partials = options.psnr ? blocks(w) * blocks(h) : 0;
         if (options.three)
-            partials += 2 * blocks(w - 10) * blocks(h - 10);
+            partials += (packed ? 1u : 2u) * blocks(w - 10) * blocks(h - 10);
         for (U level = 0; level < (options.multi ? 5u : options.ssim ? 1u : 0u); ++level)
             partials += blocks((w >> level) - 10) * blocks((h >> level) - 10);
         allocate(buffers[3], 16ull * std::max(1u, partials), true);
@@ -336,7 +412,7 @@ struct StructuralGpu::State {
                            (concurrent || std::string_view(props.deviceName) == "Apple M1 Pro");
         if (overlap || tuned) {
             try {
-                allocate(alternate, 8ull * pitch, !staged, true);
+                allocate(alternate, inputBytes, !staged && !external, true);
                 if (tuned) {
                     wide = concurrent;
                     concurrent = true;
@@ -379,6 +455,17 @@ struct StructuralGpu::State {
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &layout, 1, &range};
         check(CreatePipelineLayout(device, &pl, nullptr, &pipeline_layout));
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, sizeof(code), code};
+        if (packed && options.three)
+            name += " (packed regions)";
+        if (fused && options.multi)
+            name += " (fused pyramid)";
+        if (recycle && options.multi)
+            name += first.depth ? " (reused YUV)" : " (reused RGB)";
+        if (wave) {
+            sm.codeSize = sizeof(waveCode);
+            sm.pCode = waveCode;
+            name += " (subgroup)";
+        }
         check(CreateShaderModule(device, &sm, nullptr, &shader));
         VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, 0, family};
         check(CreateCommandPool(device, &pc, nullptr, &pool));
@@ -426,8 +513,12 @@ struct StructuralGpu::State {
     }
     Slice dispatch(U op, Params& p, U width, U height, U outputs = 0) {
         if (!pipelines[op]) {
-            VkSpecializationMapEntry entry{0, 0, sizeof(op)};
-            VkSpecializationInfo spec{1, &entry, sizeof(op), &op};
+            const U shape = 16u;
+            const U args[] = {op, shape, 256 / shape, recycle, fused, packed, packed, first.depth != 0};
+            VkSpecializationMapEntry entries[8]{};
+            for (U j = 0; j < 8; ++j)
+                entries[j] = {j, j * 4, sizeof(U)};
+            VkSpecializationInfo spec{8, entries, sizeof(args), args};
             VkComputePipelineCreateInfo ci{};
             ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
             ci.layout = pipeline_layout;
@@ -453,6 +544,20 @@ struct StructuralGpu::State {
     }
     void record(bool separate) {
         Params p{};
+        if (first.depth) {
+            // Q13 multipliers for BT.601, BT.2020 NCL and BT.709, in Rv/Bu/Gu/Gv order.
+            const auto coeff = [](int matrix, bool full) -> std::array<int, 4> {
+                if (matrix == 5 || matrix == 6)
+                    return full ? std::array{11485, 14516, -2819, -5850} : std::array{13075, 16525, -3209, -6660};
+                if (matrix == 9)
+                    return full ? std::array{12080, 15412, -1348, -4680} : std::array{13752, 17545, -1535, -5328};
+                return full ? std::array{12901, 15201, -1534, -3835} : std::array{14686, 17305, -1747, -4366};
+            };
+            p.coeffA = coeff(options.matrix, first.full);
+            p.coeffB = coeff(options.test_matrix, second.full);
+            p.formatA = (first.depth == 10 ? 1u : 0u) + (first.full ? 2u : 0u);
+            p.formatB = (second.depth == 10 ? 1u : 0u) + (second.full ? 2u : 0u);
+        }
         p.pitch = pitch;
         p.w = w;
         p.h = h;
@@ -467,7 +572,7 @@ struct StructuralGpu::State {
             weights(options.test_matrix ? options.test_matrix : options.matrix, p.r2, p.b2);
             dispatch(0, p, w, h);
             dispatch(3, p, w, h);
-            regions = dispatch(5, p, w - 10, h - 10, 2);
+            regions = dispatch(5, p, w - 10, h - 10, packed ? 1 : 2);
         }
         p.flags = (options.psnr ? 1u : 0u) | (options.ssim ? 2u : 0u) | (options.multi ? 4u : 0u);
         if (!p.flags)
@@ -481,11 +586,17 @@ struct StructuralGpu::State {
         for (U level = 0; level < (options.multi ? 5u : options.ssim ? 1u : 0u); ++level) {
             if (level) {
                 p.dst = p.src ? 0 : w * h;
-                dispatch(4, p, p.w / 2, p.h / 2);
+                if (!fused)
+                    dispatch(4, p, p.w / 2, p.h / 2);
                 p.src = p.dst;
                 p.w /= 2;
                 p.h /= 2;
             }
+            if (fused && options.multi && level < 4) {
+                p.dst = p.src ? 0 : w * h;
+                p.flags |= 16;
+            } else
+                p.flags &= ~16u;
             levels[level] = dispatch(5, p, p.w - 10, p.h - 10, 1);
         }
     }
@@ -508,6 +619,29 @@ struct StructuralGpu::State {
             std::memcpy(dest, source, n);
             std::memcpy(dest + pitch, test, n);
         }
+        return submit_pair();
+    }
+    std::optional<StructuralScores> push_planes(int a, int b) {
+        // The previous submission reads the other input. Both synchronous
+        // device copies finish before submit and before freeing decoder slots.
+        auto& buffer = slot ? alternate : buffers[0];
+        auto put = [&](GpuFrameStream* stream, StructuralInput input, int picture, std::uint64_t offset) {
+            const std::int64_t stride = static_cast<std::int64_t>(w) * (input.depth == 10 ? 2 : 1);
+            const auto plane = static_cast<std::uint64_t>(stride) * h;
+            if (external) {
+                const auto base = buffer.address + offset;
+                stream->copy_planes(picture, {base, base + plane, base + plane + plane / 4},
+                                    {stride, stride / 2, stride / 2});
+            } else {
+                stream->download(picture, {static_cast<std::uint8_t*>(buffer.mapped) + offset,
+                                           static_cast<std::size_t>(plane + plane / 2)});
+            }
+        };
+        put(source_stream, first, a, 0);
+        put(test_stream, second, b, 4ull * pitch);
+        return submit_pair();
+    }
+    std::optional<StructuralScores> submit_pair() {
         VkSubmitInfo submit{};
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
@@ -544,8 +678,22 @@ struct StructuralGpu::State {
         StructuralScores result;
         if (options.three) {
             double weight = 0;
+            double counts[3]{};
+            if (packed) {
+                // One tile contains at most 256 windows. Two nine-bit
+                // counters add exactly, including on partially filled tiles.
+                const float* data = static_cast<const float*>(buffers[3].mapped) + 4 * regions.at;
+                for (U j = 0; j < regions.n; ++j) {
+                    const float n = data[4 * j + 3];
+                    if (!(n >= 0 && n <= 131072))
+                        throw std::runtime_error("Invalid structural region counts");
+                    counts[0] += static_cast<U>(n) & 511u;
+                    counts[1] += static_cast<U>(n) >> 9;
+                }
+                counts[2] = double(w - 10) * (h - 10) - counts[0] - counts[1];
+            }
             for (U c = 0; c < 3; ++c) {
-                const double count = total({regions.at + regions.n, regions.n}, c);
+                const double count = packed ? counts[c] : total({regions.at + regions.n, regions.n}, c);
                 if (count > 0) {
                     const double factor = c == 0 ? 2. : 1.;
                     result.three += factor * total(regions, c) / count;
@@ -574,13 +722,22 @@ struct StructuralGpu::State {
     }
 };
 StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options,
-                             StructuralUpload upload, bool separate)
+                             StructuralUpload upload, bool separate, StructuralKernel kernel, StructuralInput a,
+                             StructuralInput b)
     : state_(std::make_unique<State>()) {
     const U minimum = options.multi ? 176u : options.three || options.ssim ? 11u : 1u;
     if (width < minimum || height < minimum)
         throw std::invalid_argument("Picture too small for structural metric");
+    state_->baseline = kernel == StructuralKernel::reference;
     state_->w = width;
     state_->h = height;
+    if (a.depth || b.depth) {
+        if (!a.depth || !b.depth || width % 8 || height % 2 || height < 16 || upload != StructuralUpload::direct ||
+            (a.depth != 8 && a.depth != 10) || (b.depth != 8 && b.depth != 10))
+            throw std::invalid_argument("Invalid structural plane layout");
+        state_->first = a;
+        state_->second = b;
+    }
     state_->options = options;
     state_->init(device, upload, separate);
     if (state_->concurrent) {
@@ -595,10 +752,26 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     }
 }
 StructuralGpu::~StructuralGpu() = default;
-bool StructuralGpu::pipelined() const { return state_->pipeline; }
 const std::string& StructuralGpu::name() const { return state_->name; }
 std::optional<StructuralScores> StructuralGpu::push(const void* source, const void* test) {
+    if (state_->first.depth)
+        throw std::logic_error("Expected decoder slots");
     return state_->push(source, test);
+}
+void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b) {
+    if (!state_->first.depth || state_->source_stream)
+        throw std::logic_error("Unexpected decoder binding");
+    if (state_->external && (!a.copies_planes() || !b.copies_planes() || !a.shares_gpu_memory_with(b)))
+        throw std::runtime_error("Decoders cannot share Vulkan input");
+    state_->source_stream = &a;
+    state_->bind(state_->buffers[0]);
+    state_->bind(state_->alternate);
+    state_->test_stream = &b;
+}
+std::optional<StructuralScores> StructuralGpu::push_planes(int a, int b) {
+    if (!state_->test_stream)
+        throw std::logic_error("No decoder input");
+    return state_->push_planes(a, b);
 }
 std::optional<StructuralScores> StructuralGpu::drain() { return state_->drain(); }
 StructuralScores StructuralGpu::score(const void* source, const void* test) {

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -30,6 +31,8 @@
 #include "vml/gpu_vmaf.h"
 #include "vml/gpu_frames.h"
 #include "vml/grain_feed.h"
+#include "vml/gpu_frames.h"
+#include "vml/gpu_decoders.h"
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
@@ -465,6 +468,21 @@ std::size_t rgb48_bytes(int width, int height) {
     return static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6;
 }
 
+using StructuralSetup = std::shared_future<std::unique_ptr<StructuralGpu>>;
+void keep_structural(ScoreBook& book, const std::vector<std::string>& keys, long long number,
+                     const StructuralScores& result) {
+    std::vector<double> values;
+    values.reserve(keys.size());
+    for (const auto& key : keys)
+        values.push_back(key == "3ssim"      ? result.three
+                         : key == "hdr_psnr" ? result.psnr
+                         : key == "hdr_ssim" ? result.ssim
+                                             : result.multi);
+    if (!number)
+        logger.mark("Structural frame zero scored");
+    book.keep(number, std::move(values));
+}
+
 // Configuration for an in-process CPU perceptual scoring pass.
 struct InAppScoring {
     const std::vector<std::string>& keys;
@@ -473,12 +491,10 @@ struct InAppScoring {
     int width;
     int height;
     InAppSchedule schedule;
-    StructuralGpu* gpu = nullptr;
+    const StructuralSetup* gpu = nullptr;
     std::optional<StructuralOptions> borrowed;
-    // Staged scoring has its own lookahead. Keep one read-ahead pair here.
-    std::size_t reader_frames() const {
-        return borrowed ? schedule.workers + 1 : gpu && gpu->pipelined() ? 2 : pipe_frames;
-    }
+    // Reserve one read-ahead pair while the GPU initializes in parallel.
+    std::size_t reader_frames() const { return borrowed ? schedule.workers + 1 : gpu ? 2 : pipe_frames; }
 };
 
 // Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
@@ -554,34 +570,33 @@ public:
 private:
     StreamReader& reader(std::size_t command) { return command == 0 ? test_ : source_; }
 
-    void keep_structural(long long number, const StructuralScores& result) {
-        std::vector<double> values;
-        values.reserve(scoring_.keys.size());
-        for (const auto& key : scoring_.keys)
-            values.push_back(key == "3ssim"      ? result.three
-                             : key == "hdr_psnr" ? result.psnr
-                             : key == "hdr_ssim" ? result.ssim
-                                                 : result.multi);
-        book_.keep(number, std::move(values));
-    }
     // The GPU queue has one owner and returns results in submission order.
     // Drain once even for an odd length or a one-frame comparison.
     void work_gpu() {
+        StructuralGpu* gpu = nullptr;
         long long completed = 0;
         while (!book_.stopping()) {
             std::vector<std::uint8_t>* test_frame = nullptr;
             std::vector<std::uint8_t>* source_frame = nullptr;
             if (!take_pair(test_frame, source_frame))
                 break;
+            if (!handed_)
+                logger.mark("Structural first decoded pair ready");
             ++handed_;
-            auto result = scoring_.gpu->push(source_frame->data(), test_frame->data());
+            // Decoder launch and the first two pipe reads overlap Vulkan
+            // device creation. Only this worker ever submits to the queue.
+            if (!gpu)
+                gpu = scoring_.gpu->get().get();
+            auto result = gpu->push(source_frame->data(), test_frame->data());
             test_.release(test_frame);
             source_.release(source_frame);
             if (result)
-                keep_structural(completed++, *result);
+                keep_structural(book_, scoring_.keys, completed++, *result);
         }
-        if (auto last = scoring_.gpu->drain())
-            keep_structural(completed++, *last);
+        if (gpu) {
+            if (auto last = gpu->drain())
+                keep_structural(book_, scoring_.keys, completed++, *last);
+        }
         if (completed != handed_)
             throw PerceptualRunError("Incomplete structural GPU scores");
     }
@@ -608,6 +623,8 @@ private:
                 if (ended_ || !take_pair(test_frame, source_frame)) {
                     return;
                 }
+                if (!handed_ && scoring_.borrowed)
+                    logger.mark("Structural first decoded pair ready");
                 number = handed_++;
             }
             // Borrow the matched pair until scoring finishes. One extra
@@ -620,7 +637,7 @@ private:
                     test_frame = nullptr;
                     source_.release(source_frame);
                     source_frame = nullptr;
-                    keep_structural(number, result);
+                    keep_structural(book_, scoring_.keys, number, result);
                 } catch (...) {
                     if (test_frame)
                         test_.release(test_frame);
@@ -832,6 +849,51 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
     }
 }
 
+// The streams stay open until the scorer has released both imported buffers.
+static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrameStream& b,
+                                                     std::future<std::unique_ptr<StructuralGpu>>& setup,
+                                                     const std::vector<std::string>& keys, const FrameRange& range,
+                                                     int step, long long total_units,
+                                                     const ProgressCallback& on_progress, const CancelToken& cancel) {
+    ScoreBook book(step, total_units, on_progress);
+    long long count = 0, completed = 0;
+    std::unique_ptr<StructuralGpu> scorer;
+    auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
+    for (auto at = range.decode_start; !range.decode_end || at < *range.decode_end; at += step) {
+        if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
+            break;
+        skipA = skipB = step - 1;
+        auto left = a.next(cancel);
+        if (!left)
+            break;
+        auto right = b.next(cancel);
+        if (!right) {
+            a.release(left->slot);
+            break;
+        }
+        if (!scorer) {
+            logger.mark("Structural first decoded pair ready");
+            scorer = setup.get();
+            scorer->bind(a, b);
+            logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
+        }
+        auto result = scorer->push_planes(left->slot, right->slot);
+        a.release(left->slot);
+        b.release(right->slot);
+        ++count;
+        if (result)
+            keep_structural(book, keys, completed++, *result);
+    }
+    if (scorer) {
+        if (auto result = scorer->drain())
+            keep_structural(book, keys, completed++, *result);
+        if (completed != count)
+            throw PerceptualRunError("Incomplete structural plane scores");
+        return book.take();
+    }
+    return {};
+}
+
 // Runs a CPU perceptual task in-process using pre-resolved `crops` and optional `gpu_feed`.
 PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                     const CropPair& crops, HardwareDecoding gpu_feed,
@@ -881,75 +943,139 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (free_memory) {
         *free_memory = *free_memory > pipes ? *free_memory - pipes : 0;
     }
-    std::unique_ptr<StructuralGpu> gpu;
+    StructuralSetup gpu;
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
     const auto has = [&](std::string_view key) { return std::ranges::find(keys, key) != keys.end(); };
     StructuralOptions config{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
                              has("hdr_ms_ssim"),     source_colour.primaries, source_colour.matrix,
                              distorted_colour.matrix};
-    if (use_vulkan) {
-        const auto device = chosen_vulkan_device(vulkan_devices());
-        if (!device)
-            throw PerceptualRunError("No Vulkan device for structural scoring");
-        // free_memory already excludes three RGB pairs. Overlapping transfers
-        // retains one additional pair, so leave room for the decoder and OS.
-        const bool tight = free_memory && *free_memory < 2ull * rgb48_bytes(width, height) + (256ull << 20);
-        gpu =
-            std::make_unique<StructuralGpu>(device->index, static_cast<unsigned>(width), static_cast<unsigned>(height),
-                                            config, tight ? StructuralUpload::direct : StructuralUpload::automatic);
-        logger.info("Structural Vulkan scoring on " + gpu->name() + " for " + join(keys, ", "));
-    }
-    const InAppSchedule schedule =
-        gpu ? InAppSchedule{1, 1} : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
-    if (!gpu)
-        logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
-                    (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
-                    " threads each");
-    const InAppScoring scoring{keys,   source_colour, distorted_colour, width,
-                               height, schedule,      gpu.get(),        borrow ? std::optional(config) : std::nullopt};
-    const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
-    const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
-
     std::vector<std::vector<double>> by_pair;
-    // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
-    for (bool again = true; again;) {
-        again = false;
+    // Consume native decoder planes only when no resampling or geometry change is required.
+    // Keep FFmpeg's existing path for other chroma locations and color matrices.
+    const auto eligible = [&](const VideoInfo& info, const VideoColour& color, const std::optional<CropBox>& crop) {
+        return content_size(info, crop) == Size{width, height} && !info.marked_interlaced() && !info.resample_via &&
+               (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
+               (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
+                info.chroma_location == "unspecified") &&
+               (color.matrix == 9 || color.matrix == 1 || color.matrix == 5 || color.matrix == 6);
+    };
+    if (use_vulkan && gpu_feed.source && gpu_feed.distorted && width % 8 == 0 && height % 2 == 0 && height >= 16 &&
+        eligible(source, source_colour, source_crop) && eligible(distorted, distorted_colour, distorted_crop)) {
         try {
-            // Declared before FFmpeg runs so feed processes outlive FFmpeg.
-            PairFeeds feeds(&source, &distorted, request.environment.ffmpeg, request.environment.ffprobe, cancel,
-                            vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status, gpu_feed);
-            const auto fed_input = [](const PictureFeed* feed) {
-                return feed != nullptr ? std::optional(feed->input_arguments()) : std::nullopt;
+            const auto first = gpu_feed_decoder(source, gpu_feed.source);
+            const auto second = gpu_feed_decoder(distorted, gpu_feed.distorted);
+            if (!first || !second)
+                throw PerceptualRunError("No matching in-app decoder");
+            const auto open = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
+                                  const std::string& backend) {
+                auto plan = plan_decode(info, crop, 6, false, std::nullopt, std::string(default_scaler), true);
+                const auto bytes =
+                    static_cast<std::size_t>(width) * height * 3 / 2 * (info.pix_fmt == "yuv420p" ? 1 : 2);
+                if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
+                    throw PerceptualRunError("Unexpected native plane layout");
+                auto stream = std::make_unique<GpuFrameStream>(info, plan, 0, 4, backend, request.environment.ffmpeg,
+                                                               request.environment.ffprobe);
+                stream->start();
+                return stream;
             };
+            // Compile the pipelines while the decoders open. Only bind shared
+            // allocations after both decoders have accepted the input.
+            const bool resident = *first == nvidia_decoder && *second == nvidia_decoder;
+            auto setup = std::async(std::launch::async, [&] {
+                auto device = chosen_vulkan_device(vulkan_devices());
+                if (!device)
+                    throw PerceptualRunError("No Vulkan device for structural scoring");
+                return std::make_unique<StructuralGpu>(
+                    device->index, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
+                    StructuralUpload::direct, false, StructuralKernel::automatic,
+                    StructuralInput{resident, source.pix_fmt == "yuv420p" ? 8u : 10u, source_colour.full_range},
+                    StructuralInput{resident, distorted.pix_fmt == "yuv420p" ? 8u : 10u, distorted_colour.full_range});
+            });
+            auto a = open(source, source_crop, *first);
+            auto b = open(distorted, distorted_crop, *second);
+            by_pair = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const std::exception& error) {
+            if (cancel.cancelled() || ends_the_run(error))
+                throw;
+            logger.warning(std::string("Structural native planes unavailable, retrying with RGB: ") + error.what());
+        }
+    }
+    const bool hdr = source_colour.hdr() || distorted_colour.hdr();
+    if (by_pair.empty()) {
+        if (use_vulkan) {
+            // The estimate includes a spare RGB pair for overlapping uploads.
+            // Leave room for the decoder and OS before enabling a second slot.
+            const bool tight = free_memory && *free_memory < 2ull * rgb48_bytes(width, height) + (256ull << 20);
+            gpu = std::async(std::launch::async, [width, height, config, tight, metrics = join(keys, ", ")] {
+                      const auto device = chosen_vulkan_device(vulkan_devices());
+                      if (!device)
+                          throw PerceptualRunError("No Vulkan device for structural scoring");
+                      auto scorer = std::make_unique<StructuralGpu>(
+                          device->index, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
+                          tight ? StructuralUpload::direct : StructuralUpload::automatic);
+                      logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + metrics);
+                      return scorer;
+                  }).share();
+        }
+        const InAppSchedule schedule =
+            use_vulkan ? InAppSchedule{1, 1}
+                       : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
+        if (!use_vulkan)
+            logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
+                        (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
+                        " threads each");
+        const InAppScoring scoring{keys,
+                                   source_colour,
+                                   distorted_colour,
+                                   width,
+                                   height,
+                                   schedule,
+                                   use_vulkan ? &gpu : nullptr,
+                                   borrow ? std::optional(config) : std::nullopt};
+
+        const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
+
+        // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
+        for (bool again = true; again;) {
+            again = false;
             try {
-                // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
-                const TempFolder folder = TempFolder::make<PerceptualRunError>(
-                    "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
-                by_pair = score_in_app(
-                    scoring,
-                    [&](const std::string& test_pipe, const std::string& source_pipe) {
-                        return rgb_stream_commands(request.environment.ffmpeg, source, distorted, options,
-                                                   source_crop, distorted_crop, step, test_pipe, source_pipe,
-                                                   fed_input(feeds.distorted()), fed_input(feeds.source()));
-                    },
-                    {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
-            } catch (const Cancelled&) {
-                throw;
-            } catch (...) {
-                feeds.finish();  // surface feed failure as the root cause if one occurred
-                throw;
-            }
-            feeds.finish();  // fail if a fed stream ended prematurely
-        } catch (const VvdecFeedFailed& error) {
-            report_vvdec_feed_failed(error, on_status);
-            again = true;
-        } catch (const GpuFeedFailed& error) {
-            report_gpu_feed_failed(error, source, distorted, gpu_feed, on_status);
-            gpu_feed = {};
-            again = true;
-            if (on_status) {
-                on_status(decoding_status(progress_text,
-                                          gpu_feed, Restart::other_decoder, "\xE2\x80\xA6"));
+                // Declared before FFmpeg runs so feed processes outlive FFmpeg.
+                PairFeeds feeds(&source, &distorted, request.environment.ffmpeg, request.environment.ffprobe, cancel,
+                                vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status, gpu_feed);
+                const auto fed_input = [](const PictureFeed* feed) {
+                    return feed != nullptr ? std::optional(feed->input_arguments()) : std::nullopt;
+                };
+                try {
+                    // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
+                    const TempFolder folder = TempFolder::make<PerceptualRunError>(
+                        "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
+                    by_pair = score_in_app(
+                        scoring,
+                        [&](const std::string& test_pipe, const std::string& source_pipe) {
+                            return rgb_stream_commands(request.environment.ffmpeg, source, distorted, options,
+                                                       source_crop, distorted_crop, step, test_pipe, source_pipe,
+                                                       fed_input(feeds.distorted()), fed_input(feeds.source()));
+                        },
+                        {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
+                } catch (const Cancelled&) {
+                    throw;
+                } catch (...) {
+                    feeds.finish();  // surface feed failure as the root cause if one occurred
+                    throw;
+                }
+                feeds.finish();  // fail if a fed stream ended prematurely
+            } catch (const VvdecFeedFailed& error) {
+                report_vvdec_feed_failed(error, on_status);
+                again = true;
+            } catch (const GpuFeedFailed& error) {
+                report_gpu_feed_failed(error, source, distorted, gpu_feed, on_status);
+                gpu_feed = {};
+                again = true;
+                if (on_status) {
+                    on_status(decoding_status(progress_text, gpu_feed, Restart::other_decoder, "\xE2\x80\xA6"));
+                }
             }
         }
     }
@@ -970,7 +1096,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (on_progress) {
         on_progress(total * step, total * step);
     }
-    MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via,gpu!=nullptr);
+    MetricResultSet results =
+        cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via, use_vulkan);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }

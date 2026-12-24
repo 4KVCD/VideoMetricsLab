@@ -1,9 +1,17 @@
 #version 450
 // RGB48 packed as three little-endian words per two pixels.
 // Generate the embedded module with scripts/embed_structural.cjs.
-layout(local_size_x=16,local_size_y=16) in;
+#ifdef WAVE
+#extension GL_KHR_shader_subgroup_shuffle : require
+#endif
+layout(local_size_x_id=1,local_size_y_id=2) in;
+layout(constant_id=3) const bool recycle=false;
+layout(constant_id=4) const bool fuse=false;
+layout(constant_id=5) const bool packCounts=false;
+layout(constant_id=6) const bool localSobel=false;
+layout(constant_id=7) const bool planar=false;
 layout(constant_id=0) const uint op=0;
-layout(binding=0,std430) readonly buffer RGB { uint raw[]; };
+layout(binding=0,std430) buffer RGB { uint raw[]; };
 layout(binding=1,std430) buffer Pixels { vec2 y[]; };
 layout(binding=2,std430) readonly buffer Curves { float lut[]; };
 layout(binding=3,std430) buffer Partial { vec4 sums[]; };
@@ -11,6 +19,8 @@ layout(binding=4,std430) buffer Peak { uint peak; };
 layout(push_constant) uniform Params {
     uint w,h,src,dst,start,flags,pitch,pairs;
     float r,b,r2,b2;
+    ivec4 coeffA,coeffB;
+    uint formatA,formatB;
 };
 const uint PSNR=1,SSIM=2,MS=4,THREE=8;
 shared vec4 accum[256];
@@ -18,7 +28,42 @@ shared vec2 patchY[26*26];
 shared vec4 vert[26*16];
 const float weights[6]=float[](.26601172486,.21300553771,.10936068951,.03600077213,.00759875814,.00102838008);
 
+// Read the native low-aligned 8/10-bit planes. Adjacent columns share
+// chroma. Match the signed 12-bit vertical filter and 13-bit matrix
+// rounding of the existing same-size RGB48 route, including its top edge.
+int sampleAt(uint base,uint i,bool wide) {
+    uint a=raw[base+(wide?i/2:i/4)];
+    return int(wide ? (a>>((i&1)*16))&65535 : (a>>((i&3)*8))&255);
+}
+int chroma(uint base,uint idx,ivec4 taps,bool wide) {
+    int stride=int(w)/2;
+    int row=int(idx/w),col=int(idx%w)/2;
+    int first=(row+1)/2-2;
+    int v=0;
+    for(int j=0;j<4;++j) {
+        int at=clamp(first+j,0,int(h)/2-1)*stride+col;
+        v+=sampleAt(base,uint(at),wide)*taps[j];
+    }
+    return (v>>(wide?5:3))-65536;
+}
 vec3 rgb(uint i,uint base) {
+    if(planar) {
+        uint fmt=base==0?formatA:formatB;
+        ivec4 coeff=base==0?coeffA:coeffB;
+        bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
+        uint row=i/w;
+        ivec4 taps=(row&1)==0 ? ivec4(-115,985,3572,-346) : ivec4(-346,3572,985,-115);
+        if(row==0) taps=ivec4(0,0,4432,-336);
+        if(row==2) taps=ivec4(0,959,3473,-336);
+        uint words=w*h/(wide?2:4);
+        int u=chroma(base+words,i,taps,wide);
+        int v=chroma(base+words+words/4,i,taps,wide);
+        int l=sampleAt(base,i,wide)<<(wide?7:9);
+        // Bias before the signed multiply-add to leave space for overshoots.
+        int y0=(l-(full?0:8192))*(full?8192:9539)+8192-536870912;
+        ivec3 c=ivec3(coeff.x*v,coeff.z*u+coeff.w*v,coeff.y*u);
+        return vec3(clamp(((c+y0)>>14)+32768,0,65535));
+    }
     uint at=base+(i*3)/2;
     uint a=raw[at],c=raw[at+1];
     return (i&1)==0 ? vec3(a&65535,a>>16,c&65535) : vec3(a>>16,c&65535,c>>16);
@@ -35,8 +80,34 @@ float value(vec3 v,float kr,float kb) {
     return pu;
 }
 
+// Assign physical subgroup lanes to a fixed logical reduction tree.
+// The shuffle path needs eight full subgroups of 32.
+uint laneID(){
+#ifdef WAVE
+    if(gl_NumSubgroups==8 && gl_SubgroupSize==32)
+        return 32*gl_SubgroupID+gl_SubgroupInvocationID;
+#endif
+    return gl_LocalInvocationIndex;
+}
 void reduce(vec4 v,uint index) {
-    uint i=gl_LocalInvocationIndex;
+    uint i=laneID();
+#ifdef WAVE
+    if(gl_NumSubgroups==8 && gl_SubgroupSize==32) {
+        accum[i]=v;barrier();
+        for(uint step=128;step>=32;step>>=1) {
+            if(i<step) accum[i]+=accum[i+step];
+            barrier();
+        }
+        if(gl_SubgroupID==0){
+            vec4 t=accum[i];
+            for(uint step=16;step>0;step>>=1)
+                t+=subgroupShuffleXor(t,step);
+            if(i==0) sums[index]=t;
+        }
+        barrier();
+        return;
+    }
+#endif
     accum[i]=v;barrier();
     for(uint step=128;step>0;step>>=1) {
         if(i<step) accum[i]+=accum[i+step];
@@ -53,9 +124,11 @@ vec2 sobel(uint i) {
 }
 
 void main() {
-    uint lane=gl_LocalInvocationIndex;
+    uint lane=laneID();
     uint block=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
-    uint x=gl_GlobalInvocationID.x, row=gl_GlobalInvocationID.y;
+    // Keep output ownership identical for 16x16 and 32x8 workgroups.
+    uvec2 local=uvec2(lane%16,lane/16),origin=gl_WorkGroupID.xy*16;
+    uint x=origin.x+local.x,row=origin.y+local.y;
     uint pos=row*w+x;
     bool inside=x<w && row<h;
     if(op==0 || op==1) {
@@ -76,6 +149,19 @@ void main() {
     if(op==3) {
         float m=0.;
         if(x>0 && row>0 && x+1<w && row+1<h) m=sobel(pos).x;
+#ifdef WAVE
+        if(gl_NumSubgroups==8 && gl_SubgroupSize==32) {
+            for(uint step=16;step>0;step>>=1) m=max(m,subgroupShuffleXor(m,step));
+            if(gl_SubgroupInvocationID==0) accum[gl_SubgroupID].x=m;
+            barrier();
+            if(lane==0){
+                float best=0.;
+                for(uint j=0;j<8;j++) best=max(best,accum[j].x);
+                atomicMax(peak,floatBitsToUint(best));
+            }
+            return;
+        }
+#endif
         accum[lane].x=m;barrier();
         for(uint step=128;step>0;step>>=1) {
             if(lane<step) accum[lane].x=max(accum[lane].x,accum[lane+step].x);
@@ -94,12 +180,31 @@ void main() {
     }
     // Each tile owns 16x16 valid window origins. The ten-pixel halo
     // is shared. Center moments locally before squaring for flat HDR.
-    uvec2 local=gl_LocalInvocationID.xy, origin=gl_WorkGroupID.xy*16;
+
     for(uint i=lane;i<676;i+=256) {
         uvec2 q=min(origin+uvec2(i%26,i/26),uvec2(w,h)-1);
-        patchY[i]=y[src+q.y*w+q.x];
+        uint at=q.y*w+q.x;
+        // After the last RGB conversion, odd pyramid levels can use
+        // the current input slot. The other slot may still be uploading.
+        if(recycle && src!=0) patchY[i]=uintBitsToFloat(uvec2(raw[2*at],raw[2*at+1]));
+        else patchY[i]=y[src+at];
     }
     barrier();
+    // The last group owns the remaining (at most ten) halo pixels.
+    if(fuse && (flags&16)!=0){
+        uint nx=(gl_WorkGroupID.x+1==gl_NumWorkGroups.x)?(w-origin.x)/2:8;
+        uint ny=(gl_WorkGroupID.y+1==gl_NumWorkGroups.y)?(h-origin.y)/2:8;
+        if(lane<nx*ny){
+            uint col=lane%nx,line=lane/nx;
+            uint j=line*52+col*2;
+            precise vec2 avg=((patchY[j]+patchY[j+1])+(patchY[j+26]+patchY[j+27]))*.25;
+            uint at=(origin.y/2+line)*(w/2)+origin.x/2+col;
+            if(recycle && dst!=0){
+                raw[2*at]=floatBitsToUint(avg.x);
+                raw[2*at+1]=floatBitsToUint(avg.y);
+            }else y[dst+at]=avg;
+        }
+    }
     for(uint i=lane;i<416;i+=256) {
         vec2 center=patchY[i+5*26],mu=vec2(0),mom=vec2(0);
         for(int j=0;j<11;++j) {
@@ -127,11 +232,20 @@ void main() {
         float cs=(2.*mom.y+c2)/(mom.x+c2);
         float score=cs*((2.*mu.x*mu.y+c1)/(dot(mu,mu)+c1));
         if((flags&THREE)!=0) {
-            vec2 g=sobel(pos+5*w+5);float m=uintBitsToFloat(peak);
+            vec2 g;
+            if(localSobel){
+                uint j=i+5*26+5;
+                vec2 a=patchY[j+27]-patchY[j-27],b=patchY[j-25]-patchY[j+25];
+                vec2 gx=a+b+2.*(patchY[j+1]-patchY[j-1]),gy=a-b+2.*(patchY[j+26]-patchY[j-26]);
+                g=gx*gx+gy*gy;
+            } else g=sobel(pos+5*w+5);
+            float m=uintBitsToFloat(peak);
             int group=max(g.x,g.y)>m*.0144?0:g.x<m*.0036?1:2;
-            result[group]=score;counts[group]=1.;
+            result[group]=score;
+            if(packCounts) result.w=group==0?1.:group==1?512.:0.;
+            else counts[group]=1.;
         } else result=vec4(score,cs,0,0);
     }
     reduce(result,start+block);
-    if((flags&THREE)!=0) reduce(counts,start+pairs+block);
+    if(!packCounts && (flags&THREE)!=0) reduce(counts,start+pairs+block);
 }
