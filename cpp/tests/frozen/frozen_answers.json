@@ -1317,7 +1317,7 @@
    "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000",
    "ffmpeg: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: ciede2000; heavy | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp",
    "ffmpeg: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi; heavy | ffmpeg: ciede2000; heavy | vmaf_gpu: vmaf vmaf_neg vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | perceptual: ssimulacra2 butteraugli cvvdp",
-   "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000",
+   "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp; heavy",
    "ffmpeg: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000",
    "vmaf_gpu: vmaf vmaf_neg vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000",
    "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp",
@@ -1326,8 +1326,7 @@
    "ffmpeg: vmaf_hdr ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: xpsnr | vmaf_gpu: vmaf vmaf_neg psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; beside: psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v | perceptual: ssimulacra2 butteraugli cvvdp",
    "ffmpeg: vmaf_hdr psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | ffmpeg: xpsnr | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000",
    "ffmpeg: xpsnr | vmaf_gpu: vmaf vmaf_neg vmaf_hdr psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000; planned for the GPU: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi ciede2000",
-   "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp",
-   "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp; heavy"
+   "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp"
   ],
   "rows": {
    "CUDA, 12 bits": 0,
@@ -1352,8 +1351,8 @@
    "Vulkan, VMAF on the CPU, decoded once": 3,
    "Vulkan, a model file": 3,
    "Vulkan, a model file, decoded once": 3,
-   "Vulkan, an odd size": 6,
-   "Vulkan, an odd size, decoded once": 6,
+   "Vulkan, an odd size": 7,
+   "Vulkan, an odd size, decoded once": 8,
    "Vulkan, every 3rd frame": 13,
    "Vulkan, every 3rd frame, decoded once": 14,
    "Vulkan, nothing chosen": 7,
@@ -1366,8 +1365,8 @@
    "check crashed, VMAF on the CPU, decoded once": 0,
    "check crashed, a model file": 0,
    "check crashed, a model file, decoded once": 0,
-   "check crashed, an odd size": 0,
-   "check crashed, an odd size, decoded once": 0,
+   "check crashed, an odd size": 9,
+   "check crashed, an odd size, decoded once": 9,
    "check crashed, every 3rd frame": 15,
    "check crashed, every 3rd frame, decoded once": 15,
    "check crashed, nothing chosen": 9,
@@ -1382,8 +1381,8 @@
    "no GPU, a model file, decoded once": 10,
    "no GPU, an odd size": 10,
    "no GPU, an odd size, decoded once": 10,
-   "no GPU, every 3rd frame": 16,
-   "no GPU, every 3rd frame, decoded once": 16,
+   "no GPU, every 3rd frame": 6,
+   "no GPU, every 3rd frame, decoded once": 6,
    "no GPU, nothing chosen": 10,
    "no GPU, nothing chosen, decoded once": 10
   }

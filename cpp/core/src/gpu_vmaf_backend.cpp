@@ -246,7 +246,7 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
                         bool compute_vmaf_v1, const std::string& model_v1,
                         std::vector<std::pair<std::string, std::string>>* check_failures,
                         const GpuVmafBackend* backend) {
-    if (!enabled || (bit_depth > 10 && bit_depth != 12) || (size && is_odd_size(size->first, size->second))) {
+    if (!enabled || (bit_depth > 10 && bit_depth != 12)) {
         return {};
     }
     GpuModels models = gpu_models(compute_vmaf, compute_vmaf_neg, model, compute_vmaf_v1 && bit_depth <= 10, model_v1);
@@ -275,7 +275,8 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
                 }
                 return {};
             }
-        } else if (found.backend == GpuApi::none) {
+        } else if (found.backend == GpuApi::none ||
+                   (found.backend == GpuApi::cuda && size && is_odd_size(size->first, size->second))) {
             for (const auto& entry : models) {
                 if (found.check_failed && !is_v1(entry)) {
                     left_out(entry.first, found.text);

@@ -495,20 +495,40 @@ HDR VMAF of SDR
     = vmaf: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = vmaf_hdr failed: HDR VMAF scores PQ (HDR10) video only: the source's transfer is bt709.
 an odd size
-    planned: ffmpeg: vmaf psnr; VMAF on the CPU; heavy | ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000
+    planned: vmaf_gpu: vmaf psnr; beside: psnr | ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000
+    cpu-metrics, but for:
+        distorted.width = 1919
+        plan.cambi = [1919, 1080, 10, true]
+        plan.width = 1919
+        source.width = 1919
     cpu-metrics, but for:
         distorted.width = 1919
         options.compute_ciede2000 = true
+        options.compute_vmaf = false
         options.extra_features = ["name=psnr"]
         plan.cambi = [1919, 1080, 10, true]
         plan.extra_gpu = 0
-        plan.models = [["vmaf", "version=vmaf_v0.6.1"], ["psnr", "psnr"], ["ciede2000", "ciede2000"]]
+        plan.models = [["psnr", "psnr"], ["ciede2000", "ciede2000"]]
+        plan.width = 1919
+        source.width = 1919
+    gpu-run, but for:
+        distorted.width = 1919
+        plan.width = 1919
+        source.width = 1919
+    gpu-run, but for:
+        distorted.width = 1919
+        options.compute_ciede2000 = true
+        options.extra_features = ["name=psnr"]
+        plan.beside = ["psnr", "ciede2000"]
+        plan.cambi = [1919, 1080, 10, true]
+        plan.extra_gpu = 0
+        plan.threads = 16
         plan.width = 1919
         source.width = 1919
     = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
-    = vmaf: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = psnr: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {}
     = ciede2000: libvmaf/vulkan, libvmaf-fast <version> (Vulkan), gpu, ffmpeg-libvmaf-v1, {}
+    = vmaf: libvmaf, libvmaf-fast <version> (CPU), cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
 the 4K model chosen
     planned: vmaf_gpu: vmaf vmaf_neg
     cpu-metrics, but for:

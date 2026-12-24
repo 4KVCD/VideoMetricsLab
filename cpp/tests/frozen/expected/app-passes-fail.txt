@@ -500,30 +500,42 @@ HDR VMAF of SDR
     = vmaf: ffmpeg/libvmaf, ffmpeg 9.0.2, cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = vmaf_hdr failed: HDR VMAF scores PQ (HDR10) video only: the source's transfer is bt709.
 an odd size
-    planned: ffmpeg: vmaf psnr; VMAF on the CPU; heavy | ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000
+    planned: vmaf_gpu: vmaf psnr; beside: psnr | ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000
+    cpu-metrics, but for:
+        distorted.width = 1919
+        plan.cambi = [1919, 1080, 10, true]
+        plan.width = 1919
+        source.width = 1919
     cpu-metrics, but for:
         distorted.width = 1919
         options.compute_ciede2000 = true
         options.compute_vmaf = false
-        plan.cambi = [1919, 1080, 10, true]
-        plan.extra_gpu = 0
-        plan.models = [["ciede2000", "ciede2000"]]
-        plan.width = 1919
-        source.width = 1919
-    cpu-metrics, but for:
-        distorted.width = 1919
-        options.compute_ciede2000 = true
         options.extra_features = ["name=psnr"]
         plan.cambi = [1919, 1080, 10, true]
         plan.extra_gpu = 0
-        plan.models = [["vmaf", "version=vmaf_v0.6.1"], ["psnr", "psnr"], ["ciede2000", "ciede2000"]]
+        plan.models = [["psnr", "psnr"], ["ciede2000", "ciede2000"]]
         plan.width = 1919
         source.width = 1919
-    program ["-nostdin","-hide_banner","-y","-noautorotate","-i","<videos>/test.mkv","-noautorotate","-i","<videos>/reference.mkv","-lavfi","[0:V:0]format=yuv420p10le,settb=AVTB,setpts=N*1000000/24,setparams=colorspace=unknown:range=tv[main];[1:V:0]format=yuv420p10le,settb=AVTB,setpts=N*1000000/24,setparams=colorspace=unknown:range=tv[ref];[main][ref]libvmaf=log_path=vmaf_log.json:log_fmt=json:model=version=vmaf_v0.6.1:n_threads=16:feature=name=psnr:shortest=1:repeatlast=0","-progress","pipe:1","-nostats","-f","null","-"]
+    gpu-run, but for:
+        distorted.width = 1919
+        plan.width = 1919
+        source.width = 1919
+    gpu-run, but for:
+        distorted.width = 1919
+        options.compute_ciede2000 = true
+        options.extra_features = ["name=psnr"]
+        plan.beside = ["psnr", "ciede2000"]
+        plan.cambi = [1919, 1080, 10, true]
+        plan.extra_gpu = 0
+        plan.threads = 16
+        plan.width = 1919
+        source.width = 1919
+    program ["-nostdin","-hide_banner","-y","-noautorotate","-i","<videos>/test.mkv","-noautorotate","-i","<videos>/reference.mkv","-lavfi","[0:V:0]format=yuv420p10le,settb=AVTB,setpts=N*1000000/24,setparams=colorspace=unknown:range=tv[main];[1:V:0]format=yuv420p10le,settb=AVTB,setpts=N*1000000/24,setparams=colorspace=unknown:range=tv[ref];[main][ref]libvmaf=log_path=vmaf_log.json:log_fmt=json:model='':n_threads=16:feature=name=psnr:shortest=1:repeatlast=0","-progress","pipe:1","-nostats","-f","null","-"]
+    program ["-nostdin","-hide_banner","-y","-noautorotate","-i","<videos>/test.mkv","-noautorotate","-i","<videos>/reference.mkv","-lavfi","[0:V:0]format=yuv420p10le,settb=AVTB,setpts=N*1000000/24,setparams=colorspace=unknown:range=tv[main];[1:V:0]format=yuv420p10le,settb=AVTB,setpts=N*1000000/24,setparams=colorspace=unknown:range=tv[ref];[main][ref]libvmaf=log_path=vmaf_log.json:log_fmt=json:model=version=vmaf_v0.6.1:n_threads=16:shortest=1:repeatlast=0","-progress","pipe:1","-nostats","-f","null","-"]
     = scored with: {"crops":[null,null],"frames":240,"leads":[0,0],"model":"version=vmaf_v0.6.1","model HDR":"","model v1":""}
-    = vmaf: ffmpeg/libvmaf, ffmpeg 9.0.2, cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
     = psnr: ffmpeg/libvmaf, ffmpeg 9.0.2, cpu, ffmpeg-libvmaf-v1, {}
-    = ciede2000 failed: CIEDE2000 (ΔE) in VideoMetricsLab failed (failed on purpose). CIEDE2000 (ΔE) is calculated by VideoMetricsLab alone, which cannot calculate it for this comparison (it is scored by its own libvmaf, not by FFmpeg's filters)
+    = vmaf: ffmpeg/libvmaf, ffmpeg 9.0.2, cpu, ffmpeg-libvmaf-v1, {"model":"\"version=vmaf_v0.6.1\""}
+    = ciede2000 failed: CIEDE2000 (ΔE) is calculated by VideoMetricsLab alone, which cannot calculate it for this comparison (it is scored by its own libvmaf, not by FFmpeg's filters)
 the 4K model chosen
     planned: vmaf_gpu: vmaf vmaf_neg
     cpu-metrics, but for:
