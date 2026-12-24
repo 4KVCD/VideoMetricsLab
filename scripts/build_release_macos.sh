@@ -106,7 +106,7 @@ tool_record() {
         case "$1" in
             splot) ;;  # Rust source is pinned. No VML source or patches.
             ffmpeg_decoders)
-                find "$project/scripts/patches/ffmpeg" "$project/scripts/patches/vvdec" -type f |
+                find "$project/scripts/patches/ffmpeg" -type f |
                     LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum ;;
             *)
                 cat "$app_files/tools/libvmaf/libvmaf-fast.json"

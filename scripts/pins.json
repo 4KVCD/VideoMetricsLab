@@ -1,17 +1,17 @@
 {
   "about": "The release or commit of each library the scripts build or fetch. One field per line: scripts/tools.sh reads them with sed. docs/THIRD_PARTY.md names the same ones (a unit test compares). Not here: which libvmaf-fast is installed now, a release or a local build: resources/tools/libvmaf/libvmaf-fast.json, which the scripts write and the app reads.",
 
-  "ffmpeg_version": "9.0.2",
-  "ffmpeg_url": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
-  "ffmpeg_sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+  "ffmpeg_version": "9.0.3",
+  "ffmpeg_url": "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz",
+  "ffmpeg_sha256": "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da",
 
-  "vvdec_about": "Linked into FFmpeg's libavcodec: Fraunhofer's master on 2026-11-30 (v3.3.0-9), not its last release, with scripts/patches/vvdec",
+  "vvdec_about": "Linked into FFmpeg's libavcodec: Fraunhofer's master on 2026-12-21, not its last release: it has 4KVCD's film-grain and crash fixes",
   "vvdec_url": "https://github.com/fraunhoferhhi/vvdec.git",
-  "vvdec_commit": "f9811bb2f8a20fb7ae3c5ce29f00180e0dbd32c7",
+  "vvdec_commit": "87e001ab2f0620798143982fb32032834e5c8cd4",
 
-  "dav1d_version": "1.5.4",
-  "dav1d_url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz",
-  "dav1d_sha256": "686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5",
+  "dav1d_version": "1.5.5",
+  "dav1d_url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+  "dav1d_sha256": "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
 
   "meson_about": "Builds dav1d on Windows; the Mac uses Homebrew's",
   "meson_version": "1.12.1",
