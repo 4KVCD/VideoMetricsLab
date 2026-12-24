@@ -26,7 +26,7 @@ VideoMetricsLab measures video quality across 19 metrics, plots per-frame graphs
 ## Quick Start
 
 1. **Add videos:** On the **Videos** tab, pick a **Reference** video (browse, paste a path, or drop a file onto the reference box), then add one or more encoded test videos by browsing or dragging them onto the table.
-2. **Choose metrics:** Tick the metric columns you want to calculate. By default, **VMAF**, **PSNR**, **SSIM**, and **XPSNR** are enabled; opt-in metrics like **VMAF NEG**, **VMAF v1**, **HDR VMAF**, **SSIMULACRA2**, **Butteraugli**, and **CVVDP** can be toggled per video or via the column header checkboxes.
+2. **Choose metrics:** Tick the metric columns you want to calculate, per video or for all videos with the column header checkboxes. On a fresh install, nine metrics are ticked: **VMAF v0.6.1**, **VMAF NEG**, **VMAF v1**, **PSNR**, **SSIM**, **XPSNR**, **SSIMULACRA2**, **Butteraugli**, and **CVVDP** (needs a supported GPU). **HDR VMAF** is shown but not ticked, because it only scores PQ (HDR10) videos. Nine specialized metrics, such as **MS-SSIM** and **CAMBI**, are hidden; click **Add/remove metrics** to show them.
 3. **Review options:** Check crop/black bars, scaling, VMAF model, range, and subsampling in the **Options** panel.
 4. **Run:** Click **Calculate metrics**.
 5. **Analyze results:**
