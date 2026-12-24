@@ -478,28 +478,8 @@ struct StructuralGpu::State {
                   buffers[0].size >= 8ull * (w / 2) * (h / 2);
         const bool store = options.three || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi && !recycle ? (w / 2) * (h / 2) : 0)) : 8, false);
-        const VkDeviceSize lutBytes = 4ull * (65536 + 22 * 1024 + 1);
-        Buffer lutStage;
-        const bool needLut = options.psnr || options.ssim || options.multi;
-        allocate(buffers[2], lutBytes, true, true);
-        if (needLut) {
-            const auto& tables = structural::tables();
-            auto fillLut = [&](void* dst) {
-                auto* lut = static_cast<float*>(dst);
-                std::memcpy(lut, tables.pq.data(), tables.pq.size() * sizeof(float));
-                std::memcpy(lut + tables.pq.size(), tables.pu.data(), tables.pu.size() * sizeof(float));
-            };
-            if (buffers[2].device_local) {
-                fillLut(buffers[2].mapped);
-            } else {
-                // Non-ReBAR discrete GPUs: stage the LUT into device-local VRAM once
-                // so per-pixel PQ/PU21 lookups never cross PCIe.
-                lutStage = buffers[2];
-                buffers[2] = {};
-                fillLut(lutStage.mapped);
-                allocate(buffers[2], lutBytes, false);
-            }
-        }
+        // Binding 2 is retained as a minimal placeholder; PQ/PU21 are evaluated directly in the shader.
+        allocate(buffers[2], 4, false);
         // One result per workgroup, plus three-region counts and pyramid levels.
         U partials = options.psnr ? blocks(w) * blocks(h) : 0;
         if (options.three)
@@ -594,23 +574,6 @@ struct StructuralGpu::State {
             check(AllocateCommandBuffers(device, &ca, transfers.data()));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
         check(CreateFence(device, &fi, nullptr, &fence));
-        if (lutStage.handle) {
-            VkCommandBuffer copyCmd{};
-            VkCommandBufferAllocateInfo one{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool,
-                                            VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-            check(AllocateCommandBuffers(device, &one, &copyCmd));
-            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
-                                           VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-            check(BeginCommandBuffer(copyCmd, &begin));
-            VkBufferCopy region{0, 0, lutBytes};
-            CmdCopyBuffer(copyCmd, lutStage.handle, buffers[2].handle, 1, &region);
-            check(EndCommandBuffer(copyCmd));
-            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &copyCmd, 0, nullptr};
-            check(QueueSubmit(queue, 1, &si, fence));
-            check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-            check(ResetFences(device, 1, &fence));
-            release(lutStage);
-        }
         if (first.depth && !external)
             download_lane.start();
         // NVDEC needs the output addresses before it can start. Record
