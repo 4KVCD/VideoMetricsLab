@@ -134,11 +134,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(checking_, &QFutureWatcher<std::vector<bool>>::finished, this, [this] { show_references(); });
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { reorder_metrics(); });
     auto* layout = new QVBoxLayout(this);
-    auto* note = new QLabel(app::tr("Every result VideoMetricsLab has saved. Open them in Metric Graphs, or export "
+    auto* note = muted_note(app::tr("Every result VideoMetricsLab has saved. Open them in Metric Graphs, or export "
                                     "their scores, per-frame scores, graphs and weak segments, without adding the "
                                     "videos again."));
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
     layout->addWidget(note);
     auto* top = new QHBoxLayout;
     folder_label_ = new QLabel;
@@ -182,10 +180,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     table_->setAccessibleName(app::tr("Saved results"));
     table_->setHorizontalHeaderLabels(
         {app::tr("Test video"), app::tr("Reference"), app::tr("Saved"), app::tr("Metrics"), app::tr("Size")});
-    table_->verticalHeader()->setVisible(false);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(table_);
     // All columns are user-resizable with the last visible column stretching; until resized
     // manually, fit_columns() sizes Saved/Metrics/Size to contents and splits the rest.
     QHeaderView* header = table_->horizontalHeader();

@@ -33,6 +33,7 @@
 
 #include "app_dialog.h"
 #include "i18n.h"
+#include "label_widgets.h"
 #include "metric_order.h"
 #include "popup_panel.h"
 #include "rate_curve_chart.h"
@@ -117,8 +118,7 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
     panel->setAttribute(Qt::WA_DeleteOnClose);
     panel->setAccessibleName(app::tr("Add scored videos"));
     auto* layout = new QVBoxLayout(panel);
-    auto* heading = new QLabel(app::tr("Add scored videos"));
-    theme::set_role(heading, "title");
+    auto* heading = title_label(app::tr("Add scored videos"));
     layout->addWidget(heading);
     layout->addWidget(new QLabel(app::tr("Tick the videos to add.")));
     auto* list = new QListWidget;
@@ -245,9 +245,8 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     side.sequences->setTabKeyNavigation(false);
     not_exported(side.sequences);  // Input summary only; BD-rate results are exported from `results`
     side.sequences->setHorizontalHeaderLabels({app::tr("Sequence"), app::tr("Encodes"), app::tr("Metrics scored")});
-    side.sequences->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(side.sequences);
     side.sequences->setSelectionMode(QAbstractItemView::NoSelection);
-    side.sequences->verticalHeader()->setVisible(false);
     side.sequences->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     side.sequences->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     side.sequences->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -334,9 +333,8 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     QBoxLayout* layout = nullptr;
     QWidget* card = theme::container("card", false, &layout);
     card->setObjectName("results_card");
-    heading_label = new QLabel;
+    heading_label = title_label();
     heading_label->setWordWrap(true);
-    theme::set_role(heading_label, "title");
     table_save = new SaveButton(app::tr("Save table"), SaveKind::data);
     exports_.describe_data_save(*table_save, app::tr("the BD-rate table"), [this] { return report_.has_value(); });
     table_save->save = [this] {
@@ -352,10 +350,9 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     results->setAccessibleName(app::tr("Results"));
     table_save->offer_on(results);
     label_metric_columns();
-    results->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(results);
     results->setSelectionBehavior(QAbstractItemView::SelectRows);
     results->setSelectionMode(QAbstractItemView::SingleSelection);
-    results->verticalHeader()->setVisible(false);
     results->horizontalHeader()->setHighlightSections(false);  // Avoid bolding all headers on row select
     results->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < results->columnCount(); ++column) {

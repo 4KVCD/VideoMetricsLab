@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "table_widgets.h"
 #include "keyboard.h"
 #include "theme.h"
 #include "vml/settings.h"
@@ -96,9 +97,8 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     mouse_table->setObjectName(QStringLiteral("shortcutsMouseTable"));
     mouse_table->setAccessibleName(mouse_box->title());
     mouse_table->setHorizontalHeaderLabels({app::tr("Mouse"), app::tr("Action"), QString()});
-    mouse_table->verticalHeader()->hide();
     mouse_table->setSelectionMode(QAbstractItemView::NoSelection);
-    mouse_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(mouse_table);
     mouse_table->setTabKeyNavigation(false);
     mouse_table->setFocusPolicy(Qt::NoFocus);  // Let Tab move directly between combo boxes
     mouse_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -202,10 +202,9 @@ QGroupBox* ShortcutsPage::make_card(KeyGroup group) {
     card.table->setObjectName(QStringLiteral("shortcutsTable%1").arg(static_cast<int>(group)));
     card.table->setAccessibleName(group_text(group));
     card.table->setHorizontalHeaderLabels({app::tr("Action"), app::tr("Key"), app::tr("Other keys"), QString()});
-    card.table->verticalHeader()->hide();
     card.table->setSelectionBehavior(QAbstractItemView::SelectItems);
     card.table->setSelectionMode(QAbstractItemView::SingleSelection);
-    card.table->setEditTriggers(QAbstractItemView::NoEditTriggers);  // Editing is handled via start_editing()
+    make_read_only(card.table);  // Editing is handled via start_editing()
     card.table->setTabKeyNavigation(false);  // Tab leaves the table; arrow keys move between cells
     card.table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // Sized to full row height in fit_height()
     card.table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

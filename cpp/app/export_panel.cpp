@@ -15,6 +15,7 @@
 
 #include "exports.h"
 #include "i18n.h"
+#include "label_widgets.h"
 #include "results_export.h"
 #include "theme.h"
 #include "vml/settings.h"
@@ -45,8 +46,7 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 12);
     layout->setSpacing(6);
-    auto* title = new QLabel(app::tr("Export"));
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("Export"));
     QFont bold = title->font();
     bold.setBold(true);
     title->setFont(bold);
@@ -95,10 +95,8 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
     formats->addWidget(form_);
     formats->addStretch(1);
     layout->addLayout(formats);
-    auto* same = new QLabel(app::tr("The same choices as Settings > Storage > Exports include: a change here is "
+    auto* same = muted_note(app::tr("The same choices as Settings > Storage > Exports include: a change here is "
                                     "saved there. Graphs: always PNG."));
-    same->setWordWrap(true);
-    theme::style(same, "color: {muted};");
     layout->addWidget(same);
 
     // The weak segment rules, the picker Saved Results' Export menu had.

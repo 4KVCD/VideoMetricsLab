@@ -234,7 +234,6 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
     for (const MetricColumn& item : metric_columns()) {
         table_->horizontalHeaderItem(item.column)->setToolTip(wrapped_tool_tip(metric_tip(item.key)));
     }
-    table_->verticalHeader()->setVisible(false);
     // Black-bars column stays hidden; crop controls live in the row Options panel.
     table_->setColumnHidden(col_black_bars, true);
     header_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -246,7 +245,7 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
     table_->setItemDelegate(new MarkedCellDelegate(table_));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(table_);
     table_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(table_, &QWidget::customContextMenuRequested, this,
             [this](const QPoint& position) { emit menu_requested(position); });

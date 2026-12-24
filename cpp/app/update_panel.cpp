@@ -29,13 +29,6 @@ QLabel* wrapped_label(const QString& text) {
     return label;
 }
 
-QLabel* title_label(const QString& text) {
-    auto* label = new QLabel(text);
-    label->setTextFormat(Qt::PlainText);
-    theme::set_role(label, "title");
-    return label;
-}
-
 // Selectable plain-text label for release notes.
 QLabel* notes_label(const std::string& notes) {
     QLabel* label = wrapped_label(QString::fromStdString(notes));

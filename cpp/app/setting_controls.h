@@ -21,17 +21,10 @@
 #include <vector>
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "theme.h"
 
 namespace vml::app {
-
-// Creates a wrapped, muted helper label for display under settings controls.
-inline QLabel* muted_note(const QString& text) {
-    auto* note = new QLabel(text);
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
-    return note;
-}
 
 // Display label for a persisted value not present in the control's predefined choices.
 inline QString unlisted_name(const std::string& value) {

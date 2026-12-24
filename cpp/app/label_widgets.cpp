@@ -30,6 +30,20 @@
 
 namespace vml::app {
 
+QLabel* title_label(const QString& text) {
+    auto* label = new QLabel(text);
+    label->setTextFormat(Qt::PlainText);
+    theme::set_role(label, "title");
+    return label;
+}
+
+QLabel* muted_note(const QString& text) {
+    auto* note = new QLabel(text);
+    note->setWordWrap(true);
+    theme::style(note, "color: {muted};");
+    return note;
+}
+
 WrappingLabel::WrappingLabel(QWidget* parent) : QLabel(parent) {
     setTextFormat(Qt::PlainText);
     setWordWrap(true);

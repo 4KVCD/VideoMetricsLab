@@ -12,6 +12,8 @@
 #include <algorithm>
 
 #include "i18n.h"
+#include "table_widgets.h"
+#include "label_widgets.h"
 #include "quick_save.h"
 #include "theme.h"
 #include "window_helpers.h"
@@ -75,9 +77,7 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
     : PopupPanel(parent), rows_(std::move(rows)) {
     setObjectName(QStringLiteral("savedScoresDetails"));
     auto* layout = new QVBoxLayout(this);
-    auto* heading = new QLabel(title);
-    theme::set_role(heading, "title");
-    heading->setTextFormat(Qt::PlainText);
+    auto* heading = title_label(title);
     auto* head = new QHBoxLayout;
     head->addWidget(heading, 1);
     save_button_ = new SaveButton(app::tr("Save summary"), SaveKind::data);  // Wired by SavedResultsPanel::open_details
@@ -110,8 +110,7 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
     for (int column = 0; column < headings.size(); ++column) {
         table_->horizontalHeaderItem(column)->setToolTip(tips[column]);
     }
-    table_->verticalHeader()->setVisible(false);
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(table_);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->setFocusPolicy(Qt::NoFocus);
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);

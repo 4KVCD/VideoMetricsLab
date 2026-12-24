@@ -10,6 +10,7 @@
 
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "theme.h"
 
 namespace vml::app {
@@ -22,8 +23,7 @@ TextPanel::TextPanel(const QString& title, QWidget* parent) : PopupPanel(parent)
     setAccessibleName(title);
     auto* layout = new QVBoxLayout(this);
     auto* head = new QHBoxLayout;
-    auto* heading = new QLabel(title);
-    theme::set_role(heading, "title");
+    auto* heading = title_label(title);
     head->addWidget(heading, 1);
     copy_ = new QPushButton(app::tr("Copy"));
     copy_->setToolTip(app::tr("Copy all of it"));

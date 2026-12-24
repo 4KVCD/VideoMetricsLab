@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "key_bindings.h"
 #include "theme.h"
 #ifdef _WIN32
@@ -58,10 +59,8 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
     auto* layout = new QVBoxLayout(body());
     // Anchor heading (single-line) and "Show all tabs" at the leading top corner so
     // resizing the dialog on toggle never shifts the checkbox out from under the cursor.
-    heading_ = new QLabel;
+    heading_ = title_label();
     heading_->setObjectName(QStringLiteral("shortcutsHeading"));
-    heading_->setTextFormat(Qt::PlainText);
-    theme::set_role(heading_, "title");
     layout->addWidget(heading_);
     show_all_ = new QCheckBox(app::tr("Show all tabs"));
     show_all_->setObjectName(QStringLiteral("shortcutsShowAll"));

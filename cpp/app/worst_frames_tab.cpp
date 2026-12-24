@@ -118,12 +118,11 @@ QTableWidget* make_table(bool measured = true) {
     auto* table = new QTableWidget;
     // Tab moves focus out of the table; arrow keys navigate rows.
     table->setTabKeyNavigation(false);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(table);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     // Keep rows single-line so elision works instead of clipping wrapped lines.
     table->setWordWrap(false);
-    table->verticalHeader()->hide();
     table->horizontalHeader()->setSectionResizeMode(measured ? QHeaderView::ResizeToContents
                                                              : QHeaderView::Interactive);
     return table;
@@ -207,8 +206,7 @@ WorstFramesTab::WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* 
     QBoxLayout* side = nullptr;
     QWidget* videos_card = theme::container("card", false, &side);
     videos_card->setObjectName("worstVideos");
-    auto* videos_title = new QLabel(app::tr("Videos"));
-    theme::set_role(videos_title, "title");
+    auto* videos_title = title_label(app::tr("Videos"));
     side->addWidget(videos_title);
     videos_table_ = make_table();
     not_exported(videos_table_);  // navigation list, not exportable table data
@@ -351,8 +349,7 @@ QWidget* WorstFramesTab::build_conditions() {
     QBoxLayout* column = nullptr;
     QWidget* card = theme::container("card", false, &column);
     card->setObjectName("worstConditions");
-    auto* title = new QLabel(app::tr("Conditions"));
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("Conditions"));
     column->addWidget(title);
     auto* profile_row = new QHBoxLayout;
     profile_row->addWidget(new QLabel(app::tr("Profile:")));
@@ -420,9 +417,7 @@ QWidget* WorstFramesTab::build_conditions() {
     auto* holder = new QVBoxLayout(editor_holder_);
     holder->setContentsMargins(0, 0, 0, 0);
     column->addWidget(editor_holder_);
-    saved_note_ = new QLabel;
-    saved_note_->setWordWrap(true);
-    theme::style(saved_note_, "color: {muted};");
+    saved_note_ = muted_note();
     column->addWidget(saved_note_);
     summary_ = new QLabel;
     summary_->setWordWrap(true);
@@ -440,12 +435,9 @@ QWidget* WorstFramesTab::build_details() {
     QBoxLayout* column = nullptr;
     QWidget* card = theme::container("card", false, &column);
     card->setObjectName("worstDetails");
-    auto* title = new QLabel(app::tr("Details"));
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("Details"));
     column->addWidget(title);
-    details_hint_ = new QLabel;
-    details_hint_->setWordWrap(true);
-    theme::style(details_hint_, "color: {muted};");
+    details_hint_ = muted_note();
     details_ = new QLabel;
     details_->setObjectName("worstDetailsText");
     details_->setTextFormat(Qt::PlainText);
@@ -506,8 +498,7 @@ QWidget* WorstFramesTab::build_lists() {
     worst_card_ = theme::container("card", false, &worst);
     worst_card_->setObjectName("worstList");
     auto* worst_head = new QHBoxLayout;
-    auto* worst_title = new QLabel(app::tr("Worst frames"));
-    theme::set_role(worst_title, "title");
+    auto* worst_title = title_label(app::tr("Worst frames"));
     worst_head->addWidget(worst_title);
     worst_head->addStretch(1);
     count_combo_ = new QComboBox;
@@ -575,9 +566,7 @@ QWidget* WorstFramesTab::build_lists() {
         show_details();
     });
     worst->addWidget(worst_table_, 1);
-    worst_note_ = new QLabel;
-    worst_note_->setWordWrap(true);
-    theme::style(worst_note_, "color: {muted};");
+    worst_note_ = muted_note();
     worst->addWidget(worst_note_);
     lists_layout_->addWidget(worst_card_, 2);
 
@@ -585,8 +574,7 @@ QWidget* WorstFramesTab::build_lists() {
     segments_card_ = theme::container("card", false, &segments);
     segments_card_->setObjectName("segmentsList");
     auto* segments_head = new QHBoxLayout;
-    auto* segments_title = new QLabel(app::tr("Weak segments"));
-    theme::set_role(segments_title, "title");
+    auto* segments_title = title_label(app::tr("Weak segments"));
     segments_head->addWidget(segments_title);
     segments_head->addStretch(1);
     auto* segments_save = new SaveButton(app::tr("Save segments"), SaveKind::data);

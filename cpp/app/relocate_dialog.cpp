@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "table_widgets.h"
 #include "theme.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
@@ -169,9 +170,8 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
     table_->setObjectName(QStringLiteral("relocateTable"));
     table_->setAccessibleName(app::tr("Saved results to relocate"));
     table_->setHorizontalHeaderLabels({QString(), app::tr("Result"), app::tr("Moves"), app::tr("At the new path")});
-    table_->verticalHeader()->hide();
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(table_);
     table_->horizontalHeader()->setSectionResizeMode(column_tick, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(column_result, QHeaderView::Stretch);
     table_->horizontalHeader()->setSectionResizeMode(column_files, QHeaderView::ResizeToContents);

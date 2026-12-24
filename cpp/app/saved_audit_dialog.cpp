@@ -105,9 +105,8 @@ std::optional<double> estimate_key(const AuditEstimate& estimate) {
 QTableWidget* make_table(const QString& name) {
     auto* table = new QTableWidget;
     table->setAccessibleName(name);
-    table->verticalHeader()->hide();
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    make_read_only(table);
     table->setWordWrap(false);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     // Preserve initial list order (newest first) until the user clicks a column header.

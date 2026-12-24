@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "theme.h"
 
 namespace vml::app {
@@ -58,8 +59,7 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
     setAttribute(Qt::WA_DeleteOnClose);
     setAccessibleName(app::tr("Graph legend"));
     auto* layout = new QVBoxLayout(this);
-    auto* title = new QLabel(app::tr("What the graph shows"));
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("What the graph shows"));
     layout->addWidget(title);
     auto* rows = new QGridLayout;
     rows->setHorizontalSpacing(10);

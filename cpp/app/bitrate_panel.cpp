@@ -33,6 +33,8 @@
 #include "frame_controls.h"
 #include "frame_types.h"
 #include "i18n.h"
+#include "table_widgets.h"
+#include "label_widgets.h"
 #include "layout_widgets.h"
 #include "resolved_paths.h"
 #include "series_colors.h"
@@ -287,8 +289,7 @@ BitratePanel::BitratePanel(VideoColors* colors, TaskPool& pool, PanelExports& ex
 // Add files, Remove selected and Calculate bitrate.
 void BitratePanel::add_file_controls(QBoxLayout* root) {
     auto* file_controls = new QHBoxLayout;
-    auto* title = new QLabel(app::tr("Files"));  // the card's title
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("Files"));  // the card's title
     title->setContentsMargins(0, 0, 10, 0);
     file_controls->addWidget(title);
     add_button = new QPushButton(app::tr("Add files\xE2\x80\xA6"));
@@ -322,8 +323,7 @@ void BitratePanel::add_table(QBoxLayout* root) {
                                       app::tr("Maximum"), app::tr("Status")});
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->verticalHeader()->setVisible(false);
+    make_read_only(table);
     QHeaderView* header = table->horizontalHeader();
     header->setHighlightSections(false);  // a selected row would turn every heading bold
     header->setSectionResizeMode(col_file, QHeaderView::Stretch);

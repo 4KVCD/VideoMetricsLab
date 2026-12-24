@@ -43,6 +43,7 @@
 #include "graph_panel.h"
 #include "worst_frames_tab.h"
 #include "i18n.h"
+#include "label_widgets.h"
 #include "keyboard.h"
 #include "layout_widgets.h"
 #include "metric_list.h"
@@ -1298,8 +1299,7 @@ QWidget* MainWindow::build_files_panel() {
 // Build the Reference video input row (path edit, Browse button, and media info).
 void MainWindow::add_reference_row(QBoxLayout* layout) {
     auto* source_row = new QHBoxLayout;
-    auto* title = new QLabel(app::tr("Reference"));
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("Reference"));
     title->setContentsMargins(0, 0, 10, 0);
     source_row->addWidget(title);
     // Supports typing/pasting paths (confirmed on Enter or focus-out) and drag-and-drop.
@@ -1330,8 +1330,7 @@ QHBoxLayout* MainWindow::build_table_heading() {
                            metrics_button_->mapToGlobal(metrics_button_->rect().bottomRight()), metrics_button_);
     });
     auto* table_heading = new QHBoxLayout;
-    auto* title = new QLabel(app::tr("Test videos"));
-    theme::set_role(title, "title");
+    auto* title = title_label(app::tr("Test videos"));
     title->setContentsMargins(0, 0, 10, 0);  // Gap between title and hint.
     table_heading->addWidget(title, 0, Qt::AlignBottom);
     auto* table_hint = new QLabel(

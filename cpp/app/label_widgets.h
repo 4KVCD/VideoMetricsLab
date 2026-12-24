@@ -17,6 +17,11 @@ namespace vml::app {
 
 enum class MessageKind;  // app_dialog.h
 
+// A card's, panel's or dialog's title, as plain text.
+QLabel* title_label(const QString& text = QString());
+// A wrapping note in the muted text color.
+QLabel* muted_note(const QString& text = QString());
+
 // Word-wrapping label that never widens its parent window and ratchets its
 // height upward across rapid text updates (e.g. per-frame or progress lines)
 // so controls below do not jitter. Shrinks back on resize or clear_text().

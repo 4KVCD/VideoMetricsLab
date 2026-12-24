@@ -881,6 +881,11 @@ void quick_clicks_count(QHeaderView* header) {
     });
 }
 
+void make_read_only(QTableWidget* table) {
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->verticalHeader()->hide();
+}
+
 void fit_table_height(QTableWidget* table, int rows) {
     // Use sizeHint() rather than height() because the header may not be laid out yet.
     const QHeaderView* header = table->horizontalHeader();

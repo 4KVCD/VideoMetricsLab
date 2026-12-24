@@ -136,11 +136,8 @@ QWidget* GraphPanel::build_statistics_card() {
     // rows before scrolling so the chart retains vertical space).
     auto* top = new QGroupBox;
     auto* top_layout = new QVBoxLayout(top);
-    auto* top_title = new QLabel(app::tr("Series and statistics"));
-    theme::set_role(top_title, "title");
-    stats_hint_ = new QLabel;
-    stats_hint_->setWordWrap(true);  // Wrap range hints instead of widening the window.
-    theme::style(stats_hint_, "color: {muted};");
+    auto* top_title = title_label(app::tr("Series and statistics"));
+    stats_hint_ = muted_note();  // Wrap range hints instead of widening the window.
     // Quick-save button for statistics in configured data formats (issue #224).
     stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
     exports_.describe_data_save(*stats_save_, app::tr("the statistics shown"), [this] { return shown_graph(); });
@@ -220,8 +217,7 @@ QWidget* GraphPanel::build_graph_card() {
     // Saves the graph image only (issue #261); difference CSV is exported via add_difference_item().
     graph_save_->save = [this] { exports_.save_picture(png_name(), render_export_image()); };
     // Single header row: card title, elided interaction hint, and Save graph button.
-    auto* graph_title = new QLabel(app::tr("Graph"));
-    theme::set_role(graph_title, "title");
+    auto* graph_title = title_label(app::tr("Graph"));
     graph_hint_ = new ElidedLabel;
     graph_hint_->setObjectName("graphHint");
     theme::style(graph_hint_, "color: {muted};");

@@ -214,6 +214,9 @@ private:
 // divider still auto-fits the column.
 void quick_clicks_count(QHeaderView* header);
 
+// Makes a table show data only: its cells cannot be edited and its rows have no numbers.
+void make_read_only(QTableWidget* table);
+
 // Fixes a table's height to fit its header, up to `rows` rows, and any active
 // horizontal scrollbar so the enclosing tab scrolls instead of the table.
 // Re-call after style changes that alter header or row heights.
