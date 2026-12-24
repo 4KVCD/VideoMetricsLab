@@ -22,8 +22,9 @@ int main(int argc, char** argv) try {
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
     prepare_process_environment();
-    if (argc != 7)
-        throw std::invalid_argument("device width height pairs_per_batch timed_batches mask (0 for all)");
+    const bool upload = argc == 8 && std::string(argv[7]) == "--upload";
+    if (argc != 7 && !upload)
+        throw std::invalid_argument("device width height pairs_per_batch timed_batches mask (0 for all) [--upload]");
     const int device = std::stoi(argv[1]), w = std::stoi(argv[2]), h = std::stoi(argv[3]), batch = std::stoi(argv[4]),
               n = std::stoi(argv[5]), mask = std::stoi(argv[6]);
     if (w < 176 || h < 176 || w > 8192 || h > 8192 || batch < 1 || batch > 64 || n < 0 || mask < 0 || mask > 15)
@@ -31,22 +32,32 @@ int main(int argc, char** argv) try {
     const size_t pixels = static_cast<size_t>(w) * h, size = 3 * pixels;
     std::vector<uint16_t> rgb(2 * size * batch);
     StructuralScratch s;
-    std::array<std::array<double, 4>, 16> elapsed{};
+    std::array<std::array<double, 5>, 16> elapsed{};
     Values errors{};
     std::vector<Values> solo(batch);
     for (int block = 0; block <= n; ++block) {
-        if (fread(rgb.data(), 2, rgb.size(), stdin) != rgb.size())
-            throw std::runtime_error("short input");
+        for (size_t pos = 0; pos < rgb.size();) {
+            const size_t count = std::min<size_t>(rgb.size() - pos, 65536);
+            if (fread(rgb.data() + pos, 2, count, stdin) != count)
+                throw std::runtime_error("short input");
+            pos += count;
+        }
         for (int k : {1, 2, 4, 8, 7, 15}) {
             if (mask && mask != k)
                 continue;
             StructuralOptions o{bool(k & 8), bool(k & 1), bool(k & 2), bool(k & 4), 12, 9, 9};
             std::vector<Values> reference(batch), ans(batch);
-            for (int j = 0; j < 3; ++j) {
-                const int variant = block % 2 ? j == 0 ? 3 : j == 1 ? 1 : 0 : j == 0 ? 0 : j == 1 ? 1 : 3;
+            for (int j = 0; j < (upload ? 2 : 3); ++j) {
+                const int variant = upload      ? (((block + j) % 2) * 4)
+                                    : block % 2 ? j == 0   ? 3
+                                                  : j == 1 ? 1
+                                                           : 0
+                                    : j == 0    ? 0
+                                    : j == 1    ? 1
+                                                : 3;
                 if (!(k & 1) && variant == 1)
                     continue;
-                StructuralGpu gpu(device, w, h, o, variant & 1, variant & 2);
+                StructuralGpu gpu(device, w, h, o, (variant & 1) != 0, (variant & 2) != 0, variant == 4);
                 if (block == 0)
                     fprintf(stderr, "%s mask %d variant %d\n", gpu.name().c_str(), k, variant);
                 gpu.score(rgb.data(), rgb.data() + size);
@@ -83,7 +94,7 @@ int main(int argc, char** argv) try {
         }
     }
     for (int k = 1; k < 16; ++k)
-        for (int v = 0; v < 4; ++v)
+        for (int v = 0; v < 5; ++v)
             if (elapsed[k][v] > 0)
                 printf("mask %d variant %d %.3f FPS\n", k, v, n * batch / elapsed[k][v]);
     printf("max errors PSNR %.9g SSIM %.9g MS %.9g Three %.9g\n", errors[0], errors[1], errors[2], errors[3]);

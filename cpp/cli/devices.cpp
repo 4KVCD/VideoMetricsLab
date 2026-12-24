@@ -178,7 +178,7 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     }
     for (const MetricDefinition& metric : vml::metrics()) {
         if (metric.scorer == MetricScorer::structural_cpu) {
-            metrics[std::string(metric.key)] = where("cpu", std::nullopt, "Built-in SIMD");
+            metrics[std::string(metric.key)] = where("cpu", std::nullopt, "Built-in SIMD (optional Vulkan via --structural-on gpu)");
         } else if (is_perceptual_metric(metric.key)) {
             metrics[std::string(metric.key)] =
                 found.vship ? where("gpu", found.vship->name,

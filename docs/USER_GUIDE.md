@@ -109,7 +109,7 @@ Click **Add/remove metrics** above the Videos table (or right-click any metric c
 
 3-SSIM uses the [Li and Bovik](https://www.colorado.edu/lab/live/publications/li_jei_jan10.pdf) Sobel classification on nonlinear luma. Edges get half the weight, smooth areas and texture get a quarter each. The weights are normalized over the regions present.
 
-The three HDR metrics require PQ (ST 2084) on both inputs. VML converts RGB to absolute luminance using the color primaries, then applies [PU21](https://github.com/gfxdisp/pu21) banding_glare over 0.005–10,000 cd/m² with a reference range of 256. Very large errors can give negative PSNR. SSIM uses valid 11×11 Gaussian windows (σ = 1.5). MS-SSIM averages 2×2 blocks between scales and discards unmatched edges. Select all three together to share conversion and first-scale filtering. These are CPU SIMD scores and can use hardware decoding.
+The three HDR metrics require PQ (ST 2084) on both inputs. VML converts RGB to absolute luminance using the color primaries, then applies [PU21](https://github.com/gfxdisp/pu21) banding_glare over 0.005–10,000 cd/m² with a reference range of 256. Very large errors can give negative PSNR. SSIM uses valid 11×11 Gaussian windows (σ = 1.5). MS-SSIM averages 2×2 blocks between scales and discards unmatched edges. Select all three together to share conversion and first-scale filtering. All four metrics use CPU SIMD by default. Select **GPU** for **3-SSIM / HDR (PU21)** in Performance to use Vulkan. Decoding is independent. GPU and CPU scores can differ slightly and have separate cache entries. If Vulkan cannot score a pair, VML retries on CPU.
 
 ### Individual Y, U, and V plane columns
 

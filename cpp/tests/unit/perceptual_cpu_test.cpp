@@ -942,5 +942,13 @@ TEST(PerceptualRouting, PicturesOfDifferentShapesAreRefused) {
     EXPECT_NO_THROW(resolve_crops("ffmpeg", source, rounded, CropChoice(CropMode::none), "bicubic", CancelToken(), nullptr));
 }
 
+TEST(StructuralScheduling, SharedHdrPassFitsEightFrameWorkersAndShrinksUnderPressure) {
+    const std::vector<std::string> keys{"hdr_psnr", "hdr_ssim", "hdr_ms_ssim"};
+    const auto schedule = in_app_schedule(3840, 2160, keys, 8, std::nullopt);
+    EXPECT_EQ(schedule.workers, 8u);
+    EXPECT_EQ(schedule.threads, 1u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, keys, 8, 1).workers, 1u);
+}
+
 }  // namespace
 }  // namespace vml

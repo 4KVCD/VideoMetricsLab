@@ -1,4 +1,7 @@
 #include "vml/structural_gpu.h"
+#include "structural_tables.h"
+#include <semaphore>
+#include <thread>
 #include "vml/platform/library.h"
 #include "vml/vulkan_loader.h"
 #define VK_NO_PROTOTYPES
@@ -122,7 +125,28 @@ struct StructuralGpu::State {
     U w = 0, h = 0, pitch = 0, used = 0;
     Slice error, regions;
     std::array<Slice, 5> levels{};
+    // Optional second copy lane for the independent RGB inputs. No new
+    // allocation per picture, and both writes finish before queue submission.
+    std::binary_semaphore ready{0}, copied{0};
+    const void* partner = nullptr;
+    std::thread copy_thread;
+    void start_copy_thread() {
+        copy_thread = std::thread([this] {
+            while (true) {
+                ready.acquire();
+                if (!partner)
+                    return;
+                std::memcpy(static_cast<U*>(buffers[0].mapped) + pitch, partner, 6ull * w * h);
+                copied.release();
+            }
+        });
+    }
     ~State() {
+        if (copy_thread.joinable()) {
+            partner = nullptr;
+            ready.release();
+            copy_thread.join();
+        }
         if (device) {
             DeviceWaitIdle(device);
             DestroyFence(device, fence, nullptr);
@@ -241,15 +265,19 @@ struct StructuralGpu::State {
         const bool store = options.three || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi ? (w / 2) * (h / 2) : 0)) : 8, false);
         allocate(buffers[2], 4 * (65536 + 22 * 1024 + 1), true, true);
-        float* lut = static_cast<float*>(buffers[2].mapped);
-        for (U i = 0; i < 65536; ++i) {
-            const double p = std::pow(static_cast<double>(i) / 65535, 32.0 / 2523);
-            lut[i] = static_cast<float>(
-                10000 * std::pow(std::max(0., p - 3424. / 4096) / (2413. / 128 - 2392. / 128 * p), 16384. / 2610));
+        if (options.psnr || options.ssim || options.multi) {
+            const auto& tables = structural::tables();
+            auto* lut = static_cast<float*>(buffers[2].mapped);
+            std::memcpy(lut, tables.pq.data(), tables.pq.size() * sizeof(float));
+            std::memcpy(lut + tables.pq.size(), tables.pu.data(), tables.pu.size() * sizeof(float));
         }
-        for (U i = 0; i <= 22 * 1024; ++i)
-            lut[65536 + i] = pu21_luminance(std::bit_cast<float>((119u * 1024 + i) << 13));
-        allocate(buffers[3], 16ull * (5 * blocks(w) * blocks(h) + 8), true);
+        // One result per workgroup, plus three-region counts and pyramid levels.
+        U partials = options.psnr ? blocks(w) * blocks(h) : 0;
+        if (options.three)
+            partials += 2 * blocks(w - 10) * blocks(h - 10);
+        for (U level = 0; level < (options.multi ? 5u : options.ssim ? 1u : 0u); ++level)
+            partials += blocks((w >> level) - 10) * blocks((h >> level) - 10);
+        allocate(buffers[3], 16ull * std::max(1u, partials), true);
         allocate(buffers[4], 4, false);
 
         std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
@@ -339,9 +367,10 @@ struct StructuralGpu::State {
         p.pitch = pitch;
         p.w = w;
         p.h = h;
-        auto weights = [](int c, float& red, float& blue) {
-            red = c == 9 ? .2627f : c == 12 ? .22897456f : c == 5 || c == 6 ? .299f : .2126f;
-            blue = c == 9 ? .0593f : c == 12 ? .07928691f : c == 5 || c == 6 ? .114f : .0722f;
+        auto weights = [](int color, float& r, float& b) {
+            const structural::Weights coefficients(color);
+            r = coefficients.red;
+            b = coefficients.blue;
         };
         if (options.three) {
             p.flags = 8;
@@ -373,8 +402,15 @@ struct StructuralGpu::State {
     }
     StructuralScores run(const void* source, const void* test) {
         auto* dest = static_cast<U*>(uploads.mapped ? uploads.mapped : buffers[0].mapped);
-        std::memcpy(dest, source, 6ull * w * h);
-        std::memcpy(dest + pitch, test, 6ull * w * h);
+        if (copy_thread.joinable()) {
+            partner = test;
+            ready.release();
+            std::memcpy(dest, source, 6ull * w * h);
+            copied.acquire();
+        } else {
+            std::memcpy(dest, source, 6ull * w * h);
+            std::memcpy(dest + pitch, test, 6ull * w * h);
+        }
         VkSubmitInfo submit{};
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
@@ -424,7 +460,7 @@ struct StructuralGpu::State {
     }
 };
 StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options, bool staged,
-                             bool separate)
+                             bool separate, bool parallel)
     : state_(std::make_unique<State>()) {
     const U minimum = options.multi ? 176u : options.three || options.ssim ? 11u : 1u;
     if (width < minimum || height < minimum)
@@ -433,6 +469,8 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     state_->h = height;
     state_->options = options;
     state_->init(device, staged, separate);
+    if (parallel && !staged)
+        state_->start_copy_thread();
 }
 StructuralGpu::~StructuralGpu() = default;
 const std::string& StructuralGpu::name() const { return state_->name; }

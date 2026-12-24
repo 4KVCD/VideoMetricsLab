@@ -8,7 +8,7 @@ namespace vml {
 class StructuralGpu {
 public:
     StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options, bool staged = false,
-                  bool separate = false);
+                  bool separate = false, bool parallel = false);
     ~StructuralGpu();
     const std::string& name() const;
     StructuralScores score(const void* source, const void* test);

@@ -2,6 +2,7 @@
 // The two RGB48 inputs are nonlinear, full range. In particular PQ must be
 // inverted on each channel BEFORE taking a weighted sum for luminance.
 #include "vml/structural.h"
+#include "structural_tables.h"
 
 #include <algorithm>
 #include <array>
@@ -23,23 +24,8 @@ using D = hn::CappedTag<double, 4>;
 
 const char* Target() { return hwy::TargetName(HWY_TARGET); }
 
-// ST 2084 has only 65536 possible inputs here. For PU21, interpolate
-// between 1024 knots per stop, indexed by exponent and top mantissa bits.
-struct Tables {
-    std::array<float, 65536> pq;
-    static constexpr int base = 119 * 1024;  // 2^-8, below the 0.005 nit floor
-    std::array<float, 22 * 1024 + 1> pu;
-    Tables() {
-        for (Size i = 0; i < pq.size(); ++i) {
-            const double p = std::pow(static_cast<double>(i) / 65535, 32.0 / 2523);
-            pq[i] = static_cast<float>(
-                10000 * std::pow(std::max(0.0, p - 3424.0 / 4096) / (2413.0 / 128 - 2392.0 / 128 * p), 16384.0 / 2610));
-        }
-        for (int i = 0; i < static_cast<int>(pu.size()); ++i) {
-            pu[i] = pu21_luminance(std::bit_cast<float>(static_cast<unsigned>(base + i) << 13));
-        }
-    }
-};
+using structural::Tables;
+using structural::Weights;
 
 template <class Tag>
 HWY_INLINE auto luminance(Tag d, const std::uint16_t* rgb, const Tables* lut, float red, float blue) {
@@ -65,19 +51,6 @@ HWY_INLINE auto luminance(Tag d, const std::uint16_t* rgb, const Tables* lut, fl
     // sub-threshold black at zero instead of interpolating across the kink.
     return hn::IfThenElseZero(hn::Gt(y, hn::Set(d, .005f)), low + (high - low) * part);
 }
-
-struct Weights {
-    float red, blue;
-    explicit Weights(int color)
-        : red(color == 9                 ? .2627f
-              : color == 12              ? .22897456f
-              : color == 6 || color == 5 ? .299f
-                                         : .2126f),
-          blue(color == 9                 ? .0593f
-               : color == 12              ? .07928691f
-               : color == 6 || color == 5 ? .114f
-                                          : .0722f) {}
-};
 
 template <class Tag>
 HWY_INLINE void convert(Tag d, const std::uint16_t* input, float* out, Size count, const Tables* lut, Weights c) {
@@ -301,9 +274,9 @@ StructuralScores score(Floats f, Doubles d, const StructuralOptions& o, const st
                        Size w, Size h, StructuralScratch& s) {
     StructuralScores result;
     const Size count = w * h;
-    static const Tables tables;
+    const auto* tables = (o.psnr || o.ssim || o.multi) ? &structural::tables() : nullptr;
     double error = 0;
-    const Input input{a, b, &tables, Weights(o.primaries), o.psnr ? &error : nullptr};
+    const Input input{a, b, tables, Weights(o.primaries), o.psnr ? &error : nullptr};
     if (o.three) {
         s.a.resize(count + 8);
         s.b.resize(count + 8);
@@ -333,7 +306,7 @@ StructuralScores score(Floats f, Doubles d, const StructuralOptions& o, const st
             }
         }
     } else if (o.psnr)
-        error = psnr_only(f, d, a, b, count, tables, input.weights);
+        error = psnr_only(f, d, a, b, count, *tables, input.weights);
     if (o.psnr)
         result.psnr = error == 0 ? 120 : std::min(120., 10 * std::log10(65536. * static_cast<double>(count) / error));
     return result;
