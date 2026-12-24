@@ -123,6 +123,30 @@ TEST(Structural, NativePlanesWithMixedDepthPaddingAndVectorTail) {
     EXPECT_EQ(native.psnr, structural_yuv420({false, true}, planes, w, h, scratch).psnr);
 }
 
+TEST(Structural, ThreeUsesOnlyRangeNormalizedLuma) {
+    constexpr int w = 184, h = 18;
+    std::vector<std::uint8_t> a(w * h), u(w * h / 4, 0), v(w * h / 4, 255);
+    std::vector<std::uint16_t> b(w * h), gray(w * h);
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const bool white = i % 7 < 3;
+        a[i] = white ? (i % 2 ? 235 : 255) : (i % 2 ? 16 : 0);
+        b[i] = white ? 1023 : 0;
+        gray[i] = white ? 65535 : 0;
+    }
+    std::array<StructuralYuv, 2> planes{{
+        {{a.data(), u.data(), v.data()}, {w, w / 2, w / 2}, false, false, 1},
+        {{reinterpret_cast<const std::uint8_t*>(b.data()), nullptr, nullptr}, {2 * w, 0, 0}, true, true, 9},
+    }};
+    StructuralScratch scratch;
+    EXPECT_NEAR(structural_yuv420({true}, planes, w, h, scratch).three, 1., 1e-7);
+    for (std::size_t i = 0; i < b.size(); ++i)
+        b[i] = gray[i] ? 940 : 64;
+    planes[1].full = false;
+    EXPECT_NEAR(structural_yuv420({true}, planes, w, h, scratch).three, 1., 1e-7);
+    std::swap(planes[0].data[1], planes[0].data[2]);
+    EXPECT_NEAR(structural_yuv420({true}, planes, w, h, scratch).three, 1., 1e-7);
+}
+
 TEST(Structural, AbsoluteLuminanceAndRange) {
     EXPECT_NEAR(pu21_luminance(100), 256.3838973, .0001);
     EXPECT_NEAR(pu21_luminance(1000), 420.0969214, .0001);

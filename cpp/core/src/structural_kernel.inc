@@ -230,11 +230,38 @@ void native_row(const StructuralYuv& picture, Size row, Size width, Size height,
     }
 }
 
+// 3-SSIM uses nonlinear luma. Normalize nominal black/white directly,
+// without introducing RGB clipping or reading any chroma samples.
+template <class T>
+void luma_row(const StructuralYuv& f, Size row, Size w, float* out) {
+    const auto* p = f.data[0] + static_cast<std::ptrdiff_t>(row) * f.pitch[0];
+    const float black = f.full ? 0.f : f.wide ? 64.f : 16.f;
+    const float gain = 255.f / (f.gray16 ? 65535.f : f.full ? (f.wide ? 1023.f : 255.f) : (f.wide ? 876.f : 219.f));
+    Size i = 0;
+#if VML_WIDTH
+    using Bytes = std::uint8_t __attribute__((vector_size(VML_WIDTH / 4)));
+    using Words = std::uint16_t __attribute__((vector_size(VML_WIDTH / 2)));
+    using Samples = std::conditional_t<sizeof(T) == 1, Bytes, Words>;
+    for (; i + floats <= w; i += floats) {
+        F y = __builtin_convertvector(load<Samples>(p + i * sizeof(T)), F);
+        y = (y - black) * gain;
+        store(y < 0.f ? F{} : (y > 255.f ? F{} + 255.f : y), out + i);
+    }
+#endif
+    for (; i < w; ++i)
+        out[i] = std::clamp((load<T>(p + i * sizeof(T)) - black) * gain, 0.f, 255.f);
+}
+
 void read_row(const std::uint8_t* rgb, const StructuralYuv* planes, Size row, Size w, Size h, float* out,
               const Tables* lut, Weights c) {
     if (!planes)
         convert(rgb + 6 * row * w, out, w, lut, c);
-    else if (planes->wide)
+    else if (!lut) {
+        if (planes->wide)
+            luma_row<std::uint16_t>(*planes, row, w, out);
+        else
+            luma_row<std::uint8_t>(*planes, row, w, out);
+    } else if (planes->wide)
         native_row<std::uint16_t>(*planes, row, w, h, out, lut, c);
     else
         native_row<std::uint8_t>(*planes, row, w, h, out, lut, c);
@@ -539,6 +566,14 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
     const Size count = w * h;
     const auto* tables = (o.psnr || o.ssim || o.multi) ? &structural::tables() : nullptr;
     double error = 0;
+    std::array<StructuralYuv, 2> gray;
+    if (o.gray16) {
+        for (Size i = 0; i < 2; ++i) {
+            gray[i].data[0] = i ? b : a;
+            gray[i].pitch[0] = static_cast<std::ptrdiff_t>(2 * w);
+            gray[i].gray16 = gray[i].wide = gray[i].full = true;
+        }
+    }
     const Input input{a,
                       b,
                       tables,
@@ -546,7 +581,7 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
                       o.psnr ? &error : nullptr,
                       o.matrix,
                       o.test_matrix ? o.test_matrix : o.matrix,
-                      o.yuv ? o.yuv->data() : nullptr};
+                      o.gray16 ? gray.data() : o.yuv ? o.yuv->data() : nullptr};
     Scale scales[5]{};
     if (o.three || o.ssim || o.multi) {
         Size space = 0;

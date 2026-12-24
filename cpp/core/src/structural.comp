@@ -35,6 +35,12 @@ int sampleAt(uint base,uint i,bool wide) {
     uint a=raw[base+(wide?i/2:i/4)];
     return int(wide ? (a>>((i&1)*16))&65535 : (a>>((i&3)*8))&255);
 }
+float luma(uint base,uint i,uint fmt) {
+    bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
+    float black=full?0.:(wide?64.:16.);
+    float span=fmt==7?65535.:(full?(wide?1023.:255.):(wide?876.:219.));
+    return clamp((float(sampleAt(base,i,wide))-black)*(255./span),0.,255.);
+}
 int chroma(uint base,uint idx,ivec4 taps,bool wide) {
     int stride=int(w)/2;
     int row=int(idx/w),col=int(idx%w)/2;
@@ -135,7 +141,10 @@ void main() {
         // Independent conversion and fused conversion/error paths.
         vec2 v=vec2(0);
         if(inside) {
-            v=vec2(value(rgb(pos,0),r,b),value(rgb(pos,pitch),r2,b2));
+            if((flags&THREE)!=0 && (planar || formatA==7))
+                v=vec2(luma(0,pos,formatA),luma(pitch,pos,formatB));
+            else
+                v=vec2(value(rgb(pos,0),r,b),value(rgb(pos,pitch),r2,b2));
             if((flags&~PSNR)!=0 || op==0) y[pos]=v;
         }
         if(op==1) reduce(vec4((v.x-v.y)*(v.x-v.y),0,0,0),start+block);

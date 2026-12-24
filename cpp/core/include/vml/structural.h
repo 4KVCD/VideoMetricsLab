@@ -11,6 +11,7 @@ struct StructuralYuv {
     std::array<std::ptrdiff_t, 3> pitch{};
     bool wide = false, full = false;
     int matrix = 1;
+    bool gray16 = false;  // Full-range standalone luma pipe.
 };
 struct StructuralOptions {
     bool three = false;
@@ -21,6 +22,8 @@ struct StructuralOptions {
     int matrix = 1;
     int test_matrix = 0;  // 0 means the same matrix as the reference.
     const std::array<StructuralYuv, 2>* yuv = nullptr;
+    bool gray16 = false;
+    bool luma_only() const { return three && !psnr && !ssim && !multi; }
 };
 struct StructuralScores {
     double three = 0, psnr = 0, ssim = 0, multi = 0;

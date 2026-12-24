@@ -420,11 +420,14 @@ struct StructuralGpu::State {
         }
         check(CreateDevice(physical, &dc, nullptr, &device));
         GetDeviceQueue(device, family, 0, &queue);
-        pitch = (3 * w * h + 1) / 2;
+        pitch = ((options.gray16 ? 1u : 3u) * w * h + 1) / 2;
+        const auto planeBytes = [&](StructuralInput input) {
+            const auto y = 1ull * w * h * (input.depth == 10 ? 2 : 1);
+            return options.luma_only() ? y : y + y / 2;
+        };
         if (first.depth)
-            pitch = w * h * 3u / (first.depth == 10 ? 4u : 8u);
-        const auto inputBytes =
-            first.depth ? 4ull * pitch + 3ull * w * h * (second.depth == 10 ? 2 : 1) / 2 : 8ull * pitch;
+            pitch = static_cast<U>(planeBytes(first) / 4);
+        const auto inputBytes = first.depth ? 4ull * pitch + planeBytes(second) : 8ull * pitch;
         if (staged)
             allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
         allocate(buffers[0], inputBytes, !staged && !external, true);
@@ -598,6 +601,8 @@ struct StructuralGpu::State {
             p.formatA = (first.depth == 10 ? 1u : 0u) + (first.full ? 2u : 0u);
             p.formatB = (second.depth == 10 ? 1u : 0u) + (second.full ? 2u : 0u);
         }
+        if (options.gray16)
+            p.formatA = p.formatB = 7;  // Wide, full, 16-bit gray.
         p.pitch = pitch;
         p.w = w;
         p.h = h;
@@ -643,7 +648,7 @@ struct StructuralGpu::State {
     std::optional<StructuralScores> push(const void* source, const void* test) {
         auto* dest = uploads.mapped ? static_cast<U*>(uploads.mapped) + slot * 2ull * pitch
                                     : static_cast<U*>(slot ? alternate.mapped : buffers[0].mapped);
-        const size_t n = 6ull * w * h;
+        const size_t n = (options.gray16 ? 2ull : 6ull) * w * h;
         if (concurrent) {
             const size_t part = wide ? n / 2 : n;
             if (wide) {
@@ -678,11 +683,14 @@ struct StructuralGpu::State {
             const auto plane = static_cast<std::uint64_t>(stride) * h;
             if (external) {
                 const auto base = buffer.address + offset;
-                stream->copy_planes(picture, {base, base + plane, base + plane + plane / 4},
-                                    {stride, stride / 2, stride / 2});
+                if (options.luma_only())
+                    stream->copy_luma(picture, base, stride);
+                else
+                    stream->copy_planes(picture, {base, base + plane, base + plane + plane / 4},
+                                        {stride, stride / 2, stride / 2});
             } else {
                 stream->download(picture, {static_cast<std::uint8_t*>(buffer.mapped) + offset,
-                                           static_cast<std::size_t>(plane + plane / 2)});
+                                           static_cast<std::size_t>(options.luma_only() ? plane : plane + plane / 2)});
             }
         };
         put(source_stream, first, a, 0);
@@ -776,6 +784,8 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     const U minimum = options.multi ? 176u : options.three || options.ssim ? 11u : 1u;
     if (width < minimum || height < minimum)
         throw std::invalid_argument("Picture too small for structural metric");
+    if (options.gray16 && (!options.luma_only() || a.depth || b.depth))
+        throw std::invalid_argument("Gray input requires standalone 3-SSIM");
     state_->baseline = kernel == StructuralKernel::reference;
     state_->w = width;
     state_->h = height;

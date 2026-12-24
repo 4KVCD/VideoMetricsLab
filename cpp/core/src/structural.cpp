@@ -115,6 +115,8 @@ StructuralScores structural_rgb48(const StructuralOptions& o, const std::uint8_t
     const unsigned minimum = o.multi ? 176u : o.three || o.ssim ? 11u : 1u;
     if (w < minimum || h < minimum || (o.yuv && (w % 8 || h % 2 || h < 16)))
         throw std::invalid_argument("Picture too small for structural metric");
+    if (o.gray16 && (!o.luma_only() || o.yuv))
+        throw std::invalid_argument("Gray input requires standalone 3-SSIM");
     return (scalar ? scalar::score : engine().run)(o, a, b, w, h, s);
 }
 }  // namespace vml

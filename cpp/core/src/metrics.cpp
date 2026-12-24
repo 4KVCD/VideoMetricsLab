@@ -233,7 +233,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "3ssim", .label = "3-SSIM", .short_label = "3-SSIM", .table_header = "3-SSIM",
      .axis_label = "3-SSIM", .decimals = 5, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
-     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true, .smallest_side = 11},
+     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = false, .smallest_side = 11},
     {.key = "hdr_psnr", .label = "HDR PSNR", .short_label = "HDR PSNR", .table_header = "HDR PSNR",
      .axis_label = "HDR PSNR", .decimals = 2, .value_suffix = " dB", .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .weak_limit = 35.0,

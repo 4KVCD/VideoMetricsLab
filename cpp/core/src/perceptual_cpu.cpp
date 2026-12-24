@@ -127,7 +127,7 @@ std::vector<std::string> prepare(const std::optional<CropBox>& crop, const Video
     return filters;
 }
 
-// Converts frames to rgb48le using Vship's inferred color matrix and range (colour.h).
+// Converts color frames to rgb48le using Vship's inferred color matrix and range (colour.h).
 // Explicit accurate_rnd bypasses swscale's 8-bit table fast path (~2/255 darker on 8-bit
 // 4:2:0/4:2:2), keeping 8-bit and 10-bit inputs aligned when compared together.
 std::vector<std::string> to_rgb(const VideoInfo& info) {
@@ -143,13 +143,13 @@ std::vector<std::string> to_rgb(const VideoInfo& info) {
     return filters;
 }
 
-// Builds per-video FFmpeg filter chains from decoded input frames to raw rgb48le.
+// Builds per-video FFmpeg filter chains from decoded input frames to raw RGB48 or gray16.
 class ImageChains {
 public:
     ImageChains(const VideoInfo& source_info, const VideoInfo& distorted_info, const VmafOptions& options,
-                const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step)
+                const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step, bool gray)
         // Infer shared color tags to match Vship's color interpretation.
-        : videos_(with_shared_colours(source_info, distorted_info)),
+        : gray_(gray), videos_(with_shared_colours(source_info, distorted_info)),
           source_crop_(source_crop),
           distorted_crop_(distorted_crop),
           scale_algorithm_(options.scale_algorithm),
@@ -196,10 +196,18 @@ private:
         append(filters, numbering_);
         append(filters, sample_);
         append(filters, prepare(crop, info, target, scale_algorithm_));
-        append(filters, to_rgb(info));
+        if (gray_) {
+            const auto colour = colour_of(info);
+            const auto range = colour && colour->full_range ? "pc" : "tv";
+            filters.push_back(std::string("scale=flags=bicubic+accurate_rnd:in_range=") + range + ":out_range=pc");
+            filters.push_back("format=gray16le");
+        } else {
+            append(filters, to_rgb(info));
+        }
         return "[" + input + "]" + join(filters, ",") + "[" + output + "]";
     }
 
+    bool gray_;
     std::pair<VideoInfo, VideoInfo> videos_;  // (source, distorted) with shared color tags
     std::optional<CropBox> source_crop_;
     std::optional<CropBox> distorted_crop_;
@@ -363,7 +371,7 @@ long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, c
 std::string image_filtergraph(const VideoInfo& source_info, const VideoInfo& distorted_info,
                               const VmafOptions& options, const std::optional<CropBox>& source_crop,
                               const std::optional<CropBox>& distorted_crop, int step) {
-    const ImageChains chains(source_info, distorted_info, options, source_crop, distorted_crop, step);
+    const ImageChains chains(source_info, distorted_info, options, source_crop, distorted_crop, step, false);
     return chains.distorted("0:" + std::string(video_stream), "distorted") + ";" +
            chains.source("1:" + std::string(video_stream), "reference");
 }
@@ -401,16 +409,16 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step,
     const std::string& test_pipe, const std::string& source_pipe,
     const std::optional<std::vector<std::string>>& distorted_fed,
-    const std::optional<std::vector<std::string>>& source_fed) {
-    const ImageChains chains(source, distorted, options, source_crop, distorted_crop, step);
+    const std::optional<std::vector<std::string>>& source_fed, bool gray) {
+    const ImageChains chains(source, distorted, options, source_crop, distorted_crop, step, gray);
     const std::string input = "0:" + std::string(video_stream);  // each FFmpeg process has one input
-    const auto command = [&ffmpeg](std::vector<std::string> reading, const std::string& graph,
+    const auto command = [&ffmpeg, gray](std::vector<std::string> reading, const std::string& graph,
                                    const std::string& pipe) {
         std::vector<std::string> made = command_start(ffmpeg);
         append(made, reading);
         made.insert(made.end(), {"-filter_complex", graph, "-map", "[frames]", "-fps_mode", "passthrough",
                                  "-flush_packets", "1", "-thread_queue_size", muxer_queue_packets, "-f", "rawvideo",
-                                 "-pix_fmt", "rgb48le", pipe});
+                                 "-pix_fmt", gray ? "gray16le" : "rgb48le", pipe});
         return made;
     };
     return {command(input_options(distorted, distorted_fed, options.range_seeks.distorted),
@@ -493,11 +501,12 @@ struct InAppScoring {
     InAppSchedule schedule;
     const StructuralSetup* gpu = nullptr;
     std::optional<StructuralOptions> borrowed;
+    bool gray = false;
     // Reserve one read-ahead pair while the GPU initializes in parallel.
     std::size_t reader_frames() const { return borrowed ? schedule.workers + 1 : gpu ? 2 : pipe_frames; }
 };
 
-// Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
+// Pulls paired RGB48 or gray16 frames from two FFmpeg pipes and scores them across
 // `scoring.schedule.workers` threads using CpuPairScorer. Stops both pipes on failure.
 class InAppPairs {
 public:
@@ -505,7 +514,7 @@ public:
     InAppPairs(const InAppScoring& scoring, ScoreBook& book)
         : scoring_(scoring),
           book_(book),
-          frame_bytes_(rgb48_bytes(scoring.width, scoring.height)),
+          frame_bytes_(rgb48_bytes(scoring.width, scoring.height) / (scoring.gray ? 3 : 1)),
           test_("perceptual-test", frame_bytes_, StreamReader::Framing::raw, scoring.reader_frames()),
           source_("perceptual-source", frame_bytes_, StreamReader::Framing::raw, scoring.reader_frames()) {
         test_.start();
@@ -774,7 +783,7 @@ std::vector<std::vector<double>> score_in_app(
 
 MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
                             int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via, bool gpu) {
+                            const std::optional<std::pair<int, int>>& resample_via, bool gpu, bool native) {
     const auto total = static_cast<long long>(by_pair.size());
     std::vector<int> frames;
     std::vector<double> times;
@@ -811,8 +820,13 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
                 nlohmann::json::array({resample_via->first, resample_via->second}).dump();
         }
         const bool structural = scorer_of(key) == MetricScorer::structural_cpu;
+        if (structural) {
+            const auto format = key == "3ssim" ? (native ? "Y" : "gray16le") : (native ? "YUV420" : "rgb48le");
+            parameters["intermediate"] = nlohmann::json(format).dump();
+        }
+        const auto version = key == "3ssim" ? "structural-v2" : "structural-v1";
         MetricProvenance provenance{key,
-                                    structural ? "structural-v1" : std::string(in_app_scoring_version),
+                                    structural ? version : std::string(in_app_scoring_version),
                                     gpu ? "gpu" : "cpu",
                                     gpu          ? score_identity::structural_gpu(key)
                                     : structural ? score_identity::structural_cpu(key)
@@ -867,18 +881,23 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
                          std::unique_ptr<std::uint8_t[]>& data) {
         if (decoder.gives_planes()) {
             const auto planes = decoder.slot_planes(slot);
-            for (std::size_t p = 0; p < 3; ++p) {
+            for (std::size_t p = 0; p < (config.luma_only() ? 1u : 3u); ++p) {
                 frame.data[p] = planes[p].data;
                 frame.pitch[p] = planes[p].stride;
             }
         } else {
             const auto pitch = width * (frame.wide ? 2 : 1);
             const auto y = pitch * height;
+            const auto bytes = config.luma_only() ? y : y + y / 2;
             if (!data)
-                data = std::make_unique_for_overwrite<std::uint8_t[]>(y + y / 2);
-            decoder.download(slot, {data.get(), y + y / 2});
+                data = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
+            decoder.download(slot, {data.get(), bytes});
             decoder.release(slot);
-            frame.data = {data.get(), data.get() + y, data.get() + y + y / 4};
+            frame.data[0] = data.get();
+            if (!config.luma_only()) {
+                frame.data[1] = data.get() + y;
+                frame.data[2] = data.get() + y + y / 4;
+            }
             const auto stride = static_cast<std::ptrdiff_t>(pitch);
             frame.pitch = {stride, stride / 2, stride / 2};
         }
@@ -1100,9 +1119,10 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                                    range.leads.shift() % 2 == 0;
             const auto open = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
                                   const std::string& backend) {
-                auto plan = plan_decode(info, crop, 6, false, std::nullopt, std::string(default_scaler), true);
-                const auto bytes =
-                    static_cast<std::size_t>(width) * height * 3 / 2 * (info.pix_fmt == "yuv420p" ? 1 : 2);
+                auto plan = plan_decode(info, crop, 6, config.luma_only(), std::nullopt, std::string(default_scaler),
+                                        !config.luma_only());
+                const auto y = static_cast<std::size_t>(width) * height * (info.pix_fmt == "yuv420p" ? 1 : 2);
+                const auto bytes = config.luma_only() ? y : y + y / 2;
                 if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
                     throw PerceptualRunError("Unexpected native plane layout");
                 auto stream = std::make_unique<GpuFrameStream>(
@@ -1146,11 +1166,27 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         } catch (const std::exception& error) {
             if (cancel.cancelled() || ends_the_run(error))
                 throw;
-            logger.warning(std::string("Structural native planes unavailable, retrying with RGB: ") + error.what());
+            logger.warning(std::string("Structural native planes unavailable, retrying with FFmpeg: ") + error.what());
         }
     }
     const bool hdr = source_colour.hdr() || distorted_colour.hdr();
+    const bool native = !by_pair.empty();
+    if (native && config.three)
+        logger.info(config.luma_only() ? "3-SSIM: luma-only decoder output" : "3-SSIM: shared native luma");
     if (by_pair.empty()) {
+        // An RGB-only pass would discard the original luma through channel
+        // clipping. Split only when native shared scoring was unavailable.
+        if (config.three && keys.size() > 1) {
+            auto other = keys;
+            std::erase(other, "3ssim");
+            PartsInSequence passes(on_progress, 2);
+            auto result = score_cpu_task(request, other, crops, gpu_feed, passes.next(), on_status, cancel);
+            auto luma = score_cpu_task(request, {"3ssim"}, crops, gpu_feed, passes.next(), on_status, cancel);
+            result.metrics.add_all(luma.metrics);
+            result.failures.insert(result.failures.end(), luma.failures.begin(), luma.failures.end());
+            return result;
+        }
+        config.gray16 = config.three;
         if (use_vulkan) {
             // The estimate includes a spare RGB pair for overlapping uploads.
             // Leave room for the decoder and OS before enabling a second slot.
@@ -1177,7 +1213,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                                    height,
                                    schedule,
                                    use_vulkan ? &gpu : nullptr,
-                                   borrow ? std::optional(config) : std::nullopt};
+                                   borrow ? std::optional(config) : std::nullopt,
+                                   config.gray16};
 
         const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
 
@@ -1200,7 +1237,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                         [&](const std::string& test_pipe, const std::string& source_pipe) {
                             return rgb_stream_commands(request.environment.ffmpeg, source, distorted, options,
                                                        source_crop, distorted_crop, step, test_pipe, source_pipe,
-                                                       fed_input(feeds.distorted()), fed_input(feeds.source()));
+                                                       fed_input(feeds.distorted()), fed_input(feeds.source()),
+                                                       config.gray16);
                         },
                         {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
                 } catch (const Cancelled&) {
@@ -1241,7 +1279,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         on_progress(total * step, total * step);
     }
     MetricResultSet results =
-        cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via, use_vulkan);
+        cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via, use_vulkan, native);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
