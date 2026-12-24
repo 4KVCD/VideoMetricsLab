@@ -242,10 +242,19 @@ std::vector<Fingerprints> VideoReads::read_merged(std::vector<FrameRun>& runs, c
         std::vector<std::size_t> runs;
         std::optional<RangeSeek> seek;
     };
+    // The last run first: its proof covers the earlier runs, and without one the
+    // pass from frame 0 reads those on its way.
+    std::vector<std::optional<RangeSeek>> seeks(runs.size());
+    for (std::size_t i = runs.size(); i-- > 0;) {
+        seeks[i] = proved_seek(runs[i].first, decoder, cancel);
+        if (!seeks[i]) {
+            break;
+        }
+    }
     std::vector<Pass> passes;
     std::vector<std::size_t> from_start;
     for (std::size_t i = 0; i < runs.size(); ++i) {
-        const std::optional<RangeSeek> seek = proved_seek(runs[i].first, decoder, cancel);
+        const std::optional<RangeSeek>& seek = seeks[i];
         // A long GOP may put a later window's landing inside a stretch
         // already read from zero. Continue that pass instead of decoding
         // the overlap twice. Preserve the no-whole-reads policy.

@@ -122,7 +122,8 @@ struct SmallLuma {
 };
 // Builds the 8/10-bit luma DecodePlan for `luma`; throws GpuDecodeUnavailableError if unsupported.
 DecodePlan small_luma_plan(VideoInfo info, const SmallLuma& luma);
-// Plans a verified RangeSeek to frame `first` for SmallLuma (reusing one file proof).
+// Plans a verified RangeSeek to frame `first` for SmallLuma. A proof of the whole file serves every run; a film that
+// lost pictures at its end is proved up to `first` instead.
 std::optional<RangeSeek> small_luma_seek(const VideoInfo& info, const SmallLuma& luma, long long first,
                                          const std::string& ffmpeg, const std::string& ffprobe,
                                          const CancelToken& cancel);

@@ -131,6 +131,10 @@ std::optional<RangeSeek> small_luma_seek(const VideoInfo& info, const SmallLuma&
                                          const CancelToken& cancel) {
     DecodePlan plan = small_luma_plan(info, luma);
     plan_range_seek(plan, info, first, ffmpeg, ffprobe, cancel, GridReach::whole_file);
+    if (!plan.seek) {
+        // A film cut without re-encoding has usually lost pictures at its end: those before `first` still number it.
+        plan_range_seek(plan, info, first, ffmpeg, ffprobe, cancel, GridReach::to_the_range);
+    }
     return plan.seek;
 }
 

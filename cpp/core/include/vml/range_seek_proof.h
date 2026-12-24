@@ -20,7 +20,7 @@ namespace vml {
 
 // Extent of timestamp-grid verification required for a seek.
 enum class GridReach {
-    whole_file,    // required for FFmpeg trim filters and multi-seek alignment reads
+    whole_file,    // required for FFmpeg trim filters; tried first for alignment reads, as it covers all their runs
     to_the_range,  // sufficient for in-app streams that pair frames sequentially after decode_start
 };
 
