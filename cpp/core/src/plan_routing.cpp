@@ -287,7 +287,7 @@ EnginePlace run_engine_place(const RunFrames& run) {
 std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options) {
     std::optional<GpuPlan> plan =
         cpu_metrics_plan(options, std::pair(run.width, run.height), run.source, run.distorted, run.decoding,
-                         run.source_crop, run.distorted_crop, run.environment.cores, run.environment.ffmpeg);
+                         run.source_crop, run.distorted_crop, run.environment);
     if (!plan) {
         return plan;
     }

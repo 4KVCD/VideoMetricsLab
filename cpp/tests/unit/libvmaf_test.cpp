@@ -18,6 +18,7 @@
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/pair_scorer.h"
+#include "vml/platform/machine.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -426,6 +427,18 @@ TEST(Libvmaf, MsSsimSharesEachPairWithTwoHelpers) {
     EXPECT_EQ(split(7680, 4320, {"psnr", "ms_ssim_yuv_u"}), (std::array<int, 3>{6, 6, 18}));
     EXPECT_EQ(split(7680, 4320, {"cambi"}), (std::array<int, 3>{6, 6, 0}));
     EXPECT_EQ(split(3840, 2160, {}), (std::array<int, 3>{2, 2, 0}));
+}
+
+// "Auto" threads: all of them, but three quarters for MS-SSIM alone where 8 or more cores run two threads each.
+TEST(Libvmaf, MsSsimAloneLeavesAQuarterOfTheThreadsOfCoresThatRunTwo) {
+    const std::vector<std::string> ms_ssim{"ms_ssim", "ms_ssim_yuv_u"};
+    EXPECT_EQ(automatic_cpu_threads(ms_ssim, 16, 8), 12);
+    EXPECT_EQ(automatic_cpu_threads(ms_ssim, 12, 6), 12);
+    EXPECT_EQ(automatic_cpu_threads(ms_ssim, 20, 14), 20);  // 6 cores with two threads, 8 with one
+    EXPECT_EQ(automatic_cpu_threads(ms_ssim, 24, 24), 24);
+    EXPECT_EQ(automatic_cpu_threads(ms_ssim, 16, 0), 16);  // cores unknown
+    EXPECT_EQ(automatic_cpu_threads({"vmaf", "ms_ssim"}, 16, 8), 16);
+    EXPECT_LE(platform::physical_cores(), platform::logical_cores());
 }
 
 // Two pictures taken from libvmaf's pool go back to it when the work on them fails, and once scored are libvmaf's. This

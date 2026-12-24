@@ -4,13 +4,32 @@
 #include "text_windows.h"  // Must precede Windows headers.
 
 #include <algorithm>
+#include <cstddef>
 #include <thread>
+#include <vector>
 
 #include "vml/platform/this_process.h"
 
 namespace vml::platform {
 
 unsigned logical_cores() { return std::max(1u, std::thread::hardware_concurrency()); }
+
+unsigned physical_cores() {
+    DWORD size = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size);  // Fails, giving the size.
+    std::vector<std::byte> records(size);
+    const auto record_at = [&](DWORD at) {
+        return reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(records.data() + at);
+    };
+    if (size == 0 || !GetLogicalProcessorInformationEx(RelationProcessorCore, record_at(0), &size)) {
+        return 0;
+    }
+    unsigned cores = 0;  // One record of its own length for each core.
+    for (DWORD at = 0; at < size; at += record_at(at)->Size) {
+        ++cores;
+    }
+    return cores;
+}
 
 std::optional<unsigned long long> available_memory() {
     MEMORYSTATUSEX status{};

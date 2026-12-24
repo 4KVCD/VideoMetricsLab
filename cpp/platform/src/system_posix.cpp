@@ -26,6 +26,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <thread>
 
 extern char** environ;  // POSIX environment array (not declared in macOS headers).
@@ -97,6 +98,28 @@ std::optional<std::filesystem::path> find_on_path(std::string_view name) {
 unsigned logical_cores() {
     const unsigned cores = std::thread::hardware_concurrency();
     return cores == 0 ? 1 : cores;
+}
+
+unsigned physical_cores() {
+#ifdef __APPLE__
+    int cores = 0;
+    std::size_t size = sizeof cores;
+    return sysctlbyname("hw.physicalcpu", &cores, &size, nullptr, 0) == 0 && cores > 0 ? static_cast<unsigned>(cores)
+                                                                                       : 0;
+#else
+    // The threads of one core all name the same siblings (e.g. "0,8").
+    std::set<std::string> cores;
+    const std::filesystem::path cpus = "/sys/devices/system/cpu";
+    for (unsigned cpu = 0; cpu < logical_cores(); ++cpu) {
+        std::ifstream file(cpus / ("cpu" + std::to_string(cpu)) / "topology/thread_siblings_list");
+        std::string siblings;
+        if (!std::getline(file, siblings)) {
+            return 0;
+        }
+        cores.insert(siblings);
+    }
+    return static_cast<unsigned>(cores.size());
+#endif
 }
 
 std::optional<unsigned long long> available_memory() {

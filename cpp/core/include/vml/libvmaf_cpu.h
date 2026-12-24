@@ -238,6 +238,11 @@ CpuMetricsCost cpu_metrics_cost(const std::vector<std::string>& metrics);
 // (200/270/420/800 MB by tier, +50% for chroma, minimum 2 pairs, +1 for XPSNR).
 int cpu_pairs(int width, int height, int bit_depth, int threads, bool xpsnr, bool chroma, CpuMetricsCost cost);
 
+// Threads for the CPU metrics `keys` when the user leaves the number to the app: every one of the `logical` cores,
+// but three quarters of them for MS-SSIM alone on 8 or more cores that run two threads each: as fast or faster there,
+// for 15 to 25 % less CPU time (Ryzen 7 8845HS, Core i7-10700). `physical`: number of cores, 0 = unknown.
+int automatic_cpu_threads(const std::vector<std::string>& keys, unsigned logical, unsigned physical);
+
 // Thread split between per-frame worker threads and MS-SSIM helper threads.
 struct CpuThreads {
     int pairs;

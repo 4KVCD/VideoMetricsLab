@@ -513,8 +513,8 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
                                         const VideoInfo& source, const VideoInfo& distorted,
                                         const HardwareDecoding& decoding,
                                         const std::optional<CropBox>& source_crop,
-                                        const std::optional<CropBox>& distorted_crop, unsigned cores,
-                                        const std::string& ffmpeg) {
+                                        const std::optional<CropBox>& distorted_crop,
+                                        const RunEnvironment& environment) {
     if (!cpu_metrics_in_app()) {
         return std::nullopt;
     }
@@ -559,7 +559,7 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     }
     if (metrics == std::vector<std::string>{"xpsnr"} && ffmpeg_may_score &&
         !decoded_in_app(source, distorted, source_crop, distorted_crop, size, options.scale_algorithm, decoding,
-                        ffmpeg)) {
+                        environment.ffmpeg)) {
         // When XPSNR is the only metric and frames would be piped from FFmpeg, FFmpeg's own filter is cheaper.
         return std::nullopt;
     }
@@ -572,7 +572,9 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     plan.height = height;
     plan.bit_depth = depth;
     plan.backend = PlanRoute::cpu;
-    plan.cpu.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(cores);
+    plan.cpu.threads = options.n_threads > 0 ? options.n_threads
+                                             : automatic_cpu_threads(plan_keys(plan), environment.cores,
+                                                                     environment.physical_cores);
     plan.cpu.frame_rate = frame_rate.value_or(0);
     plan.cpu.ssim_step = options.ssim_step;
     plan.cpu.cambi = cambi_input(source, distorted, distorted_crop);

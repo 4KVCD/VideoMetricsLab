@@ -209,8 +209,8 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
                                         const VideoInfo& source, const VideoInfo& distorted,
                                         const HardwareDecoding& decoding,
                                         const std::optional<CropBox>& source_crop,
-                                        const std::optional<CropBox>& distorted_crop, unsigned cores,
-                                        const std::string& ffmpeg);
+                                        const std::optional<CropBox>& distorted_crop,
+                                        const RunEnvironment& environment);
 ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                             const ProgressCallback& on_progress, const StatusCallback& on_status);
 ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,

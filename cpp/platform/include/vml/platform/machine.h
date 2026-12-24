@@ -10,6 +10,9 @@ namespace vml::platform {
 // Returns the number of logical CPU cores (at least 1).
 unsigned logical_cores();
 
+// Returns the number of physical CPU cores (each may run two threads), or 0 if unknown.
+unsigned physical_cores();
+
 // Returns true if the CPU and OS support x86-64-v3 (AVX, AVX2, BMI1, BMI2,
 // F16C, FMA, LZCNT, MOVBE, with OS AVX state saving; Intel Haswell+ / AMD
 // Excavator+). Always false on non-x86_64 architectures.

@@ -869,6 +869,14 @@ int cpu_pairs(int width, int height, int bit_depth, int threads, bool xpsnr, boo
     return static_cast<int>(std::max(2LL, std::min(wanted, fit))) + (xpsnr ? 1 : 0);
 }
 
+int automatic_cpu_threads(const std::vector<std::string>& keys, unsigned logical, unsigned physical) {
+    // Not measured, so left alone: fewer cores, and processors that mix cores with one and two threads.
+    constexpr unsigned fewest_cores = 8;
+    const bool two_threads_a_core = physical >= fewest_cores && logical == 2 * physical;
+    const bool ms_ssim_alone = !keys.empty() && std::all_of(keys.begin(), keys.end(), helpers_share_pairs);
+    return static_cast<int>(two_threads_a_core && ms_ssim_alone ? logical * 3 / 4 : logical);
+}
+
 CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const std::vector<std::string>& metrics,
                        bool chroma) {
     threads = std::max(0, threads);

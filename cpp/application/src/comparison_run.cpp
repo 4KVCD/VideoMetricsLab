@@ -902,7 +902,8 @@ RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<RunJo
                           tools.ffmpeg.build,
                           tools.ffprobe.path,
                           gpu_decode ? DecodingCapabilities::remembered(tools.ffmpeg.path) : DecodingCapabilities{},
-                          platform::logical_cores()};
+                          platform::logical_cores(),
+                          platform::physical_cores()};
 }
 
 void SampledRates::add(const VideoInfo& estimate) {
