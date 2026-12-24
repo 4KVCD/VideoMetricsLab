@@ -177,10 +177,10 @@ private:
 
     // ------------------------------------------------------------ CPU execution
 
-    // Both CPU metrics sample the same frames. Share the decode and publish both together.
+    // CPU metrics in a task sample the same frames. Share decoding and publish them together.
     // Retry separately on scorer failure so the other metric can still finish.
     PerceptualTaskOutput run_on_cpu(const std::vector<std::string>& keys, const std::optional<CropPair>& crops) {
-        if (keys.size() == 2) {
+        if (keys.size() >= 2) {
             if (hooks_.on_pass) {
                 hooks_.on_pass(1, 1, keys);
             }

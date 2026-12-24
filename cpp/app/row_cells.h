@@ -61,6 +61,10 @@ enum Column : int {
     col_vmaf_yuv_y,
     col_vmaf_yuv_u,
     col_vmaf_yuv_v,
+    col_3ssim,
+    col_hdr_psnr,
+    col_hdr_ssim,
+    col_hdr_ms_ssim,
     // Row remove button (RemoveMarkDelegate), visually moved to the first column.
     col_remove,
     column_count,

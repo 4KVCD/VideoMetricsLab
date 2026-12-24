@@ -230,6 +230,22 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
      .scorer = vmaf_of_planes, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_v"), .plane_of = "vmaf_yuv"},
+    {.key = "3ssim", .label = "3-SSIM", .short_label = "3-SSIM", .table_header = "3-SSIM",
+     .axis_label = "3-SSIM", .decimals = 5, .kind = frame,
+     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
+     .scorer = structural_cpu, .looks_around = false, .reads_chroma = true, .smallest_side = 11},
+    {.key = "hdr_psnr", .label = "HDR PSNR", .short_label = "HDR PSNR", .table_header = "HDR PSNR",
+     .axis_label = "HDR PSNR", .decimals = 2, .value_suffix = " dB", .kind = frame,
+     .direction = higher_is_better, .aggregation = arithmetic, .weak_limit = 35.0,
+     .scorer = structural_cpu, .looks_around = false, .reads_chroma = true, .smallest_side = 1},
+    {.key = "hdr_ssim", .label = "HDR SSIM", .short_label = "HDR SSIM", .table_header = "HDR SSIM",
+     .axis_label = "HDR SSIM", .decimals = 5, .kind = frame,
+     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
+     .scorer = structural_cpu, .looks_around = false, .reads_chroma = true, .smallest_side = 11},
+    {.key = "hdr_ms_ssim", .label = "HDR MS-SSIM", .short_label = "HDR MS-SSIM", .table_header = "HDR MS-SSIM",
+     .axis_label = "HDR MS-SSIM", .decimals = 5, .kind = frame,
+     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
+     .scorer = structural_cpu, .looks_around = false, .reads_chroma = true, .smallest_side = 176},
 }};
 
 }  // namespace
@@ -423,7 +439,7 @@ struct KeyedGuide {
     std::string_view key;
     MetricGuide guide;
 };
-const std::array<KeyedGuide, 19> guides{{
+const std::array<KeyedGuide, 23> guides{{
     {"vmaf",
      {N_("Perceptual quality score trained on viewer ratings"),
       N_("Netflix VMAF: predicts how viewers rate the encode against the reference. 0–100, higher is better."),
@@ -436,6 +452,10 @@ const std::array<KeyedGuide, 19> guides{{
      {N_("Netflix's next-generation VMAF v1 models"),
       N_("Netflix VMAF v1 models, computed in the same pass as VMAF v0.6.1. 0–100 (up to 110 for the 4K model), higher is better."),
       vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
+    {"3ssim", {N_("Structure weighted by edges, textures and smooth areas"), N_("Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better."), {}, {}}},
+    {"hdr_psnr", {N_("Luminance error in PU21 units (dB)"), N_("PU21 PSNR compares absolute luminance on two PQ videos. Higher is better."), {}, {}}},
+    {"hdr_ssim", {N_("Structural similarity on PU21 luminance"), N_("PU21 SSIM compares local structure on two PQ videos. Higher is better."), {}, {}}},
+    {"hdr_ms_ssim", {N_("Five-scale structural similarity on PU21 luminance"), N_("PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better."), {}, {}}},
     {"vmaf_hdr",
      {N_("Perceptual VMAF for PQ (HDR10) video"),
       N_("Netflix HDR VMAF: converts both videos to ICtCp (PQ) and scores with HDR models. PQ (HDR10) only; non-PQ videos skip HDR VMAF while scoring other metrics. Higher is better."),

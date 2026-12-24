@@ -17,6 +17,9 @@
       "what": "540p SDR, 8-bit H.264 (decoded on the GPU) against 10-bit VVC (VVdeC, on the CPU)" }
   },
   "cases": [
+    { "name": "structural-4k", "videos": "4k-hdr",
+      "what": "Three-region SSIM and shared PU21 scoring on PQ",
+      "args": ["-m", "3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim", "--frames", "0-4", "--cpu"] },
     { "name": "gpu-4k", "videos": "4k-hdr", "cold": true,
       "what": "The GPU's engines at 4K: Auto's 4K models of VMAF, v1 and HDR VMAF; CAMBI at its largest size; the largest GPU memory plan, Vship's three metrics in one pass",
       "args": ["-m", "vmaf,vmaf_neg,vmaf_v1,vmaf_hdr,vmaf_yuv_u,vmaf_yuv_v,cambi,ciede2000,ssimulacra2,butteraugli,cvvdp",

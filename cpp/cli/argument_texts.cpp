@@ -366,7 +366,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   -m, --metrics LIST    comma-separated keys: vmaf, vmaf_neg, vmaf_v1, vmaf_hdr,
-                        psnr, ssim, xpsnr, ssimulacra2, butteraugli, cvvdp,
+                        psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,
+                       ssimulacra2, butteraugli, cvvdp,
                         psnr_yuv, psnr_yuv_mse, ssim_yuv, ms_ssim, ms_ssim_yuv,
                         psnr_hvs, cambi, ciede2000, vmaf_yuv; individual planes
                         via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes
@@ -771,7 +772,8 @@ options:
   --metric KEY     target metric: vmaf, vmaf_neg, vmaf_v1, vmaf_hdr, psnr, ssim,
                    psnr_yuv, psnr_yuv_mse, ssim_yuv, xpsnr, ms_ssim,
                    ms_ssim_yuv, psnr_hvs, cambi, ciede2000, vmaf_yuv,
-                   ssimulacra2, butteraugli, cvvdp
+                   3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,
+                       ssimulacra2, butteraugli, cvvdp
   --value N        target score value
   --by COLUMN      column to solve for: kbps (default) or a numeric CSV column
                    such as crf
@@ -827,7 +829,8 @@ options:
                       .metrics.json)
   --test FILE         test encoder scores (CSV or JSON; paired by sequence name)
   -m, --metrics LIST  comma-separated keys: vmaf, vmaf_neg, vmaf_v1, vmaf_hdr,
-                      psnr, ssim, xpsnr, ssimulacra2, butteraugli, cvvdp,
+                      psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,
+                       ssimulacra2, butteraugli, cvvdp,
                       psnr_yuv, psnr_yuv_mse, ssim_yuv, ms_ssim, ms_ssim_yuv,
                       psnr_hvs, cambi, ciede2000, vmaf_yuv; individual planes
                       via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes

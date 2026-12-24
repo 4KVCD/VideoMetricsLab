@@ -16,6 +16,7 @@
 #include "vml/perceptual_cpu.h"
 #include "vml/python_text.h"
 #include "vml/ssimulacra2.h"
+#include "vml/structural.h"
 
 namespace vml {
 namespace {
@@ -81,6 +82,8 @@ struct CpuPairScorer::State {
     std::optional<Ssimulacra2> ssimulacra2;
     std::optional<Butteraugli> butteraugli;
 
+    StructuralOptions structural;
+    StructuralScratch scratch;
     double ssimulacra2_score() {
         return as_printed_by_ssimulacra2(ssimulacra2->score(source.data(), test.data(), width * 3));
     }
@@ -100,6 +103,9 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
     s.width = static_cast<std::size_t>(width);
     s.height = static_cast<std::size_t>(height);
     const std::size_t rows = s.height;
+    s.structural.matrix = source_colour.matrix;
+    s.structural.test_matrix = test_colour.matrix;
+    s.structural.primaries = source_colour.primaries;
     const JxlLinearRgb source_reading = reading_of(source_colour);
     const JxlLinearRgb test_reading = reading_of(test_colour);
     try {
@@ -111,6 +117,14 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
             } else if (key == "butteraugli") {
                 s.butteraugli.emplace(source_reading, test_reading, s.width, rows,
                                       butteraugli_intensity_of(source_colour, test_colour), threads);
+            } else if (key == "3ssim") {
+                s.structural.three = true;
+            } else if (key == "hdr_psnr") {
+                s.structural.psnr = true;
+            } else if (key == "hdr_ssim") {
+                s.structural.ssim = true;
+            } else if (key == "hdr_ms_ssim") {
+                s.structural.multi = true;
             } else {
                 throw std::invalid_argument("the in-app engines do not score " + key);
             }
@@ -132,8 +146,17 @@ std::vector<double> CpuPairScorer::score() {
     State& s = *state_;
     std::vector<double> values;
     try {
+        const auto& o = s.structural;
+        StructuralScores scores;
+        if (o.three || o.psnr || o.ssim || o.multi) {
+            scores = structural_scores(o, s.source.data(), s.test.data(), s.width, s.height, s.scratch);
+        }
         for (const std::string& key : s.keys) {
-            values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score() : s.butteraugli_score());
+            if (key == "3ssim") values.push_back(scores.three);
+            else if (key == "hdr_psnr") values.push_back(scores.psnr);
+            else if (key == "hdr_ssim") values.push_back(scores.ssim);
+            else if (key == "hdr_ms_ssim") values.push_back(scores.multi);
+            else values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score() : s.butteraugli_score());
         }
     } catch (const std::bad_alloc&) {
         throw out_of_memory(s.width, s.height);  // per-thread scratch growth failed

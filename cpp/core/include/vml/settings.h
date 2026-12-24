@@ -79,6 +79,10 @@ struct Settings {
     bool default_compute_vmaf_v1 = true;
     // Off by default because it only scores PQ (HDR10) videos and fails on SDR.
     bool default_compute_vmaf_hdr = false;
+    bool default_compute_3ssim = true;
+    bool default_compute_hdr_psnr = true;
+    bool default_compute_hdr_ssim = true;
+    bool default_compute_hdr_ms_ssim = true;
     bool default_compute_ssimulacra2 = true;
     bool default_compute_butteraugli = true;
     bool default_compute_cvvdp = true;

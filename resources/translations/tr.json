@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Kenarlar, dokular ve düz alanlar",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Kenarlar, dokular ve düz alanlar (50%, 25%, 25%). Yüksek değer daha iyidir.",
+    "Luminance error in PU21 units (dB)": "Parlaklık hatası (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Parlaklık hatası (PU21). Her iki video da PQ kullanmalı. Yüksek değer daha iyidir.",
+    "Structural similarity on PU21 luminance": "Yapısal benzerlik (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Yapısal benzerlik (PU21). Her iki video da PQ kullanmalı. Yüksek değer daha iyidir.",
+    "Five-scale structural similarity on PU21 luminance": "Yapısal benzerlik (PU21, beş ölçek)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Yapısal benzerlik (PU21, beş ölçek). Her iki video da PQ kullanmalı. Yüksek değer daha iyidir.",
     "All scores were already calculated.": "Tüm puanlar zaten hesaplanmıştı.",
     "Backup method used:": "Kullanılan yedek yöntem:",
     "Decoded on the CPU because of a GPU decoding error": "GPU kod çözme hatası nedeniyle CPU'da çözüldü",

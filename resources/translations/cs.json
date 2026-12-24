@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Hrany, textura a hladké oblasti",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Hrany, textura a hladké oblasti (50%, 25%, 25%). Vyšší je lepší.",
+    "Luminance error in PU21 units (dB)": "Chyba jasu (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Chyba jasu (PU21). Obě videa musí být v PQ. Vyšší je lepší.",
+    "Structural similarity on PU21 luminance": "Strukturní podobnost (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Strukturní podobnost (PU21). Obě videa musí být v PQ. Vyšší je lepší.",
+    "Five-scale structural similarity on PU21 luminance": "Strukturní podobnost (PU21, pět měřítek)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Strukturní podobnost (PU21, pět měřítek). Obě videa musí být v PQ. Vyšší je lepší.",
     "All scores were already calculated.": "Všechna skóre už byla vypočítána.",
     "Backup method used:": "Použitý náhradní postup:",
     "Decoded on the CPU because of a GPU decoding error": "Dekódováno na CPU kvůli chybě dekódování na GPU",

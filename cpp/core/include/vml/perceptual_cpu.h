@@ -1,5 +1,5 @@
-// CPU SSIMULACRA2 and Butteraugli pipeline using built-in engines (matching
-// libjxl 0.12 CLI output bit-for-bit): streams 16-bit RGB48 frame pairs from
+// CPU pipeline for SSIMULACRA2, Butteraugli, 3-SSIM and PU21 metrics.
+// Streams 16-bit RGB48 frame pairs from
 // two FFmpeg decoders into an isolated worker pool (cpu_pair_scorer.h).
 #pragma once
 

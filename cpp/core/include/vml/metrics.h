@@ -47,6 +47,7 @@ enum class MetricScorer {
     libvmaf_only,       // in-app libvmaf CPU only
     libvmaf_or_engine,  // in-app libvmaf CPU or Vulkan engine (gpu_metrics_of)
     vship_or_cpu,       // Vship GPU or built-in CPU engines
+    structural_cpu,    // RGB48 input, built-in CPU SIMD kernels
     vship_only,         // Vship GPU only
 };
 
@@ -119,7 +120,7 @@ struct MetricDefinition {
 };
 
 // Total number of registered metrics in metrics().
-inline constexpr std::size_t metric_count = 34;
+inline constexpr std::size_t metric_count = 38;
 
 // All registered metrics in default UI order (General purpose, then Specialized).
 std::span<const MetricDefinition> metrics();

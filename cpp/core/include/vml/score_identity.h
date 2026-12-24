@@ -31,6 +31,7 @@ inline bool is_vship51_gpu(std::string_view key, std::string_view id) {
     const std::string prefix = std::string(key) + "-vship-";
     return id.starts_with(prefix) && id.ends_with("-gpu-v1");
 }
+inline std::string structural_cpu(std::string_view key) { return std::string(key) + "-structural-cpu-v1"; }
 inline std::string libjxl_cpu(std::string_view key) { return std::string(key) + "-libjxl-cpu-v1"; }
 inline constexpr std::string_view gpu_or_cpu_suffix = "-auto-or-libjxl-cpu-v1";
 inline std::string gpu_or_cpu(std::string_view key) { return std::string(key) + std::string(gpu_or_cpu_suffix); }

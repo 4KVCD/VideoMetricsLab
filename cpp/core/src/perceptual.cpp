@@ -12,6 +12,9 @@
 namespace vml {
 
 Device PerceptualRequest::device_of(std::string_view key) const {
+    if (scorer_of(key) == MetricScorer::structural_cpu) {
+        return Device::cpu;
+    }
     if (is_vship_only(key)) {
         return Device::gpu;
     }

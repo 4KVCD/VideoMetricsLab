@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Randen, texturen en egale vlakken",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Randen, texturen en egale vlakken (50%, 25%, 25%). Hoger is beter.",
+    "Luminance error in PU21 units (dB)": "Luminantiefout (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Luminantiefout (PU21). Beide video's moeten PQ gebruiken. Hoger is beter.",
+    "Structural similarity on PU21 luminance": "Structurele gelijkenis (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Structurele gelijkenis (PU21). Beide video's moeten PQ gebruiken. Hoger is beter.",
+    "Five-scale structural similarity on PU21 luminance": "Structurele gelijkenis (PU21, vijf schalen)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Structurele gelijkenis (PU21, vijf schalen). Beide video's moeten PQ gebruiken. Hoger is beter.",
     "All scores were already calculated.": "Alle scores waren al berekend.",
     "Backup method used:": "Gebruikte reservemethode:",
     "Decoded on the CPU because of a GPU decoding error": "Op de CPU gedecodeerd door een decodeerfout van de GPU",

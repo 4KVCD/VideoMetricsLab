@@ -42,6 +42,7 @@
 #include "vml/run_json.h"
 #include "vml/run_status.h"
 #include "vml/ssimulacra2.h"
+#include "vml/structural.h"
 #include "vml/stats.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"
@@ -269,8 +270,15 @@ private:
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
                               std::optional<unsigned long long> free_memory) {
     const std::size_t task_cores = std::max(1u, cores);
-    const auto sharing = [task_cores](std::size_t workers) { return InAppSchedule{workers, task_cores / workers}; };
-    InAppSchedule schedule = sharing(std::max<std::size_t>(1, task_cores / 12));
+    // Structural kernels parallelize across frames, with no internal thread pool.
+    const bool structural = !metrics.empty() && std::ranges::all_of(metrics, [](const auto& key) {
+        return scorer_of(key) == MetricScorer::structural_cpu;
+    });
+    const auto sharing = [task_cores, structural](std::size_t workers) {
+        return InAppSchedule{workers, structural ? 1 : task_cores / workers};
+    };
+    InAppSchedule schedule = sharing(structural ? std::min<std::size_t>(task_cores, 8)
+                                                : std::max<std::size_t>(1, task_cores / 12));
     if (free_memory) {
         const auto columns = static_cast<std::size_t>(std::max(1, width));
         const auto rows = static_cast<std::size_t>(std::max(1, height));
@@ -278,7 +286,16 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
         // Engine scratch memory scales with threads per worker, so recompute as workers decrease.
         const auto worker_bytes = [&](std::size_t threads) {
             std::size_t bytes = columns * rows * in_app_picture_bytes_per_pixel;
+            bool accounted = false;
             for (const std::string& metric : metrics) {
+                if (scorer_of(metric) == MetricScorer::structural_cpu) {
+                    if (!accounted) {
+                        const bool tiled = metrics.size() == 1 && metric == "hdr_psnr";
+                        bytes += 8 * (tiled ? 2056 : columns * rows + 16 + 48 * (columns + 4));
+                    }
+                    accounted = true;
+                    continue;
+                }
                 bytes += (metric == "butteraugli" ? Butteraugli::memory_bytes : Ssimulacra2::memory_bytes)(columns, rows,
                                                                                                        threads);
             }
@@ -700,8 +717,9 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
             parameters[std::string(score_identity::cpu_resample_via)] =
                 nlohmann::json::array({resample_via->first, resample_via->second}).dump();
         }
-        MetricProvenance provenance{key, std::string(in_app_scoring_version), "cpu",
-                                    score_identity::libjxl_cpu(key), std::move(parameters), build_stamp()};
+        const bool structural = scorer_of(key) == MetricScorer::structural_cpu;
+        MetricProvenance provenance{key, structural ? "structural-v1" : std::string(in_app_scoring_version), "cpu",
+                                    structural ? score_identity::structural_cpu(key) : score_identity::libjxl_cpu(key), std::move(parameters), build_stamp()};
         mark_range(provenance, range);
         results.add(FrameMetricResult{key, frames, times, std::move(values), std::move(provenance)});
     }
@@ -726,7 +744,7 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
         }
         return;
     }
-    fall_back_to_ffmpeg(error, "The GPU's decoder failed for SSIMULACRA2/Butteraugli on the CPU", logger, on_status);
+    fall_back_to_ffmpeg(error, "The GPU's decoder failed for perceptual metrics on the CPU", logger, on_status);
     if (!gpu_decoding_distrusted()) {
         distrust_failed_decoder(error, on_status);  // feed process crashed before marking decoder distrusted
     }
@@ -756,7 +774,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     const long long expected = expected_frames(source, distorted, range);
     const long long total_units = std::max(1LL, (expected + step - 1) / step) * step;
     if (on_status) {
-        on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted", gpu_feed,
+        on_status(decoding_status("Calculating perceptual metrics on the CPU as frames are extracted", gpu_feed,
                                   Restart::none, "\xE2\x80\xA6"));
     }
     const auto [width, height] =
@@ -823,7 +841,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             gpu_feed = {};
             again = true;
             if (on_status) {
-                on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
+                on_status(decoding_status("Calculating perceptual metrics on the CPU as frames are extracted",
                                           gpu_feed, Restart::other_decoder, "\xE2\x80\xA6"));
             }
         }
@@ -870,7 +888,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
     // Fall back to FFmpeg when packets repeat timestamps (matching score_plan_as_planned).
     if ((feeds.source || feeds.distorted) &&
         packets_repeat_timestamps(request.environment.ffprobe, source, distorted)) {
-        logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
+        logger.info("perceptual metrics on the CPU: the videos are decoded by FFmpeg (a video's packets "
                     "repeat timestamps)");
         refuse_app_decoding(source.path, distorted.path, on_status);
         return {};
@@ -899,7 +917,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     bool vvdec_used = false;
     try {
         run_isolated(
-            "cpu-perceptual", "SSIMULACRA2/Butteraugli", cpu_task_request(request, keys, crops, gpu_feed),
+            "cpu-perceptual", "perceptual metrics", cpu_task_request(request, keys, crops, gpu_feed),
             [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
             cancel,
             [&](const nlohmann::json& result, const std::filesystem::path& folder) {
@@ -924,9 +942,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     return output;
 }
 
-// Runs CPU perceptual metrics (isolated when configured). If running SSIMULACRA2 and
-// Butteraugli together hits an out-of-memory error, retries them sequentially in two passes
-// (producing identical scores).
+// After an allocation failure in a shared task, retry each metric on its own.
 PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                             const CropPair& crops, const ProgressCallback& on_progress,
                                             const StatusCallback& on_status, const CancelToken& cancel) {
@@ -944,16 +960,18 @@ PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, co
             throw;
         }
         logger.warning(join(keys, " and ") + " on the CPU ran out of memory (" + error.what() +
-                       "); scoring them in two passes, one after the other");
+                       "); scoring them in separate passes");
         if (on_status) {
             on_status(low_memory_status(error.what()));
         }
     }
-    PartsInSequence passes(on_progress, 2);
-    PerceptualTaskOutput output = score({keys.front()}, passes.next());
-    PerceptualTaskOutput second = score({keys.back()}, passes.next());
-    output.metrics.add_all(second.metrics);
-    output.failures.insert(output.failures.end(), second.failures.begin(), second.failures.end());
+    PartsInSequence passes(on_progress, static_cast<int>(keys.size()));
+    PerceptualTaskOutput output;
+    for (const auto& key : keys) {
+        const auto part = score({key}, passes.next());
+        output.metrics.add_all(part.metrics);
+        output.failures.insert(output.failures.end(), part.failures.begin(), part.failures.end());
+    }
     return output;
 }
 
@@ -964,14 +982,23 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
                                              const ProgressCallback& on_progress, const StatusCallback& on_status,
                                              const CancelToken& cancel) {
     if (keys.empty() || std::any_of(keys.begin(), keys.end(), [](const std::string& key) {
-            return key != "ssimulacra2" && key != "butteraugli";
+            return key != "ssimulacra2" && key != "butteraugli" && scorer_of(key) != MetricScorer::structural_cpu;
         })) {
-        throw std::invalid_argument("a CPU perceptual task takes SSIMULACRA2 and Butteraugli only");
+        throw std::invalid_argument("unknown CPU perceptual metric");
     }
     validate_pair(request.source, request.distorted, request.options);
     common_step(request, keys);  // validate shared subsampling before black-bar detection
     // Validate color tags early before black-bar detection or spawning processes.
-    scored_colours(request.source, request.distorted);
+    const auto [source, test] = scored_colours(request.source, request.distorted);
+    if (std::ranges::any_of(keys, [](const auto& key) { return key.starts_with("hdr_"); })) {
+        if (source.transfer != 16 || test.transfer != 16 || source.primaries != test.primaries ||
+            (source.primaries != 9 && source.primaries != 12 && source.primaries != 1)) {
+            throw PerceptualRunError("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
+        }
+    }
+    if (std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural_cpu; })) {
+        logger.info(std::string("Structural CPU SIMD: ") + structural_target());
+    }
     const CropPair found = crops ? *crops : perceptual_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
     return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);

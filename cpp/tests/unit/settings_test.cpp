@@ -232,12 +232,12 @@ TEST(Settings, MetricsAddedSinceTheSaveAreHiddenAtFirst) {
     using Keys = std::vector<std::string>;
     Settings settings = load(R"({"hidden_metrics": ["xpsnr"], "default_compute_cambi": false})");
     EXPECT_EQ(settings.hidden_metrics, (Keys{"xpsnr", "psnr_yuv", "psnr_yuv_mse", "ssim_yuv", "ms_ssim", "ms_ssim_yuv",
-                                             "psnr_hvs", "cambi", "ciede2000", "vmaf_yuv"}));
+                                             "psnr_hvs", "cambi", "ciede2000", "vmaf_yuv", "3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}));
     EXPECT_TRUE(settings.default_compute_cambi);
     settings = load(R"({"hidden_metrics": [], "listed_metrics": ["vmaf", "cambi"], "default_compute_cambi": false})");
     EXPECT_EQ(settings.hidden_metrics,
               (Keys{"psnr_yuv", "psnr_yuv_mse", "ssim_yuv", "ms_ssim", "ms_ssim_yuv", "psnr_hvs", "ciede2000",
-                    "vmaf_yuv"}));
+                    "vmaf_yuv", "3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}));
     EXPECT_FALSE(settings.default_compute_cambi);
     // Saved, every metric is listed: shown ones stay shown when read again.
     settings.hidden_metrics.clear();
@@ -272,7 +272,7 @@ TEST(Settings, SpecializedMetricsStartTickedButHiddenInNewSettingsOnly) {
     EXPECT_FALSE(saved.default_compute_ssim_yuv);
     EXPECT_FALSE(saved.default_compute_vmaf_hdr);
     EXPECT_EQ(saved.hidden_metrics,
-              (Keys{"ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000", "psnr_yuv_mse", "vmaf_yuv"}));
+              (Keys{"ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000", "psnr_yuv_mse", "vmaf_yuv", "3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}));
 }
 
 // Settings > Appearance > Readout: read back as saved, and the

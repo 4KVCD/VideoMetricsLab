@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "ขอบ พื้นผิว และบริเวณเรียบ",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "ขอบ พื้นผิว และบริเวณเรียบ (50%, 25%, 25%). ยิ่งสูงยิ่งดี.",
+    "Luminance error in PU21 units (dB)": "ความคลาดเคลื่อนของความสว่าง (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "ความคลาดเคลื่อนของความสว่าง (PU21). วิดีโอทั้งสองต้องใช้ PQ. ยิ่งสูงยิ่งดี.",
+    "Structural similarity on PU21 luminance": "ความคล้ายคลึงเชิงโครงสร้าง (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "ความคล้ายคลึงเชิงโครงสร้าง (PU21). วิดีโอทั้งสองต้องใช้ PQ. ยิ่งสูงยิ่งดี.",
+    "Five-scale structural similarity on PU21 luminance": "ความคล้ายคลึงเชิงโครงสร้าง (PU21, ห้าระดับ)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "ความคล้ายคลึงเชิงโครงสร้าง (PU21, ห้าระดับ). วิดีโอทั้งสองต้องใช้ PQ. ยิ่งสูงยิ่งดี.",
     "All scores were already calculated.": "คะแนนทั้งหมดคำนวณไว้แล้ว",
     "Backup method used:": "วิธีสำรองที่ใช้:",
     "Decoded on the CPU because of a GPU decoding error": "ถอดรหัสบน CPU เนื่องจากข้อผิดพลาดในการถอดรหัสของ GPU",

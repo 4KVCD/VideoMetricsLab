@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Tepi, tekstur, dan area halus",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Tepi, tekstur, dan area halus (50%, 25%, 25%). Lebih tinggi lebih baik.",
+    "Luminance error in PU21 units (dB)": "Galat luminans (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Galat luminans (PU21). Kedua video harus menggunakan PQ. Lebih tinggi lebih baik.",
+    "Structural similarity on PU21 luminance": "Kemiripan struktur (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Kemiripan struktur (PU21). Kedua video harus menggunakan PQ. Lebih tinggi lebih baik.",
+    "Five-scale structural similarity on PU21 luminance": "Kemiripan struktur (PU21, lima skala)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Kemiripan struktur (PU21, lima skala). Kedua video harus menggunakan PQ. Lebih tinggi lebih baik.",
     "All scores were already calculated.": "Semua skor sudah dihitung.",
     "Backup method used:": "Metode cadangan yang dipakai:",
     "Decoded on the CPU because of a GPU decoding error": "Didekode di CPU karena kesalahan dekode GPU",

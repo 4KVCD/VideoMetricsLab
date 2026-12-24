@@ -215,7 +215,7 @@ target_include_directories(vml_core PRIVATE src)
 # MSVC compiles them: same scores, slower.
 set(vml_engine_sources
     src/butteraugli.cpp src/butteraugli_kernels.cpp src/jxl_linear.cpp src/ssimulacra2.cpp
-    src/ssimulacra2_kernels.cpp)
+    src/ssimulacra2_kernels.cpp src/structural.cpp)
 if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     find_program(VML_CLANG_CL clang-cl
         HINTS "$ENV{ProgramFiles}/LLVM/bin" "$ENV{LOCALAPPDATA}/Programs/LLVM/bin"

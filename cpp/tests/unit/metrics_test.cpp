@@ -199,7 +199,7 @@ TEST(Metrics, TheSpecializedOnesAreHiddenAtFirst) {
               (Keys{"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli",
                     "cvvdp"}));
     const Keys specialized{"psnr_yuv",    "psnr_yuv_mse", "ssim_yuv", "ms_ssim", "ms_ssim_yuv",
-                           "psnr_hvs", "cambi",        "ciede2000", "vmaf_yuv"};
+                           "psnr_hvs", "cambi",        "ciede2000", "vmaf_yuv", "3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"};
     EXPECT_EQ(metrics_in(MetricSection::specialized), specialized);
     EXPECT_EQ(metrics_hidden_at_first(), std::vector<std::string>(specialized.begin(), specialized.end()));
     EXPECT_EQ(section_of("psnr_yuv_u"), MetricSection::specialized);

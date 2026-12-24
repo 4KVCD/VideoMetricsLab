@@ -84,7 +84,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 
 | Option | Meaning |
 | --- | --- |
-| `-m`, `--metrics LIST` | Comma-separated keys: `vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `xpsnr`, `ssimulacra2`, `butteraugli`, `cvvdp`, `psnr_yuv`, `psnr_yuv_mse`, `ssim_yuv`, `ms_ssim`, `ms_ssim_yuv`, `psnr_hvs`, `cambi`, `ciede2000`, `vmaf_yuv`; individual planes via `_y`, `_u`, `_v` suffixes (`psnr_yuv_u`, etc.); or `all` (every metric except `vmaf_hdr` and individual planes). Default: the app's configured default metrics. |
+| `-m`, `--metrics LIST` | Comma-separated keys: `vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `xpsnr`, `ssimulacra2`, `butteraugli`, `cvvdp`, `psnr_yuv`, `psnr_yuv_mse`, `ssim_yuv`, `ms_ssim`, `ms_ssim_yuv`, `psnr_hvs`, `cambi`, `ciede2000`, `vmaf_yuv`, `3ssim`, `hdr_psnr`, `hdr_ssim`, `hdr_ms_ssim` (the three HDR keys require PQ on both inputs); individual planes via `_y`, `_u`, `_v` suffixes (`psnr_yuv_u`, etc.); or `all` (every metric except `vmaf_hdr` and individual planes). Default: the app's configured default metrics. |
 | `--model auto\|standard\|4k\|FILE` | VMAF v0.6.1 model (`auto` selects 4K for 4K comparisons). |
 | `--model-v1 MODEL` | VMAF v1 model: `auto` or a bundled name (`vmaf_v1_3d0h`, `vmaf_v1_5d0h`, `vmaf_v1_1d5h_2160`, `vmaf_v1_3d0h_2160`, or `vmaf_v1_hfr_*` HFR variants). |
 | `--model-hdr MODEL` | HDR VMAF model: `auto` or a bundled name (`hdr_vmaf_3d0h`, `hdr_vmaf_5d0h`, `hdr_vmaf_1d5h_2160`, `hdr_vmaf_3d0h_2160`, or `hdr_vmaf_hfr_*` HFR variants). |

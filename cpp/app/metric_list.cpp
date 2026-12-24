@@ -428,7 +428,10 @@ bool MetricsPanel::eventFilter(QObject* watched, QEvent* event) {
 void MetricsPanel::show_at(const QPoint& top_left, std::optional<QPoint> top_right) {
     // Cap popup height to the target screen's available height.
     if (const QScreen* screen = QGuiApplication::screenAt(top_right.value_or(top_left)); screen != nullptr) {
-        fit_height(screen->availableGeometry().height());
+        // Leave room for the button above a tall, scrollable metric list.
+        const QRect room = screen->availableGeometry();
+        const int below = room.bottom() - top_right.value_or(top_left).y();
+        fit_height(below >= room.height() / 2 ? below : room.height());
     }
     adjustSize();
     QPoint place = top_right ? *top_right - QPoint(width(), 0) : top_left;

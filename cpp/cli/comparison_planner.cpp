@@ -111,7 +111,7 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Per
     // Build the same request key the GUI uses so CLI and GUI share cached scores.
     const auto on_vship = [&backends](const std::string& key) {
         const auto chosen = backends.find(key);
-        return is_perceptual_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
+        return scorer_of(key) != MetricScorer::structural_cpu && is_perceptual_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
     };
     if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
         std::ranges::any_of(video.metrics, on_vship)) {

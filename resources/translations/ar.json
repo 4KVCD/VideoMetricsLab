@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "الحواف والملمس والمناطق الملساء",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "الحواف والملمس والمناطق الملساء (50%, 25%, 25%). القيمة الأعلى أفضل.",
+    "Luminance error in PU21 units (dB)": "خطأ السطوع (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "خطأ السطوع (PU21). للفيديوهين بترميز PQ فقط. القيمة الأعلى أفضل.",
+    "Structural similarity on PU21 luminance": "التشابه البنيوي (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "التشابه البنيوي (PU21). للفيديوهين بترميز PQ فقط. القيمة الأعلى أفضل.",
+    "Five-scale structural similarity on PU21 luminance": "التشابه البنيوي (PU21, خمسة مقاييس)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "التشابه البنيوي (PU21, خمسة مقاييس). للفيديوهين بترميز PQ فقط. القيمة الأعلى أفضل.",
     "All scores were already calculated.": "كل النتائج محسوبة من قبل.",
     "Backup method used:": "الطريقة البديلة المستخدمة:",
     "Decoded on the CPU because of a GPU decoding error": "فُكّ الترميز على CPU بسبب خطأ في فك الترميز على GPU",
