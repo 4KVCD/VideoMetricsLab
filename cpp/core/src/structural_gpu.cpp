@@ -42,6 +42,7 @@ struct Buffer {
     VkDeviceSize size{}, allocation{};
     std::uint64_t address{};
     void* imported{};
+    bool device_local = false;
 };
 void check(VkResult status) {
     if (status != VK_SUCCESS)
@@ -170,11 +171,12 @@ struct StructuralGpu::State {
     bool external = false;
     bool shared_slots = false;
     std::future<void> recording;
-    Buffer uploads, alternate;
+    Buffer uploads, alternate, partial_alt, partial_dev;
+    bool stage_partials = false;
     std::array<VkCommandBuffer, 2> transfers{};
     bool overlap = false, wide = false;
     std::array<VkCommandBuffer, 2> commands{};
-    U slot = 0;
+    U slot = 0, pending_slot = 0;
     bool baseline = false;
     bool recycle = false;
     bool wave = false, fused = false, packed = false;
@@ -185,6 +187,45 @@ struct StructuralGpu::State {
     U w = 0, h = 0, pitch = 0, used = 0;
     Slice error, regions;
     std::array<Slice, 5> levels{};
+    struct DownloadLane {
+        std::binary_semaphore ready{0}, done{0};
+        GpuFrameStream* stream = nullptr;
+        int picture = -1;
+        std::uint8_t* dst = nullptr;
+        std::size_t bytes = 0;
+        std::exception_ptr failure;
+        std::thread worker;
+        void start() {
+            worker = std::thread([this] {
+                while (true) {
+                    ready.acquire();
+                    if (!stream)
+                        return;
+                    failure = nullptr;
+                    try {
+                        stream->download(picture, {dst, bytes});
+                    } catch (...) {
+                        failure = std::current_exception();
+                    }
+                    done.release();
+                }
+            });
+        }
+        void run(GpuFrameStream* s, int pic, std::uint8_t* out, std::size_t n) {
+            stream = s;
+            picture = pic;
+            dst = out;
+            bytes = n;
+            ready.release();
+        }
+        ~DownloadLane() {
+            if (worker.joinable()) {
+                stream = nullptr;
+                ready.release();
+                worker.join();
+            }
+        }
+    } download_lane;
     struct Lane {
         std::binary_semaphore ready{0}, copied{0};
         const void* src = nullptr;
@@ -238,6 +279,8 @@ struct StructuralGpu::State {
                 release(b);
             release(uploads);
             release(alternate);
+            release(partial_alt);
+            release(partial_dev);
             DestroyDevice(device, nullptr);
         }
     }
@@ -283,14 +326,12 @@ struct StructuralGpu::State {
         }
         if (choice >= memory.memoryTypeCount)
             throw std::runtime_error("No compatible Vulkan memory");
-        if (&buf == &alternate && host &&
-            !(memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+        buf.device_local = (memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        if (&buf == &alternate && host && !buf.device_local)
             throw std::runtime_error("No local mapped memory for second input");
         if (&buf == &buffers[0] && host) {
-            concurrent &= (memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-            name += (memory.memoryTypes[choice].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                        ? " (mapped device memory)"
-                        : " (mapped system memory)";
+            concurrent &= buf.device_local;
+            name += buf.device_local ? " (mapped device memory)" : " (mapped system memory)";
         }
         if (&buf == &uploads)
             name += pipeline ? " (overlapped staging)" : " (staged)";
@@ -348,10 +389,10 @@ struct StructuralGpu::State {
         VkPhysicalDeviceProperties props{};
         GetPhysicalDeviceProperties(physical, &props);
         name = props.deviceName;
-        // Only enable fused reductions on adapters checked against the
-        // original per-frame scores. Apple uses the shared tree.
-        const bool rtx = !baseline && (name == "NVIDIA GeForce RTX 3070" || name == "NVIDIA GeForce RTX 5090");
-        if (rtx && props.apiVersion >= VK_API_VERSION_1_1) {
+        // Enable subgroup shuffles on any Vulkan 1.1+ adapter with 32-wide
+        // compute subgroups; fused pyramid and packed/local-Sobel paths have
+        // no subgroup dependency and apply to all adapters.
+        if (!baseline && props.apiVersion >= VK_API_VERSION_1_1) {
             VkPhysicalDeviceSubgroupProperties sg{};
             sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
             VkPhysicalDeviceProperties2 info{};
@@ -359,11 +400,11 @@ struct StructuralGpu::State {
             info.pNext = &sg;
             library.function<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2")(physical, &info);
             wave = sg.subgroupSize == 32 && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+                   (sg.supportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT) &&
                    (sg.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
         }
-        fused = wave;
-        packed = wave || (!baseline && name == "Apple M1 Pro");
-        recycle = fused && name == "NVIDIA GeForce RTX 5090";
+        fused = !baseline;
+        packed = !baseline;
         // Measured per adapter. The same copy strategy can regress on a slower link.
         concurrent = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && name == "NVIDIA GeForce RTX 5090" &&
                      uint64_t(w) * h >= 3840ull * 2160 && std::thread::hardware_concurrency() >= 8;
@@ -390,7 +431,7 @@ struct StructuralGpu::State {
         }
         if (!w || !h || static_cast<VkDeviceSize>(w) * h * 12 + 8 > props.limits.maxStorageBufferRange ||
             props.limits.maxComputeWorkGroupInvocations < 256 || props.limits.maxPerStageDescriptorStorageBuffers < 5 ||
-            props.limits.maxComputeSharedMemorySize < 16160 || blocks(w) > props.limits.maxComputeWorkGroupCount[0] ||
+            props.limits.maxComputeSharedMemorySize < 12064 || blocks(w) > props.limits.maxComputeWorkGroupCount[0] ||
             blocks(h) > props.limits.maxComputeWorkGroupCount[1])
             throw std::runtime_error("Picture or workgroup exceeds structural Vulkan limits");
         GetPhysicalDeviceMemoryProperties(physical, &memory);
@@ -431,14 +472,33 @@ struct StructuralGpu::State {
         if (staged)
             allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
         allocate(buffers[0], inputBytes, !staged && !external, true);
+        // Reuse the current device-local input slot for odd MS-SSIM pyramid levels
+        // once conversion finishes, saving (w/2)*(h/2)*8 bytes of VRAM.
+        recycle = fused && options.multi && buffers[0].device_local &&
+                  buffers[0].size >= 8ull * (w / 2) * (h / 2);
         const bool store = options.three || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi && !recycle ? (w / 2) * (h / 2) : 0)) : 8, false);
-        allocate(buffers[2], 4 * (65536 + 22 * 1024 + 1), true, true);
-        if (options.psnr || options.ssim || options.multi) {
+        const VkDeviceSize lutBytes = 4ull * (65536 + 22 * 1024 + 1);
+        Buffer lutStage;
+        const bool needLut = options.psnr || options.ssim || options.multi;
+        allocate(buffers[2], lutBytes, true, true);
+        if (needLut) {
             const auto& tables = structural::tables();
-            auto* lut = static_cast<float*>(buffers[2].mapped);
-            std::memcpy(lut, tables.pq.data(), tables.pq.size() * sizeof(float));
-            std::memcpy(lut + tables.pq.size(), tables.pu.data(), tables.pu.size() * sizeof(float));
+            auto fillLut = [&](void* dst) {
+                auto* lut = static_cast<float*>(dst);
+                std::memcpy(lut, tables.pq.data(), tables.pq.size() * sizeof(float));
+                std::memcpy(lut + tables.pq.size(), tables.pu.data(), tables.pu.size() * sizeof(float));
+            };
+            if (buffers[2].device_local) {
+                fillLut(buffers[2].mapped);
+            } else {
+                // Non-ReBAR discrete GPUs: stage the LUT into device-local VRAM once
+                // so per-pixel PQ/PU21 lookups never cross PCIe.
+                lutStage = buffers[2];
+                buffers[2] = {};
+                fillLut(lutStage.mapped);
+                allocate(buffers[2], lutBytes, false);
+            }
         }
         // One result per workgroup, plus three-region counts and pyramid levels.
         U partials = options.psnr ? blocks(w) * blocks(h) : 0;
@@ -447,6 +507,13 @@ struct StructuralGpu::State {
         for (U level = 0; level < (options.multi ? 5u : options.ssim ? 1u : 0u); ++level)
             partials += blocks((w >> level) - 10) * blocks((h >> level) - 10);
         allocate(buffers[3], 16ull * std::max(1u, partials), true);
+        // On discrete GPUs, scattered per-workgroup writes to host-visible
+        // memory cross PCIe. Keep the shader's partial target in device-local
+        // VRAM and DMA it once to the host-cached readback buffer at frame end.
+        if (!buffers[3].device_local && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+            allocate(partial_dev, buffers[3].size, false);
+            stage_partials = true;
+        }
         allocate(buffers[4], 4, false);
 
         // Reserve the optional slot last. Only use it for the measured
@@ -468,6 +535,8 @@ struct StructuralGpu::State {
                 release(alternate);
             }
         }
+        if (pipeline)
+            allocate(partial_alt, buffers[3].size, true);
 
         std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
         for (U i = 0; i < 5; ++i)
@@ -475,7 +544,7 @@ struct StructuralGpu::State {
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 5,
                                            bindings.data()};
         check(CreateDescriptorSetLayout(device, &li, nullptr, &layout));
-        const U sets = overlap ? 2 : 1;
+        const U sets = pipeline ? 2u : 1u;
         VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * sets};
         VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, sets, 1, &count};
         check(CreateDescriptorPool(device, &pci, nullptr, &descriptors));
@@ -488,7 +557,12 @@ struct StructuralGpu::State {
             std::array<VkDescriptorBufferInfo, 5> infos{};
             std::array<VkWriteDescriptorSet, 5> writes{};
             for (U i = 0; i < 5; ++i) {
-                infos[i] = {j && !i ? alternate.handle : buffers[i].handle, 0, buffers[i].size};
+                const VkBuffer handle =
+                    (j && i == 0 && overlap) ? alternate.handle
+                    : (i == 3 && stage_partials) ? partial_dev.handle
+                    : (j && i == 3) ? partial_alt.handle
+                                    : buffers[i].handle;
+                infos[i] = {handle, 0, buffers[i].size};
                 writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set,       i,      0, 1,
                              VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,      nullptr, &infos[i], nullptr};
             }
@@ -520,6 +594,25 @@ struct StructuralGpu::State {
             check(AllocateCommandBuffers(device, &ca, transfers.data()));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
         check(CreateFence(device, &fi, nullptr, &fence));
+        if (lutStage.handle) {
+            VkCommandBuffer copyCmd{};
+            VkCommandBufferAllocateInfo one{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool,
+                                            VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+            check(AllocateCommandBuffers(device, &one, &copyCmd));
+            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
+                                           VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+            check(BeginCommandBuffer(copyCmd, &begin));
+            VkBufferCopy region{0, 0, lutBytes};
+            CmdCopyBuffer(copyCmd, lutStage.handle, buffers[2].handle, 1, &region);
+            check(EndCommandBuffer(copyCmd));
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &copyCmd, 0, nullptr};
+            check(QueueSubmit(queue, 1, &si, fence));
+            check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+            check(ResetFences(device, 1, &fence));
+            release(lutStage);
+        }
+        if (first.depth && !external)
+            download_lane.start();
         // NVDEC needs the output addresses before it can start. Record
         // pipelines independently so the first picture can arrive meanwhile.
         auto compile = [this, bindings_by_slot, sets, staged, separate] {
@@ -546,7 +639,18 @@ struct StructuralGpu::State {
                 if (staged || options.three)
                     barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
                 record(separate);
-                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, true);
+                if (stage_partials) {
+                    VkMemoryBarrier toCopy{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT,
+                                           VK_ACCESS_TRANSFER_READ_BIT};
+                    CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                                       &toCopy, 0, nullptr, 0, nullptr);
+                    VkBufferCopy copy{0, 0, 16ull * std::max(1u, used)};
+                    CmdCopyBuffer(cmd, partial_dev.handle, (i && partial_alt.handle) ? partial_alt.handle : buffers[3].handle,
+                                  1, &copy);
+                    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, true);
+                } else {
+                    barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, true);
+                }
                 check(EndCommandBuffer(cmd));
             }
         };
@@ -693,8 +797,28 @@ struct StructuralGpu::State {
                                            static_cast<std::size_t>(options.luma_only() ? plane : plane + plane / 2)});
             }
         };
-        put(source_stream, first, a, 0);
-        put(test_stream, second, b, 4ull * pitch);
+        if (external) {
+            put(source_stream, first, a, 0);
+            put(test_stream, second, b, 4ull * pitch);
+        } else {
+            const auto bytesFor = [&](StructuralInput input) -> std::size_t {
+                const auto plane = static_cast<std::size_t>(w) * h * (input.depth == 10 ? 2 : 1);
+                return options.luma_only() ? plane : plane + plane / 2;
+            };
+            auto* dst = static_cast<std::uint8_t*>(buffer.mapped);
+            download_lane.run(test_stream, b, dst + 4ull * pitch, bytesFor(second));
+            std::exception_ptr firstErr;
+            try {
+                source_stream->download(a, {dst, bytesFor(first)});
+            } catch (...) {
+                firstErr = std::current_exception();
+            }
+            download_lane.done.acquire();
+            if (firstErr)
+                std::rethrow_exception(firstErr);
+            if (download_lane.failure)
+                std::rethrow_exception(download_lane.failure);
+        }
         return submit_pair();
     }
     std::optional<StructuralScores> submit_pair() {
@@ -702,28 +826,33 @@ struct StructuralGpu::State {
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
         // The other input slot may transfer while the previous compute is
-        // still in flight. Only one submission uses the scoring workspace.
+        // still in flight. Double-buffered partials let the next submission
+        // start immediately while the CPU reduces the previous slot's totals.
         if (transfers[slot]) {
             submit.pCommandBuffers = &transfers[slot];
             check(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         }
-        auto previous = drain();
+        const bool hadPending = pending;
+        const U prevSlot = pending_slot;
+        if (hadPending) {
+            check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+            pending = false;
+        }
         submit.pCommandBuffers = &commands[slot];
         check(ResetFences(device, 1, &fence));
         check(QueueSubmit(queue, 1, &submit, fence));
         pending = true;
+        pending_slot = slot;
         if (!pipeline)
             return drain();
         slot ^= 1;
-        return previous;
+        return hadPending ? std::optional<StructuralScores>(reduce_partials(prevSlot)) : std::nullopt;
     }
-    std::optional<StructuralScores> drain() {
-        if (!pending)
-            return std::nullopt;
-        check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-        pending = false;
+    StructuralScores reduce_partials(U resultSlot) {
+        const float* base = static_cast<const float*>(resultSlot && partial_alt.mapped ? partial_alt.mapped
+                                                                                        : buffers[3].mapped);
         const auto total = [&](Slice s, U component) {
-            const float* values = static_cast<const float*>(buffers[3].mapped) + 4 * s.at + component;
+            const float* values = base + 4 * s.at + component;
             double sum = 0;
             for (U i = 0; i < s.n; ++i)
                 sum += values[4 * i];
@@ -735,24 +864,42 @@ struct StructuralGpu::State {
         if (options.three) {
             double weight = 0;
             double counts[3]{};
+            double sums[3]{};
+            const float* data = base + 4 * regions.at;
             if (packed) {
                 // One tile contains at most 256 windows. Two nine-bit
                 // counters add exactly, including on partially filled tiles.
-                const float* data = static_cast<const float*>(buffers[3].mapped) + 4 * regions.at;
                 for (U j = 0; j < regions.n; ++j) {
-                    const float n = data[4 * j + 3];
+                    const float* p = data + 4 * j;
+                    sums[0] += p[0];
+                    sums[1] += p[1];
+                    sums[2] += p[2];
+                    const float n = p[3];
                     if (!(n >= 0 && n <= 131072))
                         throw std::runtime_error("Invalid structural region counts");
                     counts[0] += static_cast<U>(n) & 511u;
                     counts[1] += static_cast<U>(n) >> 9;
                 }
                 counts[2] = double(w - 10) * (h - 10) - counts[0] - counts[1];
+            } else {
+                const float* cdata = data + 4 * regions.n;
+                for (U j = 0; j < regions.n; ++j) {
+                    const float* p = data + 4 * j;
+                    const float* cp = cdata + 4 * j;
+                    sums[0] += p[0];
+                    sums[1] += p[1];
+                    sums[2] += p[2];
+                    counts[0] += cp[0];
+                    counts[1] += cp[1];
+                    counts[2] += cp[2];
+                }
             }
             for (U c = 0; c < 3; ++c) {
-                const double count = packed ? counts[c] : total({regions.at + regions.n, regions.n}, c);
-                if (count > 0) {
+                if (!std::isfinite(sums[c]) || !std::isfinite(counts[c]))
+                    throw std::runtime_error("Invalid structural Vulkan result");
+                if (counts[c] > 0) {
                     const double factor = c == 0 ? 2. : 1.;
-                    result.three += factor * total(regions, c) / count;
+                    result.three += factor * sums[c] / counts[c];
                     weight += factor;
                 }
             }
@@ -764,17 +911,37 @@ struct StructuralGpu::State {
             const double sum = total(error, 0);
             result.psnr = sum == 0 ? 120 : std::min(120., 10 * std::log10(65536. * w * h / sum));
         }
-        if (options.ssim)
+        double level0Cs = 0;
+        if (options.ssim && options.multi) {
+            const float* data = base + 4 * levels[0].at;
+            double ssimSum = 0;
+            for (U j = 0; j < levels[0].n; ++j) {
+                ssimSum += data[4 * j];
+                level0Cs += data[4 * j + 1];
+            }
+            if (!std::isfinite(ssimSum) || !std::isfinite(level0Cs))
+                throw std::runtime_error("Invalid structural Vulkan result");
+            result.ssim = ssimSum / ((w - 10) * (h - 10));
+        } else if (options.ssim) {
             result.ssim = total(levels[0], 0) / ((w - 10) * (h - 10));
+        }
         if (options.multi) {
             constexpr double exponents[] = {.0448, .2856, .3001, .2363, .1333};
             result.multi = 1;
             for (U i = 0; i < 5; ++i) {
-                const double mean = total(levels[i], i == 4 ? 0 : 1) / (((w >> i) - 10) * ((h >> i) - 10));
+                const double sum = (i == 0 && options.ssim) ? level0Cs : total(levels[i], i == 4 ? 0 : 1);
+                const double mean = sum / (((w >> i) - 10) * ((h >> i) - 10));
                 result.multi *= std::pow(std::max(0., mean), exponents[i]);
             }
         }
         return result;
+    }
+    std::optional<StructuralScores> drain() {
+        if (!pending)
+            return std::nullopt;
+        check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+        pending = false;
+        return reduce_partials(pending_slot);
     }
 };
 StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options,
