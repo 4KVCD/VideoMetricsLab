@@ -23,7 +23,6 @@ layout(push_constant) uniform Params {
     uint formatA,formatB;
 };
 const uint PSNR=1,SSIM=2,MS=4,THREE=8;
-shared vec4 accum[256];
 shared vec2 patchY[26*26];
 shared vec4 vert[26*16];
 const float weights[6]=float[](.26601172486,.21300553771,.10936068951,.03600077213,.00759875814,.00102838008);
@@ -41,35 +40,15 @@ float luma(uint base,uint i,uint fmt) {
     float span=fmt==7?65535.:(full?(wide?1023.:255.):(wide?876.:219.));
     return clamp((float(sampleAt(base,i,wide))-black)*(255./span),0.,255.);
 }
-int chroma(uint base,uint idx,ivec4 taps,bool wide) {
-    int stride=int(w)/2;
-    int row=int(idx/w),col=int(idx%w)/2;
-    int first=(row+1)/2-2;
-    int v=0;
-    for(int j=0;j<4;++j) {
-        int at=clamp(first+j,0,int(h)/2-1)*stride+col;
-        v+=sampleAt(base,uint(at),wide)*taps[j];
-    }
-    return (v>>(wide?5:3))-65536;
+vec3 planarRgb(uint i,uint base,uint fmt,ivec4 coeff,ivec2 uv) {
+    bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
+    int l=sampleAt(base,i,wide)<<(wide?7:9);
+    // Bias before the signed multiply-add to leave space for overshoots.
+    int y0=(l-(full?0:8192))*(full?8192:9539)+8192-536870912;
+    ivec3 c=ivec3(coeff.x*uv.y,coeff.z*uv.x+coeff.w*uv.y,coeff.y*uv.x);
+    return vec3(clamp(((c+y0)>>14)+32768,0,65535));
 }
 vec3 rgb(uint i,uint base) {
-    if(planar) {
-        uint fmt=base==0?formatA:formatB;
-        ivec4 coeff=base==0?coeffA:coeffB;
-        bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
-        uint row=i/w;
-        ivec4 taps=(row&1)==0 ? ivec4(-115,985,3572,-346) : ivec4(-346,3572,985,-115);
-        if(row==0) taps=ivec4(0,0,4432,-336);
-        if(row==2) taps=ivec4(0,959,3473,-336);
-        uint words=w*h/(wide?2:4);
-        int u=chroma(base+words,i,taps,wide);
-        int v=chroma(base+words+words/4,i,taps,wide);
-        int l=sampleAt(base,i,wide)<<(wide?7:9);
-        // Bias before the signed multiply-add to leave space for overshoots.
-        int y0=(l-(full?0:8192))*(full?8192:9539)+8192-536870912;
-        ivec3 c=ivec3(coeff.x*v,coeff.z*u+coeff.w*v,coeff.y*u);
-        return vec3(clamp(((c+y0)>>14)+32768,0,65535));
-    }
     uint at=base+(i*3)/2;
     uint a=raw[at],c=raw[at+1];
     return (i&1)==0 ? vec3(a&65535,a>>16,c&65535) : vec3(a>>16,c&65535,c>>16);
@@ -99,13 +78,13 @@ void reduce(vec4 v,uint index) {
     uint i=laneID();
 #ifdef WAVE
     if(gl_NumSubgroups==8 && gl_SubgroupSize==32) {
-        accum[i]=v;barrier();
+        vert[i]=v;barrier();
         for(uint step=128;step>=32;step>>=1) {
-            if(i<step) accum[i]+=accum[i+step];
+            if(i<step) vert[i]+=vert[i+step];
             barrier();
         }
         if(gl_SubgroupID==0){
-            vec4 t=accum[i];
+            vec4 t=vert[i];
             for(uint step=16;step>0;step>>=1)
                 t+=subgroupShuffleXor(t,step);
             if(i==0) sums[index]=t;
@@ -114,12 +93,12 @@ void reduce(vec4 v,uint index) {
         return;
     }
 #endif
-    accum[i]=v;barrier();
+    vert[i]=v;barrier();
     for(uint step=128;step>0;step>>=1) {
-        if(i<step) accum[i]+=accum[i+step];
+        if(i<step) vert[i]+=vert[i+step];
         barrier();
     }
-    if(i==0) sums[index]=accum[0];
+    if(i==0) sums[index]=vert[0];
     barrier();
 }
 
@@ -139,11 +118,52 @@ void main() {
     bool inside=x<w && row<h;
     if(op==0 || op==1) {
         // Independent conversion and fused conversion/error paths.
+        if(planar && (flags&THREE)==0) {
+            // Share the 12x8 raw chroma halo and 16x8 filtered (u,v) pairs
+            // across both adjacent luma columns in the unused patchY tile.
+            if(lane<192u) {
+                bool isB=lane>=96u;
+                uint idx=isB?lane-96u:lane;
+                uint crOff=idx>>3,ccOff=idx&7u;
+                int cw=int(w>>1),ch=int(h>>1);
+                int cr=clamp(int(origin.y>>1)-2+int(crOff),0,ch-1);
+                int cc=min(int(origin.x>>1)+int(ccOff),cw-1);
+                uint at=uint(cr*cw+cc);
+                uint fmt=isB?formatB:formatA;
+                bool wide=(fmt&1u)!=0u;
+                uint base=isB?pitch:0u;
+                uint words=(w*h)>>(wide?1u:2u);
+                patchY[lane]=vec2(float(sampleAt(base+words,at,wide)),
+                                  float(sampleAt(base+words+(words>>2),at,wide)));
+            }
+            barrier();
+            {
+                bool isB=lane>=128u;
+                uint idx=lane&127u;
+                uint lrow=idx>>3,ccOff=idx&7u;
+                uint rrow=origin.y+lrow;
+                ivec4 taps=(rrow&1u)==0u ? ivec4(-115,985,3572,-346) : ivec4(-346,3572,985,-115);
+                if(rrow==0u) taps=ivec4(0,0,4432,-336);
+                if(rrow==2u) taps=ivec4(0,959,3473,-336);
+                uint sbase=(isB?96u:0u)+((lrow+1u)>>1)*8u+ccOff;
+                ivec2 acc=ivec2(0);
+                for(int j=0;j<4;++j) acc+=ivec2(patchY[sbase+uint(j)*8u])*taps[j];
+                bool wide=((isB?formatB:formatA)&1u)!=0u;
+                patchY[192u+lane]=vec2((acc>>(wide?5:3))-65536);
+            }
+            barrier();
+        }
         vec2 v=vec2(0);
         if(inside) {
             if((flags&THREE)!=0 && (planar || formatA==7))
                 v=vec2(luma(0,pos,formatA),luma(pitch,pos,formatB));
-            else
+            else if(planar) {
+                uint uvIdx=local.y*8u+(local.x>>1);
+                ivec2 uvA=ivec2(patchY[192u+uvIdx]);
+                ivec2 uvB=ivec2(patchY[320u+uvIdx]);
+                v=vec2(value(planarRgb(pos,0u,formatA,coeffA,uvA),r,b),
+                       value(planarRgb(pos,pitch,formatB,coeffB,uvB),r2,b2));
+            } else
                 v=vec2(value(rgb(pos,0),r,b),value(rgb(pos,pitch),r2,b2));
             if((flags&~PSNR)!=0 || op==0) y[pos]=v;
         }
@@ -156,27 +176,41 @@ void main() {
         return;
     }
     if(op==3) {
+        // Load an 18x18 reference-only luma tile into shared memory instead of
+        // reading 8 vec2 neighbors per pixel and discarding the test channel.
+        for(uint i=lane;i<324u;i+=256u) {
+            ivec2 q=clamp(ivec2(origin)-ivec2(1)+ivec2(int(i%18u),int(i/18u)),ivec2(0),ivec2(int(w)-1,int(h)-1));
+            patchY[i].x=y[uint(q.y)*w+uint(q.x)].x;
+        }
+        barrier();
         float m=0.;
-        if(x>0 && row>0 && x+1<w && row+1<h) m=sobel(pos).x;
+        if(x>0 && row>0 && x+1<w && row+1<h) {
+            uint j=(local.y+1u)*18u+(local.x+1u);
+            float a=patchY[j+19u].x-patchY[j-19u].x;
+            float b=patchY[j-17u].x-patchY[j+17u].x;
+            float gx=a+b+2.*(patchY[j+1u].x-patchY[j-1u].x);
+            float gy=a-b+2.*(patchY[j+18u].x-patchY[j-18u].x);
+            m=gx*gx+gy*gy;
+        }
 #ifdef WAVE
         if(gl_NumSubgroups==8 && gl_SubgroupSize==32) {
             for(uint step=16;step>0;step>>=1) m=max(m,subgroupShuffleXor(m,step));
-            if(gl_SubgroupInvocationID==0) accum[gl_SubgroupID].x=m;
+            if(gl_SubgroupInvocationID==0) vert[gl_SubgroupID].x=m;
             barrier();
             if(lane==0){
                 float best=0.;
-                for(uint j=0;j<8;j++) best=max(best,accum[j].x);
+                for(uint j=0;j<8;j++) best=max(best,vert[j].x);
                 atomicMax(peak,floatBitsToUint(best));
             }
             return;
         }
 #endif
-        accum[lane].x=m;barrier();
+        vert[lane].x=m;barrier();
         for(uint step=128;step>0;step>>=1) {
-            if(lane<step) accum[lane].x=max(accum[lane].x,accum[lane+step].x);
+            if(lane<step) vert[lane].x=max(vert[lane].x,vert[lane+step].x);
             barrier();
         }
-        if(lane==0) atomicMax(peak,floatBitsToUint(accum[0].x));
+        if(lane==0) atomicMax(peak,floatBitsToUint(vert[0].x));
         return;
     }
     if(op==4) {
@@ -217,6 +251,7 @@ void main() {
     for(uint i=lane;i<416;i+=256) {
         vec2 center=patchY[i+5*26],mu=vec2(0),mom=vec2(0);
         for(int j=0;j<11;++j) {
+            if(j==5) continue;
             vec2 v=patchY[i+j*26]-center;
             float a=weights[abs(j-5)];
             mu+=a*v;mom+=a*vec2(dot(v,v),v.x*v.y);
@@ -227,8 +262,11 @@ void main() {
     vec4 result=vec4(0),counts=vec4(0);
     if(x+10<w && row+10<h) {
         uint i=local.y*26+local.x;
-        vec2 center=vert[i+5].xy,mu=vec2(0),mom=vec2(0);
+        vec4 cvert=vert[i+5];
+        vec2 center=cvert.xy,mu=vec2(0);
+        vec2 mom=weights[0]*cvert.zw;
         for(int j=0;j<11;++j) {
+            if(j==5) continue;
             vec4 v=vert[i+j];
             vec2 delta=v.xy-center;
             float a=weights[abs(j-5)];
@@ -255,6 +293,7 @@ void main() {
             else counts[group]=1.;
         } else result=vec4(score,cs,0,0);
     }
+    barrier();
     reduce(result,start+block);
     if(!packCounts && (flags&THREE)!=0) reduce(counts,start+pairs+block);
 }
