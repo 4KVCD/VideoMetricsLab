@@ -947,6 +947,8 @@ TEST(StructuralScheduling, SharedHdrPassFitsEightFrameWorkersAndShrinksUnderPres
     const auto schedule = in_app_schedule(3840, 2160, keys, 8, std::nullopt);
     EXPECT_EQ(schedule.workers, 8u);
     EXPECT_EQ(schedule.threads, 1u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, keys, 16, std::nullopt).workers, 12u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, keys, 24, std::nullopt).workers, 18u);
     EXPECT_EQ(in_app_schedule(3840, 2160, keys, 8, 1).workers, 1u);
 }
 

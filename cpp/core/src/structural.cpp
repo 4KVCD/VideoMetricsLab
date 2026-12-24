@@ -11,6 +11,9 @@
 #include <cstring>
 #include <stdexcept>
 #include <utility>
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+#include <immintrin.h>
+#endif
 
 namespace vml {
 namespace {
@@ -27,10 +30,10 @@ namespace sse2 {
 }  // namespace sse2
 namespace avx2 {
 #ifdef __clang__
-#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#pragma clang attribute push(__attribute__((target("avx2,fma"))), apply_to = function)
 #else
 #pragma GCC push_options
-#pragma GCC target("avx2")
+#pragma GCC target("avx2,fma")
 #endif
 #define VML_WIDTH 32
 #include "structural_kernel.inc"
@@ -43,10 +46,10 @@ namespace avx2 {
 }  // namespace avx2
 namespace avx512 {
 #ifdef __clang__
-#pragma clang attribute push(__attribute__((target("avx512f,avx512bw"))), apply_to = function)
+#pragma clang attribute push(__attribute__((target("avx512f,avx512bw,fma"))), apply_to = function)
 #else
 #pragma GCC push_options
-#pragma GCC target("avx512f,avx512bw")
+#pragma GCC target("avx512f,avx512bw,fma")
 #endif
 #define VML_WIDTH 64
 #include "structural_kernel.inc"
@@ -76,7 +79,7 @@ Engine select_engine() {
     if (a < 7)
         return {sse2::score, "SSE2"};
     __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
-    if ((c & 0x18000000) == 0x18000000) {
+    if ((c & 0x18001000) == 0x18001000) {
         unsigned state;
         __asm__("xgetbv" : "=a"(state), "=d"(d) : "c"(0));
         __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7), "c"(0));
