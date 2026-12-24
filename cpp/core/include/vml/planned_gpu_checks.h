@@ -20,6 +20,7 @@ struct GpuChecks {
     std::set<VshipBuild> vship;
     bool vmaf = false;
     bool v1 = false;
+    bool structural = false;
     bool gpu_kind = false;  // small_integrated_gpu() check (needed for any GPU metric)
 };
 GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,

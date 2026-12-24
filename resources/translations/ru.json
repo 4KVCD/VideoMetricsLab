@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Границы, текстуры и гладкие области",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Границы, текстуры и гладкие области (50%, 25%, 25%). Чем выше, тем лучше.",
+    "Luminance error in PU21 units (dB)": "Ошибка яркости (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Ошибка яркости (PU21). Оба видео должны использовать PQ. Чем выше, тем лучше.",
+    "Structural similarity on PU21 luminance": "Структурное сходство (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Структурное сходство (PU21). Оба видео должны использовать PQ. Чем выше, тем лучше.",
+    "Five-scale structural similarity on PU21 luminance": "Структурное сходство (PU21, пять масштабов)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Структурное сходство (PU21, пять масштабов). Оба видео должны использовать PQ. Чем выше, тем лучше.",
     "All scores were already calculated.": "Все оценки уже были рассчитаны.",
     "Backup method used:": "Использован запасной способ:",
     "Decoded on the CPU because of a GPU decoding error": "Декодировано на CPU из-за ошибки декодирования на GPU",

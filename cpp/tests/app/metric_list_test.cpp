@@ -45,7 +45,7 @@ using Keys = std::set<std::string>;
 TEST(MetricList, AllAndNoneTickASectionKeepingOneInThePanel) {
     EXPECT_EQ(section_ticks({"vmaf"}, MetricSection::specialized, true, 1),
               (Keys{"vmaf", "psnr_yuv", "psnr_yuv_mse", "ssim_yuv", "ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi",
-                    "ciede2000", "vmaf_yuv"}));
+                    "ciede2000", "vmaf_yuv", "3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}));
     EXPECT_EQ(section_ticks({"vmaf", "psnr", "cambi"}, MetricSection::general_purpose, false, 1), Keys{"cambi"});
     EXPECT_EQ(section_ticks({"psnr", "ssim", "cvvdp"}, MetricSection::general_purpose, false, 1), Keys{"psnr"});
     EXPECT_EQ(section_ticks({"psnr", "ssim"}, MetricSection::general_purpose, false, 0), Keys{});
@@ -75,11 +75,11 @@ TEST(MetricList, PanelCountsTheMetricsShownAndKeepsThePlanesApart) {
         }
         return false;
     };
-    EXPECT_TRUE(label_with("10 of 19 shown"));
+    EXPECT_TRUE(label_with("10 of 23 shown"));
     EXPECT_TRUE(label_with("General purpose (10)"));
-    EXPECT_TRUE(label_with("Specialized (9)"));
+    EXPECT_TRUE(label_with("Specialized (13)"));
     list.set_specialized_open(false);  // folded still: how many of it are shown
-    EXPECT_TRUE(label_with("Specialized (9) · 0 shown"));
+    EXPECT_TRUE(label_with("Specialized (13) · 0 shown"));
     ASSERT_NE(list.box("cambi"), nullptr);
     EXPECT_EQ(list.box("psnr_yuv_y"), nullptr);  // a plane is no metric of the list
     EXPECT_TRUE(list.box("cambi")->toolTip().contains("24 = maximum observed"));
@@ -90,12 +90,12 @@ TEST(MetricList, PanelCountsTheMetricsShownAndKeepsThePlanesApart) {
     list.box("cambi")->click();
     EXPECT_EQ(ticks.count(), 1);
     EXPECT_TRUE(list.ticked().contains("cambi"));
-    EXPECT_TRUE(label_with("11 of 19 shown"));
+    EXPECT_TRUE(label_with("11 of 23 shown"));
     ASSERT_NE(list.planes_box(), nullptr);
     list.planes_box()->click();
     EXPECT_EQ(planes.count(), 1);
     EXPECT_EQ(ticks.count(), 1);  // the switch is no metric: the ticks and the count stay
-    EXPECT_TRUE(label_with("11 of 19 shown"));
+    EXPECT_TRUE(label_with("11 of 23 shown"));
 
     list.set_ticked(Keys{"ssim"});
     EXPECT_FALSE(list.box("ssim")->isEnabled());  // the last shown stays
@@ -169,7 +169,7 @@ TEST(MetricList, PanelScrollsRatherThanRunPastTheScreen) {
     EXPECT_TRUE(bar->isVisible());
     EXPECT_GT(bar->maximum(), 0);
     bar->setValue(bar->maximum());  // the last metric in sight at the bottom
-    QCheckBox* last = panel->list()->box("vmaf_yuv");
+    QCheckBox* last = panel->list()->box("hdr_ms_ssim");
     ASSERT_NE(last, nullptr);
     const QPoint in_view = last->mapTo(panel->scroll()->viewport(), QPoint(0, last->height()));
     EXPECT_LE(in_view.y(), panel->scroll()->viewport()->height());

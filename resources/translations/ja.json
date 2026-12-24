@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "エッジ、テクスチャ、平坦部",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "エッジ、テクスチャ、平坦部 (50%, 25%, 25%). 高いほど良好.",
+    "Luminance error in PU21 units (dB)": "輝度誤差 (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "輝度誤差 (PU21). 両方の動画がPQの場合のみ. 高いほど良好.",
+    "Structural similarity on PU21 luminance": "構造的類似度 (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "構造的類似度 (PU21). 両方の動画がPQの場合のみ. 高いほど良好.",
+    "Five-scale structural similarity on PU21 luminance": "構造的類似度 (PU21, 5段階)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "構造的類似度 (PU21, 5段階). 両方の動画がPQの場合のみ. 高いほど良好.",
     "All scores were already calculated.": "すべてのスコアはすでに計算されています。",
     "Backup method used:": "使用した代替方法：",
     "Decoded on the CPU because of a GPU decoding error": "GPU のデコードエラーのため CPU でデコード",

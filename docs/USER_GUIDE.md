@@ -1,6 +1,6 @@
 # VideoMetricsLab User Guide
 
-VideoMetricsLab measures video quality across 19 metrics, plots per-frame graphs, locates worst frames and weak segments, compares videos visually in HDR or SDR, inspects bitrates, and calculates BD-rates.
+VideoMetricsLab measures video quality across 23 metrics, plots per-frame graphs, locates worst frames and weak segments, compares videos visually in HDR or SDR, inspects bitrates, and calculates BD-rates.
 
 > Looking for command-line automation? See the dedicated [Command-Line Reference](CLI.md).
 
@@ -75,7 +75,7 @@ While a run is active, each video's status area under **Calculate metrics** disp
 
 ### Available metrics
 
-Click **Add/remove metrics** above the Videos table (or right-click any metric column header) to show or hide columns from the 19 supported metrics. Hovering any metric shows its unit, direction (higher or lower is better), and reference quality bands.
+Click **Add/remove metrics** above the Videos table (or right-click any metric column header) to show or hide columns from the 23 supported metrics. Hovering any metric shows its unit, direction (higher or lower is better), and reference quality bands.
 
 - **General Purpose** metrics are shown by default on a fresh install (**HDR VMAF** starts unticked because SDR videos fail it).
 - **Specialized** metrics start ticked but hidden—simply showing a column is enough to include it in the next run.
@@ -102,6 +102,14 @@ Click **Add/remove metrics** above the Videos table (or right-click any metric c
 | **CAMBI** | Specialized | `cambi` | Lower is better | No-reference banding detector (0 = none, ~5 noticeable, 24 max; min 216 px, max 4K) |
 | **CIEDE2000** | Specialized | `ciede2000` | Lower is better | Mean pixel color difference ΔE00 (0 = identical, ~1 just noticeable; 8/10/12/16-bit) |
 | **VMAF YUV** | Specialized | `vmaf_yuv` | Higher is better | 6:1:1 weighted VMAF on Y, U, and V (min 64×64; enables VMAF) |
+| **3-SSIM** | Specialized | `3ssim` | Higher is better | SSIM weighted by edges, smooth areas and texture (min 11×11) |
+| **HDR PSNR** | Specialized | `hdr_psnr` | Higher is better | PQ luminance error in decibels, capped at 120 dB |
+| **HDR SSIM** | Specialized | `hdr_ssim` | Higher is better | Local similarity of PQ pictures (min 11×11) |
+| **HDR MS-SSIM** | Specialized | `hdr_ms_ssim` | Higher is better | Five scales of similarity for PQ pictures (min 176×176) |
+
+3-SSIM uses the [Li and Bovik](https://www.colorado.edu/lab/live/publications/li_jei_jan10.pdf) Sobel classification on nonlinear luma. For YUV inputs, VML uses the Y plane directly, normalizing the declared video range to 0–255 and clipping values outside this range. Chroma alone cannot change the score. Older development builds derived luma from clipped RGB, so their scores can differ. Edges get half the weight, smooth areas and texture get a quarter each. The weights are normalized over the regions present.
+
+The three HDR metrics require PQ (ST 2084) on both inputs. VML converts RGB to absolute luminance using the color primaries, then applies [PU21](https://github.com/gfxdisp/pu21) banding_glare over 0.005–10,000 cd/m² with a reference range of 256. Very large errors can give negative PSNR. SSIM uses valid 11×11 Gaussian windows (σ = 1.5). MS-SSIM averages 2×2 blocks between scales and discards unmatched edges. Select all three together to share conversion and first-scale filtering. All four metrics default to CPU scoring. VML selects native SSE2, AVX2, AVX-512 or NEON kernels when the build and processor support them. Other configurations use scalar code. Select **GPU** for **3-SSIM / HDR (PU21)** in Performance to use Vulkan. Decoding is independent. With compatible hardware decoders, Vulkan reads 8-bit or 10-bit 4:2:0 planes and computes the color values as it scores. For compatible full-rate comparisons, NVIDIA decoders write directly into Vulkan input buffers. CPU scoring can also read native 4:2:0 planes and compute luminance a row at a time. CPU scoring with a discrete hardware decoder still transfers the planes to system memory. Scaling and unsupported formats use the RGB conversion path. GPU and CPU scores can differ slightly and have separate cache entries. If Vulkan cannot score a pair, VML retries on CPU.
 
 ### Individual Y, U, and V plane columns
 

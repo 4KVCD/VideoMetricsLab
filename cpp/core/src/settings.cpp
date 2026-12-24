@@ -77,6 +77,10 @@ constexpr KeyedField saved_fields[] = {
     {"default_compute_vmaf_neg", &Settings::default_compute_vmaf_neg},
     {"default_compute_vmaf_v1", &Settings::default_compute_vmaf_v1},
     {"default_compute_vmaf_hdr", &Settings::default_compute_vmaf_hdr},
+    {"default_compute_3ssim", &Settings::default_compute_3ssim},
+    {"default_compute_hdr_psnr", &Settings::default_compute_hdr_psnr},
+    {"default_compute_hdr_ssim", &Settings::default_compute_hdr_ssim},
+    {"default_compute_hdr_ms_ssim", &Settings::default_compute_hdr_ms_ssim},
     {"default_compute_ssimulacra2", &Settings::default_compute_ssimulacra2},
     {"default_compute_butteraugli", &Settings::default_compute_butteraugli},
     {"default_compute_cvvdp", &Settings::default_compute_cvvdp},
@@ -84,6 +88,7 @@ constexpr KeyedField saved_fields[] = {
     {"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
     {"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
     {"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
+    {"default_structural_on_gpu", &Settings::default_structural_on_gpu},
     {"default_vship_build", &Settings::default_vship_build},
     {"film_grain_default", &Settings::film_grain_default},
     {"graph_metric", &Settings::graph_metric},
@@ -925,6 +930,7 @@ constexpr DefaultRoute default_routes[] = {
     {&Settings::default_cambi_on_gpu, &VmafOptions::cambi_on_gpu},
     {&Settings::default_ciede2000_on_gpu, &VmafOptions::ciede2000_on_gpu},
     {&Settings::default_ms_ssim_on_gpu, &VmafOptions::ms_ssim_on_gpu},
+    {&Settings::default_structural_on_gpu, &VmafOptions::structural_on_gpu},
 };
 
 }  // namespace

@@ -27,6 +27,8 @@ namespace isolated_parts {
 
 // Converts ChildWarmUp to/from its CLI argument token.
 std::string warm_up_word(ChildWarmUp warm_up) {
+    if (warm_up.structural && !warm_up.vulkan)
+        return warm_up.video_toolbox ? "structural+vt" : "structural";
     if (warm_up.video_toolbox) {
         return warm_up.vulkan ? "vulkan+vt" : "vt";
     }
@@ -34,7 +36,8 @@ std::string warm_up_word(ChildWarmUp warm_up) {
 }
 
 ChildWarmUp warm_up_from(std::string_view word) {
-    return {word == "vulkan" || word == "vulkan+vt", word == "vt" || word == "vulkan+vt"};
+    return {word == "vulkan" || word == "vulkan+vt", word == "vt" || word == "vulkan+vt" || word == "structural+vt",
+            word == "structural" || word == "structural+vt"};
 }
 
 }  // namespace isolated_parts
@@ -68,6 +71,8 @@ void start_child_ahead() {
     }
     try {
         state.waiting = std::make_unique<WaitingChild>(state.warm_up, *state.run);
+        // Only the first anticipated pass needs this instance. Leave the spare cold.
+        state.warm_up.structural = false;
     } catch (const std::exception& error) {
         app_log::write(app_log::Level::warning, "vml.isolated",
                        std::string("A process could not be started ahead of its pass: ") + error.what());

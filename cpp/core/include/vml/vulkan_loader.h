@@ -9,8 +9,15 @@
 #include <vector>
 
 #include "vml/video.h"
+#include "vml/platform/library.h"
 
 namespace vml {
+struct VulkanLibrary {
+    platform::DynamicLibrary library;
+    bool portability;
+};
+VulkanLibrary open_vulkan_library();
+
 
 // Path to the bundled Vulkan loader on macOS (tools/vulkan).
 std::filesystem::path vulkan_library_path();

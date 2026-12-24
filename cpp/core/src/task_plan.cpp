@@ -293,7 +293,10 @@ std::pair<MetricTask, MetricTask> place_perceptual(const PlanInputs& inputs, con
         if (is_perceptual_metric(key)) {
             const auto chosen = inputs.perceptual_backends.find(key);
             const bool cpu =
-                is_vship_or_cpu(key) && chosen != inputs.perceptual_backends.end() && chosen->second == Device::cpu;
+                scorer_of(key) == MetricScorer::structural_cpu ||
+                (is_vship_or_cpu(key) && chosen != inputs.perceptual_backends.end() && chosen->second == Device::cpu);
+            if (scorer_of(key)==MetricScorer::structural_cpu && inputs.options.structural_on_gpu)
+                perceptual_cpu.gpu_planned.push_back(key);
             (cpu ? perceptual_cpu : vship).metric_keys.push_back(key);
         }
     }

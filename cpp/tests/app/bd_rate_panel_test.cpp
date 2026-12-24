@@ -228,7 +228,7 @@ TEST(BdRatePanel, WithNoBdRateAtAllTheMainColumnsStay) {
     for (int column = 0; column < panel.results->columnCount(); ++column) {
         shown_columns += panel.results->isColumnHidden(column) ? 0 : 1;
     }
-    EXPECT_EQ(shown_columns, 20);  // the names and the main metrics, the planes hidden
+    EXPECT_EQ(shown_columns, 24);  // the names and the main metrics, the planes hidden
     EXPECT_EQ(panel.results->item(2, 1)->text(), "n/a");  // s1's VMAF
     EXPECT_EQ(panel.results->item(2, 1)->toolTip(), "not scored at every encode");
 }

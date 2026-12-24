@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Élek, textúrák és sima területek",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Élek, textúrák és sima területek (50%, 25%, 25%). A magasabb érték jobb.",
+    "Luminance error in PU21 units (dB)": "Fénysűrűségi hiba (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Fénysűrűségi hiba (PU21). Mindkét videó PQ kódolású legyen. A magasabb érték jobb.",
+    "Structural similarity on PU21 luminance": "Szerkezeti hasonlóság (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Szerkezeti hasonlóság (PU21). Mindkét videó PQ kódolású legyen. A magasabb érték jobb.",
+    "Five-scale structural similarity on PU21 luminance": "Szerkezeti hasonlóság (PU21, öt lépték)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Szerkezeti hasonlóság (PU21, öt lépték). Mindkét videó PQ kódolású legyen. A magasabb érték jobb.",
     "All scores were already calculated.": "Minden pontszám már ki volt számítva.",
     "Backup method used:": "Használt tartalék módszer:",
     "Decoded on the CPU because of a GPU decoding error": "CPU-n dekódolva a GPU dekódolási hibája miatt",

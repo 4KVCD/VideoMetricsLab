@@ -11,6 +11,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -30,6 +31,9 @@
 #include "vml/gpu_vmaf.h"
 #include "vml/gpu_frames.h"
 #include "vml/grain_feed.h"
+#include "vml/gpu_frames.h"
+#include "vml/gpu_decoders.h"
+#include "vml/decoder_choice.h"
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
@@ -42,6 +46,8 @@
 #include "vml/run_json.h"
 #include "vml/run_status.h"
 #include "vml/ssimulacra2.h"
+#include "vml/structural.h"
+#include "vml/structural_gpu.h"
 #include "vml/stats.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"
@@ -121,7 +127,7 @@ std::vector<std::string> prepare(const std::optional<CropBox>& crop, const Video
     return filters;
 }
 
-// Converts frames to rgb48le using Vship's inferred color matrix and range (colour.h).
+// Converts color frames to rgb48le using Vship's inferred color matrix and range (colour.h).
 // Explicit accurate_rnd bypasses swscale's 8-bit table fast path (~2/255 darker on 8-bit
 // 4:2:0/4:2:2), keeping 8-bit and 10-bit inputs aligned when compared together.
 std::vector<std::string> to_rgb(const VideoInfo& info) {
@@ -137,13 +143,13 @@ std::vector<std::string> to_rgb(const VideoInfo& info) {
     return filters;
 }
 
-// Builds per-video FFmpeg filter chains from decoded input frames to raw rgb48le.
+// Builds per-video FFmpeg filter chains from decoded input frames to raw RGB48 or gray16.
 class ImageChains {
 public:
     ImageChains(const VideoInfo& source_info, const VideoInfo& distorted_info, const VmafOptions& options,
-                const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step)
+                const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step, bool gray)
         // Infer shared color tags to match Vship's color interpretation.
-        : videos_(with_shared_colours(source_info, distorted_info)),
+        : gray_(gray), videos_(with_shared_colours(source_info, distorted_info)),
           source_crop_(source_crop),
           distorted_crop_(distorted_crop),
           scale_algorithm_(options.scale_algorithm),
@@ -190,10 +196,18 @@ private:
         append(filters, numbering_);
         append(filters, sample_);
         append(filters, prepare(crop, info, target, scale_algorithm_));
-        append(filters, to_rgb(info));
+        if (gray_) {
+            const auto colour = colour_of(info);
+            const auto range = colour && colour->full_range ? "pc" : "tv";
+            filters.push_back(std::string("scale=flags=bicubic+accurate_rnd:in_range=") + range + ":out_range=pc");
+            filters.push_back("format=gray16le");
+        } else {
+            append(filters, to_rgb(info));
+        }
         return "[" + input + "]" + join(filters, ",") + "[" + output + "]";
     }
 
+    bool gray_;
     std::pair<VideoInfo, VideoInfo> videos_;  // (source, distorted) with shared color tags
     std::optional<CropBox> source_crop_;
     std::optional<CropBox> distorted_crop_;
@@ -269,8 +283,15 @@ private:
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
                               std::optional<unsigned long long> free_memory) {
     const std::size_t task_cores = std::max(1u, cores);
-    const auto sharing = [task_cores](std::size_t workers) { return InAppSchedule{workers, task_cores / workers}; };
-    InAppSchedule schedule = sharing(std::max<std::size_t>(1, task_cores / 12));
+    // Structural kernels parallelize across frames, with no internal thread pool.
+    const bool structural = !metrics.empty() && std::ranges::all_of(metrics, [](const auto& key) {
+        return scorer_of(key) == MetricScorer::structural_cpu;
+    });
+    const auto sharing = [task_cores, structural](std::size_t workers) {
+        return InAppSchedule{workers, structural ? 1 : task_cores / workers};
+    };
+    InAppSchedule schedule = sharing(structural ? std::min<std::size_t>(task_cores, 8)
+                                                : std::max<std::size_t>(1, task_cores / 12));
     if (free_memory) {
         const auto columns = static_cast<std::size_t>(std::max(1, width));
         const auto rows = static_cast<std::size_t>(std::max(1, height));
@@ -278,9 +299,29 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
         // Engine scratch memory scales with threads per worker, so recompute as workers decrease.
         const auto worker_bytes = [&](std::size_t threads) {
             std::size_t bytes = columns * rows * in_app_picture_bytes_per_pixel;
+            bool accounted = false;
             for (const std::string& metric : metrics) {
-                bytes += (metric == "butteraugli" ? Butteraugli::memory_bytes : Ssimulacra2::memory_bytes)(columns, rows,
-                                                                                                       threads);
+                if (scorer_of(metric) == MetricScorer::structural_cpu) {
+                    if (!accounted) {
+                        const auto has = [&](std::string_view k) {
+                            return std::ranges::find(metrics, k) != metrics.end();
+                        };
+                        if (has("3ssim") || has("hdr_ssim") || has("hdr_ms_ssim")) {
+                            const bool multi = has("hdr_ms_ssim");
+                            const auto pixels = std::max<std::size_t>(
+                                has("3ssim") ? 8 * columns : 0,
+                                2 * columns + (multi ? (columns / 2) * (structural_strip_rows / 2) : 0));
+                            bytes += 8 * (pixels + 16);
+                            // Twelve rows of four moments, reusing expired rows for output.
+                            for (unsigned i = 0; i < (multi ? 5u : 1u); ++i)
+                                bytes += 8 * 48 * ((columns >> i) + 15);
+                        }
+                    }
+                    accounted = true;
+                    continue;
+                }
+                bytes += (metric == "butteraugli" ? Butteraugli::memory_bytes : Ssimulacra2::memory_bytes)(
+                    columns, rows, threads);
             }
             return bytes;
         };
@@ -330,7 +371,7 @@ long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, c
 std::string image_filtergraph(const VideoInfo& source_info, const VideoInfo& distorted_info,
                               const VmafOptions& options, const std::optional<CropBox>& source_crop,
                               const std::optional<CropBox>& distorted_crop, int step) {
-    const ImageChains chains(source_info, distorted_info, options, source_crop, distorted_crop, step);
+    const ImageChains chains(source_info, distorted_info, options, source_crop, distorted_crop, step, false);
     return chains.distorted("0:" + std::string(video_stream), "distorted") + ";" +
            chains.source("1:" + std::string(video_stream), "reference");
 }
@@ -368,16 +409,16 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step,
     const std::string& test_pipe, const std::string& source_pipe,
     const std::optional<std::vector<std::string>>& distorted_fed,
-    const std::optional<std::vector<std::string>>& source_fed) {
-    const ImageChains chains(source, distorted, options, source_crop, distorted_crop, step);
+    const std::optional<std::vector<std::string>>& source_fed, bool gray) {
+    const ImageChains chains(source, distorted, options, source_crop, distorted_crop, step, gray);
     const std::string input = "0:" + std::string(video_stream);  // each FFmpeg process has one input
-    const auto command = [&ffmpeg](std::vector<std::string> reading, const std::string& graph,
+    const auto command = [&ffmpeg, gray](std::vector<std::string> reading, const std::string& graph,
                                    const std::string& pipe) {
         std::vector<std::string> made = command_start(ffmpeg);
         append(made, reading);
         made.insert(made.end(), {"-filter_complex", graph, "-map", "[frames]", "-fps_mode", "passthrough",
                                  "-flush_packets", "1", "-thread_queue_size", muxer_queue_packets, "-f", "rawvideo",
-                                 "-pix_fmt", "rgb48le", pipe});
+                                 "-pix_fmt", gray ? "gray16le" : "rgb48le", pipe});
         return made;
     };
     return {command(input_options(distorted, distorted_fed, options.range_seeks.distorted),
@@ -435,6 +476,21 @@ std::size_t rgb48_bytes(int width, int height) {
     return static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6;
 }
 
+using StructuralSetup = std::shared_future<std::unique_ptr<StructuralGpu>>;
+void keep_structural(ScoreBook& book, const std::vector<std::string>& keys, long long number,
+                     const StructuralScores& result) {
+    std::vector<double> values;
+    values.reserve(keys.size());
+    for (const auto& key : keys)
+        values.push_back(key == "3ssim"      ? result.three
+                         : key == "hdr_psnr" ? result.psnr
+                         : key == "hdr_ssim" ? result.ssim
+                                             : result.multi);
+    if (!number)
+        logger.mark("Structural frame zero scored");
+    book.keep(number, std::move(values));
+}
+
 // Configuration for an in-process CPU perceptual scoring pass.
 struct InAppScoring {
     const std::vector<std::string>& keys;
@@ -443,9 +499,14 @@ struct InAppScoring {
     int width;
     int height;
     InAppSchedule schedule;
+    const StructuralSetup* gpu = nullptr;
+    std::optional<StructuralOptions> borrowed;
+    bool gray = false;
+    // Reserve one read-ahead pair while the GPU initializes in parallel.
+    std::size_t reader_frames() const { return borrowed ? schedule.workers + 1 : gpu ? 2 : pipe_frames; }
 };
 
-// Pulls paired rgb48le frames from two FFmpeg pipes and scores them across
+// Pulls paired RGB48 or gray16 frames from two FFmpeg pipes and scores them across
 // `scoring.schedule.workers` threads using CpuPairScorer. Stops both pipes on failure.
 class InAppPairs {
 public:
@@ -453,9 +514,9 @@ public:
     InAppPairs(const InAppScoring& scoring, ScoreBook& book)
         : scoring_(scoring),
           book_(book),
-          frame_bytes_(rgb48_bytes(scoring.width, scoring.height)),
-          test_("perceptual-test", frame_bytes_, StreamReader::Framing::raw, pipe_frames),
-          source_("perceptual-source", frame_bytes_, StreamReader::Framing::raw, pipe_frames) {
+          frame_bytes_(rgb48_bytes(scoring.width, scoring.height) / (scoring.gray ? 3 : 1)),
+          test_("perceptual-test", frame_bytes_, StreamReader::Framing::raw, scoring.reader_frames()),
+          source_("perceptual-source", frame_bytes_, StreamReader::Framing::raw, scoring.reader_frames()) {
         test_.start();
         source_.start();
         try {
@@ -518,11 +579,46 @@ public:
 private:
     StreamReader& reader(std::size_t command) { return command == 0 ? test_ : source_; }
 
+    // The GPU queue has one owner and returns results in submission order.
+    // Drain once even for an odd length or a one-frame comparison.
+    void work_gpu() {
+        StructuralGpu* gpu = nullptr;
+        long long completed = 0;
+        while (!book_.stopping()) {
+            std::vector<std::uint8_t>* test_frame = nullptr;
+            std::vector<std::uint8_t>* source_frame = nullptr;
+            if (!take_pair(test_frame, source_frame))
+                break;
+            if (!handed_)
+                logger.mark("Structural first decoded pair ready");
+            ++handed_;
+            // Decoder launch and the first two pipe reads overlap Vulkan
+            // device creation. Only this worker ever submits to the queue.
+            if (!gpu)
+                gpu = scoring_.gpu->get().get();
+            auto result = gpu->push(source_frame->data(), test_frame->data());
+            test_.release(test_frame);
+            source_.release(source_frame);
+            if (result)
+                keep_structural(book_, scoring_.keys, completed++, *result);
+        }
+        if (gpu) {
+            if (auto last = gpu->drain())
+                keep_structural(book_, scoring_.keys, completed++, *last);
+        }
+        if (completed != handed_)
+            throw PerceptualRunError("Incomplete structural GPU scores");
+    }
+
     void work() {
+        StructuralScratch scratch;
         std::optional<CpuPairScorer> scorer;
         try {
-            scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
-                           scoring_.height, scoring_.schedule.threads);
+            if (scoring_.gpu)
+                return work_gpu();
+            if (!scoring_.borrowed)
+                scorer.emplace(scoring_.keys, scoring_.source_colour, scoring_.distorted_colour, scoring_.width,
+                               scoring_.height, scoring_.schedule.threads);
         } catch (...) {
             fail(std::current_exception());
             return;
@@ -536,7 +632,30 @@ private:
                 if (ended_ || !take_pair(test_frame, source_frame)) {
                     return;
                 }
+                if (!handed_ && scoring_.borrowed)
+                    logger.mark("Structural first decoded pair ready");
                 number = handed_++;
+            }
+            // Borrow the matched pair until scoring finishes. One extra
+            // pair lets the readers keep filling during the computation.
+            if (scoring_.borrowed) {
+                try {
+                    const auto result = structural_rgb48(*scoring_.borrowed, source_frame->data(), test_frame->data(),
+                                                         scoring_.width, scoring_.height, scratch);
+                    test_.release(test_frame);
+                    test_frame = nullptr;
+                    source_.release(source_frame);
+                    source_frame = nullptr;
+                    keep_structural(book_, scoring_.keys, number, result);
+                } catch (...) {
+                    if (test_frame)
+                        test_.release(test_frame);
+                    if (source_frame)
+                        source_.release(source_frame);
+                    fail(std::current_exception());
+                    return;
+                }
+                continue;
             }
             // Copy outside the lock so another worker can pull the next pair immediately,
             // then return the pipe buffers to FFmpeg right away.
@@ -553,7 +672,7 @@ private:
         }
     }
 
-    // Pulls the next matched pair under pairs_mutex_; returns false when either stream
+    // Pulls the next matched pair (multi-worker callers hold pairs_mutex_); returns false when either stream
     // ends (draining the remaining stream so FFmpeg exits cleanly).
     bool take_pair(std::vector<std::uint8_t>*& test_frame, std::vector<std::uint8_t>*& source_frame) {
         try {
@@ -664,7 +783,7 @@ std::vector<std::vector<double>> score_in_app(
 
 MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
                             int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via) {
+                            const std::optional<std::pair<int, int>>& resample_via, bool gpu, bool native) {
     const auto total = static_cast<long long>(by_pair.size());
     std::vector<int> frames;
     std::vector<double> times;
@@ -700,8 +819,20 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
             parameters[std::string(score_identity::cpu_resample_via)] =
                 nlohmann::json::array({resample_via->first, resample_via->second}).dump();
         }
-        MetricProvenance provenance{key, std::string(in_app_scoring_version), "cpu",
-                                    score_identity::libjxl_cpu(key), std::move(parameters), build_stamp()};
+        const bool structural = scorer_of(key) == MetricScorer::structural_cpu;
+        if (structural) {
+            const auto format = key == "3ssim" ? (native ? "Y" : "gray16le") : (native ? "YUV420" : "rgb48le");
+            parameters["intermediate"] = nlohmann::json(format).dump();
+        }
+        const auto version = key == "3ssim" ? "structural-v2" : "structural-v1";
+        MetricProvenance provenance{key,
+                                    structural ? version : std::string(in_app_scoring_version),
+                                    gpu ? "gpu" : "cpu",
+                                    gpu          ? score_identity::structural_gpu(key)
+                                    : structural ? score_identity::structural_cpu(key)
+                                                 : score_identity::libjxl_cpu(key),
+                                    std::move(parameters),
+                                    build_stamp()};
         mark_range(provenance, range);
         results.add(FrameMetricResult{key, frames, times, std::move(values), std::move(provenance)});
     }
@@ -726,10 +857,177 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
         }
         return;
     }
-    fall_back_to_ffmpeg(error, "The GPU's decoder failed for SSIMULACRA2/Butteraugli on the CPU", logger, on_status);
+    fall_back_to_ffmpeg(error, "The GPU's decoder failed for perceptual metrics", logger, on_status);
     if (!gpu_decoding_distrusted()) {
         distrust_failed_decoder(error, on_status);  // feed process crashed before marking decoder distrusted
     }
+}
+
+// Each worker holds at most one picture from each decoder. Software frames
+// stay borrowed until scoring ends. Hardware downloads reuse the worker's
+// two native-size buffers and release the decoder slots immediately.
+static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuFrameStream& b,
+                                                         const std::vector<std::string>& keys, const FrameRange& range,
+                                                         int step, long long total_units,
+                                                         const ProgressCallback& on_progress, const CancelToken& cancel,
+                                                         StructuralOptions config, std::array<StructuralYuv, 2> layout,
+                                                         std::size_t width, std::size_t height, std::size_t workers) {
+    ScoreBook book(step, total_units, on_progress);
+    std::mutex input;
+    long long number = 0;
+    bool ended = false;
+    auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
+    const auto get = [&](GpuFrameStream& decoder, int slot, StructuralYuv& frame,
+                         std::unique_ptr<std::uint8_t[]>& data) {
+        if (decoder.gives_planes()) {
+            const auto planes = decoder.slot_planes(slot);
+            for (std::size_t p = 0; p < (config.luma_only() ? 1u : 3u); ++p) {
+                frame.data[p] = planes[p].data;
+                frame.pitch[p] = planes[p].stride;
+            }
+        } else {
+            const auto pitch = width * (frame.wide ? 2 : 1);
+            const auto y = pitch * height;
+            const auto bytes = config.luma_only() ? y : y + y / 2;
+            if (!data)
+                data = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
+            decoder.download(slot, {data.get(), bytes});
+            decoder.release(slot);
+            frame.data[0] = data.get();
+            if (!config.luma_only()) {
+                frame.data[1] = data.get() + y;
+                frame.data[2] = data.get() + y + y / 4;
+            }
+            const auto stride = static_cast<std::ptrdiff_t>(pitch);
+            frame.pitch = {stride, stride / 2, stride / 2};
+        }
+    };
+    auto run = [&, layout, config]() mutable {
+        try {
+            StructuralScratch scratch;
+            std::unique_ptr<std::uint8_t[]> leftData, rightData;
+            while (!book.stopping()) {
+                std::unique_lock lock(input);
+                if (ended || book.stopping() ||
+                    (range.decode_end && number * step >= *range.decode_end - range.decode_start))
+                    return;
+                if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel))) {
+                    ended = true;
+                    return;
+                }
+                skipA = skipB = step - 1;
+                auto left = a.next(cancel);
+                if (!left) {
+                    ended = true;
+                    return;
+                }
+                auto right = b.next(cancel);
+                if (!right) {
+                    a.release(left->slot);
+                    ended = true;
+                    return;
+                }
+                const auto index = number++;
+                if (!index)
+                    logger.mark("Structural first decoded pair ready");
+                get(a, left->slot, layout[0], leftData);
+                get(b, right->slot, layout[1], rightData);
+                lock.unlock();
+                const auto result = structural_yuv420(config, layout, width, height, scratch);
+                if (a.gives_planes())
+                    a.release(left->slot);
+                if (b.gives_planes())
+                    b.release(right->slot);
+                keep_structural(book, keys, index, result);
+            }
+        } catch (...) {
+            book.fail(std::current_exception());
+        }
+    };
+    logger.info("Structural CPU native YUV420: " + a.backend() + " / " + b.backend() + ", " + std::to_string(workers) +
+                " workers");
+    a.start();
+    b.start();
+    {
+        std::vector<std::jthread> threads;
+        for (std::size_t i = 1; i < workers; ++i)
+            threads.emplace_back(run);
+        run();
+    }
+    if (auto failure = book.failure())
+        std::rethrow_exception(failure);
+    return book.take();
+}
+
+// The streams stay open until the scorer has released both imported buffers.
+static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrameStream& b,
+                                                     std::future<std::unique_ptr<StructuralGpu>>& setup,
+                                                     const std::vector<std::string>& keys, const FrameRange& range,
+                                                     int step, long long total_units,
+                                                     const ProgressCallback& on_progress, const CancelToken& cancel) {
+    ScoreBook book(step, total_units, on_progress);
+    long long count = 0, completed = 0;
+    std::unique_ptr<StructuralGpu> scorer;
+    auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
+    // With full-rate, phase-aligned inputs both FIFO pools advance in lockstep.
+    // Keep the copy path when skipping could exhaust or desynchronize the slots.
+    const bool direct = step == 1 && (skipA & 1) == (skipB & 1) && a.accepts_output_slots() && b.accepts_output_slots();
+    if (direct) {
+        scorer = setup.get();
+        scorer->bind(a, b, true);
+    }
+    a.start();
+    b.start();
+    int held = -1;
+    for (auto at = range.decode_start; !range.decode_end || at < *range.decode_end; at += step) {
+        if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
+            break;
+        skipA = skipB = step - 1;
+        auto left = a.next(cancel);
+        if (!left)
+            break;
+        auto right = b.next(cancel);
+        if (!right) {
+            a.release(left->slot);
+            break;
+        }
+        if (!count) {
+            logger.mark("Structural first decoded pair ready");
+            if (!direct) {
+                scorer = setup.get();
+                scorer->bind(a, b);
+            }
+            logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
+        }
+        auto result = scorer->push_planes(left->slot, right->slot);
+        if (direct) {
+            // push_planes waited for the preceding fence. Only that pair
+            // can be returned to the decoder while this submission runs.
+            if (held >= 0) {
+                a.release(held);
+                b.release(held);
+            }
+            held = left->slot;
+        } else {
+            a.release(left->slot);
+            b.release(right->slot);
+        }
+        ++count;
+        if (result)
+            keep_structural(book, keys, completed++, *result);
+    }
+    if (scorer) {
+        if (auto result = scorer->drain())
+            keep_structural(book, keys, completed++, *result);
+        if (held >= 0) {
+            a.release(held);
+            b.release(held);
+        }
+        if (completed != count)
+            throw PerceptualRunError("Incomplete structural plane scores");
+        return book.take();
+    }
+    return {};
 }
 
 // Runs a CPU perceptual task in-process using pre-resolved `crops` and optional `gpu_feed`.
@@ -753,18 +1051,24 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             fed->reset();
         }
     }
+    const bool structural_only =
+        std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural_cpu; });
+    const bool use_vulkan = options.structural_on_gpu && structural_only;
+    const bool borrow = structural_only && !use_vulkan;
+    const auto* progress_text = use_vulkan ? "Calculating perceptual metrics on the GPU as frames are extracted"
+                                           : "Calculating perceptual metrics on the CPU as frames are extracted";
     const long long expected = expected_frames(source, distorted, range);
     const long long total_units = std::max(1LL, (expected + step - 1) / step) * step;
     if (on_status) {
-        on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted", gpu_feed,
-                                  Restart::none, "\xE2\x80\xA6"));
+        on_status(decoding_status(progress_text, gpu_feed, Restart::none, "\xE2\x80\xA6"));
     }
     const auto [width, height] =
         compared_dimensions(source, distorted, options.scale_direction, source_crop, distorted_crop);
     // Subtract RGB pipe buffers and GPU feed frame pools (up to 3 B/px for 4:2:0, 6 B/px for 4:4:4)
     // from available RAM before sizing worker count.
     std::optional<unsigned long long> free_memory = platform::available_memory();
-    unsigned long long pipes = 2 * pipe_frames * rgb48_bytes(width, height);
+    // The CPU worker estimate already includes one pair per worker.
+    unsigned long long pipes = 2 * (borrow ? 1 : pipe_frames) * rgb48_bytes(width, height);
     for (const auto& [info, accel] : {std::pair{&source, gpu_feed.source}, std::pair{&distorted, gpu_feed.distorted}}) {
         if (accel) {
             const unsigned long long pixel_bytes = downloads_from_gpu(info->pix_fmt, info->width, info->height) ? 3 : 6;
@@ -775,56 +1079,185 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (free_memory) {
         *free_memory = *free_memory > pipes ? *free_memory - pipes : 0;
     }
-    const InAppSchedule schedule =
-        in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
-    logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
-                (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
-                " threads each");
+    StructuralSetup gpu;
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
-    const InAppScoring scoring{keys, source_colour, distorted_colour, width, height, schedule};
-    const bool hdr = scoring.source_colour.hdr() || scoring.distorted_colour.hdr();
-    const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
-
+    const auto has = [&](std::string_view key) { return std::ranges::find(keys, key) != keys.end(); };
+    StructuralOptions config{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
+                             has("hdr_ms_ssim"),     source_colour.primaries, source_colour.matrix,
+                             distorted_colour.matrix};
     std::vector<std::vector<double>> by_pair;
-    // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
-    for (bool again = true; again;) {
-        again = false;
+    // Consume native decoder planes only when no resampling or geometry change is required.
+    // Keep FFmpeg's existing path for other chroma locations and color matrices.
+    const auto eligible = [&](const VideoInfo& info, const VideoColour& color, const std::optional<CropBox>& crop) {
+        return content_size(info, crop) == Size{width, height} && !info.marked_interlaced() && !info.resample_via &&
+               (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
+               (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
+                info.chroma_location == "unspecified") &&
+               (color.matrix == 9 || color.matrix == 1 || color.matrix == 5 || color.matrix == 6);
+    };
+    const bool software = borrow && !options.gpu_decode && !options.range_seeks.source &&
+                          !options.range_seeks.distorted && !source.scaled_to && !distorted.scaled_to &&
+                          !fed_to_ffmpeg(source) && !fed_to_ffmpeg(distorted);
+    if (structural_only && ((gpu_feed.source && gpu_feed.distorted) || software) && width % 8 == 0 && height % 2 == 0 &&
+        height >= 16 && eligible(source, source_colour, source_crop) &&
+        eligible(distorted, distorted_colour, distorted_crop) &&
+        (!software || (app_decoders(source, distorted, gpu_feed) &&
+                       !packets_repeat_timestamps(request.environment.ffprobe, source, distorted)))) {
         try {
-            // Declared before FFmpeg runs so feed processes outlive FFmpeg.
-            PairFeeds feeds(&source, &distorted, request.environment.ffmpeg, request.environment.ffprobe, cancel,
-                            vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status, gpu_feed);
-            const auto fed_input = [](const PictureFeed* feed) {
-                return feed != nullptr ? std::optional(feed->input_arguments()) : std::nullopt;
+            const auto first =
+                software ? std::optional(std::string(software_decoder)) : gpu_feed_decoder(source, gpu_feed.source);
+            const auto second = software ? std::optional(std::string(software_decoder))
+                                         : gpu_feed_decoder(distorted, gpu_feed.distorted);
+            if (!first || !second)
+                throw PerceptualRunError("No matching in-app decoder");
+            const auto workers =
+                use_vulkan ? std::size_t{1}
+                           : std::min<std::size_t>(
+                                 static_cast<std::size_t>(total_units / step),
+                                 in_app_schedule(width, height, keys, platform::logical_cores(), free_memory).workers);
+            const bool two_slots = use_vulkan && step == 1 && *first == nvidia_decoder && *second == nvidia_decoder &&
+                                   range.leads.shift() % 2 == 0;
+            const auto open = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
+                                  const std::string& backend) {
+                auto plan = plan_decode(info, crop, 6, config.luma_only(), std::nullopt, std::string(default_scaler),
+                                        !config.luma_only());
+                const auto y = static_cast<std::size_t>(width) * height * (info.pix_fmt == "yuv420p" ? 1 : 2);
+                const auto bytes = config.luma_only() ? y : y + y / 2;
+                if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
+                    throw PerceptualRunError("Unexpected native plane layout");
+                auto stream = std::make_unique<GpuFrameStream>(
+                    info, plan, 0,
+                    two_slots  ? 2
+                    : software ? static_cast<int>(workers + 1)
+                               : 4,
+                    backend, request.environment.ffmpeg, request.environment.ffprobe, false, std::nullopt, two_slots);
+                return stream;
             };
-            try {
-                // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
-                const TempFolder folder = TempFolder::make<PerceptualRunError>(
-                    "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
-                by_pair = score_in_app(
-                    scoring,
-                    [&](const std::string& test_pipe, const std::string& source_pipe) {
-                        return rgb_stream_commands(request.environment.ffmpeg, source, distorted, options,
-                                                   source_crop, distorted_crop, step, test_pipe, source_pipe,
-                                                   fed_input(feeds.distorted()), fed_input(feeds.source()));
-                    },
-                    {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
-            } catch (const Cancelled&) {
-                throw;
-            } catch (...) {
-                feeds.finish();  // surface feed failure as the root cause if one occurred
-                throw;
+            if (borrow) {
+                auto a = open(source, source_crop, *first);
+                auto b = open(distorted, distorted_crop, *second);
+                std::array<StructuralYuv, 2> layout{};
+                layout[0].wide = source.pix_fmt == "yuv420p10le";
+                layout[0].full = source_colour.full_range;
+                layout[0].matrix = source_colour.matrix;
+                layout[1].wide = distorted.pix_fmt == "yuv420p10le";
+                layout[1].full = distorted_colour.full_range;
+                layout[1].matrix = distorted_colour.matrix;
+                by_pair = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
+                                           width, height, workers);
+            } else {
+                // Compile the pipelines while the decoders open. Only bind shared
+                // allocations after both decoders have accepted the input.
+                const bool resident = *first == nvidia_decoder && *second == nvidia_decoder;
+                auto setup = std::async(std::launch::async, [&] {
+                    return std::make_unique<StructuralGpu>(
+                        -1, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
+                        StructuralUpload::direct, false, StructuralKernel::automatic,
+                        StructuralInput{resident, source.pix_fmt == "yuv420p" ? 8u : 10u, source_colour.full_range},
+                        StructuralInput{resident, distorted.pix_fmt == "yuv420p" ? 8u : 10u,
+                                        distorted_colour.full_range});
+                });
+                auto a = open(source, source_crop, *first);
+                auto b = open(distorted, distorted_crop, *second);
+                by_pair = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
             }
-            feeds.finish();  // fail if a fed stream ended prematurely
-        } catch (const VvdecFeedFailed& error) {
-            report_vvdec_feed_failed(error, on_status);
-            again = true;
-        } catch (const GpuFeedFailed& error) {
-            report_gpu_feed_failed(error, source, distorted, gpu_feed, on_status);
-            gpu_feed = {};
-            again = true;
-            if (on_status) {
-                on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
-                                          gpu_feed, Restart::other_decoder, "\xE2\x80\xA6"));
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const std::exception& error) {
+            if (cancel.cancelled() || ends_the_run(error))
+                throw;
+            logger.warning(std::string("Structural native planes unavailable, retrying with FFmpeg: ") + error.what());
+        }
+    }
+    const bool hdr = source_colour.hdr() || distorted_colour.hdr();
+    const bool native = !by_pair.empty();
+    if (native && config.three)
+        logger.info(config.luma_only() ? "3-SSIM: luma-only decoder output" : "3-SSIM: shared native luma");
+    if (by_pair.empty()) {
+        // An RGB-only pass would discard the original luma through channel
+        // clipping. Split only when native shared scoring was unavailable.
+        if (config.three && keys.size() > 1) {
+            auto other = keys;
+            std::erase(other, "3ssim");
+            PartsInSequence passes(on_progress, 2);
+            auto result = score_cpu_task(request, other, crops, gpu_feed, passes.next(), on_status, cancel);
+            auto luma = score_cpu_task(request, {"3ssim"}, crops, gpu_feed, passes.next(), on_status, cancel);
+            result.metrics.add_all(luma.metrics);
+            result.failures.insert(result.failures.end(), luma.failures.begin(), luma.failures.end());
+            return result;
+        }
+        config.gray16 = config.three;
+        if (use_vulkan) {
+            // The estimate includes a spare RGB pair for overlapping uploads.
+            // Leave room for the decoder and OS before enabling a second slot.
+            const bool tight = free_memory && *free_memory < 2ull * rgb48_bytes(width, height) + (256ull << 20);
+            gpu = std::async(std::launch::async, [width, height, config, tight, metrics = join(keys, ", ")] {
+                      auto scorer = std::make_unique<StructuralGpu>(
+                          -1, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
+                          tight ? StructuralUpload::direct : StructuralUpload::automatic);
+                      logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + metrics);
+                      return scorer;
+                  }).share();
+        }
+        const InAppSchedule schedule =
+            use_vulkan ? InAppSchedule{1, 1}
+                       : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
+        if (!use_vulkan)
+            logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
+                        (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
+                        " threads each");
+        const InAppScoring scoring{keys,
+                                   source_colour,
+                                   distorted_colour,
+                                   width,
+                                   height,
+                                   schedule,
+                                   use_vulkan ? &gpu : nullptr,
+                                   borrow ? std::optional(config) : std::nullopt,
+                                   config.gray16};
+
+        const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
+
+        // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
+        for (bool again = true; again;) {
+            again = false;
+            try {
+                // Declared before FFmpeg runs so feed processes outlive FFmpeg.
+                PairFeeds feeds(&source, &distorted, request.environment.ffmpeg, request.environment.ffprobe, cancel,
+                                vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status, gpu_feed);
+                const auto fed_input = [](const PictureFeed* feed) {
+                    return feed != nullptr ? std::optional(feed->input_arguments()) : std::nullopt;
+                };
+                try {
+                    // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
+                    const TempFolder folder = TempFolder::make<PerceptualRunError>(
+                        "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
+                    by_pair = score_in_app(
+                        scoring,
+                        [&](const std::string& test_pipe, const std::string& source_pipe) {
+                            return rgb_stream_commands(request.environment.ffmpeg, source, distorted, options,
+                                                       source_crop, distorted_crop, step, test_pipe, source_pipe,
+                                                       fed_input(feeds.distorted()), fed_input(feeds.source()),
+                                                       config.gray16);
+                        },
+                        {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
+                } catch (const Cancelled&) {
+                    throw;
+                } catch (...) {
+                    feeds.finish();  // surface feed failure as the root cause if one occurred
+                    throw;
+                }
+                feeds.finish();  // fail if a fed stream ended prematurely
+            } catch (const VvdecFeedFailed& error) {
+                report_vvdec_feed_failed(error, on_status);
+                again = true;
+            } catch (const GpuFeedFailed& error) {
+                report_gpu_feed_failed(error, source, distorted, gpu_feed, on_status);
+                gpu_feed = {};
+                again = true;
+                if (on_status) {
+                    on_status(decoding_status(progress_text, gpu_feed, Restart::other_decoder, "\xE2\x80\xA6"));
+                }
             }
         }
     }
@@ -845,7 +1278,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (on_progress) {
         on_progress(total * step, total * step);
     }
-    MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via);
+    MetricResultSet results =
+        cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via, use_vulkan, native);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
@@ -870,7 +1304,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
     // Fall back to FFmpeg when packets repeat timestamps (matching score_plan_as_planned).
     if ((feeds.source || feeds.distorted) &&
         packets_repeat_timestamps(request.environment.ffprobe, source, distorted)) {
-        logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
+        logger.info("perceptual metrics: the videos are decoded by FFmpeg (a video's packets "
                     "repeat timestamps)");
         refuse_app_decoding(source.path, distorted.path, on_status);
         return {};
@@ -899,7 +1333,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     bool vvdec_used = false;
     try {
         run_isolated(
-            "cpu-perceptual", "SSIMULACRA2/Butteraugli", cpu_task_request(request, keys, crops, gpu_feed),
+            "cpu-perceptual", "perceptual metrics", cpu_task_request(request, keys, crops, gpu_feed),
             [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
             cancel,
             [&](const nlohmann::json& result, const std::filesystem::path& folder) {
@@ -924,9 +1358,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     return output;
 }
 
-// Runs CPU perceptual metrics (isolated when configured). If running SSIMULACRA2 and
-// Butteraugli together hits an out-of-memory error, retries them sequentially in two passes
-// (producing identical scores).
+// After an allocation failure in a shared task, retry each metric on its own.
 PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, const std::vector<std::string>& keys,
                                             const CropPair& crops, const ProgressCallback& on_progress,
                                             const StatusCallback& on_status, const CancelToken& cancel) {
@@ -944,36 +1376,72 @@ PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, co
             throw;
         }
         logger.warning(join(keys, " and ") + " on the CPU ran out of memory (" + error.what() +
-                       "); scoring them in two passes, one after the other");
+                       "); scoring them in separate passes");
         if (on_status) {
             on_status(low_memory_status(error.what()));
         }
     }
-    PartsInSequence passes(on_progress, 2);
-    PerceptualTaskOutput output = score({keys.front()}, passes.next());
-    PerceptualTaskOutput second = score({keys.back()}, passes.next());
-    output.metrics.add_all(second.metrics);
-    output.failures.insert(output.failures.end(), second.failures.begin(), second.failures.end());
+    PartsInSequence passes(on_progress, static_cast<int>(keys.size()));
+    PerceptualTaskOutput output;
+    for (const auto& key : keys) {
+        const auto part = score({key}, passes.next());
+        output.metrics.add_all(part.metrics);
+        output.failures.insert(output.failures.end(), part.failures.begin(), part.failures.end());
+    }
     return output;
 }
 
 }  // namespace
 
 PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
-                                             const std::optional<CropPair>& crops,
-                                             const ProgressCallback& on_progress, const StatusCallback& on_status,
-                                             const CancelToken& cancel) {
+                                             const std::optional<CropPair>& crops, const ProgressCallback& on_progress,
+                                             const StatusCallback& on_status, const CancelToken& cancel) {
     if (keys.empty() || std::any_of(keys.begin(), keys.end(), [](const std::string& key) {
-            return key != "ssimulacra2" && key != "butteraugli";
+            return key != "ssimulacra2" && key != "butteraugli" && scorer_of(key) != MetricScorer::structural_cpu;
         })) {
-        throw std::invalid_argument("a CPU perceptual task takes SSIMULACRA2 and Butteraugli only");
+        throw std::invalid_argument("unknown CPU perceptual metric");
     }
     validate_pair(request.source, request.distorted, request.options);
     common_step(request, keys);  // validate shared subsampling before black-bar detection
     // Validate color tags early before black-bar detection or spawning processes.
-    scored_colours(request.source, request.distorted);
+    const auto [source, test] = scored_colours(request.source, request.distorted);
+    if (std::ranges::any_of(keys, [](const auto& key) { return key.starts_with("hdr_"); })) {
+        if (source.transfer != 16 || test.transfer != 16 || source.primaries != test.primaries ||
+            (source.primaries != 9 && source.primaries != 12 && source.primaries != 1)) {
+            throw PerceptualRunError("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
+        }
+    }
+    if (!request.options.structural_on_gpu &&
+        std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural_cpu; })) {
+        logger.info(std::string("Structural CPU SIMD: ") + structural_target());
+    }
     const CropPair found = crops ? *crops : perceptual_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
+    if (request.options.structural_on_gpu) {
+        std::vector<std::string> gpu, cpu;
+        for (const auto& key : keys)
+            (scorer_of(key) == MetricScorer::structural_cpu ? gpu : cpu).push_back(key);
+        if (!gpu.empty()) {
+            PartsInSequence passes(on_progress, cpu.empty() ? 1 : 2);
+            PerceptualTaskOutput result;
+            try {
+                result = score_cpu_task_fitting(request, gpu, found, passes.next(), on_status, cancel);
+            } catch (const std::exception& e) {
+                if (cancel.cancelled() || ends_the_run(e))
+                    throw;
+                logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ") + e.what());
+                auto fallback = request;
+                fallback.options.structural_on_gpu = false;
+                return score_cpu_task_fitting(fallback, keys, found, on_progress, on_status, cancel);
+            }
+            if (!cpu.empty()) {
+                auto other = score_cpu_task_fitting(request, cpu, found, passes.next(), on_status, cancel);
+                result.metrics.add_all(other.metrics);
+                result.failures.insert(result.failures.end(), other.failures.begin(), other.failures.end());
+            }
+            return result;
+        }
+    }
     return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);
 }
 

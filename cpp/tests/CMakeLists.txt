@@ -1,5 +1,9 @@
 # The engine's and the command line's tests. Their expected values (reference/) are fixed data, edited only on purpose
 # (README.md).
+add_executable(vml_structural_bench EXCLUDE_FROM_ALL gbench.cpp)
+target_link_libraries(vml_structural_bench PRIVATE vml_core)
+target_compile_features(vml_structural_bench PRIVATE cxx_std_20)
+
 add_executable(vml_tests
     unit/main.cpp
     unit/adding_a_metric_test.cpp

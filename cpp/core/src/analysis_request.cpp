@@ -170,7 +170,9 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
                 spec.parameters = cvvdp.parameters();
             }
             spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
-            if (definition.scorer == MetricScorer::vship_only) {
+            if (definition.scorer == MetricScorer::structural_cpu) {
+                spec.implementation_compatibility_id = options.structural_on_gpu ? score_identity::structural_gpu(key) : score_identity::structural_cpu(key);
+            } else if (definition.scorer == MetricScorer::vship_only) {
                 spec.implementation_compatibility_id =
                     vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
             } else {

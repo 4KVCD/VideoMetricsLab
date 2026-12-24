@@ -1,6 +1,7 @@
 # vml_core: the engine. No Qt and no operating-system headers, so the same
 # code runs under the command line and the window on every system.
 add_library(vml_core
+    src/structural_gpu.cpp
     src/analysis_request.cpp
     src/app_log.cpp
     src/annex_b.cpp
@@ -201,7 +202,7 @@ add_library(vml_core
 target_include_directories(vml_core PUBLIC include)
 # The engines' vector code includes itself once per instruction set through
 # Highway's foreach_target.h, by its name alone (HWY_TARGET_INCLUDE).
-target_include_directories(vml_core PRIVATE src)
+target_include_directories(vml_core PRIVATE src ../../native/vulkan)
 
 # The SSIMULACRA2 and Butteraugli engines. MSVC has no per-function target
 # attributes, so the AVX2 code Highway compiles in a file built without
@@ -215,7 +216,7 @@ target_include_directories(vml_core PRIVATE src)
 # MSVC compiles them: same scores, slower.
 set(vml_engine_sources
     src/butteraugli.cpp src/butteraugli_kernels.cpp src/jxl_linear.cpp src/ssimulacra2.cpp
-    src/ssimulacra2_kernels.cpp)
+    src/ssimulacra2_kernels.cpp src/structural.cpp)
 if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     find_program(VML_CLANG_CL clang-cl
         HINTS "$ENV{ProgramFiles}/LLVM/bin" "$ENV{LOCALAPPDATA}/Programs/LLVM/bin"

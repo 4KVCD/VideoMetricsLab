@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Cạnh, kết cấu và vùng phẳng",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Cạnh, kết cấu và vùng phẳng (50%, 25%, 25%). Càng cao càng tốt.",
+    "Luminance error in PU21 units (dB)": "Sai số độ chói (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Sai số độ chói (PU21). Cả hai video phải dùng PQ. Càng cao càng tốt.",
+    "Structural similarity on PU21 luminance": "Độ tương đồng cấu trúc (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Độ tương đồng cấu trúc (PU21). Cả hai video phải dùng PQ. Càng cao càng tốt.",
+    "Five-scale structural similarity on PU21 luminance": "Độ tương đồng cấu trúc (PU21, năm tỷ lệ)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Độ tương đồng cấu trúc (PU21, năm tỷ lệ). Cả hai video phải dùng PQ. Càng cao càng tốt.",
     "All scores were already calculated.": "Tất cả điểm đã được tính từ trước.",
     "Backup method used:": "Phương án dự phòng đã dùng:",
     "Decoded on the CPU because of a GPU decoding error": "Đã giải mã trên CPU do lỗi giải mã của GPU",

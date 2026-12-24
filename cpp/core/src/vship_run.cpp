@@ -285,7 +285,7 @@ PerceptualTaskOutput vship_parts::run_vship_task(const PerceptualRequest& reques
 // ----------------------------------------------------------------- Public API
 
 bool is_perceptual_metric(std::string_view key) {
-    return scorer_of(key) == MetricScorer::vship_or_cpu || is_vship_only(key);
+    return scorer_of(key) == MetricScorer::structural_cpu || scorer_of(key) == MetricScorer::vship_or_cpu || is_vship_only(key);
 }
 
 bool is_vship_only(std::string_view key) { return scorer_of(key) == MetricScorer::vship_only; }

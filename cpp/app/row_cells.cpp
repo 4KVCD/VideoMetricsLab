@@ -60,6 +60,11 @@ const std::vector<MetricColumn>& column_of_each_metric() {
         {col_ssimulacra2, "ssimulacra2"},
         {col_butteraugli, "butteraugli"},
         {col_cvvdp, "cvvdp"},
+        {col_3ssim, "3ssim"},
+        {col_hdr_psnr, "hdr_psnr"},
+        {col_hdr_ssim, "hdr_ssim"},
+        {col_hdr_ms_ssim, "hdr_ms_ssim"},
+
     };
     return columns;
 }

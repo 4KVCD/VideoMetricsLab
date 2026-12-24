@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "윤곽선, 질감 및 평탄한 영역",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "윤곽선, 질감 및 평탄한 영역 (50%, 25%, 25%). 높을수록 좋습니다.",
+    "Luminance error in PU21 units (dB)": "휘도 오차 (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "휘도 오차 (PU21). 두 동영상 모두 PQ여야 합니다. 높을수록 좋습니다.",
+    "Structural similarity on PU21 luminance": "구조적 유사도 (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "구조적 유사도 (PU21). 두 동영상 모두 PQ여야 합니다. 높을수록 좋습니다.",
+    "Five-scale structural similarity on PU21 luminance": "구조적 유사도 (PU21, 5단계)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "구조적 유사도 (PU21, 5단계). 두 동영상 모두 PQ여야 합니다. 높을수록 좋습니다.",
     "All scores were already calculated.": "모든 점수가 이미 계산되어 있습니다.",
     "Backup method used:": "사용한 대체 방법:",
     "Decoded on the CPU because of a GPU decoding error": "GPU 디코딩 오류로 CPU에서 디코딩함",

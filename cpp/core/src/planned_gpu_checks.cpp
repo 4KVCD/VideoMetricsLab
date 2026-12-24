@@ -12,6 +12,7 @@
 #include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"
 #include "vml/options.h"
+#include "vml/metrics.h"
 #include "vml/task_plan.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
@@ -31,6 +32,9 @@ GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::stri
                   plan_asks_vulkan_engine(options, metric_keys);
     checks.v1 = options.vmaf_on_gpu && (contains(metric_keys, "vmaf_v1") ||
                                         (speed_checked_apart && contains(metric_keys, "vmaf_hdr")));
+    checks.structural = options.structural_on_gpu && std::ranges::any_of(metric_keys, [](const auto& key) {
+        return scorer_of(key) == MetricScorer::structural_cpu;
+    });
     checks.gpu_kind = !checks.vship.empty() || checks.vmaf || checks.v1;
     return checks;
 }
@@ -39,10 +43,14 @@ void add(GpuChecks& into, const GpuChecks& more) {
     into.vship.insert(more.vship.begin(), more.vship.end());
     into.vmaf = into.vmaf || more.vmaf;
     into.v1 = into.v1 || more.v1;
+    into.structural = into.structural || more.structural;
     into.gpu_kind = into.gpu_kind || more.gpu_kind;
 }
 
-void add_child_warm_up(ChildWarmUp& into, const GpuChecks& checks) { into.vulkan = into.vulkan || checks.gpu_kind; }
+void add_child_warm_up(ChildWarmUp& into, const GpuChecks& checks) {
+    into.vulkan = into.vulkan || checks.gpu_kind;
+    into.structural = into.structural || checks.structural;
+}
 
 bool gpu_checks_ready(const GpuChecks& checks) {
     return std::all_of(checks.vship.begin(), checks.vship.end(), vship_probe_ready) &&

@@ -2,6 +2,10 @@
 
 VideoMetricsLab's project license applies only to original project code, not to third-party dependencies. This inventory is a release-review aid, **not** legal clearance or a complete compliance manifest for generated Windows or macOS bundles.
 
+## PU21
+
+The HDR metrics use the [PU21](https://github.com/gfxdisp/pu21) banding_glare transform by Mantiuk and Azimi (2021). See the [BSD 3-Clause notice](../cpp/packaging/licenses/LICENSE.pu21.txt).
+
 ## Windows Bundle
 
 | Component | Role | Upstream & License |

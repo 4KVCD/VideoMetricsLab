@@ -71,6 +71,8 @@ struct DecoderLibrary {
                 import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
             } else {
                 import_memory = library.function<decltype(import_memory)>("nvf_import");
+                open_slots = optional_function<decltype(open_slots)>(library, "nvf_open_slots");
+                output_slots = optional_function<decltype(output_slots)>(library, "nvf_output_slots");
             }
         } else if (decodes_with_vulkan(backend)) {
             // Vulkan decoders copy luma into Vulkan VMAF memory and full frames into pinned Vship memory;
@@ -141,6 +143,8 @@ struct DecoderLibrary {
     decltype(&::nvf_pin) pin = nullptr;
     decltype(&::nvf_unpin) unpin = nullptr;
     decltype(&::nvf_download_planes) download_planes = nullptr;
+    decltype(&::nvf_open_slots) open_slots = nullptr;
+    decltype(&::nvf_output_slots) output_slots = nullptr;
     decltype(&::nvf_copy_planes) copy_planes = nullptr;
     // Optional 4:2:2 / 4:4:4 native-chroma open, GPU copy, and host download hooks (DecodePlan::keeps_own_chroma).
     decltype(&::nvf_open_keeping_chroma) open_keeping_chroma = nullptr;

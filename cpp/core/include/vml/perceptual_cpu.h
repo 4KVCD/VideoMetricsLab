@@ -1,5 +1,5 @@
-// CPU SSIMULACRA2 and Butteraugli pipeline using built-in engines (matching
-// libjxl 0.12 CLI output bit-for-bit): streams 16-bit RGB48 frame pairs from
+// CPU pipeline for SSIMULACRA2, Butteraugli, 3-SSIM and PU21 metrics.
+// Streams 16-bit RGB48 frame pairs from
 // two FFmpeg decoders into an isolated worker pool (cpu_pair_scorer.h).
 #pragma once
 
@@ -52,7 +52,8 @@ long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, c
 // provenance, and optional resolution-test `resample_via` metadata.
 MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
                             int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via);
+                            const std::optional<std::pair<int, int>>& resample_via, bool gpu = false,
+                            bool native = false);
 
 // Builds the dual-input FFmpeg filtergraph producing matched 16-bit RGB48
 // `[distorted]` and `[reference]` streams using Vship's color matrix/range rules.
@@ -67,7 +68,7 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step,
     const std::string& test_pipe, const std::string& source_pipe,
     const std::optional<std::vector<std::string>>& distorted_fed = {},
-    const std::optional<std::vector<std::string>>& source_fed = {});
+    const std::optional<std::vector<std::string>>& source_fed = {}, bool gray = false);
 
 // Executes a CPU SSIMULACRA2/Butteraugli task (using pre-resolved `crops` or
 // detecting them). Throws Cancelled, ComparisonCutShortError, PerceptualRunError, or CropDetectError.

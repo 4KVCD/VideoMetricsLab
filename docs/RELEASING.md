@@ -26,7 +26,7 @@ End-to-end validation and publishing steps for a VideoMetricsLab release.
 ## 3. Manual & Hardware Validation
 
 7. **Verify all metrics & GPU/CPU parity:**
-   - Test all 19 metrics, including SSIMULACRA2 and Butteraugli on both Vship-fast GPU and CPU engines.
+   - Test all 23 metrics, including 3-SSIM and the three PU21 metrics on PQ inputs, plus SSIMULACRA2 and Butteraugli on both Vship-fast GPU and CPU engines.
    - After updating `Vship-fast`, verify SSIMULACRA2, Butteraugli, and CVVDP against the previous build and `libjxl` on both NVIDIA and Intel GPUs.
    - Verify saved-result round-trip, backend-specific cache reuse, still comparison, and independent Bitrate Viewer runs.
    - On NVIDIA, compare a 30-minute 4K run with **VMAF compute** on GPU vs. CPU: all non-VMAF metrics must be identical, and VMAF/NEG within 0.002 per frame.

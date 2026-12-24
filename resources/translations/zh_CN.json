@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "边缘、纹理和平滑区域",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "边缘、纹理和平滑区域 (50%, 25%, 25%). 越高越好.",
+    "Luminance error in PU21 units (dB)": "亮度误差 (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "亮度误差 (PU21). 两个视频都必须使用 PQ. 越高越好.",
+    "Structural similarity on PU21 luminance": "结构相似性 (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "结构相似性 (PU21). 两个视频都必须使用 PQ. 越高越好.",
+    "Five-scale structural similarity on PU21 luminance": "结构相似性 (PU21, 五个尺度)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "结构相似性 (PU21, 五个尺度). 两个视频都必须使用 PQ. 越高越好.",
     "All scores were already calculated.": "所有分数此前都已计算完成。",
     "Backup method used:": "使用的备用方法：",
     "Decoded on the CPU because of a GPU decoding error": "因 GPU 解码错误，已在 CPU 上解码",

@@ -1,5 +1,13 @@
 {
   "strings": {
+    "Structure weighted by edges, textures and smooth areas": "Contours, textures et zones lisses",
+    "Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better.": "Contours, textures et zones lisses (50%, 25%, 25%). Une valeur élevée est préférable.",
+    "Luminance error in PU21 units (dB)": "Erreur de luminance (PU21, dB)",
+    "PU21 PSNR compares absolute luminance on two PQ videos. Higher is better.": "Erreur de luminance (PU21). Les deux vidéos doivent utiliser PQ. Une valeur élevée est préférable.",
+    "Structural similarity on PU21 luminance": "Similarité structurelle (PU21)",
+    "PU21 SSIM compares local structure on two PQ videos. Higher is better.": "Similarité structurelle (PU21). Les deux vidéos doivent utiliser PQ. Une valeur élevée est préférable.",
+    "Five-scale structural similarity on PU21 luminance": "Similarité structurelle (PU21, cinq échelles)",
+    "PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better.": "Similarité structurelle (PU21, cinq échelles). Les deux vidéos doivent utiliser PQ. Une valeur élevée est préférable.",
     "All scores were already calculated.": "Tous les scores étaient déjà calculés.",
     "Backup method used:": "Méthode de secours utilisée :",
     "Decoded on the CPU because of a GPU decoding error": "Décodé sur le CPU à cause d’une erreur de décodage du GPU",

@@ -248,6 +248,14 @@ TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
     EXPECT_FALSE(panel.metric_route_combos[0]->isVisibleTo(&panel));
     EXPECT_FALSE(panel.metric_route_combos[1]->isVisibleTo(&panel));
     EXPECT_TRUE(panel.metric_route_combos[2]->isVisibleTo(&panel));
+    EXPECT_FALSE(panel.metric_route_combos[3]->isVisibleTo(&panel));
+    panel.show_metric_route_rows([](std::string_view key) { return key == "hdr_psnr"; });
+    EXPECT_TRUE(panel.metric_route_combos[3]->isVisibleTo(&panel));
+    EXPECT_FALSE(panel.read_options().structural_on_gpu);
+    panel.metric_route_combos[3]->setCurrentIndex(0);
+    EXPECT_EQ(edited, PanelField::structural_on_gpu);
+    EXPECT_TRUE(panel.read_options().structural_on_gpu);
+    EXPECT_FALSE(panel.read_options().ms_ssim_on_gpu);
 
 #ifndef __APPLE__  // a Mac always has its GPU
     OptionsPanel no_gpu({});
