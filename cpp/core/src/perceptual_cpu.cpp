@@ -315,9 +315,9 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
                                 has("3ssim") ? 8 * columns : 0,
                                 2 * columns + (multi ? (columns / 2) * (structural_strip_rows / 2) : 0));
                             bytes += 8 * (pixels + 16);
-                            // Twelve rows of four moments, reusing expired rows for output.
+                            // Twelve rows of four float32 moments, reusing expired rows for output.
                             for (unsigned i = 0; i < (multi ? 5u : 1u); ++i)
-                                bytes += 8 * 48 * ((columns >> i) + 15);
+                                bytes += 4 * 48 * ((columns >> i) + 15);
                         }
                     }
                     accounted = true;
@@ -869,12 +869,32 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
                                                          StructuralOptions config, std::array<StructuralYuv, 2> layout,
                                                          std::size_t width, std::size_t height, std::size_t workers) {
     ScoreBook book(step, total_units, on_progress);
-    std::mutex input;
+    std::mutex input, down_a, down_b;
     long long number = 0;
     bool ended = false;
     auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
-    const auto get = [&](GpuFrameStream& decoder, int slot, StructuralYuv& frame,
-                         std::unique_ptr<std::uint8_t[]>& data) {
+    struct PinnedBuffer {
+        GpuFrameStream* owner = nullptr;
+        std::mutex* lock = nullptr;
+        std::unique_ptr<std::uint8_t[]> data;
+        bool pinned = false;
+        void ensure(GpuFrameStream& stream, std::mutex& stream_lock, std::size_t bytes) {
+            if (!data) {
+                data = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
+                owner = &stream;
+                lock = &stream_lock;
+                pinned = stream.pin(data.get(), bytes);
+            }
+        }
+        ~PinnedBuffer() {
+            if (pinned && owner && lock && data) {
+                const std::lock_guard guard(*lock);
+                owner->unpin(data.get());
+            }
+        }
+    };
+    const auto get = [&](GpuFrameStream& decoder, std::mutex& down_mutex, int slot, StructuralYuv& frame,
+                         PinnedBuffer& buf) {
         if (decoder.gives_planes()) {
             const auto planes = decoder.slot_planes(slot);
             for (std::size_t p = 0; p < (config.luma_only() ? 1u : 3u); ++p) {
@@ -885,14 +905,16 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
             const auto pitch = width * (frame.wide ? 2 : 1);
             const auto y = pitch * height;
             const auto bytes = config.luma_only() ? y : y + y / 2;
-            if (!data)
-                data = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
-            decoder.download(slot, {data.get(), bytes});
-            decoder.release(slot);
-            frame.data[0] = data.get();
+            {
+                const std::lock_guard down_lock(down_mutex);
+                buf.ensure(decoder, down_mutex, bytes);
+                decoder.download(slot, {buf.data.get(), bytes});
+                decoder.release(slot);
+            }
+            frame.data[0] = buf.data.get();
             if (!config.luma_only()) {
-                frame.data[1] = data.get() + y;
-                frame.data[2] = data.get() + y + y / 4;
+                frame.data[1] = buf.data.get() + y;
+                frame.data[2] = buf.data.get() + y + y / 4;
             }
             const auto stride = static_cast<std::ptrdiff_t>(pitch);
             frame.pitch = {stride, stride / 2, stride / 2};
@@ -901,7 +923,7 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
     auto run = [&, layout, config]() mutable {
         try {
             StructuralScratch scratch;
-            std::unique_ptr<std::uint8_t[]> leftData, rightData;
+            PinnedBuffer leftData, rightData;
             while (!book.stopping()) {
                 std::unique_lock lock(input);
                 if (ended || book.stopping() ||
@@ -926,9 +948,15 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
                 const auto index = number++;
                 if (!index)
                     logger.mark("Structural first decoded pair ready");
-                get(a, left->slot, layout[0], leftData);
-                get(b, right->slot, layout[1], rightData);
+                if (a.gives_planes())
+                    get(a, down_a, left->slot, layout[0], leftData);
+                if (b.gives_planes())
+                    get(b, down_b, right->slot, layout[1], rightData);
                 lock.unlock();
+                if (!a.gives_planes())
+                    get(a, down_a, left->slot, layout[0], leftData);
+                if (!b.gives_planes())
+                    get(b, down_b, right->slot, layout[1], rightData);
                 const auto result = structural_yuv420(config, layout, width, height, scratch);
                 if (a.gives_planes())
                     a.release(left->slot);
@@ -1125,8 +1153,9 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                     info, plan, 0,
                     two_slots  ? 2
                     : software ? static_cast<int>(workers + 1)
-                               : 4,
-                    backend, request.environment.ffmpeg, request.environment.ffprobe, false, std::nullopt, two_slots);
+                               : 6,
+                    backend, request.environment.ffmpeg, request.environment.ffprobe,
+                    borrow && backend == nvidia_decoder, std::nullopt, two_slots);
                 return stream;
             };
             if (borrow) {

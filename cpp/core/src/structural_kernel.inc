@@ -356,6 +356,28 @@ inline D square(D v) {
 #else
 #define VML_INLINE __forceinline
 #endif
+VML_INLINE F fmadd_f(F a, F b, F c) {
+#if VML_WIDTH == 32
+    return reinterpret_cast<F>(
+        _mm256_fmadd_ps(reinterpret_cast<__m256>(a), reinterpret_cast<__m256>(b), reinterpret_cast<__m256>(c)));
+#elif VML_WIDTH == 64
+    return reinterpret_cast<F>(
+        _mm512_fmadd_ps(reinterpret_cast<__m512>(a), reinterpret_cast<__m512>(b), reinterpret_cast<__m512>(c)));
+#else
+    return a * b + c;
+#endif
+}
+inline double add_f(double total, F v, Size n) {
+    float lanes[floats];
+    store(v, lanes);
+    if (n == floats) {
+        for (float x : lanes)
+            total += static_cast<double>(x);
+    } else
+        for (Size i = 0; i < n; ++i)
+            total += static_cast<double>(lanes[i]);
+    return total;
+}
 VML_INLINE D fmadd_d(D a, D b, D c) {
 #if VML_WIDTH == 32
     return reinterpret_cast<D>(
@@ -576,23 +598,23 @@ float max_gradient(const std::uint8_t* rgb, const StructuralYuv* planes, Weights
     store(peak, values);
     return std::max(tail_peak, *std::max_element(values, values + floats));
 }
-// Symmetric 11-tap convolution using balanced FMA tree (3 parallel chains instead of 5-deep serial).
+// Symmetric 11-tap convolution in float32 using balanced 3-chain FMA tree.
 template <class Load>
-VML_INLINE D gaussian(Load read) {
-    const D s5 = read(5);
-    const D s0 = read(0) + read(10);
-    const D s1 = read(1) + read(9);
-    const D s2 = read(2) + read(8);
-    const D s3 = read(3) + read(7);
-    const D s4 = read(4) + read(6);
-    const D a = fmadd_d(s0, D{} + .00102838008447911, s5 * .26601172486179436);
-    const D b = fmadd_d(s1, D{} + .007598758135239184, s2 * .03600077212843083);
-    const D c = fmadd_d(s3, D{} + .10936068950970002, s4 * .2130055377112537);
+VML_INLINE F gaussian_f(Load read) {
+    const F s5 = read(5);
+    const F s0 = read(0) + read(10);
+    const F s1 = read(1) + read(9);
+    const F s2 = read(2) + read(8);
+    const F s3 = read(3) + read(7);
+    const F s4 = read(4) + read(6);
+    const F a = fmadd_f(s0, F{} + .00102838008447911f, s5 * .26601172486179436f);
+    const F b = fmadd_f(s1, F{} + .007598758135239184f, s2 * .03600077212843083f);
+    const F c = fmadd_f(s3, F{} + .10936068950970002f, s4 * .2130055377112537f);
     return (a + b) + c;
 }
-// Horizontal 11-tap convolution using balanced FMA tree.
-VML_INLINE D horizontal(const double* row) {
-    return gaussian([&](int j) { return load<D>(row + j); });
+// Horizontal 11-tap convolution in float32 using balanced FMA tree.
+VML_INLINE F horizontal_f(const float* row) {
+    return gaussian_f([&](int j) { return load<F>(row + j); });
 }
 struct Means {
     double ssim, cs;
@@ -629,32 +651,33 @@ void downsample(const float* top, const float* bottom, float* out, Size w) {
 }
 
 constexpr Size strip = structural_strip_rows;  // multiple of the 16-row decimation period
-Size row_stride(Size width) { return (width + 7) / 8 * 8 + 8; }
+Size row_stride(Size width) { return (width + 15) / 16 * 16 + 16; }
 struct Scale {
     Size offset = 0, height = strip;
     double sum = 0, cs = 0;
+    float bias_a = 0, bias_b = 0;
     Means mean{};
 };
 template <bool three, bool full, bool first>
 Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bool reduce, Scale& scale, Size begin) {
-    constexpr Size lanes = doubles;
+    constexpr Size lanes = floats;
     // Stagger row starts across cache sets even for power-of-two widths.
     const Size stride = row_stride(w);
-    auto* rows = scratch.rows.data() + scale.offset;
+    auto* rows = reinterpret_cast<float*>(scratch.rows.data()) + scale.offset;
     float* a = scratch.a.data();
     float* b = scratch.b.data();
     const Size offset = reduce ? (w / 2) * (strip / 2) : 0;
     // Find the reference peak with three rows. Reconvert during the
     // window scan, keeping eight rows for the delayed Sobel centers.
     const float peak = three ? max_gradient(input.a, input.planes, Weights(input.matrix), a, w, h) : 0;
-    const double range = three ? 255 : 256;
-    const auto c1 = .0001 * range * range;
-    const auto c2 = .0009 * range * range;
+    const float range = three ? 255.f : 256.f;
+    const float c1 = .0001f * range * range;
+    const float c2 = .0009f * range * range;
     double sums[3]{scale.sum}, contrast = scale.cs;
     Size counts[3]{};
     const Size end = three ? h : std::min(h, begin + scale.height);
     for (Size y = begin; y < end; ++y) {
-        double* row = rows + (y % 12) * 4 * stride;
+        float* row = rows + (y % 12) * 4 * stride;
         const Size atRow = first ? offset + (y % 2) * w : three ? (y % 8) * w : (y - begin) * w;
         float* pa = a + atRow;
         float* pb = b + atRow;
@@ -666,31 +689,44 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
             read_row(input.a, input.planes, y, w, h, pa, input.tables, input.weights);
             read_row(input.b, input.planes ? input.planes + 1 : nullptr, y, w, h, pb, input.tables, input.weights);
         }
+        if (y == 0) {
+            scale.bias_a = pa[w / 2];
+            scale.bias_b = pb[w / 2];
+        }
+        const F vba = F{} + scale.bias_a;
+        const F vbb = F{} + scale.bias_b;
         const auto moments = [&](bool psnr) {
-            D acc{};
-            Size x = 0;
-            for (; x + lanes <= w; x += lanes) {
-                const auto l = promote(load<Half>(pa + x));
-                const auto r = promote(load<Half>(pb + x));
-                store(l, row + x);
-                store(r, row + stride + x);
-                store(l * l + r * r, row + 2 * stride + x);
-                store(l * r, row + 3 * stride + x);
-                if (psnr) {
+            if (psnr) {
+                D acc{};
+                Size x = 0;
+                for (; x + doubles <= w; x += doubles) {
+                    const D l = promote(load<Half>(pa + x));
+                    const D r = promote(load<Half>(pb + x));
                     const D d = l - r;
                     acc = fmadd_d(d, d, acc);
                 }
-            }
-            if (psnr)
                 *input.error = add(*input.error, acc, doubles);
+                for (; x < w; ++x) {
+                    const double d = static_cast<double>(pa[x]) - static_cast<double>(pb[x]);
+                    *input.error += d * d;
+                }
+            }
+            Size x = 0;
+            for (; x + lanes <= w; x += lanes) {
+                const F l = load<F>(pa + x) - vba;
+                const F r = load<F>(pb + x) - vbb;
+                store(l, row + x);
+                store(r, row + stride + x);
+                store(fmadd_f(l, l, r * r), row + 2 * stride + x);
+                store(l * r, row + 3 * stride + x);
+            }
             for (; x < w; ++x) {
-                const double l = pa[x], r = pb[x];
+                const float l = pa[x] - scale.bias_a;
+                const float r = pb[x] - scale.bias_b;
                 row[x] = l;
                 row[stride + x] = r;
                 row[2 * stride + x] = l * l + r * r;
                 row[3 * stride + x] = l * r;
-                if (psnr)
-                    *input.error += (l - r) * (l - r);
             }
         };
         if constexpr (first) {
@@ -710,24 +746,24 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
         if (y < 10 || (y % 2 == 0 && y + 1 < h))
             continue;
         // Adjacent vertical filters share ten inputs. Finish both in place
-        // (overwriting expired rows 0 and 1), then run horizontal pass with SIMD accumulators.
+        // (overwriting expired rows 0 and 1), then run horizontal pass in float32.
         const Size first_y = y - (y % 2);
         const bool two_rows = (y != first_y);
-        double* lines[12];
+        float* lines[12];
         for (Size i = 0; i < 12; ++i)
             lines[i] = rows + ((first_y - 10 + i) % 12) * 4 * stride;
         for (Size i = 0; i < 4 * stride; i += lanes) {
-            const auto v = [&](int j) { return load<D>(lines[j] + i); };
-            store(gaussian(v), lines[0] + i);
+            const auto v = [&](int j) { return load<F>(lines[j] + i); };
+            store(gaussian_f(v), lines[0] + i);
             if (two_rows)
-                store(gaussian([&](int j) { return v(j + 1); }), lines[1] + i);
+                store(gaussian_f([&](int j) { return v(j + 1); }), lines[1] + i);
         }
         const Size valid_w = w - 10;
         const float thresh_edge = peak * .0144f;
         const float thresh_smooth = peak * .0036f;
-        D vec_sum0{}, vec_cs{};
+        F vec_sum0{}, vec_cs{};
 #if VML_WIDTH == 32 || VML_WIDTH == 64
-        D vec_sum1{}, vec_sum2{};
+        F vec_sum1{}, vec_sum2{};
         (void)vec_sum1;
         (void)vec_sum2;
 #endif
@@ -735,7 +771,7 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
         (void)vec_cs;
         for (Size u = 0; u <= static_cast<Size>(two_rows); ++u) {
             const Size out = first_y + u;
-            const double* temp = lines[u];
+            const float* temp = lines[u];
             const float* a_top = a + ((out - 6) % 8) * w + 5;
             const float* a_mid = a + ((out - 5) % 8) * w + 5;
             const float* a_bot = a + ((out - 4) % 8) * w + 5;
@@ -744,80 +780,79 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
             const float* b_bot = b + ((out - 4) % 8) * w + 5;
             Size cx = 0;
             for (; cx + lanes <= valid_w; cx += lanes) {
-                const auto l = horizontal(temp + cx);
-                const auto r = horizontal(temp + stride + cx);
-                const auto m = fmadd_d(l, l, r * r);
-                const auto twice = 2.0 * l * r;
-                const auto cs = (2.0 * horizontal(temp + 3 * stride + cx) - twice + c2) /
-                                (horizontal(temp + 2 * stride + cx) - m + c2);
+                const F dl = horizontal_f(temp + cx);
+                const F dr = horizontal_f(temp + stride + cx);
+                const F dm = fmadd_f(dl, dl, dr * dr);
+                const F dtwice = 2.0f * dl * dr;
+                const F cs = (2.0f * horizontal_f(temp + 3 * stride + cx) - dtwice + c2) /
+                             (horizontal_f(temp + 2 * stride + cx) - dm + c2);
                 if constexpr (!three) {
                     if (reduce)
                         vec_cs += cs;
                 }
                 if constexpr (full) {
-                    const auto score = (twice + c1) / (m + c1) * cs;
+                    const F l = dl + vba;
+                    const F r = dr + vbb;
+                    const F m = fmadd_f(l, l, r * r);
+                    const F twice = 2.0f * l * r;
+                    const F score = (twice + c1) / (m + c1) * cs;
                     if constexpr (three) {
-                        const auto left = sobel<Half>(a_top + cx, a_mid + cx, a_bot + cx);
-                        const auto right = sobel<Half>(b_top + cx, b_mid + cx, b_bot + cx);
+                        const F left = sobel<F>(a_top + cx, a_mid + cx, a_bot + cx);
+                        const F right = sobel<F>(b_top + cx, b_mid + cx, b_bot + cx);
 #if VML_WIDTH == 32
-                        const __m128 lg = reinterpret_cast<__m128>(left);
-                        const __m128 rg = reinterpret_cast<__m128>(right);
-                        const __m128 m_edge = _mm_cmpgt_ps(_mm_max_ps(lg, rg), _mm_set1_ps(thresh_edge));
-                        const __m128 m_smooth = _mm_andnot_ps(m_edge, _mm_cmplt_ps(lg, _mm_set1_ps(thresh_smooth)));
-                        const __m128 m_tex =
-                            _mm_andnot_ps(_mm_or_ps(m_edge, m_smooth), _mm_castsi128_ps(_mm_set1_epi32(-1)));
-                        const __m256d sc = reinterpret_cast<__m256d>(score);
-                        const auto mask64 = [](__m128 m) {
-                            return _mm256_castsi256_pd(_mm256_cvtepi32_epi64(_mm_castps_si128(m)));
-                        };
-                        vec_sum0 = reinterpret_cast<D>(
-                            _mm256_add_pd(reinterpret_cast<__m256d>(vec_sum0), _mm256_and_pd(sc, mask64(m_edge))));
-                        vec_sum1 = reinterpret_cast<D>(
-                            _mm256_add_pd(reinterpret_cast<__m256d>(vec_sum1), _mm256_and_pd(sc, mask64(m_smooth))));
-                        vec_sum2 = reinterpret_cast<D>(
-                            _mm256_add_pd(reinterpret_cast<__m256d>(vec_sum2), _mm256_and_pd(sc, mask64(m_tex))));
-                        const unsigned me = static_cast<unsigned>(_mm_movemask_ps(m_edge));
-                        const unsigned ms = static_cast<unsigned>(_mm_movemask_ps(m_smooth));
-                        const Size ce = static_cast<Size>(std::popcount(me));
-                        const Size cs_cnt = static_cast<Size>(std::popcount(ms));
-                        counts[0] += ce;
-                        counts[1] += cs_cnt;
-                        counts[2] += 4 - ce - cs_cnt;
-#elif VML_WIDTH == 64
                         const __m256 lg = reinterpret_cast<__m256>(left);
                         const __m256 rg = reinterpret_cast<__m256>(right);
-                        const unsigned me = static_cast<unsigned>(_mm256_movemask_ps(
-                            _mm256_cmp_ps(_mm256_max_ps(lg, rg), _mm256_set1_ps(thresh_edge), _CMP_GT_OQ)));
-                        const unsigned ms =
-                            (~me) & static_cast<unsigned>(_mm256_movemask_ps(
-                                        _mm256_cmp_ps(lg, _mm256_set1_ps(thresh_smooth), _CMP_LT_OQ)));
-                        const unsigned mt = (~(me | ms)) & 0xFFu;
-                        const __m512d sc = reinterpret_cast<__m512d>(score);
-                        vec_sum0 = reinterpret_cast<D>(_mm512_mask_add_pd(
-                            reinterpret_cast<__m512d>(vec_sum0), static_cast<__mmask8>(me),
-                            reinterpret_cast<__m512d>(vec_sum0), sc));
-                        vec_sum1 = reinterpret_cast<D>(_mm512_mask_add_pd(
-                            reinterpret_cast<__m512d>(vec_sum1), static_cast<__mmask8>(ms),
-                            reinterpret_cast<__m512d>(vec_sum1), sc));
-                        vec_sum2 = reinterpret_cast<D>(_mm512_mask_add_pd(
-                            reinterpret_cast<__m512d>(vec_sum2), static_cast<__mmask8>(mt),
-                            reinterpret_cast<__m512d>(vec_sum2), sc));
+                        const __m256 m_edge = _mm256_cmp_ps(_mm256_max_ps(lg, rg), _mm256_set1_ps(thresh_edge),
+                                                            _CMP_GT_OQ);
+                        const __m256 m_smooth = _mm256_andnot_ps(
+                            m_edge, _mm256_cmp_ps(lg, _mm256_set1_ps(thresh_smooth), _CMP_LT_OQ));
+                        const __m256 m_tex =
+                            _mm256_andnot_ps(_mm256_or_ps(m_edge, m_smooth), _mm256_castsi256_ps(_mm256_set1_epi32(-1)));
+                        const __m256 sc = reinterpret_cast<__m256>(score);
+                        vec_sum0 = reinterpret_cast<F>(_mm256_add_ps(reinterpret_cast<__m256>(vec_sum0),
+                                                                     _mm256_and_ps(sc, m_edge)));
+                        vec_sum1 = reinterpret_cast<F>(_mm256_add_ps(reinterpret_cast<__m256>(vec_sum1),
+                                                                     _mm256_and_ps(sc, m_smooth)));
+                        vec_sum2 = reinterpret_cast<F>(_mm256_add_ps(reinterpret_cast<__m256>(vec_sum2),
+                                                                     _mm256_and_ps(sc, m_tex)));
+                        const unsigned me = static_cast<unsigned>(_mm256_movemask_ps(m_edge));
+                        const unsigned ms = static_cast<unsigned>(_mm256_movemask_ps(m_smooth));
                         const Size ce = static_cast<Size>(std::popcount(me));
                         const Size cs_cnt = static_cast<Size>(std::popcount(ms));
                         counts[0] += ce;
                         counts[1] += cs_cnt;
                         counts[2] += 8 - ce - cs_cnt;
+#elif VML_WIDTH == 64
+                        const __m512 lg = reinterpret_cast<__m512>(left);
+                        const __m512 rg = reinterpret_cast<__m512>(right);
+                        const __mmask16 me = _mm512_cmp_ps_mask(_mm512_max_ps(lg, rg), _mm512_set1_ps(thresh_edge),
+                                                                _CMP_GT_OQ);
+                        const __mmask16 ms = static_cast<__mmask16>(
+                            (~me) & _mm512_cmp_ps_mask(lg, _mm512_set1_ps(thresh_smooth), _CMP_LT_OQ));
+                        const __mmask16 mt = static_cast<__mmask16>(~(me | ms));
+                        const __m512 sc = reinterpret_cast<__m512>(score);
+                        vec_sum0 = reinterpret_cast<F>(_mm512_mask_add_ps(
+                            reinterpret_cast<__m512>(vec_sum0), me, reinterpret_cast<__m512>(vec_sum0), sc));
+                        vec_sum1 = reinterpret_cast<F>(_mm512_mask_add_ps(
+                            reinterpret_cast<__m512>(vec_sum1), ms, reinterpret_cast<__m512>(vec_sum1), sc));
+                        vec_sum2 = reinterpret_cast<F>(_mm512_mask_add_ps(
+                            reinterpret_cast<__m512>(vec_sum2), mt, reinterpret_cast<__m512>(vec_sum2), sc));
+                        const Size ce = static_cast<Size>(std::popcount(static_cast<unsigned>(me)));
+                        const Size cs_cnt = static_cast<Size>(std::popcount(static_cast<unsigned>(ms)));
+                        counts[0] += ce;
+                        counts[1] += cs_cnt;
+                        counts[2] += 16 - ce - cs_cnt;
 #else
-                        const Half groups = ((left > right ? left : right) > thresh_edge)
-                                                ? Half{}
-                                                : (left < thresh_smooth ? Half{} + 1.f : Half{} + 2.f);
-                        double values[doubles];
-                        float group[doubles];
+                        const F groups = ((left > right ? left : right) > thresh_edge)
+                                             ? F{}
+                                             : (left < thresh_smooth ? F{} + 1.f : F{} + 2.f);
+                        float values[floats];
+                        float group[floats];
                         store(score, values);
                         store(groups, group);
                         for (Size i = 0; i < lanes; ++i) {
                             const auto index = static_cast<unsigned>(group[i]);
-                            sums[index] += values[i];
+                            sums[index] += static_cast<double>(values[i]);
                             ++counts[index];
                         }
 #endif
@@ -828,49 +863,53 @@ Means windows(StructuralScratch& scratch, Size w, Size h, const Input& input, bo
             }
             if (cx < valid_w) {
                 const Size n = valid_w - cx;
-                const auto l = horizontal(temp + cx);
-                const auto r = horizontal(temp + stride + cx);
-                const auto m = fmadd_d(l, l, r * r);
-                const auto twice = 2.0 * l * r;
-                const auto cs = (2.0 * horizontal(temp + 3 * stride + cx) - twice + c2) /
-                                (horizontal(temp + 2 * stride + cx) - m + c2);
+                const F dl = horizontal_f(temp + cx);
+                const F dr = horizontal_f(temp + stride + cx);
+                const F dm = fmadd_f(dl, dl, dr * dr);
+                const F dtwice = 2.0f * dl * dr;
+                const F cs = (2.0f * horizontal_f(temp + 3 * stride + cx) - dtwice + c2) /
+                             (horizontal_f(temp + 2 * stride + cx) - dm + c2);
                 if constexpr (!three) {
                     if (reduce)
-                        contrast = add(contrast, cs, n);
+                        contrast = add_f(contrast, cs, n);
                 }
                 if constexpr (full) {
-                    const auto score = (twice + c1) / (m + c1) * cs;
+                    const F l = dl + vba;
+                    const F r = dr + vbb;
+                    const F m = fmadd_f(l, l, r * r);
+                    const F twice = 2.0f * l * r;
+                    const F score = (twice + c1) / (m + c1) * cs;
                     if constexpr (three) {
-                        const auto left = sobel<Half>(a_top + cx, a_mid + cx, a_bot + cx);
-                        const auto right = sobel<Half>(b_top + cx, b_mid + cx, b_bot + cx);
-                        const Half groups = ((left > right ? left : right) > thresh_edge)
-                                                ? Half{}
-                                                : (left < thresh_smooth ? Half{} + 1.f : Half{} + 2.f);
-                        double values[doubles];
-                        float group[doubles];
+                        const F left = sobel<F>(a_top + cx, a_mid + cx, a_bot + cx);
+                        const F right = sobel<F>(b_top + cx, b_mid + cx, b_bot + cx);
+                        const F groups = ((left > right ? left : right) > thresh_edge)
+                                             ? F{}
+                                             : (left < thresh_smooth ? F{} + 1.f : F{} + 2.f);
+                        float values[floats];
+                        float group[floats];
                         store(score, values);
                         store(groups, group);
                         for (Size i = 0; i < n; ++i) {
                             const auto index = static_cast<unsigned>(group[i]);
-                            sums[index] += values[i];
+                            sums[index] += static_cast<double>(values[i]);
                             ++counts[index];
                         }
                     } else {
-                        sums[0] = add(sums[0], score, n);
+                        sums[0] = add_f(sums[0], score, n);
                     }
                 }
             }
         }
         if constexpr (!three) {
             if (reduce)
-                contrast = add(contrast, vec_cs, doubles);
+                contrast = add_f(contrast, vec_cs, floats);
             if constexpr (full)
-                sums[0] = add(sums[0], vec_sum0, doubles);
+                sums[0] = add_f(sums[0], vec_sum0, floats);
         } else {
 #if VML_WIDTH == 32 || VML_WIDTH == 64
-            sums[0] = add(sums[0], vec_sum0, doubles);
-            sums[1] = add(sums[1], vec_sum1, doubles);
-            sums[2] = add(sums[2], vec_sum2, doubles);
+            sums[0] = add_f(sums[0], vec_sum0, floats);
+            sums[1] = add_f(sums[1], vec_sum1, floats);
+            sums[2] = add_f(sums[2], vec_sum2, floats);
 #endif
         }
     }
@@ -921,7 +960,7 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
             scales[i].height = strip >> i;
             space += 48 * row_stride(w >> i);
         }
-        s.rows.resize(space + 8);
+        s.rows.resize((space + 1) / 2 + 8);
         const Size size = std::max<Size>(o.three ? 8 * w : 0, (o.multi ? (w / 2) * (strip / 2) : 0) + 2 * w) + 16;
         s.a.resize(size);
         s.b.resize(size);
