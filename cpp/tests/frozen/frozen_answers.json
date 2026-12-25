@@ -386,7 +386,7 @@
       ],
       "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
-        20,
+        8,
         1640
       ],
       "a CPU metric": true,
@@ -425,7 +425,7 @@
       ],
       "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
-        20,
+        8,
         1640
       ],
       "a CPU metric": true,
@@ -464,7 +464,7 @@
       ],
       "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
-        20,
+        8,
         1640
       ],
       "a CPU metric": true,
@@ -503,7 +503,7 @@
       ],
       "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
-        20,
+        8,
         1640
       ],
       "a CPU metric": true,

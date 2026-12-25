@@ -110,10 +110,10 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     const bool deep = bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt})) > 8;
     const bool cvvdp_joins = contains(job.metric_keys, "cvvdp") &&
                              vmafs_pass_has_cvvdps_frames(job.options, job.source_info, job.distorted_info);
-    // One decoder feeding two libraries is still one task. Keep the
-    // independent Vulkan lane separate on serial GPUs even during fallback.
+    // One decoder feeding two libraries is still one task. The Vulkan engine lane runs in the
+    // same vmaf_vulkan process as GPU VMAF, so it shares decoded frames on integrated GPUs too.
     const bool parallel = gpu_capacity != gpu_pass_alone;
-    const bool share_engine = parallel && job.share_decode && job.options.n_subsample == 1;
+    const bool share_engine = job.share_decode && job.options.n_subsample == 1;
     std::vector<MetricTask> tasks =
         share_vmafs_pass(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
                          parallel || job.gpu_answers.shares_when_serial, cvvdp_joins, width, height, deep, share_engine);

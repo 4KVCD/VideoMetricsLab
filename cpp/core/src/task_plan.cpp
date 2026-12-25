@@ -542,25 +542,27 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
 std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
                                          int height, bool deep, bool share_engine) {
     const auto vmaf = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.feeds_vship; });
-    if (!can_share || vmaf == tasks.end() || vmaf->gpu_cost.weight >= gpu_runs_alone_weight) {
+    if ((!can_share && !share_engine) || vmaf == tasks.end() || vmaf->gpu_cost.weight >= gpu_runs_alone_weight) {
         return tasks;
     }
     // Subtract shared per-process overhead (decoders + GPU context) since both run in one process.
     const int process_mb = gpu_task_cost(true, {}, width, height, false, 0, deep).memory_mb;
     GpuCost& cost = vmaf->gpu_cost;
     int heaviest = cost.weight;
-    for (MetricTask& vship : tasks) {
-        if (vship.kind != TaskKind::perceptual || (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
-            continue;
+    if (can_share) {
+        for (MetricTask& vship : tasks) {
+            if (vship.kind != TaskKind::perceptual || (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
+                continue;
+            }
+            vship.memory_beside_mb = vship.gpu_cost.memory_mb - process_mb;
+            vship.stands_by_for = std::exchange(vship.metric_keys, {});
+            append(vmaf->vship_beside, vship.stands_by_for);
+            append(vmaf->metric_keys, vship.stands_by_for);
+            heaviest = std::max(heaviest, vship.gpu_cost.weight);
+            cost.weight += vship.gpu_cost.weight;
+            cost.memory_mb += vship.memory_beside_mb;
+            cost.beside = cost.weight - heaviest;
         }
-        vship.memory_beside_mb = vship.gpu_cost.memory_mb - process_mb;
-        vship.stands_by_for = std::exchange(vship.metric_keys, {});
-        append(vmaf->vship_beside, vship.stands_by_for);
-        append(vmaf->metric_keys, vship.stands_by_for);
-        heaviest = std::max(heaviest, vship.gpu_cost.weight);
-        cost.weight += vship.gpu_cost.weight;
-        cost.memory_mb += vship.memory_beside_mb;
-        cost.beside = cost.weight - heaviest;
     }
     // The side scorer can also feed a Vulkan metric lane from the same
     // pictures. Keep its original task for a low-memory hand-off at dispatch.
