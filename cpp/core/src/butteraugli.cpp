@@ -240,17 +240,18 @@ Schedule make_schedule(std::size_t ysize, std::size_t half_ysize, bool has_half,
 }
 
 // Rows processed per stage per step (half as many at half resolution).
-// Small bands (4) win at >=8 threads on x86 by shrinking rings and keeping data
-// cache-hot; larger bands (64) win at low thread counts and on Apple Silicon by
-// reducing per-step barrier tail latency. Test builds with
-// VML_BUTTERAUGLI_BAND_FROM_ENV allow overriding via VML_BUTTERAUGLI_BAND.
-std::int64_t band_rows(std::size_t threads) {
+// Large bands need large rings, whose rows have left the CPU's caches when they are read again; small ones make the
+// threads meet more often. 4 rows from 8 threads on (Core Ultra 9 285K, Ryzen 7 8845HS) and for wide pictures (285K);
+// 8 for the others was measured on the 285K only. 64 on an M1 Pro. Test builds with VML_BUTTERAUGLI_BAND_FROM_ENV
+// allow overriding via VML_BUTTERAUGLI_BAND.
+std::int64_t band_rows([[maybe_unused]] std::size_t width, [[maybe_unused]] std::size_t threads) {
 #if defined(__APPLE__)
-    constexpr std::size_t kManyThreads = std::numeric_limits<std::size_t>::max();
+    const std::int64_t band = 64;
 #else
-    constexpr std::size_t kManyThreads = 8;
+    constexpr std::size_t kWidestWithEightRows = 2560;
+    constexpr std::size_t kFewestThreadsWithFourRows = 8;
+    const std::int64_t band = width <= kWidestWithEightRows && threads < kFewestThreadsWithFourRows ? 8 : 4;
 #endif
-    const std::int64_t band = threads >= kManyThreads ? 4 : 64;
 #if defined(VML_BUTTERAUGLI_BAND_FROM_ENV) && defined(_WIN32)
     char* text = nullptr;
     std::size_t length = 0;
@@ -334,7 +335,7 @@ public:
         frame_.level[0].ysize = height;
         frame_.level[1].xsize = (width + 1) / 2;
         frame_.level[1].ysize = (height + 1) / 2;
-        const Schedule schedule = make_schedule(height, frame_.level[1].ysize, has_half_, band_rows(threads));
+        const Schedule schedule = make_schedule(height, frame_.level[1].ysize, has_half_, band_rows(width, threads));
         allocate_rings(schedule, has_half_ ? 2 : 1);
         make_tasks(schedule);
     }
@@ -540,10 +541,15 @@ std::size_t Butteraugli::memory_bytes(std::size_t width, std::size_t height, std
     const std::size_t map = width * height * sizeof(float);
     if (width < 8 || height < 8) return map;  // matches Engine: no comparison or rings
     const bool has_half = (width + 1) / 2 >= 8 && (height + 1) / 2 >= 8;
-    const Schedule schedule = make_schedule(height, (height + 1) / 2, has_half, band_rows(threads));
+    const Schedule schedule = make_schedule(height, (height + 1) / 2, has_half, band_rows(width, threads));
     // Per-thread scratch peak: 7 rows for CompareRow, or 2 * kStageChunkRows for Mf/Hf.
     const std::size_t scratch = threads * std::max<std::size_t>(7, 2 * kStageChunkRows) * row_floats(width);
     return map + (ring_floats(schedule, width, has_half ? 2 : 1) + scratch) * sizeof(float);
+}
+
+double sum_of_cubes(const float* values, std::size_t count) {
+    static const butteraugli::Kernels& kernels = butteraugli::kernels_for(best_simd_level());
+    return kernels.sum_of_cubes(values, count);
 }
 
 std::size_t Butteraugli::width() const { return engine_->width(); }

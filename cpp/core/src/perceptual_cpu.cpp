@@ -338,19 +338,28 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
 double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, std::size_t width,
                                        Butteraugli* engine) {
     const std::size_t rows = width == 0 ? 0 : distortion_map.size() / width;
-    // Map index i to bottom-to-top row order (matching original libjxl/numpy reference).
-    // Uses std::pow(..., 3.0) rather than x*x*x to stay bit-identical to saved numpy scores,
-    // and 32-bit division because 64-bit division per pixel is much slower on many CPUs.
-    const auto cube = [distortion_map, width, columns = static_cast<std::uint32_t>(width), rows](std::size_t i) {
-        const auto at = static_cast<std::uint32_t>(i);
-        const float value = distortion_map[(rows - 1 - at / columns) * width + at % columns];
-        return std::pow(std::abs(static_cast<double>(value)), 3.0);
+    // The values in bottom-to-top row order (matching original libjxl/numpy reference), cubed as std::pow(..., 3.0)
+    // does to stay bit-identical to saved numpy scores.
+    const auto sum_of_block = [distortion_map, width, rows](std::size_t begin, std::size_t end) {
+        std::array<float, 128> values;
+        for (std::size_t at = begin; at < end;) {
+            const std::size_t row = at / width;
+            const std::size_t count = std::min(end, (row + 1) * width) - at;
+            const std::size_t first = (rows - 1 - row) * width + at % width;
+            std::ranges::copy(distortion_map.subspan(first, count), values.data() + (at - begin));
+            at += count;
+        }
+        return sum_of_cubes(values.data(), end - begin);
     };
     const std::size_t count = distortion_map.size();
-    const double sum =
-        engine ? numpy_sum_in_parts(count, cube,
-                                    [engine](std::size_t parts, const auto& fn) { engine->run_each(parts, fn); })
-               : numpy_sum_of(count, cube);
+    const double sum = numpy_sum_of_blocks(count, sum_of_block, [engine](std::size_t parts, const auto& fn) {
+        if (engine) {
+            engine->run_each(parts, fn);
+        } else {
+            for (std::size_t i = 0; i < parts; ++i)
+                fn(i);
+        }
+    });
     // Pairwise-summed mean matching numpy.mean (NaN if empty).
     const double mean = sum / static_cast<double>(count);
     return std::pow(mean, 1.0 / 3.0);

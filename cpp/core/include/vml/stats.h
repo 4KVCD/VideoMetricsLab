@@ -105,16 +105,11 @@ double join_pairwise_parts(std::size_t begin, std::size_t end, std::size_t large
 
 }  // namespace detail
 
-// Lazy version of numpy_sum() evaluating `value(0..count-1)` once in order without materializing an array.
-template <typename Value>
-double numpy_sum_of(std::size_t count, const Value& value) {
-    return 0.0 + detail::pairwise_sum(0, count, value);  // NumPy starts from additive identity 0.0
-}
-
-// Parallel version of numpy_sum_of(): splits into <=65536-element chunks, runs
-// them concurrently via `run_each(n, fn)`, and combines results in exact NumPy order.
-template <typename Value, typename RunEach>
-double numpy_sum_in_parts(std::size_t count, const Value& value, const RunEach& run_each) {
+// numpy_sum() of values made block by block: `block(begin, end)` returns detail::pairwise_sum of values [begin, end), at
+// most 128 of them. Larger parts of the sum run side by side through `run_each(n, fn)`, which calls fn(0) to fn(n - 1).
+template <typename Block, typename RunEach>
+double numpy_sum_of_blocks(std::size_t count, const Block& block, const RunEach& run_each) {
+    constexpr std::size_t largest_block = 128;
     constexpr std::size_t largest_part = 65536;
     struct Part {
         std::size_t begin;
@@ -126,10 +121,11 @@ double numpy_sum_in_parts(std::size_t count, const Value& value, const RunEach& 
         parts.push_back({begin, end, 0.0});
         return 0.0;
     });
-    run_each(parts.size(), [&parts, &value](std::size_t i) {
-        parts[i].sum = detail::pairwise_sum(parts[i].begin, parts[i].end, value);
+    run_each(parts.size(), [&parts, &block](std::size_t i) {
+        parts[i].sum = detail::join_pairwise_parts(parts[i].begin, parts[i].end, largest_block, block);
     });
     std::size_t next = 0;
+    // NumPy starts from the additive identity 0.0.
     return 0.0 + detail::join_pairwise_parts(0, count, largest_part, [&parts, &next](std::size_t, std::size_t) {
         return parts[next++].sum;
     });

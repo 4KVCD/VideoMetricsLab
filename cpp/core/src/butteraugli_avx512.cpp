@@ -504,6 +504,7 @@ const Kernels avx512_kernels = {
     add_masking_difference,
     fuzzy_erosion,
     combine,
+    sum_of_cubes_avx2,
 };
 
 }  // namespace vml::butteraugli

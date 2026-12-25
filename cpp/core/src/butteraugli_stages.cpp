@@ -24,6 +24,8 @@ const Kernels& kernels_for(SimdLevel level) {
 #endif
 }
 
+double cube_by_pow(float value) { return std::pow(std::abs(static_cast<double>(value)), 3.0); }
+
 namespace {
 
 // `xsize` rounded up to the longest vectors: the columns the vertical blurs make.

@@ -508,6 +508,15 @@ void blur_5x5(const float* const rows[5], const float weights[3], std::size_t wi
     blur_5x5_row<4>(rows, weights, width, out, blur_vector, scalar_multiply_add);
 }
 
+// Without a fused multiply-add the rounding error of a cube is not at hand: pow it is.
+double sum_of_cubes(const float* values, std::size_t count) {
+    double sums[8] = {};
+    const std::size_t whole = count / 8 * 8;
+    for (std::size_t i = 0; i < whole; ++i)
+        sums[i % 8] += cube_by_pow(values[i]);
+    return join_block(sums, values, whole, count);
+}
+
 }  // namespace
 
 const Kernels sse2_kernels = {
@@ -530,6 +539,7 @@ const Kernels sse2_kernels = {
     add_masking_difference,
     fuzzy_erosion,
     combine,
+    sum_of_cubes,
 };
 
 }  // namespace vml::butteraugli

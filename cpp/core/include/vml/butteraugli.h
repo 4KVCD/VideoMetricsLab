@@ -42,4 +42,8 @@ private:
     std::unique_ptr<Engine> engine_;
 };
 
+// The sum of |value|^3 over at most 128 values, every cube to the last bit what the C library's pow gives and added as
+// NumPy adds a block (detail::pairwise_sum in stats.h).
+double sum_of_cubes(const float* values, std::size_t count);
+
 }  // namespace vml

@@ -1,8 +1,11 @@
-// What the Butteraugli kernels of all instruction sets share: libjxl's constants, Malta's lines and the 5x5 blur's ends
-// of a row. All of it has internal linkage: each file has its own copy, compiled for its CPU (butteraugli_kernels.h).
+// What the Butteraugli kernels of all instruction sets share: libjxl's constants, Malta's lines, the 5x5 blur's ends of a
+// row and what the sum of cubes needs. All of it has internal linkage: each file has its own copy, compiled for its
+// CPU (butteraugli_kernels.h).
 #pragma once
 
 #include <cstddef>
+
+#include "butteraugli_kernels.h"
 
 // For the small functions of the innermost loops, which must not become calls.
 #if defined(_MSC_VER)
@@ -125,6 +128,21 @@ float blur_pixel(const float* first, std::ptrdiff_t step, const float* weights) 
     }
     const float sum = first[kRadius * step] * weights[kRadius] + sums[0] + sums[1] + sums[2];
     return kRadius > 3 ? sum + sums[3] : sum;
+}
+
+// ---- The sum of cubes ----
+
+// A cube rounded once from its exact value is almost always what the C library's pow gives. Where the two differed, over
+// every float, the exact cube lay more than 0.495 of a unit in the last place from the rounded one, close to the middle
+// between two doubles. Beyond the distance here, pow itself is asked. Relative to the cube's power of two.
+constexpr double kCubeUnsure = 0.48 / 4503599627370496.0;  // 2^52: a unit in the last place of 1.0
+
+// Adds up a block as NumPy does: `sums` of every eighth value, then the values from `begin` on.
+inline double join_block(const double (&sums)[8], const float* values, std::size_t begin, std::size_t count) {
+    double sum = ((sums[0] + sums[1]) + (sums[2] + sums[3])) + ((sums[4] + sums[5]) + (sums[6] + sums[7]));
+    for (std::size_t i = begin; i < count; ++i)
+        sum += cube_by_pow(values[i]);
+    return sum;
 }
 
 // ---- The 5x5 blur's ends of a row ----

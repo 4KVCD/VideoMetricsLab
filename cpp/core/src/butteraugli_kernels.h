@@ -86,12 +86,21 @@ struct Kernels {
     // CombineChannelsToDiffmap. `out` is neither aligned nor padded: exactly `width` pixels are written.
     void (*combine)(const float* mask, const float* const dc[3], const float* const ac[3], float x_multiplier,
                     std::size_t width, float* out);
+
+    // vml::sum_of_cubes.
+    double (*sum_of_cubes)(const float* values, std::size_t count);
 };
+
+// |value|^3 as the C library's pow gives it (butteraugli_stages.cpp).
+double cube_by_pow(float value);
 
 #if defined(_M_X64) || defined(__x86_64__)
 extern const Kernels sse2_kernels;
 extern const Kernels avx2_kernels;
 extern const Kernels avx512_kernels;
+
+double sum_of_cubes_avx2(const float* values, std::size_t count);  // the AVX-512 table's too
+
 // The AVX-512 table's 5x5 blur too: libjxl's blur rounds the last pixels of a row (width % 8 of them) in another way,
 // so one with vectors of 16 would change scores.
 void blur_5x5_avx2(const float* const rows[5], const float weights[3], std::size_t width, float* out);
