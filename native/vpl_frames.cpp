@@ -456,10 +456,11 @@ void download_packed(const Decoder *d, int slot, const mfxFrameSurface1 *surface
 bool deliver_oldest(Decoder *d) {
     mfxFrameSurface1 *surface = d->in_flight.front();
     d->in_flight.pop_front();
+    StuckWatch watch(*d);
     mfxStatus status;
     do {
-        status = surface->FrameInterface->Synchronize(surface, 1000);
-    } while (status == MFX_WRN_IN_EXECUTION && !d->stopped());
+        status = surface->FrameInterface->Synchronize(surface, 100);  // ms, the longest StuckWatch counts at a time
+    } while (status == MFX_WRN_IN_EXECUTION && !d->stopped() && !watch.gave_up());
     if (status != MFX_ERR_NONE) {
         surface->FrameInterface->Release(surface);
         if (!d->stopped()) d->fail("Intel's GPU decoder failed (" + status_text(status) + ")");
@@ -510,6 +511,11 @@ bool deliver_oldest(Decoder *d) {
     return true;
 }
 
+// Surfaces are asked for in widths of a multiple of this. oneVPL itself asks for 16, but with 10-bit HEVC and
+// a surface of an odd multiple of 16 (a 1922-wide video's 1936) Intel's driver never gets its surfaces back:
+// after a few pictures DecodeFrameAsync answers "device busy" for good.
+constexpr mfxU16 kSurfaceWidthStep = 32;
+
 // Parses the stream header and initializes the oneVPL decoder once enough data has arrived.
 bool start_decoder(Decoder *d) {
     mfxVideoParam &v = d->video;
@@ -559,6 +565,8 @@ bool start_decoder(Decoder *d) {
     }
     v.IOPattern = on_gpu ? MFX_IOPATTERN_OUT_VIDEO_MEMORY : MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
     v.AsyncDepth = 4;
+    v.mfx.FrameInfo.Width =
+        static_cast<mfxU16>((v.mfx.FrameInfo.Width + kSurfaceWidthStep - 1) / kSurfaceWidthStep * kSurfaceWidthStep);
     status = g_vpl.Init(d->session, &v);
     if (status < MFX_ERR_NONE && on_gpu) {  // Video-memory output unsupported; fall back to system memory
         g_vpl.DecodeClose(d->session);
@@ -590,6 +598,7 @@ Failure video_changes(Decoder *d) {
 
 // Feeds `bitstream` into oneVPL (or drains when nullptr). Returns false if decoding has stopped.
 bool decode(Decoder *d, mfxBitstream *bitstream) {
+    StuckWatch watch(*d);
     while (true) {
         if (d->stopped()) return false;
         recycle(d);
@@ -601,6 +610,7 @@ bool decode(Decoder *d, mfxBitstream *bitstream) {
             if (!d->in_flight.empty()) {
                 if (!deliver_oldest(d)) return false;
             } else {
+                if (watch.gave_up()) return false;
                 Sleep(1);
             }
             continue;
