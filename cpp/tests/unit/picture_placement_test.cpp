@@ -251,6 +251,8 @@ public:
         folder_.write("black_bars.json", Json{{"version", 6}, {"boxes", boxes}}.dump());
     }
 
+    const std::filesystem::path& file() const { return store_; }
+
     Json read() const {
         std::ifstream file(store_, std::ios::binary);
         return Json::parse(std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>()));
@@ -320,6 +322,29 @@ TEST(PicturePlacement, WhereThePicturesPlacedAnEncodeIsKeptBetweenSessions) {
 
     forget_crop_answer(test);
     EXPECT_TRUE(store.read()["placements"].empty());
+}
+
+// A store that cannot be read as answers are found (a virus scan holds it) is not written over with them alone: they
+// wait in memory and go into it, beside what it holds, once it can be read.
+TEST(PicturePlacement, AStoreThatCannotBeReadKeepsItsAnswers) {
+    const AnswersStore store;
+    const VideoInfo source = store.video_file("source.mkv", 1920, 1080);
+    const VideoInfo test = store.video_file("test.mkv", 1920, 804);
+    store.keep(Json::array({AnswersStore::answer(source, {1920, 804, 0, 138}, true, BarEdges{})}));
+    const Json before = store.read();
+    crop_parts::PlacementKey key{*crop_parts::answer_key(source, 10.0), *crop_parts::answer_key(test, 10.0), "first"};
+    {
+        const test::ReadingDenied held(store.file());
+        if (!held.denied()) {
+            GTEST_SKIP() << "run as root, who reads any file";
+        }
+        crop_parts::settle_placement(key, crop_parts::Placement(0), true);
+    }
+    EXPECT_EQ(store.read(), before);
+    key.places = "second";
+    crop_parts::settle_placement(key, crop_parts::Placement(1), true);
+    EXPECT_EQ(store.read()["boxes"], before["boxes"]);
+    EXPECT_EQ(store.read()["placements"].size(), 2U);
 }
 
 // What a compared pair's encode kept of the source's bars and lacks of its picture, at whichever edge it was cut

@@ -1,5 +1,13 @@
 #include "test_scopes.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <sddl.h>
+#endif
+
 #include <cstdlib>
 #include <fstream>
 #include <random>
@@ -18,6 +26,22 @@ void set_variable(const std::string& name, const std::string& value) {
     _putenv_s(name.c_str(), value.c_str());  // an empty value removes it
 #else
     setenv(name.c_str(), value.c_str(), 1);
+#endif
+}
+
+void let_be_read(const std::filesystem::path& file, bool read) {
+#ifdef _WIN32
+    // FILE_READ_DATA denied to everyone, the rest allowed
+    const wchar_t* const access = read ? L"D:P(A;;FA;;;WD)" : L"D:P(D;;0x1;;;WD)(A;;FA;;;WD)";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(access, SDDL_REVISION_1, &descriptor, nullptr)) {
+        SetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, descriptor);
+        LocalFree(descriptor);
+    }
+#else
+    namespace fs = std::filesystem;
+    std::error_code ignored;
+    fs::permissions(file, read ? fs::perms::owner_read | fs::perms::owner_write : fs::perms::none, ignored);
 #endif
 }
 
@@ -58,6 +82,10 @@ ScopedVariable::~ScopedVariable() {
     }
 #endif
 }
+
+ReadingDenied::ReadingDenied(std::filesystem::path file) : file_(std::move(file)) { let_be_read(file_, false); }
+ReadingDenied::~ReadingDenied() { let_be_read(file_, true); }
+bool ReadingDenied::denied() const { return !std::ifstream(file_); }
 
 DecodingTrusted::DecodingTrusted() { trust_gpu_decoding(); }
 DecodingTrusted::~DecodingTrusted() { trust_gpu_decoding(); }

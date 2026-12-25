@@ -5064,30 +5064,13 @@ TEST(MetricCache, ASpeedHistoryThatCannotBeReadIsNotWrittenOver) {
     const std::filesystem::path file = folder / "speeds.json";
     const std::string kept = R"({"format":2,"samples":{},"kept":true})";
     touch(file, kept);
-#ifdef _WIN32
-    const auto set_access = [&file](const wchar_t* sddl) {
-        PSECURITY_DESCRIPTOR descriptor = nullptr;
-        const bool set = ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor,
-                                                                              nullptr) &&
-                         SetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, descriptor);
-        LocalFree(descriptor);
-        return set;
-    };
-    // Its data may not be read (FILE_READ_DATA denied to everyone), but it may be replaced, as the write does.
-    ASSERT_TRUE(set_access(L"D:P(D;;0x1;;;WD)(A;;FA;;;WD)"));
-    ASSERT_FALSE(platform::read_file(file));
-    EXPECT_FALSE(record_run_speeds(facts, pc, file));
-    ASSERT_TRUE(set_access(L"D:P(A;;FA;;;WD)"));
-#else
-    namespace fs = std::filesystem;
-    fs::permissions(file, fs::perms::none);
-    if (std::ifstream(file)) {
-        fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
-        GTEST_SKIP() << "run as root, who reads any file";
+    {
+        const test::ReadingDenied held(file);
+        if (!held.denied()) {
+            GTEST_SKIP() << "run as root, who reads any file";
+        }
+        EXPECT_FALSE(record_run_speeds(facts, pc, file));
     }
-    EXPECT_FALSE(record_run_speeds(facts, pc, file));
-    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
-#endif
     EXPECT_EQ(platform::read_file(file), kept);
     const std::string later = R"({"format":3,"samples":{}})";
     touch(file, later);

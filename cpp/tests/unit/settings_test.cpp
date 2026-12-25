@@ -665,6 +665,12 @@ TEST(Settings, ADamagedOneIsSaidAndKept) {
     EXPECT_TRUE(read(R"({"theme": "da)").damaged.ends_with("stays the copy of the one damaged first"));
     EXPECT_EQ(platform::read_file(copy), R"({"theme": "light", "langu)");
 
+    {  // its copy there, but not to be read now: neither is written over
+        const test::ReadingDenied held(copy);
+        EXPECT_EQ(read("null").unopened.empty(), !held.denied());
+    }
+    EXPECT_EQ(platform::read_file(copy), R"({"theme": "light", "langu)");
+
     std::filesystem::remove(copy);
     std::filesystem::create_directory(copy);
     const Settings unkept = read("null");

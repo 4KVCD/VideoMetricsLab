@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <ios>
 #include <optional>
 #include <sstream>
@@ -18,6 +17,7 @@
 #include "vml/number_format.h"
 #include "vml/python_json.h"
 #include "vml/sha256.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/time_format.h"
 #include "vml/video.h"
@@ -534,11 +534,7 @@ std::optional<Alignment> load_saved_alignment(const std::filesystem::path& base,
     if (key.empty()) {
         return std::nullopt;
     }
-    std::ifstream file(alignment_store_folder(base) / (key + ".json"), std::ios::binary);
-    if (!file) {
-        return std::nullopt;
-    }
-    const nlohmann::json document = nlohmann::json::parse(file, nullptr, false);
+    const nlohmann::json document = read_stored_json(alignment_store_folder(base) / (key + ".json")).content;
     if (!document.is_object()) {
         return std::nullopt;
     }

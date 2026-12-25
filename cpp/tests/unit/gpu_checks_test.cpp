@@ -50,6 +50,23 @@ TEST(GpuChecks, OnlyAnswersThatLastAreSavedAndEachIsFoundOnlyUnderItsKey) {
     EXPECT_FALSE(saved_gpu_check(file, {{"other", 15}}));
 }
 
+// A file that cannot be read now (a virus scan holds it) keeps its answers: a check that saved its own then left it as
+// the only one.
+TEST(GpuChecks, AFileThatCannotBeReadKeepsItsAnswers) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "gpu_checks.json";
+    const nlohmann::json pass = {{"available", true}};
+    save_gpu_check(file, {{"check", "first"}}, pass);
+    {
+        const test::ReadingDenied held(file);
+        if (!held.denied()) {
+            GTEST_SKIP() << "run as root, who reads any file";
+        }
+        save_gpu_check(file, {{"check", "second"}}, pass);
+    }
+    EXPECT_TRUE(saved_gpu_check(file, {{"check", "first"}}));
+}
+
 // Vship's probe that crashed on one GPU's check runs again without it (its
 // request's "skip"); that answer is saved under the first request too, which
 // would otherwise never be answered from the file (its process crashes), so

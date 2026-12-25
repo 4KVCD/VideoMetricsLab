@@ -177,6 +177,7 @@ add_library(vml_core
     src/splot_library.cpp
     src/stage_run.cpp
     src/stats.cpp
+    src/stored_file.cpp
     src/stream_reader.cpp
     src/temp_files.cpp
     src/text_case.cpp

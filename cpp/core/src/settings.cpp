@@ -6,12 +6,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <fstream>
 #include <functional>
 #include <set>
 #include <span>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 #include <variant>
 
@@ -20,6 +18,7 @@
 #include "vml/options.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/vship.h"
 
@@ -476,56 +475,6 @@ std::string where_unreadable(const std::string& text, const Json::exception& err
     return "it isn't JSON at line " + std::to_string(lines + 1) + ", column " + std::to_string(end - line_start + 1);
 }
 
-// Reads an entire open stream into a string; returns nullopt on short read or I/O error.
-std::optional<std::string> whole_text(std::ifstream& stream) {
-    stream.seekg(0, std::ios::end);
-    const std::streamoff size = stream.tellg();
-    if (size < 0) {
-        return std::nullopt;
-    }
-    stream.seekg(0);
-    std::string text(static_cast<std::size_t>(size), '\0');
-    stream.read(text.data(), size);
-    return stream.gcount() == size ? std::optional(std::move(text)) : std::nullopt;
-}
-
-// Outcome of attempting to read settings.json.
-struct FoundFile {
-    enum class State {
-        missing,
-        unreadable,  // exists (or stat failed) but could not be opened/read completely
-        read,
-    };
-    State state = State::missing;
-    std::string text;  // populated when state == read
-};
-
-// Returns true if `path` exists as a non-regular file (e.g. directory or device).
-bool no_file(const std::filesystem::path& path) {
-    std::error_code error;
-    return std::filesystem::exists(path, error) && !std::filesystem::is_regular_file(path, error);
-}
-
-// Reads `path`, retrying up to `patience` for transient locks (e.g. antivirus/backup).
-FoundFile read_settings_file(const std::filesystem::path& path, std::chrono::milliseconds patience) {
-    constexpr std::chrono::milliseconds step(100);
-    for (std::chrono::milliseconds waited(0);; waited += step) {
-        if (std::ifstream stream(path, std::ios::binary); stream && !no_file(path)) {
-            if (std::optional<std::string> text = whole_text(stream)) {
-                return {FoundFile::State::read, std::move(*text)};
-            }
-        }
-        std::error_code error;
-        if (!std::filesystem::exists(path, error) && !error) {
-            return {FoundFile::State::missing, {}};
-        }
-        if (waited >= patience) {
-            return {FoundFile::State::unreadable, {}};
-        }
-        std::this_thread::sleep_for(step);
-    }
-}
-
 // Parses `file_text` as a JSON object; throws std::runtime_error with a redacted location on failure.
 Json object_in(const std::string& file_text) {
     const std::string text = python_json_readable(file_text);
@@ -597,7 +546,7 @@ enum class DamagedCopy {
     kept,          // saved to settings.json.unreadable
     none_to_keep,  // file was empty / all-NUL
     earlier_kept,  // preserved an existing settings.json.unreadable backup
-    failed,        // backup write failed; do not overwrite original
+    failed,        // no backup made; do not overwrite original
 };
 
 // Backs up a corrupt settings.json to `settings.json.unreadable` (preserving any earlier
@@ -610,13 +559,16 @@ DamagedCopy keep_damaged(const std::filesystem::path& path, const std::string& f
     }
     std::filesystem::path copy = path;
     copy += ".unreadable";
-    if (const std::optional<std::string> earlier = platform::read_file(copy);
-        earlier && !holds_nothing(*earlier) && *earlier != file_text) {
+    const StoredText earlier = read_stored_text(copy);
+    if (earlier.state == StoredState::read && !holds_nothing(earlier.text) && earlier.text != file_text) {
         log.warning("The settings could not be read, and the defaults are used (no copy kept, as " +
                     platform::path_text(copy) + " has an earlier one's): " + why);
         return DamagedCopy::earlier_kept;
     }
     try {
+        if (earlier.state == StoredState::unreadable) {
+            throw std::runtime_error(platform::path_text(copy) + " could not be read, and may hold an earlier one's");
+        }
         replace_private_file(copy, [&file_text] { return file_text; });
     } catch (const std::runtime_error& error) {
         log.warning("The settings could not be read, and the defaults are used: " + why +
@@ -646,19 +598,16 @@ std::filesystem::path Settings::file() { return app_data_folder() / "settings.js
 Settings Settings::defaults() { return Settings{}; }
 
 Settings Settings::load_checked(const std::filesystem::path& path) {
-    if (no_file(path)) {
-        throw std::runtime_error(platform::path_text(path) + ": it is not a settings file (a folder or a device)");
-    }
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream) {
-        throw std::runtime_error(platform::path_text(path) + ": it could not be read (no such file, or no access)");
-    }
-    const std::optional<std::string> text = whole_text(stream);
-    if (!text) {
-        throw std::runtime_error(platform::path_text(path) + ": it could not be read to its end");
+    const StoredText file = read_stored_text(path);
+    if (file.state != StoredState::read) {
+        std::error_code error;
+        const bool other = std::filesystem::exists(path, error) && !std::filesystem::is_regular_file(path, error);
+        throw std::runtime_error(platform::path_text(path) +
+                                 (other ? ": it is not a settings file (a folder or a device)"
+                                        : ": it could not be read (no such file, or no access)"));
     }
     try {
-        return from_object(object_in(*text));
+        return from_object(object_in(file.text));
     } catch (const std::runtime_error& error) {
         throw std::runtime_error(platform::path_text(path) + ": " + error.what());
     }
@@ -677,11 +626,11 @@ Settings Settings::load_from(const std::filesystem::path& path, std::chrono::mil
         "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved "
         "over until VideoMetricsLab is started again";
     Settings settings = defaults();
-    const FoundFile file = read_settings_file(path, patience);
-    if (file.state == FoundFile::State::missing) {
+    const StoredText file = read_stored_text(path, patience);
+    if (file.state == StoredState::missing) {
         return settings;
     }
-    if (file.state == FoundFile::State::unreadable) {
+    if (file.state == StoredState::unreadable) {
         settings.unopened = unopened_text;
         app_log::Logger("vml.settings")
             .warning(platform::path_text(path) +
@@ -807,11 +756,11 @@ bool written_as_read(const Json& written, const std::string& key, const Settings
 std::string changed_text(const std::filesystem::path& path, const Settings& before, const Settings& now,
                          const std::set<std::string>& imported) {
     const std::runtime_error unread("settings.json could not be read");
-    const FoundFile found = read_settings_file(path, std::chrono::seconds(1));
-    if (found.state == FoundFile::State::missing) {
+    const StoredText found = read_stored_text(path, std::chrono::seconds(1));
+    if (found.state == StoredState::missing) {
         return now.text();
     }
-    if (found.state == FoundFile::State::unreadable) {
+    if (found.state == StoredState::unreadable) {
         throw unread;
     }
     Json file;

@@ -8,14 +8,11 @@
 #include <cstddef>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <ios>
 #include <list>
 #include <mutex>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -28,7 +25,7 @@
 #include "vml/decoding_trust.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/time_format.h"
 
@@ -182,6 +179,7 @@ public:
     void settle_placement(const PlacementKey& key, const std::optional<Placement>& decided, bool lasting) {
         {
             const std::lock_guard lock(mutex_);
+            read_store();
             if (decided) {
                 if (const auto found = find_placement(key); found != placements_.end()) {
                     placements_.erase(found);
@@ -240,6 +238,7 @@ public:
     void settle(const AnswerKey& key, const std::optional<CropAnswer>& answer) {
         {
             const std::lock_guard lock(mutex_);
+            read_store();
             if (answer) {
                 if (const auto found = find(key); found != boxes_.end()) {
                     boxes_.erase(found);
@@ -272,20 +271,20 @@ private:
                             [&key](const auto& item) { return item.first == key; });
     }
 
-    // Loads cached placement decisions from the store JSON.
+    // Loads cached placement decisions from the store JSON, as older than those in memory.
     void read_placements(const nlohmann::json& data) {
         if (data.value("placements_version", 0) != placement_version || !data.contains("placements") ||
             !data["placements"].is_array()) {
             return;
         }
+        const auto newer = placements_.begin();
         for (const nlohmann::json& item : data["placements"]) {
             try {
                 const PlacementKey key{key_from(item.at(0)), key_from(item.at(1)), item.at(2).get<std::string>()};
                 const nlohmann::json& chosen = item.at(3);
                 if (find_placement(key) == placements_.end()) {
-                    placements_.emplace_back(
-                        key, KeptPlacement{chosen.is_null() ? Placement() : Placement(chosen.get<std::size_t>()),
-                                           true});
+                    const Placement place = chosen.is_null() ? Placement() : Placement(chosen.get<std::size_t>());
+                    placements_.emplace(newer, key, KeptPlacement{place, true});
                 }
             } catch (const nlohmann::json::exception&) {
                 continue;
@@ -307,30 +306,30 @@ private:
         }
     }
 
-    // Loads the store JSON once per configured store path.
+    // Loads the store JSON once per configured store path, its answers as older than those in memory. One that cannot
+    // be read now is tried again at the next call, and not written until then (write_store): the answers found
+    // meanwhile stay in memory. An answer dropped meanwhile comes back with it.
     void read_store() {
         const std::optional<std::filesystem::path> path = store_path();
         if (!path || path == store_read_) {
             return;
         }
+        const auto [state, data] = read_stored_json(*path);
+        if (state == StoredState::unreadable) {
+            if (writes_ && path != told_unreadable_) {
+                logger.warning(platform::path_text(*path) + " could not be read: black-bar answers are not kept in it "
+                                                            "until it can be, so as not to write over it");
+                told_unreadable_ = path;
+            }
+            return;
+        }
         store_read_ = path;
-        std::ifstream file(*path, std::ios::binary);
-        if (!file) {
-            return;
-        }
-        std::stringstream text;
-        text << file.rdbuf();
-        nlohmann::json data;
-        try {
-            data = nlohmann::json::parse(python_json_readable(text.str()));
-        } catch (const nlohmann::json::exception&) {
-            return;
-        }
         if (!data.is_object() || data.value("version", 0) != store_version || !data.contains("boxes") ||
             !data["boxes"].is_array()) {
             return;
         }
         read_placements(data);
+        const auto newer = boxes_.begin();
         for (const nlohmann::json& item : data["boxes"]) {
             try {
                 const AnswerKey answer = key_from(item.at(0));
@@ -342,7 +341,7 @@ private:
                     if (item.size() > 2) {  // findings omitted in older cache entries
                         read_findings(item.at(2), kept);
                     }
-                    boxes_.emplace_back(answer, std::move(kept));
+                    boxes_.emplace(newer, answer, std::move(kept));
                 }
             } catch (const nlohmann::json::exception&) {
                 continue;
@@ -354,10 +353,11 @@ private:
     }
 
     // Persists all cached answers and lasting placements atomically. Concurrent
-    // writers may overwrite each other's newest entry, which will just be re-detected.
+    // writers may overwrite each other's newest entry, which will just be re-detected. Not where the store at this
+    // path has not been read: everything it holds would go.
     void write_store() {
         const std::optional<std::filesystem::path> path = writes_ ? store_path() : std::nullopt;
-        if (!path) {
+        if (!path || path != store_read_) {
             return;
         }
         nlohmann::ordered_json boxes = nlohmann::ordered_json::array();
@@ -398,6 +398,7 @@ private:
     std::function<std::filesystem::path()> store_;
     bool writes_ = true;  // false = read-only store
     std::optional<std::filesystem::path> store_read_;
+    std::optional<std::filesystem::path> told_unreadable_;  // logged once
 };
 
 Answers& answers() {

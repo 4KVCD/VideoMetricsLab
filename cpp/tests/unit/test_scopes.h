@@ -40,6 +40,20 @@ private:
     std::optional<std::string> previous_;  // nothing: it was not set
 };
 
+// A file nobody may read (as one held by a virus scan is), but which may be replaced, until this goes.
+class ReadingDenied {
+public:
+    explicit ReadingDenied(std::filesystem::path file);
+    ~ReadingDenied();
+    ReadingDenied(const ReadingDenied&) = delete;
+    ReadingDenied& operator=(const ReadingDenied&) = delete;
+    // False where it can be read all the same: run as root.
+    bool denied() const;
+
+private:
+    std::filesystem::path file_;
+};
+
 // GPU decoding, vvdec-vulkan and range seeks trusted as this starts and again
 // as it ends: what a run found wrong of them is the whole program's.
 class DecodingTrusted {

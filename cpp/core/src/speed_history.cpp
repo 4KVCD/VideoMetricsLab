@@ -5,7 +5,6 @@
 #include <exception>
 #include <filesystem>
 #include <limits>
-#include <system_error>
 
 #include "vml/analysis_request.h"
 #include "vml/app_log.h"
@@ -14,6 +13,7 @@
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/settings.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 
 namespace vml {
@@ -225,12 +225,8 @@ void SpeedHistory::read_into(Samples& samples, const nlohmann::json& data) {
 std::filesystem::path speed_history_file() { return app_data_folder() / "speeds.json"; }
 
 SpeedHistory load_speed_history(const std::filesystem::path& file) {
-    const std::optional<std::string> text = platform::read_file(file);
-    if (!text) {
-        return {};
-    }
     try {
-        return SpeedHistory::from_json(nlohmann::json::parse(*text, nullptr, false));
+        return SpeedHistory::from_json(read_stored_json(file).content);
     } catch (const std::exception&) {
         return {};
     }
@@ -245,14 +241,12 @@ bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const
     // Only overwrite speeds.json if it was readable or missing. Avoid clobbering an unreadable
     // file (e.g., locked by antivirus) or downgrading a newer schema written by a later version.
     // Older-format or corrupt files are treated as empty and rebuilt.
-    const std::optional<std::string> text = platform::read_file(file);
-    std::error_code unknown;
-    if (!text && (std::filesystem::exists(file, unknown) || unknown)) {
+    const auto [state, read] = read_stored_json(file);
+    if (state == StoredState::unreadable) {
         app_log::write(app_log::Level::warning, "vml.speeds", "speeds.json could not be read: this run's speeds "
                                                               "are not kept, so as not to write over it");
         return false;
     }
-    const nlohmann::json read = text ? nlohmann::json::parse(*text, nullptr, false) : nlohmann::json();
     if (read.is_object() && read.contains("format") && read["format"].is_number_integer() &&
         read["format"].get<long long>() > speeds_format) {
         app_log::write(app_log::Level::warning, "vml.speeds", "speeds.json is of a later version's format (" +

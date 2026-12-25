@@ -20,6 +20,7 @@
 #include "vml/python_text.h"
 #include "vml/result_json.h"
 #include "vml/results.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/video.h"
 
@@ -226,19 +227,9 @@ std::optional<nlohmann::json> read_json(const std::filesystem::path& path) {
 }
 
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread) {
-    const std::optional<std::string> text = platform::read_file(path);
-    if (!text) {
-        std::error_code error;
-        if (std::filesystem::exists(path, error) || error) {
-            unread = true;
-        }
-        return std::nullopt;
-    }
-    nlohmann::json data = nlohmann::json::parse(python_json_readable(*text), nullptr, false);
-    if (data.is_discarded()) {
-        return std::nullopt;
-    }
-    return data;
+    StoredJson file = read_stored_json(path);
+    unread = unread || file.state == StoredState::unreadable;
+    return file.state == StoredState::read ? std::optional(std::move(file.content)) : std::nullopt;
 }
 
 void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& recipe) {

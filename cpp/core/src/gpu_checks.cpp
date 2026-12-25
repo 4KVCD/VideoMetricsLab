@@ -19,6 +19,7 @@
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/vmaf_vulkan.h"
 #include "vml/vship.h"
@@ -56,18 +57,11 @@ void add_library_paths(const nlohmann::json& value, std::vector<std::string>& pa
     }
 }
 
-// The answers `file` holds, oldest first; none when it is missing,
-// unreadable or damaged.
-nlohmann::json saved_answers(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        return nlohmann::json::array();
-    }
-    const nlohmann::json content = nlohmann::json::parse(in, nullptr, false);
-    if (!content.is_object() || !content.contains("answers") || !content["answers"].is_array()) {
-        return nlohmann::json::array();
-    }
-    return content["answers"];
+// The answers a gpu_checks.json holds, oldest first; none when it was not read or is not one.
+nlohmann::json answers_in(const nlohmann::json& content) {
+    return content.is_object() && content.contains("answers") && content["answers"].is_array()
+               ? content["answers"]
+               : nlohmann::json::array();
 }
 
 // Collects environment variables that affect GPU/driver selection or test behavior.
@@ -177,7 +171,7 @@ bool gpu_check_lasts(std::string_view task, const nlohmann::json& answer) {
 std::optional<nlohmann::json> saved_gpu_check(const std::filesystem::path& file, const nlohmann::json& key) {
     // Lock reads too so Windows doesn't reject atomic replacement while another thread reads.
     const std::lock_guard lock(file_mutex);
-    for (const nlohmann::json& entry : saved_answers(file)) {
+    for (const nlohmann::json& entry : answers_in(read_stored_json(file).content)) {
         if (entry.is_object() && entry.value("key", nlohmann::json()) == key && entry.contains("answer")) {
             return entry["answer"];
         }
@@ -187,7 +181,11 @@ std::optional<nlohmann::json> saved_gpu_check(const std::filesystem::path& file,
 
 void save_gpu_check(const std::filesystem::path& file, const nlohmann::json& key, const nlohmann::json& answer) {
     const std::lock_guard lock(file_mutex);
-    nlohmann::json answers = saved_answers(file);
+    const auto [state, saved] = read_stored_json(file);
+    if (state == StoredState::unreadable) {
+        return;  // written over, every other check's answer would be lost; this check runs again next start
+    }
+    nlohmann::json answers = answers_in(saved);
     answers.erase(std::remove_if(answers.begin(), answers.end(),
                                  [&key](const nlohmann::json& entry) {
                                      return !entry.is_object() || entry.value("key", nlohmann::json()) == key;
