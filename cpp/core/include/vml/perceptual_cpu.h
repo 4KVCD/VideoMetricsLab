@@ -5,7 +5,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,9 +33,11 @@ struct InAppSchedule {
 };
 
 // Chooses worker/thread split for `metrics` at `width` x `height` across
-// `cores` (typically cores/12 workers sharing threads, capped to 60% of `free_memory`).
+// `cores` (typically cores/12 workers sharing threads, cores/5 on Apple with Butteraugli; no more than `pairs`,
+// the frame pairs to score; capped to 60% of `free_memory`).
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
-                              std::optional<unsigned long long> free_memory);
+                              std::optional<unsigned long long> free_memory,
+                              std::size_t pairs = std::numeric_limits<std::size_t>::max());
 
 // Computes the Vship-compatible 3-norm (cube root of mean cube) of a top-row-first
 // Butteraugli distortion map, summing in bottom-row-first order to match

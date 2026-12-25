@@ -100,6 +100,7 @@ constexpr Branches listed[] = {
     {1, "os", "core/src/isolated.cpp"},
     {1, "os", "core/src/job_run.cpp"},
     {1, "os", "core/src/model_select.cpp"},
+    {1, "os", "core/src/perceptual_cpu.cpp"},
     {1, "os", "core/src/python_text.cpp"},
     {5, "os", "core/src/saved_relocation.cpp"},
     {2, "os", "core/src/score_validity.cpp"},
