@@ -58,6 +58,7 @@ void Scheduler::run() {
     for (const std::unique_ptr<JobRun>& run : runs_) {
         logger.info(run->describe());
     }
+    std::array<bool, 2> need_lane{false, false};
     for (const std::unique_ptr<JobRun>& run : runs_) {
         if (run->task_count() == 0) {
             if (run->begin()) {
@@ -66,16 +67,19 @@ void Scheduler::run() {
             continue;
         }
         for (std::size_t task = 0; task < run->task_count(); ++task) {
+            const std::size_t slot = slot_of(run->pool_of(task));
+            need_lane[slot] = true;
             if (!run->stands_by(task)) {
-                queues_[slot_of(run->pool_of(task))].emplace_back(run.get(), task);
+                queues_[slot].emplace_back(run.get(), task);
             }
         }
     }
     // Run one CPU lane (one task at a time; each already uses all cores) and one GPU lane
     // (co-scheduling tasks of the same video that fit one GPU pass). The last active lane runs on this thread.
+    // Start a lane whenever any task — including a standby fallback task — belongs to its pool.
     std::vector<Device> lanes;
     for (const Device pool : {Device::cpu, Device::gpu}) {
-        if (!queues_[slot_of(pool)].empty()) {
+        if (need_lane[slot_of(pool)]) {
             lanes.push_back(pool);
         }
     }

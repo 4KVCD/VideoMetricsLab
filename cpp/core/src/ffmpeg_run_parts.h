@@ -102,6 +102,17 @@ struct VshipWish {
     void refuse(const std::string& why);
 };
 
+// Request/output carrier for structural metrics (3-SSIM, HDR PU21) piggybacked onto a shared pass.
+struct StructuralWish {
+    std::vector<std::string> keys;
+    bool on_gpu = false;
+    PerceptualTaskOutput output;
+
+    bool refused() const { return !output.failures.empty(); }
+    bool answered() const { return refused() || !output.metrics.keys().empty(); }
+    void refuse(const std::string& why);
+};
+
 // Shared parameters for all passes of a comparison run (crops, analysis size/depth,
 // frame count, decode plan, cancel token, engine placement, optional Vship piggyback).
 struct RunFrames {
@@ -117,17 +128,18 @@ struct RunFrames {
     const HardwareDecoding& decoding;
     const CancelToken& cancel;
     std::optional<EnginePlace> engine;
-    VshipWish* vship = nullptr;  // what it asks of Vship beside VMAF on the GPU, if anything
+    VshipWish* vship = nullptr;  // what it asks of Vship beside VMAF/engine on the GPU, if anything
+    StructuralWish* structural = nullptr;  // what it asks of 3-SSIM/HDR beside the pass, if anything
 
     // The same run for a part on a thread beside it, stopped by a token of its own (ScoresBeside).
     RunFrames with_cancel(const CancelToken& stop) const {
         return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
-                decoding, stop, engine, vship};
+                decoding, stop, engine, vship, structural};
     }
     // The same run with the videos decoded otherwise (other_chroma_on_the_cpu).
     RunFrames with_decoding(const HardwareDecoding& other) const {
         return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
-                other, cancel, engine, vship};
+                other, cancel, engine, vship, structural};
     }
 };
 

@@ -74,6 +74,12 @@ void visit_plan(Visit& field, Plan& plan) {
                              vship_device_from(j.at("device")).value(),
                              CvvdpSettings::from_parameters(j.at("cvvdp"))};
         });
+    field.optional(
+        "structural", plan.structural,
+        [](const StructuralPart& s) { return nlohmann::json{{"keys", s.keys}, {"on_gpu", s.on_gpu}}; },
+        [](const nlohmann::json& j) {
+            return StructuralPart{j.at("keys").get<std::vector<std::string>>(), j.at("on_gpu").get<bool>()};
+        });
 }
 
 }  // namespace

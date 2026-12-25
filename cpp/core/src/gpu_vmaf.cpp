@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "structural_beside.h"
 #include "vml/app_log.h"
 #include "vml/beside_scorer.h"
 #include "vml/decode_errors.h"
@@ -109,9 +110,11 @@ std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std
 
 PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     const int n_subsample = request.n_subsample;
-    // HDR VMAF and 6:1:1/Vship metrics beside VMAF need chroma planes; otherwise decode luma only.
+    // HDR VMAF and 6:1:1/Vship/HDR-structural metrics beside VMAF need chroma planes; otherwise decode luma only.
     const bool hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
-    const bool chroma_beside = cpu_metrics_read_chroma(plan.beside);
+    const bool structural_beside = request.structural != nullptr;
+    const bool structural_chroma = structural_beside && !request.structural->luma_only();
+    const bool chroma_beside = cpu_metrics_read_chroma(plan.beside) || structural_chroma;
     const bool vship_beside = request.vship != nullptr;
     std::vector<DecodePlan> plans = pair_plans(request, !hdr_beside && !chroma_beside);
     // Select stream configuration and GPU/CPU frame transport (pair_transport.h).
@@ -119,7 +122,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
                             .beside = !plan.beside.empty(),
                             .hdr_beside = hdr_beside,
                             .may_hand_over_beside = pass_may_hand_over_beside(plan),
-                            .vship_beside = vship_beside,
+                            .vship_beside = vship_beside || structural_beside,
                             .test_vvdec = vvdec_chosen(plans[0], request.want_vvdec),
                             .reference_vvdec = vvdec_chosen(plans[1], request.want_vvdec),
                             .v1_model = false,
@@ -188,6 +191,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         start_beside(beside, plan, n_subsample);
     }
     start_vship_beside(beside, request, reference, test, in_memory);
+    start_structural_beside(beside, request, reference, test, in_memory);
     // Declared last so it destroys first and unpins host buffers before streams close.
     std::optional<HostPairs> pairs;
     if (in_memory) {

@@ -264,6 +264,7 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         start_beside(beside, plan, n_subsample);
     }
     start_vship_beside(beside, request, reference, test, !on_gpu);
+    start_structural_beside(beside, request, reference, test, !on_gpu);
     // Host-memory transport (borrowing software decoder planes in place saves ~3.4 ms per 4K
     // 10-bit frame). Declared last so its worker joins and unpins before scorers/streams close.
     std::optional<HostPairs> pairs;

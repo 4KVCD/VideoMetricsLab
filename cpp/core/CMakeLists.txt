@@ -1,6 +1,7 @@
 # vml_core: the engine. No Qt and no operating-system headers, so the same
 # code runs under the command line and the window on every system.
 add_library(vml_core
+    src/structural_beside.cpp
     src/structural_gpu.cpp
     src/analysis_request.cpp
     src/app_log.cpp

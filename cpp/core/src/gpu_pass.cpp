@@ -12,6 +12,7 @@
 #include <map>
 
 #include "ffmpeg_run_parts.h"
+#include "structural_beside.h"
 #include "vship_beside.h"
 #include "vml/app_log.h"
 #include "vml/decode_fallback.h"
@@ -271,6 +272,10 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     if (plan.vship) {
         request.vship = &vship.emplace(run.environment, options, *plan.vship, request);
     }
+    std::optional<StructuralWork> structural;
+    if (plan.structural) {
+        request.structural = &structural.emplace(StructuralWork{plan.structural->keys, plan.structural->on_gpu, {}});
+    }
     const PairScores scored = [&] {
         switch (pass_kind(plan)) {
         case PassKind::cpu:
@@ -288,6 +293,9 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     }();
     if (vship) {
         run.vship->output = std::move(vship->output);
+    }
+    if (structural) {
+        run.structural->output = std::move(structural->output);
     }
     return gpu_scores(scored, distorted.fps, options, range);
 }
@@ -352,12 +360,15 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
         }
     }
     if (plan.vship) {
-        run.vship->refuse("FFmpeg decodes the videos of VMAF's pass");
+        run.vship->refuse("FFmpeg decodes the videos of the pass");
+    }
+    if (plan.structural) {
+        run.structural->refuse("FFmpeg decodes the videos of the pass");
     }
     return execute_gpu_run(run, options, plan, on_progress, on_status);
 }
 
-// All metric keys scored by this pass, including `beside` and `vship` metrics.
+// All metric keys scored by this pass, including `beside`, `vship`, and `structural` metrics.
 std::vector<std::string> pass_keys(const GpuPlan& plan) {
     std::vector<std::string> keys = plan_keys(plan);
     for (const std::string& key : plan.beside) {
@@ -367,6 +378,9 @@ std::vector<std::string> pass_keys(const GpuPlan& plan) {
     }
     if (plan.vship) {
         keys.insert(keys.end(), plan.vship->keys.begin(), plan.vship->keys.end());
+    }
+    if (plan.structural) {
+        keys.insert(keys.end(), plan.structural->keys.begin(), plan.structural->keys.end());
     }
     return keys;
 }
@@ -395,7 +409,8 @@ bool split_frees_ram(const GpuPlan& plan, double fps) {
         return (vmaf_on_gpu && is_vmaf_model_key(key)) ||
                std::find(cpu_route_on_gpu.begin(), cpu_route_on_gpu.end(), key) != cpu_route_on_gpu.end();
     });
-    return plan.vship || !all_on_gpu || split_frees_memory(keys, plan.width, plan.height, fps, plan.bit_depth > 8);
+    return plan.vship || plan.structural || !all_on_gpu ||
+           split_frees_memory(keys, plan.width, plan.height, fps, plan.bit_depth > 8);
 }
 
 // Returns a GPU-memory reader for the plan's Vulkan device, or nullptr for CPU/CUDA-only passes.
@@ -657,9 +672,14 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
             if (plan.vship) {
                 run.vship->output = perceptual_output_from(result.at("vship"), folder);
             }
+            if (plan.structural) {
+                run.structural->output = perceptual_output_from(result.at("structural"), folder);
+            }
         },
         // Classify GPU usage for child cancellation handling (full pass vs GPU decode only vs CPU).
-        task == "gpu-run" || plan.cpu.gpu || plan.hdr.gpu ? ChildGpu::pass
+        task == "gpu-run" || plan.cpu.gpu || plan.hdr.gpu || plan.vship ||
+                (plan.structural && plan.structural->on_gpu)
+            ? ChildGpu::pass
         : decodes_on_gpu(run.decoding, run.source, run.distorted,
                          vvdec_wanted(options.gpu_decode, options.vvc_on_gpu))
             ? ChildGpu::decoder
@@ -732,13 +752,64 @@ ParsedScores score_plan_or_again(std::string_view task, const RunFrames& run, co
 
 namespace run_parts {
 
-// Scores CPU-route metrics (and HDR VMAF) via score_plan_or_again().
+// Scores CPU-route metrics (and HDR VMAF) via score_plan_or_again(), isolating Vship/structural
+// piggyback failures so the primary pass retries cleanly without them if needed.
 ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                             const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    return score_plan_or_again("cpu-metrics", run, options, plan, on_progress, on_status);
+    GpuPlan alone = plan;
+    alone.vship.reset();
+    alone.structural.reset();
+    const bool has_vship = plan.vship && run.vship != nullptr && !run.vship->refused();
+    const bool has_structural = plan.structural && run.structural != nullptr && !run.structural->refused();
+    if (!has_vship && !has_structural) {
+        return score_plan_or_again("cpu-metrics", run, options, alone, on_progress, on_status);
+    }
+    GpuPlan active = plan;
+    if (!has_vship) {
+        active.vship.reset();
+    }
+    if (!has_structural) {
+        active.structural.reset();
+    }
+    try {
+        return score_plan_or_again("cpu-metrics", run, options, active, on_progress, on_status);
+    } catch (const std::exception& error) {
+        const bool memory = dynamic_cast<const MemoryShort*>(&error) != nullptr;
+        if (run.cancel.cancelled() || (ends_the_run(error) && !memory)) {
+            throw;
+        }
+        std::vector<std::string> side_keys;
+        if (active.vship) {
+            side_keys.insert(side_keys.end(), active.vship->keys.begin(), active.vship->keys.end());
+        }
+        if (active.structural) {
+            side_keys.insert(side_keys.end(), active.structural->keys.begin(), active.structural->keys.end());
+        }
+        const std::string failed = metric_names(plan) + " with " + metric_labels(side_keys, " and ") +
+                                   " beside it failed (" + std::string(without_full_stop(error.what())) + ")";
+        logger.warning(failed + "; the pass is made again without " + metric_labels(side_keys, " and "));
+        if (active.vship) {
+            run.vship->refuse(failed);
+        }
+        if (active.structural) {
+            run.structural->refuse(failed);
+        }
+        if (on_status) {
+            on_status({.text = failed + "; calculating again without it\xE2\x80\xA6",
+                       .restart = memory ? Restart::low_memory : Restart::gpu_error});
+        }
+    }
+    return score_plan_or_again("cpu-metrics", run, options, alone, on_progress, on_status);
 }
 
 void VshipWish::refuse(const std::string& why) {
+    output = {};
+    for (const std::string& key : keys) {
+        set_failure(output.failures, key, why);
+    }
+}
+
+void StructuralWish::refuse(const std::string& why) {
     output = {};
     for (const std::string& key : keys) {
         set_failure(output.failures, key, why);
@@ -784,26 +855,48 @@ ParsedScores score_gpu_pass(const RunFrames& run, const VmafOptions& options, co
 
 namespace run_parts {
 
-// Runs score_gpu_pass(), retrying without co-scheduled Vship metrics if the combined pass fails
-// so VMAF keeps the GPU and Vship runs in its own pass.
+// Runs score_gpu_pass(), retrying without co-scheduled Vship/structural metrics if the combined
+// pass fails so VMAF keeps the GPU and piggybacked metrics run in their own pass.
 ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                           const ProgressCallback& on_progress, const StatusCallback& on_status) {
     GpuPlan alone = plan;
     alone.vship.reset();
-    if (!plan.vship || run.vship->refused()) {
+    alone.structural.reset();
+    const bool has_vship = plan.vship && run.vship != nullptr && !run.vship->refused();
+    const bool has_structural = plan.structural && run.structural != nullptr && !run.structural->refused();
+    if (!has_vship && !has_structural) {
         return score_gpu_pass(run, options, alone, on_progress, on_status);
     }
+    GpuPlan active = plan;
+    if (!has_vship) {
+        active.vship.reset();
+    }
+    if (!has_structural) {
+        active.structural.reset();
+    }
     try {
-        return score_gpu_pass(run, options, plan, on_progress, on_status);
+        return score_gpu_pass(run, options, active, on_progress, on_status);
     } catch (const std::exception& error) {
         const bool memory = dynamic_cast<const MemoryShort*>(&error) != nullptr;
         if (run.cancel.cancelled() || (ends_the_run(error) && !memory)) {
             throw;
         }
-        const std::string failed = "VMAF with " + metric_labels(plan.vship->keys, " and ") + " beside it failed (" +
+        std::vector<std::string> side_keys;
+        if (active.vship) {
+            side_keys.insert(side_keys.end(), active.vship->keys.begin(), active.vship->keys.end());
+        }
+        if (active.structural) {
+            side_keys.insert(side_keys.end(), active.structural->keys.begin(), active.structural->keys.end());
+        }
+        const std::string failed = "VMAF with " + metric_labels(side_keys, " and ") + " beside it failed (" +
                                    std::string(without_full_stop(error.what())) + ")";
-        logger.warning(failed + "; the pass is made again without " + metric_labels(plan.vship->keys, " and "));
-        run.vship->refuse(failed);
+        logger.warning(failed + "; the pass is made again without " + metric_labels(side_keys, " and "));
+        if (active.vship) {
+            run.vship->refuse(failed);
+        }
+        if (active.structural) {
+            run.structural->refuse(failed);
+        }
         if (on_status) {
             on_status({.text = failed + "; calculating VMAF again without it\xE2\x80\xA6",
                        .restart = memory ? Restart::low_memory : Restart::gpu_error});

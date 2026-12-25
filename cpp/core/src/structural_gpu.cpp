@@ -795,6 +795,37 @@ struct StructuralGpu::State {
         }
         return submit_pair();
     }
+    std::optional<StructuralScores> push_yuv(const StructuralYuv& a, const StructuralYuv& b) {
+        if (recording.valid())
+            recording.get();
+        if (external)
+            throw std::logic_error("External GPU workspace cannot accept host YUV planes");
+        auto& buffer = slot ? alternate : buffers[0];
+        const auto copy_side = [&](const StructuralYuv& src, std::uint8_t* dst, StructuralInput input) {
+            const std::size_t elem = input.depth == 10 ? 2 : 1;
+            const std::size_t y_row = static_cast<std::size_t>(w) * elem;
+            for (U r = 0; r < h; ++r) {
+                std::memcpy(dst + static_cast<std::size_t>(r) * y_row,
+                            src.data[0] + static_cast<std::ptrdiff_t>(r) * src.pitch[0], y_row);
+            }
+            if (!options.luma_only()) {
+                const U cw = w / 2, ch = h / 2;
+                const std::size_t c_row = static_cast<std::size_t>(cw) * elem;
+                std::uint8_t* u_dst = dst + y_row * h;
+                std::uint8_t* v_dst = u_dst + c_row * ch;
+                for (U r = 0; r < ch; ++r) {
+                    std::memcpy(u_dst + static_cast<std::size_t>(r) * c_row,
+                                src.data[1] + static_cast<std::ptrdiff_t>(r) * src.pitch[1], c_row);
+                    std::memcpy(v_dst + static_cast<std::size_t>(r) * c_row,
+                                src.data[2] + static_cast<std::ptrdiff_t>(r) * src.pitch[2], c_row);
+                }
+            }
+        };
+        auto* dst = static_cast<std::uint8_t*>(buffer.mapped);
+        copy_side(a, dst, first);
+        copy_side(b, dst + 4ull * pitch, second);
+        return submit_pair();
+    }
     std::optional<StructuralScores> submit_pair() {
         VkSubmitInfo submit{};
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -994,6 +1025,11 @@ std::optional<StructuralScores> StructuralGpu::push_planes(int a, int b) {
     if (!state_->test_stream)
         throw std::logic_error("No decoder input");
     return state_->push_planes(a, b);
+}
+std::optional<StructuralScores> StructuralGpu::push_yuv(const StructuralYuv& a, const StructuralYuv& b) {
+    if (!state_->first.depth)
+        throw std::logic_error("Expected YUV structural workspace");
+    return state_->push_yuv(a, b);
 }
 std::optional<StructuralScores> StructuralGpu::drain() { return state_->drain(); }
 StructuralScores StructuralGpu::score(const void* source, const void* test) {

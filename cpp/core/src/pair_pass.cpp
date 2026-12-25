@@ -3,6 +3,8 @@
 
 #include "vml/pair_pass.h"
 
+#include "structural_beside.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -260,6 +262,13 @@ std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
                 plan.luma_only = false;
             } else {
                 plan.keeps_own_chroma = !plan.scaled();  // VshipBeside does not accept scaled non-4:2:0 frames
+            }
+        }
+    }
+    if (request.structural != nullptr && !request.structural->luma_only()) {
+        for (DecodePlan& plan : plans) {
+            if (plan.chroma == ChromaLayout::yuv420) {
+                plan.luma_only = false;
             }
         }
     }

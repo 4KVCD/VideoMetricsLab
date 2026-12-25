@@ -336,9 +336,11 @@ TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     EXPECT_GT(shared[2].memory_beside_mb, 0);
     EXPECT_EQ(shared[0].gpu_cost.memory_mb,
               initial[0].gpu_cost.memory_mb + shared[1].memory_beside_mb + shared[2].memory_beside_mb);
+    // Even when CVVDP cannot join VMAF's pass, the Vulkan engine lane still joins VMAF to save a decode pass.
     const auto apart = share_vmafs_pass(initial, true, false, 1920, 1080, true, true);
-    EXPECT_EQ(apart[2].metric_keys, engine.metric_keys);
-    EXPECT_FALSE(apart[2].stands_by());
+    EXPECT_EQ(apart[0].gpu_planned, engine.metric_keys);
+    EXPECT_TRUE(apart[2].stands_by());
+    EXPECT_TRUE(apart[1].vship_beside.empty());
     const auto without_vship = arrange_gpu_tasks({primary, engine}, false, 1920, 1080);
     const auto joined = share_vmafs_pass(without_vship, true, false, 1920, 1080, true, true);
     EXPECT_EQ(joined[0].gpu_planned, engine.metric_keys);
@@ -348,6 +350,27 @@ TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     const auto serial_joined = share_vmafs_pass(without_vship, false, false, 1920, 1080, true, true);
     EXPECT_EQ(serial_joined[0].gpu_planned, engine.metric_keys);
     EXPECT_EQ(serial_joined[1].stands_by_for, engine.metric_keys);
+    // 12-bit: Vulkan engine still joins VMAF, while Vship and structural stay separate.
+    MetricTask structural{TaskKind::perceptual_cpu, {"3ssim"}};
+    const auto deep12 = arrange_gpu_tasks({primary, {TaskKind::perceptual, {"ssimulacra2"}}, engine, structural},
+                                          false, 1920, 1080, 0, true);
+    const auto shared12 = share_vmafs_pass(deep12, true, true, 1920, 1080, true, true, 12, true);
+    EXPECT_TRUE(shared12[0].vship_beside.empty());
+    EXPECT_TRUE(shared12[0].structural_beside.empty());
+    EXPECT_EQ(shared12[0].gpu_planned, engine.metric_keys);
+    EXPECT_TRUE(shared12[2].stands_by());
+    // Without VMAF, an engine_lane hosts Vship and structural metrics in one decode pass.
+    MetricTask psnr_host{TaskKind::ffmpeg, {"psnr"}};
+    psnr_host.engine_lane = true;
+    psnr_host.gpu_planned = {"psnr"};
+    psnr_host.feeds_vship = true;
+    const auto no_vmaf = arrange_gpu_tasks({psnr_host, {TaskKind::perceptual, {"ssimulacra2"}}, structural},
+                                           false, 1920, 1080, 0, true);
+    const auto no_vmaf_shared = share_vmafs_pass(no_vmaf, true, true, 1920, 1080, true, true, 10, true);
+    EXPECT_EQ(no_vmaf_shared[0].vship_beside, Keys{"ssimulacra2"});
+    EXPECT_EQ(no_vmaf_shared[0].structural_beside, Keys{"3ssim"});
+    EXPECT_TRUE(no_vmaf_shared[1].stands_by());
+    EXPECT_TRUE(no_vmaf_shared[2].stands_by());
 }
 
 TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {

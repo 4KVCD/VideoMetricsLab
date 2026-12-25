@@ -24,6 +24,7 @@
 #include "vml/pair_scorer.h"
 #include "vml/threads.h"
 #include "vml/vmaf_hdr.h"
+#include "structural_beside.h"
 #include "vship_beside.h"
 
 namespace vml {
@@ -84,13 +85,17 @@ BesideScorer::~BesideScorer() = default;
 
 void BesideScorer::join(std::unique_ptr<VshipBeside> vship) { vship_ = std::move(vship); }
 
+void BesideScorer::join(std::unique_ptr<StructuralBeside> structural) { structural_ = std::move(structural); }
+
 void BesideScorer::next_slots(int reference_slot, int test_slot) {
     if (vship_) {
         vship_->next_slots(reference_slot, test_slot);
     }
 }
 
-bool BesideScorer::reads_next() const { return cpu_ || hdr_ || (vship_ && vship_->takes_next()); }
+bool BesideScorer::reads_next() const {
+    return cpu_ || hdr_ || (vship_ && vship_->takes_next()) || (structural_ && structural_->active());
+}
 
 std::size_t BesideScorer::frame_bytes() const {
     if (!cpu_ && !hdr_) {
@@ -121,6 +126,9 @@ void BesideScorer::add_planes(const FramePlanes& reference, const FramePlanes& d
     if (vship_) {
         vship_->add_planes(reference, distorted);
     }
+    if (structural_) {
+        structural_->add_planes(reference, distorted);
+    }
 }
 
 void BesideScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot,
@@ -134,6 +142,9 @@ void BesideScorer::add_decoded(GpuFrameStream& reference, int reference_slot, Gp
     } else {
         add();
     }
+    if (structural_) {
+        structural_->add_decoded(reference_slot, test_slot);
+    }
 }
 
 void BesideScorer::add_decoded_alongside(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test,
@@ -144,6 +155,9 @@ void BesideScorer::add_decoded_alongside(GpuFrameStream& reference, int referenc
         });
     } else {
         add_beside_gpu(reference, reference_slot, test, test_slot, alongside);
+    }
+    if (structural_) {
+        structural_->add_decoded(reference_slot, test_slot);
     }
 }
 
@@ -181,6 +195,9 @@ PairScores BesideScorer::finish() {
     if (vship_) {
         vship_->finish();
     }
+    if (structural_) {
+        structural_->finish();
+    }
     return scores;
 }
 
@@ -210,6 +227,17 @@ void start_vship_beside(std::optional<BesideScorer>& scorer, const PairRequest& 
         scorer.emplace();
     }
     scorer->join(std::make_unique<VshipBeside>(*pair.vship, pair, reference, test, in_memory));
+}
+
+void start_structural_beside(std::optional<BesideScorer>& scorer, const PairRequest& pair, GpuFrameStream& reference,
+                             GpuFrameStream& test, bool in_memory) {
+    if (pair.structural == nullptr) {
+        return;
+    }
+    if (!scorer) {
+        scorer.emplace();
+    }
+    scorer->join(std::make_unique<StructuralBeside>(*pair.structural, pair, reference, test, in_memory));
 }
 
 void add_beside(PairScores& scores, std::optional<BesideScorer>& beside) {

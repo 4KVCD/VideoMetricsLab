@@ -107,16 +107,20 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
         // Resolution not yet known; fall back to source dimensions.
     }
     const auto [width, height] = size;
-    const bool deep = bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt})) > 8;
+    const int depth = bit_depth(analysis_pix_fmt({job.source_info.pix_fmt, job.distorted_info.pix_fmt}));
+    const bool deep = depth > 8;
     const bool cvvdp_joins = contains(job.metric_keys, "cvvdp") &&
                              vmafs_pass_has_cvvdps_frames(job.options, job.source_info, job.distorted_info);
-    // One decoder feeding two libraries is still one task. The Vulkan engine lane runs in the
-    // same vmaf_vulkan process as GPU VMAF, so it shares decoded frames on integrated GPUs too.
+    // One decoder feeding two libraries is still one task. The Vulkan engine lane and structural
+    // metrics share decoded frames on integrated GPUs too.
     const bool parallel = gpu_capacity != gpu_pass_alone;
-    const bool share_engine = job.share_decode && job.options.n_subsample == 1;
+    const bool no_xpsnr_sub = job.options.n_subsample == 1 || !contains(job.metric_keys, "xpsnr");
+    const bool share_engine = job.share_decode && no_xpsnr_sub;
+    const bool share_structural = job.share_decode && no_xpsnr_sub;
+    const bool can_share_vship = (parallel || job.gpu_answers.shares_when_serial) && no_xpsnr_sub;
     std::vector<MetricTask> tasks =
         share_vmafs_pass(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
-                         parallel || job.gpu_answers.shares_when_serial, cvvdp_joins, width, height, deep, share_engine);
+                         can_share_vship, cvvdp_joins, width, height, deep, share_engine, depth, share_structural);
     if (job.options.gpu_decode) {  // Add extra VRAM for 4:2:2 / 4:4:4 GPU decode buffers on each GPU task.
         // Conservative estimate without probing whether this GPU supports the chroma format.
         int more = 0;
@@ -150,6 +154,9 @@ Device planned_place(const MetricTask& task, const std::string& key, bool vmaf_o
     }
     if (!task.on_gpu() || (task.perceptual() && task.heavy_cpu && is_vship_or_cpu(key))) {
         return Device::cpu;  // Runs in GPU lane but executes on CPU (e.g. Vship found no GPU).
+    }
+    if (contains(task.structural_beside, key)) {
+        return Device::cpu;  // GPU-planned structural keys returned Device::gpu above.
     }
     const bool beside = contains(task.cpu_beside, key) && !(key == "vmaf_hdr" && vmaf_on_gpu);
     return beside ? Device::cpu : Device::gpu;
@@ -364,6 +371,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     options.vmaf_on_gpu = vmaf_family_on_gpu(task);
     options.vship_beside = plan_[task].vship_beside;
     options.cvvdp_beside = job_.cvvdp;
+    options.structural_beside = plan_[task].structural_beside;
     ComparisonResult result = scheduler_.runner(
         job_, options,
         [this, task](long long current, long long total) { report_progress(task, current, total); },
@@ -547,7 +555,7 @@ void JobRun::leave_to_vships_passes(std::size_t task, ComparisonResult* output, 
                     reason = std::move(failure.mapped());
                 }
             }
-            if (contains(plan_[task].vship_beside, key)) {  // Skip if already moved to its own pass.
+            if (contains(plan_[task].vship_beside, key) || contains(plan_[task].structural_beside, key)) {
                 left.push_back(key);
             }
         }
@@ -575,7 +583,8 @@ void JobRun::leave_what_does_not_fit(std::size_t task, int room_mb) {
 void JobRun::leave_to(std::size_t task, std::size_t own, const std::vector<std::string>& keys, const std::string& why,
                       Restart restart) {
     MetricTask& planned = plan_[task];
-    for (std::vector<std::string>* from : {&planned.metric_keys, &planned.vship_beside, &planned.gpu_planned}) {
+    for (std::vector<std::string>* from :
+         {&planned.metric_keys, &planned.vship_beside, &planned.structural_beside, &planned.gpu_planned}) {
         std::erase_if(*from, [&keys](const std::string& key) { return contains(keys, key); });
     }
     planned.gpu_cost.memory_mb -= plan_[own].memory_beside_mb;  // Keep cost accurate if `task` retries.

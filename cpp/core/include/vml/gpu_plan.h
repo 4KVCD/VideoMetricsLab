@@ -62,11 +62,17 @@ inline void from_json(const nlohmann::json& json, PlanRoute& route) {
     route = *named;
 }
 
-// Vship metrics piggybacking on a GPU VMAF pass (VshipBeside) using shared decoding.
+// Vship metrics piggybacking on a GPU VMAF or Vulkan engine pass (VshipBeside) using shared decoding.
 struct VshipPart {
     std::vector<std::string> keys;
     VshipDevice device;
     CvvdpSettings cvvdp;  // CVVDP display model
+};
+
+// Structural metrics (3-SSIM, HDR PSNR/SSIM/MS-SSIM) piggybacking on a shared pass (StructuralBeside).
+struct StructuralPart {
+    std::vector<std::string> keys;
+    bool on_gpu = false;
 };
 
 // Complete configuration for an in-app / GPU scoring pass.
@@ -86,8 +92,10 @@ struct GpuPlan {
     std::vector<std::string> beside;
     CpuPart cpu;  // configuration for primary or `beside` CPU/libvmaf metrics
     HdrPart hdr;  // configuration for primary or `beside` HDR VMAF
-    // Optional Vship metrics sharing a Vulkan VMAF pass (failures isolated from VMAF).
+    // Optional Vship metrics sharing a Vulkan VMAF or engine pass (failures isolated from primary).
     std::optional<VshipPart> vship;
+    // Optional structural metrics (3-SSIM, HDR PU21) sharing decoded frames (failures isolated from primary).
+    std::optional<StructuralPart> structural;
     // Runtime callback reporting which CPU-route metrics offloaded to GPU
     // (populated by the scoring process; not serialized in plan_json).
     GpuMetricsReport on_gpu_metrics;

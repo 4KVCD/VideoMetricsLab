@@ -273,6 +273,10 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     if (run.vship != nullptr && !run.vship->keys.empty() && !run.vship->answered()) {
         plan.vship = vship_part(*run.vship, plan, run.cancel);
     }
+    if (run.structural != nullptr && !run.structural->keys.empty() && !run.structural->answered() &&
+        plan.backend == PlanRoute::vulkan && plan.bit_depth <= 10) {
+        plan.structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
+    }
     return plan;
 }
 
@@ -307,6 +311,17 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
             plan->cpu.vmaf_on_vulkan = chroma_on_engine;
             plan->cpu.gpu = place.device;
         }
+    }
+    if (run.vship != nullptr && !run.vship->keys.empty() && !run.vship->answered() && plan->cpu.gpu &&
+        plan->bit_depth <= 10) {
+        GpuPlan vship_host = *plan;
+        vship_host.backend = PlanRoute::vulkan;
+        vship_host.device = *plan->cpu.gpu;
+        plan->vship = vship_part(*run.vship, vship_host, run.cancel);
+    }
+    if (run.structural != nullptr && !run.structural->keys.empty() && !run.structural->answered() &&
+        plan->bit_depth <= 10) {
+        plan->structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
     }
     return plan;
 }

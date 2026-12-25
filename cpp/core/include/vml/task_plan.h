@@ -32,8 +32,10 @@ struct MetricTask {
     // Subset of GPU task's `metric_keys` (PSNR, SSIM, XPSNR, HDR VMAF) computed
     // alongside GPU VMAF from the same decode (`share_decode`).
     std::vector<std::string> cpu_beside{};
-    // Vship metrics piggybacking on GPU VMAF's decode pass (share_vmafs_pass()).
+    // Vship metrics piggybacking on a shared decode pass (share_vmafs_pass()).
     std::vector<std::string> vship_beside{};
+    // Structural metrics (3-SSIM, HDR PU21) piggybacking on a shared decode pass (share_vmafs_pass()).
+    std::vector<std::string> structural_beside{};
     // For standby Vship and Vulkan tasks: metrics delegated to VMAF's pass.
     // Remains unqueued until VMAF's task finishes, then runs only leftovers.
     std::vector<std::string> stands_by_for{};
@@ -113,11 +115,12 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);
 std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,
                                           double fps = 0, bool deep = true);
 
-// Moves Vship metrics into GPU VMAF's `vship_beside` when `feeds_vship` is true
-// and the device supports sharing (including CVVDP only if `cvvdp_joins`),
-// leaving the original Vship tasks on standby in case VRAM limits eject them.
+// Moves Vship, Vulkan engine, and structural metrics into a shared host pass
+// (`gpu_vmaf` or `engine_lane`) when `feeds_vship` is true, leaving the original
+// tasks on standby in case VRAM limits eject them or runtime fallback is needed.
 std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
-                                         int height, bool deep = true, bool share_engine = false);
+                                         int height, bool deep = true, bool share_engine = false,
+                                         int bit_depth = 8, bool share_structural = false);
 
 // CVVDP rounds to the nearest second and needs temporal context.
 bool vmafs_pass_has_cvvdps_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& test);

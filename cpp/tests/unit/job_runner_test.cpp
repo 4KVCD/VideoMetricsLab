@@ -2475,5 +2475,38 @@ TEST(JobRunner, CpuMetricsTheGpuMayTakeAreNamedSo) {
     EXPECT_EQ(cpu_metrics_text({"vmaf_hdr", "psnr"}, gpu, false), "HDR VMAF, PSNR");
 }
 
+// A standby CPU fallback task (e.g. structural metrics dropped from a GPU pass) must
+// still run when every initially-active task belongs to the GPU pool.
+TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
+    VmafJob job = job_of({MetricTask{TaskKind::gpu_vmaf, {"vmaf"}}});
+    job.metric_keys.push_back("3ssim");
+    job.tasks[0].metric_keys.push_back("3ssim");
+    job.tasks[0].structural_beside = {"3ssim"};
+    job.tasks[0].feeds_vship = true;
+    MetricTask fallback{TaskKind::perceptual_cpu, {}};
+    fallback.stands_by_for = {"3ssim"};
+    job.tasks.push_back(fallback);
+    const std::vector<VmafJob> jobs{job};
+    std::vector<std::vector<std::string>> perceptual_asked;
+    Reported reported;
+    run_jobs(
+        jobs, reported.events(),
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            // Return VMAF without 3ssim so JobRun wakes the standby CPU fallback task.
+            return result_with({{"vmaf", {0, 1}}}, "version=vmaf_v0.6.1");
+        },
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
+            const CancelToken&) {
+            perceptual_asked.push_back(keys);
+            return output_with({{"3ssim", {0, 1}}});
+        },
+        true, gpu_pass_capacity, CancelToken());
+
+    EXPECT_EQ(perceptual_asked, (std::vector<std::vector<std::string>>{{"3ssim"}}));
+    ASSERT_EQ(reported.finished.size(), 1u);
+    EXPECT_TRUE(reported.finished.at(0).has_metric("vmaf"));
+    EXPECT_TRUE(reported.finished.at(0).has_metric("3ssim"));
+}
+
 }  // namespace
 }  // namespace vml

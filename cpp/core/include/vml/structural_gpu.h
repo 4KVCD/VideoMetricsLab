@@ -29,6 +29,7 @@ public:
     std::optional<StructuralScores> push(const void* source, const void* test);
     void bind(GpuFrameStream& a, GpuFrameStream& b, bool share_slots = false);
     std::optional<StructuralScores> push_planes(int source, int test);
+    std::optional<StructuralScores> push_yuv(const StructuralYuv& source, const StructuralYuv& test);
     std::optional<StructuralScores> drain();
     StructuralScores score(const void* source, const void* test);
 

@@ -408,10 +408,14 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     if (plan.vship) {
         vship = {plan.vship->keys, plan.vship->cvvdp, {}};
     }
+    StructuralWish structural;
+    if (plan.structural) {
+        structural = {plan.structural->keys, plan.structural->on_gpu, {}};
+    }
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
     const RunFrames run{pair.environment, pair.source, pair.distorted, pair.crops.first, pair.crops.second,
                         plan.width,       plan.height, plan.bit_depth, request.at("total_frames").get<long long>(),
-                        decoding,         cancel,      std::nullopt,   &vship};
+                        decoding,         cancel,      std::nullopt,   &vship,           &structural};
     const ParsedScores scores = score_plan(run, pair.options, plan, send_child_progress, send_child_status);
     std::ofstream file(folder / scores_file, std::ios::binary);
     file.write(reinterpret_cast<const char*>(scores.frame.data()),
@@ -439,6 +443,9 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
                           {"exact", exact}};
     if (plan.vship) {
         result["vship"] = perceptual_output_json(vship.output, folder);
+    }
+    if (plan.structural) {
+        result["structural"] = perceptual_output_json(structural.output, folder);
     }
     return result;
 }
@@ -578,9 +585,10 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
 
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
     VshipWish vship{options.vship_beside, options.cvvdp_beside, {}};
+    StructuralWish structural{options.structural_beside, options.structural_on_gpu, {}};
     const RunFrames run{environment, source,         distorted, source_crop, distorted_crop, width,
                         height,      depth,          decoded_frames, decoding, cancel,         engine,
-                        &vship};
+                        &vship,      &structural};
     std::optional<RunScores> scores = score_fitting(run, options, model, on_progress, on_status);
     for (const ParsedScores& part : scores->parts) {
         if (part.order.empty() && !part.failed.empty()) {
@@ -624,7 +632,15 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
         if (!vship.output.metrics.has(key)) {
             const std::string* why = failure_of(vship.output.failures, key);
             result.metric_failures[key] =
-                why != nullptr ? *why : "VMAF was not calculated in a pass that could take it";
+                why != nullptr ? *why : "The primary pass could not share decoded frames with it";
+        }
+    }
+    result.metric_results.add_all(structural.output.metrics);
+    for (const std::string& key : structural.keys) {
+        if (!structural.output.metrics.has(key)) {
+            const std::string* why = failure_of(structural.output.failures, key);
+            result.metric_failures[key] =
+                why != nullptr ? *why : "The primary pass could not share decoded frames with it";
         }
     }
     count_scored_frames(result, scores->parts, options.n_subsample);

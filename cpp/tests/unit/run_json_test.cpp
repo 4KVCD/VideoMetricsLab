@@ -39,13 +39,14 @@ auto fields_of(const VmafOptions& options) {
                  range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu, ciede2000_on_gpu,
                  ms_ssim_on_gpu, structural_on_gpu, psnr_on_gpu, ssim_on_gpu, xpsnr_on_gpu, psnr_hvs_on_gpu,
                  vship_build, crop_mode, manual_source_crop, manual_test_crop, resample_test,
-                 range_seeks, vship_beside, cvvdp_beside, leads, source_lead_near, test_lead_near] = options;
+                 range_seeks, vship_beside, cvvdp_beside, structural_beside, leads, source_lead_near, test_lead_near] = options;
     return std::tie(model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                     scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
                     range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu,
                     ciede2000_on_gpu, ms_ssim_on_gpu, structural_on_gpu, psnr_on_gpu, ssim_on_gpu, xpsnr_on_gpu,
                     psnr_hvs_on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop,
-                    resample_test, range_seeks, vship_beside, cvvdp_beside, leads, source_lead_near, test_lead_near);
+                    resample_test, range_seeks, vship_beside, cvvdp_beside, structural_beside, leads, source_lead_near,
+                    test_lead_near);
 }
 
 // `check` of each field of the two, with its place in fields_of, for a failure to name it by.
@@ -178,6 +179,7 @@ TEST(RunJson, APassIsToldEveryOption) {
     options.range_seeks.source = RangeSeek{};
     options.vship_beside = {"ssimulacra2"};
     options.cvvdp_beside.resize_to_display = true;
+    options.structural_beside = {"3ssim"};
     options.leads = {5, 7};
     options.source_lead_near = 1.5;
     options.test_lead_near = 2.5;
@@ -187,6 +189,7 @@ TEST(RunJson, APassIsToldEveryOption) {
     told.range_seeks = {};  // each process proves its own, as it hands the videos to FFmpeg
     told.vship_beside.clear();  // a wish for the run; the pass is told what it became (GpuPlan::vship)
     told.cvvdp_beside = {};
+    told.structural_beside.clear();
     expect_same_fields(options_from(options_json(options)), told);
     for (const RangeUnit unit : {RangeUnit::milliseconds, RangeUnit::seconds}) {
         options.range_unit = told.range_unit = unit;

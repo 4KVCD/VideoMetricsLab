@@ -18,7 +18,8 @@
 
 namespace vml {
 
-struct VshipWork;  // vship_beside.h
+struct VshipWork;       // vship_beside.h
+struct StructuralWork;  // structural_beside.h
 
 // Non-owning input bundle for an in-app decoded scoring pass (all referenced
 // objects must outlive the pass).
@@ -40,7 +41,8 @@ struct PairRequest {
     std::function<void()> on_vvdec_opening;  // invoked before vvdec-vulkan opens
     std::function<void(long long, long long)> on_progress;
     const CancelToken& cancel;
-    VshipWork* vship = nullptr;  // optional VshipBeside state sharing this pass
+    VshipWork* vship = nullptr;            // optional VshipBeside state sharing this pass
+    StructuralWork* structural = nullptr;  // optional StructuralBeside state sharing this pass
 };
 
 // Throws GpuDecodeUnavailableError if source and distorted have mismatched

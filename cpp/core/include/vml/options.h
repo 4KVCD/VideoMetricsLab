@@ -142,9 +142,10 @@ struct VmafOptions {
     std::optional<ResampleTarget> resample_test;
     // Internal: verified range seeks populated by the runner.
     RangeSeeks range_seeks;
-    // Internal: Vship metrics piggybacking on GPU VMAF's decode pass (not in requested_metrics()).
+    // Internal: Vship / structural metrics piggybacking on a shared decode pass (not in requested_metrics()).
     std::vector<std::string> vship_beside;
     CvvdpSettings cvvdp_beside;  // CVVDP display model for `vship_beside`
+    std::vector<std::string> structural_beside;
     // Exact leading frames skipped per video (part of ComparisonRecipe when non-zero).
     Leads leads{};
     // Approximate lead times (seconds) used to center content alignment search

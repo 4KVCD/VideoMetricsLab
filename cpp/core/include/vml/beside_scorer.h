@@ -17,8 +17,9 @@
 
 namespace vml {
 
-struct PairRequest;  // pair_pass.h
-class VshipBeside;   // vship_beside.h
+struct PairRequest;      // pair_pass.h
+class VshipBeside;       // vship_beside.h
+class StructuralBeside;  // structural_beside.h
 
 // Bundles optional CpuScorer, HdrScorer, and VshipBeside scorers to share a
 // primary pass's decoded frames (sampling every `n_subsample`-th pair).
@@ -35,6 +36,8 @@ public:
 
     // Attaches a VshipBeside scorer (its results go to VshipWork, not finish()).
     void join(std::unique_ptr<VshipBeside> vship);
+    // Attaches a StructuralBeside scorer (its results go to StructuralWork, not finish()).
+    void join(std::unique_ptr<StructuralBeside> structural);
 
     std::size_t frame_bytes() const override;
     void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
@@ -70,6 +73,7 @@ private:
     std::optional<CpuScorer> cpu_;
     std::unique_ptr<HdrScorer> hdr_;
     std::unique_ptr<VshipBeside> vship_;
+    std::unique_ptr<StructuralBeside> structural_;
     void add_beside_gpu(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot,
                         const std::function<void()>& alongside);
     std::unique_ptr<SideThread> side_;  // declared last so it joins before destroying scorers
@@ -82,6 +86,10 @@ void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int 
 // Attaches VshipBeside to `scorer` (creating `scorer` if needed) when `pair.vship` is set.
 void start_vship_beside(std::optional<BesideScorer>& scorer, const PairRequest& pair, GpuFrameStream& reference,
                         GpuFrameStream& test, bool in_memory);
+
+// Attaches StructuralBeside to `scorer` (creating `scorer` if needed) when `pair.structural` is set.
+void start_structural_beside(std::optional<BesideScorer>& scorer, const PairRequest& pair, GpuFrameStream& reference,
+                             GpuFrameStream& test, bool in_memory);
 
 // Appends finalized `beside` scores into `scores`, verifying matching frame counts.
 void add_beside(PairScores& scores, std::optional<BesideScorer>& beside);
