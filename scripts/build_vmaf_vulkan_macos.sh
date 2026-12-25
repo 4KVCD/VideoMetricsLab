@@ -2,7 +2,7 @@
 # Builds libvmaf-fast's Vulkan VMAF engine for macOS (arm64),
 # vmaf_vulkan.dylib, into resources/tools/vmaf_vulkan beside Windows'
 # vmaf_vulkan.dll: VMAF v0.6.1, VMAF NEG, VMAF v1's and HDR VMAF's features,
-# CIEDE2000 and CAMBI on the GPU, on MoltenVK through the loader build_vship_macos.sh bundles in tools/vulkan
+# PSNR, SSIM, XPSNR, PSNR-HVS-M, MS-SSIM, CIEDE2000 and CAMBI on the GPU, on MoltenVK through the loader build_vship_macos.sh bundles in tools/vulkan
 # (the library's rpath, @loader_path/../vulkan). libvmaf-fast's own script,
 # from the commit pins.json has for the Mac, builds it.
 #
