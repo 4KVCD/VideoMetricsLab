@@ -93,14 +93,13 @@ struct BoundShare {
 };
 thread_local BoundShare bound_share;
 
-// Prefer the exact Windows adapter. With an older engine or no LUID,
-// use the lowest free-memory reading among namesakes as before.
+// Prefer the exact Windows adapter. Without its LUID, use the lowest
+// free-memory reading among namesakes.
 std::optional<std::uint64_t> free_of_all_programs(const VulkanDevice& device) {
     constexpr std::uint32_t discrete = 2;
     std::optional<std::uint64_t> least;
     if (device.kind == discrete) {
-        const auto query = vulkan_engine().device_luid;
-        if (const auto luid = query ? query(device.index) : 0) {
+        if (const std::uint64_t luid = vulkan_engine().device_luid(device.index)) {
             // A failed query must not substitute another card's memory.
             return platform::gpu_free_memory(luid);
         }

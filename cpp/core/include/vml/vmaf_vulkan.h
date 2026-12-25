@@ -52,7 +52,7 @@ struct VulkanEngine {
     platform::DynamicLibrary library;
     int (*device)(int index, char* name, int name_bytes, std::uint32_t* vendor, std::uint32_t* type,
                   std::uint32_t* flags);
-    std::uint64_t (*device_luid)(int index);  // Optional until macos_vmaf_vulkan_commit moves past 7a33707a.
+    std::uint64_t (*device_luid)(int index);  // the Windows adapter, 0 where the driver names none
     int (*create)(VulkanContext** out, int device, int width, int height, int bit_depth, int flags);
     void (*destroy)(VulkanContext* context);
     const char* (*error)();
