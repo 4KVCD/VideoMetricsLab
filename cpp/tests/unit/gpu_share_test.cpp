@@ -371,6 +371,16 @@ TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     EXPECT_EQ(no_vmaf_shared[0].structural_beside, Keys{"3ssim"});
     EXPECT_TRUE(no_vmaf_shared[1].stands_by());
     EXPECT_TRUE(no_vmaf_shared[2].stands_by());
+    // Joining a pass of CPU metrics alone, a GPU metric needs as much GPU memory as in a pass of its own.
+    MetricTask cpu_host{TaskKind::ffmpeg, {"psnr"}};
+    cpu_host.hosts_side_scorers = true;
+    MetricTask gpu_structural = structural;
+    gpu_structural.gpu_planned = {"3ssim"};
+    gpu_structural.gpu_cost = gpu_task_cost(false, {"3ssim"}, 1920, 1080, false, 0, true);
+    const auto light_host =
+        merge_shared_passes({cpu_host, gpu_structural}, true, false, 1920, 1080, true, true, 10, true);
+    EXPECT_TRUE(light_host[1].stands_by());
+    EXPECT_EQ(light_host[0].gpu_cost.memory_mb, gpu_structural.gpu_cost.memory_mb);
 }
 
 TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {

@@ -29,6 +29,7 @@
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
+#include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/options.h"
@@ -97,9 +98,12 @@ std::string took_since(std::chrono::steady_clock::time_point started) {
 // Arranges a job's tasks for scheduling and estimates their GPU memory cost at the planned resolution.
 std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together, int gpu_capacity) {
     std::pair<int, int> size{job.source_info.width, job.source_info.height};
+    bool share_structural = false;
     try {
         size = planned_size(job.source_info, job.distorted_info, job.options)
                    .value_or(analysis_dimensions(job.source_info, job.distorted_info, job.options));
+        share_structural = job.share_decode && structural_can_share(job.metric_keys, job.source_info,
+                                                                    job.distorted_info, job.options);
     } catch (const std::exception&) {
         // Resolution not yet known; fall back to source dimensions.
     }
@@ -111,10 +115,10 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     // One decoder feeding two libraries is still one task. The Vulkan engine lane and structural
     // metrics share decoded frames on integrated GPUs too.
     const bool parallel = gpu_capacity != gpu_pass_alone;
-    const bool no_xpsnr_sub = job.options.n_subsample == 1 || !contains(job.metric_keys, "xpsnr");
-    const bool share_engine = job.share_decode && no_xpsnr_sub;
-    const bool share_structural = job.share_decode && no_xpsnr_sub;
-    const bool can_share_vship = (parallel || job.gpu_answers.shares_when_serial) && no_xpsnr_sub;
+    const bool can_share_vship = parallel || job.gpu_answers.shares_when_serial;
+    // With frames skipped, XPSNR and the lane's other metrics with it score more frames than VMAF's pass does.
+    const bool share_engine =
+        job.share_decode && (job.options.n_subsample == 1 || !contains(job.metric_keys, "xpsnr"));
     std::vector<MetricTask> tasks =
         merge_shared_passes(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
                          can_share_vship, cvvdp_joins, width, height, deep, share_engine, depth, share_structural);

@@ -234,6 +234,9 @@ void insert_hdr_key(RunScores& scores, const ParsedScores& scored) {
     (on_gpu ? scores.gpu_keys : scores.cpu_keys).insert("vmaf_hdr");
 }
 
+// Whether a pass is still to score `wish`: something was asked, and no part of the run has answered it.
+bool still_wanted(const SideWish* wish) { return wish != nullptr && !wish->keys.empty() && !wish->answered(); }
+
 // Builds the Vship side-pass attachment for a Vulkan GPU plan, or records why `wish` was refused.
 std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const CancelToken& cancel) {
     const auto [device, why] = detect_vship_device(VshipBuild::fast, cancel);
@@ -270,11 +273,10 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     if (std::any_of(gpu.begin(), gpu.end(), [](const auto& entry) { return entry.first == "vmaf_v1"; })) {
         plan.speed_on_cpu = !speed_on_gpu(run.cancel);
     }
-    if (run.vship != nullptr && !run.vship->keys.empty() && !run.vship->answered()) {
+    if (still_wanted(run.vship)) {
         plan.vship = vship_part(*run.vship, plan, run.cancel);
     }
-    if (run.structural != nullptr && !run.structural->keys.empty() && !run.structural->answered() &&
-        plan.backend == PlanRoute::vulkan && plan.bit_depth <= 10) {
+    if (still_wanted(run.structural) && plan.backend == PlanRoute::vulkan && plan.bit_depth <= 10) {
         plan.structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
     }
     return plan;
@@ -312,15 +314,13 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
             plan->cpu.gpu = place.device;
         }
     }
-    if (run.vship != nullptr && !run.vship->keys.empty() && !run.vship->answered() && plan->cpu.gpu &&
-        plan->bit_depth <= 10) {
+    if (still_wanted(run.vship) && plan->cpu.gpu && plan->bit_depth <= 10) {
         GpuPlan vship_host = *plan;
         vship_host.backend = PlanRoute::vulkan;
         vship_host.device = *plan->cpu.gpu;
         plan->vship = vship_part(*run.vship, vship_host, run.cancel);
     }
-    if (run.structural != nullptr && !run.structural->keys.empty() && !run.structural->answered() &&
-        plan->bit_depth <= 10) {
+    if (still_wanted(run.structural) && plan->bit_depth <= 10) {
         plan->structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
     }
     return plan;
@@ -626,13 +626,13 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         logger.error(std::string("HDR VMAF failed: ") + error.what());
         return std::string("HDR VMAF failed: ") + error.what();
     }
-    if (plan.hdr.gpu && run.vship != nullptr && !run.vship->refused() && run.depth <= 10) {
+    if (still_wanted(run.vship) && plan.hdr.gpu && run.depth <= 10) {
         GpuPlan vship_host = plan;
         vship_host.backend = PlanRoute::vulkan;
         vship_host.device = *plan.hdr.gpu;
         plan.vship = vship_part(*run.vship, vship_host, run.cancel);
     }
-    if (run.structural != nullptr && !run.structural->refused() && run.depth <= 10) {
+    if (still_wanted(run.structural) && run.depth <= 10) {
         plan.structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
     }
     return plan;
@@ -676,10 +676,12 @@ ParsedScores score_hdr(const RunFrames& run, const VmafOptions& options,
     }
 }
 
-// Attempts to share one decode pass between HDR VMAF and the run's other metrics
+// Attempts to share one decode pass between HDR VMAF and `others`, the rest of the metrics in `options`
 // (attached to the GPU pass if present, or to HDR VMAF's pass with CPU metrics beside).
+// The pass itself takes `options`: HDR VMAF needs the frames around a range, which others alone may not (run_range).
 // Returns nullopt if sharing is incompatible or fails non-fatally so they run sequentially.
-std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOptions& others, const std::string& model,
+std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOptions& options, const VmafOptions& others,
+                                          const std::string& model,
                                           const GpuPlan& hdr, const ProgressCallback& on_progress,
                                           const StatusCallback& on_status) {
     const std::vector<std::string> requested = others.requested_metrics();
@@ -715,8 +717,8 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
     }
     try {
         log_hdr_vmaf(hdr);
-        ParsedScores scored = gpu ? score_on_gpu(run, others, plan, on_progress, on_status)
-                                  : score_cpu_plan(run, others, plan, on_progress, on_status);
+        ParsedScores scored = gpu ? score_on_gpu(run, options, plan, on_progress, on_status)
+                                  : score_cpu_plan(run, options, plan, on_progress, on_status);
         RunScores scores;
         if (cpu) {
             scores.parts.push_back(take_metrics(scored, plan_keys(*cpu)));
@@ -828,7 +830,7 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
     }
     std::optional<RunScores> scores;
     if (with_others && hdr && std::holds_alternative<GpuPlan>(*hdr)) {
-        scores = score_hdr_beside(run, others, model, std::get<GpuPlan>(*hdr), on_progress, on_status);
+        scores = score_hdr_beside(run, scored, others, model, std::get<GpuPlan>(*hdr), on_progress, on_status);
     }
     const bool hdr_apart = hdr && !scores;
     PartsInSequence passes(on_progress, (with_others ? 1 : 0) + (hdr_apart ? 1 : 0));

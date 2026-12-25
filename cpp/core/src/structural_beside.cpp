@@ -57,33 +57,17 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
     if (work_.keys.empty()) {
         return;
     }
-    if (bit_depth_ > 10) {
-        throw std::runtime_error("structural metrics share native decoding up to 10 bits");
-    }
-    if (pair.source.pix_fmt != pair.distorted.pix_fmt) {
-        throw std::runtime_error("mixed bit-depth structural metrics use their own native pass");
-    }
-    if (pair.range.start > 0 && step_ > 1) {
-        throw std::runtime_error("ranged subsampled structural metrics use their own pass");
+    if (const auto refusal = shared_pass_refusal(work_.keys, pair.source, pair.distorted, pair.range.start, step_)) {
+        throw std::runtime_error(*refusal);
     }
     const Size size{width_, height_};
-    if (!native_structural_size(size)) {
+    if (!native_structural_size(size) || content_size(pair.source, pair.source_crop) != size ||
+        content_size(pair.distorted, pair.distorted_crop) != size) {
         throw std::runtime_error("picture dimensions require FFmpeg structural path");
     }
     const auto [source_read, distorted_read] = with_shared_colours(pair.source, pair.distorted);
     const std::optional<VideoColour> source_colour = colour_of(source_read);
     const std::optional<VideoColour> distorted_colour = colour_of(distorted_read);
-    if (!source_colour || !distorted_colour) {
-        throw std::runtime_error("unsupported color tags for structural metrics");
-    }
-    if (!native_structural_video(pair.source, *source_colour, pair.source_crop, size) ||
-        !native_structural_video(pair.distorted, *distorted_colour, pair.distorted_crop, size)) {
-        throw std::runtime_error("video format requires standalone structural pass");
-    }
-    if (!pu21_takes(work_.keys, *source_colour, *distorted_colour)) {
-        throw std::runtime_error(pu21_refusal);
-    }
-
     config_ = structural_options(work_.keys, *source_colour, *distorted_colour);
     const bool wide = bit_depth_ > 8;
     packed_ = PackedFrame(width_, height_, bit_depth_);

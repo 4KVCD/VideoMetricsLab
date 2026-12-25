@@ -36,6 +36,11 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
 bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                  const DecodingCapabilities& capabilities);
 
+// Returns true if those of `keys` that are 3-SSIM or HDR metrics can be scored from the pictures of another metric's
+// pass. The pass refuses the same videos (StructuralBeside), but by then it is too late to run both side by side.
+bool structural_can_share(const std::vector<std::string>& keys, const VideoInfo& source, const VideoInfo& test,
+                          const VmafOptions& options);
+
 // Returns true if `key` offloads to the Vulkan engine whenever VMAF runs on it
 // (CAMBI, CIEDE2000, MS-SSIM, MS-SSIM YUV, VMAF YUV U/V, and HDR VMAF features).
 bool follows_vulkan_engine(std::string_view key);

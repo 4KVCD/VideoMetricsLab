@@ -31,6 +31,12 @@ bool native_structural_size(const Size& size);
 bool native_structural_video(const VideoInfo& info, const VideoColour& colour, const std::optional<CropBox>& crop,
                              const Size& size);
 
+// Why the kernels cannot score these videos from the pictures of another metric's pass; nullopt where they can, if the
+// size suits them too. `first_frame` is the first one scored. The planner asks this as well (structural_can_share), so
+// that metrics that need their own pass get it at once, not after the other one has ended.
+std::optional<std::string> shared_pass_refusal(const std::vector<std::string>& keys, const VideoInfo& source,
+                                               const VideoInfo& distorted, long long first_frame, int step);
+
 // A video's pictures as the kernels take them, before any is decoded. `wide`: two bytes per sample.
 StructuralYuv structural_picture(const VideoColour& colour, bool wide);
 // Points `picture` at decoded planes, the brightness alone where `luma_only`.

@@ -37,6 +37,7 @@
 #include "vml/gpu_decoders.h"
 #include "vml/isolated.h"
 #include "vml/libvmaf_cpu.h"
+#include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/direct_metrics.h"
 #include "vml/platform/this_process.h"
@@ -1852,6 +1853,68 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     ASSERT_EQ(planned.size(), 1u);
     EXPECT_EQ(planned[0].kind, TaskKind::ffmpeg);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"vmaf_neg"});
+}
+
+// With frames skipped, XPSNR's pass scores every frame: SSIMULACRA2 and 3-SSIM still share GPU VMAF's decode, which
+// skips frames for each metric, but not a pass that XPSNR is in.
+TEST(JobRunner, WithFramesSkippedOnlyXpsnrsPassHostsNoOtherMetrics) {
+    const VideoInfo source = full_hd("reference.mkv");
+    const VideoInfo test = full_hd("encode.mkv");
+    const MetricBackends backends;
+    const MetricResultSet saved;
+    const auto hosts = [&](const std::vector<std::string>& keys, int subsample) {
+        VmafOptions options;
+        options.n_subsample = subsample;
+        const std::vector<MetricTask> tasks = plan_tasks({.source = source,
+                                                          .test = test,
+                                                          .options = options,
+                                                          .metric_keys = keys,
+                                                          .metric_backends = backends,
+                                                          .saved = saved,
+                                                          .share_decode = true,
+                                                          .gpu = {.engine = EnginePlace{true, 0}, .vship_beside = true},
+                                                          .share_side_scorers = true});
+        return std::ranges::any_of(tasks, &MetricTask::hosts_side_scorers);
+    };
+    EXPECT_TRUE(hosts({"vmaf", "xpsnr", "ssimulacra2", "3ssim"}, 3));
+    EXPECT_FALSE(hosts({"xpsnr", "ssimulacra2", "3ssim"}, 3));
+    EXPECT_TRUE(hosts({"xpsnr", "ssimulacra2", "3ssim"}, 1));
+    EXPECT_TRUE(hosts({"psnr", "ssimulacra2", "3ssim"}, 3));
+}
+
+// 3-SSIM reads both videos as decoded, so PSNR's pass, which has one bit depth for both, hosts it only where the videos
+// have the same. The planner must know: 3-SSIM would otherwise start only after PSNR's pass has turned it down.
+TEST(JobRunner, OnlyVideosThatSuitItShareAPassWithThreeSsim) {
+    const std::vector<std::string> keys{"psnr", "3ssim"};
+    const VideoInfo source = full_hd("reference.mkv");
+    const VideoInfo test = full_hd("encode.mkv");
+    const VideoInfo deep = full_hd("encode10.mkv", "yuv420p10le");
+    const MetricBackends backends;
+    const MetricResultSet saved;
+    const auto hosts = [&](const VideoInfo& other) {
+        const VmafOptions options;
+        const std::vector<MetricTask> tasks = plan_tasks({.source = source,
+                                                          .test = other,
+                                                          .options = options,
+                                                          .metric_keys = keys,
+                                                          .metric_backends = backends,
+                                                          .saved = saved,
+                                                          .share_decode = true,
+                                                          .gpu = {.engine = EnginePlace{true, 0}},
+                                                          .share_side_scorers = true});
+        return std::ranges::any_of(tasks, &MetricTask::hosts_side_scorers);
+    };
+    EXPECT_TRUE(hosts(test));
+    EXPECT_FALSE(hosts(deep));
+
+    VmafOptions skipping;
+    skipping.n_subsample = 3;
+    EXPECT_TRUE(structural_can_share(keys, source, test, skipping));
+    skipping.set_compared_range({60, 120, RangeUnit::frames});
+    EXPECT_FALSE(structural_can_share(keys, source, test, skipping));
+    VmafOptions smaller;
+    smaller.resample_test = resample_target_of_width(1280);
+    EXPECT_FALSE(structural_can_share(keys, source, test, smaller));
 }
 
 // VMAF YUV is planned as VMAF's U and V, on the CPU in a task of their own

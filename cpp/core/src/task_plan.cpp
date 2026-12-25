@@ -25,6 +25,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
 #include "vml/libvmaf_cpu.h"
+#include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/python_text.h"
@@ -535,11 +536,20 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
                std::ranges::all_of(metric_keys, [depth](const std::string& key) { return can_share_decode(key, depth); });
     };
     const bool vship_fits = inputs.gpu.vship_beside && all_share(vship.metric_keys);
-    const bool structural_fits = all_share(structural.metric_keys);
+    const bool structural_fits = all_share(structural.metric_keys) &&
+                                 structural_can_share(inputs.metric_keys, inputs.source, inputs.test, inputs.options);
+    // XPSNR scores every frame, and with it its whole pass: one that skips frames for the others hosts none of them.
+    // GPU VMAF's pass skips frames for each metric by itself.
+    const auto scores_every_frame = [&inputs](const MetricTask& task) {
+        return inputs.options.n_subsample > 1 && contains(task.metric_keys, "xpsnr");
+    };
     if (!gpu.metric_keys.empty()) {
         gpu.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || !engines.metric_keys.empty() || structural_fits);
     } else if (!engines.metric_keys.empty()) {
-        engines.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || structural_fits);
+        engines.hosts_side_scorers =
+            inputs.share_side_scorers && !scores_every_frame(engines) && (vship_fits || structural_fits);
+    } else if (scores_every_frame(ffmpeg)) {
+        ffmpeg.hosts_side_scorers = false;
     } else if (ffmpeg.reserve_hdr && inputs.share_side_scorers && (vship_fits || structural_fits)) {
         ffmpeg.hosts_side_scorers = true;
     } else if (!ffmpeg.metric_keys.empty() && !ffmpeg.heavy_cpu && structural_fits && inputs.share_decode) {
@@ -640,8 +650,9 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
         };
         const auto structural = std::ranges::find_if(tasks, is_structural_task);
         if (structural != tasks.end()) {
-            structural->memory_beside_mb =
-                structural->gpu_cost.memory_mb > 0 ? std::max(0, structural->gpu_cost.memory_mb - base_mb) : 0;
+            // A pass of CPU metrics alone counts no GPU memory yet, so the first GPU metrics bring the base with them.
+            const int counted_mb = cost.memory_mb > 0 ? base_mb : 0;
+            structural->memory_beside_mb = std::max(0, structural->gpu_cost.memory_mb - counted_mb);
             structural->stands_by_for = std::exchange(structural->metric_keys, {});
             append(host->structural_beside, structural->stands_by_for);
             append(host->metric_keys, structural->stands_by_for);

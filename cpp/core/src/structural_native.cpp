@@ -39,6 +39,19 @@ bool pu21_takes(const std::vector<std::string>& keys, const VideoColour& source,
            (primaries == bt2020 || primaries == p3_d65 || primaries == bt709);
 }
 
+namespace {
+
+// native_structural_video() but for the size.
+bool native_structural_format(const VideoInfo& info, const VideoColour& colour) {
+    return !info.marked_interlaced() && !info.resample_via &&
+           (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
+           (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
+            info.chroma_location == "unspecified") &&
+           (colour.matrix == 9 || colour.matrix == 1 || colour.matrix == 5 || colour.matrix == 6);
+}
+
+}  // namespace
+
 bool native_structural_size(const Size& size) {
     const auto [width, height] = size;
     return width % 8 == 0 && height % 2 == 0 && height >= 16;
@@ -46,11 +59,30 @@ bool native_structural_size(const Size& size) {
 
 bool native_structural_video(const VideoInfo& info, const VideoColour& colour, const std::optional<CropBox>& crop,
                              const Size& size) {
-    return content_size(info, crop) == size && !info.marked_interlaced() && !info.resample_via &&
-           (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
-           (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
-            info.chroma_location == "unspecified") &&
-           (colour.matrix == 9 || colour.matrix == 1 || colour.matrix == 5 || colour.matrix == 6);
+    return content_size(info, crop) == size && native_structural_format(info, colour);
+}
+
+std::optional<std::string> shared_pass_refusal(const std::vector<std::string>& keys, const VideoInfo& source,
+                                               const VideoInfo& distorted, long long first_frame, int step) {
+    if (source.pix_fmt != distorted.pix_fmt) {
+        return "mixed bit-depth structural metrics use their own native pass";
+    }
+    if (first_frame > 0 && step > 1) {
+        return "ranged subsampled structural metrics use their own pass";
+    }
+    const auto [source_read, distorted_read] = with_shared_colours(source, distorted);
+    const std::optional<VideoColour> source_colour = colour_of(source_read);
+    const std::optional<VideoColour> distorted_colour = colour_of(distorted_read);
+    if (!source_colour || !distorted_colour) {
+        return "unsupported color tags for structural metrics";
+    }
+    if (!native_structural_format(source, *source_colour) || !native_structural_format(distorted, *distorted_colour)) {
+        return "video format requires standalone structural pass";
+    }
+    if (!pu21_takes(keys, *source_colour, *distorted_colour)) {
+        return pu21_refusal;
+    }
+    return std::nullopt;
 }
 
 StructuralYuv structural_picture(const VideoColour& colour, bool wide) {
