@@ -72,7 +72,7 @@ struct VideoSettings {
     VideoInfo test;
     VmafOptions options;
     std::vector<std::string> metrics;  // requested metric keys in order
-    PerceptualBackends perceptual_backends;
+    MetricBackends metric_backends;
     CvvdpSettings cvvdp;
 };
 

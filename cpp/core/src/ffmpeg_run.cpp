@@ -442,10 +442,10 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
                           {"features_on_gpu", scores.features_on_gpu},
                           {"exact", exact}};
     if (plan.vship) {
-        result["vship"] = perceptual_output_json(vship.output, folder, "vship.bin");
+        result["vship"] = direct_output_json(vship.output, folder, "vship.bin");
     }
     if (plan.structural) {
-        result["structural"] = perceptual_output_json(structural.output, folder, "structural.bin");
+        result["structural"] = direct_output_json(structural.output, folder, "structural.bin");
     }
     return result;
 }
@@ -551,7 +551,7 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
         // Bundled libvmaf on GPU (CUDA or Vulkan). VMAF v1, HDR VMAF, GPU-side
         // CPU metrics (CIEDE2000/CAMBI/MS-SSIM), and chroma VMAF always use Vulkan.
         const bool v1_engine = key == "vmaf_v1" || key == "vmaf_hdr";
-        const bool engine_metric = engine_takes_cpu_metric(key);
+        const bool engine_metric = vulkan_engine_supports(key);
         const PlanRoute backend = v1_engine || engine_metric || is_chroma_vmaf(key) ? PlanRoute::vulkan : gpu_backend;
         provenance.implementation = "libvmaf/" + std::string(plan_route_text(backend));
         provenance.compute_backend = "gpu";

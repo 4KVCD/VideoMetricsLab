@@ -46,7 +46,7 @@ enum class MetricScorer {
     libvmaf_only,       // in-app libvmaf CPU only
     libvmaf_or_engine,  // in-app libvmaf CPU or Vulkan engine (gpu_metrics_of); FFmpeg if has_own_ffmpeg_filter
     vship_or_cpu,       // Vship GPU or built-in CPU engines
-    structural_cpu,    // RGB48 input, built-in CPU SIMD kernels
+    structural,    // RGB48 input, built-in CPU SIMD kernels
     vship_only,         // Vship GPU only
 };
 

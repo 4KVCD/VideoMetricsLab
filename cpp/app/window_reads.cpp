@@ -71,7 +71,7 @@ void look_up_row(const SavedScoresLookup& lookup, const QString& path, const Loo
         }
     }};
     if (auto found = load_result(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
-                                 request.perceptual_backends, query.supplemental, query.not_from_other_recipes,
+                                 request.metric_backends, query.supplemental, query.not_from_other_recipes,
                                  &stream_reads);
         found && answers.saved_found) {
         post([call = answers.saved_found, found = SavedScoresFound{path, std::move(found->first), token}] {

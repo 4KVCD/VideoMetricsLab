@@ -25,7 +25,7 @@
 #include "vml/memory_fit.h"
 #include "vml/options.h"
 #include "vml/pair_scorer.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/temp_files.h"
 #include "vml/video.h"
@@ -93,7 +93,7 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
 // Once refused or scored, subsequent split passes won't retry them.
 struct SideWish {
     std::vector<std::string> keys;
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
 
     bool refused() const { return !output.failures.empty(); }
     // Whether a part of the run has scored them, or said why not: another part (halve_metrics) does not ask again.

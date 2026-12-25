@@ -10,7 +10,7 @@
 #include "vml/append.h"
 #include "vml/hardware_decoding.h"
 #include "vml/metrics.h"
-#include "vml/perceptual_cpu.h"
+#include "vml/direct_builtin.h"
 #include "vml/run_errors.h"
 #include "vml/threads.h"
 
@@ -29,14 +29,14 @@ long long pair_frames(const VmafOptions& options, const VideoInfo& source, const
 // ------------------------------------------------------------------- Task execution
 
 // Returns per-metric refusal reasons for any metric in `keys` exceeding `device`'s resolution cap.
-PerceptualFailures size_refusals(const PerceptualRequest& request, const std::vector<std::string>& keys,
+MetricFailures size_refusals(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                  const VshipDevice& device, const std::optional<CropBox>& source_crop,
                                  const std::optional<CropBox>& distorted_crop) {
     const std::pair<int, int> size =
         vship_scaled_sizes(request.source, request.distorted, request.options.scale_direction, source_crop,
                            distorted_crop)
             .first;
-    PerceptualFailures refused;
+    MetricFailures refused;
     for (const std::string& key : keys) {
         // Check CVVDP against its display-resized resolution so 1080p on a 4K display
         // still respects Intel's GPU pixel limit.
@@ -58,8 +58,8 @@ namespace {
 // Executes one task's Vship metrics across one or more passes, with solo retries on shared failure.
 class VshipTask {
 public:
-    VshipTask(const PerceptualRequest& request, const std::vector<std::string>& keys, const VshipDevice& device,
-              const CropPair& crops, bool together, const PerceptualHooks& hooks, const CancelToken& cancel,
+    VshipTask(const DirectMetricRequest& request, const std::vector<std::string>& keys, const VshipDevice& device,
+              const CropPair& crops, bool together, const DirectTaskHooks& hooks, const CancelToken& cancel,
               VshipBuild build, const PassMaker& make_pass)
         : request_(with_resample_test_video(request, crops.first)),
           keys_(keys),
@@ -72,8 +72,8 @@ public:
           build_(build),
           make_pass_(make_pass) {}
 
-    PerceptualTaskOutput run() {
-        const PerceptualFailures refused = refused_for_size();
+    DirectTaskOutput run() {
+        const MetricFailures refused = refused_for_size();
         if (!refused.empty()) {
             return run_without(refused);
         }
@@ -81,12 +81,12 @@ public:
     }
 
 private:
-    PerceptualFailures refused_for_size() const {
+    MetricFailures refused_for_size() const {
         return size_refusals(request_, keys_, device_, source_crop_, distorted_crop_);
     }
 
     // Runs remaining metrics not in `refused`, attaching the refusal reasons to the final result or error.
-    PerceptualTaskOutput run_without(const PerceptualFailures& refused) {
+    DirectTaskOutput run_without(const MetricFailures& refused) {
         for (const auto& [key, reason] : refused) {
             logger.warning(std::string(metric_definition(key).label) + " not started: " + reason);
         }
@@ -99,13 +99,13 @@ private:
         if (keys.empty()) {
             throw VshipPassesFailedError(refused.front().second, refused);
         }
-        PerceptualTaskOutput output;
+        DirectTaskOutput output;
         try {
             output = run_vship_task(request_, keys, device_, {source_crop_, distorted_crop_}, together_, hooks_,
                                     cancel_, build_, make_pass_);
         } catch (const VshipPassesFailedError& error) {
             // Merge refused metrics' reasons with the failures from the remaining metrics.
-            PerceptualFailures reasons = error.failures();
+            MetricFailures reasons = error.failures();
             for (const auto& [key, reason] : refused) {
                 set_failure(reasons, key, reason);
             }
@@ -114,7 +114,7 @@ private:
             if (ends_the_run(error)) {
                 throw;
             }
-            PerceptualFailures reasons;
+            MetricFailures reasons;
             for (const std::string& key : keys) {
                 set_failure(reasons, key, error.what());
             }
@@ -129,7 +129,7 @@ private:
         return output;
     }
 
-    PerceptualTaskOutput run_pass(const std::vector<std::string>& keys, const ProgressCallback& progress) const {
+    DirectTaskOutput run_pass(const std::vector<std::string>& keys, const ProgressCallback& progress) const {
         const PassPlan plan{keys,
                             device_,
                             source_crop_,
@@ -147,7 +147,7 @@ private:
 
     // Runs grouped passes from vship_passes(), then retries any metric that failed in a shared
     // pass in its own solo pass (shared passes save decodes but use more VRAM).
-    PerceptualTaskOutput run_passes() {
+    DirectTaskOutput run_passes() {
         const std::vector<std::vector<std::string>> passes =
             vship_passes(keys_, request_.options.n_subsample, together_);
         run_groups(passes, 0, static_cast<int>(passes.size()));
@@ -170,7 +170,7 @@ private:
             }
             throw VshipPassesFailedError(message_of(errors_.front()), failures_);
         }
-        return PerceptualTaskOutput{metrics_, source_crop_, distorted_crop_, frames_, failures_};
+        return DirectTaskOutput{metrics_, source_crop_, distorted_crop_, frames_, failures_};
     }
 
     // Retries metrics that failed in a shared pass one-by-one, numbered after `passes_before`.
@@ -218,7 +218,7 @@ private:
                 }
                 progress = pass_progress(reached_.size() - 1, done, count - number);
             }
-            PerceptualTaskOutput output;
+            DirectTaskOutput output;
             try {
                 output = run_pass(group, progress);
             } catch (const std::exception& error) {
@@ -256,18 +256,18 @@ private:
         };
     }
 
-    const PerceptualRequest request_;
+    const DirectMetricRequest request_;
     std::vector<std::string> keys_;
     const VshipDevice& device_;
     std::optional<CropBox> source_crop_;
     std::optional<CropBox> distorted_crop_;
     bool together_;
-    const PerceptualHooks& hooks_;
+    const DirectTaskHooks& hooks_;
     const CancelToken& cancel_;
     VshipBuild build_;
     const PassMaker& make_pass_;
     MetricResultSet metrics_;
-    PerceptualFailures failures_;
+    MetricFailures failures_;
     std::vector<std::exception_ptr> errors_;
     long long frames_ = 0;
     std::vector<long long> reached_;
@@ -275,17 +275,21 @@ private:
 
 }  // namespace
 
-PerceptualTaskOutput vship_parts::run_vship_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+DirectTaskOutput vship_parts::run_vship_task(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                                  const VshipDevice& device, const CropPair& crops, bool together,
-                                                 const PerceptualHooks& hooks, const CancelToken& cancel,
+                                                 const DirectTaskHooks& hooks, const CancelToken& cancel,
                                                  VshipBuild build, const PassMaker& make_pass) {
     return VshipTask(request, keys, device, crops, together, hooks, cancel, build, make_pass).run();
 }
 
 // ----------------------------------------------------------------- Public API
 
-bool is_perceptual_metric(std::string_view key) {
-    return scorer_of(key) == MetricScorer::structural_cpu || scorer_of(key) == MetricScorer::vship_or_cpu || is_vship_only(key);
+bool is_vship_metric(std::string_view key) {
+    return scorer_of(key) == MetricScorer::vship_or_cpu || is_vship_only(key);
+}
+
+bool is_direct_metric(std::string_view key) {
+    return scorer_of(key) == MetricScorer::structural || is_vship_metric(key);
 }
 
 bool is_vship_only(std::string_view key) { return scorer_of(key) == MetricScorer::vship_only; }
@@ -321,7 +325,7 @@ std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string
     // Group metrics sharing the same subsampling step, preserving order of first appearance.
     std::vector<int> steps;
     for (const std::string& key : keys) {
-        const int step = perceptual_step(key, n_subsample);
+        const int step = metric_subsample_step(key, n_subsample);
         const auto at = std::find(steps.begin(), steps.end(), step);
         if (at == steps.end()) {
             steps.push_back(step);
@@ -333,33 +337,33 @@ std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string
     return passes;
 }
 
-PerceptualRoutes app_perceptual_routes() {
-    PerceptualRoutes routes;
+DirectTaskRoutes app_direct_routes() {
+    DirectTaskRoutes routes;
     routes.find_gpu = [](VshipBuild build, const CancelToken& cancel) {
         forget_failed_vship_probe();
         return detect_vship_device(build, cancel);
     };
     routes.gpu_check_failed = vship_check_failed;
-    routes.find_crops = [](const PerceptualRequest& request, const StatusCallback& on_status,
+    routes.find_crops = [](const DirectMetricRequest& request, const StatusCallback& on_status,
                            const CancelToken& cancel) {
-        return perceptual_crops(request, on_status, cancel);
+        return direct_metric_crops(request, on_status, cancel);
     };
-    routes.run_gpu = [](const PerceptualRequest& request, const std::vector<std::string>& keys,
-                        const VshipDevice& device, const CropPair& crops, bool together, const PerceptualHooks& hooks,
+    routes.run_gpu = [](const DirectMetricRequest& request, const std::vector<std::string>& keys,
+                        const VshipDevice& device, const CropPair& crops, bool together, const DirectTaskHooks& hooks,
                         const CancelToken& cancel) {
         return run_vship_task(request, keys, device, crops, together, hooks, cancel, device.build);
     };
     if (vship_build_bundled(VshipBuild::stock)) {
-        routes.run_vship51 = [](const PerceptualRequest& request, const std::vector<std::string>& keys,
+        routes.run_vship51 = [](const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                 const VshipDevice& device, const CropPair& crops, bool together,
-                                const PerceptualHooks& hooks, const CancelToken& cancel) {
+                                const DirectTaskHooks& hooks, const CancelToken& cancel) {
             return run_vship_task(request, keys, device, crops, together, hooks, cancel, VshipBuild::stock);
         };
     }
-    routes.run_cpu = [](const PerceptualRequest& request, const std::vector<std::string>& keys,
+    routes.run_cpu = [](const DirectMetricRequest& request, const std::vector<std::string>& keys,
                         const std::optional<CropPair>& crops, const ProgressCallback& on_progress,
                         const StatusCallback& on_status, const CancelToken& cancel) {
-        return run_cpu_perceptual_task(request, keys, crops, on_progress, on_status, cancel);
+        return run_direct_builtin_task(request, keys, crops, on_progress, on_status, cancel);
     };
     return routes;
 }

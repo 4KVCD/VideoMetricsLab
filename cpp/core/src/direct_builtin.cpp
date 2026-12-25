@@ -1,4 +1,4 @@
-#include "vml/perceptual_cpu.h"
+#include "vml/direct_builtin.h"
 
 #include <nlohmann/json.hpp>
 
@@ -284,7 +284,7 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
     const std::size_t task_cores = std::max(1u, cores);
     // Structural kernels parallelize across frames, with no internal thread pool.
     const bool structural = !metrics.empty() && std::ranges::all_of(metrics, [](const auto& key) {
-        return scorer_of(key) == MetricScorer::structural_cpu;
+        return scorer_of(key) == MetricScorer::structural;
     });
     const auto sharing = [task_cores, structural](std::size_t workers) {
         return InAppSchedule{workers, structural ? 1 : task_cores / workers};
@@ -316,7 +316,7 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
             std::size_t bytes = columns * rows * in_app_picture_bytes_per_pixel;
             bool accounted = false;
             for (const std::string& metric : metrics) {
-                if (scorer_of(metric) == MetricScorer::structural_cpu) {
+                if (scorer_of(metric) == MetricScorer::structural) {
                     if (!accounted) {
                         const auto has = [&](std::string_view k) {
                             return std::ranges::find(metrics, k) != metrics.end();
@@ -454,13 +454,13 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
 namespace {
 
 // Returns the shared subsampling step for `keys`, or throws if they differ.
-int common_step(const PerceptualRequest& request, const std::vector<std::string>& keys) {
+int common_step(const DirectMetricRequest& request, const std::vector<std::string>& keys) {
     std::set<int> steps;
     for (const std::string& key : keys) {
         steps.insert(request.step_of(key));
     }
     if (steps.size() != 1) {
-        throw PerceptualRunError("Perceptual metrics in one task must use the same frame coverage.");
+        throw DirectRunError("Perceptual metrics in one task must use the same frame coverage.");
     }
     return *steps.begin();
 }
@@ -473,7 +473,7 @@ std::string colour_tags_text(const VideoInfo& video) {
 }
 
 // Resolves color spaces for both videos (borrowing tags from the peer when untagged).
-// Throws PerceptualRunError if either video has unsupported color tags, matching Vship.
+// Throws DirectRunError if either video has unsupported color tags, matching Vship.
 std::pair<VideoColour, VideoColour> scored_colours(const VideoInfo& source, const VideoInfo& distorted) {
     const auto [source_read, distorted_read] = with_shared_colours(source, distorted);
     const std::optional<VideoColour> source_colour = colour_of(source_read);
@@ -487,7 +487,7 @@ std::pair<VideoColour, VideoColour> scored_colours(const VideoInfo& source, cons
     std::string refused;
     if (!source_colour) refused = named(source, source_read);
     if (!distorted_colour) refused += (refused.empty() ? "" : " and ") + named(distorted, distorted_read);
-    throw PerceptualRunError("SSIMULACRA2 and Butteraugli do not support the colors of " + refused + ".");
+    throw DirectRunError("SSIMULACRA2 and Butteraugli do not support the colors of " + refused + ".");
 }
 
 // ------------------------------------------------- In-process CPU scoring
@@ -636,7 +636,7 @@ private:
                 keep_structural(book_, scoring_.keys, completed++, *last);
         }
         if (completed != handed_)
-            throw PerceptualRunError("Incomplete structural GPU scores");
+            throw DirectRunError("Incomplete structural GPU scores");
     }
 
     void work() {
@@ -742,7 +742,7 @@ private:
 
 // Runs the two FFmpeg extraction commands and scores all pairs in-process.
 // Retries once on transient Windows pipe write refusal (refused_frame_write).
-// Throws Cancelled, VideoSizeChanged, or PerceptualRunError.
+// Throws Cancelled, VideoSizeChanged, or DirectRunError.
 std::vector<std::vector<double>> score_in_app(
     const InAppScoring& scoring,
     const std::function<std::vector<std::vector<std::string>>(const std::string&, const std::string&)>& make_commands,
@@ -762,7 +762,7 @@ std::vector<std::vector<double>> score_in_app(
                 commands, videos, [&pairs](std::size_t command) { return pairs.take_descriptors(command); },
                 [&pairs](std::size_t command) { return pairs.closed_by_app(command); }, 0, nullptr, cancel, folder);
         } catch (const platform::ProcessError& error) {
-            throw PerceptualRunError(std::string("FFmpeg could not be started: ") + error.what());
+            throw DirectRunError(std::string("FFmpeg could not be started: ") + error.what());
         }
         const bool succeeded = outcome.exit_code == 0;
         const std::exception_ptr stream_error = pairs.finish(succeeded);
@@ -783,14 +783,14 @@ std::vector<std::vector<double>> score_in_app(
                 continue;
             }
             // Ignore truncated pipe frames when FFmpeg itself failed.
-            throw PerceptualRunError("FFmpeg could not prepare lossless perceptual-metric frames.", ffmpeg_errors());
+            throw DirectRunError("FFmpeg could not prepare lossless perceptual-metric frames.", ffmpeg_errors());
         }
         if (stream_error) {
-            throw PerceptualRunError("FFmpeg's frames could not be read: " + message_of(stream_error),
+            throw DirectRunError("FFmpeg's frames could not be read: " + message_of(stream_error),
                                      ffmpeg_errors());
         }
         if (pairs.pairs() == 0) {
-            throw PerceptualRunError("FFmpeg produced no frame pairs for perceptual metrics.", ffmpeg_errors());
+            throw DirectRunError("FFmpeg produced no frame pairs for perceptual metrics.", ffmpeg_errors());
         }
         return book->take();
     }
@@ -836,7 +836,7 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
             parameters[std::string(score_identity::cpu_resample_via)] =
                 nlohmann::json::array({resample_via->first, resample_via->second}).dump();
         }
-        const bool structural = scorer_of(key) == MetricScorer::structural_cpu;
+        const bool structural = scorer_of(key) == MetricScorer::structural;
         if (structural) {
             const auto format = key == "3ssim" ? (native ? "Y" : "gray16le") : (native ? "YUV420" : "rgb48le");
             parameters["intermediate"] = nlohmann::json(format).dump();
@@ -846,7 +846,7 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
                                     structural ? version : std::string(in_app_scoring_version),
                                     gpu ? "gpu" : "cpu",
                                     gpu          ? score_identity::structural_gpu(key)
-                                    : structural ? score_identity::structural_cpu(key)
+                                    : structural ? score_identity::structural(key)
                                                  : score_identity::libjxl_cpu(key),
                                     std::move(parameters),
                                     build_stamp()};
@@ -1069,14 +1069,14 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
             b.release(held);
         }
         if (completed != count)
-            throw PerceptualRunError("Incomplete structural plane scores");
+            throw DirectRunError("Incomplete structural plane scores");
         return book.take();
     }
     return {};
 }
 
 // Runs a CPU perceptual task in-process using pre-resolved `crops` and optional `gpu_feed`.
-PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                     const CropPair& crops, HardwareDecoding gpu_feed,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
                                     const CancelToken& cancel) {
@@ -1097,7 +1097,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         }
     }
     const bool structural_only =
-        std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural_cpu; });
+        std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural; });
     const bool use_vulkan = options.structural_on_gpu && structural_only;
     const bool borrow = structural_only && !use_vulkan;
     const auto* progress_text = use_vulkan ? "Calculating perceptual metrics on the GPU as frames are extracted"
@@ -1154,7 +1154,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
             const auto second = software ? std::optional(std::string(software_decoder))
                                          : gpu_feed_decoder(distorted, gpu_feed.distorted);
             if (!first || !second)
-                throw PerceptualRunError("No matching in-app decoder");
+                throw DirectRunError("No matching in-app decoder");
             const auto workers =
                 use_vulkan ? std::size_t{1}
                            : std::min<std::size_t>(
@@ -1169,7 +1169,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                 const auto y = static_cast<std::size_t>(width) * height * (info.pix_fmt == "yuv420p" ? 1 : 2);
                 const auto bytes = config.luma_only() ? y : y + y / 2;
                 if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
-                    throw PerceptualRunError("Unexpected native plane layout");
+                    throw DirectRunError("Unexpected native plane layout");
                 auto stream = std::make_unique<GpuFrameStream>(
                     info, plan, 0,
                     two_slots  ? 2
@@ -1277,7 +1277,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
                 };
                 try {
                     // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
-                    const TempFolder folder = TempFolder::make<PerceptualRunError>(
+                    const TempFolder folder = TempFolder::make<DirectRunError>(
                         "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
                     by_pair = score_in_app(
                         scoring,
@@ -1328,12 +1328,12 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     MetricResultSet results =
         cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via, use_vulkan, native);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
-    return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
+    return DirectTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
 
 // Selects which videos in a CPU perceptual pass should be decoded via GPU feeds (grain_feed.h).
 // Re-evaluated per pass so a GPU decoder distrusted by an earlier pass is not reused.
-HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallback& on_status) {
+HardwareDecoding gpu_feeds(const DirectMetricRequest& request, const StatusCallback& on_status) {
     const VideoInfo& source = request.source;
     const VideoInfo& distorted = request.distorted;
     // Let FFmpeg decode resolution tests and mid-stream resolution changes directly.
@@ -1360,7 +1360,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
 }
 
 // Serializes a "cpu-perceptual" isolated child request (gpu_feed already decided by gpu_feeds()).
-nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vector<std::string>& keys,
+nlohmann::json cpu_task_request(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                 const CropPair& crops, const HardwareDecoding& gpu_feed) {
     nlohmann::json text = pair_json(request.environment, request.source, request.distorted, request.options, crops);
     text["backends"] = request.backends;
@@ -1371,11 +1371,11 @@ nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vec
 
 // Runs score_cpu_task() in an isolated child process so engine crashes only fail this task,
 // and pause/cancel cleanly control the child and its FFmpeg processes together.
-PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, const std::vector<std::string>& keys,
+DirectTaskOutput score_cpu_task_apart(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                           const CropPair& crops, const HardwareDecoding& gpu_feed,
                                           const ProgressCallback& on_progress,
                                           const StatusCallback& on_status, const CancelToken& cancel) {
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
     // Child handles vvdec-vulkan feed failures internally (VvdecFeedFailed).
     bool vvdec_used = false;
     try {
@@ -1384,7 +1384,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
             [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
             cancel,
             [&](const nlohmann::json& result, const std::filesystem::path& folder) {
-                output = perceptual_output_from(result, folder);
+                output = direct_output_from(result, folder);
             },
             // Request cooperative stop on cancel when the child holds a GPU decoder.
             decodes_on_gpu(gpu_feed, request.source, request.distorted,
@@ -1393,20 +1393,20 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
                 : ChildGpu::none);
     } catch (const IsolatedCrashError& error) {
         logger.error(join(keys, " and ") + " on the CPU failed: " + error.what());
-        throw PerceptualRunError(error.what());
-    } catch (const PerceptualRunError&) {
-        throw;  // preserve child's PerceptualRunError / ComparisonCutShortError with FFmpeg stderr
+        throw DirectRunError(error.what());
+    } catch (const DirectRunError&) {
+        throw;  // preserve child's DirectRunError / ComparisonCutShortError with FFmpeg stderr
     } catch (const std::runtime_error& error) {
         if (ends_the_run(error)) {
             throw;  // preserve run-ending exceptions reconstructed by run_isolated()
         }
-        throw PerceptualRunError(error.what());  // wrap other child runtime errors
+        throw DirectRunError(error.what());  // wrap other child runtime errors
     }
     return output;
 }
 
 // After an allocation failure in a shared task, retry each metric on its own.
-PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, const std::vector<std::string>& keys,
+DirectTaskOutput score_cpu_task_fitting(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                             const CropPair& crops, const ProgressCallback& on_progress,
                                             const StatusCallback& on_status, const CancelToken& cancel) {
     const auto score = [&](const std::vector<std::string>& some, const ProgressCallback& progress) {
@@ -1429,7 +1429,7 @@ PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, co
         }
     }
     PartsInSequence passes(on_progress, static_cast<int>(keys.size()));
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
     for (const auto& key : keys) {
         const auto part = score({key}, passes.next());
         output.metrics.add_all(part.metrics);
@@ -1440,11 +1440,11 @@ PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, co
 
 }  // namespace
 
-PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                              const std::optional<CropPair>& crops, const ProgressCallback& on_progress,
                                              const StatusCallback& on_status, const CancelToken& cancel) {
     if (keys.empty() || std::any_of(keys.begin(), keys.end(), [](const std::string& key) {
-            return key != "ssimulacra2" && key != "butteraugli" && scorer_of(key) != MetricScorer::structural_cpu;
+            return key != "ssimulacra2" && key != "butteraugli" && scorer_of(key) != MetricScorer::structural;
         })) {
         throw std::invalid_argument("unknown CPU perceptual metric");
     }
@@ -1455,22 +1455,22 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
     if (std::ranges::any_of(keys, [](const auto& key) { return key.starts_with("hdr_"); })) {
         if (source.transfer != 16 || test.transfer != 16 || source.primaries != test.primaries ||
             (source.primaries != 9 && source.primaries != 12 && source.primaries != 1)) {
-            throw PerceptualRunError("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
+            throw DirectRunError("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
         }
     }
     if (!request.options.structural_on_gpu &&
-        std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural_cpu; })) {
+        std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural; })) {
         logger.info(std::string("Structural CPU SIMD: ") + structural_target());
     }
-    const CropPair found = crops ? *crops : perceptual_crops(request, on_status, cancel);
+    const CropPair found = crops ? *crops : direct_metric_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
     if (request.options.structural_on_gpu) {
         std::vector<std::string> gpu, cpu;
         for (const auto& key : keys)
-            (scorer_of(key) == MetricScorer::structural_cpu ? gpu : cpu).push_back(key);
+            (scorer_of(key) == MetricScorer::structural ? gpu : cpu).push_back(key);
         if (!gpu.empty()) {
             PartsInSequence passes(on_progress, cpu.empty() ? 1 : 2);
-            PerceptualTaskOutput result;
+            DirectTaskOutput result;
             try {
                 result = score_cpu_task_fitting(request, gpu, found, passes.next(), on_status, cancel);
             } catch (const std::exception& e) {
@@ -1492,19 +1492,19 @@ PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, c
     return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);
 }
 
-nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::filesystem::path& folder) {
+nlohmann::json direct_builtin_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const PassPair pair = pair_from(request);
-    const PerceptualRequest perceptual{.environment = pair.environment,
+    const DirectMetricRequest perceptual{.environment = pair.environment,
                                        .source = pair.source,
                                        .distorted = pair.distorted,
                                        .options = pair.options,
-                                       .backends = request.at("backends").get<PerceptualBackends>(),
+                                       .backends = request.at("backends").get<MetricBackends>(),
                                        .cvvdp = {}};
-    const PerceptualTaskOutput output = score_cpu_task(
+    const DirectTaskOutput output = score_cpu_task(
         perceptual, request.at("keys").get<std::vector<std::string>>(), pair.crops,
         decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
         isolated_stop_token());  // cooperative stop token when GPU decoding, else parent terminates child
-    return perceptual_output_json(output, folder);
+    return direct_output_json(output, folder);
 }
 
 }  // namespace vml

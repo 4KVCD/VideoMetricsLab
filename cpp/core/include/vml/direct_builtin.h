@@ -18,7 +18,7 @@
 #include "vml/butteraugli.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 
 namespace vml {
 
@@ -75,13 +75,13 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<std::vector<std::string>>& source_fed = {}, bool gray = false);
 
 // Executes a CPU SSIMULACRA2/Butteraugli task (using pre-resolved `crops` or
-// detecting them). Throws Cancelled, ComparisonCutShortError, PerceptualRunError, or CropDetectError.
-PerceptualTaskOutput run_cpu_perceptual_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+// detecting them). Throws Cancelled, ComparisonCutShortError, DirectRunError, or CropDetectError.
+DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                              const std::optional<CropPair>& crops,
                                              const ProgressCallback& on_progress, const StatusCallback& on_status,
                                              const CancelToken& cancel);
 
 // Isolated child-process entry point for task "cpu-perceptual".
-nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::filesystem::path& folder);
+nlohmann::json direct_builtin_task(const nlohmann::json& request, const std::filesystem::path& folder);
 
 }  // namespace vml

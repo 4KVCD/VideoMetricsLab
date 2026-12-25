@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "vml/colour.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 
 namespace vml {
 namespace {
@@ -84,7 +84,7 @@ TEST(CpuPairScorer, Ssimulacra2sScoreIsTheDecimalsItsToolPrints) {
         try {
             as_printed_by_ssimulacra2(score);
             ADD_FAILURE() << "no error";
-        } catch (const PerceptualRunError& error) {
+        } catch (const DirectRunError& error) {
             EXPECT_TRUE(std::string(error.what()).starts_with("ssimulacra2 did not produce a numeric score: "))
                 << error.what();
         }

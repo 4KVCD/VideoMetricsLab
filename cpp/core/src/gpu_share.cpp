@@ -176,7 +176,7 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
     }
     GpuCost cost;
     int memory_4k = (vship ? vship_process_mb : libvmaf_process_mb)[deep ? 1 : 0];
-    if (std::any_of(counted.begin(), counted.end(), engine_takes_cpu_metric)) {
+    if (std::any_of(counted.begin(), counted.end(), vulkan_engine_supports)) {
         memory_4k += shared_context_mb;
     }
     for (const std::string_view key : counted) {

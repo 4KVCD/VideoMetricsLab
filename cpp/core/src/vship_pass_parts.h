@@ -10,7 +10,7 @@
 
 #include "vml/cvvdp.h"
 #include "vml/frame_range.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/video.h"
 #include "vml/vship.h"
@@ -36,7 +36,7 @@ struct VideoPlan {
 
 // Plans decoding, scaling, pixel layout, and shared color/chroma metadata for [source, test].
 // Untagged chroma siting or color tags are borrowed from the other video (or guessed) and logged.
-std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const PassPlan& plan);
+std::array<VideoPlan, 2> plan_videos(const DirectMetricRequest& request, const PassPlan& plan);
 
 // Returns a refusal reason if Vship cannot score `video` bit-identically from VMAF's decoded
 // frames at `bit_depth`, or nullopt if compatible. VMAF passes widen 8-bit videos to 10-bit
@@ -61,7 +61,7 @@ struct PassFrames {
 
 // Computes decode/scoring frame ranges for `keys`. Throws VshipUnavailableError if metrics
 // in the same pass have different subsampling steps.
-PassFrames plan_frames(const PerceptualRequest& request, const std::vector<std::string>& keys);
+PassFrames plan_frames(const DirectMetricRequest& request, const std::vector<std::string>& keys);
 
 // Returns true if source frame `frame` is decoded and sampled by `frames`.
 bool takes_frame(const PassFrames& frames, long long frame);
@@ -84,7 +84,7 @@ struct PassScores {
 };
 
 // Converts raw PassScores into a MetricResultSet with provenance (`build_name`) and trimmed ranges.
-MetricResultSet pass_results(const PerceptualRequest& request, const PassPlan& plan, const PassFrames& frames,
+MetricResultSet pass_results(const DirectMetricRequest& request, const PassPlan& plan, const PassFrames& frames,
                              const std::string& build_name, const PassScores& scores);
 
 }  // namespace vml::vship_parts

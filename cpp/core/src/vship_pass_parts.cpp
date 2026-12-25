@@ -27,7 +27,7 @@ std::string score_id(VshipBuild build, const std::string& key) {
 // Builds CVVDP's SequenceMetricResult with per-second JODs. For ranged runs, discards
 // pre-range warm-up windows and truncates per-window JODs to float before pooling so ranged
 // runs match ranges sliced from a cached whole-video result.
-SequenceMetricResult cvvdp_result(const PerceptualRequest& request, const PassPlan& plan, const FrameRange& range,
+SequenceMetricResult cvvdp_result(const DirectMetricRequest& request, const PassPlan& plan, const FrameRange& range,
                                   const std::string& build_name, const PassScores::Cvvdp& scored) {
     std::vector<CvvdpWindow> windows;
     for (const CvvdpWindow& window : scored.windows) {
@@ -74,7 +74,7 @@ SequenceMetricResult cvvdp_result(const PerceptualRequest& request, const PassPl
 
 }  // namespace
 
-std::array<VideoPlan, 2> plan_videos(const PerceptualRequest& request, const PassPlan& plan) {
+std::array<VideoPlan, 2> plan_videos(const DirectMetricRequest& request, const PassPlan& plan) {
     const auto [source_size, distorted_size] = vship_scaled_sizes(
         request.source, request.distorted, request.options.scale_direction, plan.source_crop, plan.distorted_crop);
     const auto [source_siting, distorted_siting] =
@@ -140,7 +140,7 @@ VideoPlan in_vmaf_form(VideoPlan video, int bit_depth) {
     return video;
 }
 
-PassFrames plan_frames(const PerceptualRequest& request, const std::vector<std::string>& keys) {
+PassFrames plan_frames(const DirectMetricRequest& request, const std::vector<std::string>& keys) {
     PassFrames frames;
     frames.step = request.step_of(keys.front());
     if (std::ranges::any_of(keys, [&](const std::string& key) { return request.step_of(key) != frames.step; })) {
@@ -171,7 +171,7 @@ std::pair<long long, long long> pairs_in_range(const PassFrames& frames, long lo
     return {first, std::max(first, last)};
 }
 
-MetricResultSet pass_results(const PerceptualRequest& request, const PassPlan& plan, const PassFrames& frames,
+MetricResultSet pass_results(const DirectMetricRequest& request, const PassPlan& plan, const PassFrames& frames,
                              const std::string& build_name, const PassScores& scores) {
     const auto [first, last] = pairs_in_range(frames, scores.pairs);
     std::vector<int> frame_numbers;

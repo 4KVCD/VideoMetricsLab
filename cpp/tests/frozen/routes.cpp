@@ -1,6 +1,6 @@
 // Temporary: the route recorder. It writes down, for a set of comparisons, where every metric is scored and exactly
 // what each pass is asked for, so that work on the code between the two can show it changed neither. It runs the app's
-// own run_vmaf, run_resample_test and run_perceptual_task with itself in three places: as the program the passes run
+// own run_vmaf, run_resample_test and run_direct_metric_task with itself in three places: as the program the passes run
 // in, as FFmpeg and as the GPU's checks. Nothing is decoded or scored: no video and no scoring lock is needed.
 //
 //   cmake --build cpp/build/windows --config Release --parallel --target vml_routes     (in no ordinary build)
@@ -45,7 +45,7 @@
 #include "vml/isolated.h"
 #include "vml/job_runner.h"
 #include "vml/metrics.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/console.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
@@ -346,12 +346,12 @@ RunEnvironment this_environment() {
 }
 
 void note_plan(const std::string& name, const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-               const Words& keys, const PerceptualBackends& backends, bool share_decode) {
+               const Words& keys, const MetricBackends& backends, bool share_decode) {
     const std::vector<MetricTask> tasks = plan_tasks({.source = source,
                                                       .test = test,
                                                       .options = options,
                                                       .metric_keys = keys,
-                                                      .perceptual_backends = backends,
+                                                      .metric_backends = backends,
                                                       .saved = {},
                                                       .share_decode = share_decode,
                                                       .gpu = plan_gpu_answers(options, keys, backends)});
@@ -430,14 +430,14 @@ void record_plans() {
 void record_perceptual(const RunEnvironment& environment) {
     struct Choice {
         std::string name;
-        PerceptualBackends backends;
-        std::function<void(PerceptualRequest&)> differs = [](PerceptualRequest&) {};
+        MetricBackends backends;
+        std::function<void(DirectMetricRequest&)> differs = [](DirectMetricRequest&) {};
     };
     const std::vector<Choice> choices{
         {"Vship's metrics", {}},
         {"Vship's metrics, SSIMULACRA2 on the CPU", {{"ssimulacra2", Device::cpu}}},
         {"Vship's metrics of a 4K reference against 1080p, cut by hand, of every 2nd frame of a range", {},
-         [](PerceptualRequest& request) {
+         [](DirectMetricRequest& request) {
              request.source.width = 3840;
              request.source.height = 2160;
              request.options.crop_mode = CropMode::manual;
@@ -450,7 +450,7 @@ void record_perceptual(const RunEnvironment& environment) {
     for (const Choice& choice : choices) {
         for (const bool together : {false, true}) {
             const std::string name = choice.name + (together ? ", in one pass" : "");
-            PerceptualRequest request;
+            DirectMetricRequest request;
             request.environment = environment;
             request.source = usual_video(name, "reference.mkv");
             request.distorted = usual_video(name, "test.mkv");
@@ -460,10 +460,10 @@ void record_perceptual(const RunEnvironment& environment) {
             record(
                 name,
                 [&] {
-                    return run_perceptual_task(request, {"ssimulacra2", "butteraugli", "cvvdp"}, together, {},
+                    return run_direct_metric_task(request, {"ssimulacra2", "butteraugli", "cvvdp"}, together, {},
                                                CancelToken());
                 },
-                [](const PerceptualTaskOutput& output) {
+                [](const DirectTaskOutput& output) {
                     for (const auto& [key, why] : output.failures) {
                         note("    = " + key + " failed: " + why);
                     }

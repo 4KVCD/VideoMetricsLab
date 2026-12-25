@@ -24,7 +24,7 @@ struct VmafJob {
     std::optional<std::filesystem::path> result_distorted_path;
     std::vector<std::string> metric_keys;  // requested metric keys
     std::vector<MetricTask> tasks;         // planned execution tasks (plan_tasks())
-    PerceptualBackends perceptual_backends;
+    MetricBackends metric_backends;
     CvvdpSettings cvvdp;  // display configuration for CVVDP
     // Optional cached result and scores to reuse; newly computed scores overwrite
     // cached ones, and cached_result serves as the base when all FFmpeg/GPU VMAF metrics are cached.
@@ -35,7 +35,7 @@ struct VmafJob {
     // Planning inputs preserved in case tasks must be re-planned (e.g. black-bar mismatch).
     bool share_decode = false;
     GpuAnswers gpu_answers;
-    bool share_vship = false;
+    bool share_side_scorers = false;
 };
 
 }  // namespace vml

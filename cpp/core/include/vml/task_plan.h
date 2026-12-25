@@ -32,9 +32,9 @@ struct MetricTask {
     // Subset of GPU task's `metric_keys` (PSNR, SSIM, XPSNR, HDR VMAF) computed
     // alongside GPU VMAF from the same decode (`share_decode`).
     std::vector<std::string> cpu_beside{};
-    // Vship metrics piggybacking on a shared decode pass (share_vmafs_pass()).
+    // Vship metrics piggybacking on a shared decode pass (merge_shared_passes()).
     std::vector<std::string> vship_beside{};
-    // Structural metrics (3-SSIM, HDR PU21) piggybacking on a shared decode pass (share_vmafs_pass()).
+    // Structural metrics (3-SSIM, HDR PU21) piggybacking on a shared decode pass (merge_shared_passes()).
     std::vector<std::string> structural_beside{};
     // For standby Vship and Vulkan tasks: metrics delegated to VMAF's pass.
     // Remains unqueued until VMAF's task finishes, then runs only leftovers.
@@ -42,7 +42,7 @@ struct MetricTask {
     int memory_beside_mb = 0;  // GPU VRAM required for these metrics inside VMAF's pass
     bool stands_by() const { return !stands_by_for.empty(); }
     // True if this GPU VMAF task can also feed Vship metrics in-process.
-    bool feeds_vship = false;
+    bool hosts_side_scorers = false;
     // True if VMAF/NEG/v1 ran on CPU, keeping dependent metrics (CAMBI, CIEDE2000,
     // VMAF YUV U/V, HDR VMAF features) on CPU across split tasks as well.
     bool vmaf_on_cpu = false;
@@ -62,13 +62,13 @@ struct MetricTask {
     bool reserve_hdr = false;
 
     // Native GPU task kinds. Mixed FFmpeg tasks can also reserve GPU memory.
-    bool on_gpu() const { return kind == TaskKind::gpu_vmaf || kind == TaskKind::perceptual; }
+    bool on_gpu() const { return kind == TaskKind::gpu_vmaf || kind == TaskKind::vship_gpu; }
 
     // Even without a main VMAF pass, HDR and chroma scoring can use Vulkan.
     bool reserves_gpu() const { return on_gpu() || engine_lane || reserve_hdr || !gpu_planned.empty(); }
 
     // True for SSIMULACRA2, Butteraugli, or CVVDP tasks.
-    bool perceptual() const { return kind == TaskKind::perceptual || kind == TaskKind::perceptual_cpu; }
+    bool is_direct() const { return kind == TaskKind::vship_gpu || kind == TaskKind::direct_builtin; }
 };
 
 // Cached GPU preflight results used by plan_tasks(). Unset fields assume GPU
@@ -88,7 +88,7 @@ bool plan_asks_vulkan_engine(const VmafOptions& options, const std::vector<std::
 
 // Queries the cached GPU probe answers needed to plan `metric_keys` under gpu_probes_token().
 GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                            const PerceptualBackends& perceptual_backends);
+                            const MetricBackends& metric_backends);
 
 // Inputs to plan_tasks().
 struct PlanInputs {
@@ -96,11 +96,11 @@ struct PlanInputs {
     const VideoInfo& test;
     const VmafOptions& options;
     const std::vector<std::string>& metric_keys;
-    const PerceptualBackends& perceptual_backends;
+    const MetricBackends& metric_backends;
     const MetricResultSet& saved;
     bool share_decode = false;
     GpuAnswers gpu;
-    bool share_vship = false;  // enables MetricTask::feeds_vship (metric_places.h)
+    bool share_side_scorers = false;  // enables MetricTask::hosts_side_scorers (metric_places.h)
 };
 
 // Partitions `inputs.metric_keys` (excluding already-`saved` metrics) into
@@ -116,9 +116,9 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
                                           double fps = 0, bool deep = true);
 
 // Moves Vship, Vulkan engine, and structural metrics into a shared host pass
-// (`gpu_vmaf` or `engine_lane`) when `feeds_vship` is true, leaving the original
+// (`gpu_vmaf` or `engine_lane`) when `hosts_side_scorers` is true, leaving the original
 // tasks on standby in case VRAM limits eject them or runtime fallback is needed.
-std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
+std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
                                          int height, bool deep = true, bool share_engine = false,
                                          int bit_depth = 8, bool share_structural = false);
 

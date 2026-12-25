@@ -41,7 +41,7 @@ AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool wi
     const VideoInfo distorted = row_data.options.resample_test ? source : row_data.video_info.value_or(VideoInfo{});
     const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
     return analysis_request(row_data.options, with_their_planes ? with_planes(keys) : keys,
-                            automatic_perceptual_backends, row_data.cvvdp, source, distorted);
+                            automatic_metric_backends, row_data.cvvdp, source, distorted);
 }
 
 std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data, const ComparisonResult& shown) const {
@@ -49,7 +49,7 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
     // VideoInfo so cached crop records match).
     auto facts = std::make_shared<RunFacts>();
     facts->settings = VideoSettings{shown.source_info,           shown.distorted_info,          row_data.options,
-                                    metrics_.requested_metrics(row_data), automatic_perceptual_backends, row_data.cvvdp};
+                                    metrics_.requested_metrics(row_data), automatic_metric_backends, row_data.cvvdp};
     for (const std::string& key : facts->settings.metrics) {
         facts->metrics.emplace_back(key, shown.has_metric(key) ? MetricOutcome{metric_saved, ""}
                                                                : MetricOutcome{metric_not_run, "no saved score", "no_saved_score"});

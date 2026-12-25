@@ -30,7 +30,7 @@ constexpr std::array<std::string_view, 5> first_columns{"vmaf", "vmaf_neg", "psn
 // Omit HDR VMAF, in-app metrics, and per-plane metrics from CSV headers unless scored,
 // so standard exports keep their historical columns.
 bool scored_only_column(const MetricDefinition& metric) {
-    return metric.scorer == MetricScorer::structural_cpu || metric.key == "vmaf_hdr" || scored_in_app(metric.key) || metric.is_plane();
+    return metric.scorer == MetricScorer::structural || metric.key == "vmaf_hdr" || scored_in_app(metric.key) || metric.is_plane();
 }
 
 template <std::size_t N>

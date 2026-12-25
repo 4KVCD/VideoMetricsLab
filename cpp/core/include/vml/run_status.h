@@ -80,7 +80,7 @@ enum class StatusKind {
     gpu_vmaf_failed,
     // GPU perceptual metrics (SSIMULACRA2, Butteraugli, CVVDP) or Vship preflight failed;
     // falls back to stock Vship 5.1.2 or CPU within the same task.
-    gpu_perceptual_failed,
+    gpu_vship_failed,
     // Serialized as integer values across processes: append new values only at the end.
     // A GPU video decoder failed (distrust_gpu_decoding); propagates to the parent process.
     // Logged, not displayed as a UI step (JobRun::report_status).
@@ -130,7 +130,7 @@ std::pair<std::vector<std::string>, std::vector<std::string>> metrics_on_gpu_fro
 // True if `kind` indicates a GPU scoring or GPU decoding fallback recorded as a
 // fallback note in CLI output and the GUI video row.
 inline bool is_gpu_fallback(StatusKind kind) {
-    return kind == StatusKind::gpu_vmaf_failed || kind == StatusKind::gpu_perceptual_failed ||
+    return kind == StatusKind::gpu_vmaf_failed || kind == StatusKind::gpu_vship_failed ||
            kind == StatusKind::gpu_decoding_off;
 }
 

@@ -82,14 +82,14 @@ std::vector<std::string> gpu_metrics_of(const std::vector<std::string>& offered,
     return on_gpu;
 }
 
-bool engine_takes_cpu_metric(std::string_view key) {
+bool vulkan_engine_supports(std::string_view key) {
     return scorer_of(key) == MetricScorer::libvmaf_or_engine;
 }
 
 std::vector<std::string> kept_on_cpu_of(const std::vector<std::string>& keys, const VmafOptions& options) {
     std::vector<std::string> kept;
     std::copy_if(keys.begin(), keys.end(), std::back_inserter(kept), [&options](const std::string& key) {
-        return engine_takes_cpu_metric(key) && !options.on_gpu_chosen(key);
+        return vulkan_engine_supports(key) && !options.on_gpu_chosen(key);
     });
     return kept;
 }

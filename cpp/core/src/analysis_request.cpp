@@ -112,7 +112,7 @@ FrameCoverage frame_coverage(const std::string& key, const std::vector<std::stri
 }
 
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                                 const PerceptualBackends& perceptual_backends, const CvvdpSettings& cvvdp,
+                                 const MetricBackends& metric_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted) {
     AnalysisRequest request;
     // Manual leads with no explicit range score the overlapping span (pair_setup),
@@ -151,12 +151,12 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     request.recipe.distorted_profile = distorted.profile;
     request.recipe.test_rate = distorted.fps;
     request.recipe.test_raw = distorted.is_raw_stream();
-    request.perceptual_backends = automatic_perceptual_backends;
-    for (const auto& [key, backend] : perceptual_backends) {
-        if (!request.perceptual_backends.contains(key)) {
+    request.metric_backends = automatic_metric_backends;
+    for (const auto& [key, backend] : metric_backends) {
+        if (!request.metric_backends.contains(key)) {
             throw std::invalid_argument("Unknown perceptual metric backend setting: '" + key + "'");
         }
-        request.perceptual_backends[key] = backend;
+        request.metric_backends[key] = backend;
     }
     for (const std::string& key : metric_keys) {
         const MetricDefinition& definition = metric_definition(key);
@@ -170,8 +170,8 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
                 spec.parameters = cvvdp.parameters();
             }
             spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
-            if (definition.scorer == MetricScorer::structural_cpu) {
-                spec.implementation_compatibility_id = options.structural_on_gpu ? score_identity::structural_gpu(key) : score_identity::structural_cpu(key);
+            if (definition.scorer == MetricScorer::structural) {
+                spec.implementation_compatibility_id = options.structural_on_gpu ? score_identity::structural_gpu(key) : score_identity::structural(key);
             } else if (definition.scorer == MetricScorer::vship_only) {
                 spec.implementation_compatibility_id =
                     vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);

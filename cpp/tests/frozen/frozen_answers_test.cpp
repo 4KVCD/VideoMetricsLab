@@ -22,7 +22,7 @@
 #include "vml/libvmaf_cpu.h"
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/settings.h"
 #include "vml/settings_transfer.h"
 #include "vml/vship_run.h"
@@ -65,14 +65,14 @@ GpuAnswers check_crashed() {
 }
 
 std::string planned(const VideoInfo& source, const VmafOptions& options, const Keys& keys,
-                    const PerceptualBackends& backends, bool share_decode, const GpuAnswers& gpu) {
+                    const MetricBackends& backends, bool share_decode, const GpuAnswers& gpu) {
     VideoInfo test = source;
     test.path = "test.mkv";
     return frozen::plan_text(plan_tasks({.source = source,
                                          .test = test,
                                          .options = options,
                                          .metric_keys = keys,
-                                         .perceptual_backends = backends,
+                                         .metric_backends = backends,
                                          .saved = {},
                                          .share_decode = share_decode,
                                          .gpu = gpu}));
@@ -124,8 +124,8 @@ const std::map<std::string, std::function<Json(const std::string& key)>>& questi
         {"a VMAF model's score", [](const std::string& key) { return Json(is_vmaf_model_key(key)); }},
         {"by the app only", [](const std::string& key) { return Json(scored_in_app(key)); }},
         {"a CPU metric", [](const std::string& key) { return Json(is_cpu_metric(key)); }},
-        {"perceptual", [](const std::string& key) { return Json(is_perceptual_metric(key)); }},
-        {"the engine can take it", [](const std::string& key) { return Json(engine_takes_cpu_metric(key)); }},
+        {"perceptual", [](const std::string& key) { return Json(is_direct_metric(key)); }},
+        {"the engine can take it", [](const std::string& key) { return Json(vulkan_engine_supports(key)); }},
         {"goes where the engine is", [](const std::string& key) { return Json(follows_vulkan_engine(key)); }},
         {"GPU switch", [](const std::string& key) { return Json(gpu_switch(key)); }},
         {"kept as calculated", [](const std::string& key) { return Json(keeps_exact(key)); }},
@@ -135,7 +135,7 @@ const std::map<std::string, std::function<Json(const std::string& key)>>& questi
         {"keeps GPU memory", [](const std::string& key) { return Json(group_uses_gpu_memory({key})); }},
         {"GPU weight and MB at 4K",
          [](const std::string& key) {
-             const GpuCost cost = gpu_task_cost(is_perceptual_metric(key), {key}, 3840, 2160, false);
+             const GpuCost cost = gpu_task_cost(is_direct_metric(key), {key}, 3840, 2160, false);
              return Json{cost.weight, cost.memory_mb};
          }},
         {"never in another pass than",
@@ -152,7 +152,7 @@ const std::map<std::string, std::function<Json(const std::string& key)>>& questi
          [](const std::string& key) { return Json(frozen::joined(with_planes(with_metric_inputs({key})))); }},
         {"weak where",
          [](const std::string& key) { return Json(default_weak_condition(metric_definition(key)).text()); }},
-        {"step of every 3rd frame", [](const std::string& key) { return Json(perceptual_step(key, 3)); }},
+        {"step of every 3rd frame", [](const std::string& key) { return Json(metric_subsample_step(key, 3)); }},
         {"why not at 8x8",
          [](const std::string& key) {
              const auto unfit = cpu_metrics_unfit({key}, 8, 8, 8, {8, 8, 8, false});
@@ -165,7 +165,7 @@ const std::map<std::string, std::function<Json(const std::string& key)>>& questi
          }},
         {"FFmpeg cannot score it at 8, 10 bits",
          [](const std::string& key) {
-             if (is_perceptual_metric(key)) {
+             if (is_direct_metric(key)) {
                  return Json("not asked");
              }
              const VmafOptions options = alone_in_a_range(key);
@@ -174,7 +174,7 @@ const std::map<std::string, std::function<Json(const std::string& key)>>& questi
          }},
         {"frames decoded of 48-95",
          [](const std::string& key) {
-             if (is_perceptual_metric(key)) {
+             if (is_direct_metric(key)) {
                  return Json("not asked");
              }
              const FrameRange range = run_range(alone_in_a_range(key), video("reference.mkv"));

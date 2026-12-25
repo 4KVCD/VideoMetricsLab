@@ -28,7 +28,7 @@ VmafOptions options_for_metrics(VmafOptions options, const std::vector<std::stri
 }
 
 MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<MetricRequestSpec>& specs,
-                            const std::vector<std::string>& metric_keys, const PerceptualBackends& backends,
+                            const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                             const std::function<bool(const std::string&)>& gpu_can_score,
                             const std::vector<ColourTags>& infos) {
     MetricResultSet kept = reusable(saved, specs, backends, gpu_can_score, infos);
@@ -75,12 +75,12 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     const DecodingCapabilities capabilities =
         options.gpu_decode ? DecodingCapabilities::remembered(ffmpeg) : DecodingCapabilities{};
     const bool share_decode = shares_decode(source, test, options, capabilities);
-    const bool share_vship = feeds_vship(source, test, options, capabilities);
-    return {std::move(options), share_decode, share_vship};
+    const bool share_side_scorers = can_host_side_scorers(source, test, options, capabilities);
+    return {std::move(options), share_decode, share_side_scorers};
 }
 
 VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup,
-                 const std::vector<std::string>& metric_keys, const PerceptualBackends& backends,
+                 const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,
                  const std::filesystem::path& path) {
     const GpuAnswers gpu_answers = plan_gpu_answers(setup.options, metric_keys, backends);
@@ -88,11 +88,11 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                                                 .test = test,
                                                 .options = setup.options,
                                                 .metric_keys = metric_keys,
-                                                .perceptual_backends = backends,
+                                                .metric_backends = backends,
                                                 .saved = kept,
                                                 .share_decode = setup.share_decode,
                                                 .gpu = gpu_answers,
-                                                .share_vship = setup.share_vship});
+                                                .share_side_scorers = setup.share_side_scorers});
     return VmafJob{source,
                    test,
                    std::move(setup.options),
@@ -106,7 +106,7 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                    platform::path_text(path.stem()),
                    setup.share_decode,
                    gpu_answers,
-                   setup.share_vship};
+                   setup.share_side_scorers};
 }
 
 }  // namespace vml

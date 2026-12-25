@@ -1,5 +1,5 @@
 // A task made again another way (run_again.h): from the videos' start where FFmpeg read a range from a seek, and the
-// distrust loop's size changes and Cancel. Its rescoring on the CPU is checked through run_perceptual_task
+// distrust loop's size changes and Cancel. Its rescoring on the CPU is checked through run_direct_metric_task
 // (perceptual_cpu_test).
 
 #include "vml/run_again.h"

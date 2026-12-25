@@ -252,7 +252,7 @@ void VshipBeside::finish() {
 
 void VshipBeside::take_scores() {
     scorers_->stop();
-    PerceptualTaskOutput& output = work_.output;
+    DirectTaskOutput& output = work_.output;
     for (const auto& [key, error] : scorers_->errors()) {
         set_failure(output.failures, key, message_of(error));
     }

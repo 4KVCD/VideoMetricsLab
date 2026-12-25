@@ -23,13 +23,13 @@ inline constexpr std::string_view in_app_scoring_version = "libjxl 0.12.0 scores
 float butteraugli_intensity_of(const VideoColour& source, const VideoColour& test);
 
 // Rounds an SSIMULACRA2 score to 8 decimal places to match the CLI tool's output.
-// Throws PerceptualRunError if `score` is not finite.
+// Throws DirectRunError if `score` is not finite.
 double as_printed_by_ssimulacra2(double score);
 
 // Reusable per-worker CPU scorer for `width` x `height` frame pairs.
 // Evaluates requested `keys` ("ssimulacra2", "butteraugli") sequentially using
 // all `threads` per metric (running both concurrently on split threads was
-// slower due to LLC contention and straggler wait). Throws PerceptualRunError
+// slower due to LLC contention and straggler wait). Throws DirectRunError
 // on allocation failure.
 class CpuPairScorer {
 public:

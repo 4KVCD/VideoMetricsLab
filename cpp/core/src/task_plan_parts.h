@@ -17,6 +17,6 @@ namespace vml::job_parts {
 std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const VideoInfo& test,
                                                 const VmafOptions& options);
 // Returns true if `metric_keys` includes SSIMULACRA2 or Butteraugli configured for GPU.
-bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends);
+bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const MetricBackends& metric_backends);
 
 }  // namespace vml::job_parts

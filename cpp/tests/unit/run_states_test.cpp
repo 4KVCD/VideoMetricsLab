@@ -82,11 +82,11 @@ private:
 VmafJob vship_job(const std::vector<std::string>& keys) {
     VmafJob job = job_of({});
     job.metric_keys = keys;
-    job.tasks = {{TaskKind::perceptual, keys}};
+    job.tasks = {{TaskKind::vship_gpu, keys}};
     return job;
 }
 
-using VshipScorer = std::function<PerceptualTaskOutput(const PerceptualHooks&)>;
+using VshipScorer = std::function<DirectTaskOutput(const DirectTaskHooks&)>;
 
 // Runs `job`, its Vship task scored by `scorer`.
 void run_vship(const VmafJob& job, Watched& watched, const VshipScorer& scorer) {
@@ -95,7 +95,7 @@ void run_vship(const VmafJob& job, Watched& watched, const VshipScorer& scorer) 
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return ComparisonResult();
         },
-        [&scorer](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
+        [&scorer](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks& hooks,
                   const CancelToken&) { return scorer(hooks); },
         true, gpu_pass_capacity, CancelToken());
 }
@@ -105,7 +105,7 @@ void run_vship(const VmafJob& job, Watched& watched, const VshipScorer& scorer) 
 TEST(RunStates, HeavyMetricsWithoutAGpuAreTheCpus) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf"}}});
     job.metric_keys.emplace_back("ssimulacra2");
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2"}});
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2"}});
     job.tasks[0].heavy_cpu = true;
     job.tasks[1].heavy_cpu = true;
     Watched watched;
@@ -115,7 +115,7 @@ TEST(RunStates, HeavyMetricsWithoutAGpuAreTheCpus) {
             EXPECT_TRUE(watched.now().ends_with(": VMAF v0.6.1")) << watched.now();
             return result_with({{"vmaf", {0, 1}}});
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks& hooks,
             const CancelToken&) {
             hooks.on_cpu(keys);
             EXPECT_TRUE(watched.now().ends_with(": SSIMULACRA2")) << watched.now();
@@ -317,7 +317,7 @@ TEST(RunStates, AVideoWithNothingToCalculateIsFinishing) {
 // A pass that gave no scores of its metric: its task may try it again once the others of it are done, for which it waits.
 TEST(RunStates, AMetricWithoutScoresWaitsForItsTasksOthers) {
     Watched watched;
-    run_vship(vship_job({"cvvdp", "ssimulacra2"}), watched, [&](const PerceptualHooks& hooks) {
+    run_vship(vship_job({"cvvdp", "ssimulacra2"}), watched, [&](const DirectTaskHooks& hooks) {
         hooks.on_cpu({"ssimulacra2"});
         hooks.on_pass(1, 2, {"cvvdp"});
         hooks.on_progress(10, 200);
@@ -337,7 +337,7 @@ TEST(RunStates, AFailedTaskIsNotWaitedFor) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf"}}});
     job.tasks[0].heavy_cpu = true;
     job.metric_keys = {"vmaf", "cvvdp", "ssimulacra2"};
-    job.tasks.insert(job.tasks.begin(), {TaskKind::perceptual, {"cvvdp", "ssimulacra2"}});
+    job.tasks.insert(job.tasks.begin(), {TaskKind::vship_gpu, {"cvvdp", "ssimulacra2"}});
     job.tasks[0].heavy_cpu = true;
     Watched watched;
     run_jobs(
@@ -345,8 +345,8 @@ TEST(RunStates, AFailedTaskIsNotWaitedFor) {
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return result_with({{"vmaf", {0, 1}}});
         },
-        [](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
-            const CancelToken&) -> PerceptualTaskOutput {
+        [](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks&,
+            const CancelToken&) -> DirectTaskOutput {
             if (keys == std::vector<std::string>{"cvvdp"}) {
                 throw std::runtime_error("no memory left");
             }
@@ -359,9 +359,9 @@ TEST(RunStates, AFailedTaskIsNotWaitedFor) {
 // Vship's check fails for SSIMULACRA2 alone: CVVDP, which its task calculates too, is not said to move.
 TEST(RunStates, VshipsFailedCheckIsSaidOfTheMetricsItMoves) {
     Watched watched;
-    run_vship(vship_job({"cvvdp", "ssimulacra2"}), watched, [&](const PerceptualHooks& hooks) {
+    run_vship(vship_job({"cvvdp", "ssimulacra2"}), watched, [&](const DirectTaskHooks& hooks) {
         hooks.on_status({.text = "TEXT",
-                         .kind = StatusKind::gpu_perceptual_failed,
+                         .kind = StatusKind::gpu_vship_failed,
                          .restart = Restart::no_gpu,
                          .restarting = {"ssimulacra2"},
                          .to_cpu = {"ssimulacra2"}});
@@ -380,14 +380,14 @@ TEST(RunStates, VshipsFailedCheckIsSaidOfTheMetricsItMoves) {
 // SSIMULACRA2, then Butteraugli on the CPU, each in a pass of its own: the line says which is under way, the one before
 // is done, and the second starts as the first did. Planned for the CPU (Vship found no GPU), they are never the GPU's.
 TEST(RunStates, VshipsMetricsOnTheCpuAreSaidOneAfterTheOther) {
-    for (const TaskKind kind : {TaskKind::perceptual, TaskKind::perceptual_cpu}) {  // in the GPU's queue, or the CPU's
+    for (const TaskKind kind : {TaskKind::vship_gpu, TaskKind::direct_builtin}) {  // in the GPU's queue, or the CPU's
         VmafJob job = vship_job({"ssimulacra2", "butteraugli"});
         job.tasks[0].kind = kind;
         job.tasks[0].heavy_cpu = true;
         Watched watched;
-        run_vship(job, watched, [&](const PerceptualHooks& hooks) {
+        run_vship(job, watched, [&](const DirectTaskHooks& hooks) {
             const std::vector<std::string> keys{"ssimulacra2", "butteraugli"};
-            if (kind == TaskKind::perceptual) {
+            if (kind == TaskKind::vship_gpu) {
                 hooks.on_status({.text = "TEXT", .restart = Restart::no_gpu, .restarting = keys, .to_cpu = keys});
             }
             hooks.on_cpu(keys);
@@ -411,7 +411,7 @@ TEST(RunStates, VshipsMetricsOnTheCpuAreSaidOneAfterTheOther) {
 // and is not counted as ended, until the task has.
 TEST(RunStates, AMetricHasFailedOnceItsTaskHasEnded) {
     Watched watched;
-    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const DirectTaskHooks& hooks) {
         hooks.on_pass(1, 2, {"ssimulacra2"});
         hooks.on_progress(50, 200);
         hooks.on_pass(2, 2, {"butteraugli"});  // SSIMULACRA2 gave no scores
@@ -425,7 +425,7 @@ TEST(RunStates, AMetricHasFailedOnceItsTaskHasEnded) {
 // A task's later pass starts, as its first did, until it counts a frame: not "0.0%" while its decoders start.
 TEST(RunStates, ALaterPassStartsUntilItsFirstFrame) {
     Watched watched;
-    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const DirectTaskHooks& hooks) {
         hooks.on_pass(1, 2, {"ssimulacra2"});
         hooks.on_progress(100, 200);
         hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
@@ -442,7 +442,7 @@ TEST(RunStates, ALaterPassStartsUntilItsFirstFrame) {
 // said to run, the pass done before it stays done, and its retry counts from 0.
 TEST(RunStates, ARetryAloneIsSaidFromItsStart) {
     Watched watched;
-    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const DirectTaskHooks& hooks) {
         hooks.on_pass(1, 2, {"ssimulacra2"});
         hooks.on_progress(100, 200);
         hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
@@ -461,7 +461,7 @@ TEST(RunStates, ARetryAloneIsSaidFromItsStart) {
 // what the shared pass had reached: the lines say why they start over, then each retry's own share, from 0.
 TEST(RunStates, RetriesOfASharedPassCountFromTheirOwnStart) {
     Watched watched;
-    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+    run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const DirectTaskHooks& hooks) {
         hooks.on_pass(1, 1, {"ssimulacra2", "butteraugli"});
         hooks.on_progress(100, 250);
         hooks.on_status({.text = "TEXT", .restart = Restart::gpu_error});
@@ -511,7 +511,7 @@ TEST(RunStates, TheReasonAPassStartsOverIsSaidUntilItCountsAgain) {
 TEST(RunStates, ARetrysPassCountsItsOwnFrames) {
     for (const bool alone : {true, false}) {
         Watched watched;
-        run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const PerceptualHooks& hooks) {
+        run_vship(vship_job({"ssimulacra2", "butteraugli"}), watched, [&](const DirectTaskHooks& hooks) {
             hooks.on_pass(1, 2, {"ssimulacra2"});
             hooks.on_progress(0, 200);
             hooks.on_progress(100, 200);

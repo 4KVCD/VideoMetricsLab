@@ -1,5 +1,5 @@
 // Runs nobody thought of: scorers that do by dice whatever real ones may, in any order that is legal for them, under
-// the real scheduler, the real way round Vship's failures (run_perceptual_task) and the real order of its passes
+// the real scheduler, the real way round Vship's failures (run_direct_metric_task) and the real order of its passes
 // (run_vship_task). After everything they report, what the run says of its videos has to be what its scorers do; and
 // once it has ended, what they made is there, and each of their passes as it was.
 
@@ -100,7 +100,7 @@ public:
                    const StatusCallback& status, const CancelToken& token) {
                 return score_plainly(index_of(job), options.requested_metrics(), progress, status, token);
             },
-            [this](const VmafJob& job, const Keys& keys, bool together, const PerceptualHooks& hooks,
+            [this](const VmafJob& job, const Keys& keys, bool together, const DirectTaskHooks& hooks,
                    const CancelToken& token) { return score_by_vship(index_of(job), keys, together, hooks, token); },
             dice_.chance(50), gpu_pass_capacity, cancel_);
         scheduler_ = &scheduler;
@@ -146,14 +146,14 @@ private:
         Keys keys = dice_.one_of(vship);
         if (with_vship && keys.size() > 1 && dice_.chance(25)) {  // set to run on the CPU, all but CVVDP
             const Keys on_cpu = without(keys, {"cvvdp"});
-            add({.kind = TaskKind::perceptual_cpu, .metric_keys = on_cpu, .heavy_cpu = true});
+            add({.kind = TaskKind::direct_builtin, .metric_keys = on_cpu, .heavy_cpu = true});
             for (const std::string& key : on_cpu) {
-                job.perceptual_backends[key] = Device::cpu;
+                job.metric_backends[key] = Device::cpu;
             }
             keys = without(keys, on_cpu);
         }
         if (with_vship && !keys.empty()) {
-            add({TaskKind::perceptual, keys});
+            add({TaskKind::vship_gpu, keys});
         }
         job.label = std::to_string(jobs_.size());
         return job;
@@ -613,16 +613,16 @@ private:
 
     // ------------------------------------------------------------ Vship
 
-    PerceptualTaskOutput score_by_vship(std::size_t video, const Keys& keys, bool together,
-                                        const PerceptualHooks& hooks, const CancelToken& cancel) {
+    DirectTaskOutput score_by_vship(std::size_t video, const Keys& keys, bool together,
+                                        const DirectTaskHooks& hooks, const CancelToken& cancel) {
         Scorer scorer = this->scorer(video, keys, cancel);
         told(scorer, "begins");
         if (scorer.dice.chance(40)) {
             gpu_note_beside_ended_work();  // what fails on the GPU runs there once more, alone
         }
-        PerceptualHooks watched = hooks;
+        DirectTaskHooks watched = hooks;
         Device place = Device::gpu;  // of the pass made last
-        watched.on_pass_done = [this, &scorer, &hooks, &place](const PerceptualTaskOutput& output) {
+        watched.on_pass_done = [this, &scorer, &hooks, &place](const DirectTaskOutput& output) {
             hooks.on_pass_done(output);
             has_made(scorer, output.metrics.keys(), place);
             told(scorer, "has the scores of " + listed(output.metrics.keys()));
@@ -631,7 +631,7 @@ private:
             scorer.made.clear();
             hooks.on_scores_dropped();
         };
-        const PerceptualTaskOutput output = run_perceptual_task(request_of(video, scorer.dice), keys, together, watched,
+        const DirectTaskOutput output = run_direct_metric_task(request_of(video, scorer.dice), keys, together, watched,
                                                                 cancel, routes_for(scorer, place));
         for (const std::string& key : output.metrics.keys()) {
             if (!scorer.made.contains(key)) {
@@ -641,9 +641,9 @@ private:
         return output;
     }
 
-    PerceptualRequest request_of(std::size_t video, Dice& dice) const {
+    DirectMetricRequest request_of(std::size_t video, Dice& dice) const {
         const VmafJob& job = jobs_[video];
-        PerceptualRequest request;
+        DirectMetricRequest request;
         const std::string name = "seed " + std::to_string(seed_) + " video " + std::to_string(video);
         request.source.path = name + " reference";  // what is found out of files is kept, by their names
         request.distorted.path = name + " test";
@@ -656,29 +656,29 @@ private:
         }
         request.options.n_subsample = job.options.n_subsample;
         request.options.gpu_decode = true;
-        request.backends = job.perceptual_backends;
+        request.backends = job.metric_backends;
         return request;
     }
 
-    PerceptualRoutes routes_for(Scorer& scorer, Device& place) {
+    DirectTaskRoutes routes_for(Scorer& scorer, Device& place) {
         const GpuVendor vendor = scorer.dice.chance(50) ? GpuVendor::nvidia : GpuVendor::intel;
-        PerceptualRoutes routes;
+        DirectTaskRoutes routes;
         routes.find_gpu = [&scorer, vendor](VshipBuild, const CancelToken&) {
             const bool found = scorer.dice.chance(85);
             return std::pair(
                 found ? std::optional(VshipDevice{"vulkan", "test GPU", 0, "5.1.2", vendor}) : std::nullopt,
                 std::string(found ? "" : "no GPU"));
         };
-        routes.find_crops = [](const PerceptualRequest&, const StatusCallback&, const CancelToken&) {
+        routes.find_crops = [](const DirectMetricRequest&, const StatusCallback&, const CancelToken&) {
             return CropPair{};
         };
         const auto route = [this, &scorer, &place](VshipBuild build) {
-            return [this, &scorer, &place, build](const PerceptualRequest& request, const Keys& keys,
+            return [this, &scorer, &place, build](const DirectMetricRequest& request, const Keys& keys,
                                                   const VshipDevice& device, const CropPair& crops, bool together,
-                                                  const PerceptualHooks& hooks, const CancelToken& cancel) {
+                                                  const DirectTaskHooks& hooks, const CancelToken& cancel) {
                 return vship_parts::run_vship_task(
                     request, keys, device, crops, together, hooks, cancel, build,
-                    [this, &scorer, &place](const PerceptualRequest&, const vship_parts::PassPlan& plan,
+                    [this, &scorer, &place](const DirectMetricRequest&, const vship_parts::PassPlan& plan,
                                             const ProgressCallback& progress, const StatusCallback& status,
                                             const CancelToken&) {
                         place = Device::gpu;
@@ -690,7 +690,7 @@ private:
         if (scorer.dice.chance(50)) {
             routes.run_vship51 = route(VshipBuild::stock);
         }
-        routes.run_cpu = [this, &scorer, &place](const PerceptualRequest&, const Keys& keys,
+        routes.run_cpu = [this, &scorer, &place](const DirectMetricRequest&, const Keys& keys,
                                                  const std::optional<CropPair>&, const ProgressCallback& progress,
                                                  const StatusCallback& status, const CancelToken&) {
             place = Device::cpu;
@@ -700,12 +700,12 @@ private:
     }
 
     // One pass of Vship, or of the CPU's tools: all its scores, some of them, or none.
-    PerceptualTaskOutput perceptual_pass(Scorer& scorer, const Keys& keys, Device place,
+    DirectTaskOutput perceptual_pass(Scorer& scorer, const Keys& keys, Device place,
                                          const ProgressCallback& progress, const StatusCallback& status) {
         begins_pass(scorer, keys, place);
         now(scorer, scorer.keys, Doing::nothing, place);
         now(scorer, keys, Doing::runs, place);
-        PerceptualTaskOutput output;
+        DirectTaskOutput output;
         try {
             told(scorer, "a pass on the " + std::string(device_text(place)) + ": " + listed(keys));
             Part part{.keys = keys,
@@ -743,7 +743,7 @@ private:
             interrupt(scorer);
             const int roll = scorer.dice.roll(100);
             if (roll < 5) {
-                throw PerceptualRunError("the pass failed");
+                throw DirectRunError("the pass failed");
             }
             if (roll < 7) {
                 throw VideoSizeChanged();  // all of the task once more

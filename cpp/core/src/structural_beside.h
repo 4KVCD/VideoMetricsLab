@@ -15,7 +15,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
 #include "vml/pair_pass.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/side_scorer.h"
 #include "vml/structural.h"
 #include "vml/structural_gpu.h"
@@ -27,7 +27,7 @@ namespace vml {
 struct StructuralWork {
     std::vector<std::string> keys;
     bool on_gpu = false;
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
 
     bool luma_only() const { return keys.size() == 1 && keys.front() == "3ssim"; }
 };

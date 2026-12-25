@@ -244,7 +244,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     // Effective per-metric subsampling step (XPSNR and CVVDP always score every frame).
     Json every = Json::object();
     try {
-        const AnalysisRequest request = analysis_request(options, settings.metrics, settings.perceptual_backends,
+        const AnalysisRequest request = analysis_request(options, settings.metrics, settings.metric_backends,
                                                          settings.cvvdp, settings.source, settings.test);
         for (const MetricRequestSpec& spec : request.metrics) {
             every[spec.key] = spec.coverage ? spec.coverage->step : 1;
@@ -282,7 +282,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     json["decoding"] =
         Json{{"gpu_decode", options.gpu_decode}, {"gpu_maker", gpu_maker}, {"vvc", options.vvc_on_gpu ? "gpu" : "cpu"}};
     Json perceptual = Json::object();
-    for (const auto& [key, backend] : settings.perceptual_backends) {
+    for (const auto& [key, backend] : settings.metric_backends) {
         perceptual[key] = device_text(backend);
     }
     json["calculated_on"] = Json{{"vmaf", options.vmaf_on_gpu ? "gpu" : "cpu"},

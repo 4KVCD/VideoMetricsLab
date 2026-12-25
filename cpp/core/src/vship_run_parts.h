@@ -12,7 +12,7 @@
 #include "vml/cancel.h"
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/video.h"
 #include "vml/vship.h"
 #include "vml/vship_run.h"
@@ -34,22 +34,22 @@ struct PassPlan {
 
 // vship_run.cpp: paired frame count (pair_frames) and per-device resolution refusals (size_refusals).
 long long pair_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted);
-PerceptualFailures size_refusals(const PerceptualRequest& request, const std::vector<std::string>& keys,
+MetricFailures size_refusals(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                  const VshipDevice& device, const std::optional<CropBox>& source_crop,
                                  const std::optional<CropBox>& distorted_crop);
 
 // vship_pass.cpp: executes one Vship pass (in an isolated child process when configured).
-PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
+DirectTaskOutput run_vship_pass(const DirectMetricRequest& request, const PassPlan& plan,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
                                     const CancelToken& cancel);
 
 // vship_run.cpp: executes a task's Vship metrics across one or more passes (`make_pass` is injectable for tests).
-using PassMaker = std::function<PerceptualTaskOutput(const PerceptualRequest& request, const PassPlan& plan,
+using PassMaker = std::function<DirectTaskOutput(const DirectMetricRequest& request, const PassPlan& plan,
                                                      const ProgressCallback& on_progress,
                                                      const StatusCallback& on_status, const CancelToken& cancel)>;
-PerceptualTaskOutput run_vship_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
+DirectTaskOutput run_vship_task(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                     const VshipDevice& device, const CropPair& crops, bool together,
-                                    const PerceptualHooks& hooks, const CancelToken& cancel, VshipBuild build,
+                                    const DirectTaskHooks& hooks, const CancelToken& cancel, VshipBuild build,
                                     const PassMaker& make_pass = run_vship_pass);
 
 }  // namespace vml::vship_parts

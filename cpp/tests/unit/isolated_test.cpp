@@ -26,7 +26,7 @@
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/memory_fit.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/run_errors.h"
@@ -232,7 +232,7 @@ TEST_F(Isolated, AnErrorTheRunAnswersByItsTypeKeepsIt) {
     for (const bool gpu : {true, false}) {  // false must come back as such, not as no MemoryShort
         EXPECT_EQ(exactly<MemoryShort>(across(MemoryShort({gpu, "memory is short"}))).gpu(), gpu);
     }
-    const auto failed = exactly<PerceptualRunError>(across(PerceptualRunError("FFmpeg failed", "its last lines")));
+    const auto failed = exactly<DirectRunError>(across(DirectRunError("FFmpeg failed", "its last lines")));
     EXPECT_STREQ(failed.what(), "FFmpeg failed");
     EXPECT_EQ(failed.stderr_tail(), "its last lines");
     EXPECT_STREQ(exactly<GpuMetricsFailed>(across(GpuMetricsFailed("CAMBI on the GPU failed"))).what(),
@@ -244,7 +244,7 @@ TEST_F(Isolated, AnErrorTheRunAnswersByItsTypeKeepsIt) {
     EXPECT_STREQ(exactly<ComparisonCutShortError>(across(ComparisonCutShortError("it ends early"))).what(),
                  "it ends early");
     // Vship's as its base: run_vship_pass makes it Vship's again
-    EXPECT_STREQ(exactly<PerceptualRunError>(across(VshipUnavailableError("no GPU"))).what(), "no GPU");
+    EXPECT_STREQ(exactly<DirectRunError>(across(VshipUnavailableError("no GPU"))).what(), "no GPU");
     EXPECT_STREQ(exactly<std::runtime_error>(across(std::logic_error("another"))).what(), "another");
 }
 

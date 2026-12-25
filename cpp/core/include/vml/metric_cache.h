@@ -125,13 +125,13 @@ bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spe
 
 // Filters `result` to the subset of metrics that satisfy `specs` and `backends`.
 MetricResultSet reusable(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                         const PerceptualBackends& backends,
+                         const MetricBackends& backends,
                          const std::function<bool(const std::string&)>& gpu_can_score,
                          const std::vector<ColourTags>& infos);
 
 // Returns just the keys reusable() would keep (in `specs` order) without copying scores.
 std::vector<std::string> reusable_keys(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                                       const PerceptualBackends& backends,
+                                       const MetricBackends& backends,
                                        const std::function<bool(const std::string&)>& gpu_can_score,
                                        const std::vector<ColourTags>& infos);
 
@@ -153,7 +153,7 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
 // scalers when unscaled) except for metrics in `not_from_other_recipes`.
 std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental = {}, const std::set<std::string>& not_from_other_recipes = {},
     StreamReads* reads = nullptr);
 

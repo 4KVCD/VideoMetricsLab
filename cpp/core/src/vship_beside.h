@@ -13,7 +13,7 @@
 #include "vml/gpu_plan.h"
 #include "vml/pair_pass.h"
 #include "vml/pair_scorer.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/side_scorer.h"
 #include "vml/threads.h"
 #include "vship_pass_parts.h"
@@ -27,10 +27,10 @@ struct VshipWork {
     VshipWork(const RunEnvironment& environment, const VmafOptions& options, const VshipPart& part,
               const PairRequest& pair);
 
-    PerceptualRequest request;
+    DirectMetricRequest request;
     vship_parts::PassPlan plan;
     // Populated when the pass finishes with per-metric results and any failure reasons.
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
 };
 
 // Scores decoded frame pairs for a VshipWork alongside VMAF. Failures are isolated to

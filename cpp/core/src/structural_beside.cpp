@@ -393,7 +393,7 @@ void StructuralBeside::finish() {
                                         version,
                                         work_.on_gpu ? "gpu" : "cpu",
                                         work_.on_gpu ? score_identity::structural_gpu(key)
-                                                     : score_identity::structural_cpu(key),
+                                                     : score_identity::structural(key),
                                         std::move(parameters),
                                         build_stamp()};
             mark_range(provenance, range_);

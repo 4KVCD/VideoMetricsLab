@@ -670,10 +670,10 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {
             scores = read_scores(result, folder, run.distorted.fps);
             if (plan.vship) {
-                run.vship->output = perceptual_output_from(result.at("vship"), folder, "vship.bin");
+                run.vship->output = direct_output_from(result.at("vship"), folder, "vship.bin");
             }
             if (plan.structural) {
-                run.structural->output = perceptual_output_from(result.at("structural"), folder, "structural.bin");
+                run.structural->output = direct_output_from(result.at("structural"), folder, "structural.bin");
             }
         },
         // Classify GPU usage for child cancellation handling (full pass vs GPU decode only vs CPU).

@@ -136,7 +136,7 @@ std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
     case PanelField::vship_build: {
         std::vector<std::string> keys;
         for (const MetricDefinition& metric : metrics()) {
-            if (metric.scorer != MetricScorer::structural_cpu && is_perceptual_metric(metric.key)) {
+            if (is_vship_metric(metric.key)) {
                 keys.emplace_back(metric.key);
             }
         }

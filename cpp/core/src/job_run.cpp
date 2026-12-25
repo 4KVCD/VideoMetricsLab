@@ -33,7 +33,7 @@
 #include "vml/number_format.h"
 #include "vml/options.h"
 #include "vml/pass_clock.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/paths.h"
 #include "vml/python_text.h"
 #include "vml/result_json.h"
@@ -61,7 +61,7 @@ std::pair<std::string, std::string> failure_of(const std::exception_ptr& error) 
         std::rethrow_exception(error);
     } catch (const VmafRunError& failure) {
         return {failure.what(), failure.stderr_tail()};
-    } catch (const PerceptualRunError& failure) {
+    } catch (const DirectRunError& failure) {
         return {failure.what(), failure.stderr_tail()};
     } catch (const std::exception& failure) {
         return {failure.what(), ""};
@@ -70,7 +70,7 @@ std::pair<std::string, std::string> failure_of(const std::exception_ptr& error) 
     }
 }
 
-bool has_failure(const PerceptualFailures& failures, const std::string& key) {
+bool has_failure(const MetricFailures& failures, const std::string& key) {
     return vml::failure_of(failures, key) != nullptr;  // Qualify to avoid shadowing by local failure_of().
 }
 
@@ -116,7 +116,7 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     const bool share_structural = job.share_decode && no_xpsnr_sub;
     const bool can_share_vship = (parallel || job.gpu_answers.shares_when_serial) && no_xpsnr_sub;
     std::vector<MetricTask> tasks =
-        share_vmafs_pass(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
+        merge_shared_passes(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
                          can_share_vship, cvvdp_joins, width, height, deep, share_engine, depth, share_structural);
     if (job.options.gpu_decode) {  // Add extra VRAM for 4:2:2 / 4:4:4 GPU decode buffers on each GPU task.
         // Conservative estimate without probing whether this GPU supports the chroma format.
@@ -149,7 +149,7 @@ Device planned_place(const MetricTask& task, const std::string& key, bool vmaf_o
     if (contains(task.gpu_planned, key)) {
         return Device::gpu;
     }
-    if (!task.on_gpu() || (task.perceptual() && task.heavy_cpu && is_vship_or_cpu(key))) {
+    if (!task.on_gpu() || (task.is_direct() && task.heavy_cpu && is_vship_or_cpu(key))) {
         return Device::cpu;  // Runs in GPU lane but executes on CPU (e.g. Vship found no GPU).
     }
     if (contains(task.structural_beside, key)) {
@@ -165,7 +165,7 @@ std::vector<std::vector<PlannedPass>> passes_of(const std::vector<MetricTask>& p
     std::vector<std::vector<PlannedPass>> tasks;
     for (const MetricTask& task : plan) {
         std::vector<std::vector<std::string>> passes{task.metric_keys};
-        if (task.perceptual() && task.on_gpu()) {
+        if (task.is_direct() && task.on_gpu()) {
             passes = vship_passes(task.metric_keys, job.options.n_subsample, gpu_metrics_together);
         }
         tasks.emplace_back();
@@ -286,7 +286,7 @@ std::string JobRun::describe() const {
         settings += " (" + std::string(vendor_label(options.gpu_vendor)) + ")";
     }
 #endif
-    for (const auto& [key, backend] : job_.perceptual_backends) {
+    for (const auto& [key, backend] : job_.metric_backends) {
         settings += ", " + std::string(metric_definition(key).label) + " on " + ascii_upper(device_text(backend));
     }
     settings += ", Vship build " + std::string(vship_build_label(options.vship_build));
@@ -351,7 +351,7 @@ bool JobRun::has_results() const {
 }
 
 ComparisonResult JobRun::execute_task(std::size_t task) {
-    const bool perceptual = plan_[task].perceptual();
+    const bool perceptual = plan_[task].is_direct();
     VmafOptions options = options_;
     if (!perceptual) {
         options =
@@ -392,12 +392,12 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
 }
 
 std::exception_ptr JobRun::cut_short_before(std::size_t task) const {
-    if (plan_[task].kind != TaskKind::perceptual) {
+    if (plan_[task].kind != TaskKind::vship_gpu) {
         return nullptr;
     }
     const std::lock_guard lock(mutex_);
     for (const std::size_t other : failed_) {
-        if (plan_[other].kind == TaskKind::perceptual &&
+        if (plan_[other].kind == TaskKind::vship_gpu &&
             failure_cause(tasks_[other].error) == FailureCause::cut_short) {
             return tasks_[other].error;
         }
@@ -703,7 +703,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
 void JobRun::begin_another_attempt(std::size_t task, const RunStatus& status) {
     const bool alone = status.kind == StatusKind::gpu_retry_alone;
     // Perceptual tasks signal CPU fallback via report_cpu() instead.
-    const bool to_the_cpu = !plan_[task].perceptual() && status.restart == Restart::gpu_error && !status.to_cpu.empty();
+    const bool to_the_cpu = !plan_[task].is_direct() && status.restart == Restart::gpu_error && !status.to_cpu.empty();
     if (alone || to_the_cpu) {
         begin_anew(task);
     }
@@ -752,7 +752,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
     const auto began = std::chrono::steady_clock::now();
     std::optional<ComparisonResult> output;
     std::exception_ptr error;
-    const bool perceptual = plan_[task].perceptual();
+    const bool perceptual = plan_[task].is_direct();
     try {
         if (const std::exception_ptr cut_short = cut_short_before(task)) {
             std::rethrow_exception(cut_short);
@@ -781,7 +781,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         leave_to_vships_passes(task, output ? &*output : nullptr,
                                error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
     }
-    if (plan_[task].feeds_vship) {
+    if (plan_[task].hosts_side_scorers) {
         queue_vships_passes();
     }
     // Use exact compared_frame_count for non-perceptual results (last progress tick may lag final frame).
@@ -966,7 +966,7 @@ void JobRun::finish() {
     }
     const bool cancelled = scheduler_.cancel.cancelled();
     const std::vector<std::size_t> failed = failures_to_report(cancelled);
-    PerceptualFailures failed_metrics = metric_failures();
+    MetricFailures failed_metrics = metric_failures();
     const std::optional<ComparisonResult> result = result_of(cancelled, frames_short, part_rate);
     if (result && !cancelled) {
         add_unmade_yuv_failures(*result, failed, failed_metrics);
@@ -981,10 +981,10 @@ void JobRun::finish() {
     report_outcome(result, failed, failed_metrics, cancelled);
 }
 
-PerceptualFailures JobRun::failures_by_metric(const PerceptualFailures& failed_metrics,
+MetricFailures JobRun::failures_by_metric(const MetricFailures& failed_metrics,
                                               const std::vector<std::size_t>& failed, FailureOrder order) const {
     const bool metrics_first = order == FailureOrder::metrics_first;
-    PerceptualFailures failures = metrics_first ? failed_metrics : PerceptualFailures{};
+    MetricFailures failures = metrics_first ? failed_metrics : MetricFailures{};
     for (const std::size_t task : failed) {
         const std::string why = why_failed(task).first;
         for (const std::string& key : as_asked(plan_[task].metric_keys, job_.metric_keys)) {
@@ -1008,7 +1008,7 @@ void JobRun::release_task_results() {
 }
 
 void JobRun::report_outcome(const std::optional<ComparisonResult>& result, const std::vector<std::size_t>& failed,
-                            const PerceptualFailures& failed_metrics, bool cancelled) const {
+                            const MetricFailures& failed_metrics, bool cancelled) const {
     if (!result) {
         report_no_result(failed, cancelled);
         return;
@@ -1055,7 +1055,7 @@ void JobRun::report_no_result(const std::vector<std::size_t>& failed, bool cance
 }
 
 void JobRun::report_partial(const ComparisonResult& result, const std::string& metrics,
-                            const std::vector<std::size_t>& failed, const PerceptualFailures& failed_metrics) const {
+                            const std::vector<std::size_t>& failed, const MetricFailures& failed_metrics) const {
     std::string message;
     std::string stderr_tail;
     for (const std::size_t task : failed) {
@@ -1142,7 +1142,7 @@ SoftwareDecodingWhy JobRun::decode_why(const TaskState& state, const std::option
     return why;
 }
 
-void JobRun::send_facts(const std::optional<ComparisonResult>& result, const PerceptualFailures& failed) {
+void JobRun::send_facts(const std::optional<ComparisonResult>& result, const MetricFailures& failed) {
     if (facts_sent_) {
         return;
     }
@@ -1153,7 +1153,7 @@ void JobRun::send_facts(const std::optional<ComparisonResult>& result, const Per
     const CancelToken& cancel = scheduler_.cancel;
     RunFacts facts;
     facts.settings = VideoSettings{job_.source_info, job_.distorted_info,      begun_ ? options_ : job_.options,
-                                   job_.metric_keys, job_.perceptual_backends, job_.cvvdp};
+                                   job_.metric_keys, job_.metric_backends, job_.cvvdp};
     if (claimed_) {
         facts.started_utc = started_utc_;
         facts.seconds = cancel.now() - began_;

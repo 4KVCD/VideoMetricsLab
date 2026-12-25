@@ -59,7 +59,7 @@ add_executable(vml_tests
     unit/pass_clock_test.cpp
     unit/picture_placement_test.cpp
     unit/range_seek_test.cpp
-    unit/perceptual_cpu_test.cpp
+    unit/direct_builtin_test.cpp
     unit/process_test.cpp
     unit/python_json_test.cpp
     unit/raw_keyframes_test.cpp

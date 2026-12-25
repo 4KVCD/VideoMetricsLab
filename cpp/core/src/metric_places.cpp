@@ -80,7 +80,7 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
     return !decoding.source || !decoding.distorted || pass_feeds_cpu_metrics(source, test, decoding);
 }
 
-bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                  const DecodingCapabilities& capabilities) {
     if (options.resample_test) {
         return false;
@@ -110,7 +110,7 @@ bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptio
 }
 
 bool follows_vulkan_engine(std::string_view key) {
-    return engine_takes_cpu_metric(key) || scorer_of(key) == MetricScorer::hdr_vmaf || key == "vmaf_yuv" ||
+    return vulkan_engine_supports(key) || scorer_of(key) == MetricScorer::hdr_vmaf || key == "vmaf_yuv" ||
            is_chroma_vmaf(key);
 }
 

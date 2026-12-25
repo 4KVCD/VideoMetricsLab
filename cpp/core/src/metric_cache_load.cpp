@@ -697,7 +697,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
 // Core implementation of load_result() before updating paths to the current file locations.
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
     StreamReads* reads) {
     const RecipeFolders folders = recipe_folders(base, source, distorted, recipe, reads);
@@ -736,7 +736,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
 
 std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
     StreamReads* reads) {
     auto found = load_saved_result(base, source, distorted, recipe, specs, backends, supplemental,

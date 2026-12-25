@@ -4,7 +4,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/memory_fit.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/size_changes.h"
 
 namespace vml {

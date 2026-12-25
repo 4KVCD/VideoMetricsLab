@@ -17,7 +17,7 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/options.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/planned_gpu_checks.h"
 #include "vml/results.h"
 #include "vml/run_events.h"
@@ -59,7 +59,7 @@ void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const S
 // merges Vship GPU metrics into one pass (`--vship-pass one`); `gpu_capacity`
 // caps concurrent GPU pass weight.
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
+              const DirectTaskRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
               const CancelToken& cancel);
 
 // Convenience overload for non-perceptual jobs at default gpu_pass_capacity.
@@ -72,7 +72,7 @@ class JobScheduler {
 public:
     JobScheduler(std::vector<VmafJob> jobs, RunEvents events, ScoringRunner runner, bool gpu_metrics_together,
                  int gpu_capacity, CancelToken cancel);
-    JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
+    JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, DirectTaskRunner perceptual,
                  bool gpu_metrics_together, int gpu_capacity, CancelToken cancel);
     ~JobScheduler();
     JobScheduler(const JobScheduler&) = delete;

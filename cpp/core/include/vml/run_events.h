@@ -13,7 +13,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/frame_pairing.h"
 #include "vml/options.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
@@ -23,9 +23,6 @@
 #include "vml/vship_run.h"
 
 namespace vml {
-
-// Per-metric failure list ({metric_key, reason}) for partially failed jobs.
-using MetricFailures = std::vector<std::pair<std::string, std::string>>;
 
 // Lifecycle callbacks and helper queries invoked by job_runner.h on worker
 // threads (indexed by job position). All callbacks except `cancelled`,
@@ -69,9 +66,9 @@ using TaskRunner = std::function<ComparisonResult(const VmafJob& job, const Vmaf
                                                   const ProgressCallback& on_progress,
                                                   const StatusCallback& on_status, const CancelToken& cancel)>;
 
-// Executes one perceptual task (production: run_perceptual_task; tests: mock).
-using PerceptualRunner = std::function<PerceptualTaskOutput(const VmafJob& job, const std::vector<std::string>& keys,
-                                                            bool together, const PerceptualHooks& hooks,
+// Executes one perceptual task (production: run_direct_metric_task; tests: mock).
+using DirectTaskRunner = std::function<DirectTaskOutput(const VmafJob& job, const std::vector<std::string>& keys,
+                                                            bool together, const DirectTaskHooks& hooks,
                                                             const CancelToken& cancel)>;
 
 // Callbacks for a unified scoring task (FFmpeg, GPU VMAF, HDR VMAF, Vship, CPU perceptual, Structural).

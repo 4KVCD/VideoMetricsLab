@@ -14,7 +14,7 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/memory_fit.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/paths.h"
 #include "vml/run_errors.h"
 #include "vml/size_changes.h"
@@ -27,7 +27,7 @@ namespace isolated_parts {
 
 // Serializes known exception types so the parent can handle them by type
 // (VideoSizeChanged, FilmGrainRefusal, MemoryShort, GpuMetricsFailed,
-// GpuDecodingWrong, ComparisonCutShortError, PerceptualRunError); unknown
+// GpuDecodingWrong, ComparisonCutShortError, DirectRunError); unknown
 // exceptions become std::runtime_error.
 nlohmann::json child_error_json(const std::exception& error) {
     if (const auto* changed = dynamic_cast<const VideoSizeChanged*>(&error)) {
@@ -52,10 +52,10 @@ nlohmann::json child_error_json(const std::exception& error) {
     if (dynamic_cast<const GpuDecodingWrong*>(&error) != nullptr) {
         return {{"error", error.what()}, {"gpu_decoding_wrong", true}};
     }
-    if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {  // check before base PerceptualRunError
+    if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {  // check before base DirectRunError
         return {{"error", error.what()}, {"cut_short", true}};
     }
-    if (const auto* failed = dynamic_cast<const PerceptualRunError*>(&error)) {
+    if (const auto* failed = dynamic_cast<const DirectRunError*>(&error)) {
         return {{"error", error.what()}, {"stderr_tail", failed->stderr_tail()}};
     }
     return {{"error", error.what()}};
@@ -91,7 +91,7 @@ nlohmann::json child_error_json(const std::exception& error) {
         throw ComparisonCutShortError(text);
     }
     if (const auto tail = message.find("stderr_tail"); tail != message.end() && tail->is_string()) {
-        throw PerceptualRunError(text, tail->get<std::string>());
+        throw DirectRunError(text, tail->get<std::string>());
     }
     throw std::runtime_error(text);
 }

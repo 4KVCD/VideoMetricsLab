@@ -187,7 +187,7 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
         const std::string named = python_json_compact({{"source", "S"}, {"distorted", "D"}, {"recipe", identity}});
         hash.update(named.data(), named.size());
         EXPECT_EQ(hash.hexdigest(), item.at("recipe_hash").get<std::string>());
-        EXPECT_EQ(nlohmann::json(request.perceptual_backends), item.at("perceptual_backends"));
+        EXPECT_EQ(nlohmann::json(request.metric_backends), item.at("perceptual_backends"));
         ASSERT_EQ(request.metrics.size(), item.at("specs").size());
         for (std::size_t i = 0; i < request.metrics.size(); ++i) {
             EXPECT_EQ(python_json_compact(request.metrics[i].identity()), item.at("specs")[i].at("identity").get<std::string>());
@@ -350,8 +350,8 @@ TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
     VmafOptions options;
     options.resample_test = target;
     const std::vector<std::string> keys{"psnr", "ssimulacra2", "butteraugli"};
-    const PerceptualBackends cpu{{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}};
-    const auto request_of = [&](const VmafOptions& asked, const PerceptualBackends& backends) {
+    const MetricBackends cpu{{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}};
+    const auto request_of = [&](const VmafOptions& asked, const MetricBackends& backends) {
         return analysis_request(asked, keys, backends, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
     };
     const AnalysisRequest test_request = request_of(options, cpu);
@@ -391,12 +391,12 @@ TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
     const auto loaded = [&](const std::string& cache, const ComparisonResult& result, const AnalysisRequest& request) {
         store_result(folder / cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", request.metrics);
         const auto read = load_result(folder / cache, folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                      request.metrics, request.perceptual_backends);
+                                      request.metrics, request.metric_backends);
         return read ? read->first.metric_results : MetricResultSet();
     };
     const auto kept = [&](const ComparisonResult& result) {
         const AnalysisRequest request = request_of(result.resample_target ? options : VmafOptions{}, cpu);
-        return reusable_keys(result, request.metrics, request.perceptual_backends,
+        return reusable_keys(result, request.metrics, request.metric_backends,
                              [](const std::string&) { return false; },
                              colour_tags(result.source_info, result.distorted_info));
     };
@@ -501,7 +501,7 @@ TEST(MetricCache, AYuvMetricsYIsSavedOnceAsItsPlainMetricWithItsExactScores) {
     for (const MetricRequestSpec& spec : {psnr_spec, y_spec}) {
         SCOPED_TRACE(spec.key);
         const auto loaded = load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, {spec},
-                                        request.perceptual_backends);
+                                        request.metric_backends);
         ASSERT_TRUE(loaded.has_value());
         const FrameMetricResult* metric = loaded->first.metric_results.frame(spec.key);
         ASSERT_NE(metric, nullptr);
@@ -518,7 +518,7 @@ TEST(MetricCache, AYuvMetricsYIsSavedOnceAsItsPlainMetricWithItsExactScores) {
     result.metric_results.add(other);
     store_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", {y_spec});
     const auto kept = load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, {psnr_spec},
-                                  request.perceptual_backends);
+                                  request.metric_backends);
     ASSERT_TRUE(kept.has_value());
     EXPECT_EQ(kept->first.metric_results.frame("psnr")->values, psnr.values);
     clear_metrics(base, folder / "s.mp4", folder / "t.mp4", request.recipe, {y_spec});
@@ -638,7 +638,7 @@ TEST(MetricCache, ADurationLimitsScoresAnswerTheRangeFromZeroWhenTheyReachItsEnd
         recipe.range_end = end;
         store_result(folder / cache, folder / "s.mp4", folder / "t.mp4", recipe, saved, "t", request.metrics);
         const auto loaded = load_result(folder / cache, folder / "s.mp4", folder / "t.mp4", recipe, request.metrics,
-                                        request.perceptual_backends);
+                                        request.metric_backends);
         return loaded ? loaded->first.metric_results : MetricResultSet();
     };
 
@@ -675,7 +675,7 @@ TEST(MetricCache, ADurationLimitsScoresAnswerTheRangeFromZeroWhenTheyReachItsEnd
     own.metric_results.add(*first_frames(2).metric_results.frame("psnr"));  // no mark
     store_result(folder / "later", folder / "s.mp4", folder / "t.mp4", later, own, "t", request.metrics);
     const auto loaded_later = load_result(folder / "later", folder / "s.mp4", folder / "t.mp4", later, request.metrics,
-                                          request.perceptual_backends);
+                                          request.metric_backends);
     ASSERT_TRUE(loaded_later);
     EXPECT_TRUE(loaded_later->first.metric_results.has("vmaf"));
     EXPECT_FALSE(loaded_later->first.metric_results.has("psnr"));
@@ -859,7 +859,7 @@ TEST(MetricCache, ARangeTakesTheWholeVideosScoresCutToIt) {
     const auto load = [&](const std::string& cache, const ComparisonRecipe& recipe,
                           const std::set<std::string>& again = {}) {
         return load_result(folder / cache, folder / "s.mp4", folder / "t.mp4", recipe, request.metrics,
-                           request.perceptual_backends, {}, again);
+                           request.metric_backends, {}, again);
     };
     store_result(folder / "old", folder / "s.mp4", folder / "t.mp4", request.recipe, whole, "t", request.metrics);
     store_result(folder / "new", folder / "s.mp4", folder / "t.mp4", request.recipe, reaching, "t", request.metrics);
@@ -971,9 +971,9 @@ TEST(MetricCache, ARangeTakesTheWholeVideosScoresCutToIt) {
     sampled.metric_results.add(psnr);
     store_result(folder / "sampled", folder / "s.mp4", folder / "t.mp4", request.recipe, sampled, "t", every_other);
     ASSERT_TRUE(load_result(folder / "sampled", folder / "s.mp4", folder / "t.mp4", request.recipe, every_other,
-                            request.perceptual_backends));  // saved, and found for the whole videos
+                            request.metric_backends));  // saved, and found for the whole videos
     EXPECT_FALSE(load_result(folder / "sampled", folder / "s.mp4", folder / "t.mp4", ranged(1, 2), every_other,
-                             request.perceptual_backends));
+                             request.metric_backends));
 }
 
 // Black bars Source only takes Auto's saved scores where Auto compared the
@@ -997,7 +997,7 @@ protected:
     std::optional<std::pair<ComparisonResult, std::string>> load(const std::string& cache, const ComparisonRecipe& recipe,
                                                                  const std::set<std::string>& again = {}) const {
         return load_result(folder / cache, folder / "s.mp4", folder / "t.mp4", recipe, request.metrics,
-                           request.perceptual_backends, {}, again);
+                           request.metric_backends, {}, again);
     }
     static std::size_t found(const std::optional<std::pair<ComparisonResult, std::string>>& loaded) {
         return loaded ? loaded->first.metric_results.keys().size() : 0U;
@@ -1433,7 +1433,7 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
         }
         EXPECT_EQ(nlohmann::json(files), stored.at("files"));
         const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
+                                        request.metrics, request.metric_backends);
         ASSERT_TRUE(loaded.has_value());
         EXPECT_EQ(loaded->first.resample_target, result.resample_target);
         for (const std::string& key : result.metric_results.keys()) {
@@ -3264,7 +3264,7 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
         StreamReads whole{.whole = true,
                           .announce = [&announced](const std::filesystem::path& file) { announced.push_back(file); }};
         return load_result(cache, folder / reference, folder / test, asked, scores.request.metrics,
-                           scores.request.perceptual_backends, {}, {}, &whole);
+                           scores.request.metric_backends, {}, {}, &whole);
     };
 
     // The raw stream it was muxed from, given the same rate: its scores. Not
@@ -3275,7 +3275,7 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     StreamReads no_whole;
     const int wholes_before = wholes;
     EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
-                             scores.request.perceptual_backends, {}, {}, &no_whole));
+                             scores.request.metric_backends, {}, {}, &no_whole));
     EXPECT_NE(recipe_directory(cache, folder / "s.mkv", folder / "t.265", raw), saved);
     EXPECT_EQ(wholes, wholes_before);
     EXPECT_TRUE(no_whole.whole_wanted);
@@ -3284,7 +3284,7 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
         stopped.cancel.cancel();
         const int before = heads + wholes;
         EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
-                                 scores.request.perceptual_backends, {}, {}, &stopped));
+                                 scores.request.metric_backends, {}, {}, &stopped));
         EXPECT_EQ(heads + wholes, before);
         EXPECT_FALSE(stopped.whole_wanted);
     }
@@ -3929,7 +3929,7 @@ protected:
     // How many scores load.
     std::size_t loaded() const {
         const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
+                                        request.metrics, request.metric_backends);
         return loaded ? loaded->first.metric_results.keys().size() : 0;
     }
     // Whether each saved file has the mark, and how many scores load.
@@ -3945,7 +3945,7 @@ protected:
             }
         }
         const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
+                                        request.metrics, request.metric_backends);
         const std::size_t count = loaded ? loaded->first.metric_results.keys().size() : 0;
         if (loaded) {
             for (const std::string& key : loaded->first.metric_results.keys()) {
@@ -4045,7 +4045,7 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
     // A run's scores kept for its next run: outside Windows not a run file's
     // (unmarked) of such a pair; this session's (nothing) and marked ones are.
     const auto kept = [&](const ComparisonResult& result) {
-        return reusable_keys(result, request.metrics, request.perceptual_backends,
+        return reusable_keys(result, request.metrics, request.metric_backends,
                              [](const std::string&) { return true; }, {})
             .size();
     };
@@ -4287,7 +4287,7 @@ TEST(MetricCache, LoadsThePythonAppsSavedScores) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         const AnalysisRequest request = test::request_from(item);
         expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
-                                  request.perceptual_backends),
+                                  request.metric_backends),
                       item.at("loaded"), saved.at("label"));
     }
 }
@@ -4310,7 +4310,7 @@ TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
         }
         EXPECT_EQ(nlohmann::json(identities), item.at("displayable"));
         expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
-                                  request.perceptual_backends, shown),
+                                  request.metric_backends, shown),
                       item.at("loaded"), saved.at("label"));
         const std::optional<OtherCvvdpScores> others =
             other_cvvdp_scores(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics, shown);
@@ -4392,7 +4392,7 @@ TEST(MetricCache, ASavedVmafKeepsTheModelItWasMadeWith) {
         const AnalysisRequest request =
             analysis_request(options, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
         const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
+                                        request.metrics, request.metric_backends);
         return loaded ? Models(loaded->first.model, loaded->first.model_choice) : Models();
     };
 
@@ -4434,7 +4434,7 @@ TEST(MetricCache, ARunTakesOnlyTheFileItsRequestReads) {
 // file, and the CPU's only where the GPU cannot calculate it (the Saved
 // Results pick took neither, and fell back to the newest).
 TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
-    const MetricRequestSpec asked = analysis_request(VmafOptions{}, {"ssimulacra2"}, automatic_perceptual_backends,
+    const MetricRequestSpec asked = analysis_request(VmafOptions{}, {"ssimulacra2"}, automatic_metric_backends,
                                                      CvvdpSettings{}, VideoInfo{}, VideoInfo{})
                                         .metrics.at(0);
     const std::filesystem::path folder = "comparison";

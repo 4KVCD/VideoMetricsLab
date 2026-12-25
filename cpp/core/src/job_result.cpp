@@ -14,7 +14,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/frame_pairing.h"
 #include "vml/metrics.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/size_changes.h"
 #include "vml/task_kinds.h"
@@ -66,7 +66,7 @@ void conform(ComparisonResult& result, const VmafJob& job) {
 }
 
 ComparisonResult comparison_from_perceptual(const VmafJob& job, const VmafOptions& options,
-                                            const PerceptualTaskOutput& output) {
+                                            const DirectTaskOutput& output) {
     ComparisonResult result;
     result.source = job.source_info.path;
     result.distorted = job.result_distorted_path.value_or(job.distorted_info.path);
@@ -94,8 +94,8 @@ ComparisonResult comparison_from_perceptual(const VmafJob& job, const VmafOption
     return result;
 }
 
-// Converts a PerceptualTaskOutput into a uniform ComparisonResult carrying job metadata.
-ComparisonResult JobRun::comparison_from_perceptual(const PerceptualTaskOutput& output) const {
+// Converts a DirectTaskOutput into a uniform ComparisonResult carrying job metadata.
+ComparisonResult JobRun::comparison_from_perceptual(const DirectTaskOutput& output) const {
     return job_parts::comparison_from_perceptual(job_, options_, output);
 }
 
@@ -125,7 +125,7 @@ std::optional<ComparisonResult> JobRun::merged() const {
         if (!tasks_[task].result) {
             continue;
         }
-        (plan_[task].perceptual() ? perceptual_parts : primary_parts).push_back(&*tasks_[task].result);
+        (plan_[task].is_direct() ? perceptual_parts : primary_parts).push_back(&*tasks_[task].result);
     }
     const bool cached = job_.cached_result && !job_.cached_metrics.empty() && saved_scores_fit();
     std::optional<ComparisonResult> result;
@@ -208,8 +208,8 @@ std::vector<std::size_t> JobRun::failures_to_report(bool cancelled) const {
 }
 
 // Collects per-metric failures from completed/partial tasks and incompatible cached scores.
-PerceptualFailures JobRun::metric_failures() const {
-    PerceptualFailures failed_metrics;
+MetricFailures JobRun::metric_failures() const {
+    MetricFailures failed_metrics;
     for (const TaskState& state : tasks_) {
         if (state.result) {
             for (const auto& [key, why] : state.result->metric_failures) {
@@ -276,7 +276,7 @@ void JobRun::log_pairing(const FramesShort& frames_short) const {
 }
 
 void JobRun::add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,
-                                     PerceptualFailures& failed_metrics) const {
+                                     MetricFailures& failed_metrics) const {
     // Report vmaf_yuv if VMAF failed or its planes had mismatched frame sets.
     if (contains(job_.metric_keys, "vmaf_yuv") && !result.has_metric("vmaf_yuv") &&
         vml::failure_of(failed_metrics, "vmaf_yuv") == nullptr &&

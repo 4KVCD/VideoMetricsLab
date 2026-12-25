@@ -466,16 +466,16 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
     const CvvdpSettings cvvdp = display ? display->settings : automatic_cvvdp_preset(&source).settings;
     try {
         const AnalysisRequest request =
-            analysis_request(options, {key}, automatic_perceptual_backends, cvvdp, source, distorted);
+            analysis_request(options, {key}, automatic_metric_backends, cvvdp, source, distorted);
         for (const MetricRequestSpec& spec : request.metrics) {
             if (spec.key != key) {
                 continue;
             }
-            const auto device = automatic_perceptual_backends.find(key);
+            const auto device = automatic_metric_backends.find(key);
             const VshipBuild build = options.vship_build;
             return run_takes(
                 saved.folder, spec, choice.file, *choice.provenance,
-                device == automatic_perceptual_backends.end() ? std::nullopt : std::optional(device->second),
+                device == automatic_metric_backends.end() ? std::nullopt : std::optional(device->second),
                 [this, build](const std::string&) { return gpu_can_score_(build); }, colour_tags(source, distorted),
                 found->second->resolution_test);
         }

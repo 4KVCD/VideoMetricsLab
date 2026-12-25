@@ -215,7 +215,7 @@ namespace run_parts {
 void file_gpu_metrics(RunScores& scores) {
     for (const ParsedScores& part : scores.parts) {
         for (const std::string& key : part.features_on_gpu) {
-            if (engine_takes_cpu_metric(key) || is_chroma_vmaf(key)) {
+            if (vulkan_engine_supports(key) || is_chroma_vmaf(key)) {
                 scores.cpu_keys.erase(key);
                 scores.gpu_keys.insert(key);
             }
@@ -303,7 +303,7 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     const std::vector<std::string> keys = plan_keys(*plan);
     plan->cpu.kept_on_cpu = kept_on_cpu_of(keys, options);
     const bool engine_metrics = std::any_of(keys.begin(), keys.end(), [&options](const std::string& key) {
-        return engine_takes_cpu_metric(key) && options.on_gpu_chosen(key);
+        return vulkan_engine_supports(key) && options.on_gpu_chosen(key);
     });
     const bool chroma_on_engine = options.vmaf_on_gpu && chroma_vmaf;
     if (chroma_on_engine || engine_metrics) {

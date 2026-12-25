@@ -119,7 +119,7 @@ struct SavedScoreRule {
 
 SavedScoreRule saved_score_rule(const RowData& row_data, const ComparisonResult& result,
                                 const std::optional<VideoInfo>& source, const std::vector<std::string>& requested) {
-    SavedScoreRule rule{analysis_request(row_data.options, requested, automatic_perceptual_backends, row_data.cvvdp,
+    SavedScoreRule rule{analysis_request(row_data.options, requested, automatic_metric_backends, row_data.cvvdp,
                                          result.source_info, result.distorted_info)
                             .metrics,
                         [build = row_data.options.vship_build](const std::string&) { return vship_available(build); },
@@ -148,7 +148,7 @@ std::vector<std::string> RowMetrics::reusable_metric_keys(const RowData& row_dat
     }
     const ComparisonResult& result = row_data.completed_run->result;
     const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
-    return reusable_keys(result, rule.specs, automatic_perceptual_backends, rule.gpu_can_score, rule.infos);
+    return reusable_keys(result, rule.specs, automatic_metric_backends, rule.gpu_can_score, rule.infos);
 }
 
 MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
@@ -159,7 +159,7 @@ MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
     const ComparisonResult& result = row_data.completed_run->result;
     const std::vector<std::string> requested = requested_metrics(row_data);
     const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
-    return kept_scores(result, rule.specs, requested, automatic_perceptual_backends, rule.gpu_can_score, rule.infos);
+    return kept_scores(result, rule.specs, requested, automatic_metric_backends, rule.gpu_can_score, rule.infos);
 }
 
 bool RowMetrics::has_requested_results(const RowData& row_data) const {
@@ -176,10 +176,10 @@ bool RowMetrics::has_requested_results(const RowData& row_data) const {
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance) {
     // Matches metric_cache.h's made_as_chosen(): perceptual metrics expect GPU when the
     // row's Vship build has one available; all other metrics always match.
-    const auto choice = automatic_perceptual_backends.find(key);
+    const auto choice = automatic_metric_backends.find(key);
     const VshipBuild build = row_data.options.vship_build;
     return made_as_chosen(key,
-                          choice == automatic_perceptual_backends.end() ? std::nullopt : std::optional(choice->second),
+                          choice == automatic_metric_backends.end() ? std::nullopt : std::optional(choice->second),
                           provenance, [build](const std::string&) { return vship_available(build); });
 }
 

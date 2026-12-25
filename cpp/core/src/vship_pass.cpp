@@ -52,7 +52,7 @@ namespace {
 class VshipPass {
 public:
     // `native`: allow in-process decoding when a native decoder supports the video.
-    VshipPass(const PerceptualRequest& request, const PassPlan& plan, bool native, const ProgressCallback& on_progress,
+    VshipPass(const DirectMetricRequest& request, const PassPlan& plan, bool native, const ProgressCallback& on_progress,
               const StatusCallback& on_status, const CancelToken& cancel)
         : request_(request),
           plan_(plan),
@@ -62,7 +62,7 @@ public:
           cancel_(cancel),
           library_(vship_library(plan.build)),
           decode_(plan.decoding) {
-        if (plan.keys.empty() || !std::all_of(plan.keys.begin(), plan.keys.end(), is_perceptual_metric)) {
+        if (plan.keys.empty() || !std::all_of(plan.keys.begin(), plan.keys.end(), is_direct_metric)) {
             throw std::invalid_argument("A Vship pass scores SSIMULACRA2, Butteraugli and CVVDP only.");
         }
         validate_pair(request.source, request.distorted, request.options);
@@ -75,10 +75,10 @@ public:
 
     // Runs the pass and returns per-metric scores. Partial metric failures are recorded in
     // output.failures; the pass throws only if all metrics fail or input decoding fails.
-    PerceptualTaskOutput run() {
+    DirectTaskOutput run() {
         const auto started = std::chrono::steady_clock::now();
         try {
-            const PerceptualTaskOutput output = run_pass(started);
+            const DirectTaskOutput output = run_pass(started);
             close();
             note_ffmpeg_gpu_decoding(ffmpeg_gpu_, on_status_);
             return output;
@@ -96,7 +96,7 @@ public:
             close();  // Retried sequentially from frame 0 (remade_vship_pass).
             throw;
         } catch (const VideoSizeChanged&) {
-            close();  // Retried with explicit scaling (run_perceptual_task).
+            close();  // Retried with explicit scaling (run_direct_metric_task).
             throw;
         } catch (const FilmGrainRefusal&) {
             close();  // Fatal: stock Vship and CPU would hit the same refusal.
@@ -129,7 +129,7 @@ public:
     }
 
 private:
-    PerceptualTaskOutput run_pass(std::chrono::steady_clock::time_point started) {
+    DirectTaskOutput run_pass(std::chrono::steady_clock::time_point started) {
         // Open streams one at a time so if the second fails, the first is already tracked for cleanup.
         for (const VideoPlan& video : videos_) {
             streams_.push_back(open_stream(video));
@@ -485,7 +485,7 @@ private:
 
     // ------------------------------------------------------------ results
 
-    PerceptualTaskOutput finish(long long pairs, std::chrono::steady_clock::time_point started) {
+    DirectTaskOutput finish(long long pairs, std::chrono::steady_clock::time_point started) {
         if (pairs == 0) {
             throw VshipUnavailableError("FFmpeg produced no frame pairs for Vship.");
         }
@@ -506,11 +506,11 @@ private:
         if (errors.size() == plan_.keys.size()) {
             std::rethrow_exception(errors.front().second);
         }
-        PerceptualFailures failures;
+        MetricFailures failures;
         for (const auto& [key, error] : errors) {
             set_failure(failures, key, message_of(error));
         }
-        PerceptualTaskOutput output;
+        DirectTaskOutput output;
         output.metrics = pass_results(request_, plan_, frames_, scorers_->build_name(),
                                       scorers_->scores(pairs, failures));
         output.source_crop = videos_[0].crop;
@@ -533,7 +533,7 @@ private:
         return output;
     }
 
-    const PerceptualRequest& request_;
+    const DirectMetricRequest& request_;
     const PassPlan& plan_;
     bool native_;
     const ProgressCallback& on_progress_;
@@ -556,7 +556,7 @@ private:
 
 // ------------------------------------------------- Isolated child process
 
-nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& plan) {
+nlohmann::json request_json(const DirectMetricRequest& request, const PassPlan& plan) {
     nlohmann::json text = pair_json(request.environment, request.source, request.distorted, request.options,
                                     {plan.source_crop, plan.distorted_crop});
     text["backends"] = request.backends;
@@ -570,7 +570,7 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
 }
 
 // Runs one Vship pass in-process with native-decode/seek retry handling (remade_vship_pass).
-PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
+DirectTaskOutput score_vship_pass(const DirectMetricRequest& request, const PassPlan& plan,
                                       const ProgressCallback& on_progress, const StatusCallback& on_status,
                                       const CancelToken& cancel) {
     PassPlan planned = plan;
@@ -590,16 +590,16 @@ PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const Pa
 }
 
 // Runs one Vship pass in an isolated child process, setting `vvdec_used` if vvdec-vulkan opened.
-PerceptualTaskOutput run_vship_child(const PerceptualRequest& request, const PassPlan& plan,
+DirectTaskOutput run_vship_child(const DirectMetricRequest& request, const PassPlan& plan,
                                      const ProgressCallback& on_progress, const StatusCallback& on_status,
                                      const CancelToken& cancel, bool& vvdec_used) {
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
     run_isolated(
         "vship-pass", "Vship", request_json(request, plan),
         [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
         cancel,
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {
-            output = perceptual_output_from(result, folder);
+            output = direct_output_from(result, folder);
         },
         ChildGpu::pass);
     return output;
@@ -611,7 +611,7 @@ namespace vship_parts {
 
 // Runs one Vship pass, isolating it in a child process when configured so driver/Vship crashes
 // fail only the pass rather than terminating the host app.
-PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const PassPlan& plan,
+DirectTaskOutput run_vship_pass(const DirectMetricRequest& request, const PassPlan& plan,
                                     const ProgressCallback& on_progress, const StatusCallback& on_status,
                                     const CancelToken& cancel) {
     if (!isolation_program()) {
@@ -644,11 +644,11 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
 
 nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const PassPair pair = pair_from(request);
-    const PerceptualRequest perceptual{.environment = pair.environment,
+    const DirectMetricRequest perceptual{.environment = pair.environment,
                                        .source = pair.source,
                                        .distorted = pair.distorted,
                                        .options = pair.options,
-                                       .backends = request.at("backends").get<PerceptualBackends>(),
+                                       .backends = request.at("backends").get<MetricBackends>(),
                                        .cvvdp = CvvdpSettings::from_parameters(request.at("cvvdp"))};
     PassPlan plan;
     request.at("keys").get_to(plan.keys);
@@ -658,10 +658,10 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
     // Warm up VideoToolbox asynchronously while planning and opening inputs.
     const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);
     plan.build = vship_build_from(request.value("vship_build", std::string()));
-    const PerceptualTaskOutput output =
+    const DirectTaskOutput output =
         score_vship_pass(perceptual, plan, send_child_progress, send_child_status,
                          isolated_stop_token());  // Cancelled by parent via ChildGpu.
-    return perceptual_output_json(output, folder);
+    return direct_output_json(output, folder);
 }
 
 }  // namespace vml

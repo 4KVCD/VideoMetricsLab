@@ -355,7 +355,7 @@ ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
     entry.media_path = row_data.media_path;
     entry.options = row_data.options;
     entry.metrics = selected_metrics(row_data);
-    entry.backends = automatic_perceptual_backends;
+    entry.backends = automatic_metric_backends;
     entry.cvvdp = row_data.cvvdp;
     entry.cvvdp_preset = row_data.cvvdp_preset;
     entry.cvvdp_automatic = row_data.cvvdp_automatic;

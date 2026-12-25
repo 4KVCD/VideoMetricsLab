@@ -192,7 +192,7 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     // Inherit machine-local execution defaults (threads, GPUs, decoders) from default_options_.
     ComparisonList list;
     try {
-        list = read_comparison_list(file, default_options_, automatic_perceptual_backends);
+        list = read_comparison_list(file, default_options_, automatic_metric_backends);
     } catch (const ComparisonListError& error) {
         notify_failed(app::tr("Not opened: {file}", {{"file", name_of(file)}}),
                       tr_message(QString::fromStdString(error.what())));

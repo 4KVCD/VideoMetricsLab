@@ -22,7 +22,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/hardware_decoding.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/system.h"
 #include "vml/run_json.h"
 #include "vml/size_changes.h"
@@ -238,13 +238,13 @@ TEST(FfmpegRun, AResolutionTestsTestVideoIsScaledDownAndBackInItsOwnChain) {
 // (with_resample_test_video), and without the test compared the source with
 // itself (100 and 0 on every frame).
 TEST(FfmpegRun, AChildProcessIsToldOfAResolutionTest) {
-    PerceptualRequest request;
+    DirectMetricRequest request;
     request.source.width = 320;
     request.source.height = 180;
     request.distorted = request.source;
     request.options.resample_test = ResampleTarget{160, "160w"};
     request.options.resample_test->scaler = "lanczos";
-    PerceptualRequest child = request;
+    DirectMetricRequest child = request;
     child.options = options_from(options_json(request.options));
     EXPECT_EQ(child.options.resample_test, request.options.resample_test);
     EXPECT_EQ(with_resample_test_video(child, std::nullopt).distorted.resample_via, std::pair(160, 90));

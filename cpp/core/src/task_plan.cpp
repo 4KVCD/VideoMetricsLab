@@ -60,11 +60,11 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
 
 // Returns true if `metric_keys` includes SSIMULACRA2 or Butteraugli configured for GPU
 // (default when unspecified), which fall back to CPU if no GPU Vship device is available.
-bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends) {
+bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const MetricBackends& metric_backends) {
     return std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
-        const auto chosen = perceptual_backends.find(key);
+        const auto chosen = metric_backends.find(key);
         return is_vship_or_cpu(key) &&
-               (chosen == perceptual_backends.end() || chosen->second != Device::cpu);
+               (chosen == metric_backends.end() || chosen->second != Device::cpu);
     });
 }
 
@@ -86,7 +86,7 @@ struct TaskRoutes {
     const std::vector<std::string>& engine_refused;
 
     bool on_vulkan(std::string_view key) const {
-        if (engine_takes_cpu_metric(key)) {
+        if (vulkan_engine_supports(key)) {
             return engine && options.on_gpu_chosen(key) && !contains(engine_refused, key);
         }
         return vmaf_on_vulkan;
@@ -193,12 +193,12 @@ bool takes_two_libraries(const VshipDevice& device) {
 }  // namespace
 
 GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                            const PerceptualBackends& perceptual_backends) {
+                            const MetricBackends& metric_backends) {
     GpuAnswers answers;
     if (plan_asks_vulkan_engine(options, metric_keys)) {
         answers.engine = engine_place(gpu_probes_token());
     }
-    if (perceptual_on_vship(metric_keys, perceptual_backends)) {
+    if (perceptual_on_vship(metric_keys, metric_backends)) {
         const std::optional<VshipDevice> device =
             detect_vship_device(options.vship_build, gpu_probes_token()).first;
         answers.vship = device.has_value();
@@ -286,29 +286,29 @@ PlanContext context_of(const PlanInputs& inputs, const std::vector<std::string>&
     return context;
 }
 
-struct PerceptualTasks {
-    MetricTask vship{TaskKind::perceptual, {}};
-    MetricTask perceptual_cpu{TaskKind::perceptual_cpu, {}};
-    MetricTask structural{TaskKind::perceptual_cpu, {}};
+struct DirectTasks {
+    MetricTask vship{TaskKind::vship_gpu, {}};
+    MetricTask perceptual_cpu{TaskKind::direct_builtin, {}};
+    MetricTask structural{TaskKind::direct_builtin, {}};
 };
 
 // Splits perceptual metrics into GPU Vship, slow CPU perceptual (SSIMULACRA2/Butteraugli, kept
 // separate), and structural metrics (3-SSIM/HDR PU21, eligible to share a decode pass).
-PerceptualTasks place_perceptual(const PlanInputs& inputs, const std::vector<std::string>& keys) {
-    PerceptualTasks out;
+DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std::string>& keys) {
+    DirectTasks out;
     for (const std::string& key : keys) {
-        if (!is_perceptual_metric(key)) {
+        if (!is_direct_metric(key)) {
             continue;
         }
-        if (scorer_of(key) == MetricScorer::structural_cpu) {
+        if (scorer_of(key) == MetricScorer::structural) {
             if (inputs.options.structural_on_gpu) {
                 out.structural.gpu_planned.push_back(key);
             }
             out.structural.metric_keys.push_back(key);
             continue;
         }
-        const auto chosen = inputs.perceptual_backends.find(key);
-        const bool cpu = is_vship_or_cpu(key) && chosen != inputs.perceptual_backends.end() &&
+        const auto chosen = inputs.metric_backends.find(key);
+        const bool cpu = is_vship_or_cpu(key) && chosen != inputs.metric_backends.end() &&
                          chosen->second == Device::cpu;
         (cpu ? out.perceptual_cpu : out.vship).metric_keys.push_back(key);
     }
@@ -337,8 +337,8 @@ std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, co
     ffmpeg.fallbacks = fallback_notes(check_failures, keys);
     MetricTask gpu{TaskKind::gpu_vmaf, {}};
     for (const std::string& key : keys) {
-        if (is_perceptual_metric(key)) {
-            continue;  // Handled by place_perceptual().
+        if (is_direct_metric(key)) {
+            continue;  // Handled by place_direct_metrics().
         }
         const bool scored_on_gpu = std::any_of(on_gpu.begin(), on_gpu.end(),
                                                [&key](const auto& model) { return model.first == key; });
@@ -361,7 +361,7 @@ std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInput
         std::vector<std::string> candidates;
         std::copy_if(
             ffmpeg.metric_keys.begin(), ffmpeg.metric_keys.end(), std::back_inserter(candidates),
-            [&options](const std::string& key) { return engine_takes_cpu_metric(key) && options.on_gpu_chosen(key); });
+            [&options](const std::string& key) { return vulkan_engine_supports(key) && options.on_gpu_chosen(key); });
         if (!candidates.empty()) {
             const std::optional<std::pair<int, int>> at =
                 context.size ? context.size : planned_size(inputs.source, inputs.test, options);
@@ -478,7 +478,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // requested set so partial re-runs route identically and produce matching scores.
     const std::vector<std::string> keys = keys_to_calculate(inputs);
     const PlanContext context = context_of(inputs, keys);
-    auto [vship, perceptual_cpu, structural] = place_perceptual(inputs, keys);
+    auto [vship, perceptual_cpu, structural] = place_direct_metrics(inputs, keys);
     auto [ffmpeg, gpu] = place_vmaf_family(inputs, keys, context);
     // Keep VMAF YUV U/V and HDR VMAF on CPU whenever VMAF itself is routed to CPU.
     const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);
@@ -537,13 +537,13 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     const bool vship_fits = inputs.gpu.vship_beside && all_share(vship.metric_keys);
     const bool structural_fits = all_share(structural.metric_keys);
     if (!gpu.metric_keys.empty()) {
-        gpu.feeds_vship = inputs.share_vship && (vship_fits || !engines.metric_keys.empty() || structural_fits);
+        gpu.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || !engines.metric_keys.empty() || structural_fits);
     } else if (!engines.metric_keys.empty()) {
-        engines.feeds_vship = inputs.share_vship && (vship_fits || structural_fits);
-    } else if (ffmpeg.reserve_hdr && inputs.share_vship && (vship_fits || structural_fits)) {
-        ffmpeg.feeds_vship = true;
+        engines.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || structural_fits);
+    } else if (ffmpeg.reserve_hdr && inputs.share_side_scorers && (vship_fits || structural_fits)) {
+        ffmpeg.hosts_side_scorers = true;
     } else if (!ffmpeg.metric_keys.empty() && !ffmpeg.heavy_cpu && structural_fits && inputs.share_decode) {
-        ffmpeg.feeds_vship = true;
+        ffmpeg.hosts_side_scorers = true;
     }
     return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),
                     std::move(engines), std::move(perceptual_cpu), std::move(structural));
@@ -555,19 +555,19 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     arranged.reserve(tasks.size() + 2);
     const auto add = [&](MetricTask task) {
         if (task.reserves_gpu()) {
-            auto keys = (task.kind == TaskKind::ffmpeg && !task.engine_lane) || task.kind == TaskKind::perceptual_cpu
+            auto keys = (task.kind == TaskKind::ffmpeg && !task.engine_lane) || task.kind == TaskKind::direct_builtin
                             ? task.gpu_planned
                             : task.metric_keys;
             if (task.reserve_hdr) {
                 keys.emplace_back("vmaf_hdr");
             }
-            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::perceptual, keys, width, height,
+            task.gpu_cost = gpu_task_cost(task.kind == TaskKind::vship_gpu, keys, width, height,
                                           task.heavy_cpu, fps, deep);
         }
         arranged.push_back(std::move(task));
     };
     for (MetricTask& task : tasks) {
-        if (task.kind != TaskKind::perceptual || together) {
+        if (task.kind != TaskKind::vship_gpu || together) {
             add(std::move(task));
             continue;
         }
@@ -580,10 +580,10 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     return arranged;
 }
 
-std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
+std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
                                          int height, bool deep, bool share_engine, int bit_depth,
                                          bool share_structural) {
-    const auto host = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.feeds_vship; });
+    const auto host = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.hosts_side_scorers; });
     if ((!can_share && !share_engine && !share_structural) || host == tasks.end() ||
         host->gpu_cost.weight >= gpu_runs_alone_weight) {
         return tasks;
@@ -601,7 +601,7 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can
     };
     if (can_share && (host->kind == TaskKind::gpu_vmaf || host->engine_lane || host->reserve_hdr)) {
         for (MetricTask& vship : tasks) {
-            if (vship.kind != TaskKind::perceptual || !task_shares(vship) ||
+            if (vship.kind != TaskKind::vship_gpu || !task_shares(vship) ||
                 (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
                 continue;
             }
@@ -633,9 +633,9 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can
     // Structural metrics (3-SSIM, HDR PU21) share decoded frames whenever their sharing policy allows.
     if (share_structural) {
         const auto is_structural_task = [&task_shares](const MetricTask& task) {
-            return task.kind == TaskKind::perceptual_cpu && task_shares(task) &&
+            return task.kind == TaskKind::direct_builtin && task_shares(task) &&
                    std::ranges::all_of(task.metric_keys, [](const std::string& key) {
-                       return scorer_of(key) == MetricScorer::structural_cpu;
+                       return scorer_of(key) == MetricScorer::structural;
                    });
         };
         const auto structural = std::ranges::find_if(tasks, is_structural_task);

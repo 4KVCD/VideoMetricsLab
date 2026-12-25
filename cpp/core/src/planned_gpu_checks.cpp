@@ -23,9 +23,9 @@ namespace vml {
 using namespace job_parts;
 
 GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                         const PerceptualBackends& perceptual_backends) {
+                         const MetricBackends& metric_backends) {
     GpuChecks checks;
-    if (perceptual_on_vship(metric_keys, perceptual_backends) || std::ranges::any_of(metric_keys, is_vship_only)) {
+    if (perceptual_on_vship(metric_keys, metric_backends) || std::ranges::any_of(metric_keys, is_vship_only)) {
         checks.vship.insert(options.vship_build);
     }
     checks.vmaf = (options.vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||
@@ -33,7 +33,7 @@ GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::stri
     checks.v1 = options.vmaf_on_gpu && (contains(metric_keys, "vmaf_v1") ||
                                         (speed_checked_apart && contains(metric_keys, "vmaf_hdr")));
     checks.structural = options.structural_on_gpu && std::ranges::any_of(metric_keys, [](const auto& key) {
-        return scorer_of(key) == MetricScorer::structural_cpu;
+        return scorer_of(key) == MetricScorer::structural;
     });
     checks.gpu_kind = !checks.vship.empty() || checks.vmaf || checks.v1;
     return checks;

@@ -533,7 +533,7 @@ private:
     void on_scores_saved(std::size_t job, const std::filesystem::path& folder);
     void on_saved_counted(const run_events::SavedCounted& counted);
     bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
-    bool confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows);
+    bool confirm_long_cpu_metrics(const std::vector<std::shared_ptr<RowData>>& job_rows);
     bool wait_for_gpu_checks(const std::vector<int>& checked);
     bool settle_film_grain(const std::vector<int>& checked);
     bool settle_frame_rates(const std::vector<int>& checked);

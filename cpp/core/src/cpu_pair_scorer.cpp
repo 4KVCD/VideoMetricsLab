@@ -12,8 +12,8 @@
 
 #include "vml/butteraugli.h"
 #include "vml/jxl_linear.h"
-#include "vml/perceptual.h"
-#include "vml/perceptual_cpu.h"
+#include "vml/direct_metrics.h"
+#include "vml/direct_builtin.h"
 #include "vml/python_text.h"
 #include "vml/ssimulacra2.h"
 #include "vml/structural.h"
@@ -38,14 +38,14 @@ JxlLinearRgb reading_of(const VideoColour& colour) {
 }
 
 // Error reported when allocation fails during setup or per-thread scratch growth.
-PerceptualRunError out_of_memory(std::size_t width, std::size_t height) {
-    return PerceptualRunError("There is not enough memory to score " + std::to_string(width) + "x" +
+DirectRunError out_of_memory(std::size_t width, std::size_t height) {
+    return DirectRunError("There is not enough memory to score " + std::to_string(width) + "x" +
                               std::to_string(height) + " pictures with SSIMULACRA2 or Butteraugli.");
 }
 
 // Error reported when worker threads cannot be created.
-PerceptualRunError no_thread(const std::system_error& error) {
-    return PerceptualRunError(std::string("SSIMULACRA2 or Butteraugli could not start its threads: ") + error.what());
+DirectRunError no_thread(const std::system_error& error) {
+    return DirectRunError(std::string("SSIMULACRA2 or Butteraugli could not start its threads: ") + error.what());
 }
 
 }  // namespace
@@ -68,7 +68,7 @@ double as_printed_by_ssimulacra2(double score) {
     // Windows formats NaN as "-nan(ind)", which python_float rejects.
     const std::optional<double> rounded = python_float(printed.data());
     if (!rounded || !std::isfinite(*rounded)) {
-        throw PerceptualRunError(std::string("ssimulacra2 did not produce a numeric score: ") + printed.data());
+        throw DirectRunError(std::string("ssimulacra2 did not produce a numeric score: ") + printed.data());
     }
     return *rounded;
 }

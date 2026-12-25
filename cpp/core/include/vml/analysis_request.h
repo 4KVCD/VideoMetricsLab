@@ -81,14 +81,14 @@ struct MetricRequestSpec {
 // Default perceptual backend preference (GPU, falling back to CPU when unavailable).
 // GPU and CPU scores differ due to YUV->RGB conversion, so CPU scores only count
 // as matching when GPU is unavailable.
-inline const PerceptualBackends automatic_perceptual_backends{{"butteraugli", Device::gpu},
+inline const MetricBackends automatic_metric_backends{{"butteraugli", Device::gpu},
                                                               {"ssimulacra2", Device::gpu}};
 
 // Complete cache-lookup and scoring request for one video pair.
 struct AnalysisRequest {
     ComparisonRecipe recipe;
     std::vector<MetricRequestSpec> metrics;
-    PerceptualBackends perceptual_backends;
+    MetricBackends metric_backends;
 
     const MetricRequestSpec* metric(const std::string& key) const;
 };
@@ -96,7 +96,7 @@ struct AnalysisRequest {
 // Builds an AnalysisRequest from VmafOptions and video metadata, selecting the
 // active Vship build via vship_build_in_use(). Throws std::invalid_argument for unknown metrics.
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                                 const PerceptualBackends& perceptual_backends, const CvvdpSettings& cvvdp,
+                                 const MetricBackends& metric_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted);
 
 // Builds lookup specs for all metrics the GUI table can display from cache

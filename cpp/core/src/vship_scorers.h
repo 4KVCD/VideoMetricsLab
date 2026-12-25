@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "vml/cvvdp.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/vship.h"
 #include "vship_frames.h"
 #include "vship_lanes.h"
@@ -37,7 +37,7 @@ public:
     // Launches worker lanes for `plan.keys` over `slots`. Invokes `pair_done` on a lane thread
     // once all metrics finish a pair. `first_frame` is pair 0's source frame index (for CVVDP
     // second boundaries). Referenced objects (`library`, `plan`) must outlive VshipScorers.
-    VshipScorers(const VshipLibrary& library, const PerceptualRequest& request, const PassPlan& plan,
+    VshipScorers(const VshipLibrary& library, const DirectMetricRequest& request, const PassPlan& plan,
                  const std::array<VideoPlan, 2>& videos, std::array<Slots, 2> slots, long long first_frame,
                  std::function<void(int source_slot, int distorted_slot)> pair_done);
     ~VshipScorers() { abandon(); }
@@ -60,7 +60,7 @@ public:
     std::vector<std::pair<std::string, std::exception_ptr>> errors() const;
 
     // Collects scores for `pairs` pairs (excluding metrics in `failures`); call after stop().
-    PassScores scores(long long pairs, const PerceptualFailures& failures) const;
+    PassScores scores(long long pairs, const MetricFailures& failures) const;
 
     // Provenance build name (Vship-fast or stock Vship with runtime library version).
     std::string build_name() const;

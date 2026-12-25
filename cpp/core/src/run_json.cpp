@@ -62,9 +62,9 @@ void read_numbers(std::ifstream& file, std::size_t count, std::vector<int>& fram
 
 }  // namespace
 
-// Serializes PerceptualTaskOutput metadata to JSON and writes numeric score arrays
+// Serializes DirectTaskOutput metadata to JSON and writes numeric score arrays
 // (and 8-byte exact double sequence scores, preserving NaN) to `file_name` in `folder`.
-nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder,
+nlohmann::json direct_output_json(const DirectTaskOutput& output, const std::filesystem::path& folder,
                                       std::string_view file_name) {
     nlohmann::json metrics = nlohmann::json::array();
     std::ofstream file(folder / file_name, std::ios::binary);
@@ -93,9 +93,9 @@ nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const 
             {"failures", output.failures}};
 }
 
-PerceptualTaskOutput perceptual_output_from(const nlohmann::json& result, const std::filesystem::path& folder,
+DirectTaskOutput direct_output_from(const nlohmann::json& result, const std::filesystem::path& folder,
                                             std::string_view file_name) {
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
     std::ifstream file(folder / file_name, std::ios::binary);
     for (const nlohmann::json& metric : result.at("metrics")) {
         const auto count = metric.at("count").get<std::size_t>();

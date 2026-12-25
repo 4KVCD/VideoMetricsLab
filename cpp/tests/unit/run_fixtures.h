@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "video_word_rules.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/run_events.h"
 #include "vml/task_plan.h"
@@ -54,9 +54,9 @@ inline VmafJob job_of(const std::vector<MetricTask>& tasks, int subsample = 1) {
 }
 
 // A perceptual task's output with these metrics, each scored on these frames.
-inline PerceptualTaskOutput output_with(const std::vector<std::pair<std::string, std::vector<int>>>& metrics,
+inline DirectTaskOutput output_with(const std::vector<std::pair<std::string, std::vector<int>>>& metrics,
                                  long long compared = 0) {
-    PerceptualTaskOutput output;
+    DirectTaskOutput output;
     output.metrics = result_with(metrics).metric_results;
     output.source_crop = CropBox{3840, 1608, 0, 276};
     output.compared_frame_count = compared;

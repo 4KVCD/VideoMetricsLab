@@ -38,7 +38,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/isolated.h"
 #include "vml/pair_job.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
@@ -87,7 +87,7 @@ std::optional<std::string> sdr_display_note(const CompareArguments& arguments, c
            " (or another HDR preset, or Automatic in the app's Settings) models an HDR one.";
 }
 
-// Formats the GUI's long CPU perceptual-scoring warning (`MainWindow::confirm_long_cpu_perceptual`)
+// Formats the GUI's long CPU perceptual-scoring warning (`MainWindow::confirm_long_cpu_metrics`)
 // as a non-blocking CLI note.
 std::string long_cpu_run_note(const LongCpuRun& run) {
     std::string metrics;
@@ -105,13 +105,13 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
 // (when `use_saved` is true). When `save` is true, updates file-location records for older cache entries.
 // If every requested metric is already cached, populates `video.result` directly and queues nothing.
 // `setup` comes from `pair_setup` (pair_job.h).
-void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const PerceptualBackends& backends,
+void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const MetricBackends& backends,
            const CvvdpSettings& cvvdp, bool use_saved, bool save, const std::filesystem::path& cache_folder,
            StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
     // Build the same request key the GUI uses so CLI and GUI share cached scores.
     const auto on_vship = [&backends](const std::string& key) {
         const auto chosen = backends.find(key);
-        return scorer_of(key) != MetricScorer::structural_cpu && is_perceptual_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
+        return is_vship_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
     };
     if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
         std::ranges::any_of(video.metrics, on_vship)) {
@@ -129,7 +129,7 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Per
         std::copy_if(video.saved_metrics.begin(), video.saved_metrics.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
         if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
-                                     video.request.metrics, video.request.perceptual_backends, lumas, {},
+                                     video.request.metrics, video.request.metric_backends, lumas, {},
                                      &stream_reads)) {
             saved = std::move(found->first);
             // Refresh metadata from the current probe (matching the GUI's `on_saved_found`): older
@@ -778,7 +778,7 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
 void ComparisonPlanner::add_colour_notes(TestVideo& video) const {
     if (arguments_.colour ||
         std::none_of(video.metrics.begin(), video.metrics.end(), [](const std::string& key) {
-            return is_perceptual_metric(key);
+            return is_direct_metric(key);
         })) {
         return;
     }

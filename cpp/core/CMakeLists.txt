@@ -131,9 +131,9 @@ add_library(vml_core
     src/pair_pass.cpp
     src/pair_transport.cpp
     src/pass_clock.cpp
-    src/perceptual.cpp
-    src/perceptual_cpu.cpp
-    src/perceptual_routing.cpp
+    src/direct_metrics.cpp
+    src/direct_builtin.cpp
+    src/direct_routing.cpp
     src/picture_checks.cpp
     src/picture_placement.cpp
     src/plan_routing.cpp

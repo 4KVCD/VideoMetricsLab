@@ -14,7 +14,7 @@
 
 #include "test_scopes.h"
 #include "vml/gpu_decoders.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 
 namespace vml {
 namespace {

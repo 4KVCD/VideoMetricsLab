@@ -40,6 +40,6 @@ inline void from_json(const nlohmann::json& json, Device& device) {
 }
 
 // Per-metric device selection for SSIMULACRA2 and Butteraugli (defaults to GPU if absent).
-using PerceptualBackends = std::map<std::string, Device, std::less<>>;
+using MetricBackends = std::map<std::string, Device, std::less<>>;
 
 }  // namespace vml

@@ -212,7 +212,7 @@ namespace {
 // variant paths from previously read parent entries.
 class ListReader {
 public:
-    ListReader(const std::filesystem::path& folder, const VmafOptions& run_options, const PerceptualBackends& backends)
+    ListReader(const std::filesystem::path& folder, const VmafOptions& run_options, const MetricBackends& backends)
         : folder_(folder), run_options_(run_options), backends_(backends) {}
 
     ComparisonList read(const nlohmann::json& json) {
@@ -505,7 +505,7 @@ private:
 
     const std::filesystem::path folder_;
     const VmafOptions& run_options_;
-    const PerceptualBackends& backends_;
+    const MetricBackends& backends_;
     std::filesystem::path reference_;
     std::map<long long, std::size_t> ids_;  // Entry id -> index in `before`.
 };
@@ -513,7 +513,7 @@ private:
 }  // namespace
 
 ComparisonList comparison_list_from(const nlohmann::json& json, const std::filesystem::path& folder,
-                                    const VmafOptions& run_options, const PerceptualBackends& backends) {
+                                    const VmafOptions& run_options, const MetricBackends& backends) {
     try {
         return ListReader(folder, run_options, backends).read(json);
     } catch (const nlohmann::json::exception& error) {
@@ -531,7 +531,7 @@ void write_comparison_list(const std::filesystem::path& file, const ComparisonLi
 }
 
 ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options,
-                                    const PerceptualBackends& backends) {
+                                    const MetricBackends& backends) {
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         throw ComparisonListError("it could not be opened");

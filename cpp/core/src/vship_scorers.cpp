@@ -6,7 +6,7 @@
 
 namespace vml::vship_parts {
 
-VshipScorers::VshipScorers(const VshipLibrary& library, const PerceptualRequest& request, const PassPlan& plan,
+VshipScorers::VshipScorers(const VshipLibrary& library, const DirectMetricRequest& request, const PassPlan& plan,
                            const std::array<VideoPlan, 2>& videos, std::array<Slots, 2> slots, long long first_frame,
                            std::function<void(int, int)> pair_done)
     : library_(library), plan_(plan), slots_(std::move(slots)), pair_done_(std::move(pair_done)) {
@@ -120,7 +120,7 @@ void VshipScorers::metric_done(long long pair) {
     pair_done_(done.source_slot, done.distorted_slot);
 }
 
-PassScores VshipScorers::scores(long long pairs, const PerceptualFailures& failures) const {
+PassScores VshipScorers::scores(long long pairs, const MetricFailures& failures) const {
     PassScores scores;
     scores.pairs = pairs;
     for (const std::string& key : frame_keys_) {

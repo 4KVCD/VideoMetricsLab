@@ -24,7 +24,7 @@ struct GpuChecks {
     bool gpu_kind = false;  // small_integrated_gpu() check (needed for any GPU metric)
 };
 GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                         const PerceptualBackends& perceptual_backends);
+                         const MetricBackends& metric_backends);
 // Merges `more` into `into` (for multi-video runs).
 void add(GpuChecks& into, const GpuChecks& more);
 // Merges child warm-up flags needed for `checks` into `into` (Vulkan driver for any GPU metric).

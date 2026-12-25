@@ -38,7 +38,7 @@
 #include "vml/isolated.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/this_process.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
@@ -55,12 +55,12 @@ namespace {
 // PlanInputs is named: clang (-Wmissing-field-initializers) rejects a brace list that leaves fields out.
 std::vector<MetricTask> plan_tasks_of(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                                       const std::vector<std::string>& metric_keys,
-                                      const PerceptualBackends& perceptual_backends, const MetricResultSet& saved) {
+                                      const MetricBackends& metric_backends, const MetricResultSet& saved) {
     return plan_tasks({.source = source,
                        .test = test,
                        .options = options,
                        .metric_keys = metric_keys,
-                       .perceptual_backends = perceptual_backends,
+                       .metric_backends = metric_backends,
                        .saved = saved,
                        .share_decode = false,
                        .gpu = {}});
@@ -155,8 +155,8 @@ struct Reported {
 TEST(JobRunner, TaskKindsKeepTheirWrittenWords) {
     EXPECT_EQ(task_kind_text(TaskKind::ffmpeg), "ffmpeg");
     EXPECT_EQ(task_kind_text(TaskKind::gpu_vmaf), "vmaf_gpu");
-    EXPECT_EQ(task_kind_text(TaskKind::perceptual), "perceptual");
-    EXPECT_EQ(task_kind_text(TaskKind::perceptual_cpu), "perceptual_cpu");
+    EXPECT_EQ(task_kind_text(TaskKind::vship_gpu), "perceptual");
+    EXPECT_EQ(task_kind_text(TaskKind::direct_builtin), "perceptual_cpu");
 }
 
 // A device is written "cpu" or "gpu" wherever it is written as JSON: where
@@ -165,9 +165,9 @@ TEST(JobRunner, TaskKindsKeepTheirWrittenWords) {
 TEST(JobRunner, DevicesKeepTheirWrittenWords) {
     EXPECT_EQ(device_text(Device::cpu), "cpu");
     EXPECT_EQ(device_text(Device::gpu), "gpu");
-    const PerceptualBackends backends{{"butteraugli", Device::gpu}, {"ssimulacra2", Device::cpu}};
+    const MetricBackends backends{{"butteraugli", Device::gpu}, {"ssimulacra2", Device::cpu}};
     EXPECT_EQ(nlohmann::json(backends).dump(), R"({"butteraugli":"gpu","ssimulacra2":"cpu"})");
-    EXPECT_EQ(nlohmann::json::parse(R"({"butteraugli":"gpu","ssimulacra2":"cpu"})").get<PerceptualBackends>(),
+    EXPECT_EQ(nlohmann::json::parse(R"({"butteraugli":"gpu","ssimulacra2":"cpu"})").get<MetricBackends>(),
               backends);
     EXPECT_EQ(device_named("GPU"), std::nullopt);
     EXPECT_THROW(nlohmann::json("unknown").get<Device>(), std::invalid_argument);
@@ -424,7 +424,7 @@ TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {
 TEST(JobRunner, ACancelledCpuPassKeepsTheScoresOfTheOneBefore) {
     VmafJob job = job_of({});
     job.metric_keys = {"ssimulacra2", "butteraugli"};
-    job.tasks = {{TaskKind::perceptual_cpu, job.metric_keys}};
+    job.tasks = {{TaskKind::direct_builtin, job.metric_keys}};
     CancelToken cancel;
     Reported reported;
     run_jobs(
@@ -432,8 +432,8 @@ TEST(JobRunner, ACancelledCpuPassKeepsTheScoresOfTheOneBefore) {
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return ComparisonResult();
         },
-        [&cancel](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
-                  const CancelToken&) -> PerceptualTaskOutput {
+        [&cancel](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks& hooks,
+                  const CancelToken&) -> DirectTaskOutput {
             hooks.on_cpu(keys);
             hooks.on_pass(1, 2, {"ssimulacra2"});
             hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
@@ -450,7 +450,7 @@ TEST(JobRunner, ACancelledCpuPassKeepsTheScoresOfTheOneBefore) {
 // A task made again, as its videos' pictures may have been wrong: the scores of its finished passes are withdrawn,
 // and a Cancel before it has new ones leaves none, on the GPU and on the CPU.
 TEST(JobRunner, ATaskMadeAgainKeepsNoScoresOfItsPasses) {
-    for (const TaskKind kind : {TaskKind::perceptual, TaskKind::perceptual_cpu}) {
+    for (const TaskKind kind : {TaskKind::vship_gpu, TaskKind::direct_builtin}) {
         VmafJob job = job_of({});
         job.metric_keys = {"ssimulacra2", "butteraugli"};
         job.tasks = {{kind, job.metric_keys}};
@@ -466,8 +466,8 @@ TEST(JobRunner, ATaskMadeAgainKeepsNoScoresOfItsPasses) {
             [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
                 return ComparisonResult();
             },
-            [&cancel](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
-                      const CancelToken&) -> PerceptualTaskOutput {
+            [&cancel](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks& hooks,
+                      const CancelToken&) -> DirectTaskOutput {
                 hooks.on_pass(1, 2, {"ssimulacra2"});
                 hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
                 hooks.on_pass(2, 2, {"butteraugli"});
@@ -491,7 +491,7 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         const test::DecodingTrusted trusted;
         VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
         job.metric_keys.push_back("ssimulacra2");
-        job.tasks.push_back({TaskKind::perceptual_cpu, {"ssimulacra2"}});
+        job.tasks.push_back({TaskKind::direct_builtin, {"ssimulacra2"}});
         job.options.crop_mode = CropMode::automatic;
         if (which == Case::saved_before) {  // its saved score takes the place of the one withdrawn
             job.cached_result = result_with({{"vmaf", {5, 6}}});
@@ -537,15 +537,15 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
                 result.source_crop = vmaf_runs == 1 ? output_with({}).source_crop : bars_found_since;
                 return result;
             },
-            [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&,
-                const CancelToken&) -> PerceptualTaskOutput {
+            [&](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&,
+                const CancelToken&) -> DirectTaskOutput {
                 vmaf_shown.get_future().wait();
                 distrust_gpu_decoding("a wrong picture");
                 if (which == Case::cancelled) {
                     cancel.cancel();
                     throw Cancelled();
                 }
-                PerceptualTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
+                DirectTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
                 output.source_crop = bars_found_since;
                 return output;
             },
@@ -567,7 +567,7 @@ TEST(JobRunner, AFailedTasksPassOfPicturesFoundWrongIsMadeAgain) {
     const test::DecodingTrusted trusted;
     VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     append(job.metric_keys, std::vector<std::string>{"ssimulacra2", "cvvdp"});
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "cvvdp"}});
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2", "cvvdp"}});
     Reported reported;
     RunEvents events = reported.events();
     std::vector<std::string> withdrawn;
@@ -593,8 +593,8 @@ TEST(JobRunner, AFailedTasksPassOfPicturesFoundWrongIsMadeAgain) {
             distrust_gpu_decoding("a wrong picture");
             return result_with({{"psnr", {0, 1}}});
         },
-        [&vship_runs](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
-                      const CancelToken&) -> PerceptualTaskOutput {
+        [&vship_runs](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks& hooks,
+                      const CancelToken&) -> DirectTaskOutput {
             if (++vship_runs == 1) {
                 note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
                 hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
@@ -615,7 +615,7 @@ TEST(JobRunner, OnlyTheTaskOfPicturesFoundWrongIsMadeAgain) {
     const test::DecodingTrusted trusted;
     VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     append(job.metric_keys, std::vector<std::string>{"ssimulacra2", "cvvdp"});
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "cvvdp"}});
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2", "cvvdp"}});
     Reported reported;
     RunEvents events = reported.events();
     std::vector<std::string> withdrawn;
@@ -636,8 +636,8 @@ TEST(JobRunner, OnlyTheTaskOfPicturesFoundWrongIsMadeAgain) {
             result.source_crop = output_with({}).source_crop;  // the same black bars found: CVVDP's scores stand
             return result;
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
-            const CancelToken&) -> PerceptualTaskOutput {
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks& hooks,
+            const CancelToken&) -> DirectTaskOutput {
             if (keys == std::vector<std::string>{"cvvdp"}) {
                 if (++cvvdp_runs == 1) {
                     other_made.set_value();
@@ -665,15 +665,15 @@ TEST(JobRunner, OnlyTheTaskOfPicturesFoundWrongIsMadeAgain) {
 TEST(JobRunner, AVideoCutShortIsFoundOnce) {
     VmafJob job = job_of({});
     job.metric_keys = {"ssimulacra2", "cvvdp"};
-    job.tasks = {{TaskKind::perceptual, {"ssimulacra2", "cvvdp"}}};
+    job.tasks = {{TaskKind::vship_gpu, {"ssimulacra2", "cvvdp"}}};
     Reported reported;
     int runs = 0;
     run_jobs(
         {job}, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&)
             -> ComparisonResult { throw std::logic_error("no task of FFmpeg's"); },
-        [&runs](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&,
-                const CancelToken&) -> PerceptualTaskOutput {
+        [&runs](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&,
+                const CancelToken&) -> DirectTaskOutput {
             ++runs;
             throw ComparisonCutShortError("Only 120 of the 1440 frames expected could be compared");
         },
@@ -687,10 +687,10 @@ TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
     const test::DecodingTrusted trusted;
     VmafJob first = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     first.metric_keys.push_back("ssimulacra2");
-    first.tasks.push_back({TaskKind::perceptual_cpu, {"ssimulacra2"}});
+    first.tasks.push_back({TaskKind::direct_builtin, {"ssimulacra2"}});
     VmafJob after = job_of({});
     after.metric_keys = {"ssimulacra2"};
-    after.tasks = {{TaskKind::perceptual_cpu, after.metric_keys}};
+    after.tasks = {{TaskKind::direct_builtin, after.metric_keys}};
     std::array<std::promise<void>, 2> vmaf_made;
     std::atomic<std::size_t> vmaf_runs = 0;
     std::atomic<int> ssimulacra2_runs = 0;
@@ -715,7 +715,7 @@ TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
             }
             return result_with({{"vmaf", {0, 1}}});
         },
-        [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+        [&](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&, const CancelToken&) {
             if (++ssimulacra2_runs == 1) {
                 EXPECT_TRUE(made(0));
                 distrust_gpu_decoding("a wrong picture");
@@ -1164,7 +1164,7 @@ TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
 TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "butteraugli"}});
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2", "butteraugli"}});
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     std::mutex mutex;
@@ -1194,7 +1194,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return result_with({{"vmaf", {0, 1}}});
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const DirectTaskHooks& hooks,
             const CancelToken&) {
             EXPECT_EQ(keys, (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
             EXPECT_TRUE(together);
@@ -1208,7 +1208,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
                 updates_seen_by_second_pass = reported.updates;
             }
             hooks.on_pass(2, 2, {"butteraugli"});
-            PerceptualTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
+            DirectTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
             output.failures = {{"butteraugli", "out of GPU memory"}};
             return output;
         },
@@ -1247,9 +1247,9 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
         plan_tasks_of(source, test, options, {"ssimulacra2", "butteraugli", "cvvdp"},
                       {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::gpu}}, {});
     ASSERT_EQ(planned.size(), 2u);
-    EXPECT_EQ(planned[0].kind, TaskKind::perceptual);
+    EXPECT_EQ(planned[0].kind, TaskKind::vship_gpu);
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"butteraugli", "cvvdp"}));
-    EXPECT_EQ(planned[1].kind, TaskKind::perceptual_cpu);
+    EXPECT_EQ(planned[1].kind, TaskKind::direct_builtin);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
 }
 
@@ -1258,7 +1258,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
 TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
     VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "butteraugli"}});
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2", "butteraugli"}});
     Reported reported;
     RunEvents events = reported.events();
     std::vector<RunFacts> facts;  // sent from the last task's thread
@@ -1268,13 +1268,13 @@ TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return result_with({{"vmaf", {0, 1}}});
         },
-        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
-           const CancelToken&) -> PerceptualTaskOutput {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks& hooks,
+           const CancelToken&) -> DirectTaskOutput {
             hooks.on_pass(1, 2, {"butteraugli"});
-            PerceptualTaskOutput output = output_with({}, 2);
+            DirectTaskOutput output = output_with({}, 2);
             output.failures = {{"butteraugli", "out of GPU memory"}};
             hooks.on_pass_done(output);
-            throw PerceptualRunError("Vship stopped.");
+            throw DirectRunError("Vship stopped.");
         },
         true, gpu_pass_capacity, CancelToken());
 
@@ -1304,7 +1304,7 @@ TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
 TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
     VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "butteraugli"}});
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2", "butteraugli"}});
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     RunEvents events = reported.events();
@@ -1320,7 +1320,7 @@ TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return result_with({{"vmaf", {0, 1}}});
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const DirectTaskHooks& hooks,
             const CancelToken&) {
             EXPECT_FALSE(together);
             asked.push_back(keys);
@@ -1350,8 +1350,8 @@ TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
 VmafJob job_with_vship_beside() {
     VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2"};
-    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2"}});
-    job.tasks[0].feeds_vship = true;
+    job.tasks.push_back({TaskKind::vship_gpu, {"ssimulacra2"}});
+    job.tasks[0].hosts_side_scorers = true;
     return job;
 }
 
@@ -1383,7 +1383,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
     CancelToken cancel;
     // The video's run, where VMAF's pass answers with `vmaf` and Vship's own with `vship`.
     const auto run = [&job, &cancel](const std::function<ComparisonResult()>& vmaf,
-                                     const std::function<PerceptualTaskOutput()>& vship, bool vmaf_to_cpu = false) {
+                                     const std::function<DirectTaskOutput()>& vship, bool vmaf_to_cpu = false) {
         Ran ran;
         Reported reported;
         RunEvents events = reported.events();
@@ -1412,14 +1412,14 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
                 EXPECT_TRUE(options.cvvdp_beside.same_as(job.cvvdp));  // the display chosen goes with the metrics
                 return vmaf();
             },
-            [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks& hooks,
+            [&](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks& hooks,
                 const CancelToken&) {
                 EXPECT_EQ(keys, std::vector<std::string>{"ssimulacra2"});
                 ++ran.vship_passes;
                 ran.vmaf_in = vmaf_in;
                 ran.own = said;
                 hooks.on_pass(1, 1, keys);
-                PerceptualTaskOutput output = vship();
+                DirectTaskOutput output = vship();
                 hooks.on_pass_done(output);
                 return output;
             },
@@ -1458,7 +1458,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
     EXPECT_EQ(handed_over.passes[0].task, TaskKind::gpu_vmaf);
     EXPECT_EQ(handed_over.passes[0].metric_keys, std::vector<std::string>{"vmaf"});
     EXPECT_EQ(handed_over.passes[0].on, Device::gpu);
-    EXPECT_EQ(handed_over.passes[1].task, TaskKind::perceptual);
+    EXPECT_EQ(handed_over.passes[1].task, TaskKind::vship_gpu);
     EXPECT_EQ(handed_over.passes[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
     EXPECT_EQ(handed_over.passes[1].on, Device::gpu);
     EXPECT_EQ(handed_over.ends(), (Ends{"done", "done"}));
@@ -1469,7 +1469,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
     EXPECT_TRUE(vmaf_on_the_cpu.failures.empty());
     EXPECT_EQ(vmaf_on_the_cpu.ends(), (Ends{"failed", "done", "done"}));
 
-    const Ran vship_failed_too = run(refused, []() -> PerceptualTaskOutput { throw PerceptualRunError("no GPU"); });
+    const Ran vship_failed_too = run(refused, []() -> DirectTaskOutput { throw DirectRunError("no GPU"); });
     EXPECT_TRUE(vship_failed_too.result.has_metric("vmaf"));
     EXPECT_EQ(vship_failed_too.failures, (MetricFailures{{"ssimulacra2", "no GPU"}}));
     EXPECT_EQ(vship_failed_too.ends(), (Ends{"done", "failed"}));
@@ -1481,7 +1481,7 @@ TEST(JobRunner, WhatVmafsPassLeavesOfVshipsHasAPassAfterIt) {
     EXPECT_EQ(vmaf_failed.message, "VMAF v0.6.1 failed: no model");
     EXPECT_EQ(vmaf_failed.ends(), (Ends{"failed", "done"}));
 
-    const Ran cancelled = run(refused, [&cancel]() -> PerceptualTaskOutput {
+    const Ran cancelled = run(refused, [&cancel]() -> DirectTaskOutput {
         cancel.cancel();
         throw Cancelled();
     });
@@ -1516,7 +1516,7 @@ TEST(JobRunner, TheMetricThatTakesTheMostMemoryLeavesVmafsPassFirst) {
         video->height = 1080;
         video->pix_fmt = "yuv420p10le";
     }
-    const std::vector<MetricTask> tasks = share_vmafs_pass(arrange_gpu_tasks(job.tasks, false, 1920, 1080),
+    const std::vector<MetricTask> tasks = merge_shared_passes(arrange_gpu_tasks(job.tasks, false, 1920, 1080),
                                                            true, true, 1920, 1080);
     struct Apart {  // as in the app, whose scorers have processes of their own: the free memory is read only then
         Apart() { set_isolation_program(platform::executable_path()); }
@@ -1535,7 +1535,7 @@ TEST(JobRunner, TheMetricThatTakesTheMostMemoryLeavesVmafsPassFirst) {
             beside = options.vship_beside;
             return result_with({{"vmaf", {0, 1}}, {"ssimulacra2", {0, 1}}});
         },
-        [&own_passes](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
+        [&own_passes](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks&,
                       const CancelToken&) {
             own_passes.push_back(keys);
             return output_with({{"butteraugli", {0, 1}}}, 2);
@@ -1573,7 +1573,7 @@ TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
             }
             return result;
         },
-        [&vship_runs](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&,
+        [&vship_runs](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&,
                       const CancelToken&) {
             ++vship_runs;
             distrust_gpu_decoding("a wrong picture");
@@ -1691,14 +1691,14 @@ TEST(JobRunner, PerceptualMetricsAloneMakeAResult) {
     job.distorted_info.path = "encode.mkv";
     job.result_distorted_path = "named encode.mkv";
     job.metric_keys = {"ssimulacra2"};
-    job.tasks = {{TaskKind::perceptual, {"ssimulacra2"}}};
+    job.tasks = {{TaskKind::vship_gpu, {"ssimulacra2"}}};
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
         jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
         },
         false, gpu_pass_capacity, CancelToken());
@@ -1723,14 +1723,14 @@ TEST(JobRunner, AResolutionTestsRunIsNamedByItsJob) {
     job.options.resample_test = resample_target_of_width(1280);
     job.result_distorted_path = "reference [downscale-720p-upscale] [CVVDP on TV].mkv";
     job.metric_keys = {"cvvdp"};
-    job.tasks = {{TaskKind::perceptual, {"cvvdp"}}};
+    job.tasks = {{TaskKind::vship_gpu, {"cvvdp"}}};
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
         jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&, const CancelToken&) {
             return output_with({{"cvvdp", {0, 1}}}, 2);
         },
         false, gpu_pass_capacity, CancelToken());
@@ -1750,7 +1750,7 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
     job.distorted_info.film_grain = film_grain_h274;
     job.distorted_info.with_film_grain = false;
     job.metric_keys = {"vmaf", "ssimulacra2"};
-    job.tasks = {{TaskKind::perceptual, {"ssimulacra2"}}};
+    job.tasks = {{TaskKind::vship_gpu, {"ssimulacra2"}}};
     job.cached_result = result_with({{"vmaf", {0, 3, 6}}}, "version=vmaf_v0.6.1");  // no film grain read
     job.cached_result->source_crop = CropBox{3840, 1608, 0, 276};  // the box output_with's task finds
     job.cached_metrics = job.cached_result->metric_results;
@@ -1760,7 +1760,7 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
         jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
         },
         false, gpu_pass_capacity, CancelToken());
@@ -1778,7 +1778,7 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
 TEST(JobRunner, SavedScoresOfOtherBlackBarsAreNotKeptBesideNewOnes) {
     VmafJob job = job_of({});
     job.metric_keys = {"vmaf", "ssimulacra2"};
-    job.tasks = {{TaskKind::perceptual, {"ssimulacra2"}}};
+    job.tasks = {{TaskKind::vship_gpu, {"ssimulacra2"}}};
     job.cached_result = result_with({{"vmaf", {0, 3, 6}}}, "version=vmaf_v0.6.1");
     job.cached_result->source_crop = CropBox{3840, 1600, 0, 280};
     job.cached_metrics = job.cached_result->metric_results;
@@ -1788,7 +1788,7 @@ TEST(JobRunner, SavedScoresOfOtherBlackBarsAreNotKeptBesideNewOnes) {
         jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const DirectTaskHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);  // its box: 3840x1608
         },
         false, gpu_pass_capacity, CancelToken());
@@ -1825,12 +1825,12 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     ASSERT_EQ(planned.size(), 2u);
     EXPECT_EQ(planned[0].kind, TaskKind::ffmpeg);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"psnr"});
-    EXPECT_EQ(planned[1].kind, TaskKind::perceptual);
+    EXPECT_EQ(planned[1].kind, TaskKind::vship_gpu);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"butteraugli"});
 
     planned = plan_tasks_of(source, test, options, asked, {}, saved_scores({"vmaf", "psnr", "butteraugli"}));
     ASSERT_EQ(planned.size(), 1u);
-    EXPECT_EQ(planned[0].kind, TaskKind::perceptual);
+    EXPECT_EQ(planned[0].kind, TaskKind::vship_gpu);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"ssimulacra2"});
 
     const std::vector<std::string> every{"vmaf", "vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr"};
@@ -2035,8 +2035,8 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
         return made;
     };
     const TaskKind ffmpeg = TaskKind::ffmpeg;
-    const TaskKind vship = TaskKind::perceptual;
-    const TaskKind vship_cpu = TaskKind::perceptual_cpu;
+    const TaskKind vship = TaskKind::vship_gpu;
+    const TaskKind vship_cpu = TaskKind::direct_builtin;
 
     // Set to the CPU: VMAF takes VMAF YUV's U and V there with it, and CAMBI and CIEDE2000 set to the CPU too.
     VmafOptions options;
@@ -2210,7 +2210,7 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
                                                   .test = test,
                                                   .options = options,
                                                   .metric_keys = asked,
-                                                  .perceptual_backends = {},
+                                                  .metric_backends = {},
                                                   .saved = {},
                                                   .share_decode = true,
                                                   .gpu = gpu})) {
@@ -2483,8 +2483,8 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
     job.metric_keys.push_back("3ssim");
     job.tasks[0].metric_keys.push_back("3ssim");
     job.tasks[0].structural_beside = {"3ssim"};
-    job.tasks[0].feeds_vship = true;
-    MetricTask fallback{TaskKind::perceptual_cpu, {}};
+    job.tasks[0].hosts_side_scorers = true;
+    MetricTask fallback{TaskKind::direct_builtin, {}};
     fallback.stands_by_for = {"3ssim"};
     job.tasks.push_back(fallback);
     const std::vector<VmafJob> jobs{job};
@@ -2496,7 +2496,7 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
             // Return VMAF without 3ssim so JobRun wakes the standby CPU fallback task.
             return result_with({{"vmaf", {0, 1}}}, "version=vmaf_v0.6.1");
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const PerceptualHooks&,
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool, const DirectTaskHooks&,
             const CancelToken&) {
             perceptual_asked.push_back(keys);
             return output_with({{"3ssim", {0, 1}}});
@@ -2513,16 +2513,16 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
 // only standby tasks that received metrics.
 TEST(JobStandby, DropsLargestVramStandbyAndPromotesReadyTasks) {
     MetricTask host{TaskKind::gpu_vmaf, {"vmaf", "ssimulacra2", "3ssim"}};
-    host.feeds_vship = true;
+    host.hosts_side_scorers = true;
     host.vship_beside = {"ssimulacra2"};
     host.structural_beside = {"3ssim"};
     host.gpu_cost = {.weight = 100, .memory_mb = 3000};
 
-    MetricTask small_standby{TaskKind::perceptual_cpu, {}};
+    MetricTask small_standby{TaskKind::direct_builtin, {}};
     small_standby.stands_by_for = {"3ssim"};
     small_standby.memory_beside_mb = 120;
 
-    MetricTask big_standby{TaskKind::perceptual, {}};
+    MetricTask big_standby{TaskKind::vship_gpu, {}};
     big_standby.stands_by_for = {"ssimulacra2"};
     big_standby.memory_beside_mb = 1400;
 

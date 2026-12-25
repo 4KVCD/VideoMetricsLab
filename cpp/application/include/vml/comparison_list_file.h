@@ -26,7 +26,7 @@ nlohmann::ordered_json comparison_list_json(const ComparisonList& list);
 // `folder` and applying local `run_options` and `backends` as defaults. Throws
 // ComparisonListError on invalid or unsupported input.
 ComparisonList comparison_list_from(const nlohmann::json& json, const std::filesystem::path& folder,
-                                    const VmafOptions& run_options, const PerceptualBackends& backends);
+                                    const VmafOptions& run_options, const MetricBackends& backends);
 
 // Converts all paths in `list` (reference, entries, media paths, and variant
 // links) to absolute paths via platform::absolute_path.
@@ -42,6 +42,6 @@ LeftOutOfList prepare_list_for_saving(ComparisonList& list);
 // comparison_list_from. Both throw ComparisonListError on failure.
 void write_comparison_list(const std::filesystem::path& file, const ComparisonList& list);
 ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options,
-                                    const PerceptualBackends& backends);
+                                    const MetricBackends& backends);
 
 }  // namespace vml

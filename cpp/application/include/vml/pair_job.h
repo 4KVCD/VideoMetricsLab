@@ -25,7 +25,7 @@ VmafOptions options_for_metrics(VmafOptions options, const std::vector<std::stri
 // `metric_keys` (via reusable() and keep_exact_lumas). `gpu_can_score` reports
 // GPU capability (GUI uses cached status without probing).
 MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<MetricRequestSpec>& specs,
-                            const std::vector<std::string>& metric_keys, const PerceptualBackends& backends,
+                            const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                             const std::function<bool(const std::string&)>& gpu_can_score,
                             const std::vector<ColourTags>& infos);
 
@@ -33,7 +33,7 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
 struct PairSetup {
     VmafOptions options;        // With VMAF model resolved.
     bool share_decode = false;  // Result of shares_decode (ffmpeg_run.h).
-    bool share_vship = false;   // Result of feeds_vship (metric_places.h).
+    bool share_side_scorers = false;   // Result of can_host_side_scorers (metric_places.h).
 };
 
 // Validates comparability between `source` and `test` (skipped for resolution
@@ -46,7 +46,7 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
 // Builds a VmafJob to compute the metrics in `metric_keys` not already present
 // in `kept` (taken from `saved`), using previously probed GPU status.
 VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup,
-                 const std::vector<std::string>& metric_keys, const PerceptualBackends& backends,
+                 const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,
                  const std::filesystem::path& path);
 

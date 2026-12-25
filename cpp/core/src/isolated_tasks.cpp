@@ -27,7 +27,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
 #include "vml/structural_gpu.h"
-#include "vml/perceptual_cpu.h"
+#include "vml/direct_builtin.h"
 #include "vml/platform/console.h"
 #include "vml/platform/paths.h"
 #include "vml/platform/process.h"
@@ -163,7 +163,7 @@ constexpr IsolatedTask app_tasks[] = {
          const CudaProbe probe = probe_cuda();
          return {{"available", probe.available}, {"text", probe.text}};
      }},
-    {"cpu-perceptual", cpu_perceptual_task},
+    {"cpu-perceptual", direct_builtin_task},
     {"vship-pass", vship_pass_task},
     {"av2-probe", [](const nlohmann::json& request, const std::filesystem::path&) { return av2_probe_task(request); }},
     {"gpu-kind",

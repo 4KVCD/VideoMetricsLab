@@ -43,7 +43,7 @@
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/pair_job.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/time_format.h"
 
 // Window text uses app::tr(), as in main_window.cpp.
@@ -147,7 +147,7 @@ void MainWindow::on_run_clicked(bool asked) {
     std::optional<std::vector<VmafJob>> jobs;
     if (!to_run.empty()) {
         jobs = plan_jobs(to_run, job_rows);
-        if (!jobs || jobs->empty() || !confirm_long_cpu_perceptual(job_rows)) {
+        if (!jobs || jobs->empty() || !confirm_long_cpu_metrics(job_rows)) {
             return;
         }
     }
@@ -424,7 +424,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     }
     const VideoInfo& info = *row_data.video_info;
     const std::vector<std::string> metric_keys = metrics_.requested_metrics(row_data);
-    const PerceptualBackends& backends = automatic_perceptual_backends;
+    const MetricBackends& backends = automatic_metric_backends;
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Snapshot VVC GPU setting at run start.
     try {
@@ -656,7 +656,7 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
 bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     // Run any needed GPU probes off the UI thread before starting (including
     // retrying stale VMAF GPU failures so we don't stay stuck on CPU).
-    const PerceptualBackends& backends = automatic_perceptual_backends;
+    const MetricBackends& backends = automatic_metric_backends;
     GpuChecks checks;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
@@ -673,7 +673,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     return true;
 }
 
-bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows) {
+bool MainWindow::confirm_long_cpu_metrics(const std::vector<std::shared_ptr<RowData>>& job_rows) {
     // Warn before running CPU SSIMULACRA2 or Butteraugli on videos longer than
     // 10 minutes (only for metrics that will actually be calculated).
     QStringList lines;

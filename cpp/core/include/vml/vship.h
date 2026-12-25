@@ -18,7 +18,7 @@
 
 #include "vml/cancel.h"
 #include "vml/frame_sync.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/library.h"
 #include "vml/video.h"
 #include "vml/vulkan_loader.h"
@@ -26,9 +26,9 @@
 namespace vml {
 
 // Thrown when Vship cannot be loaded or fails on GPU, allowing CPU fallback.
-class VshipUnavailableError : public PerceptualRunError {
+class VshipUnavailableError : public DirectRunError {
 public:
-    using PerceptualRunError::PerceptualRunError;
+    using DirectRunError::DirectRunError;
 };
 
 // Thrown when FFmpeg fails to deliver input frames to a Vship pass; retried
@@ -41,12 +41,12 @@ public:
 // Thrown when every metric's GPU pass fails, preserving per-metric error reasons.
 class VshipPassesFailedError : public VshipUnavailableError {
 public:
-    VshipPassesFailedError(const std::string& message, PerceptualFailures failures)
+    VshipPassesFailedError(const std::string& message, MetricFailures failures)
         : VshipUnavailableError(message), failures_(std::move(failures)) {}
-    const PerceptualFailures& failures() const { return failures_; }
+    const MetricFailures& failures() const { return failures_; }
 
 private:
-    PerceptualFailures failures_;
+    MetricFailures failures_;
 };
 
 // Vship 5.1 C ABI structs mirroring VshipAPI.h.

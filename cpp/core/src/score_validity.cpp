@@ -335,7 +335,7 @@ bool made_as_chosen(const std::string& key, std::optional<Device> choice, const 
 }
 
 std::vector<std::string> reusable_keys(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                                       const PerceptualBackends& backends,
+                                       const MetricBackends& backends,
                                        const std::function<bool(const std::string&)>& gpu_can_score,
                                        const std::vector<ColourTags>& infos) {
     std::vector<std::string> kept;
@@ -378,7 +378,7 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
 }
 
 MetricResultSet reusable(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                         const PerceptualBackends& backends,
+                         const MetricBackends& backends,
                          const std::function<bool(const std::string&)>& gpu_can_score,
                          const std::vector<ColourTags>& infos) {
     MetricResultSet kept;

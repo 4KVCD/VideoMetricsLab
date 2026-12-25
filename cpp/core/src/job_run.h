@@ -20,7 +20,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"
 #include "vml/pass_clock.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
 #include "vml/task_kinds.h"
@@ -172,7 +172,7 @@ private:
     std::pair<std::string, std::string> why_failed(std::size_t task) const;
     // True if `task` or any of its passes produced a score for `key`.
     bool scored(std::size_t task, const std::string& key) const;
-    ComparisonResult comparison_from_perceptual(const PerceptualTaskOutput& output) const;
+    ComparisonResult comparison_from_perceptual(const DirectTaskOutput& output) const;
     std::optional<ComparisonResult> merged() const;
     bool saved_scores_fit() const;
     bool task_calculates(const std::string& key) const;
@@ -182,20 +182,20 @@ private:
     // Closes the active pass clock and records a PassTiming entry.
     void close_pass(std::size_t task, const std::string& end, std::optional<long long> frames = std::nullopt);
     // Emits RunEvents::job_facts once with final per-metric outcomes and pass timings.
-    void send_facts(const std::optional<ComparisonResult>& result, const PerceptualFailures& failed);
+    void send_facts(const std::optional<ComparisonResult>& result, const MetricFailures& failed);
 
     // Helpers for finish() (mutex_ held).
     // Returns failed task indices excluding those stopped by run-wide cancellation.
     std::vector<std::size_t> failures_to_report(bool cancelled) const;
     // Collects per-metric failures from completed/partial tasks and mismatched cached scores.
-    PerceptualFailures metric_failures() const;
+    MetricFailures metric_failures() const;
     // Builds the final ComparisonResult with pairing and part-bitrate metadata, or nullopt if cancelled with no scores.
     std::optional<ComparisonResult> result_of(bool cancelled, const std::optional<FramesShort>& frames_short,
                                               std::optional<long long> part_rate) const;
     void log_pairing(const FramesShort& frames_short) const;
     // Records failures for YUV metrics that could not be combined due to mismatched frame sets.
     void add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,
-                                 PerceptualFailures& failed_metrics) const;
+                                 MetricFailures& failed_metrics) const;
     // True if any task in `failed` satisfies `planned`.
     template <typename Predicate>
     bool any_task_failed(const std::vector<std::size_t>& failed, Predicate planned) const {
@@ -204,16 +204,16 @@ private:
     // Controls whether per-metric failures precede or follow task-level failures in failures_by_metric().
     enum class FailureOrder { metrics_first, tasks_first };
     // Merges per-metric and failed-task reasons into one entry per failed metric.
-    PerceptualFailures failures_by_metric(const PerceptualFailures& failed_metrics,
+    MetricFailures failures_by_metric(const MetricFailures& failed_metrics,
                                           const std::vector<std::size_t>& failed, FailureOrder order) const;
     // Releases per-task results after merging so long queues do not hold scores twice.
     void release_task_results();
     // Logs the final outcome and fires job_finished, job_partially_failed, job_failed, or cancelled.
     void report_outcome(const std::optional<ComparisonResult>& result, const std::vector<std::size_t>& failed,
-                        const PerceptualFailures& failed_metrics, bool cancelled) const;
+                        const MetricFailures& failed_metrics, bool cancelled) const;
     void report_no_result(const std::vector<std::size_t>& failed, bool cancelled) const;
     void report_partial(const ComparisonResult& result, const std::string& metrics,
-                        const std::vector<std::size_t>& failed, const PerceptualFailures& failed_metrics) const;
+                        const std::vector<std::size_t>& failed, const MetricFailures& failed_metrics) const;
 
     Scheduler& scheduler_;
     const std::size_t index_;

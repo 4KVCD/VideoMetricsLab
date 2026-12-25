@@ -49,7 +49,7 @@ CvvdpSettings cvvdp_from(const nlohmann::json& item) {
 
 AnalysisRequest request_from(const nlohmann::json& item) {
     const std::vector<std::string> keys = item.at("metrics");
-    const PerceptualBackends backends = item.at("backends");
+    const MetricBackends backends = item.at("backends");
     return analysis_request(options_from(item.at("options")), keys, backends, cvvdp_from(item), VideoInfo{},
                             VideoInfo{});
 }
@@ -81,7 +81,7 @@ std::optional<std::pair<ComparisonResult, std::string>> SavedScores::load(const 
                                                                           const std::string& reference,
                                                                           StreamReads* reads) const {
     return load_result(cache, folder / reference, folder / test, request.recipe, request.metrics,
-                       request.perceptual_backends, {}, {}, reads);
+                       request.metric_backends, {}, {}, reads);
 }
 
 nlohmann::json read_json(const std::filesystem::path& file) {

@@ -1,4 +1,4 @@
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,13 +6,13 @@
 #include "vml/crop_detect.h"
 #include "vml/geometry.h"
 #include "vml/metrics.h"
-#include "vml/perceptual_cpu.h"
+#include "vml/direct_builtin.h"
 #include "vml/vship_run.h"
 
 namespace vml {
 
-Device PerceptualRequest::device_of(std::string_view key) const {
-    if (scorer_of(key) == MetricScorer::structural_cpu) {
+Device DirectMetricRequest::device_of(std::string_view key) const {
+    if (scorer_of(key) == MetricScorer::structural) {
         return Device::cpu;
     }
     if (is_vship_only(key)) {
@@ -22,13 +22,13 @@ Device PerceptualRequest::device_of(std::string_view key) const {
     return found != backends.end() ? found->second : Device::gpu;
 }
 
-int PerceptualRequest::step_of(std::string_view key) const { return perceptual_step(key, options.n_subsample); }
+int DirectMetricRequest::step_of(std::string_view key) const { return metric_subsample_step(key, options.n_subsample); }
 
-int perceptual_step(std::string_view key, int n_subsample) {
+int metric_subsample_step(std::string_view key, int n_subsample) {
     return key == "cvvdp" ? 1 : std::max(1, n_subsample);
 }
 
-void set_failure(PerceptualFailures& failures, const std::string& key, const std::string& reason) {
+void set_failure(MetricFailures& failures, const std::string& key, const std::string& reason) {
     const auto found =
         std::find_if(failures.begin(), failures.end(), [&key](const auto& failure) { return failure.first == key; });
     if (found != failures.end()) {
@@ -38,7 +38,7 @@ void set_failure(PerceptualFailures& failures, const std::string& key, const std
     }
 }
 
-const std::string* failure_of(const PerceptualFailures& failures, const std::string& key) {
+const std::string* failure_of(const MetricFailures& failures, const std::string& key) {
     const auto found =
         std::find_if(failures.begin(), failures.end(), [&key](const auto& failure) { return failure.first == key; });
     return found != failures.end() ? &found->second : nullptr;
@@ -89,7 +89,7 @@ std::pair<long long, std::string_view> rough_time(double seconds) {
 
 void validate_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options) {
     if (const auto problem = pair_problem(source, distorted, options.compared_range(), options.pair_leads())) {
-        throw PerceptualRunError(problem->text);
+        throw DirectRunError(problem->text);
     }
 }
 
@@ -112,17 +112,17 @@ CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const
     try {
         crops = crops_for(crop, ffmpeg, source, distorted, cancel, std::nullopt, std::nullopt, scale_algorithm);
     } catch (const CropEntryError& error) {
-        throw PerceptualRunError(error.what());
+        throw DirectRunError(error.what());
     }
     detecting.reset();  // flush final detection status before scoring status begins
     // Reject mismatched display aspect ratios, matching validate_display_geometry().
     if (const std::optional<std::string> problem = shape_problem(source, distorted, crops.first, crops.second)) {
-        throw PerceptualRunError(*problem);
+        throw DirectRunError(*problem);
     }
     return crops;
 }
 
-CropPair perceptual_crops(const PerceptualRequest& request, const StatusCallback& on_status,
+CropPair direct_metric_crops(const DirectMetricRequest& request, const StatusCallback& on_status,
                           const CancelToken& cancel) {
     const VmafOptions& options = request.options;
     if (!options.resample_test) {
@@ -139,23 +139,23 @@ CropPair perceptual_crops(const PerceptualRequest& request, const StatusCallback
         crop = source_own_crop(options.crop_choice(), request.environment.ffmpeg, request.source, cancel,
                                std::nullopt, options.scale_algorithm);
     } catch (const CropEntryError& error) {
-        throw PerceptualRunError(error.what());
+        throw DirectRunError(error.what());
     }
     if (options.resample_test->width >= resample_analysis_dimensions(request.source, crop).first) {
-        throw PerceptualRunError(resample_not_smaller);
+        throw DirectRunError(resample_not_smaller);
     }
     return {crop, crop};
 }
 
-void refuse_too_small(const PerceptualRequest& request, const std::vector<std::string>& keys, const CropPair& crops) {
+void refuse_too_small(const DirectMetricRequest& request, const std::vector<std::string>& keys, const CropPair& crops) {
     const auto [width, height] = compared_dimensions(request.source, request.distorted,
                                                      request.options.scale_direction, crops.first, crops.second);
     if (const std::optional<std::string> problem = too_small_problem(keys, width, height)) {
-        throw PerceptualRunError(*problem);
+        throw DirectRunError(*problem);
     }
 }
 
-PerceptualRequest with_resample_test_video(PerceptualRequest request, const std::optional<CropBox>& crop) {
+DirectMetricRequest with_resample_test_video(DirectMetricRequest request, const std::optional<CropBox>& crop) {
     if (request.options.resample_test) {
         request.distorted.resample_via = resample_via_size(request.source, crop, request.options.resample_test->width);
     }

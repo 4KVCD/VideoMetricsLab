@@ -28,7 +28,7 @@
 #include "vml/isolated.h"
 #include "vml/metrics.h"
 #include "vml/options.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/run_events.h"
 #include "vml/task_plan.h"
@@ -390,46 +390,46 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
 ComparisonResult run_scoring_task(const RunEnvironment& environment, const VmafJob& job, const MetricTask& task,
                                   const VmafOptions& options, bool together, const TaskHooks& hooks,
                                   const CancelToken& cancel) {
-    if (!task.perceptual()) {
+    if (!task.is_direct()) {
         return run_job_task(environment, job, options, hooks.on_progress, hooks.on_status, cancel);
     }
-    PerceptualHooks perceptual_hooks;
+    DirectTaskHooks perceptual_hooks;
     perceptual_hooks.on_progress = hooks.on_progress;
     perceptual_hooks.on_status = hooks.on_status;
     if (hooks.on_pass_done) {
         perceptual_hooks.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](
-                                            const PerceptualTaskOutput& output) {
+                                            const DirectTaskOutput& output) {
             on_pass_done(comparison_from_perceptual(job, options, output));
         };
     }
     perceptual_hooks.on_scores_dropped = hooks.on_scores_dropped;
     perceptual_hooks.on_pass = hooks.on_pass;
     perceptual_hooks.on_cpu = hooks.on_cpu;
-    const PerceptualRequest request{environment, job.source_info,         job.distorted_info,
-                                    options,     job.perceptual_backends, job.cvvdp};
+    const DirectMetricRequest request{environment, job.source_info,         job.distorted_info,
+                                    options,     job.metric_backends, job.cvvdp};
     return comparison_from_perceptual(
-        job, options, run_perceptual_task(request, task.metric_keys, together, perceptual_hooks, cancel));
+        job, options, run_direct_metric_task(request, task.metric_keys, together, perceptual_hooks, cancel));
 }
 
 namespace {
 
-// Adapts legacy separate TaskRunner + PerceptualRunner callbacks into one ScoringRunner.
-ScoringRunner combine_runners(TaskRunner runner, PerceptualRunner perceptual) {
+// Adapts legacy separate TaskRunner + DirectTaskRunner callbacks into one ScoringRunner.
+ScoringRunner combine_runners(TaskRunner runner, DirectTaskRunner perceptual) {
     return [runner = std::move(runner), perceptual = std::move(perceptual)](
                const VmafJob& job, const MetricTask& task, const VmafOptions& options, bool together,
                const TaskHooks& hooks, const CancelToken& cancel) -> ComparisonResult {
-        if (!task.perceptual()) {
+        if (!task.is_direct()) {
             return runner(job, options, hooks.on_progress, hooks.on_status, cancel);
         }
         if (!perceptual) {
             throw std::logic_error("no runner for the perceptual metrics");
         }
-        PerceptualHooks perceptual_hooks;
+        DirectTaskHooks perceptual_hooks;
         perceptual_hooks.on_progress = hooks.on_progress;
         perceptual_hooks.on_status = hooks.on_status;
         if (hooks.on_pass_done) {
             perceptual_hooks.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](
-                                                const PerceptualTaskOutput& output) {
+                                                const DirectTaskOutput& output) {
                 on_pass_done(comparison_from_perceptual(job, options, output));
             };
         }
@@ -449,14 +449,14 @@ void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const S
 }
 
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
+              const DirectTaskRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
               const CancelToken& cancel) {
     run_jobs(jobs, events, combine_runners(runner, perceptual), gpu_metrics_together, gpu_capacity, cancel);
 }
 
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
               const CancelToken& cancel) {
-    run_jobs(jobs, events, runner, PerceptualRunner(), false, gpu_pass_capacity, cancel);
+    run_jobs(jobs, events, runner, DirectTaskRunner(), false, gpu_pass_capacity, cancel);
 }
 
 CropPair job_crops(const VmafJob& job, const std::string& ffmpeg, const CancelToken& cancel) {
@@ -495,11 +495,11 @@ void calculate_saved_scores_of_other_bars(std::vector<VmafJob>& jobs, const std:
                                 .test = job.distorted_info,
                                 .options = options,
                                 .metric_keys = job.metric_keys,
-                                .perceptual_backends = job.perceptual_backends,
+                                .metric_backends = job.metric_backends,
                                 .saved = none_saved,
                                 .share_decode = job.share_decode,
                                 .gpu = job.gpu_answers,
-                                .share_vship = job.share_vship});
+                                .share_side_scorers = job.share_side_scorers});
         } catch (const std::exception&) {
             continue;  // Keep original plan; JobRun::saved_scores_fit() will omit mismatched cached scores.
         }
@@ -533,7 +533,7 @@ JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, ScoringR
     : parts_(std::make_unique<Parts>(std::move(jobs), std::move(events), std::move(runner), gpu_metrics_together,
                                      gpu_capacity, std::move(cancel))) {}
 
-JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
+JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, DirectTaskRunner perceptual,
                            bool gpu_metrics_together, int gpu_capacity, CancelToken cancel)
     : JobScheduler(std::move(jobs), std::move(events), combine_runners(std::move(runner), std::move(perceptual)),
                    gpu_metrics_together, gpu_capacity, std::move(cancel)) {}

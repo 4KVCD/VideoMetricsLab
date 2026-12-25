@@ -4,7 +4,7 @@
 // combined weight of tasks beside the heaviest fits within `gpu_pass_capacity`
 // and total estimated VRAM fits the pass's memory budget. Weights are calibrated
 // to per-frame GPU time on an RTX 3070 (8 GB, 1 NVDEC) at 3840x1608 (100 = 12.4 ms).
-// When VMAF and Vship can share one process (share_vmafs_pass), they merge into
+// When VMAF and Vship can share one process (merge_shared_passes), they merge into
 // a single task so each video is decoded once.
 #pragma once
 

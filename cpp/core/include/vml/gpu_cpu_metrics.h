@@ -29,7 +29,7 @@ std::vector<std::string> gpu_metrics_of(const std::vector<std::string>& metrics,
 
 // Returns true if `key` is one of the CPU-route metrics the Vulkan engine can
 // offload (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM YUV and its planes).
-bool engine_takes_cpu_metric(std::string_view key);
+bool vulkan_engine_supports(std::string_view key);
 
 // Returns the subset of `keys` forced to CPU by `options` (grouping all MS-SSIM
 // keys together since MS-SSIM YUV computes luma MS-SSIM in the same pass).

@@ -73,7 +73,7 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
                                   const std::vector<std::string>& metrics, const std::string& ffmpeg) {
     const VmafOptions options = row_options(arguments, settings, metrics);
     StartedGpuChecks started;
-    const GpuChecks gpu = gpu_checks_for(options, metrics, perceptual_backends(arguments));
+    const GpuChecks gpu = gpu_checks_for(options, metrics, metric_backends(arguments));
     // The scoring worker already starts Vulkan alongside the decoders.
     // Warming it in the handoff as well blocks the first task until the
     // driver loads. Multi-metric runs can hide that behind the VRAM query.
@@ -163,7 +163,7 @@ std::unique_ptr<Comparison> batch_comparison(const BatchGroup& group) {
 std::unique_ptr<Comparison> listed_comparison(const CompareArguments& arguments, const Settings& settings) {
     auto comparison = std::make_unique<Comparison>();
     const ComparisonList& list = comparison->list.emplace(read_comparison_list(
-        python_path(*arguments.list), row_options(arguments, settings, {}), perceptual_backends(arguments)));
+        python_path(*arguments.list), row_options(arguments, settings, {}), metric_backends(arguments)));
     comparison->reference = list.reference;
     for (const ComparisonEntry& entry : list.entries) {
         const std::filesystem::path& file = entry.identity_path();

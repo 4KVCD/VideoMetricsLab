@@ -33,7 +33,7 @@ bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOpt
 
 // Returns true if Vship metrics can share GPU VMAF's decoded frames bit-for-bit
 // (non-resolution test, compatible format, and decoder supports feeds_two_libraries).
-bool feeds_vship(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                  const DecodingCapabilities& capabilities);
 
 // Returns true if `key` offloads to the Vulkan engine whenever VMAF runs on it

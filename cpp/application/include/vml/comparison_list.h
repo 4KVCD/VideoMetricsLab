@@ -24,7 +24,7 @@ struct ComparisonEntry {
     std::optional<std::filesystem::path> media_path;
     VmafOptions options;
     std::vector<std::string> metrics;  // Requested metric keys, in order.
-    PerceptualBackends backends;       // Selected backends for SSIMULACRA2 and Butteraugli.
+    MetricBackends backends;       // Selected backends for SSIMULACRA2 and Butteraugli.
     // CVVDP display settings and preset name. When `cvvdp_automatic` is true,
     // the display preset is chosen from the reference once probed (only
     // `cvvdp.resize_to_display` is taken from `cvvdp`).

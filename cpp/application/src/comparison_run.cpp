@@ -28,7 +28,7 @@
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
 #include "vml/session.h"
@@ -424,7 +424,7 @@ private:
     ChildWarmUp child_warm_up() const {
         ChildWarmUp warm_up;
         for (const VmafJob& job : scheduler_.jobs()) {
-            add_child_warm_up(warm_up, gpu_checks_for(job.options, job.metric_keys, job.perceptual_backends));
+            add_child_warm_up(warm_up, gpu_checks_for(job.options, job.metric_keys, job.metric_backends));
             warm_up.video_toolbox = warm_up.video_toolbox || (platform::has_video_toolbox && job.options.gpu_decode);
         }
         return warm_up;
@@ -616,7 +616,7 @@ private:
         const VmafJob& starting = scheduler_.jobs()[job];
         const VmafOptions& options = starting.options;
         if (fake_ != FakeRun::none || starting.tasks.empty() || !options.gpu_decode || options.resample_test ||
-            !gpu_checks_for(options, starting.metric_keys, starting.perceptual_backends).gpu_kind) {
+            !gpu_checks_for(options, starting.metric_keys, starting.metric_backends).gpu_kind) {
             return;
         }
         const VideoInfo& source = starting.source_info;
@@ -624,7 +624,7 @@ private:
         const std::vector<std::string>& keys = starting.metric_keys;
         if (std::find(keys.begin(), keys.end(), "cvvdp") != keys.end()) {  // CVVDP reads further back.
             ranges.push_back(vship_ranges(options, source, starting.distorted_info,
-                                          perceptual_step("cvvdp", options.n_subsample), {"cvvdp"})
+                                          metric_subsample_step("cvvdp", options.n_subsample), {"cvvdp"})
                                  .pass);
         }
         prove_range_seeks_ahead(source, starting.distorted_info, ranges, environment_.ffmpeg, environment_.ffprobe,

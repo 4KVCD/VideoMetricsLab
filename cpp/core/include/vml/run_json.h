@@ -8,7 +8,7 @@
 #include <optional>
 
 #include "vml/options.h"
-#include "vml/perceptual.h"
+#include "vml/direct_metrics.h"
 #include "vml/run_environment.h"
 #include "vml/video.h"
 
@@ -38,11 +38,11 @@ nlohmann::json pair_json(const RunEnvironment& environment, const VideoInfo& sou
                          const VmafOptions& options, const CropPair& crops);
 PassPair pair_from(const nlohmann::json& request);
 
-// Serializes/deserializes PerceptualTaskOutput across child-process IPC,
+// Serializes/deserializes DirectTaskOutput across child-process IPC,
 // writing large score arrays (preserving NaN/exact bits) into `folder / file_name`.
-nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder,
+nlohmann::json direct_output_json(const DirectTaskOutput& output, const std::filesystem::path& folder,
                                       std::string_view file_name = "perceptual.bin");
-PerceptualTaskOutput perceptual_output_from(const nlohmann::json& result, const std::filesystem::path& folder,
+DirectTaskOutput direct_output_from(const nlohmann::json& result, const std::filesystem::path& folder,
                                             std::string_view file_name = "perceptual.bin");
 
 }  // namespace vml

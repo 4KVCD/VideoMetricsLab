@@ -30,8 +30,8 @@ VideoInfo video(int width, int height, const std::string& pix_fmt) {
 }
 
 // Two 10 s videos at 24 fps, `frames` of them compared (an end of 0: to the end), every `step`-th.
-PerceptualRequest request_of(std::pair<long long, long long> frames = {}, int step = 1) {
-    PerceptualRequest request;
+DirectMetricRequest request_of(std::pair<long long, long long> frames = {}, int step = 1) {
+    DirectMetricRequest request;
     request.source = video(1920, 1080, "yuv420p");
     request.distorted = request.source;
     request.options.n_subsample = step;
@@ -50,7 +50,7 @@ using Pairs = std::pair<long long, long long>;
 // An 8-bit video FFmpeg's GPU decoding gives as NV12 is taken so only where FFmpeg does not scale it: scaled in NV12
 // its pictures, and so its scores, would not be those of every other way of decoding it. 10-bit P010 always is.
 TEST(VshipPass, OnlyAnUnscaledEightBitVideoStaysNv12) {
-    PerceptualRequest request = request_of();
+    DirectMetricRequest request = request_of();
     request.options.scale_direction = ScaleDirection::distorted_to_source;
     PassPlan plan;
     plan.decoding = {"cuda", "cuda"};
@@ -81,7 +81,7 @@ TEST(VshipPass, OnlyAnUnscaledEightBitVideoStaysNv12) {
 
 // A video that does not say where its chroma samples lie is given to Vship with the other's place.
 TEST(VshipPass, AVideoWithoutChromaSitingIsDescribedWithTheOthers) {
-    PerceptualRequest request = request_of();
+    DirectMetricRequest request = request_of();
     request.source.chroma_location = "topleft";
     const auto [source, distorted] = plan_videos(request, PassPlan{});
     EXPECT_EQ(source.colour.chromaLocation, distorted.colour.chromaLocation);
@@ -126,7 +126,7 @@ TEST(VshipPass, MetricsOfOtherStepsShareNoPass) {
 
 // Each pair's score is given its frame's number and time in the whole videos.
 TEST(VshipPass, ScoresAreNumberedAsTheWholeVideosFrames) {
-    const PerceptualRequest request = request_of({101, 163}, 5);
+    const DirectMetricRequest request = request_of({101, 163}, 5);
     const PassFrames frames = plan_frames(request, {"butteraugli"});
     PassScores scores;
     scores.pairs = 3;
@@ -149,7 +149,7 @@ TEST(VshipPass, CvvdpKeepsItsRangesSeconds) {
     scores.pairs = 79;
     scores.cvvdp = PassScores::Cvvdp{CvvdpSettings{}, seconds};
 
-    const PerceptualRequest ranged = request_of({100, 150});
+    const DirectMetricRequest ranged = request_of({100, 150});
     const MetricResultSet of_range =
         pass_results(ranged, pass_of({"cvvdp"}), plan_frames(ranged, {"cvvdp"}), "Vship-fast 9", scores);
     const SequenceMetricResult& found = *of_range.sequence("cvvdp");
@@ -157,7 +157,7 @@ TEST(VshipPass, CvvdpKeepsItsRangesSeconds) {
     EXPECT_EQ(found.score, pool_cvvdp_windows({{96, 24, 8.234567891F}, {120, 20, 7.345678912F}}));
     EXPECT_EQ(found.provenance.parameters.at("range_frames"), "[96,140]");
 
-    const PerceptualRequest all = request_of();
+    const DirectMetricRequest all = request_of();
     const MetricResultSet of_all =
         pass_results(all, pass_of({"cvvdp"}), plan_frames(all, {"cvvdp"}), "Vship-fast 9", scores);
     EXPECT_EQ(of_all.sequence("cvvdp")->score, pool_cvvdp_windows(seconds));

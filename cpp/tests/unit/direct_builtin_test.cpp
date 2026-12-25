@@ -1,7 +1,7 @@
 // SSIMULACRA2 and Butteraugli on the CPU (perceptual_cpu.h), held to perceptual_cpu.json: the filter graphs that make
 // the pictures, and Butteraugli's 3-norm. Where FFmpeg runs: the pictures are each video's frame N. And where each metric
-// goes (run_perceptual_task).
-#include "vml/perceptual_cpu.h"
+// goes (run_direct_metric_task).
+#include "vml/direct_builtin.h"
 
 #include <gtest/gtest.h>
 
@@ -157,11 +157,11 @@ TEST(PerceptualCpu, WritesEachVideosPicturesIntoItsPipe) {
 // to: a saved one without it is the source scored against itself, calculated
 // again (stale_score in score_validity.cpp).
 TEST(PerceptualCpu, AResolutionTestsPictureIsScaledAndItsScoresSaySo) {
-    PerceptualRequest request;
+    DirectMetricRequest request;
     request.source = plain_video("source.mkv");
     request.distorted = request.source;
     request.options.resample_test = ResampleTarget{960, "960w"};
-    request.options.scale_algorithm = request.options.resample_test->scaler;  // as run_perceptual_task sets it
+    request.options.scale_algorithm = request.options.resample_test->scaler;  // as run_direct_metric_task sets it
     const VideoInfo test = with_resample_test_video(request, std::nullopt).distorted;
     const std::string graph = image_filtergraph(request.source, test, request.options, std::nullopt, std::nullopt, 1);
     const std::string test_chain = graph.substr(0, graph.find(";[1:"));
@@ -300,8 +300,8 @@ TEST(PerceptualCpu, StartsNoMoreWorkersThanFramePairs) {
 // ------------------------------------------------------------ where they run
 
 // A task's output with `key`'s score, as one place or the other gives it.
-PerceptualTaskOutput scored(const std::string& key, float value, const std::string& backend) {
-    PerceptualTaskOutput output;
+DirectTaskOutput scored(const std::string& key, float value, const std::string& backend) {
+    DirectTaskOutput output;
     const MetricProvenance provenance{key, "1", backend, key, {}};
     if (key == "cvvdp") {
         output.metrics.add(SequenceMetricResult{key, value, provenance, {}, {}, {}});
@@ -330,34 +330,34 @@ struct Routed {
 // Routes whose GPU is `device` (none: "no supported GPU"), and whose GPU and
 // CPU work is `on_gpu` and `on_cpu`, and stock Vship 5.1.2's `on_vship51`
 // (none: not bundled).
-PerceptualRoutes stand_in_routes(
+DirectTaskRoutes stand_in_routes(
     Routed& routed, std::optional<VshipDevice> device,
-    std::function<PerceptualTaskOutput(const std::vector<std::string>&, const PerceptualHooks&)> on_gpu,
-    std::function<PerceptualTaskOutput(const std::vector<std::string>&, const ProgressCallback&)> on_cpu,
-    std::function<PerceptualTaskOutput(const std::vector<std::string>&)> on_vship51 = {}) {
-    PerceptualRoutes routes;
+    std::function<DirectTaskOutput(const std::vector<std::string>&, const DirectTaskHooks&)> on_gpu,
+    std::function<DirectTaskOutput(const std::vector<std::string>&, const ProgressCallback&)> on_cpu,
+    std::function<DirectTaskOutput(const std::vector<std::string>&)> on_vship51 = {}) {
+    DirectTaskRoutes routes;
     routes.find_gpu = [&routed, device](VshipBuild build, const CancelToken& cancel) {
         routed.probed = true;
         routed.build = build;
         routed.probe_cancel = cancel;
         return std::pair(device, std::string(device ? "" : "no supported GPU"));
     };
-    routes.find_crops = [](const PerceptualRequest&, const StatusCallback&, const CancelToken&) { return CropPair{}; };
-    routes.run_gpu = [&routed, on_gpu](const PerceptualRequest&, const std::vector<std::string>& keys,
-                                       const VshipDevice&, const CropPair&, bool, const PerceptualHooks& hooks,
+    routes.find_crops = [](const DirectMetricRequest&, const StatusCallback&, const CancelToken&) { return CropPair{}; };
+    routes.run_gpu = [&routed, on_gpu](const DirectMetricRequest&, const std::vector<std::string>& keys,
+                                       const VshipDevice&, const CropPair&, bool, const DirectTaskHooks& hooks,
                                        const CancelToken&) {
         routed.gpu = keys;
         return on_gpu(keys, hooks);
     };
     if (on_vship51) {
-        routes.run_vship51 = [&routed, on_vship51](const PerceptualRequest&, const std::vector<std::string>& keys,
-                                                   const VshipDevice&, const CropPair&, bool, const PerceptualHooks&,
+        routes.run_vship51 = [&routed, on_vship51](const DirectMetricRequest&, const std::vector<std::string>& keys,
+                                                   const VshipDevice&, const CropPair&, bool, const DirectTaskHooks&,
                                                    const CancelToken&) {
             routed.vship51 = keys;
             return on_vship51(keys);
         };
     }
-    routes.run_cpu = [&routed, on_cpu](const PerceptualRequest&, const std::vector<std::string>& keys,
+    routes.run_cpu = [&routed, on_cpu](const DirectMetricRequest&, const std::vector<std::string>& keys,
                                        const std::optional<CropPair>& crops, const ProgressCallback& on_progress,
                                        const StatusCallback&, const CancelToken&) {
         routed.cpu = keys;
@@ -367,8 +367,8 @@ PerceptualRoutes stand_in_routes(
     return routes;
 }
 
-PerceptualHooks recording_hooks(Routed& routed) {
-    PerceptualHooks hooks;
+DirectTaskHooks recording_hooks(Routed& routed) {
+    DirectTaskHooks hooks;
     hooks.on_progress = [&routed](long long current, long long total) {
         routed.events.push_back(std::to_string(current) + "/" + std::to_string(total));
     };
@@ -387,8 +387,8 @@ PerceptualHooks recording_hooks(Routed& routed) {
     return hooks;
 }
 
-PerceptualRequest routed_request(double seconds = 60.0) {
-    PerceptualRequest request;
+DirectMetricRequest routed_request(double seconds = 60.0) {
+    DirectMetricRequest request;
     request.source = plain_video("source.mkv");
     request.distorted = plain_video("test.mkv");
     for (VideoInfo* video : {&request.source, &request.distorted}) {
@@ -406,12 +406,12 @@ const VshipDevice test_gpu{"cuda", "test GPU", 0, "5.1.2", GpuVendor::nvidia};
 // task. Said as a GPU fallback only where the GPU's check failed.
 TEST(PerceptualRouting, WithoutAGpuCvvdpFailsAndTheOthersRunOnTheCpu) {
     Routed routed;
-    PerceptualRoutes routes = stand_in_routes(
-        routed, std::nullopt, [](const auto&, const auto&) -> PerceptualTaskOutput { throw std::logic_error("GPU"); },
+    DirectTaskRoutes routes = stand_in_routes(
+        routed, std::nullopt, [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("GPU"); },
         [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    const PerceptualRequest request = routed_request();
-    const PerceptualTaskOutput output =
-        run_perceptual_task(request, {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
+    const DirectMetricRequest request = routed_request();
+    const DirectTaskOutput output =
+        run_direct_metric_task(request, {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
     EXPECT_EQ(routed.cpu, (std::vector<std::string>{"ssimulacra2"}));
     EXPECT_TRUE(output.metrics.has("ssimulacra2"));
     ASSERT_NE(failure_of(output.failures, "cvvdp"), nullptr);
@@ -425,13 +425,13 @@ TEST(PerceptualRouting, WithoutAGpuCvvdpFailsAndTheOthersRunOnTheCpu) {
 
     routes.gpu_check_failed = [](VshipBuild) { return true; };
     Routed failed_check;
-    run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(failed_check), CancelToken(), routes);
-    EXPECT_EQ(failed_check.kinds, (std::vector<StatusKind>{StatusKind::gpu_perceptual_failed}));
+    run_direct_metric_task(request, {"ssimulacra2"}, false, recording_hooks(failed_check), CancelToken(), routes);
+    EXPECT_EQ(failed_check.kinds, (std::vector<StatusKind>{StatusKind::gpu_vship_failed}));
 
     try {
-        run_perceptual_task(request, {"cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
+        run_direct_metric_task(request, {"cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
         ADD_FAILURE() << "CVVDP alone did not fail";
-    } catch (const PerceptualRunError& error) {
+    } catch (const DirectRunError& error) {
         EXPECT_EQ(std::string(error.what()),
                   "CVVDP needs a GPU that Vship can use, and could not use one: no supported GPU");
     }
@@ -440,8 +440,8 @@ TEST(PerceptualRouting, WithoutAGpuCvvdpFailsAndTheOthersRunOnTheCpu) {
 TEST(PerceptualRouting, CpuMetricsShareOnePassAndReportBothScoresTogether) {
     Routed routed;
     std::vector<std::vector<std::string>> calls;
-    PerceptualRoutes routes = stand_in_routes(
-        routed, std::nullopt, [](const auto&, const auto&) -> PerceptualTaskOutput { throw std::logic_error("GPU"); },
+    DirectTaskRoutes routes = stand_in_routes(
+        routed, std::nullopt, [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("GPU"); },
         [&calls](const std::vector<std::string>& keys, const ProgressCallback& on_progress) {
             calls.push_back(keys);
             on_progress(10, 10);
@@ -449,15 +449,15 @@ TEST(PerceptualRouting, CpuMetricsShareOnePassAndReportBothScoresTogether) {
             result.metrics.add_all(scored(keys.back(), 1.0f, "cpu").metrics);
             return result;
         });
-    PerceptualHooks hooks = recording_hooks(routed);
+    DirectTaskHooks hooks = recording_hooks(routed);
     std::vector<std::string> passes;
     hooks.on_pass = [&passes](int number, int count, const std::vector<std::string>& keys) {
         passes.push_back(std::to_string(number) + "/" + std::to_string(count) + " " + keys.front());
     };
     std::vector<std::vector<std::string>> shown;
-    hooks.on_pass_done = [&shown](const PerceptualTaskOutput& output) { shown.push_back(output.metrics.keys()); };
-    const PerceptualTaskOutput output =
-        run_perceptual_task(routed_request(), {"ssimulacra2", "butteraugli"}, false, hooks, CancelToken(), routes);
+    hooks.on_pass_done = [&shown](const DirectTaskOutput& output) { shown.push_back(output.metrics.keys()); };
+    const DirectTaskOutput output =
+        run_direct_metric_task(routed_request(), {"ssimulacra2", "butteraugli"}, false, hooks, CancelToken(), routes);
     EXPECT_EQ(calls, (std::vector<std::vector<std::string>>{{"ssimulacra2", "butteraugli"}}));
     EXPECT_EQ(output.metrics.keys(), (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
     EXPECT_EQ(output.compared_frame_count, 1);
@@ -472,24 +472,24 @@ TEST(PerceptualRouting, AMetricThatFailsOnTheCpuLeavesTheOthersTheirScores) {
     for (const std::string fails : {"ssimulacra2", "butteraugli"}) {
         const std::string other = fails == "ssimulacra2" ? "butteraugli" : "ssimulacra2";
         Routed routed;
-        const PerceptualRoutes routes = stand_in_routes(
+        const DirectTaskRoutes routes = stand_in_routes(
             routed, test_gpu,
             [](const auto&, const auto&) {
-                PerceptualTaskOutput output = scored("cvvdp", 9.4f, "gpu");
+                DirectTaskOutput output = scored("cvvdp", 9.4f, "gpu");
                 output.failures = {{"ssimulacra2", "out of memory"}, {"butteraugli", "out of memory"}};
                 return output;
             },
             [&fails](const std::vector<std::string>& keys, const ProgressCallback&) {
                 if (keys.size() == 2 || keys.front() == fails) {
-                    throw PerceptualRunError("its scorer ended");
+                    throw DirectRunError("its scorer ended");
                 }
                 return scored(keys.front(), 80.0f, "cpu");
             });
-        const PerceptualTaskOutput output =
-            run_perceptual_task(routed_request(), {"ssimulacra2", "butteraugli", "cvvdp"}, false,
+        const DirectTaskOutput output =
+            run_direct_metric_task(routed_request(), {"ssimulacra2", "butteraugli", "cvvdp"}, false,
                                 recording_hooks(routed), CancelToken(), routes);
         EXPECT_TRUE(output.metrics.has("cvvdp") && output.metrics.has(other)) << fails;
-        EXPECT_EQ(output.failures, (PerceptualFailures{{fails,
+        EXPECT_EQ(output.failures, (MetricFailures{{fails,
                                                         "GPU scoring failed (out of memory); the CPU retry "
                                                         "failed too: its scorer ended"}}));
     }
@@ -500,11 +500,11 @@ TEST(PerceptualRouting, AMetricThatFailsOnTheCpuLeavesTheOthersTheirScores) {
 // shares its Cancel).
 TEST(PerceptualRouting, TheGpuIsAskedForUnderTheRunsToken) {
     Routed routed;
-    const PerceptualRoutes routes = stand_in_routes(
+    const DirectTaskRoutes routes = stand_in_routes(
         routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 91.0f, "gpu"); },
-        [](const auto&, const auto&) -> PerceptualTaskOutput { throw std::logic_error("CPU"); });
+        [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("CPU"); });
     const CancelToken run;
-    run_perceptual_task(routed_request(), {"ssimulacra2"}, false, recording_hooks(routed), run, routes);
+    run_direct_metric_task(routed_request(), {"ssimulacra2"}, false, recording_hooks(routed), run, routes);
     ASSERT_TRUE(routed.probe_cancel.has_value());
     routed.probe_cancel->cancel();
     EXPECT_TRUE(run.cancelled());
@@ -516,9 +516,9 @@ TEST(PerceptualRouting, TheGpuIsAskedForUnderTheRunsToken) {
 // the GPU.
 TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
     Routed routed;
-    const PerceptualRoutes routes = stand_in_routes(
+    const DirectTaskRoutes routes = stand_in_routes(
         routed, test_gpu,
-        [](const auto&, const PerceptualHooks& hooks) {
+        [](const auto&, const DirectTaskHooks& hooks) {
             hooks.on_progress(1, 1);
             return scored("ssimulacra2", 91.0f, "gpu");
         },
@@ -526,9 +526,9 @@ TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
             on_progress(1, 1);
             return scored("butteraugli", 0.2f, "cpu");
         });
-    PerceptualRequest request = routed_request();
+    DirectMetricRequest request = routed_request();
     request.backends = {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::cpu}};
-    const PerceptualTaskOutput output = run_perceptual_task(request, {"ssimulacra2", "butteraugli"}, false,
+    const DirectTaskOutput output = run_direct_metric_task(request, {"ssimulacra2", "butteraugli"}, false,
                                                             recording_hooks(routed), CancelToken(), routes);
     EXPECT_EQ(routed.gpu, (std::vector<std::string>{"ssimulacra2"}));
     EXPECT_EQ(routed.cpu, (std::vector<std::string>{"butteraugli"}));
@@ -539,10 +539,10 @@ TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
     EXPECT_EQ(routed.events, (std::vector<std::string>{"1/1", "cpu: butteraugli", "1/1"}));
 
     Routed cpu_only;
-    const PerceptualRoutes cpu_routes = stand_in_routes(
-        cpu_only, test_gpu, [](const auto&, const auto&) -> PerceptualTaskOutput { throw std::logic_error("GPU"); },
+    const DirectTaskRoutes cpu_routes = stand_in_routes(
+        cpu_only, test_gpu, [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("GPU"); },
         [](const auto&, const auto&) { return scored("butteraugli", 0.2f, "cpu"); });
-    run_perceptual_task(request, {"butteraugli"}, false, recording_hooks(cpu_only), CancelToken(), cpu_routes);
+    run_direct_metric_task(request, {"butteraugli"}, false, recording_hooks(cpu_only), CancelToken(), cpu_routes);
     EXPECT_FALSE(cpu_only.probed);
     EXPECT_FALSE(cpu_only.cpu_crops.has_value());  // the CPU task finds the black bars itself
 }
@@ -552,7 +552,7 @@ TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
 // is not or fails too, however long the video (two hours here).
 TEST(PerceptualRouting, AMetricThatFailedOnTheGpuMovesToVship51ThenToTheCpuAtAnyLength) {
     const auto failed_ssimulacra2 = [](const auto&, const auto&) {
-        PerceptualTaskOutput output = scored("cvvdp", 9.4f, "gpu");
+        DirectTaskOutput output = scored("cvvdp", 9.4f, "gpu");
         output.failures = {{"ssimulacra2", "Vship SSIMULACRA2 failed: out of memory"}};
         return output;
     };
@@ -562,14 +562,14 @@ TEST(PerceptualRouting, AMetricThatFailedOnTheGpuMovesToVship51ThenToTheCpuAtAny
     for (const std::string vship51 : {"not bundled", "scores", "fails"}) {
         SCOPED_TRACE(vship51);
         Routed routed;
-        std::function<PerceptualTaskOutput(const std::vector<std::string>&)> stock;
+        std::function<DirectTaskOutput(const std::vector<std::string>&)> stock;
         if (vship51 == "scores") {
             stock = [](const auto&) { return scored("ssimulacra2", 81.0f, "gpu"); };
         } else if (vship51 == "fails") {
-            stock = [](const auto&) -> PerceptualTaskOutput { throw VshipUnavailableError("device lost"); };
+            stock = [](const auto&) -> DirectTaskOutput { throw VshipUnavailableError("device lost"); };
         }
-        const PerceptualRoutes routes = stand_in_routes(routed, test_gpu, failed_ssimulacra2, on_cpu, stock);
-        const PerceptualTaskOutput output = run_perceptual_task(
+        const DirectTaskRoutes routes = stand_in_routes(routed, test_gpu, failed_ssimulacra2, on_cpu, stock);
+        const DirectTaskOutput output = run_direct_metric_task(
             routed_request(7200.0), {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
         EXPECT_TRUE(output.metrics.has("cvvdp"));
         EXPECT_TRUE(output.failures.empty());
@@ -595,24 +595,24 @@ TEST(PerceptualRouting, AMetricThatFailedOnTheGpuMovesToVship51ThenToTheCpuAtAny
 // video, which is not), the CPU calculates what it can, however long the
 // video, and CVVDP fails with the GPU's reason, which does not blame the GPU.
 TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
-    const auto frame_rates = [](const auto&, const auto&) -> PerceptualTaskOutput {
-        throw PerceptualRunError("the frame rates differ");
+    const auto frame_rates = [](const auto&, const auto&) -> DirectTaskOutput {
+        throw DirectRunError("the frame rates differ");
     };
     const auto on_cpu = [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); };
     for (const std::string vship51 : {"not bundled", "scores", "fails", "found the GPU", "chosen"}) {
         SCOPED_TRACE(vship51);
         Routed routed;
-        std::function<PerceptualTaskOutput(const std::vector<std::string>&)> stock;
+        std::function<DirectTaskOutput(const std::vector<std::string>&)> stock;
         if (vship51 == "scores" || vship51 == "found the GPU" || vship51 == "chosen") {
             stock = [](const auto&) {
-                PerceptualTaskOutput output = scored("ssimulacra2", 81.0f, "gpu");
+                DirectTaskOutput output = scored("ssimulacra2", 81.0f, "gpu");
                 output.metrics.add_all(scored("cvvdp", 9.4f, "gpu").metrics);
                 return output;
             };
         } else if (vship51 == "fails") {
-            stock = [](const auto&) -> PerceptualTaskOutput { throw PerceptualRunError("the frame rates differ"); };
+            stock = [](const auto&) -> DirectTaskOutput { throw DirectRunError("the frame rates differ"); };
         }
-        PerceptualRequest request = routed_request(7200.0);
+        DirectMetricRequest request = routed_request(7200.0);
         VshipDevice gpu = test_gpu;
         gpu.build = vship51 == "found the GPU" || vship51 == "chosen" ? VshipBuild::stock : VshipBuild::fast;
         if (vship51 == "found the GPU") {
@@ -620,8 +620,8 @@ TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
         } else if (vship51 == "chosen") {
             request.options.vship_build = VshipBuild::stock;  // 5.1.2's own probe found the GPU
         }
-        const PerceptualRoutes routes = stand_in_routes(routed, gpu, frame_rates, on_cpu, stock);
-        const PerceptualTaskOutput output = run_perceptual_task(request, {"ssimulacra2", "cvvdp"}, false,
+        const DirectTaskRoutes routes = stand_in_routes(routed, gpu, frame_rates, on_cpu, stock);
+        const DirectTaskOutput output = run_direct_metric_task(request, {"ssimulacra2", "cvvdp"}, false,
                                                                 recording_hooks(routed), CancelToken(), routes);
         EXPECT_EQ(routed.build, request.options.vship_build);
         // Each says that it starts over but the check's failure, said before anything has begun
@@ -632,7 +632,7 @@ TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
             // Vship-fast's failed check is said first, as a GPU fallback.
             EXPECT_EQ(routed.statuses.front(), "VideoMetricsLab's own Vship could not use the GPU (a shader failed); "
                                                "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
-            EXPECT_EQ(routed.kinds.front(), StatusKind::gpu_perceptual_failed);
+            EXPECT_EQ(routed.kinds.front(), StatusKind::gpu_vship_failed);
         }
         if (!routed.vship51.empty()) {
             EXPECT_EQ(routed.vship51, (std::vector<std::string>{"ssimulacra2", "cvvdp"}));
@@ -658,24 +658,24 @@ TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
 // stock Vship 5.1.2 or on the CPU, a metric refused by 5.1.2 is not taken to
 // the CPU, and what the GPU scored stays when the CPU refuses its metrics.
 TEST(PerceptualRouting, AFilmGrainRefusalIsFinal) {
-    const auto refused = [](const auto&...) -> PerceptualTaskOutput { throw FilmGrainRefusal("refused"); };
+    const auto refused = [](const auto&...) -> DirectTaskOutput { throw FilmGrainRefusal("refused"); };
     const auto on_cpu = [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); };
     const auto stock = [](const auto&) { return scored("ssimulacra2", 81.0f, "gpu"); };
     Routed routed;
-    EXPECT_THROW(run_perceptual_task(routed_request(), {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed),
+    EXPECT_THROW(run_direct_metric_task(routed_request(), {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed),
                                      CancelToken(), stand_in_routes(routed, test_gpu, refused, on_cpu, stock)),
                  FilmGrainRefusal);
     EXPECT_TRUE(routed.vship51.empty());
     EXPECT_TRUE(routed.cpu.empty());
 
     const auto failed_ssimulacra2 = [](const auto&, const auto&) {
-        PerceptualTaskOutput output = scored("cvvdp", 9.4f, "gpu");
+        DirectTaskOutput output = scored("cvvdp", 9.4f, "gpu");
         output.failures = {{"ssimulacra2", "Vship SSIMULACRA2 failed: out of memory"}};
         return output;
     };
     Routed by_vship51;
-    PerceptualTaskOutput output =
-        run_perceptual_task(routed_request(), {"ssimulacra2", "cvvdp"}, false, recording_hooks(by_vship51),
+    DirectTaskOutput output =
+        run_direct_metric_task(routed_request(), {"ssimulacra2", "cvvdp"}, false, recording_hooks(by_vship51),
                             CancelToken(), stand_in_routes(by_vship51, test_gpu, failed_ssimulacra2, on_cpu, refused));
     EXPECT_EQ(by_vship51.vship51, (std::vector<std::string>{"ssimulacra2"}));
     EXPECT_TRUE(by_vship51.cpu.empty());
@@ -684,9 +684,9 @@ TEST(PerceptualRouting, AFilmGrainRefusalIsFinal) {
     EXPECT_EQ(*failure_of(output.failures, "ssimulacra2"), "refused");
 
     Routed by_cpu;
-    PerceptualRequest request = routed_request();
+    DirectMetricRequest request = routed_request();
     request.backends = {{"ssimulacra2", Device::cpu}};
-    output = run_perceptual_task(
+    output = run_direct_metric_task(
         request, {"ssimulacra2", "cvvdp"}, false, recording_hooks(by_cpu), CancelToken(),
         stand_in_routes(by_cpu, test_gpu, [](const auto&, const auto&) { return scored("cvvdp", 9.4f, "gpu"); },
                         refused));
@@ -698,10 +698,10 @@ TEST(PerceptualRouting, AFilmGrainRefusalIsFinal) {
 // A cancelled GPU task does not start the CPU's.
 TEST(PerceptualRouting, CancellingDoesNotStartTheCpu) {
     Routed routed;
-    const PerceptualRoutes routes = stand_in_routes(
-        routed, test_gpu, [](const auto&, const auto&) -> PerceptualTaskOutput { throw Cancelled(); },
+    const DirectTaskRoutes routes = stand_in_routes(
+        routed, test_gpu, [](const auto&, const auto&) -> DirectTaskOutput { throw Cancelled(); },
         [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    EXPECT_THROW(run_perceptual_task(routed_request(), {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(),
+    EXPECT_THROW(run_direct_metric_task(routed_request(), {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(),
                                      routes),
                  Cancelled);
     EXPECT_TRUE(routed.cpu.empty());
@@ -727,7 +727,7 @@ TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
         };
     };
     const auto input_error = std::make_exception_ptr(VshipInputError("FFmpeg ended partway through a frame."));
-    const PerceptualTaskOutput output = remade_vship_pass(pass(1, input_error), on_status, CancelToken());
+    const DirectTaskOutput output = remade_vship_pass(pass(1, input_error), on_status, CancelToken());
     EXPECT_EQ(attempts, 2);
     EXPECT_TRUE(output.metrics.has("cvvdp"));
     EXPECT_EQ(statuses, (std::vector<std::string>{
@@ -841,13 +841,13 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
 TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) {
     const test::DecodingTrusted trusted;
     Routed routed;
-    PerceptualRoutes routes = stand_in_routes(
+    DirectTaskRoutes routes = stand_in_routes(
         routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "gpu"); },
         [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
     std::vector<bool> gpu_decoded;  // whether each run's request decoded on the GPU
     bool by_ffmpeg = true;
-    routes.run_gpu = [&](const PerceptualRequest& request, const std::vector<std::string>&, const VshipDevice&,
-                         const CropPair&, bool, const PerceptualHooks& hooks, const CancelToken&) {
+    routes.run_gpu = [&](const DirectMetricRequest& request, const std::vector<std::string>&, const VshipDevice&,
+                         const CropPair&, bool, const DirectTaskHooks& hooks, const CancelToken&) {
         gpu_decoded.push_back(request.options.gpu_decode);
         if (by_ffmpeg && request.options.gpu_decode) {
             note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
@@ -855,7 +855,7 @@ TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) 
         distrust_gpu_decoding("NVIDIA's decoder gave a wrong picture.");
         return scored("ssimulacra2", 80.0f, "gpu");
     };
-    PerceptualRequest request = routed_request();
+    DirectMetricRequest request = routed_request();
     request.options.gpu_decode = true;
     request.options.crop_mode = CropMode::automatic;  // its black bars may be found from the GPU's pictures
     const std::string off =
@@ -864,10 +864,10 @@ TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) 
     const auto said_off = [&routed] {
         return std::count(routed.kinds.begin(), routed.kinds.end(), StatusKind::gpu_decoding_off);
     };
-    PerceptualHooks hooks = recording_hooks(routed);
+    DirectTaskHooks hooks = recording_hooks(routed);
     int dropped = 0;  // its passes' scores so far, before it is made again
     hooks.on_scores_dropped = [&] { dropped += gpu_decoded.size() == 1 ? 1 : 0; };
-    const auto run = [&] { return run_perceptual_task(request, {"ssimulacra2"}, false, hooks, CancelToken(), routes); };
+    const auto run = [&] { return run_direct_metric_task(request, {"ssimulacra2"}, false, hooks, CancelToken(), routes); };
     EXPECT_TRUE(run().metrics.has("ssimulacra2"));
     EXPECT_EQ(dropped, 1);
     EXPECT_EQ(gpu_decoded, (std::vector<bool>{true, false}));
@@ -877,7 +877,7 @@ TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) 
     gpu_decoded.clear();
     routed = Routed{};
     static_cast<void>(
-        run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes));
+        run_direct_metric_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes));
     EXPECT_EQ(gpu_decoded, (std::vector<bool>{false}));
     EXPECT_EQ(said_off(), 1);
 
@@ -909,10 +909,10 @@ TEST(PerceptualRouting, AVideoWhoseSizeChangesIsScoredAtOneSize) {
     int stops = 0;
     std::optional<std::filesystem::path> named;  // the video each stop names
     Routed routed;
-    PerceptualRoutes routes = stand_in_routes(
+    DirectTaskRoutes routes = stand_in_routes(
         routed, test_gpu, nullptr, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    routes.run_gpu = [&asked, &stops, &named](const PerceptualRequest& request, const std::vector<std::string>&,
-                                              const VshipDevice&, const CropPair&, bool, const PerceptualHooks&,
+    routes.run_gpu = [&asked, &stops, &named](const DirectMetricRequest& request, const std::vector<std::string>&,
+                                              const VshipDevice&, const CropPair&, bool, const DirectTaskHooks&,
                                               const CancelToken&) {
         asked.emplace_back(request.source.scaled_to, request.distorted.scaled_to);
         if (static_cast<int>(asked.size()) <= stops) {
@@ -923,7 +923,7 @@ TEST(PerceptualRouting, AVideoWhoseSizeChangesIsScoredAtOneSize) {
     // Each case with videos of its own: the videos found to change are this
     // process's.
     const auto task = [&](const std::string& name, int stopped, bool source_named = false) {
-        PerceptualRequest request = routed_request();
+        DirectMetricRequest request = routed_request();
         request.source.path = name + "-source.mkv";
         request.distorted.path = name + "-test.mkv";
         request.distorted.width = 1280;
@@ -931,7 +931,7 @@ TEST(PerceptualRouting, AVideoWhoseSizeChangesIsScoredAtOneSize) {
         asked.clear();
         stops = stopped;
         named = source_named ? std::optional(request.source.path) : std::nullopt;
-        return run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes);
+        return run_direct_metric_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes);
     };
     const Scaled test_size = std::pair(1920, 802);  // 534 * 1920 / 1280 = 801, made even
     const Scaled source_size = std::pair(1920, 1080);
@@ -950,7 +950,7 @@ TEST(PerceptualRouting, AVideoWhoseSizeChangesIsScoredAtOneSize) {
     try {
         task("always", 4);
         ADD_FAILURE() << "a task stopped with both videos scaled did not fail";
-    } catch (const PerceptualRunError& error) {
+    } catch (const DirectRunError& error) {
         EXPECT_EQ(std::string(error.what()), size_change_unfixed);
     }
     EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{{std::nullopt, std::nullopt},
@@ -970,7 +970,7 @@ TEST(PerceptualRouting, PicturesOfDifferentShapesAreRefused) {
     VideoInfo squeezed = plain_video("test.mkv");
     squeezed.width = 1440;
     EXPECT_THROW(resolve_crops("ffmpeg", source, squeezed, CropChoice(CropMode::none), "bicubic", CancelToken(), nullptr),
-                 PerceptualRunError);
+                 DirectRunError);
     VideoInfo rounded = plain_video("test.mkv");
     rounded.width = 1918;
     EXPECT_NO_THROW(resolve_crops("ffmpeg", source, rounded, CropChoice(CropMode::none), "bicubic", CancelToken(), nullptr));

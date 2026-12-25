@@ -27,8 +27,8 @@
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/model_select.h"
-#include "vml/perceptual.h"
-#include "vml/perceptual_cpu.h"
+#include "vml/direct_metrics.h"
+#include "vml/direct_builtin.h"
 #include "vml/platform/system.h"
 #include "vml/vship.h"
 
