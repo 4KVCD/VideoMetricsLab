@@ -1,7 +1,7 @@
 ﻿# Frames per second of the GPU metrics on another PC's GPU (written for the Radeon 780M), whole runs with decoding and downloading.
 #   powershell -File check_amd_ties.ps1 -Package <unpacked VideoMetricsLab v3.3> -FullSource <1080p> -FullTest <1080p> -UhdSource <4K HDR10> -UhdTest <4K HDR10>
-# 3-SSIM, four builds, one library: "old" is release/v3.4; "first" reads the lumas directly with the old formula (its scores differed here);
-# "op0" and "direct" have the new formula, with the conversion pass and without it. At 1080p: which frames' scores moved, the CPU's score of them,
+# 3-SSIM, three builds, one library: "old" is release/v3.4; "kept" has its formula and conversion pass, but the changed programs after it;
+# "direct" has the new formula without the pass. At 1080p: which frames' scores moved, the CPU's score of them,
 # and which frames have pixels exactly on a limit between regions. Then the 4K speed, 7 rounds.
 # About 3 minutes. Writes only below its own new folder in %TEMP% and removes it. Run it with -File: it sets variables of its process.
 param([string]$Package, [string]$FullSource, [string]$FullTest, [string]$UhdSource, [string]$UhdTest, [string]$Gpu = 'radeon', [int]$Rounds = 7,
@@ -11,10 +11,10 @@ foreach ($file in $Package, $FullSource, $FullTest, $UhdSource, $UhdTest) { if (
 $here = $PSScriptRoot
 $tools = Join-Path (Split-Path $here) 'resources\tools'
 $work = Join-Path $env:TEMP ('vml_gpu_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$apps = @{ old = (Join-Path $work 'old'); first = (Join-Path $work 'first'); op0 = (Join-Path $work 'op0'); direct = (Join-Path $work 'direct') }  # one folder a build: nothing is copied while it is timed
+$apps = @{ old = (Join-Path $work 'old'); kept = (Join-Path $work 'kept'); direct = (Join-Path $work 'direct') }  # one folder a build: nothing is copied while it is timed
 $started = Get-Date
 $decoding = @{}  # what the logs say of videos not decoded on the GPU
-$program = @{ old = 'final'; first = 'after'; op0 = 'newop0'; direct = 'newdirect' }
+$program = @{ old = 'final'; kept = 'kept'; direct = 'newdirect' }
 $structuralOn = 'gpu'
 $scores = @{}  # the last rows of each build, by pair, metrics and frames
 $splits = @{}  # runs split for memory, by build and set
@@ -65,7 +65,7 @@ Add-Type -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO;
 public static class Ties {
     static Stream Open(string ffmpeg, string file, int frames) {
-        var start = new ProcessStartInfo(ffmpeg, "-v error -i \"" + file + "\" -map 0:v:0 -vf extractplanes=y -frames:v " + frames + " -f rawvideo -pix_fmt gray -");
+        var start = new ProcessStartInfo(ffmpeg, "-v error -i \"" + file + "\" -map 0:v:0 -vf extractplanes=y -frames:v " + frames + " -fps_mode passthrough -f rawvideo -pix_fmt gray -");
         start.UseShellExecute = false; start.RedirectStandardOutput = true;
         return Process.Start(start).StandardOutput.BaseStream;
     }
@@ -83,14 +83,18 @@ public static class Ties {
         using (var first = Open(ffmpeg, source, frames)) using (var second = Open(ffmpeg, test, frames))
         for (int n = 0; n < frames; n++) {
             Read(first, a); Read(second, b);
-            long peak = 0, edge = 0, smooth = 0;
+            long peak = 0, edge = 0, smooth = 0, near = 0, edges = 0, smooths = 0, middle = 0;
             for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) peak = Math.Max(peak, Gradient(a, y * w + x, w));
             for (int y = 5; y < h - 5; y++) for (int x = 5; x < w - 5; x++) {
                 long one = Gradient(a, y * w + x, w), larger = Math.Max(one, Gradient(b, y * w + x, w));
-                if (625 * larger == 9 * peak) edge++;
-                else if (625 * larger < 9 * peak && 2500 * one == 9 * peak) smooth++;
+                long above = 625 * larger - 9 * peak, below = 2500 * one - 9 * peak;
+                double rounding = 3e-6 * 9 * peak;  // as close as the scorer's floats may miss
+                if (above > 0) edges++; else if (below < 0) smooths++; else middle++;  // exactly on a limit: the middle
+                if (above == 0) edge++; else if (above < 0 && below == 0) smooth++;
+                else if (Math.Abs(above) <= rounding || (above < 0 && Math.Abs(below) <= rounding)) near++;
             }
-            lines[n] = edge + smooth == 0 ? "" : "largest gradient " + peak + ", " + edge + " pixels on the edge limit, " + smooth + " on the smooth limit";
+            lines[n] = peak == 0 || edge + smooth + near == 0 ? "" : "largest gradient " + peak + "; on the edge limit " + edge + ", on the smooth limit " + smooth
+                + ", just beside one " + near + "; pixels: edges " + edges + ", smooth " + smooths + ", middle " + middle;
         }
         return lines;
     }
@@ -130,7 +134,7 @@ function Measure-Rates([string]$Title, [string]$Pair, [string]$Metrics, [string[
 
 try {
     New-Item -ItemType Directory $work | Out-Null
-    foreach ($build in 'old', 'first', 'op0', 'direct') {
+    foreach ($build in 'old', 'kept', 'direct') {
         $app = $apps[$build]
         Copy-Item -Recurse -LiteralPath $Package $app
         foreach ($folder in 'ffmpeg', 'libvmaf', 'vmaf_vulkan') { Copy-Item "$tools\$folder\*" "$app\resources\tools\$folder" -Recurse -Force }
@@ -142,18 +146,19 @@ try {
     New-Item -ItemType Directory $env:VML_HOME | Out-Null
     "GPUs: $((Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) $($_.DriverVersion)" }) -join '; '); mains power (2 = yes): $((Get-CimInstance Win32_Battery).BatteryStatus)"
 
-    $old, $direct = foreach ($build in 'old', 'direct') { , (Get-Scores $build '1080p' 120) }
+    $old, $kept, $direct = foreach ($build in 'old', 'kept', 'direct') { , (Get-Scores $build '1080p' 120) }
     $structuralOn = 'cpu'
     $cpu = Get-Scores 'direct' '1080p' 120
     $structuralOn = 'gpu'
+    Compare-Scores 'old against kept (0: the formula is the cause)' $old $kept
     Compare-Scores 'old against direct' $old $direct
     Compare-Scores 'CPU against old' $cpu $old
     Compare-Scores 'CPU against direct' $cpu $direct
     $ffmpeg = (Get-Command ffmpeg).Source
     $ties = [Ties]::Count($ffmpeg, $FullSource, $FullTest, 1920, 1080, 120)
-    "frames with pixels on a limit: $(@($ties | Where-Object { $_ }).Count) of 120. Frames that moved, or have such pixels:"
+    "frames with pixels on or just beside a limit: $(@($ties | Where-Object { $_ }).Count) of 120. Frames that moved, or have such pixels:"
     for ($n = 0; $n -lt 120; $n++) {
-        if ($ties[$n] -or [math]::Abs($old[$n] - $direct[$n]) -gt 1e-6) { "    frame $n  old $($old[$n])  direct $($direct[$n])  CPU $($cpu[$n])  $(if ($ties[$n]) { $ties[$n] } else { 'no pixel on a limit' })" }
+        if ($ties[$n] -or $old[$n] -ne $direct[$n]) { "    frame $n  old $($old[$n])  direct - old $('{0:e2}' -f ($direct[$n] - $old[$n]))  CPU - old $('{0:e2}' -f ($cpu[$n] - $old[$n]))  $(if ($ties[$n]) { $ties[$n] } else { 'no pixel on or beside a limit' })" }
     }
     Measure-Rates '3-SSIM' '4K' '3ssim' @('old', 'direct')
     'Videos not decoded on the GPU: ' + $(if ($decoding.Count) { ($decoding.Keys | Sort-Object) -join "`n  " } else { 'none' })
