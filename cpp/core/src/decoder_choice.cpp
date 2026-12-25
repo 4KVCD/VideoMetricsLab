@@ -335,8 +335,4 @@ std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo&
     return decoders_here(decoding);
 }
 
-bool downloads_at_once(const std::string& source_decoder, const std::string& test_decoder) {
-    return gpu_decoder(source_decoder).streams_share_no_memory && gpu_decoder(test_decoder).streams_share_no_memory;
-}
-
 }  // namespace vml

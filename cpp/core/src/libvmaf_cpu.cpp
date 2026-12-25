@@ -660,9 +660,8 @@ bool CpuScorer::give_gpu_alone(GpuFrameStream& reference, int reference_slot, Gp
     };
     give_gpu([&] {
         gpu_->add_decoded([&](std::uint8_t* reference_plane, std::uint8_t* test_plane) {
-            take_both(
-                reference, test, [&] { write(reference, reference_slot, reference_plane); },
-                [&] { write(test, test_slot, test_plane); });
+            side_.both([&] { write(reference, reference_slot, reference_plane); },
+                       [&] { write(test, test_slot, test_plane); });
         });
     });
     return true;
@@ -670,28 +669,8 @@ bool CpuScorer::give_gpu_alone(GpuFrameStream& reference, int reference_slot, Gp
 
 void CpuScorer::download_both(VmafPicture& reference_picture, GpuFrameStream& reference, int reference_slot,
                               VmafPicture& distorted_picture, GpuFrameStream& test, int test_slot) {
-    take_both(
-        reference, test, [&] { download(reference_picture, reference, reference_slot, 0); },
-        [&] { download(distorted_picture, test, test_slot, 1); });
-}
-
-void CpuScorer::take_both(const GpuFrameStream& reference, const GpuFrameStream& test,
-                          const std::function<void()>& take_reference, const std::function<void()>& take_test) {
-    if (downloads_at_once(reference.backend(), test.backend())) {
-        // Overlap both downloads on two threads when both backends support concurrent downloads.
-        side_.both(take_reference, take_test);
-    } else if (reference.gives_planes() || test.gives_planes()) {
-        // Overlap a software-decoder plane copy on the side thread with the GPU download on this thread
-        // (Intel/AMD decoders stay on the calling thread).
-        if (reference.gives_planes()) {
-            side_.both(take_reference, take_test);
-        } else {
-            side_.both(take_test, take_reference);
-        }
-    } else {
-        take_reference();
-        take_test();
-    }
+    side_.both([&] { download(reference_picture, reference, reference_slot, 0); },
+               [&] { download(distorted_picture, test, test_slot, 1); });
 }
 
 void CpuScorer::download(VmafPicture& picture, GpuFrameStream& stream, int slot, std::size_t which) {

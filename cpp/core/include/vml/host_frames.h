@@ -38,9 +38,9 @@ private:
     bool pinned_ = false;
 };
 
-// Paired host-frame downloader and scorer dispatcher: overlaps dual downloads
-// when decoders allow (downloads_at_once), then feeds `gpu` and `beside`
-// concurrently on a side thread.
+// Paired host-frame downloader and scorer dispatcher: downloads both videos'
+// frames at once (what two streams share, as AMD's Vulkan device, is locked),
+// then feeds `gpu` and `beside` concurrently on a side thread.
 class HostPairs {
 public:
     HostPairs(GpuFrameStream& reference, const DecodePlan& reference_plan, GpuFrameStream& test,
@@ -53,7 +53,6 @@ public:
 private:
     HostFrames reference_;
     HostFrames test_;
-    bool at_once_ = false;
     SideThread side_;  // declared last so it joins before frames are destroyed
 };
 

@@ -40,14 +40,13 @@ enum class HandOver { never, when_unscaled, always };
 enum class Capability {
     decodes_in_app,       // in-process decoder library (no FFmpeg frame pipes)
     hands_over,           // zero-copy GPU handover to GPU metrics
-    downloads_at_once,    // concurrent downloads from two streams on separate threads
     scales_in_two_steps,  // two-step downscale/upscale for resolution tests
     feeds_two_libraries,  // shares one GPU pass between VMAF and Vship
     takes_other_chroma,   // supports 4:2:2 / 4:4:4 (and ProRes 422)
 };
 inline constexpr std::array all_capabilities{Capability::decodes_in_app, Capability::hands_over,
-                                             Capability::downloads_at_once, Capability::scales_in_two_steps,
-                                             Capability::feeds_two_libraries, Capability::takes_other_chroma};
+                                             Capability::scales_in_two_steps, Capability::feeds_two_libraries,
+                                             Capability::takes_other_chroma};
 
 // Reason a vendor decoder lacks a capability: hardware limit, design choice, or unimplemented.
 enum class GapKind { hardware, decided, todo };
@@ -73,9 +72,8 @@ struct GpuDecoder {
     // In-process decoder properties.
     std::string_view library = {};  // native library name (empty = FFmpeg pipes)
     HandOver hand_over = HandOver::never;
-    bool cuda_copies = false;              // supports CUDA page-locked host copies and GPU luma handover
-    bool streams_share_no_memory = false;  // safe for concurrent dual-stream downloads
-    bool scales_in_two_steps = false;      // supports resolution-test two-step scaling
+    bool cuda_copies = false;          // supports CUDA page-locked host copies and GPU luma handover
+    bool scales_in_two_steps = false;  // supports resolution-test two-step scaling
     // True if VMAF and Vship can safely score frames in the same process on
     // this vendor's GPU without changing scores; otherwise Vship runs separately.
     bool feeds_two_libraries = false;

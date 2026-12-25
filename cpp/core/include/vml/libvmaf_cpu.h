@@ -187,12 +187,9 @@ private:
     // True when every active metric runs on `gpu_` (libvmaf pictures can be skipped).
     bool gpu_alone() const;
     void download(VmafPicture& picture, GpuFrameStream& stream, int slot, std::size_t which);
-    // Downloads both frames into libvmaf pictures (concurrently when allowed).
+    // Downloads both frames into libvmaf pictures, at once.
     void download_both(VmafPicture& reference_picture, GpuFrameStream& reference, int reference_slot,
                        VmafPicture& distorted_picture, GpuFrameStream& test, int test_slot);
-    // Runs `take_reference` and `take_test` concurrently if safe, else sequentially.
-    void take_both(const GpuFrameStream& reference, const GpuFrameStream& test,
-                   const std::function<void()>& take_reference, const std::function<void()>& take_test);
     // Fast path for GPU-only passes bypassing libvmaf picture allocation; returns false if fallback needed.
     bool give_gpu_alone(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
     // Copies FramePlanes into a VmafPicture.

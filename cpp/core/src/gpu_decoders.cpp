@@ -15,14 +15,11 @@ constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", 
 
 // Documented reasons for missing per-vendor capabilities (enforced by gpu_frames_test).
 constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
-constexpr std::string_view downloads_unchecked = "not checked that two of its streams can download at the same time";
-constexpr std::array<Gap, 3> intel_gaps{{
+constexpr std::array<Gap, 2> intel_gaps{{
     {Capability::hands_over, GapKind::decided, "keeping its pictures on the GPU was found to bring nothing"},
-    {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
 }};
-constexpr std::array<Gap, 3> amd_gaps{{
-    {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
+constexpr std::array<Gap, 2> amd_gaps{{
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
     {Capability::takes_other_chroma, GapKind::hardware, "no AMD decoder of other layouts is known"},
 }};
@@ -43,7 +40,6 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .library = "nvdec_frames",
      .hand_over = HandOver::always,
      .cuda_copies = true,
-     .streams_share_no_memory = true,
      .scales_in_two_steps = true,
      .feeds_two_libraries = true,
      .takes_other_chroma = true,
@@ -75,7 +71,6 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .output_format = "videotoolbox_vld",
      .ffmpeg_downloads = true,
      .library = "software_frames",
-     .streams_share_no_memory = true,
      .scales_in_two_steps = true,
      .feeds_two_libraries = true,
      .takes_other_chroma = true,
@@ -86,19 +81,16 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .output_format = "vulkan",
      .library = "software_frames",
      .hand_over = HandOver::when_unscaled,
-     .streams_share_no_memory = true,
      .scales_in_two_steps = true,
      .feeds_two_libraries = true,
      .gaps = vulkan_gaps},
     {.name = software_decoder,
      .library = "software_frames",
-     .streams_share_no_memory = true,
      .scales_in_two_steps = true,
      .feeds_two_libraries = true},
     {.name = vvdec_decoder,
      .library = "vvdecvk_frames",
-     .hand_over = HandOver::when_unscaled,
-     .streams_share_no_memory = true},
+     .hand_over = HandOver::when_unscaled},
 }};
 
 constexpr GpuDecoder unknown_decoder{};
@@ -150,7 +142,6 @@ bool has_capability(const GpuDecoder& decoder, Capability capability) {
     switch (capability) {  // omit default so -Wswitch catches unhandled Capability values
     case Capability::decodes_in_app: return !decoder.library.empty();
     case Capability::hands_over: return decoder.hand_over != HandOver::never;
-    case Capability::downloads_at_once: return decoder.streams_share_no_memory;
     case Capability::scales_in_two_steps: return decoder.scales_in_two_steps;
     case Capability::takes_other_chroma: return decoder.takes_other_chroma;
     case Capability::feeds_two_libraries: return decoder.feeds_two_libraries;

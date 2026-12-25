@@ -132,11 +132,6 @@ std::optional<std::string> decoder_here(const std::optional<std::string>& hwacce
 [[nodiscard]] std::future<void> warm_apple_decoder(std::string_view decoder);
 [[nodiscard]] std::future<void> warm_apple_decoder(const HardwareDecoding& decoding);
 
-// Returns true if two streams using these decoders can safely download frames
-// concurrently on separate threads (software, NVIDIA, and vvdec-vulkan isolate
-// per-stream state; other backends such as AMD share internal buffers).
-bool downloads_at_once(const std::string& source_decoder, const std::string& test_decoder);
-
 // Count of decoders whose close timed out and was abandoned in this process.
 // Child processes with stuck decoders exit immediately because driver locks
 // may prevent clean shutdown.

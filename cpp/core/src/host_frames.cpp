@@ -57,8 +57,7 @@ FramePlanes HostFrames::take(int slot) {
 HostPairs::HostPairs(GpuFrameStream& reference, const DecodePlan& reference_plan, GpuFrameStream& test,
                      const DecodePlan& test_plan)
     : reference_(reference, reference_plan),
-      test_(test, test_plan),
-      at_once_(reference_.downloads() && test_.downloads() && downloads_at_once(reference.backend(), test.backend())) {}
+      test_(test, test_plan) {}
 
 void HostPairs::score(int reference_slot, int test_slot, PairScorer& gpu, PairScorer* beside, bool test_read) {
     FramePlanes reference;
@@ -69,7 +68,7 @@ void HostPairs::score(int reference_slot, int test_slot, PairScorer& gpu, PairSc
             test = test_.take(test_slot);
         }
     };
-    if (at_once_ && test_read) {
+    if (test_read && reference_.downloads() && test_.downloads()) {
         side_.both(take_reference, take_test);
     } else {
         take_reference();
