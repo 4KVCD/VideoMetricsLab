@@ -1001,5 +1001,37 @@ TEST(GpuFrames, AVideoReplacedUnderTheSameNameIsAskedAgain) {
     EXPECT_TRUE(app_decoding_refused(source, other));
 }
 
+TEST(GpuFrames, NalLengthSizeAndAnnexBConversion) {
+    // avcC: version 1, lengthSizeMinusOne in byte 4.
+    const std::vector<std::uint8_t> avcc4 = {1, 0x64, 0, 0x28, 0xFF, 0xE1, 0};
+    const std::vector<std::uint8_t> avcc2 = {1, 0x64, 0, 0x28, 0xFD, 0xE1, 0};
+    const std::vector<std::uint8_t> avcc3 = {1, 0x64, 0, 0x28, 0xFE, 0xE1, 0};
+    EXPECT_EQ(nal_length_size("h264", avcc4), 4);
+    EXPECT_EQ(nal_length_size("h264", avcc2), 2);
+    EXPECT_EQ(nal_length_size("h264", avcc3), 0);  // 3-byte length forbidden by ISO 14496-15
+    EXPECT_EQ(nal_length_size("h264", std::vector<std::uint8_t>{0, 0, 0, 1, 0x67}), 0);
+
+    // hvcC: version 1, lengthSizeMinusOne in byte 21.
+    std::vector<std::uint8_t> hvcc(23, 0);
+    hvcc[0] = 1;
+    hvcc[21] = 0xFF;
+    EXPECT_EQ(nal_length_size("hevc", hvcc), 4);
+
+    // vvcC: lengthSizeMinusOne in bits 2..1 of byte 0.
+    const std::vector<std::uint8_t> vvcc = {0x07, 0, 0, 0, 0};
+    EXPECT_EQ(nal_length_size("vvc", vvcc), 4);
+
+    // 2-byte length-prefixed packet -> 4-byte Annex B start codes.
+    const std::vector<std::uint8_t> pkt = {0x00, 0x02, 0x65, 0x88, 0x00, 0x01, 0x41};
+    std::vector<std::uint8_t> out;
+    EXPECT_TRUE(length_prefixed_to_annex_b(pkt, 2, out));
+    EXPECT_EQ(out, (std::vector<std::uint8_t>{0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x41}));
+
+    // Truncated packet returns false.
+    const std::vector<std::uint8_t> bad = {0x00, 0x05, 0x65, 0x88};
+    out.clear();
+    EXPECT_FALSE(length_prefixed_to_annex_b(bad, 2, out));
+}
+
 }  // namespace
 }  // namespace vml

@@ -98,7 +98,7 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
         problems = "FFmpeg's libraries are not bundled";
     }
     if (dav1d) {
-        g_dav1d_ready = bind_dav(dav1d, g_dav1d, problems);
+        g_dav1d_ready = bind_dav1d(dav1d, problems);
     } else {
         problems += (problems.empty() ? "" : "; ") + std::string("dav1d is not bundled");
     }
@@ -293,7 +293,7 @@ bool decodes(int codec, std::string &why) {
 // Opens dav1d (AV1) or splot (AV2) with `apply_grain`, or sets `why` on failure.
 bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
     const bool dav1d = d->engine == Engine::dav1d;
-    if (dav1d ? open_dav(d, g_dav1d, apply_grain) : open_splot(d, apply_grain)) return true;
+    if (dav1d ? open_dav1d(d, apply_grain) : open_splot(d, apply_grain)) return true;
     why = std::string(dav1d ? "dav1d" : "splot") + " could not start";
     return false;
 }
@@ -405,7 +405,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         return NVF_ERROR;
     }
     if (d->engine == Engine::dav1d) {
-        push_dav(d, g_dav1d, data, size, pts);
+        push_dav1d(d, data, size, pts);
     } else if (d->engine == Engine::splot) {
         push_splot(d, data, size, pts);
     } else {
@@ -434,7 +434,7 @@ NVF_API int nvf_finish(void *handle) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (!d->stopped()) {
         if (d->engine == Engine::dav1d) {
-            drain_pictures(d, g_dav1d);
+            drain_dav1d(d);
         } else if (d->engine == Engine::splot) {
             finish_splot(d);
         } else {

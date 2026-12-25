@@ -188,4 +188,57 @@ std::vector<unsigned char> h264_parameter_sets(const std::vector<unsigned char>&
     return sets;
 }
 
+int nal_length_size(std::string_view codec, std::span<const std::uint8_t> extradata) {
+    int length_bytes = 0;
+    if (codec == "h264") {
+        if (extradata.size() < 5 || extradata[0] != 1) {
+            return 0;
+        }
+        length_bytes = (extradata[4] & 3) + 1;
+    } else if (codec == "hevc") {
+        if (extradata.size() < 23 || extradata[0] != 1) {
+            return 0;
+        }
+        length_bytes = (extradata[21] & 3) + 1;
+    } else if (codec == "vvc") {
+        if (extradata.size() < 5) {
+            return 0;
+        }
+        length_bytes = ((extradata[0] >> 1) & 3) + 1;
+    } else {
+        return 0;
+    }
+    return length_bytes == 3 ? 0 : length_bytes;
+}
+
+bool length_prefixed_to_annex_b(std::span<const std::uint8_t> packet, int length_bytes, std::vector<std::uint8_t>& out,
+                                std::size_t max_output_size) {
+    if (length_bytes <= 0 || length_bytes == 3 || length_bytes > 4) {
+        return false;
+    }
+    const std::size_t prefix = static_cast<std::size_t>(length_bytes);
+    std::size_t at = 0;
+    while (at < packet.size()) {
+        if (packet.size() - at < prefix) {
+            return false;
+        }
+        std::size_t length = 0;
+        for (std::size_t byte = 0; byte < prefix; ++byte) {
+            length = (length << 8) | packet[at + byte];
+        }
+        at += prefix;
+        if (length == 0 || length > packet.size() - at) {
+            return false;
+        }
+        if (length > max_output_size || out.size() > max_output_size - length ||
+            out.size() + length > max_output_size - 4) {
+            return false;
+        }
+        out.insert(out.end(), {0, 0, 0, 1});
+        out.insert(out.end(), packet.data() + at, packet.data() + at + length);
+        at += length;
+    }
+    return true;
+}
+
 }  // namespace vml

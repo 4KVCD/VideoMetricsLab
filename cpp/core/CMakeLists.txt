@@ -57,6 +57,7 @@ add_library(vml_core
     src/crop_sampling.cpp
     src/csv_rows.cpp
     src/cvvdp.cpp
+    src/dav1d_library.cpp
     src/decoder_library.cpp
     src/decode_facts.cpp
     src/decode_plan.cpp

@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <type_traits>
+
 // dav1d's API 7 (dav1d 1.x from 1.3 on).
 struct Dav1dUserData {
     const uint8_t *data;
@@ -74,3 +76,55 @@ constexpr int kDav1dDecodeKeyFrames = 3;
 // DAV1D_ERR(EAGAIN): the system's EAGAIN, negated (11 on Windows and Linux,
 // 35 on macOS).
 constexpr int kDav1dAgain = -EAGAIN;
+
+// dav1d's calls, as the app and software_frames.dll bind them by name.
+struct Dav1dCalls {
+    unsigned (*version_api)() = nullptr;
+    void (*default_settings)(Dav1dSettings *) = nullptr;
+    int (*open)(void **, const Dav1dSettings *) = nullptr;
+    int (*send_data)(void *, Dav1dData *) = nullptr;
+    int (*get_picture)(void *, Dav1dPicture *) = nullptr;
+    int (*apply_grain)(void *, Dav1dPicture *, const Dav1dPicture *) = nullptr;  // optional
+    void (*flush)(void *) = nullptr;
+    void (*close)(void **) = nullptr;
+    uint8_t *(*data_create)(Dav1dData *, size_t) = nullptr;
+    void (*data_unref)(Dav1dData *) = nullptr;
+    void (*picture_unref)(Dav1dPicture *) = nullptr;
+
+    // Binds each call with `find(name)`, which gives a function's address or
+    // nullptr. Returns the name of the first required call missing, or nullptr.
+    template <typename Find>
+    const char *bind(Find &&find) {
+        const char *missing = nullptr;
+        const auto one = [&](auto &target, const char *name, bool required = true) {
+            const auto address = reinterpret_cast<void *>(find(name));
+            target = reinterpret_cast<std::remove_reference_t<decltype(target)>>(address);
+            if (required && !target && !missing) missing = name;
+        };
+        one(version_api, "dav1d_version_api");
+        one(default_settings, "dav1d_default_settings");
+        one(open, "dav1d_open");
+        one(send_data, "dav1d_send_data");
+        one(get_picture, "dav1d_get_picture");
+        one(apply_grain, "dav1d_apply_grain", false);
+        one(flush, "dav1d_flush");
+        one(close, "dav1d_close");
+        one(data_create, "dav1d_data_create");
+        one(data_unref, "dav1d_data_unref");
+        one(picture_unref, "dav1d_picture_unref");
+        return missing;
+    }
+};
+
+// Default dav1d settings matching FFmpeg's libdav1d (highest spatial layer only,
+// automatic threads, silent logger, optional film-grain synthesis).
+inline Dav1dSettings dav1d_default_settings(const Dav1dCalls &calls, bool apply_grain, bool defer_grain = false) {
+    Dav1dSettings settings{};
+    calls.default_settings(&settings);
+    settings.all_layers = 0;
+    settings.n_threads = 0;
+    settings.max_frame_delay = 0;
+    settings.apply_grain = apply_grain && !defer_grain ? 1 : 0;
+    settings.logger_callback = nullptr;
+    return settings;
+}

@@ -4,6 +4,8 @@
 // (VML uses libvvdec instead; container + VVC parser supply stream metadata).
 #pragma once
 
+#include <QString>
+
 #include <filesystem>
 #include <string>
 
@@ -37,5 +39,8 @@ MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& p
 
 // Discard packets from every stream except `stream`.
 void read_only(AVFormatContext& format, int stream);
+
+// Format an FFmpeg AVERROR code as a human-readable UTF-8 string.
+QString av_error_text(int code);
 
 }  // namespace vml::app

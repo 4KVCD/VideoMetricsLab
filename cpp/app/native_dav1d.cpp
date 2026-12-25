@@ -3,85 +3,20 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <filesystem>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
-#include <type_traits>
 #include <vector>
 
 #include "av2/display_order.h"
-#include "dav1d_api.h"
 #include "ffmpeg_api.h"
 
-#include "vml/gpu_frames.h"
-#include "vml/platform/library.h"
+#include "vml/dav1d_library.h"
 #include "vml/splot_library.h"
 
 namespace vml::app {
 
 namespace {
-
-// Process-wide dynamically loaded dav1d function table.
-struct Dav1dLibrary {
-    std::optional<platform::DynamicLibrary> library;
-    QString problem;
-    unsigned (*version_api)() = nullptr;
-    void (*default_settings)(Dav1dSettings*) = nullptr;
-    int (*open)(void**, const Dav1dSettings*) = nullptr;
-    int (*send_data)(void*, Dav1dData*) = nullptr;
-    int (*get_picture)(void*, Dav1dPicture*) = nullptr;
-    int (*apply_grain)(void*, Dav1dPicture*, const Dav1dPicture*) = nullptr;
-    void (*flush)(void*) = nullptr;
-    void (*close)(void**) = nullptr;
-    std::uint8_t* (*data_create)(Dav1dData*, std::size_t) = nullptr;
-    void (*data_unref)(Dav1dData*) = nullptr;
-    void (*picture_unref)(Dav1dPicture*) = nullptr;
-
-    // Load dav1d from `path`, bind entry points, and verify API major version.
-    void load(const std::filesystem::path& path) {
-        std::error_code ignored;
-        if (!std::filesystem::is_regular_file(path, ignored)) {
-            problem = QStringLiteral("dav1d is not bundled");
-            return;
-        }
-        try {
-            const platform::DynamicLibrary& loaded = library.emplace(path);
-            const auto bind = [&](auto& target, const char* function) {
-                target = loaded.function<std::remove_reference_t<decltype(target)>>(function);
-            };
-            bind(version_api, "dav1d_version_api");
-            bind(default_settings, "dav1d_default_settings");
-            bind(open, "dav1d_open");
-            bind(send_data, "dav1d_send_data");
-            bind(get_picture, "dav1d_get_picture");
-            if (loaded.find("dav1d_apply_grain")) {
-                bind(apply_grain, "dav1d_apply_grain");
-            }
-            bind(flush, "dav1d_flush");
-            bind(close, "dav1d_close");
-            bind(data_create, "dav1d_data_create");
-            bind(data_unref, "dav1d_data_unref");
-            bind(picture_unref, "dav1d_picture_unref");
-        } catch (const platform::LibraryError& error) {
-            problem = QStringLiteral("dav1d could not be loaded: %1").arg(QString::fromUtf8(error.what()));
-            library.reset();
-            return;
-        }
-        if (version_api() >> 16 != kDav1dApiMajor) {
-            problem = QStringLiteral("dav1d is not the version VideoMetricsLab was made for");
-            library.reset();
-        }
-    }
-};
-
-const Dav1dLibrary& dav1d() {
-    static std::once_flag loaded;
-    static Dav1dLibrary functions;
-    std::call_once(loaded, [] { functions.load(dav1d_library_path()); });
-    return functions;
-}
 
 // Map dav1d/splot pixel layout (I400..I444) and bit depth to AVPixelFormat.
 AVPixelFormat pixel_format(int layout, int depth) {
@@ -101,7 +36,7 @@ AVPixelFormat pixel_format(int layout, int depth) {
 
 // Stateful dav1d wrapper implementing the avcodec send/receive contract.
 struct Dav1dDecoder {
-    const Dav1dLibrary& api;
+    const Dav1dCalls& api;
     void* context = nullptr;
     // Sequence header prepended before the first packet and after each seek.
     std::vector<std::uint8_t> sequence_header;
@@ -120,19 +55,11 @@ struct Dav1dDecoder {
     AVColorTransferCharacteristic transfer = AVCOL_TRC_UNSPECIFIED;
 
     Dav1dDecoder(const Dav1dLibrary& library, bool apply_grain)
-        : api(library), defer_grain(apply_grain && library.apply_grain != nullptr) {
-        if (!api.library) {
-            throw std::runtime_error(api.problem.toStdString());
+        : api(library.calls), defer_grain(apply_grain && library.calls.apply_grain != nullptr) {
+        if (!library.library) {
+            throw std::runtime_error(library.problem);
         }
-        Dav1dSettings settings{};
-        api.default_settings(&settings);
-        // Match FFmpeg's libdav1d defaults: highest spatial layer only, auto
-        // threads, silence logging (no console).
-        settings.all_layers = 0;
-        settings.n_threads = 0;
-        settings.max_frame_delay = 0;
-        settings.apply_grain = apply_grain && !defer_grain ? 1 : 0;
-        settings.logger_callback = nullptr;
+        const Dav1dSettings settings = dav1d_default_settings(api, apply_grain, defer_grain);
         if (api.open(&context, &settings) < 0) {
             throw std::runtime_error("dav1d could not start");
         }
@@ -440,11 +367,12 @@ struct Dav1dVideo::State : Dav1dDecoder {
 };
 
 std::optional<QString> Dav1dVideo::unavailable() {
-    return dav1d().library ? std::nullopt : std::optional(dav1d().problem);
+    const Dav1dLibrary& dav1d = dav1d_library();
+    return dav1d.library ? std::nullopt : std::optional(QString::fromStdString(dav1d.problem));
 }
 
 Dav1dVideo::Dav1dVideo(const AVCodecParameters& stream, bool apply_grain)
-    : state_(std::make_unique<State>(dav1d(), apply_grain)) {
+    : state_(std::make_unique<State>(dav1d_library(), apply_grain)) {
     state_->matrix = stream.color_space;
     state_->range = stream.color_range;
     state_->primaries = stream.color_primaries;

@@ -65,12 +65,6 @@ constexpr int queue_buffers = 4;
 constexpr double queue_buffer_ms = 25;
 #endif
 
-QString error_text(int code) {
-    std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
-    av_strerror(code, text.data(), text.size());
-    return QString::fromUtf8(text.data());
-}
-
 // Demuxer, decoder, and resampler state for the soundtrack stream.
 struct Reader {
     AVFormatContext* format = nullptr;
@@ -512,7 +506,7 @@ bool FfmpegSoundtrack::Player::open_file() {
         if (opening.step == MediaOpening::Step::out_of_memory) {
             fail(QStringLiteral("Out of memory"));
         } else if (!soundtrack_.stopping()) {
-            fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(opening.error)));
+            fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(opening.error)));
         }
         return false;
     }
@@ -538,7 +532,7 @@ bool FfmpegSoundtrack::Player::open_file() {
     }
     reader_.codec->pkt_timebase = stream->time_base;
     if (const int result = avcodec_open2(reader_.codec, decoder, nullptr); result < 0) {
-        fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
+        fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
         return false;
     }
     // Log selected audio stream metadata for troubleshooting (#204).
@@ -896,7 +890,7 @@ bool FfmpegSoundtrack::Player::decode_some() {
             avcodec_send_packet(reader_.codec, nullptr);
         } else if (result < 0) {
             if (!soundtrack_.stopping()) {
-                fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
+                fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
             }
             return false;
         } else {
@@ -927,7 +921,7 @@ bool FfmpegSoundtrack::Player::decode_some() {
         if (result < 0) {
             // Report fatal decode error rather than treating it as EOF (#204).
             if (!soundtrack_.stopping()) {
-                fail(QStringLiteral("the reference's audio could not be read: %1").arg(error_text(result)));
+                fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
             }
             return false;
         }

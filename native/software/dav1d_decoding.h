@@ -17,73 +17,67 @@
 
 namespace {
 
-Dav1dPicture &held_picture(Slot &slot, const Dav1d &) { return slot.picture; }
-
 // Validates a decoded dav1d picture, stores it in a free slot, and queues it for `nvf_pop`. Returns false if stopped.
-template <typename Api>
-bool deliver_picture(Decoder *d, const Api &api, typename Api::Picture &picture) {
+bool deliver_dav1d_picture(Decoder *d, Dav1dPicture &picture) {
     const std::optional<Failure> wrong =
         picture_wrong(d, picture.p.w, picture.p.h, picture.p.layout, picture.p.bpc);
     const long long pts = picture.m.timestamp;
     if (wrong) {
-        api.picture_unref(&picture);
+        g_dav1d.picture_unref(&picture);
         d->fail(*wrong);
         return false;
     }
     int slot = take_slot(d);
     if (slot < 0) {
-        api.picture_unref(&picture);
+        g_dav1d.picture_unref(&picture);
         return false;
     }
-    held_picture(d->slots[slot], api) = picture;  // Transfer ownership of the picture ref into the slot.
-    picture = typename Api::Picture{};
+    d->slots[slot].picture = picture;  // Transfer ownership of the picture ref into the slot.
+    picture = Dav1dPicture{};
     return queue_picture(d, slot, pts);
 }
 
 // Polls dav1d for one decoded picture, setting `given` if one was delivered. Returns false if decoding stopped.
-template <typename Api>
-bool get_picture(Decoder *d, const Api &api, bool &given) {
+bool get_dav1d_picture(Decoder *d, bool &given) {
     given = false;
     if (d->stopped()) return false;
-    typename Api::Picture picture{};
-    int result = api.get_picture(d->dav, &picture);
+    Dav1dPicture picture{};
+    int result = g_dav1d.get_picture(d->dav, &picture);
     if (result == kDav1dAgain) return true;  // Needs more input data.
     if (result < 0) {
-        d->fail(std::string(api.name) + " failed decoding (error " + std::to_string(result) + ")");
+        d->fail("dav1d failed decoding (error " + std::to_string(result) + ")");
         return false;
     }
     given = true;
-    return deliver_picture(d, api, picture);
+    return deliver_dav1d_picture(d, picture);
 }
 
 // Drains all remaining buffered pictures from dav1d at end-of-stream. Returns false if stopped.
-template <typename Api>
-bool drain_pictures(Decoder *d, const Api &api) {
+bool drain_dav1d(Decoder *d) {
     bool given = true;
     while (given) {
-        if (!get_picture(d, api, given)) return false;
+        if (!get_dav1d_picture(d, given)) return false;
     }
     return true;
 }
 
-template <typename Api>
-bool send_data(Decoder *d, const Api &api, typename Api::Data &data) {
+bool send_dav1d_data(Decoder *d, Dav1dData &data) {
     while (data.sz > 0) {
         if (d->stopped()) {
-            api.data_unref(&data);
+            g_dav1d.data_unref(&data);
             return false;
         }
-        int result = api.send_data(d->dav, &data);
+        int result = g_dav1d.send_data(d->dav, &data);
         if (result < 0 && result != kDav1dAgain) {
-            api.data_unref(&data);
-            d->fail(std::string(api.name) + " failed decoding (error " + std::to_string(result) + ")");
+            g_dav1d.data_unref(&data);
+            d->fail("dav1d failed decoding (error " + std::to_string(result) + ")");
             return false;
         }
         // Call `get_picture` at most once per `send_data`: a second consecutive call without new data
         // signals EOF/drain to dav1d and stalls its frame-threading pipeline.
         bool given = false;
-        if (!get_picture(d, api, given)) {
-            api.data_unref(&data);
+        if (!get_dav1d_picture(d, given)) {
+            g_dav1d.data_unref(&data);
             return false;
         }
     }
@@ -92,24 +86,16 @@ bool send_data(Decoder *d, const Api &api, typename Api::Data &data) {
 
 // Opens dav1d with settings matching FFmpeg's `libdav1d` (highest spatial layer only, automatic threads,
 // optional film-grain synthesis, silent logger).
-template <typename Api>
-bool open_dav(Decoder *d, const Api &api, bool apply_grain) {
-    typename Api::Settings settings{};
-    api.default_settings(&settings);
-    settings.all_layers = 0;
-    settings.n_threads = 0;
-    settings.max_frame_delay = 0;
-    settings.apply_grain = apply_grain ? 1 : 0;
-    settings.logger_callback = nullptr;  // Silence dav1d logs so they don't pollute scoring stderr.
-    return api.open(&d->dav, &settings) >= 0;
+bool open_dav1d(Decoder *d, bool apply_grain) {
+    const Dav1dSettings settings = dav1d_default_settings(g_dav1d, apply_grain);
+    return g_dav1d.open(&d->dav, &settings) >= 0;
 }
 
 // Submits one packet to dav1d, prepending any AV1 sequence header extradata before the first packet.
-template <typename Api>
-bool push_dav(Decoder *d, const Api &api, const unsigned char *data, int size, long long pts) {
-    typename Api::Data input{};
+bool push_dav1d(Decoder *d, const unsigned char *data, int size, long long pts) {
+    Dav1dData input{};
     const size_t extra = d->extradata.size();
-    uint8_t *buffer = api.data_create(&input, extra + static_cast<size_t>(size));
+    uint8_t *buffer = g_dav1d.data_create(&input, extra + static_cast<size_t>(size));
     if (!buffer) {
         d->fail("out of memory");
         return false;
@@ -118,7 +104,7 @@ bool push_dav(Decoder *d, const Api &api, const unsigned char *data, int size, l
     memcpy(buffer + extra, data, static_cast<size_t>(size));
     d->extradata.clear();
     input.m.timestamp = pts;
-    return send_data(d, api, input);
+    return send_dav1d_data(d, input);
 }
 
 }  // namespace

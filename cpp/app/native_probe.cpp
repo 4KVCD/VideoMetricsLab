@@ -1,5 +1,7 @@
 #include "native_probe.h"
 
+#include <array>
+
 #include <cmath>
 #include <cstring>
 
@@ -112,6 +114,12 @@ void read_only(AVFormatContext& format, int stream) {
             format.streams[index]->discard = AVDISCARD_ALL;
         }
     }
+}
+
+QString av_error_text(int code) {
+    std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
+    av_strerror(code, text.data(), text.size());
+    return QString::fromUtf8(text.data());
 }
 
 }  // namespace vml::app

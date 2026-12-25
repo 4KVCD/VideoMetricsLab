@@ -62,29 +62,11 @@ struct Ffmpeg {
 
 // -------------------------------------------- dav1d's and splot's, as mirrored
 
-// Dynamically bound dav1d entry points (`dav1d/dav1d_api.h`); splot uses `SplotCalls` (`av2/splot_api.h`).
-template <typename SettingsT, typename DataT, typename PictureT>
-struct DavApi {
-    using Settings = SettingsT;
-    using Data = DataT;
-    using Picture = PictureT;
-    const char *name;  // Symbol prefix ("dav1d") and name used in error messages.
-    unsigned api_major;
-    unsigned (*version_api)() = nullptr;
-    void (*default_settings)(Settings *) = nullptr;
-    int (*open)(void **, const Settings *) = nullptr;
-    int (*send_data)(void *, Data *) = nullptr;
-    int (*get_picture)(void *, Picture *) = nullptr;
-    void (*close)(void **) = nullptr;
-    uint8_t *(*data_create)(Data *, size_t) = nullptr;
-    void (*data_unref)(Data *) = nullptr;
-    void (*picture_unref)(Picture *) = nullptr;
-};
-using Dav1d = DavApi<Dav1dSettings, Dav1dData, Dav1dPicture>;
+// Dynamically bound dav1d and splot entry points (`dav1d/dav1d_api.h`, `av2/splot_api.h`).
 static_assert(kDav1dI420 == kSplotI420, "dav1d's and splot's layouts");
 
 Ffmpeg g_av{};
-Dav1d g_dav1d{"dav1d", kDav1dApiMajor};
+Dav1dCalls g_dav1d;
 SplotCalls g_splot;
 // Unattributed process-wide FFmpeg `AV_LOG_ERROR` counter and last message (fails all active decoders).
 std::atomic<unsigned> g_ffmpeg_errors{0};
@@ -224,25 +206,20 @@ bool bind_splot(void *module, std::string &problems) {
     return text.empty();
 }
 
-// Binds prefixed dav1d symbols from `module` and checks major API version; appends any error to `problems`.
-template <typename Api>
-bool bind_dav(void *module, Api &api, std::string &problems) {
-    const std::string prefix = std::string(api.name) + "_";
-    std::string missing;
-    bool bound = bind(module, api.version_api, (prefix + "version_api").c_str(), missing)
-                 && bind(module, api.default_settings, (prefix + "default_settings").c_str(), missing)
-                 && bind(module, api.open, (prefix + "open").c_str(), missing)
-                 && bind(module, api.send_data, (prefix + "send_data").c_str(), missing)
-                 && bind(module, api.get_picture, (prefix + "get_picture").c_str(), missing)
-                 && bind(module, api.close, (prefix + "close").c_str(), missing)
-                 && bind(module, api.data_create, (prefix + "data_create").c_str(), missing)
-                 && bind(module, api.data_unref, (prefix + "data_unref").c_str(), missing)
-                 && bind(module, api.picture_unref, (prefix + "picture_unref").c_str(), missing);
+// Binds dav1d symbols from `module` and checks major API version; appends any error to `problems`.
+bool bind_dav1d(void *module, std::string &problems) {
+    const char *missing = g_dav1d.bind([module](const char *name) {
+#ifdef _WIN32
+        return GetProcAddress(static_cast<HMODULE>(module), name);
+#else
+        return dlsym(module, name);
+#endif
+    });
     std::string text;
-    if (!bound) {
-        text = std::string(api.name) + " has no " + missing;
-    } else if (api.version_api() >> 16 != api.api_major) {
-        text = std::string(api.name) + " is not the version this decoder was made for";
+    if (missing) {
+        text = std::string("dav1d has no ") + missing;
+    } else if (g_dav1d.version_api() >> 16 != kDav1dApiMajor) {
+        text = "dav1d is not the version this decoder was made for";
     }
     if (!text.empty()) problems += (problems.empty() ? "" : "; ") + text;
     return text.empty();

@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "ffprobe_parts.h"
+#include "vml/annex_b.h"
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
@@ -162,11 +163,13 @@ public:
                 return prime(seek);
             }
             const std::vector<unsigned char> config(p.extradata, p.extradata + p.extradata_size);
+            length_bytes_ = static_cast<unsigned>(nal_length_size(info.codec_name, config));
+            if (length_bytes_ == 0) {
+                return false;
+            }
             if (p.codec_id == AV_CODEC_ID_H264) {
-                length_bytes_ = (config[4] & 3U) + 1;
                 initial_ = annex_b_parameter_sets("h264", config);
             } else if (p.codec_id == AV_CODEC_ID_HEVC && config.size() >= 23) {
-                length_bytes_ = (config[21] & 3U) + 1;
                 std::size_t pos = 23;
                 for (unsigned i_array = 0; i_array < config[22]; ++i_array) {
                     if (config.size() - pos < 3) {
@@ -189,7 +192,7 @@ public:
                     }
                 }
             }
-            return length_bytes_ != 3 && has_parameter_sets(info.codec_name, initial_) && prime(seek);
+            return has_parameter_sets(info.codec_name, initial_) && prime(seek);
         }
         return false;
     }
@@ -251,33 +254,30 @@ public:
         if (!length_bytes_) {
             return;  // MOV ProRes and DNx samples already contain complete frames.
         }
+        if (length_bytes_ != 4) {
+            const std::span<const std::uint8_t> packet(packet_->data, static_cast<std::size_t>(packet_->size));
+            if (!length_prefixed_to_annex_b(packet, static_cast<int>(length_bytes_), initial_, INT_MAX)) {
+                throw GpuDecodeFailedError("invalid or oversized NAL packet");
+            }
+            return;
+        }
         auto* cursor = packet_->data;
         auto remaining = static_cast<std::size_t>(packet_->size);
         while (remaining > 0) {
-            if (remaining < length_bytes_) {
+            if (remaining < 4) {
                 throw GpuDecodeFailedError("incomplete NAL length");
             }
-            std::size_t length = 0;
-            for (unsigned i = 0; i < length_bytes_; ++i) {
-                length = (length << 8) | cursor[i];
-            }
-            if (!length || length > remaining - length_bytes_) {
+            const std::size_t length = (std::size_t{cursor[0]} << 24) | (std::size_t{cursor[1]} << 16) |
+                                       (std::size_t{cursor[2]} << 8) | cursor[3];
+            if (!length || length > remaining - 4) {
                 throw GpuDecodeFailedError("invalid NAL length");
             }
-            if (length_bytes_ == 4) {
-                cursor[0] = cursor[1] = cursor[2] = 0;
-                cursor[3] = 1;
-            } else {
-                if (initial_.size() + length + 4 > INT_MAX) {
-                    throw GpuDecodeFailedError("oversized NAL packet");
-                }
-                initial_.insert(initial_.end(), {0, 0, 0, 1});
-                initial_.insert(initial_.end(), cursor + length_bytes_, cursor + length_bytes_ + length);
-            }
-            remaining -= length_bytes_ + length;
-            cursor += length_bytes_ + length;
+            cursor[0] = cursor[1] = cursor[2] = 0;
+            cursor[3] = 1;
+            remaining -= 4 + length;
+            cursor += 4 + length;
         }
-        if (length_bytes_ == 4 && !initial_.empty()) {
+        if (!initial_.empty()) {
             if (initial_.size() > static_cast<std::size_t>(INT_MAX - packet_->size)) {
                 throw GpuDecodeFailedError("oversized configuration");
             }

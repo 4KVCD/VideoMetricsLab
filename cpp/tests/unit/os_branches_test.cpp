@@ -56,7 +56,7 @@ constexpr Branches listed[] = {
     {2, "os", "app/keyboard.cpp"},
     {7, "os", "app/main.cpp"},
     {7, "os", "app/main_window.cpp"},
-    {13, "os", "app/native_decoder.cpp"},
+    {12, "os", "app/native_decoder.cpp"},
     {3, "os", "app/native_device.h"},
     {2, "os", "app/native_frame.h"},
     {4, "os", "app/native_presentation.h"},

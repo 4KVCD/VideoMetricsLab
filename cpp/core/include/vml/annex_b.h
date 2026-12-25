@@ -2,7 +2,9 @@
 // classification, and H.264 parameter-set extraction.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,5 +34,16 @@ std::string keyframe_kind(std::string_view codec, const std::vector<std::uint8_t
 // Extracts SPS/PPS NALUs with 4-byte Annex B start codes from FFmpeg extradata
 // (converting avcC records or passing Annex B through). Empty on invalid input.
 std::vector<unsigned char> h264_parameter_sets(const std::vector<unsigned char>& extradata);
+
+// Parses the NAL unit length-field size (1, 2, or 4 bytes; never 3) from ISO
+// 14496-15 avcC ("h264"), hvcC ("hevc"), or vvcC ("vvc") extradata. Returns 0
+// for Annex B, unknown codecs, or malformed extradata.
+int nal_length_size(std::string_view codec, std::span<const std::uint8_t> extradata);
+
+// Appends length-prefixed NALUs from `packet` into `out` with 4-byte Annex B
+// start codes. Returns false if `length_bytes` is invalid, a NAL length is zero
+// or truncated, or `out` would exceed `max_output_size`.
+bool length_prefixed_to_annex_b(std::span<const std::uint8_t> packet, int length_bytes, std::vector<std::uint8_t>& out,
+                                std::size_t max_output_size = std::numeric_limits<std::size_t>::max());
 
 }  // namespace vml
