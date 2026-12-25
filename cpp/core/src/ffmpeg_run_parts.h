@@ -201,7 +201,8 @@ std::string metric_names(const GpuPlan& plan);
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,
                            const StatusCallback& on_status,
-                           const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score);
+                           const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score,
+                           bool split_frees_ram = true);
 ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                         const ProgressCallback& on_progress, const StatusCallback& on_status);
 std::string run_vmaf_model(const VmafOptions& options, int width, int height);

@@ -376,6 +376,28 @@ std::vector<std::string> extra_gpu_metrics(const GpuPlan& plan) {
     return may_run_on_gpu(pass_keys(plan), plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
 }
 
+// Whether to split the pass when the PC's memory runs short. Metrics on the CPU take the PC's memory for their
+// frames and threads, and Vship's are first taken out by score_on_gpu(): both always split.
+bool split_frees_ram(const GpuPlan& plan, double fps) {
+    const std::vector<std::string> keys = pass_keys(plan);
+    const std::vector<std::string> cpu_route_on_gpu =
+        plan.cpu.gpu ? gpu_metrics_of(keys, cambi_options(plan.cpu.cambi, plan.width, plan.height, plan.bit_depth),
+                                      plan.cpu.kept_on_cpu)
+                     : std::vector<std::string>{};
+    const bool vmaf_on_gpu = plan.backend == PlanRoute::vulkan || plan.backend == PlanRoute::cuda;
+    const bool all_on_gpu = std::all_of(keys.begin(), keys.end(), [&](const std::string& key) {
+        if (key == "vmaf_hdr") {
+            return plan.hdr.gpu.has_value();
+        }
+        if (is_chroma_vmaf(key)) {
+            return plan.cpu.vmaf_on_vulkan;
+        }
+        return (vmaf_on_gpu && is_vmaf_model_key(key)) ||
+               std::find(cpu_route_on_gpu.begin(), cpu_route_on_gpu.end(), key) != cpu_route_on_gpu.end();
+    });
+    return plan.vship || !all_on_gpu || split_frees_memory(keys, plan.width, plan.height, fps, plan.bit_depth > 8);
+}
+
 // Returns a GPU-memory reader for the plan's Vulkan device, or nullptr for CPU/CUDA-only passes.
 MemoryWatch::GpuReader pass_gpu_memory(const GpuPlan& plan) {
     const std::optional<int> device = plan.backend == PlanRoute::vulkan ? std::optional(plan.device)
@@ -396,8 +418,9 @@ namespace run_parts {
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,
                            const StatusCallback& on_status,
-                           const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score) {
-    MemoryWatch watch(keys, std::move(gpu_memory), [] { return platform::memory_headroom(); });
+                           const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score,
+                           bool split_frees_ram) {
+    MemoryWatch watch(keys, std::move(gpu_memory), [] { return platform::memory_headroom(); }, split_frees_ram);
     if (!watch.active()) {
         return score(run, on_progress);
     }
@@ -445,10 +468,12 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
 // Runs score_plan_unwatched() under MemoryWatch.
 ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                         const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    return score_watched(run, pass_keys(plan), pass_gpu_memory(plan), on_progress, on_status,
-                         [&](const RunFrames& watched, const ProgressCallback& progress) {
-                             return score_plan_unwatched(watched, options, plan, progress, on_status);
-                         });
+    return score_watched(
+        run, pass_keys(plan), pass_gpu_memory(plan), on_progress, on_status,
+        [&](const RunFrames& watched, const ProgressCallback& progress) {
+            return score_plan_unwatched(watched, options, plan, progress, on_status);
+        },
+        split_frees_ram(plan, run.distorted.fps));
 }
 
 }  // namespace run_parts

@@ -76,5 +76,24 @@ TEST(MemoryWatchTest, StopsCheckingAfterItsChecksAndWatchesThePcsMemory) {
     EXPECT_FALSE(MemoryWatch({"psnr_yuv", "psnr_yuv_y"}, nullptr, [&headroom] { return headroom; }).active());
 }
 
+// Each part of a split decodes the videos again: only for metrics that hold much memory themselves.
+TEST(MemoryFitTest, SplitsForThePcsMemoryOnlyWhereThatFreesSome) {
+    const auto frees = [](const Keys& keys) { return split_frees_memory(keys, 3840, 2160, 24, true); };
+    EXPECT_FALSE(frees({"psnr", "ssim", "xpsnr", "psnr_hvs"}));
+    EXPECT_FALSE(frees({"vmaf", "psnr", "ssim", "xpsnr"}));
+    EXPECT_FALSE(frees({"vmaf"}));
+    EXPECT_TRUE(frees({"vmaf_v1", "vmaf_hdr"}));
+}
+
+TEST(MemoryWatchTest, APassThatASplitWouldNotHelpGoesOnButAFullGpuStillEndsIt) {
+    GpuMemory gpu{.used = 1, .budget = 2, .spilled = 0};
+    MemoryWatch watch({"psnr", "ssim"}, [&gpu] { return gpu; }, [] { return 1ull; }, false);
+    EXPECT_TRUE(watch.active());  // a refused allocation still splits it (score_watched)
+    EXPECT_FALSE(watch.check(1));
+    EXPECT_FALSE(watch.check(2));
+    gpu.spilled = 1;
+    EXPECT_TRUE(watch.check(3));
+}
+
 }  // namespace
 }  // namespace vml

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <new>
 #include <string_view>
+#include <utility>
 
 #include "vml/app_log.h"
+#include "vml/gpu_share.h"
 #include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -25,6 +27,9 @@ std::string group_name(const std::string& key) {
 const app_log::Logger logger("vml.memory_fit");
 
 constexpr std::uint64_t megabyte = 1ull << 20;
+
+// What a split has to free (MB) to be worth another decode of both videos.
+constexpr int split_worth_mb = 512;
 
 std::string megabytes(std::uint64_t bytes) { return std::to_string(bytes / megabyte) + " MB"; }
 
@@ -79,11 +84,24 @@ std::optional<std::pair<std::vector<std::string>, std::vector<std::string>>> hal
     return halves;
 }
 
-MemoryWatch::MemoryWatch(const std::vector<std::string>& keys, GpuReader gpu_memory, HeadroomReader headroom)
+bool split_frees_memory(const std::vector<std::string>& keys, int width, int height, double fps, bool deep) {
+    const auto halves = halve_metrics(keys, false);
+    if (!halves) {
+        return false;
+    }
+    const auto held = [&](const std::vector<std::string>& metrics) {
+        return gpu_task_cost(false, metrics, width, height, false, fps, deep).memory_mb;
+    };
+    return held(keys) - std::max(held(halves->first), held(halves->second)) >= split_worth_mb;
+}
+
+MemoryWatch::MemoryWatch(const std::vector<std::string>& keys, GpuReader gpu_memory, HeadroomReader headroom,
+                         bool split_frees_ram)
     : watch_gpu_(gpu_memory && memory_split_groups(keys, true) >= 2),
       watch_ram_(memory_split_groups(keys, false) >= 2),
       gpu_memory_(std::move(gpu_memory)),
-      headroom_(std::move(headroom)) {}
+      headroom_(std::move(headroom)),
+      split_frees_ram_(split_frees_ram) {}
 
 bool MemoryWatch::check(long long done) {
     const std::lock_guard lock(mutex_);
@@ -132,7 +150,12 @@ std::optional<MemoryShortage> MemoryWatch::look() {
         if (const std::optional<std::uint64_t> cap = memory_test_cap("VML_MEMORY_HEADROOM_MB"); left && cap) {
             left = std::min<unsigned long long>(*left, *cap);
         }
-        if (left && *left < headroom_floor) {
+        if (left && *left < headroom_floor && !split_frees_ram_) {
+            if (!std::exchange(told_, true)) {
+                logger.info("The PC's memory is nearly full (" + megabytes(*left) +
+                            " left); the pass goes on, as its metrics apart would take almost as much");
+            }
+        } else if (left && *left < headroom_floor) {
             return MemoryShortage{false, "the PC's memory is nearly full (" + megabytes(*left) + " left)"};
         }
     }

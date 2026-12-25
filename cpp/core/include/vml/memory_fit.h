@@ -1,6 +1,8 @@
 // Memory-pressure detection and recursive pass splitting (plan_routing.cpp's
 // score_fitting): when a combined pass exceeds VRAM or RAM, it is aborted and
 // split into two sequential half-passes (producing identical scores).
+// Each half decodes both videos again, so a pass the GPU scores is only split
+// for the PC's memory where the halves hold clearly less (split_frees_memory).
 //
 // Because Windows pages VRAM to RAM and RAM to disk instead of failing
 // allocations (causing 3-5x slowdowns), MemoryWatch monitors early progress
@@ -33,6 +35,11 @@ std::size_t memory_split_groups(const std::vector<std::string>& keys, bool gpu);
 // in the first half for GPU splits), or std::nullopt if fewer than 2 groups can split.
 std::optional<std::pair<std::vector<std::string>, std::vector<std::string>>> halve_metrics(
     const std::vector<std::string>& keys, bool gpu);
+
+// Whether the halves of a pass whose `keys` the GPU scores would each hold clearly less memory than the pass
+// (512 MB). PSNR, SSIM, XPSNR and VMAF do not: the decoded pictures, which each half needs again, are most of it.
+// An estimate, by gpu_task_cost(): an integrated GPU's memory is the PC's, a discrete one's is not.
+bool split_frees_memory(const std::vector<std::string>& keys, int width, int height, double fps, bool deep);
 
 // Per-process GPU memory snapshot from Vulkan (in bytes).
 struct GpuMemory {
@@ -71,7 +78,10 @@ public:
     using GpuReader = std::function<std::optional<GpuMemory>()>;
     using HeadroomReader = std::function<std::optional<unsigned long long>()>;
 
-    MemoryWatch(const std::vector<std::string>& keys, GpuReader gpu_memory, HeadroomReader headroom);
+    // `split_frees_ram`: whether a pass short of the PC's memory is to be split. A refused allocation and a full
+    // GPU split it either way.
+    MemoryWatch(const std::vector<std::string>& keys, GpuReader gpu_memory, HeadroomReader headroom,
+                bool split_frees_ram = true);
 
     // True if either GPU or RAM watching is enabled for this pass.
     bool active() const { return watch_gpu_ || watch_ram_; }
@@ -91,6 +101,8 @@ private:
     bool watch_ram_;
     GpuReader gpu_memory_;
     HeadroomReader headroom_;
+    bool split_frees_ram_;
+    bool told_ = false;  // the log has the line on a pass that goes on with little memory left
     mutable std::mutex mutex_;
     std::optional<long long> first_done_;
     int checked_ = 0;
