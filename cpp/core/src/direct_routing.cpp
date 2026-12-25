@@ -9,6 +9,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <stdexcept>
 
 #include "vship_run_parts.h"
 #include "vml/app_log.h"
@@ -46,6 +47,13 @@ std::string reasons_of(const MetricFailures& failures, const std::vector<std::st
         }
     }
     return join(reasons, "; ");
+}
+
+// Why `key` failed: the reason of its own pass where `error` holds one, otherwise the whole error.
+std::string reason_for(const std::exception& error, const std::string& key) {
+    const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
+    const std::string* own = passes != nullptr ? failure_of(passes->failures(), key) : nullptr;
+    return own != nullptr ? *own : error.what();
 }
 
 // Merges scores and updated failure reasons from a retry pass into `output`.
@@ -274,15 +282,14 @@ private:
     // Builds failure entries for GPU-only metrics (CVVDP), or throws DirectRunError if
     // no CPU-retryable metrics remain. Only blames the GPU when `no_gpu` is true, since a
     // failed GPU pass may be caused by an unrelated input issue (e.g. mismatched frame rates).
-    MetricFailures gpu_only_failed(const std::string& reason, bool no_gpu,
-                                       const MetricFailures* reasons = nullptr) {
+    MetricFailures gpu_only_failed(const std::exception& error, bool no_gpu) {
         MetricFailures messages;
         std::string lines;
         for (const std::string& key : gpu_only_) {
-            const std::string* found = reasons != nullptr ? failure_of(*reasons, key) : nullptr;
-            const std::string& own = found != nullptr ? *found : reason;
-            const std::string message = no_gpu ? label_of(key) + " needs a GPU that Vship can use, and could not use one: " + own
-                                               : label_of(key) + " could not be calculated: " + own;
+            const std::string message = label_of(key) +
+                                        (no_gpu ? " needs a GPU that Vship can use, and could not use one: "
+                                                : " could not be calculated: ") +
+                                        reason_for(error, key);
             set_failure(messages, key, message);
             lines += (lines.empty() ? "" : "\n") + message;
         }
@@ -294,7 +301,8 @@ private:
 
     // Falls back to CPU when no usable GPU is found, marking BackupUsed if a GPU probe failed.
     DirectTaskOutput without_gpu(const std::string& reason) {
-        const MetricFailures failures = gpu_only_.empty() ? MetricFailures{} : gpu_only_failed(reason, true);
+        const MetricFailures failures =
+            gpu_only_.empty() ? MetricFailures{} : gpu_only_failed(std::runtime_error(reason), true);
         if (hooks_.on_status) {
             const bool failed = routes_.gpu_check_failed && routes_.gpu_check_failed(request_.options.vship_build);
             RunStatus status{.text = "Vship GPU unavailable (" + reason + "); using CPU reference metrics\xE2\x80\xA6",
@@ -363,11 +371,9 @@ private:
             return after_gpu_failure(again, crops);
         }
         // Preserve Vship-fast's failure reason for any metric not retried on 5.1.2.
-        const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
         for (const std::string& key : gpu_) {
             if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
-                const std::string* own = passes != nullptr ? failure_of(passes->failures(), key) : nullptr;
-                set_failure(output.failures, key, own != nullptr ? *own : std::string(error.what()));
+                set_failure(output.failures, key, reason_for(error, key));
             }
         }
         return after_gpu(std::move(output), crops, false);
@@ -378,10 +384,7 @@ private:
     // Falls back all retryable metrics to CPU after the GPU task fails.
     DirectTaskOutput after_gpu_failure(const std::exception& error, const CropPair& crops) {
         forget_gpu_checks();  // invalidate cached GPU probe so it re-checks next launch
-        const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
-        const MetricFailures failures =
-            gpu_only_.empty() ? MetricFailures{}
-                              : gpu_only_failed(error.what(), false, passes != nullptr ? &passes->failures() : nullptr);
+        const MetricFailures failures = gpu_only_.empty() ? MetricFailures{} : gpu_only_failed(error, false);
         if (hooks_.on_status) {
             const std::string why(without_full_stop(error.what()));
             hooks_.on_status({.text = "Vship GPU compute failed (" + why + "); using CPU reference metrics\xE2\x80\xA6",
@@ -440,10 +443,8 @@ private:
                 throw Cancelled();
             }
             logger.error("Vship 5.1.2 failed too: " + std::string(error.what()));
-            const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
             for (const std::string& key : keys) {
-                const std::string* own = passes != nullptr ? failure_of(passes->failures(), key) : nullptr;
-                set_failure(gpu_output.failures, key, own != nullptr ? *own : std::string(error.what()));
+                set_failure(gpu_output.failures, key, reason_for(error, key));
             }
             return;
         }

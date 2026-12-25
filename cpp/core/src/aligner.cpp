@@ -137,6 +137,8 @@ private:
     struct Edge {
         long long frame = 0;   // first body frame (opening end) or one-past-last body frame (ending start)
         bool settled = false;  // true if frames matched continuously for `settle()` frames
+        long long missing = 0;   // the current run of mismatched frames (count_inward)
+        long long matching = 0;  // and of matching ones
     };
 
     long long frames_of(double seconds) const { return std::max(1LL, std::llround(seconds * fps_)); }
@@ -175,6 +177,7 @@ private:
         return std::max(3LL, second_ / 2);
     }  // minimum mismatch run length (ignores single-frame glitches/flashes)
     long long settle() const { return std::max(2 * second_, window_ / 2); }  // sustained match run confirming body sync
+    void count_inward(Edge& edge, signed char state, long long boundary) const;
     Edge opening(long long from, long long offset);
     Edge ending(long long to, long long offset);
     void trim_opening_ending(const Ends& ends, const Drift& drift, const Body& body);
@@ -703,20 +706,30 @@ std::pair<Fingerprints, Fingerprints> Aligner::read_pair(long long first, long l
     return std::pair(std::move(test_part), std::move(reference_part));
 }
 
+// Takes the next frame inward: a long enough run of mismatches moves the edge to `boundary`, a long enough
+// run of matches settles it. A frame that says neither (state 0) leaves both runs as they are.
+void Aligner::count_inward(Edge& edge, signed char state, long long boundary) const {
+    if (state > 0) {
+        edge.missing = 0;
+        edge.settled = ++edge.matching >= settle();
+    } else if (state < 0) {
+        edge.matching = 0;
+        if (++edge.missing >= least()) {
+            edge.frame = boundary;
+        }
+    }
+}
+
 // Scans frame-by-frame inward from `from` (opening) or `to` (ending) up to
 // `part_share` of the video to locate the exact boundary of any mismatched
 // opening/ending. Stops after the first window if no mismatch was seen and no
 // drift was suspected (avoids reading far into dim/low-detail fades).
 Aligner::Edge Aligner::opening(long long from, long long offset) {
     const long long part = part_frames();
-    const long long least_run = least();
-    const long long settling = settle();
-    Edge edge{from, false};
-    long long missing = 0;
-    long long matching = 0;
+    Edge edge{from};
     long long at = from;
     bool first_read = true;
-    while (at < std::max(from, part) + settling) {
+    while (at < std::max(from, part) + settle()) {
         if (!first_read && from == 0 && edge.frame == from) {
             break;  // no mismatch in the initial window
         }
@@ -735,18 +748,9 @@ Aligner::Edge Aligner::opening(long long from, long long offset) {
         }
         const std::vector<signed char> states = frame_states(test_part, reference_part, offset, options_);
         for (long long frame = at; frame < test_part.end(); ++frame) {
-            const signed char state = states[static_cast<std::size_t>(frame - test_part.first)];
-            if (state > 0) {
-                missing = 0;
-                if (++matching >= settling) {
-                    edge.settled = true;
-                    return edge;
-                }
-            } else if (state < 0) {
-                matching = 0;
-                if (++missing >= least_run) {
-                    edge.frame = frame + 1;
-                }
+            count_inward(edge, states[static_cast<std::size_t>(frame - test_part.first)], frame + 1);
+            if (edge.settled) {
+                return edge;
             }
         }
         at = test_part.end();
@@ -755,14 +759,10 @@ Aligner::Edge Aligner::opening(long long from, long long offset) {
 }
 
 Aligner::Edge Aligner::ending(long long to, long long offset) {
-    const long long least_run = least();
-    const long long settling = settle();
-    Edge edge{to, false};
-    long long missing = 0;
-    long long matching = 0;
+    Edge edge{to};
     long long at = to;
     bool first_read = true;
-    const long long lowest = std::min(to, shorter_now_ - part_frames()) - settling;
+    const long long lowest = std::min(to, shorter_now_ - part_frames()) - settle();
     while (at > std::max(0LL, lowest)) {
         if (!first_read && to == alignment_.test_frames && edge.frame == to) {
             break;  // no mismatch in the initial window
@@ -783,18 +783,9 @@ Aligner::Edge Aligner::ending(long long to, long long offset) {
         }
         const std::vector<signed char> states = frame_states(test_part, reference_part, offset, options_);
         for (long long frame = std::min(at, test_part.end()) - 1; frame >= test_part.first; --frame) {
-            const signed char state = states[static_cast<std::size_t>(frame - test_part.first)];
-            if (state > 0) {
-                missing = 0;
-                if (++matching >= settling) {
-                    edge.settled = true;
-                    return edge;
-                }
-            } else if (state < 0) {
-                matching = 0;
-                if (++missing >= least_run) {
-                    edge.frame = frame;
-                }
+            count_inward(edge, states[static_cast<std::size_t>(frame - test_part.first)], frame);
+            if (edge.settled) {
+                return edge;
             }
         }
         at = test_part.first;

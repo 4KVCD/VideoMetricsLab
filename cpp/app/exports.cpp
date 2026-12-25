@@ -480,73 +480,50 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     const std::vector<QString> folders =
         plan.several && plan.videos.size() > 1 ? bundle_names(plan.videos) : std::vector<QString>{};
     const std::vector<std::string> shared = shared_stems(plan.name, plan.videos, plan.reference);
-    if (settings_.export_zip) {
-        const QString file_name = file_safe(plan.name + QStringLiteral(" - VideoMetricsLab")) + ".zip";
-        std::filesystem::path destination;
-        if (folder) {
-            destination = *folder / path_of(file_name);
-        } else {
-            const QString path = dialogs_.save_file(app::tr("Export"), file_name, app::tr("Zip archive (*.zip)"));
-            if (path.isEmpty()) {
-                return;
-            }
-            destination = path_of(path);
-        }
-        // The file the user named is replaced, as they were asked; one
-        // written into a folder replaces none (the after-run export's is
-        // named after the video's file, which another video's may share).
-        const bool numbered = folder.has_value();
-        if (plan.graphs) {
-            queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic,
-                           false, numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared,
-                           plan.note, std::move(plan.prepare)});
-            return;
-        }
-        // After a run (`automatic`): said only where it fails, on the indicator. Once the files' bitrate is
-        // read, for the results' statistics.
-        when_ready(std::move(plan), automatic,
-                   [this, out = destination, numbered, folders, shared, automatic](MakeFiles make,
-                                                                                   const QString& note) {
-                       submit(
-                           app::tr("export {name}", {{"name", name_of(out)}}),
-                           [make = std::move(make), out, numbered, folders, shared] {
-                               const auto [files, frames] = make();
-                               const std::filesystem::path written = numbered ? free_path(out) : out;
-                               write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
-                               return QStringList{text_of(written)};
-                           },
-                           automatic, note);
-                   });
-        return;
-    }
-    std::filesystem::path destination;
+    const bool zip = settings_.export_zip;
+    const QString zip_name = file_safe(plan.name + QStringLiteral(" - VideoMetricsLab")) + ".zip";
+    std::filesystem::path destination;  // the .zip file, or the folder of loose files
     if (folder) {
-        destination = *folder;
+        destination = zip ? *folder / path_of(zip_name) : *folder;
     } else {
         const QString chosen =
-            dialogs_.choose_folder(app::tr("Export to"), dialogs_.export_folder ? dialogs_.export_folder() : QString());
+            zip ? dialogs_.save_file(app::tr("Export"), zip_name, app::tr("Zip archive (*.zip)"))
+                : dialogs_.choose_folder(app::tr("Export to"),
+                                         dialogs_.export_folder ? dialogs_.export_folder() : QString());
         if (chosen.isEmpty()) {
             return;
         }
         destination = path_of(chosen);
     }
-    // Written at once with the graphs, if any, so that where a name is taken
-    // they are all numbered alike (write_loose_export).
+    // The .zip file the user named is replaced, as they were asked; one
+    // written into a folder replaces none (the after-run export's is
+    // named after the video's file, which another video's may share).
+    const bool numbered = zip && folder.has_value();
     if (plan.graphs) {
-        queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, true,
-                       false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note,
+        // Loose files are written at once with the graphs, so that where a
+        // name is taken they are all numbered alike (write_loose_export).
+        queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, !zip,
+                       numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note,
                        std::move(plan.prepare)});
         return;
     }
-    const QString name = plan.name;
+    // After a run (`automatic`): said only where it fails, on the indicator. Once the files' bitrate is
+    // read, for the results' statistics.
+    const QString name = zip ? name_of(destination) : plan.name;
     when_ready(std::move(plan), automatic,
-               [this, name, destination, folders, shared, automatic](MakeFiles make, const QString& note) {
+               [this, name, destination, zip, numbered, folders, shared, automatic](MakeFiles make,
+                                                                                    const QString& note) {
                    submit(
                        app::tr("export {name}", {{"name", name}}),
-                       [make = std::move(make), destination, folders, shared] {
+                       [make = std::move(make), destination, zip, numbered, folders, shared] {
                            const auto [files, frames] = make();
-                           return write_loose(destination,
-                                              in_video_folders(made_files(files, frames), folders, shared));
+                           const auto placed = in_video_folders(made_files(files, frames), folders, shared);
+                           if (!zip) {
+                               return write_loose(destination, placed);
+                           }
+                           const std::filesystem::path written = numbered ? free_path(destination) : destination;
+                           write_zip(written, placed);
+                           return QStringList{text_of(written)};
                        },
                        automatic, note);
                });

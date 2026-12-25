@@ -110,6 +110,27 @@ void write_string(std::string& out, const std::string& text) {
     out += '"';
 }
 
+// Writes a string, boolean, integer or null, which look the same in every layout.
+template <typename Json>
+void write_scalar(std::string& out, const Json& value) {
+    switch (value.type()) {
+        case Json::value_t::string:
+            write_string(out, value.template get_ref<const std::string&>());
+            return;
+        case Json::value_t::boolean:
+            out += value.template get<bool>() ? "true" : "false";
+            return;
+        case Json::value_t::number_integer:
+            out += std::to_string(value.template get<long long>());
+            return;
+        case Json::value_t::number_unsigned:
+            out += std::to_string(value.template get<unsigned long long>());
+            return;
+        default:
+            out += "null";
+    }
+}
+
 void write_value(std::string& out, const nlohmann::ordered_json& value, int indent, int depth) {
     const std::string inner(static_cast<std::size_t>(indent * (depth + 1)), ' ');
     const std::string outer(static_cast<std::size_t>(indent * depth), ' ');
@@ -148,18 +169,6 @@ void write_value(std::string& out, const nlohmann::ordered_json& value, int inde
             out += "\n" + outer + "]";
             return;
         }
-        case nlohmann::ordered_json::value_t::string:
-            write_string(out, value.get_ref<const std::string&>());
-            return;
-        case nlohmann::ordered_json::value_t::boolean:
-            out += value.get<bool>() ? "true" : "false";
-            return;
-        case nlohmann::ordered_json::value_t::number_integer:
-            out += std::to_string(value.get<long long>());
-            return;
-        case nlohmann::ordered_json::value_t::number_unsigned:
-            out += std::to_string(value.get<unsigned long long>());
-            return;
         case nlohmann::ordered_json::value_t::number_float: {
             const double number = value.get<double>();
             if (std::isnan(number)) {
@@ -172,7 +181,7 @@ void write_value(std::string& out, const nlohmann::ordered_json& value, int inde
             return;
         }
         default:
-            out += "null";
+            write_scalar(out, value);
     }
 }
 
@@ -206,18 +215,6 @@ void write_flat(std::string& out, const Json& value, std::string_view item_separ
             out += ']';
             return;
         }
-        case Json::value_t::string:
-            write_string(out, value.template get_ref<const std::string&>());
-            return;
-        case Json::value_t::boolean:
-            out += value.template get<bool>() ? "true" : "false";
-            return;
-        case Json::value_t::number_integer:
-            out += std::to_string(value.template get<long long>());
-            return;
-        case Json::value_t::number_unsigned:
-            out += std::to_string(value.template get<unsigned long long>());
-            return;
         case Json::value_t::number_float: {
             const double number = value.template get<double>();
             if (!std::isfinite(number)) {
@@ -227,7 +224,7 @@ void write_flat(std::string& out, const Json& value, std::string_view item_separ
             return;
         }
         default:
-            out += "null";
+            write_scalar(out, value);
     }
 }
 

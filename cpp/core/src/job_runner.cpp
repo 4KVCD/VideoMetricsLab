@@ -387,28 +387,37 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
                     job.result_distorted_path, job.gpu_answers.engine);
 }
 
+namespace {
+
+// The hooks of a direct metric task, which report to `hooks`. `job` and `options` must outlive them.
+DirectTaskHooks direct_hooks(const VmafJob& job, const VmafOptions& options, const TaskHooks& hooks) {
+    DirectTaskHooks direct;
+    direct.on_progress = hooks.on_progress;
+    direct.on_status = hooks.on_status;
+    if (hooks.on_pass_done) {
+        direct.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](const DirectTaskOutput& output) {
+            on_pass_done(comparison_from_perceptual(job, options, output));
+        };
+    }
+    direct.on_scores_dropped = hooks.on_scores_dropped;
+    direct.on_pass = hooks.on_pass;
+    direct.on_cpu = hooks.on_cpu;
+    return direct;
+}
+
+}  // namespace
+
 ComparisonResult run_scoring_task(const RunEnvironment& environment, const VmafJob& job, const MetricTask& task,
                                   const VmafOptions& options, bool together, const TaskHooks& hooks,
                                   const CancelToken& cancel) {
     if (!task.is_direct()) {
         return run_job_task(environment, job, options, hooks.on_progress, hooks.on_status, cancel);
     }
-    DirectTaskHooks perceptual_hooks;
-    perceptual_hooks.on_progress = hooks.on_progress;
-    perceptual_hooks.on_status = hooks.on_status;
-    if (hooks.on_pass_done) {
-        perceptual_hooks.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](
-                                            const DirectTaskOutput& output) {
-            on_pass_done(comparison_from_perceptual(job, options, output));
-        };
-    }
-    perceptual_hooks.on_scores_dropped = hooks.on_scores_dropped;
-    perceptual_hooks.on_pass = hooks.on_pass;
-    perceptual_hooks.on_cpu = hooks.on_cpu;
     const DirectMetricRequest request{environment, job.source_info,         job.distorted_info,
                                     options,     job.metric_backends, job.cvvdp};
     return comparison_from_perceptual(
-        job, options, run_direct_metric_task(request, task.metric_keys, together, perceptual_hooks, cancel));
+        job, options,
+        run_direct_metric_task(request, task.metric_keys, together, direct_hooks(job, options, hooks), cancel));
 }
 
 namespace {
@@ -424,20 +433,8 @@ ScoringRunner combine_runners(TaskRunner runner, DirectTaskRunner perceptual) {
         if (!perceptual) {
             throw std::logic_error("no runner for the perceptual metrics");
         }
-        DirectTaskHooks perceptual_hooks;
-        perceptual_hooks.on_progress = hooks.on_progress;
-        perceptual_hooks.on_status = hooks.on_status;
-        if (hooks.on_pass_done) {
-            perceptual_hooks.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](
-                                                const DirectTaskOutput& output) {
-                on_pass_done(comparison_from_perceptual(job, options, output));
-            };
-        }
-        perceptual_hooks.on_scores_dropped = hooks.on_scores_dropped;
-        perceptual_hooks.on_pass = hooks.on_pass;
-        perceptual_hooks.on_cpu = hooks.on_cpu;
         return comparison_from_perceptual(
-            job, options, perceptual(job, task.metric_keys, together, perceptual_hooks, cancel));
+            job, options, perceptual(job, task.metric_keys, together, direct_hooks(job, options, hooks), cancel));
     };
 }
 
