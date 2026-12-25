@@ -210,18 +210,18 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
 
 std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& options, const CvvdpSettings& cvvdp) {
     std::vector<std::string> ffmpeg;      // all frame-based FFmpeg metrics in registry order
-    std::vector<std::string> perceptual;  // SSIMULACRA2, Butteraugli, CVVDP
+    std::vector<std::string> direct;      // all non-FFmpeg direct metrics (Vship and structural)
     for (const MetricDefinition& metric : metrics()) {
         if (metric.ffmpeg_binding && metric.kind == MetricKind::frame) {
             ffmpeg.emplace_back(metric.key);
         }
         if (!metric.ffmpeg_binding) {
-            perceptual.emplace_back(metric.key);
+            direct.emplace_back(metric.key);
         }
     }
     std::vector<MetricRequestSpec> specs;
     std::set<std::string> found;  // deduplicate by serialized identity
-    for (const std::vector<std::string>& keys : {ffmpeg, perceptual}) {
+    for (const std::vector<std::string>& keys : {ffmpeg, direct}) {
         // Film grain belongs to the recipe, not individual metric specs.
         for (MetricRequestSpec& spec : analysis_request(options, keys, {}, cvvdp, VideoInfo{}, VideoInfo{}).metrics) {
             if (found.insert(spec.identity().dump()).second) {

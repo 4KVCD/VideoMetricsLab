@@ -1,6 +1,6 @@
 // GPU perceptual metric execution (SSIMULACRA2, Butteraugli, CVVDP) via Vship
 // (vship.h) with automatic fallback to stock Vship 5.1.2 and CPU engines
-// (perceptual_cpu.h). Decodes via built-in decoders (gpu_frames.h) or FFmpeg
+// (direct_builtin.h). Decodes via built-in decoders (gpu_frames.h) or FFmpeg
 // into pinned memory and pairs frames 1:1 (frame_sync.h).
 #pragma once
 

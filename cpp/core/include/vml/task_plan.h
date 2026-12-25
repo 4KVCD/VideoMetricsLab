@@ -29,9 +29,9 @@ struct MetricTask {
     std::vector<std::string> metric_keys;  // in registry order
     // Fallback notes for GPU metrics routed to CPU after a failed GPU preflight check.
     std::vector<FallbackNote> fallbacks{};
-    // Subset of GPU task's `metric_keys` (PSNR, SSIM, XPSNR, HDR VMAF) computed
-    // alongside GPU VMAF from the same decode (`share_decode`).
-    std::vector<std::string> cpu_beside{};
+    // Subset of GPU task's `metric_keys` (PSNR, SSIM, XPSNR, HDR VMAF, VMAF YUV
+    // chroma) computed alongside GPU VMAF from the same decode (`share_decode`).
+    std::vector<std::string> beside_vmaf{};
     // Vship metrics piggybacking on a shared decode pass (merge_shared_passes()).
     std::vector<std::string> vship_beside{};
     // Structural metrics (3-SSIM, HDR PU21) piggybacking on a shared decode pass (merge_shared_passes()).
@@ -41,7 +41,7 @@ struct MetricTask {
     std::vector<std::string> stands_by_for{};
     int memory_beside_mb = 0;  // GPU VRAM required for these metrics inside VMAF's pass
     bool stands_by() const { return !stands_by_for.empty(); }
-    // True if this GPU VMAF task can also feed Vship metrics in-process.
+    // True if this task's decode pass can host side scorers (Vship, Vulkan engine, or structural).
     bool hosts_side_scorers = false;
     // True if VMAF/NEG/v1 ran on CPU, keeping dependent metrics (CAMBI, CIEDE2000,
     // VMAF YUV U/V, HDR VMAF features) on CPU across split tasks as well.
@@ -49,8 +49,8 @@ struct MetricTask {
     // True if this CPU task computes a heavy metric with a GPU route; scheduled
     // at most one at a time per video (Scheduler::take_next()).
     bool heavy_cpu = false;
-    // True for an FFmpeg task containing only Vulkan-engine CPU-route metrics
-    // (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM YUV), scheduled in the GPU queue.
+    // True for an FFmpeg task containing only Vulkan-engine-supported metrics
+    // (vulkan_engine_supports()), scheduled in the GPU queue.
     bool engine_lane = false;
     // Estimated GPU pass cost (gpu_share.h) used by the GPU queue scheduler.
     GpuCost gpu_cost{};
@@ -67,7 +67,7 @@ struct MetricTask {
     // Even without a main VMAF pass, HDR and chroma scoring can use Vulkan.
     bool reserves_gpu() const { return on_gpu() || engine_lane || reserve_hdr || !gpu_planned.empty(); }
 
-    // True for SSIMULACRA2, Butteraugli, or CVVDP tasks.
+    // True for direct in-process metric tasks (Vship GPU, built-in CPU SSIMULACRA2/Butteraugli, or structural).
     bool is_direct() const { return kind == TaskKind::vship_gpu || kind == TaskKind::direct_builtin; }
 };
 
@@ -107,7 +107,7 @@ struct PlanInputs {
 // MetricTasks: GPU VMAF family, FFmpeg/CPU metrics (splitting heavy CPU metrics
 // into separate one-at-a-time tasks), Vship GPU tasks, and CPU perceptual tasks.
 // When `share_decode` is true, lightweight CPU metrics (PSNR, SSIM, XPSNR) join
-// GPU VMAF's `cpu_beside` to reuse its decode pass.
+// GPU VMAF's `beside_vmaf` to reuse its decode pass.
 std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);
 
 // Finalizes GPU tasks for execution: splits Vship metrics into individual tasks

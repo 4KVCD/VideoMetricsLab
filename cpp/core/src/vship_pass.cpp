@@ -644,7 +644,7 @@ DirectTaskOutput run_vship_pass(const DirectMetricRequest& request, const PassPl
 
 nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const PassPair pair = pair_from(request);
-    const DirectMetricRequest perceptual{.environment = pair.environment,
+    const DirectMetricRequest direct_request{.environment = pair.environment,
                                        .source = pair.source,
                                        .distorted = pair.distorted,
                                        .options = pair.options,
@@ -659,7 +659,7 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
     const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);
     plan.build = vship_build_from(request.value("vship_build", std::string()));
     const DirectTaskOutput output =
-        score_vship_pass(perceptual, plan, send_child_progress, send_child_status,
+        score_vship_pass(direct_request, plan, send_child_progress, send_child_status,
                          isolated_stop_token());  // Cancelled by parent via ChildGpu.
     return direct_output_json(output, folder);
 }

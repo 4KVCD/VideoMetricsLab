@@ -26,7 +26,7 @@ inline std::string task_text(const MetricTask& task) {
             text += "; " + std::string(name) + ": " + joined(words);
         }
     };
-    add_list("beside", task.cpu_beside);
+    add_list("beside", task.beside_vmaf);
     add_list("planned for the GPU", task.gpu_planned);
     std::vector<std::string> noted;
     for (const FallbackNote& note : task.fallbacks) {

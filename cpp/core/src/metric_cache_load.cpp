@@ -464,7 +464,7 @@ bool made_by_vship(const LoadedMetric& metric) { return is_vship_id(provenance_o
 std::optional<LoadedMetric> better_of(std::optional<LoadedMetric> own,
                                       const std::function<std::optional<LoadedMetric>()>& load_other,
                                       const MetricRequestSpec& spec, Device backend) {
-    const bool ranked = is_auto_perceptual(spec) && backend == Device::gpu;
+    const bool ranked = is_auto_direct_metric(spec) && backend == Device::gpu;
     if (own && (!ranked || made_by_vship(*own))) {
         return own;
     }

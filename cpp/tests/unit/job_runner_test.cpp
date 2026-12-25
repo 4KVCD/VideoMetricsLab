@@ -253,7 +253,7 @@ TEST(JobRunner, AVvcVideoOnVvdecVulkanShowsAsDecodedOnTheGpu) {
 // share_decode) are one run of all three, each said where it is calculated.
 TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRun) {
     MetricTask shared{TaskKind::gpu_vmaf, {"vmaf", "psnr", "xpsnr"}};
-    shared.cpu_beside = {"psnr", "xpsnr"};
+    shared.beside_vmaf = {"psnr", "xpsnr"};
     const std::vector<VmafJob> jobs{job_of({shared})};
     std::vector<std::vector<std::string>> asked;
     std::set<std::string> said;
@@ -1054,8 +1054,8 @@ TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
 // done once its U and V are.
 TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
     MetricTask gpu{TaskKind::gpu_vmaf, {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}};
-    gpu.cpu_beside = {"vmaf_yuv_u", "vmaf_yuv_v"};
-    gpu.gpu_planned = gpu.cpu_beside;
+    gpu.beside_vmaf = {"vmaf_yuv_u", "vmaf_yuv_v"};
+    gpu.gpu_planned = gpu.beside_vmaf;
     // PSNR on the CPU, finishing after VMAF's pass, so that the line shows that pass done.
     VmafJob job = job_of({gpu, {TaskKind::ffmpeg, {"psnr"}}});
     job.metric_keys = {"vmaf", "psnr", "vmaf_yuv"};
@@ -2277,7 +2277,7 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
                                                   .saved = {},
                                                   .share_decode = true,
                                                   .gpu = gpu})) {
-            made.emplace_back(task.kind, task.metric_keys, task.cpu_beside, task.heavy_cpu);
+            made.emplace_back(task.kind, task.metric_keys, task.beside_vmaf, task.heavy_cpu);
         }
         return made;
     };

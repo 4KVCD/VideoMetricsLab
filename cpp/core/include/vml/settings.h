@@ -317,12 +317,12 @@ struct Settings {
     // Configured directory paths, or nullopt if empty.
     std::optional<std::filesystem::path> ffmpeg_dir_path() const;
     std::optional<std::filesystem::path> cache_dir_path() const;
-    // Copies default FFmpeg/libvmaf metric toggles into `options` (excluding perceptual metrics).
+    // Copies default FFmpeg/libvmaf metric toggles into `options` (excluding direct metrics).
     void take_default_metrics(VmafOptions& options) const;
-    // Copies default decode/compute routes (GPU decode, GPU VMAF/CAMBI/CIEDE2000/MS-SSIM,
+    // Copies default decode/compute routes (GPU decode, all per-metric gpu_routes,
     // Vship build) into `options`.
     void take_default_routes(VmafOptions& options) const;
-    // Default non-FFmpeg perceptual metrics (SSIMULACRA2, Butteraugli, CVVDP) enabled for new videos.
+    // Default non-FFmpeg direct metrics (Vship and structural) enabled for new videos.
     std::set<std::string> default_extra_metrics() const;
     // Returns a pointer to `default_compute_<key>`, or nullptr for unknown keys.
     bool* default_compute(std::string_view key);

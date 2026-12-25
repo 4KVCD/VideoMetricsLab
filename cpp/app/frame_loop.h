@@ -35,11 +35,11 @@ public:
 
     // The frame to jump to for the loop to begin; nothing without a frame rate. The jump is under way from here on.
     std::optional<long long> jump_to_start(const LoopSpan& span);
-    // Playback shows `frame`: the frame to jump back to once past the loop's end. Positions still coming from before
-    // a jump back give no second one.
+    // Called when playback reaches `frame`; returns the loop start frame once past the loop end,
+    // ignoring stale positions arriving while a previous jump is still pending.
     std::optional<long long> played(long long frame, const LoopSpan& span);
 
-    // The user paused or played, so that a stop at the end is told from the user's own.
+    // Records whether the user explicitly paused or played, distinguishing manual pauses from end-of-stream stops.
     void set_paused_by_user(bool paused) { paused_by_user_ = paused; }
     // Whether playback, stopped at `frame`, plays the loop again: it stopped by itself, at the last frame or where a
     // video ended short of its stated length (`video_ended`) with the loop starting before that.

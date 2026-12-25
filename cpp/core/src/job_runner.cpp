@@ -396,7 +396,7 @@ DirectTaskHooks direct_hooks(const VmafJob& job, const VmafOptions& options, con
     direct.on_status = hooks.on_status;
     if (hooks.on_pass_done) {
         direct.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](const DirectTaskOutput& output) {
-            on_pass_done(comparison_from_perceptual(job, options, output));
+            on_pass_done(comparison_from_direct(job, options, output));
         };
     }
     direct.on_scores_dropped = hooks.on_scores_dropped;
@@ -415,7 +415,7 @@ ComparisonResult run_scoring_task(const RunEnvironment& environment, const VmafJ
     }
     const DirectMetricRequest request{environment, job.source_info,         job.distorted_info,
                                     options,     job.metric_backends, job.cvvdp};
-    return comparison_from_perceptual(
+    return comparison_from_direct(
         job, options,
         run_direct_metric_task(request, task.metric_keys, together, direct_hooks(job, options, hooks), cancel));
 }
@@ -433,7 +433,7 @@ ScoringRunner combine_runners(TaskRunner runner, DirectTaskRunner perceptual) {
         if (!perceptual) {
             throw std::logic_error("no runner for the perceptual metrics");
         }
-        return comparison_from_perceptual(
+        return comparison_from_direct(
             job, options, perceptual(job, task.metric_keys, together, direct_hooks(job, options, hooks), cancel));
     };
 }

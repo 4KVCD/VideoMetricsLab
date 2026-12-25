@@ -32,7 +32,7 @@ class KeptStills {
 public:
     // The frame kept for `key`, or null.
     const QImage* find(const StillKey& key) const;
-    // The same, now the last to be let go of.
+    // Looks up `key` and marks it most-recently-used (evicted last).
     const QImage* use(const StillKey& key);
     // Keeps `image`, letting go of the oldest beyond 12 frames or 192 MB (the newest two are always kept: a pair's).
     void keep(const StillKey& key, const QImage& image);

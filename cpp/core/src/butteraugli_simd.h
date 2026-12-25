@@ -48,7 +48,7 @@ void opsin(const float* const rgb[3], const float* const blurred[3], float inten
         const auto nits = [&](const float* row) { return multiply(load(row + x), target); };
         const Floats r = nits(rgb[0]), g = nits(rgb[1]), b = nits(rgb[2]);
         const Floats blurred_r = nits(blurred[0]), blurred_g = nits(blurred[1]), blurred_b = nits(blurred[2]);
-        // The gamma function's slope at the blurred value, on the value itself.
+        // Apply local adaptation gain gamma(around) / around (clamped to kMinSensitivity) to the unblurred absorbance.
         const auto adapted = [&](int c) {
             const Floats least = set(kAbsorbanceBias[c]);
             const Floats around = larger(absorbance(c, blurred_r, blurred_g, blurred_b), least);
@@ -122,13 +122,13 @@ VML_FORCE_INLINE void blur_pixels(const float* first, std::ptrdiff_t step, const
         store_anywhere(out + x, blur_vector<kRadius>(first + x, step, own.at));
     if (x == width)
         return;
-    x = width - kLanes;  // the last pixels with some of those before them once more
+    x = width - kLanes;  // Handle trailing < kLanes pixels with an overlapping unaligned vector ending at width.
     store_anywhere(out + x, blur_vector<kRadius>(first + x, step, own.at));
 }
 
 template <int kRadius>
 void blur(const float* first, std::ptrdiff_t step, const float* weights, std::size_t width, float* out) {
-    if (step == 1) {  // compiled for it, with simpler addresses
+    if (step == 1) {  // Specialize horizontal pass (step == 1) so the compiler emits unit-stride addressing.
         blur_pixels<kRadius>(first, 1, weights, width, out);
     } else {
         blur_pixels<kRadius>(first, step, weights, width, out);
@@ -269,8 +269,8 @@ void split_high(const float* const raw[2], const float* const blurred[2], float*
 
 // ---- The comparison ----
 
-// The second part of MaltaDiffMapT's difference, made in doubles: with r0's sign turned positive, what r1 lacks to
-// kMaltaTooSmall * r0 or has above kMaltaTooBig * r0.
+// Asymmetric Malta penalty in float64: flips signs so r0 >= 0, then penalizes r1 falling outside
+// [kMaltaTooSmall * |r0|, kMaltaTooBig * |r0|].
 VML_FORCE_INLINE Doubles add_half_open(Doubles primary, Doubles scale, Doubles r0, Doubles r1) {
     const Doubles size0 = magnitude(r0);
     const Doubles turned1 = turned(r1, r0);
@@ -515,7 +515,7 @@ void blur_5x5_with(const float* const rows[5], const float weights[3], std::size
     blur_5x5_row<kLanes>(rows, weights, width, out, blur_vector, scalar_multiply_add);
 }
 
-// The table of an instruction set: the kernels above, and the two that each file has its own of.
+// Builds a Kernels table combining these shared SIMD kernels with the two ISA-specific ones (blur_5x5, sum_of_cubes).
 constexpr Kernels kernels_with(decltype(Kernels::blur_5x5) blur_5x5, decltype(Kernels::sum_of_cubes) sum_of_cubes) {
     return {
         blur_5x5,

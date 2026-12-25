@@ -172,7 +172,7 @@ private:
     std::pair<std::string, std::string> why_failed(std::size_t task) const;
     // True if `task` or any of its passes produced a score for `key`.
     bool scored(std::size_t task, const std::string& key) const;
-    ComparisonResult comparison_from_perceptual(const DirectTaskOutput& output) const;
+    ComparisonResult comparison_from_direct(const DirectTaskOutput& output) const;
     std::optional<ComparisonResult> merged() const;
     bool saved_scores_fit() const;
     bool task_calculates(const std::string& key) const;

@@ -1,6 +1,6 @@
-// SSIMULACRA2's kernels (ssimulacra2_kernels.h) with vectors of four floats, for the files of the instruction sets that
-// have them: ssimulacra2_sse2.cpp and ssimulacra2_neon.cpp. Such a file includes its operations first (simd_sse2.h or
-// simd_neon.h), and defines what is only declared here. ssimulacra2_avx2.cpp blurs eight rows at once and has its own.
+// Shared 4-lane float SIMD implementation of SSIMULACRA2 kernels (ssimulacra2_kernels.h) for SSE2 and NEON.
+// Each ISA file includes simd_sse2.h or simd_neon.h first and defines the ISA-specific helpers declared below.
+// (AVX2 uses 8-row batching in ssimulacra2_avx2.cpp instead.)
 #pragma once
 
 #include <cstddef>
@@ -103,8 +103,8 @@ VML_FORCE_INLINE Doubles fourth_power(Doubles v) {
     return multiply(square, square);
 }
 
-// The sums of the maps are made one pixel after the other, as libjxl's scalar code rounds them: each addition waits for
-// the one before. Made right after their terms, they wait while the CPU works on the next pixels' terms.
+// Accumulate map totals sequentially per pixel to match libjxl's scalar float64 rounding order. Running the serial
+// accumulation right after each pixel's terms hides its latency behind computing the next pixels' terms.
 
 // Adds the terms of two pixels to `totals`, the sums of the terms and of their fourth powers: the first pixel's, then
 // the second's unless the row ends with the first. `left`: how many pixels of the row are left from the first one on.

@@ -22,7 +22,7 @@ constexpr bool kWeightsInRegisters = false;
 
 VML_FORCE_INLINE Floats set(float value) { return _mm_set1_ps(value); }
 VML_FORCE_INLINE Doubles set(double value) { return _mm_set1_pd(value); }
-// load and store: at an address that a whole vector's size divides.
+// Aligned load/store (address must be a multiple of sizeof(Floats)).
 VML_FORCE_INLINE Floats load(const float* from) { return _mm_load_ps(from); }
 VML_FORCE_INLINE void store(float* to, Floats v) { _mm_store_ps(to, v); }
 VML_FORCE_INLINE Floats load_anywhere(const float* from) { return _mm_loadu_ps(from); }

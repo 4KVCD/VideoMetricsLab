@@ -71,10 +71,10 @@ std::optional<nlohmann::json> parameter(const MetricProvenance& provenance, cons
 bool is_vship_id(std::string_view id);
 
 // Returns true if `spec` is an auto-routed perceptual request accepting either GPU or CPU.
-bool is_auto_perceptual(const MetricRequestSpec& spec);
+bool is_auto_direct_metric(const MetricRequestSpec& spec);
 
 // Returns true if compatibility ID `value` satisfies an auto-routed perceptual `spec`.
-bool auto_perceptual_compatible(const MetricRequestSpec& spec, const std::string& value);
+bool auto_direct_compatible(const MetricRequestSpec& spec, const std::string& value);
 
 // Returns true if `provenance` is compatible with `spec`.
 bool compatible(const MetricRequestSpec& spec, const MetricProvenance& provenance);

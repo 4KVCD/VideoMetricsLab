@@ -137,11 +137,11 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
 
 long long pixels_of(const VideoInfo& video) { return static_cast<long long>(video.width) * video.height; }
 
-// Returns a task's primary metric keys, excluding those co-scheduled in `cpu_beside`.
+// Returns a task's primary metric keys, excluding those co-scheduled in `beside_vmaf`.
 std::vector<std::string> own_keys(const MetricTask& task) {
     std::vector<std::string> keys;
     for (const std::string& key : task.metric_keys) {
-        if (!contains(task.cpu_beside, key)) {
+        if (!contains(task.beside_vmaf, key)) {
             keys.push_back(key);
         }
     }
@@ -159,7 +159,7 @@ Device planned_place(const MetricTask& task, const std::string& key, bool vmaf_o
     if (contains(task.structural_beside, key)) {
         return Device::cpu;  // GPU-planned structural keys returned Device::gpu above.
     }
-    const bool beside = contains(task.cpu_beside, key) && !(key == "vmaf_hdr" && vmaf_on_gpu);
+    const bool beside = contains(task.beside_vmaf, key) && !(key == "vmaf_hdr" && vmaf_on_gpu);
     return beside ? Device::cpu : Device::gpu;
 }
 
@@ -215,7 +215,7 @@ bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
 std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys(std::size_t task) const {
     const MetricTask& planned = plan_[task];
     std::vector<std::string> own = as_asked(own_keys(planned), job_.metric_keys);
-    std::vector<std::string> beside = as_asked(planned.cpu_beside, job_.metric_keys);
+    std::vector<std::string> beside = as_asked(planned.beside_vmaf, job_.metric_keys);
     // HDR VMAF alongside GPU VMAF scores its features on GPU, so list it under GPU metrics.
     if (pool_of(task) == Device::gpu && job_.options.on_gpu[RouteChoice::vmaf]) {
         if (const auto hdr = std::find(beside.begin(), beside.end(), "vmaf_hdr"); hdr != beside.end()) {
@@ -355,9 +355,9 @@ bool JobRun::has_results() const {
 }
 
 ComparisonResult JobRun::execute_task(std::size_t task) {
-    const bool perceptual = plan_[task].is_direct();
+    const bool is_direct = plan_[task].is_direct();
     VmafOptions options = options_;
-    if (!perceptual) {
+    if (!is_direct) {
         options =
             options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });
         for (const std::string& key : plan_[task].metric_keys) {
@@ -379,7 +379,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     TaskHooks hooks;
     hooks.on_progress = [this, task](long long current, long long total) { report_progress(task, current, total); };
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
-    if (perceptual) {
+    if (is_direct) {
         hooks.on_pass_done = [this, task](const ComparisonResult& output) { report_pass(task, output); };
         hooks.on_scores_dropped = [this, task] { drop_pass_scores(task); };
         hooks.on_pass = [this, task](int number, int count, const std::vector<std::string>& keys) {
@@ -389,7 +389,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     }
     ComparisonResult result = scheduler_.scoring_runner(job_, plan_[task], options, scheduler_.gpu_metrics_together,
                                                         hooks, cancel_);
-    if (!perceptual) {
+    if (!is_direct) {
         conform(result, job_);
     }
     return result;
@@ -756,7 +756,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
     const auto began = std::chrono::steady_clock::now();
     std::optional<ComparisonResult> output;
     std::exception_ptr error;
-    const bool perceptual = plan_[task].is_direct();
+    const bool is_direct = plan_[task].is_direct();
     try {
         if (const std::exception_ptr cut_short = cut_short_before(task)) {
             std::rethrow_exception(cut_short);
@@ -773,7 +773,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         logger.error(name() + ": " + half + " failed after " + took_since(began) + ": " + why + stderr_note(tail));
     } else {
         logger.info(name() + ": " + half + " done in " + took_since(began));
-        if (perceptual && output) {
+        if (is_direct && output) {
             for (const auto& [key, why] : output->metric_failures) {
                 logger.error(name() + ": " + std::string(metric_definition(key).label) + " failed: " + why);
             }
@@ -781,20 +781,20 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
     }
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
-    if (!perceptual && (!error || (!holds<Cancelled>(error) && failure_cause(error) == FailureCause::other))) {
+    if (!is_direct && (!error || (!holds<Cancelled>(error) && failure_cause(error) == FailureCause::other))) {
         leave_to_vships_passes(task, output ? &*output : nullptr,
                                error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
     }
     if (plan_[task].hosts_side_scorers) {
         queue_vships_passes();
     }
-    // Use exact compared_frame_count for non-perceptual results (last progress tick may lag final frame).
-    const bool non_perceptual_ok = !perceptual && output.has_value();
+    // Use exact compared_frame_count for non-direct results (last progress tick may lag final frame).
+    const bool non_direct_ok = !is_direct && output.has_value();
     close_pass(task,
-               non_perceptual_ok                  ? "done"
+               non_direct_ok                  ? "done"
                : error && holds<Cancelled>(error) ? "cancelled"
                                                   : "failed",
-               non_perceptual_ok ? std::optional(output->compared_frame_count) : std::nullopt);
+               non_direct_ok ? std::optional(output->compared_frame_count) : std::nullopt);
     if (error) {
         state.error = error;
         failed_.push_back(task);

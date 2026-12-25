@@ -1,6 +1,6 @@
 // Bounds-checked Annex B NAL unit, SEI message, Exp-Golomb, and LEB128 readers
 // for H.264, HEVC, VVC, AV1, and AV2. Private to vml_core.
-// (Length-prefixed NALs live in native_decoder.cpp; AV1/AV2 OBU framing lives
+// (Length-prefixed NALs live in annex_b.cpp; AV1/AV2 OBU framing lives
 // in film_grain_detect.cpp and av2_stream.cpp.)
 #pragma once
 

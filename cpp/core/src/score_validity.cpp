@@ -232,7 +232,7 @@ bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTag
 
 // Returns true if `value` satisfies an automatic GPU/CPU perceptual request (matching
 // the requested Vship build on GPU or any versioned/unversioned libjxl CPU ID).
-bool auto_perceptual_compatible(const MetricRequestSpec& spec, const std::string& value) {
+bool auto_direct_compatible(const MetricRequestSpec& spec, const std::string& value) {
     const std::string& key = spec.key;
     const bool vship51 = spec.implementation_compatibility_id.ends_with(score_identity::vship51_gpu_or_cpu_suffix);
     return (vship51 ? score_identity::is_vship51_gpu(key, value) : value == score_identity::vship_gpu(key)) ||
@@ -242,8 +242,8 @@ bool auto_perceptual_compatible(const MetricRequestSpec& spec, const std::string
 
 bool compatible(const MetricRequestSpec& spec, const MetricProvenance& provenance) {
     const std::string& compatibility = provenance.implementation_compatibility_id;
-    if (is_auto_perceptual(spec)) {
-        return auto_perceptual_compatible(spec, compatibility);
+    if (is_auto_direct_metric(spec)) {
+        return auto_direct_compatible(spec, compatibility);
     }
     if (compatibility == unversioned_compatibility) {
         return spec.implementation_compatibility_id == score_identity::libvmaf;
@@ -299,7 +299,7 @@ std::optional<nlohmann::json> parameter(const MetricProvenance& provenance, cons
 
 bool is_vship_id(std::string_view id) { return id.find("-vship-") != std::string_view::npos; }
 
-bool is_auto_perceptual(const MetricRequestSpec& spec) {
+bool is_auto_direct_metric(const MetricRequestSpec& spec) {
     const std::string& id = spec.implementation_compatibility_id;
     return spec.backend_id == "perceptual" &&
            (id.ends_with(score_identity::gpu_or_cpu_suffix) || id.ends_with(score_identity::vship51_gpu_or_cpu_suffix));

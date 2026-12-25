@@ -56,14 +56,14 @@ nlohmann::json without(nlohmann::json object, std::initializer_list<const char*>
 }
 
 // Returns cached perceptual scores matching an auto-device request, ranked with Vship before CPU.
-std::vector<FoundScore> auto_perceptual_candidates(const std::filesystem::path& directory,
+std::vector<FoundScore> auto_direct_candidates(const std::filesystem::path& directory,
                                                    const MetricRequestSpec& spec) {
     return matching_scores(directory, spec.key, [&spec](const SavedScoreRecord& record) -> ScoreMatch {
         const nlohmann::json request = record.metadata.value("request", nlohmann::json::object());
         const nlohmann::json compatibility = request.value("implementation_compatibility_id", nlohmann::json());
         const nlohmann::json provenance = record.metadata.value("provenance", nlohmann::json::object());
         const std::string value = compatibility.is_string() ? compatibility.get<std::string>() : std::string();
-        if (!auto_perceptual_compatible(spec, value) || !provenance.is_object() ||
+        if (!auto_direct_compatible(spec, value) || !provenance.is_object() ||
             provenance.value("implementation_compatibility_id", nlohmann::json()) != compatibility) {
             return std::nullopt;
         }
@@ -295,8 +295,8 @@ std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricR
         std::visit([&spec](auto& metric) { metric.key = spec.key; }, *result);
         return result;
     }
-    if (is_auto_perceptual(spec)) {
-        for (const FoundScore& found : auto_perceptual_candidates(directory, spec)) {
+    if (is_auto_direct_metric(spec)) {
+        for (const FoundScore& found : auto_direct_candidates(directory, spec)) {
             if (backend == Device::cpu && is_vship_id(found.request.implementation_compatibility_id)) {
                 continue;
             }
@@ -469,7 +469,7 @@ bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spe
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
                bool resolution_test) {
     // Auto-device perceptual requests match against the score's concrete implementation file (stored_spec).
-    const MetricRequestSpec read = is_auto_perceptual(spec) ? stored_spec(spec, made) : spec;
+    const MetricRequestSpec read = is_auto_direct_metric(spec) ? stored_spec(spec, made) : spec;
     return file.filename() == metric_path(folder, read).filename() &&
            made_as_chosen(spec.key, choice, made, gpu_can_score) && answers(spec, made, infos, resolution_test);
 }
@@ -661,8 +661,8 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
         }
     };
     for (const MetricRequestSpec& spec : specs) {
-        if (is_auto_perceptual(spec)) {
-            for (const FoundScore& found : auto_perceptual_candidates(directory, spec)) {
+        if (is_auto_direct_metric(spec)) {
+            for (const FoundScore& found : auto_direct_candidates(directory, spec)) {
                 remove(found.file);
             }
             continue;

@@ -1,6 +1,6 @@
-// CPU pipeline for SSIMULACRA2, Butteraugli, 3-SSIM and PU21 metrics.
-// Streams 16-bit RGB48 frame pairs from
-// two FFmpeg decoders into an isolated worker pool (cpu_pair_scorer.h).
+// Direct in-process pipeline for SSIMULACRA2, Butteraugli (CPU SIMD), and
+// 3-SSIM / HDR PU21 (Vulkan GPU or CPU SIMD, using native 4:2:0 or RGB48
+// fallback via cpu_pair_scorer.h).
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -74,8 +74,9 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<std::vector<std::string>>& distorted_fed = {},
     const std::optional<std::vector<std::string>>& source_fed = {}, bool gray = false);
 
-// Executes a CPU SSIMULACRA2/Butteraugli task (using pre-resolved `crops` or
-// detecting them). Throws Cancelled, ComparisonCutShortError, DirectRunError, or CropDetectError.
+// Executes a built-in direct metric task (CPU SSIMULACRA2/Butteraugli, or
+// GPU/CPU 3-SSIM and HDR PU21), using pre-resolved `crops` or detecting them.
+// Throws Cancelled, ComparisonCutShortError, DirectRunError, or CropDetectError.
 DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, const std::vector<std::string>& keys,
                                              const std::optional<CropPair>& crops,
                                              const ProgressCallback& on_progress, const StatusCallback& on_status,

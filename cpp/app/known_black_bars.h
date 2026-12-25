@@ -48,7 +48,7 @@ public:
     void started(const PairKey& key, std::uint64_t number, CancelToken cancel);
     void ended(const PairKey& key, std::uint64_t number);
     bool detecting(const PairKey& key) const { return detections_.contains(key); }
-    // Every detection cancelled and forgotten, but `keep`'s.
+    // Cancels and forgets all active detections except `keep` (if set).
     void cancel_detections(const std::optional<PairKey>& keep = std::nullopt);
 
 private:

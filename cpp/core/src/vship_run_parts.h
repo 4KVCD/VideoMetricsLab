@@ -1,5 +1,5 @@
 // Internal helpers shared by vship_run.cpp (VshipTask), vship_pass.cpp (VshipPass),
-// vship_frames.h, vship_lanes.h, vship_pass_parts.h, and perceptual_routing.cpp.
+// vship_frames.h, vship_lanes.h, vship_pass_parts.h, and direct_routing.cpp.
 // Private to vml_core.
 #pragma once
 
@@ -20,7 +20,7 @@
 namespace vml::vship_parts {
 
 // Shared logger for all vship_run translation units.
-inline const app_log::Logger logger("vml.perceptual_vship");
+inline const app_log::Logger logger("vml.vship");
 
 // Per-pass configuration: metrics, target GPU, crops, hardware decode plan, and Vship build.
 struct PassPlan {

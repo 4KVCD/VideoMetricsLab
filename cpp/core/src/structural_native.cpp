@@ -41,7 +41,7 @@ bool pu21_takes(const std::vector<std::string>& keys, const VideoColour& source,
 
 namespace {
 
-// native_structural_video() but for the size.
+// Format and colour checks for native_structural_video(), excluding frame dimensions.
 bool native_structural_format(const VideoInfo& info, const VideoColour& colour) {
     return !info.marked_interlaced() && !info.resample_via &&
            (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&

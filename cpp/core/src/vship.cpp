@@ -209,7 +209,7 @@ std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild bui
             if (const auto left = result.find("others_unchecked_after"); left != result.end()) {
                 SkippedGpu failed_gpu = left->get<SkippedGpu>();
                 if (!is_skipped(failed_gpu.first)) {  // Guaranteed to terminate: skip list strictly grows.
-                    app_log::write(app_log::Level::warning, "vml.perceptual_vship",
+                    app_log::write(app_log::Level::warning, "vml.vship",
                                    std::string(vship_build_label(build)) +
                                        " checks the other GPUs without one that failed: " + failed_gpu.second);
                     skipped.push_back(std::move(failed_gpu));
@@ -224,7 +224,7 @@ std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild bui
             }
             const std::string why = vship_build_api(build) + " GPU " + std::to_string(checking->first) + " (" +
                                     checking->second + "): its check crashed (" + error.what() + ")";
-            app_log::write(app_log::Level::warning, "vml.perceptual_vship",
+            app_log::write(app_log::Level::warning, "vml.vship",
                            std::string(vship_build_label(build)) + " leaves out " + checking->second +
                                ": its check crashed; the other GPUs are checked without it");
             skipped.emplace_back(checking->first, why);
@@ -534,7 +534,7 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
             // Keep Vship-fast's failure reason if stock also finds no GPU.
             std::pair<std::optional<VshipDevice>, std::string> stock = detect_vship_device(VshipBuild::stock, cancel);
             if (stock.first) {
-                app_log::write(app_log::Level::warning, "vml.perceptual_vship",
+                app_log::write(app_log::Level::warning, "vml.vship",
                                "Vship-fast can use no GPU (" + probed.second + "); Vship 5.1.2 can");
                 stock.first->fast_failure = probed.second;
                 probed = std::move(stock);
@@ -547,14 +547,14 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
         state.probed_at = std::chrono::steady_clock::now();
         const auto& [device, reason] = *state.probed;
         if (device) {
-            app_log::write(app_log::Level::info, "vml.perceptual_vship",
+            app_log::write(app_log::Level::info, "vml.vship",
                            vship_build_name(*device) + (vship_build_on_vulkan(device->build) ? " (Vulkan)" : "") +
                                " GPU: " + device->name);
             if (vship_build_on_vulkan(device->build)) {
                 note_vulkan_proven();
             }
         } else {
-            app_log::write(app_log::Level::warning, "vml.perceptual_vship",
+            app_log::write(app_log::Level::warning, "vml.vship",
                            std::string(vship_build_label(build)) + " GPU unavailable: " + reason);
         }
         {

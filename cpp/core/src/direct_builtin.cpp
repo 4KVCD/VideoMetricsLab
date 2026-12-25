@@ -58,7 +58,7 @@ namespace vml {
 
 namespace {
 
-const app_log::Logger logger("vml.perceptual_cpu");
+const app_log::Logger logger("vml.direct_builtin");
 
 // Frames held by one GPU feed process: 4 decoder pool slots plus 1 download buffer.
 constexpr unsigned long long gpu_feed_pictures = 5;
@@ -1460,14 +1460,14 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
 
 nlohmann::json direct_builtin_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const PassPair pair = pair_from(request);
-    const DirectMetricRequest perceptual{.environment = pair.environment,
+    const DirectMetricRequest direct_request{.environment = pair.environment,
                                        .source = pair.source,
                                        .distorted = pair.distorted,
                                        .options = pair.options,
                                        .backends = request.at("backends").get<MetricBackends>(),
                                        .cvvdp = {}};
     const DirectTaskOutput output = score_cpu_task(
-        perceptual, request.at("keys").get<std::vector<std::string>>(), pair.crops,
+        direct_request, request.at("keys").get<std::vector<std::string>>(), pair.crops,
         decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
         isolated_stop_token());  // cooperative stop token when GPU decoding, else parent terminates child
     return direct_output_json(output, folder);

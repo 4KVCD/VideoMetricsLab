@@ -1,5 +1,6 @@
-// Shared request, error, output, and pre-run validation types for perceptual
-// metrics (SSIMULACRA2, Butteraugli, and CVVDP) across GPU and CPU backends.
+// Shared request, error, output, and pre-run validation types for direct
+// in-process metrics (Vship: SSIMULACRA2, Butteraugli, CVVDP; structural:
+// 3-SSIM, HDR PU21) across GPU and CPU backends.
 #pragma once
 
 #include <optional>
@@ -41,7 +42,7 @@ int metric_subsample_step(std::string_view key, int n_subsample);
 // Detected or configured {source, distorted} crop boxes.
 using CropPair = std::pair<std::optional<CropBox>, std::optional<CropBox>>;
 
-// Thrown when SSIMULACRA2, Butteraugli, or CVVDP scoring fails.
+// Thrown when direct metric scoring (Vship or structural) fails.
 class DirectRunError : public std::runtime_error {
 public:
     // `stderr_tail` holds trailing stderr from the failing subprocess, if any.

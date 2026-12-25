@@ -16,7 +16,8 @@ struct GpuRoute {
     RouteChoice choice;
     std::string_view name;  // "ms_ssim": default_ms_ssim_on_gpu in settings.json, --ms-ssim-on on the command line
     bool gpu_by_default;
-    // Goes where VMAF goes unless it is given itself: on the command line, and in settings saved before it existed.
+    // Inherits VMAF's GPU/CPU choice unless explicitly overridden on the command line,
+    // or when loading older settings that predated this route.
     bool follows_vmaf;
 };
 

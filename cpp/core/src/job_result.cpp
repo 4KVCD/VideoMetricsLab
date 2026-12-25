@@ -65,7 +65,7 @@ void conform(ComparisonResult& result, const VmafJob& job) {
     result.metric_results = std::move(conformed);
 }
 
-ComparisonResult comparison_from_perceptual(const VmafJob& job, const VmafOptions& options,
+ComparisonResult comparison_from_direct(const VmafJob& job, const VmafOptions& options,
                                             const DirectTaskOutput& output) {
     ComparisonResult result;
     result.source = job.source_info.path;
@@ -95,13 +95,13 @@ ComparisonResult comparison_from_perceptual(const VmafJob& job, const VmafOption
 }
 
 // Converts a DirectTaskOutput into a uniform ComparisonResult carrying job metadata.
-ComparisonResult JobRun::comparison_from_perceptual(const DirectTaskOutput& output) const {
-    return job_parts::comparison_from_perceptual(job_, options_, output);
+ComparisonResult JobRun::comparison_from_direct(const DirectTaskOutput& output) const {
+    return job_parts::comparison_from_direct(job_, options_, output);
 }
 
 bool JobRun::task_calculates(const std::string& key) const {
     return std::any_of(plan_.begin(), plan_.end(), [&key](const MetricTask& task) {
-        return contains(task.metric_keys, key) || contains(task.cpu_beside, key);
+        return contains(task.metric_keys, key) || contains(task.beside_vmaf, key);
     });
 }
 
@@ -120,12 +120,12 @@ std::optional<ComparisonResult> JobRun::merged() const {
     // Collect finished/partial results in plan order, keeping non-perceptual results separate
     // so base metadata priority stays: (1) non-perceptual, (2) cached, (3) perceptual.
     std::vector<const ComparisonResult*> primary_parts;
-    std::vector<const ComparisonResult*> perceptual_parts;
+    std::vector<const ComparisonResult*> direct_parts;
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
         if (!tasks_[task].result) {
             continue;
         }
-        (plan_[task].is_direct() ? perceptual_parts : primary_parts).push_back(&*tasks_[task].result);
+        (plan_[task].is_direct() ? direct_parts : primary_parts).push_back(&*tasks_[task].result);
     }
     const bool cached = job_.cached_result && !job_.cached_metrics.empty() && saved_scores_fit();
     std::optional<ComparisonResult> result;
@@ -136,8 +136,8 @@ std::optional<ComparisonResult> JobRun::merged() const {
         result = *job_.cached_result;
         result->source_info.take_current_reading(job_.source_info);
         result->distorted_info.take_current_reading(job_.distorted_info);
-    } else if (!perceptual_parts.empty()) {
-        result = *perceptual_parts.front();
+    } else if (!direct_parts.empty()) {
+        result = *direct_parts.front();
     }
     for (std::size_t part = 1; part < primary_parts.size(); ++part) {
         const ComparisonResult& other = *primary_parts[part];
@@ -155,9 +155,9 @@ std::optional<ComparisonResult> JobRun::merged() const {
             result->model_choice_hdr = other.model_choice_hdr;
         }
     }
-    const std::size_t perceptual_start = (primary_parts.empty() && !cached && !perceptual_parts.empty()) ? 1u : 0u;
-    for (std::size_t part = perceptual_start; part < perceptual_parts.size(); ++part) {
-        const ComparisonResult& other = *perceptual_parts[part];
+    const std::size_t direct_start = (primary_parts.empty() && !cached && !direct_parts.empty()) ? 1u : 0u;
+    for (std::size_t part = direct_start; part < direct_parts.size(); ++part) {
+        const ComparisonResult& other = *direct_parts[part];
         result->metric_results.add_all(other.metric_results);
         if (primary_parts.empty() && !cached) {
             result->compared_frame_count = std::max(result->compared_frame_count, other.compared_frame_count);
@@ -292,7 +292,7 @@ void JobRun::add_unmade_yuv_failures(const ComparisonResult& result, const std::
         const std::string key(metric.key);
         if (contains(job_.metric_keys, key) && !result.has_metric(key) && !task_calculates(key) &&
             vml::failure_of(failed_metrics, key) == nullptr && !any_task_failed(failed, [&metric](const MetricTask& task) {
-                return contains(task.metric_keys, metric.u) || contains(task.cpu_beside, metric.u);
+                return contains(task.metric_keys, metric.u) || contains(task.beside_vmaf, metric.u);
             })) {
             set_failure(failed_metrics, key, "it needs its saved Y and its U and V scored on the same frames");
         }

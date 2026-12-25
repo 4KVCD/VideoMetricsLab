@@ -120,7 +120,7 @@ private:
         const std::vector<MetricTask> plain{
             {.kind = TaskKind::gpu_vmaf,
              .metric_keys = {"vmaf", "vmaf_neg", "psnr", "ssim"},
-             .cpu_beside = {"psnr", "ssim"}},
+             .beside_vmaf = {"psnr", "ssim"}},
             {.kind = TaskKind::gpu_vmaf, .metric_keys = {"vmaf", "vmaf_neg"}},
             {.kind = TaskKind::ffmpeg, .metric_keys = {"psnr", "ssim"}},
             {.kind = TaskKind::ffmpeg, .metric_keys = {"xpsnr"}},

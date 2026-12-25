@@ -61,7 +61,7 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
 
 // Returns true if `metric_keys` includes SSIMULACRA2 or Butteraugli configured for GPU
 // (default when unspecified), which fall back to CPU if no GPU Vship device is available.
-bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const MetricBackends& metric_backends) {
+bool vship_or_cpu_on_gpu(const std::vector<std::string>& metric_keys, const MetricBackends& metric_backends) {
     return std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
         const auto chosen = metric_backends.find(key);
         return is_vship_or_cpu(key) &&
@@ -199,7 +199,7 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
     if (plan_asks_vulkan_engine(options, metric_keys)) {
         answers.engine = engine_place(gpu_probes_token());
     }
-    if (perceptual_on_vship(metric_keys, metric_backends)) {
+    if (vship_or_cpu_on_gpu(metric_keys, metric_backends)) {
         const std::optional<VshipDevice> device =
             detect_vship_device(options.vship_build, gpu_probes_token()).first;
         answers.vship = device.has_value();
@@ -289,7 +289,7 @@ PlanContext context_of(const PlanInputs& inputs, const std::vector<std::string>&
 
 struct DirectTasks {
     MetricTask vship{TaskKind::vship_gpu, {}};
-    MetricTask perceptual_cpu{TaskKind::direct_builtin, {}};
+    MetricTask direct_cpu{TaskKind::direct_builtin, {}};
     MetricTask structural{TaskKind::direct_builtin, {}};
 };
 
@@ -311,9 +311,9 @@ DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std
         const auto chosen = inputs.metric_backends.find(key);
         const bool cpu = is_vship_or_cpu(key) && chosen != inputs.metric_backends.end() &&
                          chosen->second == Device::cpu;
-        (cpu ? out.perceptual_cpu : out.vship).metric_keys.push_back(key);
+        (cpu ? out.direct_cpu : out.vship).metric_keys.push_back(key);
     }
-    out.perceptual_cpu.heavy_cpu = !out.perceptual_cpu.metric_keys.empty();
+    out.direct_cpu.heavy_cpu = !out.direct_cpu.metric_keys.empty();
     out.structural.heavy_cpu = !out.structural.metric_keys.empty() && !inputs.options.on_gpu[RouteChoice::structural];
     out.vship.heavy_cpu =
         !inputs.gpu.vship && std::any_of(out.vship.metric_keys.begin(), out.vship.metric_keys.end(), is_vship_or_cpu);
@@ -418,7 +418,7 @@ void share_decode_beside(const PlanInputs& inputs, const std::vector<std::string
         }
     }
     gpu.metric_keys = std::move(scored);
-    gpu.cpu_beside = std::move(beside);
+    gpu.beside_vmaf = std::move(beside);
     ffmpeg.metric_keys = std::move(slow);
 }
 
@@ -454,7 +454,7 @@ void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bo
 // Assembles non-empty tasks in queue priority order. On the GPU queue, tasks are ordered:
 // VMAF, Vship, then engine lane (Scheduler::take_next still prefers tasks that fit capacity).
 std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from_ffmpeg, MetricTask gpu,
-                                 MetricTask vship, MetricTask engines, MetricTask perceptual_cpu,
+                                 MetricTask vship, MetricTask engines, MetricTask direct_cpu,
                                  MetricTask structural) {
     std::vector<MetricTask> tasks;
     const auto add = [&tasks](MetricTask& task) {
@@ -467,7 +467,7 @@ std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from
     add(gpu);
     add(vship);
     add(engines);
-    add(perceptual_cpu);
+    add(direct_cpu);
     add(structural);
     return tasks;
 }
@@ -479,7 +479,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // requested set so partial re-runs route identically and produce matching scores.
     const std::vector<std::string> keys = keys_to_calculate(inputs);
     const PlanContext context = context_of(inputs, keys);
-    auto [vship, perceptual_cpu, structural] = place_direct_metrics(inputs, keys);
+    auto [vship, direct_cpu, structural] = place_direct_metrics(inputs, keys);
     auto [ffmpeg, gpu] = place_vmaf_family(inputs, keys, context);
     // Keep VMAF YUV U/V and HDR VMAF on CPU whenever VMAF itself is routed to CPU.
     const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);
@@ -528,7 +528,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         ffmpeg.reserve_hdr = true;
     }
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
-    plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
+    plan_chroma(gpu, gpu.beside_vmaf, vmaf_on_vulkan, context.chroma_on_gpu);
     // Allow GPU VMAF, Vulkan engine lane, HDR VMAF, or a light CPU pass to host Vship, Vulkan
     // engine, and structural metrics in one decode pass (governed by MetricDefinition::decode_sharing).
     const auto all_share = [depth = context.depth](const std::vector<std::string>& metric_keys) {
@@ -556,7 +556,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         ffmpeg.hosts_side_scorers = true;
     }
     return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),
-                    std::move(engines), std::move(perceptual_cpu), std::move(structural));
+                    std::move(engines), std::move(direct_cpu), std::move(structural));
 }
 
 std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,

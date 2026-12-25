@@ -21,7 +21,7 @@ private:
 };
 
 // Thrown when decoded frames fall well short of stated video duration
-// (VMAF-route equivalent of perceptual.h's ComparisonCutShortError).
+// (VMAF-route equivalent of direct_metrics.h's ComparisonCutShortError).
 class VmafCutShortError : public VmafRunError {
 public:
     using VmafRunError::VmafRunError;
