@@ -40,7 +40,12 @@ function Measure-Run([string]$Build, [string]$Pair, [string]$Metrics, [int]$Fram
     $json = [IO.File]::ReadAllText((Get-ChildItem $out -Filter *.json | Select-Object -First 1).FullName) | ConvertFrom-Json
     if (@($json.rows).Count -ne $Frames) { throw "$Build $Pair ${Metrics}: $(@($json.rows).Count) frames scored, not $Frames" }
     $scores["$Build $Pair $Metrics $Frames"] = $json.rows | ConvertTo-Json -Depth 9 -Compress
-    if (Select-String -LiteralPath "$out\run.log" -Pattern 'scoring the metrics in two passes' -Quiet) { $splits["$Build $Pair $Metrics"]++ }
+    $memory = if (Select-String -LiteralPath "$out\run.log" -Pattern 'scoring the metrics in two passes' -Quiet) { 'split for memory' }
+        elseif (Select-String -LiteralPath "$out\run.log" -Pattern 'the pass goes on, as its metrics apart' -Quiet) { 'went on with little memory' }
+        else { 'memory enough' }
+    $splits["$Build $Pair $Metrics $memory"]++
+    $ended = Get-Date
+    Write-Host ('  {0:HH:mm:ss.f} to {1:HH:mm:ss.f}  {2,-6} {3,-5} {4,-26} {5,4} frames  {6,6:n2} s  {7}' -f $ended.AddSeconds(-$seconds), $ended, $Build, $Pair, $Metrics, $Frames, $seconds, $memory)
     Remove-Item -Recurse -Force -LiteralPath $out
     $seconds
 }
@@ -64,7 +69,8 @@ function Measure-Rates([string]$Title, [string]$Pair, [string]$Metrics, [string[
         $rate = ($long - $short) / ((Get-Median $many[$build]) - (Get-Median $few[$build]))
         '{0,-6} {1,-28} {2,-7} {3,7:n1} fps   seconds, {4} frames: {5}; {6} frames: {7}' -f $Pair, $Title, $build, $rate,
             $short, (($few[$build] | ForEach-Object { '{0:n2}' -f $_ }) -join ' '), $long, (($many[$build] | ForEach-Object { '{0:n2}' -f $_ }) -join ' ')
-        "       runs split for memory: $([int]$splits["$build $Pair $Metrics"]) of $(2 * $Rounds + 1)"
+        $memory = foreach ($did in 'split for memory', 'went on with little memory', 'memory enough') { "$did $([int]$splits["$build $Pair $Metrics $did"])" }
+        "       of $(2 * $Rounds + 1) runs: $($memory -join ', ')"
     }
     $same = $scores["$($Builds[0]) $Pair $Metrics $long"] -ceq $scores["$($Builds[1]) $Pair $Metrics $long"]
     "       per-frame scores: $(if ($same) { 'identical' } else { 'DIFFERENT' })"
@@ -86,6 +92,9 @@ try {
 
     Measure-Rates 'PSNR+SSIM+XPSNR+PSNR-HVS-M' '4K' 'psnr,ssim,xpsnr,psnr_hvs' @('before', 'after')
     Measure-Rates 'VMAF+PSNR+SSIM+XPSNR' '4K' 'vmaf,psnr,ssim,xpsnr' @('before', 'after')
+    Measure-Run 'after' '4K' '3ssim' 8 | Out-Null  # the changed program's first run, alone
+    Start-Sleep -Seconds 4
+    if (Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $started; Id = 153, 4101 } -ErrorAction SilentlyContinue) { throw 'the display driver was reset: stopped' }
     Measure-Rates '3-SSIM' '4K' '3ssim' @('before', 'after')
     Measure-Rates '3-SSIM' '1080p' '3ssim' @('before', 'after')
     'Videos not decoded on the GPU: ' + $(if ($decoding.Count) { ($decoding.Keys | Sort-Object) -join "`n  " } else { 'none' })
