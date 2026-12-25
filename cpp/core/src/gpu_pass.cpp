@@ -821,14 +821,7 @@ ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, co
         });
 }
 
-void VshipWish::refuse(const std::string& why) {
-    output = {};
-    for (const std::string& key : keys) {
-        set_failure(output.failures, key, why);
-    }
-}
-
-void StructuralWish::refuse(const std::string& why) {
+void SideWish::refuse(const std::string& why) {
     output = {};
     for (const std::string& key : keys) {
         set_failure(output.failures, key, why);

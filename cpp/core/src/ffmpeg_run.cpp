@@ -406,11 +406,11 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     const CancelToken& cancel = isolated_stop_token();
     VshipWish vship;
     if (plan.vship) {
-        vship = {plan.vship->keys, plan.vship->cvvdp, {}};
+        vship = {{plan.vship->keys, {}}, plan.vship->cvvdp};
     }
     StructuralWish structural;
     if (plan.structural) {
-        structural = {plan.structural->keys, plan.structural->on_gpu, {}};
+        structural = {{plan.structural->keys, {}}, plan.structural->on_gpu};
     }
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
     const RunFrames run{pair.environment, pair.source, pair.distorted, pair.crops.first, pair.crops.second,
@@ -584,8 +584,8 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     const long long first_frame = range.start;
 
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
-    VshipWish vship{options.vship_beside, options.cvvdp_beside, {}};
-    StructuralWish structural{options.structural_beside, options.structural_on_gpu, {}};
+    VshipWish vship{{options.vship_beside, {}}, options.cvvdp_beside};
+    StructuralWish structural{{options.structural_beside, {}}, options.structural_on_gpu};
     const RunFrames run{environment, source,         distorted, source_crop, distorted_crop, width,
                         height,      depth,          decoded_frames, decoding, cancel,         engine,
                         &vship,      &structural};
@@ -627,22 +627,18 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
         }
         result.metric_failures.insert(part.failed.begin(), part.failed.end());
     }
-    result.metric_results.add_all(vship.output.metrics);
-    for (const std::string& key : vship.keys) {
-        if (!vship.output.metrics.has(key)) {
-            const std::string* why = failure_of(vship.output.failures, key);
-            result.metric_failures[key] =
-                why != nullptr ? *why : "The primary pass could not share decoded frames with it";
+    const auto collect_side = [&result](const SideWish& wish) {
+        result.metric_results.add_all(wish.output.metrics);
+        for (const std::string& key : wish.keys) {
+            if (!wish.output.metrics.has(key)) {
+                const std::string* why = failure_of(wish.output.failures, key);
+                result.metric_failures[key] =
+                    why != nullptr ? *why : "The primary pass could not share decoded frames with it";
+            }
         }
-    }
-    result.metric_results.add_all(structural.output.metrics);
-    for (const std::string& key : structural.keys) {
-        if (!structural.output.metrics.has(key)) {
-            const std::string* why = failure_of(structural.output.failures, key);
-            result.metric_failures[key] =
-                why != nullptr ? *why : "The primary pass could not share decoded frames with it";
-        }
-    }
+    };
+    collect_side(vship);
+    collect_side(structural);
     count_scored_frames(result, scores->parts, options.n_subsample);
     if (!result.metric_results.frame("vmaf_hdr")) {
         result.model_hdr.clear();  // no HDR VMAF score: no model to record with it

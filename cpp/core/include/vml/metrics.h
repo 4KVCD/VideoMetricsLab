@@ -105,6 +105,11 @@ struct MetricDefinition {
     MetricSection section = MetricSection::specialized;
     // Shared-decode eligibility (defaults to always so new metrics share decode automatically).
     DecodeSharing decode_sharing = DecodeSharing::always;
+    // Per-metric GPU scheduling weight and 4K VRAM overhead above base process memory (gpu_share.h).
+    int gpu_weight = 0;
+    int gpu_memory_mb = 0;
+    // True if FFmpeg has a dedicated filter for this metric (PSNR, SSIM, XPSNR).
+    bool own_ffmpeg_filter = false;
 
     bool is_plane() const { return !plane_of.empty(); }
     // True if toggled by a dedicated boolean option (MetricSwitches).

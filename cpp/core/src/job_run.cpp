@@ -14,6 +14,7 @@
 
 #include "job_parts.h"
 #include "job_result.h"
+#include "job_standby.h"
 #include "scheduler.h"
 #include "task_plan_parts.h"
 #include "vml/append.h"
@@ -53,10 +54,6 @@
 namespace vml::job_parts {
 
 namespace {
-
-// Reason reported when a cached score's black-bar crop differs from the current run.
-constexpr const char* saved_with_other_black_bars =
-    "Its saved score was made with other black bars: it is calculated again on the next run.";
 
 // Extracts the error message and optional tool stderr tail from a task exception.
 std::pair<std::string, std::string> failure_of(const std::exception_ptr& error) {
@@ -566,42 +563,25 @@ void JobRun::leave_to_vships_passes(std::size_t task, ComparisonResult* output, 
 }
 
 void JobRun::leave_what_does_not_fit(std::size_t task, int room_mb) {
-    while (plan_[task].feeds_vship && plan_[task].gpu_cost.memory_mb > room_mb) {
-        // Pick the standby task with the largest VRAM footprint that has not yet been split off.
-        const auto beside_mb = [](const MetricTask& other) {
-            return other.stands_by() && other.metric_keys.empty() ? other.memory_beside_mb : -1;
-        };
-        const auto most = std::ranges::max_element(plan_, {}, beside_mb);
-        if (beside_mb(*most) < 0) {
-            break;
-        }
-        leave_to(task, static_cast<std::size_t>(most - plan_.begin()), most->stands_by_for,
+    while (const std::optional<std::size_t> drop = next_standby_to_drop(plan_, task, room_mb)) {
+        leave_to(task, *drop, plan_[*drop].stands_by_for,
                  "the GPU has too little free memory for all in one", Restart::none);
     }
 }
 
 void JobRun::leave_to(std::size_t task, std::size_t own, const std::vector<std::string>& keys, const std::string& why,
                       Restart restart) {
-    MetricTask& planned = plan_[task];
-    for (std::vector<std::string>* from :
-         {&planned.metric_keys, &planned.vship_beside, &planned.structural_beside, &planned.gpu_planned}) {
-        std::erase_if(*from, [&keys](const std::string& key) { return contains(keys, key); });
-    }
-    planned.gpu_cost.memory_mb -= plan_[own].memory_beside_mb;  // Keep cost accurate if `task` retries.
-    tasks_[task].pass_clock.rename(planned.metric_keys);
-    append(plan_[own].metric_keys, keys);
+    transfer_keys_to_standby(plan_, task, own, keys);
+    tasks_[task].pass_clock.rename(plan_[task].metric_keys);
     tell_state([&](StateWriter& video) { video.leaves_to(task, own, keys, restart); });
     logger.info(name() + ": " + metric_labels(keys, " and ") + " gets a pass of its own, after VMAF's: " +
                 std::string(without_full_stop(why)));
 }
 
 void JobRun::queue_vships_passes() {
-    for (std::size_t task = 0; task < plan_.size(); ++task) {
-        if (plan_[task].stands_by() && !plan_[task].metric_keys.empty()) {
-            plan_[task].stands_by_for.clear();
-            again_.push_back(task);
-            --finished_tasks_;
-        }
+    for (const std::size_t task : promote_ready_standby(plan_)) {
+        again_.push_back(task);
+        --finished_tasks_;
     }
 }
 
@@ -1022,109 +1002,6 @@ void JobRun::finish() {
                                                          : VideoEnd::some_failed);
     release_task_results();
     report_outcome(result, failed, failed_metrics, cancelled);
-}
-
-std::vector<std::size_t> JobRun::failures_to_report(bool cancelled) const {
-    std::vector<std::size_t> failed;
-    for (const std::size_t task : failed_) {
-        if (!cancelled || !holds<Cancelled>(tasks_[task].error)) {
-            failed.push_back(task);
-        }
-    }
-    return failed;
-}
-
-// Collects per-metric failures from completed tasks and incompatible cached scores.
-PerceptualFailures JobRun::metric_failures(const std::optional<PerceptualTaskOutput>& perceptual) const {
-    PerceptualFailures failed_metrics = perceptual ? perceptual->failures : PerceptualFailures{};
-    for (const TaskState& state : tasks_) {
-        if (state.result) {
-            for (const auto& [key, why] : state.result->metric_failures) {
-                // Attribute implicit VMAF U/V failures to vmaf_yuv; other planes report via their parent metric.
-                const std::string name = name_as_asked(key, job_.metric_keys);
-                if (name == key || name == "vmaf_yuv") {
-                    set_failure(failed_metrics, name, why);
-                }
-            }
-        }
-    }
-    if (job_.cached_result && !saved_scores_fit()) {
-        for (const std::string& key : job_.cached_metrics.keys()) {
-            const bool luma_kept_alone =
-                std::any_of(planes_metrics.begin(), planes_metrics.end(),
-                            [&key](const PlanesMetric& metric) { return metric.y == key; }) &&
-                !contains(job_.metric_keys, key);  // Implicit luma for a YUV metric; reported under the YUV metric.
-            if (!task_calculates(key) && !luma_kept_alone) {
-                set_failure(failed_metrics, key, saved_with_other_black_bars);
-            }
-        }
-        // Also mark any YUV metric that depended on a cached Y plane that no longer fits.
-        for (const PlanesMetric& metric : planes_metrics) {
-            const std::string key(metric.key);
-            if (contains(job_.metric_keys, key) && !task_calculates(key)) {
-                set_failure(failed_metrics, key, saved_with_other_black_bars);
-            }
-        }
-    }
-    return failed_metrics;
-}
-
-std::optional<ComparisonResult> JobRun::result_of(bool cancelled, bool perceptual_scored,
-                                                  const std::optional<FramesShort>& frames_short,
-                                                  std::optional<long long> part_rate) const {
-    // If cancelled before any task produced scores, treat the job as cancelled even if cached scores existed.
-    const bool calculated = perceptual_scored || std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) {
-                                return state.result.has_value();
-                            });
-    if (cancelled && !calculated) {
-        return std::nullopt;
-    }
-    std::optional<ComparisonResult> result = merged();
-    if (result) {
-        result->frames_short = frames_short;  // Replaces any cached verdict (preserved when cancelled).
-        result->scored_bit_rate = part_rate;
-        if (frames_short) {
-            log_pairing(*frames_short);
-        }
-    }
-    return result;
-}
-
-void JobRun::log_pairing(const FramesShort& frames_short) const {
-    if (!frames_short.in_step()) {
-        logger.warning(name() + ": " + frames_short_text(frames_short));
-    } else if (*frames_short.source_frames == *frames_short.test_frames) {
-        logger.info(name() + ": the two videos have the same number of frames (" +
-                    std::to_string(*frames_short.source_frames) + "): their frames are paired in step");
-    } else {
-        logger.info(name() + ": the reference has " + std::to_string(*frames_short.source_frames) +
-                    " frames and the test video " + std::to_string(*frames_short.test_frames) +
-                    ", of different lengths, and the one with fewer lacks no more of its length: their frames "
-                    "are paired in step");
-    }
-}
-
-void JobRun::add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,
-                                     PerceptualFailures& failed_metrics) const {
-    // Report vmaf_yuv if VMAF failed or its planes had mismatched frame sets.
-    if (contains(job_.metric_keys, "vmaf_yuv") && !result.has_metric("vmaf_yuv") &&
-        !has_failure(failed_metrics, "vmaf_yuv") && !any_task_failed(failed, [this](const MetricTask& task) {
-            return contains(as_asked(task.metric_keys, job_.metric_keys), "vmaf_yuv");
-        })) {
-        set_failure(failed_metrics, "vmaf_yuv",
-                    result.has_metric("vmaf") ? "it needs VMAF and its U and V scored on the same frames"
-                                              : "it is made from VMAF's score, which failed");
-    }
-    // Report any 6:1:1 YUV metric whose cached Y and newly scored U/V had mismatched frame sets.
-    for (const PlanesMetric& metric : planes_metrics) {
-        const std::string key(metric.key);
-        if (contains(job_.metric_keys, key) && !result.has_metric(key) && !task_calculates(key) &&
-            !has_failure(failed_metrics, key) && !any_task_failed(failed, [&metric](const MetricTask& task) {
-                return contains(task.metric_keys, metric.u) || contains(task.cpu_beside, metric.u);
-            })) {
-            set_failure(failed_metrics, key, "it needs its saved Y and its U and V scored on the same frames");
-        }
-    }
 }
 
 PerceptualFailures JobRun::failures_by_metric(const PerceptualFailures& failed_metrics,

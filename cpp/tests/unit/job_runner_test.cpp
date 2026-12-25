@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "job_standby.h"
 #include "run_fixtures.h"
 #include "test_data.h"
 #include "test_scopes.h"
@@ -2506,6 +2507,37 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
     ASSERT_EQ(reported.finished.size(), 1u);
     EXPECT_TRUE(reported.finished.at(0).has_metric("vmaf"));
     EXPECT_TRUE(reported.finished.at(0).has_metric("3ssim"));
+}
+
+// Pure standby helpers peel off the largest-VRAM standby task first and promote
+// only standby tasks that received metrics.
+TEST(JobStandby, DropsLargestVramStandbyAndPromotesReadyTasks) {
+    MetricTask host{TaskKind::gpu_vmaf, {"vmaf", "ssimulacra2", "3ssim"}};
+    host.feeds_vship = true;
+    host.vship_beside = {"ssimulacra2"};
+    host.structural_beside = {"3ssim"};
+    host.gpu_cost = {.weight = 100, .memory_mb = 3000};
+
+    MetricTask small_standby{TaskKind::perceptual_cpu, {}};
+    small_standby.stands_by_for = {"3ssim"};
+    small_standby.memory_beside_mb = 120;
+
+    MetricTask big_standby{TaskKind::perceptual, {}};
+    big_standby.stands_by_for = {"ssimulacra2"};
+    big_standby.memory_beside_mb = 1400;
+
+    std::vector<MetricTask> plan{host, small_standby, big_standby};
+    ASSERT_EQ(job_parts::next_standby_to_drop(plan, 0, 2000), std::optional<std::size_t>{2});
+    job_parts::transfer_keys_to_standby(plan, 0, 2, plan[2].stands_by_for);
+    EXPECT_EQ(plan[0].gpu_cost.memory_mb, 1600);
+    EXPECT_EQ(plan[0].metric_keys, (std::vector<std::string>{"vmaf", "3ssim"}));
+    EXPECT_TRUE(plan[0].vship_beside.empty());
+    EXPECT_EQ(job_parts::next_standby_to_drop(plan, 0, 2000), std::nullopt);
+
+    const std::vector<std::size_t> promoted = job_parts::promote_ready_standby(plan);
+    EXPECT_EQ(promoted, (std::vector<std::size_t>{2}));
+    EXPECT_FALSE(plan[2].stands_by());
+    EXPECT_TRUE(plan[1].stands_by());
 }
 
 }  // namespace

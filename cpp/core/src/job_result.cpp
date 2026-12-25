@@ -9,7 +9,10 @@
 
 #include "job_parts.h"
 #include "job_run.h"
+#include "vml/app_log.h"
+#include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
+#include "vml/frame_pairing.h"
 #include "vml/metrics.h"
 #include "vml/perceptual.h"
 #include "vml/results.h"
@@ -21,6 +24,14 @@
 #include "yuv_scores.h"
 
 namespace vml::job_parts {
+
+namespace {
+
+// Reason reported when a cached score's black-bar crop differs from the current run.
+constexpr const char* saved_with_other_black_bars =
+    "Its saved score was made with other black bars: it is calculated again on the next run.";
+
+}  // namespace
 
 // True if the requested crops match `saved`'s crops (treating full-frame no-op crops as equivalent to none).
 bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const VideoInfo& distorted,
@@ -200,6 +211,110 @@ std::optional<ComparisonResult> JobRun::merged() const {
         make_611(result->metric_results, job_.metric_keys);
     }
     return result;
+}
+
+std::vector<std::size_t> JobRun::failures_to_report(bool cancelled) const {
+    std::vector<std::size_t> failed;
+    for (const std::size_t task : failed_) {
+        if (!cancelled || !holds<Cancelled>(tasks_[task].error)) {
+            failed.push_back(task);
+        }
+    }
+    return failed;
+}
+
+// Collects per-metric failures from completed tasks and incompatible cached scores.
+PerceptualFailures JobRun::metric_failures(const std::optional<PerceptualTaskOutput>& perceptual) const {
+    PerceptualFailures failed_metrics = perceptual ? perceptual->failures : PerceptualFailures{};
+    for (const TaskState& state : tasks_) {
+        if (state.result) {
+            for (const auto& [key, why] : state.result->metric_failures) {
+                // Attribute implicit VMAF U/V failures to vmaf_yuv; other planes report via their parent metric.
+                const std::string name = name_as_asked(key, job_.metric_keys);
+                if (name == key || name == "vmaf_yuv") {
+                    set_failure(failed_metrics, name, why);
+                }
+            }
+        }
+    }
+    if (job_.cached_result && !saved_scores_fit()) {
+        for (const std::string& key : job_.cached_metrics.keys()) {
+            const bool luma_kept_alone =
+                std::any_of(planes_metrics.begin(), planes_metrics.end(),
+                            [&key](const PlanesMetric& metric) { return metric.y == key; }) &&
+                !contains(job_.metric_keys, key);  // Implicit luma for a YUV metric; reported under the YUV metric.
+            if (!task_calculates(key) && !luma_kept_alone) {
+                set_failure(failed_metrics, key, saved_with_other_black_bars);
+            }
+        }
+        // Also mark any YUV metric that depended on a cached Y plane that no longer fits.
+        for (const PlanesMetric& metric : planes_metrics) {
+            const std::string key(metric.key);
+            if (contains(job_.metric_keys, key) && !task_calculates(key)) {
+                set_failure(failed_metrics, key, saved_with_other_black_bars);
+            }
+        }
+    }
+    return failed_metrics;
+}
+
+std::optional<ComparisonResult> JobRun::result_of(bool cancelled, bool perceptual_scored,
+                                                  const std::optional<FramesShort>& frames_short,
+                                                  std::optional<long long> part_rate) const {
+    // If cancelled before any task produced scores, treat the job as cancelled even if cached scores existed.
+    const bool calculated = perceptual_scored || std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) {
+                                return state.result.has_value();
+                            });
+    if (cancelled && !calculated) {
+        return std::nullopt;
+    }
+    std::optional<ComparisonResult> result = merged();
+    if (result) {
+        result->frames_short = frames_short;  // Replaces any cached verdict (preserved when cancelled).
+        result->scored_bit_rate = part_rate;
+        if (frames_short) {
+            log_pairing(*frames_short);
+        }
+    }
+    return result;
+}
+
+void JobRun::log_pairing(const FramesShort& frames_short) const {
+    if (!frames_short.in_step()) {
+        logger.warning(name() + ": " + frames_short_text(frames_short));
+    } else if (*frames_short.source_frames == *frames_short.test_frames) {
+        logger.info(name() + ": the two videos have the same number of frames (" +
+                    std::to_string(*frames_short.source_frames) + "): their frames are paired in step");
+    } else {
+        logger.info(name() + ": the reference has " + std::to_string(*frames_short.source_frames) +
+                    " frames and the test video " + std::to_string(*frames_short.test_frames) +
+                    ", of different lengths, and the one with fewer lacks no more of its length: their frames "
+                    "are paired in step");
+    }
+}
+
+void JobRun::add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,
+                                     PerceptualFailures& failed_metrics) const {
+    // Report vmaf_yuv if VMAF failed or its planes had mismatched frame sets.
+    if (contains(job_.metric_keys, "vmaf_yuv") && !result.has_metric("vmaf_yuv") &&
+        vml::failure_of(failed_metrics, "vmaf_yuv") == nullptr &&
+        !any_task_failed(failed, [this](const MetricTask& task) {
+            return contains(as_asked(task.metric_keys, job_.metric_keys), "vmaf_yuv");
+        })) {
+        set_failure(failed_metrics, "vmaf_yuv",
+                    result.has_metric("vmaf") ? "it needs VMAF and its U and V scored on the same frames"
+                                              : "it is made from VMAF's score, which failed");
+    }
+    // Report any 6:1:1 YUV metric whose cached Y and newly scored U/V had mismatched frame sets.
+    for (const PlanesMetric& metric : planes_metrics) {
+        const std::string key(metric.key);
+        if (contains(job_.metric_keys, key) && !result.has_metric(key) && !task_calculates(key) &&
+            vml::failure_of(failed_metrics, key) == nullptr && !any_task_failed(failed, [&metric](const MetricTask& task) {
+                return contains(task.metric_keys, metric.u) || contains(task.cpu_beside, metric.u);
+            })) {
+            set_failure(failed_metrics, key, "it needs its saved Y and its U and V scored on the same frames");
+        }
+    }
 }
 
 }  // namespace vml::job_parts

@@ -89,11 +89,10 @@ ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
 
 // ---- ffmpeg_run.cpp
 
-// Request/output carrier for Vship metrics piggybacked onto a GPU VMAF pass.
+// Common request/output carrier for side scorers piggybacked onto a shared pass.
 // Once refused or scored, subsequent split passes won't retry them.
-struct VshipWish {
+struct SideWish {
     std::vector<std::string> keys;
-    CvvdpSettings cvvdp;  // the display CVVDP models
     PerceptualTaskOutput output;
 
     bool refused() const { return !output.failures.empty(); }
@@ -102,15 +101,14 @@ struct VshipWish {
     void refuse(const std::string& why);
 };
 
-// Request/output carrier for structural metrics (3-SSIM, HDR PU21) piggybacked onto a shared pass.
-struct StructuralWish {
-    std::vector<std::string> keys;
-    bool on_gpu = false;
-    PerceptualTaskOutput output;
+// Request/output carrier for Vship metrics piggybacked onto a shared GPU pass.
+struct VshipWish : SideWish {
+    CvvdpSettings cvvdp;  // the display CVVDP models
+};
 
-    bool refused() const { return !output.failures.empty(); }
-    bool answered() const { return refused() || !output.metrics.keys().empty(); }
-    void refuse(const std::string& why);
+// Request/output carrier for structural metrics (3-SSIM, HDR PU21) piggybacked onto a shared pass.
+struct StructuralWish : SideWish {
+    bool on_gpu = false;
 };
 
 // Shared parameters for all passes of a comparison run (crops, analysis size/depth,

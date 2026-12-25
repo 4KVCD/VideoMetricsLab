@@ -104,6 +104,7 @@ add_library(vml_core
     src/isolated_tasks.cpp
     src/keyframe_previews.cpp
     src/job_runner.cpp
+    src/job_standby.cpp
     src/libvmaf.cpp
     src/libvmaf_cpu.cpp
     src/matroska.cpp

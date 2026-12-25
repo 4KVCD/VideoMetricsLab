@@ -28,37 +28,6 @@ namespace {
 
 const app_log::Logger logger("vml.gpu_share");
 
-// Per-metric GPU scheduling weight and 4K VRAM overhead above base process memory.
-// Measured on an RTX 3070 (2026-12-10) across 1080p, 3840x1608, and 4K.
-struct MetricCost {
-    std::string_view key;
-    int weight;
-    int memory_mb;
-};
-constexpr MetricCost metric_costs[] = {
-    {"vmaf", 20, 380},  // Covers VMAF NEG too (shared VIF shader pass).
-    {"vmaf_v1", 10, 660},
-    {"vmaf_hdr", 40, 1200},
-    {"vmaf_yuv_uv", 5, 265},  // VMAF YUV U/V planes alongside VMAF.
-    {"psnr", 2, 0},
-    {"psnr_yuv", 3, 20},
-    {"psnr_yuv_mse", 3, 20},
-    {"ssim", 3, 10},
-    {"ssim_yuv", 5, 30},
-    {"xpsnr", 5, 40},  // +2 device-local previous luma buffers (32 MB at 4K 10-bit).
-    {"psnr_hvs", 8, 30},
-    {"ms_ssim", 20, 0},
-    {"ms_ssim_yuv", 30, 70},  // Includes MS-SSIM Y.
-    {"cambi", 25, 50},  // Weighted at 25 (actual GPU time ~15) because running it with MS-SSIM YUV beside SSIMULACRA2 slowed 4K.
-    {"ciede2000", 5, 40},
-    {"3ssim", 10, 120},
-    {"hdr_psnr", 5, 60},
-    {"hdr_ssim", 10, 120},
-    {"hdr_ms_ssim", 15, 140},
-    {"ssimulacra2", 70, 1400},
-    {"cvvdp", 105, 1050},  // Frame ring memory added separately by cvvdp_frames_mb().
-    {"butteraugli", 150, 2250},
-};
 // Shared Vulkan context memory at 4K for MS-SSIM, CAMBI, and CIEDE2000 (allocated once).
 constexpr int shared_context_mb = 430;
 // Base scorer process VRAM at 4K for [8-bit, >8-bit].
@@ -74,10 +43,11 @@ double cvvdp_frames_mb(double pixels, double fps) {
     return 2 * held * 3 * sizeof(float) * pixels / (1 << 20);
 }
 
-// Maps a metric key to its metric_costs entry (grouping planes, chroma VMAF, and VMAF NEG).
+// Maps a metric key to the MetricDefinition carrying its GPU weight/VRAM cost
+// (grouping planes, chroma VMAF U/V onto "vmaf_yuv_u", and VMAF NEG onto "vmaf").
 std::string_view costed_as(const std::string& key) {
     if (is_chroma_vmaf(key)) {
-        return "vmaf_yuv_uv";
+        return "vmaf_yuv_u";
     }
     if (key == "vmaf_neg") {
         return "vmaf";
@@ -209,10 +179,10 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
     if (std::any_of(counted.begin(), counted.end(), engine_takes_cpu_metric)) {
         memory_4k += shared_context_mb;
     }
-    for (const MetricCost& metric : metric_costs) {
-        if (counted.contains(metric.key)) {
-            cost.weight += metric.weight;
-            memory_4k += metric.memory_mb;
+    for (const std::string_view key : counted) {
+        if (const MetricDefinition* metric = find_metric(key)) {
+            cost.weight += metric->gpu_weight;
+            memory_4k += metric->gpu_memory_mb;
         }
     }
     if (heavy_cpu) {
