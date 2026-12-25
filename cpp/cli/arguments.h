@@ -135,6 +135,10 @@ struct CompareArguments : OutputArguments {
     std::optional<Device> ciede2000_on;
     std::optional<Device> ms_ssim_on;
     std::optional<Device> structural_on;
+    std::optional<Device> psnr_on;
+    std::optional<Device> ssim_on;
+    std::optional<Device> xpsnr_on;
+    std::optional<Device> psnr_hvs_on;
     std::optional<std::string> vship;      // Vship build choice ("vship-fast", "vship", etc.).
     bool vship_one_pass = false;           // --vship-pass one (RunRequest::gpu_metrics_together).
     std::optional<bool> more_gpu_at_once;  // Overrides Settings::more_gpu_metrics_at_once.

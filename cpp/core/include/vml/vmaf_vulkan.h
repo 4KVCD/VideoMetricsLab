@@ -84,6 +84,9 @@ struct VulkanEngine {
     // Per-plane VMAF features (`planes` bitmask: 1=Y, 2=Cb, 4=Cr).
     int (*v1_vmaf)(VulkanContext* context, unsigned planes);
     int (*v1_vmaf_features)(VulkanContext* context, int plane, unsigned index, double* out);
+    // Unified YUV metric start/read API (psnr, ssim, xpsnr, psnr_hvs, etc.); optional on older DLLs.
+    int (*v1_start)(VulkanContext* context, const char* name, unsigned planes, const double* options, int count);
+    int (*scores)(VulkanContext* context, const char* name, int plane, double* out, unsigned frames);
     int (*submit_v1)(VulkanContext* context, const std::uint8_t* const* planes, const std::ptrdiff_t* strides,
                      int score);
     int (*chroma_staging)(VulkanContext* context, std::uint8_t** planes, std::uint32_t* stride);

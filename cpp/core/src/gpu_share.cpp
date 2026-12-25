@@ -40,10 +40,21 @@ constexpr MetricCost metric_costs[] = {
     {"vmaf_v1", 10, 660},
     {"vmaf_hdr", 40, 1200},
     {"vmaf_yuv_uv", 5, 265},  // VMAF YUV U/V planes alongside VMAF.
+    {"psnr", 2, 0},
+    {"psnr_yuv", 3, 20},
+    {"psnr_yuv_mse", 3, 20},
+    {"ssim", 3, 10},
+    {"ssim_yuv", 5, 30},
+    {"xpsnr", 5, 40},  // +2 device-local previous luma buffers (32 MB at 4K 10-bit).
+    {"psnr_hvs", 20, 30},
     {"ms_ssim", 20, 0},
     {"ms_ssim_yuv", 30, 70},  // Includes MS-SSIM Y.
     {"cambi", 25, 50},  // Weighted at 25 (actual GPU time ~15) because running it with MS-SSIM YUV beside SSIMULACRA2 slowed 4K.
     {"ciede2000", 5, 40},
+    {"3ssim", 10, 120},
+    {"hdr_psnr", 5, 60},
+    {"hdr_ssim", 10, 120},
+    {"hdr_ms_ssim", 15, 140},
     {"ssimulacra2", 70, 1400},
     {"cvvdp", 105, 1050},  // Frame ring memory added separately by cvvdp_frames_mb().
     {"butteraugli", 150, 2250},
@@ -184,6 +195,15 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
     }
     if (counted.contains("ms_ssim_yuv")) {
         counted.erase("ms_ssim");
+    }
+    if (counted.contains("psnr_yuv")) {
+        counted.erase("psnr");
+        counted.erase("psnr_yuv_mse");
+    } else if (counted.contains("psnr_yuv_mse")) {
+        counted.erase("psnr");
+    }
+    if (counted.contains("ssim_yuv")) {
+        counted.erase("ssim");
     }
     GpuCost cost;
     int memory_4k = (vship ? vship_process_mb : libvmaf_process_mb)[deep ? 1 : 0];

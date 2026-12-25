@@ -108,6 +108,8 @@ VulkanEngine::VulkanEngine(const std::filesystem::path& path)
       v1_ms_ssim_scores(library.function<decltype(v1_ms_ssim_scores)>("vv_v1_ms_ssim_scores")),
       v1_vmaf(library.function<decltype(v1_vmaf)>("vv_v1_vmaf")),
       v1_vmaf_features(library.function<decltype(v1_vmaf_features)>("vv_v1_vmaf_features")),
+      v1_start(reinterpret_cast<decltype(v1_start)>(library.find("vv_v1_start"))),
+      scores(reinterpret_cast<decltype(scores)>(library.find("vv_scores"))),
       submit_v1(library.function<decltype(submit_v1)>("vv_submit_v1")),
       chroma_staging(library.function<decltype(chroma_staging)>("vv_chroma_staging")),
       shared_chroma(library.function<decltype(shared_chroma)>("vv_shared_chroma")),

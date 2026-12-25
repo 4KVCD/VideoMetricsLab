@@ -72,7 +72,9 @@ std::vector<std::string> app_only_lines(const DeviceFindings& found, const std::
     if (!on_gpu.empty()) {
         lines.push_back(on_gpu + ": GPU (Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0)) + ")");
     }
-    lines.push_back(on_cpu + ": CPU (" + in_app + ")");
+    if (!on_cpu.empty()) {
+        lines.push_back(on_cpu + ": CPU (" + in_app + ")");
+    }
     return lines;
 }
 

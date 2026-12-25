@@ -58,7 +58,7 @@ struct Metric {
         engine = scorer == libvmaf_or_engine;
         libvmaf = engine || scorer == libvmaf_only || scorer == libvmaf_or_ffmpeg || chroma_vmaf;
         vship = scorer == vship_or_cpu || scorer == vship_only;
-        gpu = engine || vship || chroma_vmaf || scorer == vmaf_model || scorer == hdr_vmaf;
+        gpu = engine || vship || chroma_vmaf || scorer == vmaf_model || scorer == hdr_vmaf || scorer == structural_cpu;
     }
 
     // Whether a run of FFmpeg's, libvmaf's or the engine's gives it.

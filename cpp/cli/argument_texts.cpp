@@ -28,6 +28,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--vmaf-on {gpu,cpu}] [--cambi-on {gpu,cpu}]
                                    [--ciede2000-on {gpu,cpu}]
                                    [--ms-ssim-on {gpu,cpu}] [--structural-on {gpu,cpu}]
+                                   [--psnr-on {gpu,cpu}] [--ssim-on {gpu,cpu}]
+                                   [--xpsnr-on {gpu,cpu}] [--psnr-hvs-on {gpu,cpu}]
                                    [--vship {vship-fast,vship,vship-hip,vship-cuda}]
                                    [--vship-pass {one,each}] [--cpu]
                                    [--more-gpu-at-once {on,off}]
@@ -462,6 +464,10 @@ options:
                         compute device for CAMBI, CIEDE2000, and MS-SSIM (and
                         MS-SSIM YUV), independent of VMAF (default: --vmaf-on /
                         --cpu, else app setting)
+  --psnr-on {gpu,cpu}, --ssim-on {gpu,cpu}, --xpsnr-on {gpu,cpu}, --psnr-hvs-on {gpu,cpu}
+                        compute device for PSNR, SSIM, XPSNR, and PSNR-HVS-M
+                        (and their YUV variants), independent of VMAF (default:
+                        --vmaf-on / --cpu, else app setting)
   --vship {vship-fast,vship,vship-hip,vship-cuda}
                         GPU backend for SSIMULACRA2, Butteraugli, and CVVDP:
                         vship-fast (default, fastest), or stock Vship (vship,

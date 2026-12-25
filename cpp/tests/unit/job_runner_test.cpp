@@ -1816,6 +1816,7 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     VideoInfo test = full_hd("encode.mkv");
     VmafOptions options;
     options.vmaf_on_gpu = false;  // VMAF with FFmpeg's other metrics
+    options.psnr_on_gpu = options.ssim_on_gpu = options.xpsnr_on_gpu = false;
     const std::vector<std::string> asked{"vmaf", "psnr", "ssimulacra2", "butteraugli"};
 
     std::vector<MetricTask> planned =
@@ -1864,6 +1865,7 @@ TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
     job.source_info = source;
     job.distorted_info = test;
     job.options.vmaf_on_gpu = false;
+    job.options.psnr_on_gpu = false;
     job.metric_keys = {"vmaf", "psnr", "vmaf_yuv", "vmaf_yuv_y"};
     for (const std::string& key : job.metric_keys) {
         job.options.set_metric_enabled(key, true);
@@ -2039,6 +2041,7 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     VmafOptions options;
     options.vmaf_on_gpu = false;
     options.cambi_on_gpu = options.ciede2000_on_gpu = false;
+    options.psnr_on_gpu = options.ssim_on_gpu = false;
     EXPECT_EQ(
         shape(plan_tasks_of(source, test, options,
                             {"vmaf", "psnr", "ssim", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"},
@@ -2129,6 +2132,7 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
     };
     VmafOptions options;
     options.vmaf_on_gpu = true;
+    options.psnr_on_gpu = false;
     options.crop_mode = CropMode::none;
     const Keys asked{"psnr", "ms_ssim", "cambi", "ciede2000"};
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
@@ -2177,6 +2181,7 @@ TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
         return made;
     };
     VmafOptions options;
+    options.psnr_on_gpu = false;
     options.crop_mode = CropMode::none;
     const Keys asked{"psnr", "cambi", "ciede2000"};
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
@@ -2216,6 +2221,7 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
     const TaskKind vmaf = TaskKind::gpu_vmaf;
 
     options.ms_ssim_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = false;
+    options.psnr_on_gpu = options.ssim_on_gpu = options.xpsnr_on_gpu = false;
     EXPECT_EQ(planned({"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}),
               (Shape{{ffmpeg, {"ms_ssim", "cambi"}, {}, true},
                      {ffmpeg, {"ciede2000"}, {}, true},
@@ -2443,23 +2449,25 @@ TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
 // on the Vulkan engine's.
 TEST(JobRunner, CpuMetricsTheGpuMayTakeAreNamedSo) {
     const std::vector<std::string> keys{"psnr", "cambi", "ciede2000"};
-    const VmafOptions gpu;  // each on the GPU
+    VmafOptions gpu;  // CAMBI/CIEDE2000/MS-SSIM on GPU; PSNR/SSIM kept on CPU here to test mixed CPU+GPU text
+    gpu.psnr_on_gpu = gpu.ssim_on_gpu = false;
     VmafOptions cpu;
-    cpu.cambi_on_gpu = cpu.ciede2000_on_gpu = cpu.ms_ssim_on_gpu = false;
+    cpu.psnr_on_gpu = cpu.ssim_on_gpu = cpu.cambi_on_gpu = cpu.ciede2000_on_gpu = cpu.ms_ssim_on_gpu = false;
     EXPECT_EQ(cpu_metrics_text(keys, gpu, true), "PSNR; CAMBI and CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text(keys, gpu, false), "PSNR; CAMBI and CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"ciede2000"}, gpu, true), "CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text(keys, cpu, true), "PSNR, CAMBI, CIEDE2000 (\xCE\x94" "E)");
-    VmafOptions cambi_cpu;
+    VmafOptions cambi_cpu = gpu;
     cambi_cpu.cambi_on_gpu = false;
     EXPECT_EQ(cpu_metrics_text(keys, cambi_cpu, true), "PSNR, CAMBI; CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, gpu, true), "PSNR, SSIM");
+    EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, VmafOptions{}, true), "PSNR and SSIM on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ms_ssim"}, gpu, true), "PSNR; MS-SSIM on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ms_ssim"}, cpu, true), "PSNR, MS-SSIM");
     const std::vector<std::string> chroma{"psnr", "vmaf_yuv_u", "vmaf_yuv_v"};
     EXPECT_EQ(cpu_metrics_text(chroma, gpu, true), "PSNR; VMAF U and VMAF V on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text(chroma, gpu, false), "PSNR, VMAF U, VMAF V");
-    EXPECT_EQ(cpu_metrics_text(chroma, may_run_on_gpu(chroma, true, false)), "PSNR, VMAF U, VMAF V");
+    EXPECT_EQ(cpu_metrics_text(chroma, may_run_on_gpu(chroma, true, false, {"psnr"})), "PSNR, VMAF U, VMAF V");
     EXPECT_EQ(cpu_metrics_text({"psnr", "vmaf_yuv"}, gpu, true), "PSNR; VMAF YUV (6:1:1) on the GPU where it can");
     // HDR VMAF's features follow VMAF's place (hdr_plan), in the CPU's task too.
     EXPECT_EQ(cpu_metrics_text({"vmaf_hdr", "psnr", "cambi"}, gpu, true),

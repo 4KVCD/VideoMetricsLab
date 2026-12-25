@@ -765,14 +765,21 @@ void OptionsPanel::show_vmaf_backend(bool on_gpu) {
 
 void OptionsPanel::build_metric_routes(QFormLayout* form) {
     // Per-metric GPU/CPU selectors for CAMBI, CIEDE2000, and MS-SSIM (Vulkan engine).
-    const std::array<QString, metric_gpu_routes.size()> labels{app::tr("CAMBI compute:"),
-                                                               app::tr("CIEDE2000 compute:"),
-                                                               app::tr("MS-SSIM compute:"), QStringLiteral("3-SSIM / HDR (PU21)")};
+    const std::array<QString, metric_gpu_routes.size()> labels{
+        app::tr("CAMBI compute:"),    app::tr("CIEDE2000 compute:"), app::tr("MS-SSIM compute:"),
+        QStringLiteral("3-SSIM / HDR (PU21)"), QStringLiteral("PSNR compute:"),
+        QStringLiteral("SSIM compute:"), QStringLiteral("XPSNR compute:"),
+        QStringLiteral("PSNR-HVS-M compute:")};
     const std::array<QString, metric_gpu_routes.size()> agreement{
         app::tr("Its scores on the GPU are the CPU's exactly."),
         app::tr("Its scores on the GPU agree with the CPU's to within a few millionths."),
         app::tr("Its scores on the GPU agree with the CPU's to within a few millionths. MS-SSIM YUV follows "
-                "this choice too."), QString{}};
+                "this choice too."),
+        QString{},
+        app::tr("Its scores on the GPU are the CPU's exactly."),
+        app::tr("Its scores on the GPU agree with the CPU's to within a few millionths."),
+        app::tr("Its scores on the GPU are the CPU's exactly."),
+        app::tr("Its scores on the GPU agree with the CPU's to within a few millionths.")};
     performance_form_ = form;
     for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
         auto* combo = new QComboBox;
