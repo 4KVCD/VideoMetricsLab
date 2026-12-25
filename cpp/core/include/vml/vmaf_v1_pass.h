@@ -2,6 +2,7 @@
 // and VMAF v0.6.1 / NEG (Vulkan or CUDA).
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -57,6 +58,9 @@ public:
     PairScores finish() override;
 
 private:
+    // All three in scoring order, null where not used.
+    std::array<PairScorer*, 3> scorers() const;
+
     // At most one of vulkan_ or cuda_ is active for VMAF v0.6.1/NEG.
     std::unique_ptr<VulkanScorer> vulkan_;
     std::unique_ptr<CudaScorer> cuda_;

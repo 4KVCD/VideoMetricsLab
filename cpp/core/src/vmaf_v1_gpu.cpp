@@ -85,11 +85,6 @@ struct V1Scorer::State {
     // Extra features running on GPU beyond ADM3 and motion3 (CAMBI, SpEED).
     std::set<std::string> on_gpu;
     // Shared-buffer layout for GPU-copied chroma planes (nullopt = download through host staging).
-    struct SharedChroma {
-        std::uint64_t offset = 0;
-        std::uint32_t spacing = 0;
-        std::uint32_t stride = 0;
-    };
     std::optional<SharedChroma> shared_chroma;
     // Decoder stream whose timeline semaphore Vulkan waits on directly (plus streams sharing its
     // memory), letting this thread advance without blocking. Null if CPU-synchronized.
@@ -175,22 +170,12 @@ struct V1Scorer::State {
     void connect_handover(GpuFrameStream& test, GpuFrameStream* reference) {
         if (on_gpu.contains(v1_speed) && test.copies_planes() &&
             (reference == nullptr || reference->copies_planes())) {
-            SharedChroma chroma;
-            if (engine.shared_chroma(gpu, &chroma.offset, &chroma.spacing, &chroma.stride) == 0) {
-                shared_chroma = chroma;
-            }
+            shared_chroma = shared_chroma_of(engine, gpu);
         }
         for (GpuFrameStream* stream : {&test, reference}) {
-            if (stream == nullptr) {
-                continue;
-            }
-            if (void* const timeline = stream->timeline(); timeline != nullptr) {
-                const bool imported = engine.import_timeline(gpu, timeline) == 0;
-                platform::close_native_handle(timeline);
-                if (imported) {
-                    after = stream;
-                    return;
-                }
+            if (stream != nullptr && wait_on_copies_of(*stream, engine, gpu)) {
+                after = stream;
+                return;
             }
         }
     }
@@ -418,15 +403,7 @@ void V1Scorer::add_planes(const FramePlanes& reference, const FramePlanes& disto
     const bool score = s.count % s.step == 0;
     int code = 0;
     if (s.on_gpu.contains(v1_speed) || s.converting) {  // Submit Y, U, and V planes to GPU.
-        std::array<const std::uint8_t*, 6> planes{};
-        std::array<std::ptrdiff_t, 6> strides{};
-        for (std::size_t plane = 0; plane < 3; ++plane) {
-            planes[plane] = reference[plane].data;
-            planes[3 + plane] = distorted[plane].data;
-            strides[plane] = reference[plane].stride;
-            strides[3 + plane] = distorted[plane].stride;
-        }
-        code = s.engine.submit_v1(s.gpu, planes.data(), strides.data(), score ? 1 : 0);
+        code = submit_all_planes(s.engine, s.gpu, reference, distorted, score);
     } else {
         code = s.engine.submit(s.gpu, reference[0].data, reference[0].stride, distorted[0].data, distorted[0].stride,
                                score ? 1 : 0);
@@ -501,7 +478,7 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
     } else if (chroma_copied) {
         // Copy Y, U, and V together on GPU into the shared slot. Reference uses chroma planes 0-1;
         // distorted uses 2-3 (or 0-1 in its own buffer when decoders have separate parts).
-        const State::SharedChroma& chroma = *s.shared_chroma;
+        const SharedChroma& chroma = *s.shared_chroma;
         const auto at = [&](std::uint64_t base, std::uint64_t plane) {
             return base + chroma.offset + plane * chroma.spacing;
         };

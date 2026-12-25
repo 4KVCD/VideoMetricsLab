@@ -95,6 +95,21 @@ TransportStep mixed_step(std::string_view pass, std::string_view memory, HostSid
             .failed = start + "go through system memory ("};
 }
 
+// Adds what a pass without vvdec-vulkan tries: one video handed over beside one that the CPU writes, or both from one
+// decoder library that shares its GPU memory. `memory` names the scorers' side of it in the log.
+void add_steps_without_vvdec(TransportChoice& choice, const std::string& pass, std::string_view memory,
+                             const StreamFacts& facts, const StreamChoice& streams, const TransportFacts& opened) {
+    if (streams.cpu_side) {
+        // Fails if the decoder did not hand over its GPU memory or the scorers take no planes the CPU writes.
+        choice.tries.push_back(mixed_step(pass, memory, *streams.cpu_side, opened));
+    } else if (opened.decoders_apart) {
+        choice.note = pass + ": the frames go through system memory (the videos' decoders share no GPU memory)";
+    } else if (opened.may_share && (!facts.beside || opened.beside_takes_decoded)) {
+        choice.tries.push_back(
+            {.transport = Transport::shared, .made = "", .failed = pass + ": the frames go through system memory ("});
+    }
+}
+
 TransportChoice vulkan_transport(const StreamFacts& facts, const StreamChoice& streams,
                                  const TransportFacts& opened) {
     const std::string pass = "VMAF with Vulkan";
@@ -117,14 +132,8 @@ TransportChoice vulkan_transport(const StreamFacts& facts, const StreamChoice& s
                       (facts.beside ? "the metrics beside it read them"
                                     : "only a test video's are handed over to the engine") +
                       ")";
-    } else if (streams.cpu_side) {
-        // Fails with VmafVulkanError if the decoder did not actually hand over GPU memory.
-        choice.tries.push_back(mixed_step(pass, "engine's memory", *streams.cpu_side, opened));
-    } else if (opened.decoders_apart) {
-        choice.note = pass + ": the frames go through system memory (the videos' decoders share no GPU memory)";
-    } else if (opened.may_share && (!facts.beside || opened.beside_takes_decoded)) {
-        choice.tries.push_back(
-            {.transport = Transport::shared, .made = "", .failed = pass + ": the frames go through system memory ("});
+    } else {
+        add_steps_without_vvdec(choice, pass, "engine's memory", facts, streams, opened);
     }
     // Select the host-memory fallback transport:
     // - host_pairs: engine copy threads read from pinned/software buffers (always used for
@@ -159,14 +168,8 @@ TransportChoice v1_transport(const StreamFacts& facts, const StreamChoice& strea
         } else {
             choice.note = pass + ": vvdec-vulkan's pictures go through system memory";
         }
-    } else if (streams.cpu_side) {
-        // Fails if the decoder did not hand over or scorers do not accept CPU-written planes.
-        choice.tries.push_back(mixed_step(pass, "scorers' memory", *streams.cpu_side, opened));
-    } else if (opened.decoders_apart) {
-        choice.note = pass + ": the frames go through system memory (the videos' decoders share no GPU memory)";
-    } else if (opened.may_share && (!facts.beside || opened.beside_takes_decoded)) {
-        choice.tries.push_back(
-            {.transport = Transport::shared, .made = "", .failed = pass + ": the frames go through system memory ("});
+    } else {
+        add_steps_without_vvdec(choice, pass, "scorers' memory", facts, streams, opened);
     }
     choice.fallback = Transport::host_pairs;  // read directly from software/pinned host buffers
     choice.pictures = streams.pool > 4 && opened.gives_textures_both;

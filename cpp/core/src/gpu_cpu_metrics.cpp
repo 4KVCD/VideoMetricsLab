@@ -153,13 +153,7 @@ struct GpuMetricsScorer::State {
     std::array<std::vector<std::uint8_t>, 2> packed;
     // The slots' memory the decoders copy the luma planes into, where they share it (takes_shared).
     std::optional<SharedSlots> shared;
-    // Where in each shared slot the chroma planes go, for metrics that read them (reads_chroma): the source's U and
-    // V, then the test video's, from `offset`, `spacing` bytes apart, rows `stride` bytes apart (engine.shared_chroma).
-    struct SharedChroma {
-        std::uint64_t offset = 0;
-        std::uint32_t spacing = 0;
-        std::uint32_t stride = 0;
-    };
+    // For metrics that read the chroma planes (reads_chroma).
     std::optional<SharedChroma> shared_chroma;
 
     void check(int error, const std::string& what) const { check_vulkan(engine, error, what); }
@@ -349,10 +343,8 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         if (s.shared) {
             start_all();
             if (s.metrics.size() == metrics.size() && s.reads_chroma()) {
-                State::SharedChroma chroma;
-                if (engine.shared_chroma(s.gpu, &chroma.offset, &chroma.spacing, &chroma.stride) == 0) {
-                    s.shared_chroma = chroma;
-                } else {
+                s.shared_chroma = shared_chroma_of(engine, s.gpu);
+                if (!s.shared_chroma) {
                     const char* said = engine.error();
                     refused = said != nullptr ? said : "";
                 }
@@ -402,21 +394,10 @@ void GpuMetricsScorer::add(const FramePlanes& reference, const FramePlanes& dist
         ++s.count;
         return;
     }
-    const int score = s.scores_next() ? 1 : 0;
-    if (!s.reads_chroma()) {
-        s.submit_done(s.engine.submit(s.gpu, reference[0].data, reference[0].stride, distorted[0].data,
-                                      distorted[0].stride, score));
-        return;
-    }
-    std::array<const std::uint8_t*, 6> planes{};
-    std::array<std::ptrdiff_t, 6> strides{};
-    for (std::size_t plane = 0; plane < 3; ++plane) {
-        planes[plane] = reference[plane].data;
-        strides[plane] = reference[plane].stride;
-        planes[plane + 3] = distorted[plane].data;
-        strides[plane + 3] = distorted[plane].stride;
-    }
-    s.submit_done(s.engine.submit_v1(s.gpu, planes.data(), strides.data(), score));
+    const bool score = s.scores_next();
+    s.submit_done(s.reads_chroma() ? submit_all_planes(s.engine, s.gpu, reference, distorted, score)
+                                   : s.engine.submit(s.gpu, reference[0].data, reference[0].stride, distorted[0].data,
+                                                     distorted[0].stride, score ? 1 : 0));
 }
 
 bool GpuMetricsScorer::takes_luma_alone() const {
@@ -468,7 +449,7 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
         // chroma planes, the test video's the next two (one decoder's memory:
         // base and distorted_base the same). The decoders hold the chroma, as
         // they are opened luma-only only where nothing reads it (plan_pair).
-        const State::SharedChroma& chroma = *s.shared_chroma;
+        const SharedChroma& chroma = *s.shared_chroma;
         const std::array<std::int64_t, 3> pitches{next.pitch, chroma.stride, chroma.stride};
         // The address of chroma plane `plane` (1 U, 2 V) as the slot's `index`th, 0 (not copied) where none reads it.
         const auto at = [&](unsigned plane, std::uint64_t base, std::uint64_t index) -> std::uint64_t {

@@ -263,6 +263,35 @@ SharedSlots::~SharedSlots() {
     }
 }
 
+std::optional<SharedChroma> shared_chroma_of(const VulkanEngine& engine, VulkanContext* context) {
+    SharedChroma chroma;
+    const bool shared = engine.shared_chroma(context, &chroma.offset, &chroma.spacing, &chroma.stride) == 0;
+    return shared ? std::optional(chroma) : std::nullopt;
+}
+
+bool wait_on_copies_of(GpuFrameStream& decoder, const VulkanEngine& engine, VulkanContext* context) {
+    void* const timeline = decoder.timeline();
+    if (timeline == nullptr) {
+        return false;
+    }
+    const bool imported = engine.import_timeline(context, timeline) == 0;
+    platform::close_native_handle(timeline);
+    return imported;
+}
+
+int submit_all_planes(const VulkanEngine& engine, VulkanContext* context, const FramePlanes& reference,
+                      const FramePlanes& distorted, bool score) {
+    std::array<const std::uint8_t*, 6> planes{};
+    std::array<std::ptrdiff_t, 6> strides{};
+    for (std::size_t plane = 0; plane < 3; ++plane) {
+        planes[plane] = reference[plane].data;
+        planes[3 + plane] = distorted[plane].data;
+        strides[plane] = reference[plane].stride;
+        strides[3 + plane] = distorted[plane].stride;
+    }
+    return engine.submit_v1(context, planes.data(), strides.data(), score ? 1 : 0);
+}
+
 void SharedSlots::give_back(GpuFrameStream& decoder, const Imports& imports) {
     for (const auto& [address, memory] : imports) {
         decoder.unimport(memory);
@@ -346,16 +375,10 @@ VulkanScorer::VulkanScorer(int width, int height, int bit_depth,
         }
         // Import one Vulkan decoder's timeline semaphore (preferring distorted) for GPU-side copy sync.
         for (GpuFrameStream* decoder : {shared, shared_reference}) {
-            if (decoder == nullptr || !decodes_with_vulkan(decoder->backend())) {
-                continue;
-            }
-            if (void* const timeline = decoder->timeline(); timeline != nullptr) {
-                const bool imported = engine_.import_timeline(context_, timeline) == 0;
-                platform::close_native_handle(timeline);
-                if (imported) {
-                    waits_on_ = decoder;
-                    break;
-                }
+            if (decoder != nullptr && decodes_with_vulkan(decoder->backend()) &&
+                wait_on_copies_of(*decoder, engine_, context_)) {
+                waits_on_ = decoder;
+                break;
             }
         }
     }

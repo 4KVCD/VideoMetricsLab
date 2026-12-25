@@ -203,6 +203,24 @@ private:
     Imports reference_imports_;
 };
 
+// Where a slot's chroma planes go for metrics that read them: the source's U and V, then the test video's, from
+// `offset`, `spacing` bytes apart, rows `stride` bytes apart. With a buffer per video, its own U and V come first.
+struct SharedChroma {
+    std::uint64_t offset = 0;
+    std::uint32_t spacing = 0;
+    std::uint32_t stride = 0;
+};
+// nullopt where the engine shares no chroma planes (its error() says why).
+std::optional<SharedChroma> shared_chroma_of(const VulkanEngine& engine, VulkanContext* context);
+
+// Has the GPU wait for `decoder`'s copies by itself, on the decoder's timeline semaphore, so that the CPU need not.
+// False where the decoder gives none or the engine does not take it. One decoder per context.
+bool wait_on_copies_of(GpuFrameStream& decoder, const VulkanEngine& engine, VulkanContext* context);
+
+// Gives the engine all planes of a pair (vv_submit_v1) and returns its answer.
+int submit_all_planes(const VulkanEngine& engine, VulkanContext* context, const FramePlanes& reference,
+                      const FramePlanes& distorted, bool score);
+
 // Number of VMAF/NEG features returned per frame by the Vulkan engine.
 inline constexpr std::size_t vulkan_feature_count = 12;
 

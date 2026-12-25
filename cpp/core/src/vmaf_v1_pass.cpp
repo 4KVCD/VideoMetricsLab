@@ -1,6 +1,7 @@
 #include "vml/vmaf_v1_pass.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -92,13 +93,14 @@ MultiScorer::MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* s
 
 MultiScorer::~MultiScorer() = default;
 
+std::array<PairScorer*, 3> MultiScorer::scorers() const { return {vulkan_.get(), cuda_.get(), v1_.get()}; }
+
 std::size_t MultiScorer::frame_bytes() const {
     return vulkan_ ? vulkan_->frame_bytes() : cuda_ ? cuda_->frame_bytes() : v1_->frame_bytes();
 }
 
 void MultiScorer::add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) {
-    for (PairScorer* scorer : {static_cast<PairScorer*>(vulkan_.get()), static_cast<PairScorer*>(cuda_.get()),
-                               static_cast<PairScorer*>(v1_.get())}) {
+    for (PairScorer* scorer : scorers()) {
         if (scorer != nullptr) {
             scorer->add(reference, distorted);
         }
@@ -106,8 +108,7 @@ void MultiScorer::add(std::span<const std::uint8_t> reference, std::span<const s
 }
 
 void MultiScorer::add_planes(const FramePlanes& reference, const FramePlanes& distorted) {
-    for (PairScorer* scorer : {static_cast<PairScorer*>(vulkan_.get()), static_cast<PairScorer*>(cuda_.get()),
-                               static_cast<PairScorer*>(v1_.get())}) {
+    for (PairScorer* scorer : scorers()) {
         if (scorer != nullptr) {
             scorer->add_planes(reference, distorted);
         }
@@ -181,8 +182,7 @@ void MultiScorer::release_later(GpuFrameStream& stream, int slot, bool reference
 PairScores MultiScorer::finish() {
     PairScores result;
     bool first = true;
-    for (PairScorer* scorer : {static_cast<PairScorer*>(vulkan_.get()), static_cast<PairScorer*>(cuda_.get()),
-                               static_cast<PairScorer*>(v1_.get())}) {
+    for (PairScorer* scorer : scorers()) {
         if (scorer == nullptr) {
             continue;
         }
