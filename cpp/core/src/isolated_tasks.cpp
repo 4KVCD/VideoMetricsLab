@@ -163,7 +163,7 @@ constexpr IsolatedTask app_tasks[] = {
          const CudaProbe probe = probe_cuda();
          return {{"available", probe.available}, {"text", probe.text}};
      }},
-    {"cpu-perceptual", direct_builtin_task},
+    {"cpu-perceptual", direct_builtin_task},  // legacy IPC task name kept for compatibility
     {"vship-pass", vship_pass_task},
     {"av2-probe", [](const nlohmann::json& request, const std::filesystem::path&) { return av2_probe_task(request); }},
     {"gpu-kind",

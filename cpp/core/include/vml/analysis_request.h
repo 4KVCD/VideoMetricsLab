@@ -69,7 +69,7 @@ FrameCoverage frame_coverage(const std::string& key, const std::vector<std::stri
 // Cache-key specification for one metric within a comparison.
 struct MetricRequestSpec {
     std::string key;
-    std::string backend_id;  // "ffmpeg", or "perceptual" for Vship metrics
+    std::string backend_id;  // "ffmpeg", or legacy "perceptual" for Vship/structural (kept for cache compatibility)
     nlohmann::json parameters = nlohmann::json::object();
     std::optional<FrameCoverage> coverage;
     std::string implementation_compatibility_id;

@@ -12,6 +12,8 @@ namespace vml {
 enum class TaskKind { ffmpeg, gpu_vmaf, vship_gpu, direct_builtin };
 
 // Serializes TaskKind for run records (PassTiming "task" field).
+// Legacy "perceptual"/"perceptual_cpu" strings are kept for JSON compatibility
+// with existing run records.
 constexpr std::string_view task_kind_text(TaskKind kind) {
     switch (kind) {
     case TaskKind::gpu_vmaf:
