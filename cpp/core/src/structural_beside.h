@@ -68,9 +68,11 @@ private:
     void record_score(long long index, const StructuralScores& scores);
     void stop_workers();
     void worker_loop();
-    void pack_planes(const FramePlanes& planes, std::uint8_t* dst) const;
-    StructuralYuv yuv_of(const std::uint8_t* buf, std::size_t side) const;
-    StructuralYuv yuv_of(const FramePlanes& planes, std::size_t side) const;
+    // The next pair, if it is one to score: `push` gives it to the GPU, or `fill` copies it into a CPU worker's slot.
+    template <typename Push, typename Fill>
+    void add_pair(const Push& push, const Fill& fill);
+    // The source's (0) or test video's (1) picture in `planes`, as the kernels take it.
+    StructuralYuv picture_of(std::size_t side, const FramePlanes& planes) const;
 
     StructuralWork& work_;
     GpuFrameStream* source_ = nullptr;
@@ -85,7 +87,8 @@ private:
     bool active_ = false;
     bool finished_ = false;
     StructuralOptions config_{};
-    std::array<StructuralYuv, 2> layout_{};
+    std::array<StructuralYuv, 2> pictures_{};  // of the source and the test video, without their planes
+    PackedFrame packed_;                       // how a picture lies in a CpuSlot
     std::size_t frame_bytes_ = 0;
     long long seen_ = 0;
     long long scored_ = 0;

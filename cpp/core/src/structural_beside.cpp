@@ -1,37 +1,22 @@
 #include "structural_beside.h"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
-#include <cmath>
-#include <cstring>
-#include <map>
 #include <stdexcept>
 #include <utility>
 
+#include "structural_native.h"
 #include "vml/app_log.h"
-#include "vml/build_info.h"
 #include "vml/colour.h"
-#include "vml/geometry.h"
+#include "vml/direct_builtin.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
-#include "vml/score_identity.h"
 
 namespace vml {
 
 namespace {
 
 const app_log::Logger logger("vml.structural_beside");
-
-bool eligible_video(const VideoInfo& info, const VideoColour& colour, const std::optional<CropBox>& crop, int width,
-                    int height) {
-    return content_size(info, crop) == std::pair{width, height} && !info.marked_interlaced() && !info.resample_via &&
-           (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
-           (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
-            info.chroma_location == "unspecified") &&
-           (colour.matrix == 9 || colour.matrix == 1 || colour.matrix == 5 || colour.matrix == 6);
-}
 
 }  // namespace
 
@@ -81,7 +66,8 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
     if (pair.range.start > 0 && step_ > 1) {
         throw std::runtime_error("ranged subsampled structural metrics use their own pass");
     }
-    if (width_ % 8 != 0 || height_ % 2 != 0 || height_ < 16) {
+    const Size size{width_, height_};
+    if (!native_structural_size(size)) {
         throw std::runtime_error("picture dimensions require FFmpeg structural path");
     }
     const auto [source_read, distorted_read] = with_shared_colours(pair.source, pair.distorted);
@@ -90,39 +76,22 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
     if (!source_colour || !distorted_colour) {
         throw std::runtime_error("unsupported color tags for structural metrics");
     }
-    if (!eligible_video(pair.source, *source_colour, pair.source_crop, width_, height_) ||
-        !eligible_video(pair.distorted, *distorted_colour, pair.distorted_crop, width_, height_)) {
+    if (!native_structural_video(pair.source, *source_colour, pair.source_crop, size) ||
+        !native_structural_video(pair.distorted, *distorted_colour, pair.distorted_crop, size)) {
         throw std::runtime_error("video format requires standalone structural pass");
     }
-    const auto has = [&](std::string_view key) {
-        return std::ranges::find(work_.keys, key) != work_.keys.end();
-    };
-    const bool any_hdr = has("hdr_psnr") || has("hdr_ssim") || has("hdr_ms_ssim");
-    if (any_hdr && (source_colour->transfer != 16 || distorted_colour->transfer != 16 ||
-                    source_colour->primaries != distorted_colour->primaries ||
-                    (source_colour->primaries != 9 && source_colour->primaries != 12 &&
-                     source_colour->primaries != 1))) {
-        throw std::runtime_error("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
+    if (!pu21_takes(work_.keys, *source_colour, *distorted_colour)) {
+        throw std::runtime_error(pu21_refusal);
     }
 
-    config_ = StructuralOptions{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
-                                has("hdr_ms_ssim"),     source_colour->primaries, source_colour->matrix,
-                                distorted_colour->matrix};
+    config_ = structural_options(work_.keys, *source_colour, *distorted_colour);
     const bool wide = bit_depth_ > 8;
-    const std::size_t y_bytes = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) * (wide ? 2u : 1u);
+    packed_ = PackedFrame(width_, height_, bit_depth_);
     // When downloading directly from a shared stream, size for full 4:2:0 because a sibling
     // scorer (e.g. Vship or chroma PSNR) may have requested chroma planes on the same stream.
-    frame_bytes_ = (in_memory && config_.luma_only()) ? y_bytes : y_bytes + y_bytes / 2u;
+    frame_bytes_ = in_memory && config_.luma_only() ? packed_.luma_bytes() : packed_.bytes();
 
-    layout_[0].wide = wide;
-    layout_[0].full = source_colour->full_range;
-    layout_[0].matrix = source_colour->matrix;
-    layout_[1].wide = wide;
-    layout_[1].full = distorted_colour->full_range;
-    layout_[1].matrix = distorted_colour->matrix;
-    const auto stride = static_cast<std::ptrdiff_t>(static_cast<std::size_t>(width_) * (wide ? 2u : 1u));
-    layout_[0].pitch = {stride, stride / 2, stride / 2};
-    layout_[1].pitch = {stride, stride / 2, stride / 2};
+    pictures_ = {structural_picture(*source_colour, wide), structural_picture(*distorted_colour, wide)};
 
     if (work_.on_gpu) {
         const unsigned depth = wide ? 10u : 8u;
@@ -185,14 +154,7 @@ void StructuralBeside::stop_workers() {
 }
 
 void StructuralBeside::record_score(long long index, const StructuralScores& scores) {
-    std::vector<double> values;
-    values.reserve(work_.keys.size());
-    for (const std::string& key : work_.keys) {
-        values.push_back(key == "3ssim"      ? scores.three
-                         : key == "hdr_psnr" ? scores.psnr
-                         : key == "hdr_ssim" ? scores.ssim
-                                             : scores.multi);
-    }
+    std::vector<double> values = structural_values(work_.keys, scores);
     const std::lock_guard lock(results_mutex_);
     const auto at = static_cast<std::size_t>(index);
     if (by_pair_.size() <= at) {
@@ -201,47 +163,10 @@ void StructuralBeside::record_score(long long index, const StructuralScores& sco
     by_pair_[at] = std::move(values);
 }
 
-void StructuralBeside::pack_planes(const FramePlanes& planes, std::uint8_t* dst) const {
-    const std::size_t elem = bit_depth_ > 8 ? 2u : 1u;
-    const std::size_t y_row = static_cast<std::size_t>(width_) * elem;
-    for (int r = 0; r < height_; ++r) {
-        std::memcpy(dst + static_cast<std::size_t>(r) * y_row,
-                    planes[0].data + static_cast<std::ptrdiff_t>(r) * planes[0].stride, y_row);
-    }
-    if (!config_.luma_only()) {
-        const int cw = width_ / 2, ch = height_ / 2;
-        const std::size_t c_row = static_cast<std::size_t>(cw) * elem;
-        std::uint8_t* u_dst = dst + y_row * static_cast<std::size_t>(height_);
-        std::uint8_t* v_dst = u_dst + c_row * static_cast<std::size_t>(ch);
-        for (int r = 0; r < ch; ++r) {
-            std::memcpy(u_dst + static_cast<std::size_t>(r) * c_row,
-                        planes[1].data + static_cast<std::ptrdiff_t>(r) * planes[1].stride, c_row);
-            std::memcpy(v_dst + static_cast<std::size_t>(r) * c_row,
-                        planes[2].data + static_cast<std::ptrdiff_t>(r) * planes[2].stride, c_row);
-        }
-    }
-}
-
-StructuralYuv StructuralBeside::yuv_of(const std::uint8_t* buf, std::size_t side) const {
-    StructuralYuv frame = layout_[side];
-    const std::size_t y_bytes = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) *
-                                (frame.wide ? 2u : 1u);
-    frame.data[0] = buf;
-    if (!config_.luma_only()) {
-        frame.data[1] = buf + y_bytes;
-        frame.data[2] = buf + y_bytes + y_bytes / 4u;
-    }
-    return frame;
-}
-
-StructuralYuv StructuralBeside::yuv_of(const FramePlanes& planes, std::size_t side) const {
-    StructuralYuv frame = layout_[side];
-    const std::size_t count = config_.luma_only() ? 1u : 3u;
-    for (std::size_t p = 0; p < count; ++p) {
-        frame.data[p] = planes[p].data;
-        frame.pitch[p] = planes[p].stride;
-    }
-    return frame;
+StructuralYuv StructuralBeside::picture_of(std::size_t side, const FramePlanes& planes) const {
+    StructuralYuv picture = pictures_[side];
+    point_at(picture, planes, config_.luma_only());
+    return picture;
 }
 
 void StructuralBeside::worker_loop() {
@@ -253,7 +178,8 @@ void StructuralBeside::worker_loop() {
         }
         try {
             const CpuSlot& slot = slots_[static_cast<std::size_t>(job.slot)];
-            const std::array<StructuralYuv, 2> frames{yuv_of(slot.a.data(), 0), yuv_of(slot.b.data(), 1)};
+            const std::array frames{picture_of(0, packed_.planes(slot.a.data())),
+                                    picture_of(1, packed_.planes(slot.b.data()))};
             const StructuralScores result =
                 structural_yuv420(config_, frames, static_cast<std::size_t>(width_), static_cast<std::size_t>(height_),
                                   scratch);
@@ -268,7 +194,8 @@ void StructuralBeside::worker_loop() {
     }
 }
 
-void StructuralBeside::add_decoded(int source_slot, int test_slot) {
+template <typename Push, typename Fill>
+void StructuralBeside::add_pair(const Push& push, const Fill& fill) {
     if (!active_) {
         return;
     }
@@ -278,66 +205,48 @@ void StructuralBeside::add_decoded(int source_slot, int test_slot) {
     }
     try {
         if (work_.on_gpu) {
-            const std::optional<StructuralScores> result = gpu_->push_planes(source_slot, test_slot);
+            const std::optional<StructuralScores> result = push();
             ++scored_;
             if (result) {
                 record_score(gpu_completed_++, *result);
             }
             return;
         }
-        const int slot_id = free_slots_.get();
-        CpuSlot& slot = slots_[static_cast<std::size_t>(slot_id)];
-        const auto fetch_source = [&] {
-            if (source_->gives_planes()) {
-                pack_planes(source_->slot_planes(source_slot), slot.a.data());
-            } else {
-                source_->download(source_slot, {slot.a.data(), frame_bytes_});
-            }
-        };
-        const auto fetch_test = [&] {
-            if (test_->gives_planes()) {
-                pack_planes(test_->slot_planes(test_slot), slot.b.data());
-            } else {
-                test_->download(test_slot, {slot.b.data(), frame_bytes_});
-            }
-        };
-        if (!source_->gives_planes() && !test_->gives_planes() && copies_at_once(*source_, *test_)) {
-            download_side_.both(fetch_test, fetch_source);
-        } else {
-            fetch_source();
-            fetch_test();
-        }
-        jobs_.put(CpuJob{scored_++, slot_id});
+        const int slot = free_slots_.get();
+        fill(slots_[static_cast<std::size_t>(slot)]);
+        jobs_.put(CpuJob{scored_++, slot});
     } catch (const std::exception& error) {
         fail(error.what());
     }
 }
 
-void StructuralBeside::add_planes(const FramePlanes& source, const FramePlanes& test) {
-    if (!active_) {
-        return;
-    }
-    const long long frame = range_.decode_start + seen_++;
-    if (frame < range_.start || (range_.end && frame >= *range_.end) || (frame - range_.start) % step_ != 0) {
-        return;
-    }
-    try {
-        if (work_.on_gpu) {
-            const std::optional<StructuralScores> result = gpu_->push_yuv(yuv_of(source, 0), yuv_of(test, 1));
-            ++scored_;
-            if (result) {
-                record_score(gpu_completed_++, *result);
-            }
-            return;
+void StructuralBeside::add_decoded(int source_slot, int test_slot) {
+    const auto fetch = [this](GpuFrameStream& decoder, int decoder_slot, std::vector<std::uint8_t>& into) {
+        if (decoder.gives_planes()) {
+            packed_.pack(decoder.slot_planes(decoder_slot), into.data(), config_.luma_only());
+        } else {
+            decoder.download(decoder_slot, {into.data(), frame_bytes_});
         }
-        const int slot_id = free_slots_.get();
-        CpuSlot& slot = slots_[static_cast<std::size_t>(slot_id)];
-        pack_planes(source, slot.a.data());
-        pack_planes(test, slot.b.data());
-        jobs_.put(CpuJob{scored_++, slot_id});
-    } catch (const std::exception& error) {
-        fail(error.what());
-    }
+    };
+    add_pair([&] { return gpu_->push_planes(source_slot, test_slot); },
+             [&](CpuSlot& slot) {
+                 const auto fetch_source = [&] { fetch(*source_, source_slot, slot.a); };
+                 const auto fetch_test = [&] { fetch(*test_, test_slot, slot.b); };
+                 if (!source_->gives_planes() && !test_->gives_planes() && copies_at_once(*source_, *test_)) {
+                     download_side_.both(fetch_test, fetch_source);
+                 } else {
+                     fetch_source();
+                     fetch_test();
+                 }
+             });
+}
+
+void StructuralBeside::add_planes(const FramePlanes& source, const FramePlanes& test) {
+    add_pair([&] { return gpu_->push_yuv(picture_of(0, source), picture_of(1, test)); },
+             [&](CpuSlot& slot) {
+                 packed_.pack(source, slot.a.data(), config_.luma_only());
+                 packed_.pack(test, slot.b.data(), config_.luma_only());
+             });
 }
 
 void StructuralBeside::finish() {
@@ -363,43 +272,11 @@ void StructuralBeside::finish() {
                 std::rethrow_exception(worker_error_);
             }
         }
-        const auto total = static_cast<long long>(by_pair_.size());
-        std::vector<int> frames;
-        std::vector<double> times;
-        std::vector<std::size_t> kept;
-        for (long long index = 0; index < total; ++index) {
-            const long long frame = range_.start + index * step_;
-            if (range_.end && frame >= *range_.end) {
-                break;
-            }
-            frames.push_back(static_cast<int>(frame));
-            times.push_back(static_cast<double>(frame) / std::max(fps_, 1.0));
-            kept.push_back(static_cast<std::size_t>(index));
-        }
-        for (std::size_t position = 0; position < work_.keys.size(); ++position) {
-            const std::string& key = work_.keys[position];
-            std::vector<float> values;
-            values.reserve(kept.size());
-            for (const std::size_t pair : kept) {
-                values.push_back(static_cast<float>(by_pair_[pair][position]));
-            }
-            std::map<std::string, std::string> parameters{
-                {"intermediate", nlohmann::json(key == "3ssim" ? "Y" : "YUV420").dump()},
-                {"coverage_step", std::to_string(step_)},
-                {"color_tags", nlohmann::json(score_identity::cpu_colour_tags).dump()},
-            };
-            const auto version = key == "3ssim" ? "structural-v2" : "structural-v1";
-            MetricProvenance provenance{key,
-                                        version,
-                                        work_.on_gpu ? "gpu" : "cpu",
-                                        work_.on_gpu ? score_identity::structural_gpu(key)
-                                                     : score_identity::structural(key),
-                                        std::move(parameters),
-                                        build_stamp()};
-            mark_range(provenance, range_);
-            work_.output.metrics.add(FrameMetricResult{key, frames, times, std::move(values), std::move(provenance)});
-        }
-        work_.output.compared_frame_count = static_cast<long long>(frames.size()) * step_;
+        FrameRange scored = range_;
+        scored.decode_start = scored.start;  // add_pair kept no frame before the range, nor one after it
+        work_.output.metrics =
+            cpu_results(work_.keys, by_pair_, step_, fps_, false, scored, std::nullopt, work_.on_gpu, true);
+        work_.output.compared_frame_count = static_cast<long long>(by_pair_.size()) * step_;
     } catch (const std::exception& error) {
         fail(error.what());
     }

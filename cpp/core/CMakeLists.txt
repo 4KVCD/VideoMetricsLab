@@ -3,6 +3,7 @@
 add_library(vml_core
     src/structural_beside.cpp
     src/structural_gpu.cpp
+    src/structural_native.cpp
     src/analysis_request.cpp
     src/app_log.cpp
     src/annex_b.cpp

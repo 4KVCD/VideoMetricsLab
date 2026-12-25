@@ -19,6 +19,7 @@
 #include <thread>
 #include <utility>
 
+#include "structural_native.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/build_info.h"
@@ -503,16 +504,9 @@ std::size_t rgb48_bytes(int width, int height) {
 using StructuralSetup = std::shared_future<std::unique_ptr<StructuralGpu>>;
 void keep_structural(ScoreBook& book, const std::vector<std::string>& keys, long long number,
                      const StructuralScores& result) {
-    std::vector<double> values;
-    values.reserve(keys.size());
-    for (const auto& key : keys)
-        values.push_back(key == "3ssim"      ? result.three
-                         : key == "hdr_psnr" ? result.psnr
-                         : key == "hdr_ssim" ? result.ssim
-                                             : result.multi);
     if (!number)
         logger.mark("Structural frame zero scored");
-    book.keep(number, std::move(values));
+    book.keep(number, structural_values(keys, result));
 }
 
 // Configuration for an in-process CPU perceptual scoring pass.
@@ -917,29 +911,18 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
     const auto get = [&](GpuFrameStream& decoder, std::mutex& down_mutex, int slot, StructuralYuv& frame,
                          PinnedBuffer& buf) {
         if (decoder.gives_planes()) {
-            const auto planes = decoder.slot_planes(slot);
-            for (std::size_t p = 0; p < (config.luma_only() ? 1u : 3u); ++p) {
-                frame.data[p] = planes[p].data;
-                frame.pitch[p] = planes[p].stride;
-            }
-        } else {
-            const auto pitch = width * (frame.wide ? 2 : 1);
-            const auto y = pitch * height;
-            const auto bytes = config.luma_only() ? y : y + y / 2;
-            {
-                const std::lock_guard down_lock(down_mutex);
-                buf.ensure(decoder, down_mutex, bytes);
-                decoder.download(slot, {buf.data.get(), bytes});
-                decoder.release(slot);
-            }
-            frame.data[0] = buf.data.get();
-            if (!config.luma_only()) {
-                frame.data[1] = buf.data.get() + y;
-                frame.data[2] = buf.data.get() + y + y / 4;
-            }
-            const auto stride = static_cast<std::ptrdiff_t>(pitch);
-            frame.pitch = {stride, stride / 2, stride / 2};
+            point_at(frame, decoder.slot_planes(slot), config.luma_only());
+            return;
         }
+        const PackedFrame packed(static_cast<int>(width), static_cast<int>(height), frame.wide ? 10 : 8);
+        const std::size_t bytes = config.luma_only() ? packed.luma_bytes() : packed.bytes();
+        {
+            const std::lock_guard down_lock(down_mutex);
+            buf.ensure(decoder, down_mutex, bytes);
+            decoder.download(slot, {buf.data.get(), bytes});
+            decoder.release(slot);
+        }
+        point_at(frame, packed.planes(buf.data.get()), config.luma_only());
     };
     auto run = [&, layout, config]() mutable {
         try {
@@ -1126,26 +1109,17 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     }
     StructuralSetup gpu;
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
-    const auto has = [&](std::string_view key) { return std::ranges::find(keys, key) != keys.end(); };
-    StructuralOptions config{has("3ssim"),           has("hdr_psnr"),         has("hdr_ssim"),
-                             has("hdr_ms_ssim"),     source_colour.primaries, source_colour.matrix,
-                             distorted_colour.matrix};
+    StructuralOptions config = structural_options(keys, source_colour, distorted_colour);
     std::vector<std::vector<double>> by_pair;
     // Consume native decoder planes only when no resampling or geometry change is required.
     // Keep FFmpeg's existing path for other chroma locations and color matrices.
-    const auto eligible = [&](const VideoInfo& info, const VideoColour& color, const std::optional<CropBox>& crop) {
-        return content_size(info, crop) == Size{width, height} && !info.marked_interlaced() && !info.resample_via &&
-               (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
-               (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
-                info.chroma_location == "unspecified") &&
-               (color.matrix == 9 || color.matrix == 1 || color.matrix == 5 || color.matrix == 6);
-    };
     const bool software = borrow && !options.gpu_decode && !options.range_seeks.source &&
                           !options.range_seeks.distorted && !source.scaled_to && !distorted.scaled_to &&
                           !fed_to_ffmpeg(source) && !fed_to_ffmpeg(distorted);
-    if (structural_only && ((gpu_feed.source && gpu_feed.distorted) || software) && width % 8 == 0 && height % 2 == 0 &&
-        height >= 16 && eligible(source, source_colour, source_crop) &&
-        eligible(distorted, distorted_colour, distorted_crop) &&
+    const Size size{width, height};
+    if (structural_only && ((gpu_feed.source && gpu_feed.distorted) || software) && native_structural_size(size) &&
+        native_structural_video(source, source_colour, source_crop, size) &&
+        native_structural_video(distorted, distorted_colour, distorted_crop, size) &&
         (!software || (app_decoders(source, distorted, gpu_feed) &&
                        !packets_repeat_timestamps(request.environment.ffprobe, source, distorted)))) {
         try {
@@ -1182,13 +1156,8 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
             if (borrow) {
                 auto a = open(source, source_crop, *first);
                 auto b = open(distorted, distorted_crop, *second);
-                std::array<StructuralYuv, 2> layout{};
-                layout[0].wide = source.pix_fmt == "yuv420p10le";
-                layout[0].full = source_colour.full_range;
-                layout[0].matrix = source_colour.matrix;
-                layout[1].wide = distorted.pix_fmt == "yuv420p10le";
-                layout[1].full = distorted_colour.full_range;
-                layout[1].matrix = distorted_colour.matrix;
+                const std::array layout{structural_picture(source_colour, source.pix_fmt == "yuv420p10le"),
+                                        structural_picture(distorted_colour, distorted.pix_fmt == "yuv420p10le")};
                 by_pair = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
                                            width, height, workers);
             } else {
@@ -1452,11 +1421,8 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
     common_step(request, keys);  // validate shared subsampling before black-bar detection
     // Validate color tags early before black-bar detection or spawning processes.
     const auto [source, test] = scored_colours(request.source, request.distorted);
-    if (std::ranges::any_of(keys, [](const auto& key) { return key.starts_with("hdr_"); })) {
-        if (source.transfer != 16 || test.transfer != 16 || source.primaries != test.primaries ||
-            (source.primaries != 9 && source.primaries != 12 && source.primaries != 1)) {
-            throw DirectRunError("PU21 requires two PQ videos with matching BT.2020, P3-D65 or BT.709 primaries.");
-        }
+    if (!pu21_takes(keys, source, test)) {
+        throw DirectRunError(pu21_refusal);
     }
     if (!request.options.structural_on_gpu &&
         std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural; })) {

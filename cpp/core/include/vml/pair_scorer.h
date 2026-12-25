@@ -63,6 +63,8 @@ public:
 
     // Total byte size of one packed frame.
     std::size_t bytes() const { return bytes_; }
+    // Byte size of its luma plane alone.
+    std::size_t luma_bytes() const { return offsets_[1]; }
 
     // Luma plane view into `frame`.
     Plane luma(const std::uint8_t* frame) const { return Plane{frame, strides_[0]}; }
@@ -73,9 +75,9 @@ public:
                 Plane{frame + offsets_[2], strides_[2]}};
     }
 
-    // Packs strided `planes` tightly into `frame`.
-    void pack(const FramePlanes& planes, std::uint8_t* frame) const {
-        for (std::size_t plane = 0; plane < planes.size(); ++plane) {
+    // Packs strided `planes` tightly into `frame`, the luma alone where `luma_only`.
+    void pack(const FramePlanes& planes, std::uint8_t* frame, bool luma_only = false) const {
+        for (std::size_t plane = 0; plane < (luma_only ? 1 : planes.size()); ++plane) {
             copy_rows(planes[plane], static_cast<std::size_t>(strides_[plane]), rows_[plane],
                       frame + offsets_[plane], strides_[plane]);
         }
