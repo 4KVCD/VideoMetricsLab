@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabBar>
@@ -30,7 +31,7 @@ namespace {
 
 // The loop's seconds before and after its frame: the spin boxes' limits,
 // to the millisecond. None before or after is the frame alone on that side
-// (loop_restart keeps the loop at least a frame long).
+// (loop_frames keeps the loop at least a frame long).
 constexpr double loop_seconds_minimum = 0.0;
 constexpr double loop_seconds_maximum = 30.0;
 constexpr double default_loop_seconds = 1.0;
@@ -59,28 +60,6 @@ QString widest_digits(QString text, const QFontMetrics& metrics) {
 }
 
 }  // namespace
-
-long long loop_start(long long centre, double before, double fps) {
-    return std::max(0LL, centre - std::llround(before * std::max(0.0, fps)));
-}
-
-std::optional<long long> loop_restart(long long frame, long long centre, double before, double after, double fps,
-                                      long long last) {
-    if (fps <= 0) {
-        return std::nullopt;
-    }
-    const auto [first, end] = loop_frames(centre, before, after, fps, last);
-    return frame > end ? std::optional(first) : std::nullopt;
-}
-
-std::pair<long long, long long> loop_frames(long long centre, double before, double after, double fps,
-                                            long long last) {
-    const long long first = loop_start(centre, before, fps);
-    // At least a frame long, though it may then reach the last frame, where
-    // playback stops (restart_loop_at_end starts it again).
-    const long long end = std::max(first + 1, std::min(centre + std::llround(after * std::max(0.0, fps)), last - 1));
-    return {first, end};
-}
 
 // ------------------------------------------------------------ Export frame as PNG
 
@@ -499,6 +478,10 @@ double FrameComparePanel::loop_fps() const {
     return entry != nullptr ? entry->comparison.fps : 0.0;
 }
 
+LoopSpan FrameComparePanel::loop_span() const {
+    return {loop_before_spin->value(), loop_after_spin->value(), loop_fps(), last_frame()};
+}
+
 void FrameComparePanel::refresh_loop_frames() {
     // The frame boxes show the seconds in the pair's frames, rounded as the
     // loop rounds them (loop_start), and reach as far as the seconds do. A
@@ -532,11 +515,11 @@ void FrameComparePanel::refresh_loop_text() {
     const double fps = loop_fps();
     loop_before_frames_spin->setEnabled(usable && fps > 0);
     loop_after_frames_spin->setEnabled(usable && fps > 0);
-    const QString centre = app::tr("Loop around frame {frame:,}:", {{"frame", loop_centre_}});
+    const QString centre = app::tr("Loop around frame {frame:,}:", {{"frame", loop_.centre()}});
     // Measure the checkbox's full sizeHint with widest_digits once so fractional font metrics
     // don't cause 1 px horizontal jitter as frame numbers change.
     const QString widest = widest_digits(
-        app::tr("Loop around frame {frame:,}:", {{"frame", std::max(loop_centre_, last_frame())}}),
+        app::tr("Loop around frame {frame:,}:", {{"frame", std::max(loop_.centre(), last_frame())}}),
         loop_checkbox->fontMetrics());
     loop_checkbox->setText(widest);
     const int widest_width = loop_checkbox->sizeHint().width();
@@ -544,10 +527,10 @@ void FrameComparePanel::refresh_loop_text() {
     loop_checkbox->setMinimumWidth(widest_width);
     const QString before_tip = app::tr("How far before frame {frame:,} the loop starts. Type seconds or frames: the "
                                        "other follows.",
-                                       {{"frame", loop_centre_}});
+                                       {{"frame", loop_.centre()}});
     const QString after_tip = app::tr("How far after frame {frame:,} the loop ends. Type seconds or frames: the "
                                       "other follows.",
-                                      {{"frame", loop_centre_}});
+                                      {{"frame", loop_.centre()}});
     for (QWidget* widget : std::initializer_list<QWidget*>{loop_before_spin, loop_before_frames_spin}) {
         widget->setToolTip(before_tip);
     }
@@ -559,8 +542,7 @@ void FrameComparePanel::refresh_loop_text() {
         timeline->set_band(std::nullopt);
         return;
     }
-    const auto [first, last] =
-        loop_frames(loop_centre_, loop_before_spin->value(), loop_after_spin->value(), fps, last_frame());
+    const auto [first, last] = loop_.frames(loop_span());
     loop_range_label->setText(
         app::tr("(looping frames {first:,}\xE2\x80\x93{last:,})", {{"first", first}, {"last", last}}));
     // As wide as the widest range the video has, for the same reason.
@@ -574,39 +556,33 @@ void FrameComparePanel::refresh_loop_text() {
 }
 
 void FrameComparePanel::on_loop_toggled(bool on) {
-    loop_jump_pending_ = false;
-    loop_centre_ = frame_;
+    loop_.go_to(frame_);
     refresh_loop_text();
     if (on && current_entry() != nullptr && video_view != nullptr && video_view->playback_requested()) {
         // Playing: the loop starts now, from its beginning.
-        loop_jump_to(loop_start(loop_centre_, loop_before_spin->value(), current_entry()->comparison.fps));
+        loop_jump_to_start();
+    }
+}
+
+void FrameComparePanel::loop_jump_to_start() {
+    if (const std::optional<long long> first = loop_.jump_to_start(loop_span())) {
+        loop_jump_to(*first);
     }
 }
 
 // Playback goes to `frame` for the loop: not a seek of the user's, so the
 // loop keeps its centre.
 void FrameComparePanel::loop_jump_to(long long frame) {
-    const FrameComparisonEntry* entry = current_entry();
-    if (entry == nullptr || video_view == nullptr || entry->comparison.fps <= 0) {
-        return;
-    }
-    loop_jump_pending_ = true;
-    video_view->set_position(static_cast<int>(std::nearbyint(static_cast<double>(frame) / entry->comparison.fps * 1000)));
+    video_view->set_position(static_cast<int>(std::nearbyint(static_cast<double>(frame) / loop_fps() * 1000)));
 }
 
-// Playback showing `frame`: past the loop's end, back to its start. The
-// positions still coming from before a jump back are not acted on twice.
+// Playback showing `frame`: past the loop's end, back to its start.
 void FrameComparePanel::follow_loop(long long frame) {
     if (!loop_checkbox->isChecked() || video_view == nullptr || !video_view->is_playing() ||
         current_entry() == nullptr) {
         return;
     }
-    const std::optional<long long> first = loop_restart(frame, loop_centre_, loop_before_spin->value(),
-                                                        loop_after_spin->value(), current_entry()->comparison.fps,
-                                                        last_frame());
-    if (!first) {
-        loop_jump_pending_ = false;  // the jump back has landed
-    } else if (!loop_jump_pending_) {
+    if (const std::optional<long long> first = loop_.played(frame, loop_span())) {
         loop_jump_to(*first);
     }
 }
@@ -616,21 +592,13 @@ void FrameComparePanel::follow_loop(long long frame) {
 void FrameComparePanel::restart_loop_at_end() {
     // Guard against re-entry: seeking back under FFmpeg playback can synchronously emit stopped
     // while `frame_` is still at the end, which would otherwise recurse infinitely.
-    if (restarting_loop_ || !loop_checkbox->isChecked() || user_paused_ || !on_screen_ || video_view == nullptr ||
-        current_entry() == nullptr) {
+    if (restarting_loop_ || !loop_checkbox->isChecked() || !on_screen_ || video_view == nullptr ||
+        current_entry() == nullptr || !loop_.restarts(frame_, loop_span(), video_view->shown_video_ended())) {
         return;
     }
-    const long long first = loop_start(loop_centre_, loop_before_spin->value(), current_entry()->comparison.fps);
-    // Stopped at the tab's last frame, or where a video shown ended short of its stated length (the loop's end
-    // then past it, follow_loop never jumped back): it played once and stopped. A loop starting at or past
-    // that end would only end again there.
-    if (frame_ < last_frame() && !(video_view->shown_video_ended() && first < frame_)) {
-        return;
-    }
-    restarting_loop_ = true;
-    loop_jump_to(first);
+    const QScopedValueRollback restarting(restarting_loop_, true);
+    loop_jump_to_start();
     video_view->set_playing(true);
-    restarting_loop_ = false;
 }
 
 // ------------------------------------------------------------ the stills

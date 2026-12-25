@@ -21,6 +21,9 @@ add_library(vml_app STATIC
     frame_types.cpp
     cvvdp_display_dialog.cpp
     frame_drag.cpp
+    frame_loop.cpp
+    kept_stills.cpp
+    known_black_bars.cpp
     dev_tools.cpp
     dialogs.cpp
     export_image.cpp

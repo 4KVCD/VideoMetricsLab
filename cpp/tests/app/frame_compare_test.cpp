@@ -132,9 +132,8 @@ protected:
     static std::vector<std::string> kept(const FrameComparePanel& panel) {
         std::vector<std::string> sides;
         for (const FrameSide side : {FrameSide::source, FrameSide::distorted}) {
-            const auto key = panel.cache_key(side);
-            if (std::any_of(panel.cache_.begin(), panel.cache_.end(),
-                            [&key](const auto& item) { return key && item.first == *key; })) {
+            const auto key = panel.still_key(side);
+            if (key && panel.stills_.find(*key) != nullptr) {
                 sides.push_back(side == FrameSide::source ? "source" : "distorted");
             }
         }
@@ -149,11 +148,11 @@ protected:
     // one (the test's files are not there to detect from): its token.
     static CancelToken detecting(FrameComparePanel& panel, const FrameComparisonEntry& pair) {
         CancelToken cancel;
-        panel.crop_detections_.insert_or_assign(panel.pair_key(pair), FrameComparePanel::CropDetection{cancel, 0});
+        panel.black_bars_.started(panel.pair_key(pair), panel.black_bars_.new_detection(), cancel);
         return cancel;
     }
     static bool under_way(const FrameComparePanel& panel, const FrameComparisonEntry& pair) {
-        return panel.crop_detections_.contains(panel.pair_key(pair));
+        return panel.black_bars_.detecting(panel.pair_key(pair));
     }
 };
 

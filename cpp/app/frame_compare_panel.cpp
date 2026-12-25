@@ -70,8 +70,6 @@ const char* const nothing_to_compare = N_("Select a source video and add a test 
 
 // Still-frame cache caps: at most this many frames, and while holding more than
 // two frames, at most this many bytes.
-constexpr std::size_t cache_limit = 12;
-constexpr qsizetype cache_byte_limit = 192LL * 1024 * 1024;
 
 // How long the tab can remain hidden before hideEvent releases all held
 // resources (decoders, frames, presenter, audio, cached stills, and the GPU
@@ -741,7 +739,7 @@ void FrameComparePanel::make_timers() {
     // Treat app hide like an explicit pause so Loop does not auto-resume it.
     app_hide_watch_ = std::make_unique<AppHideWatch>([this] {
         if (video_view != nullptr && video_view->playback_requested()) {
-            user_paused_ = true;
+            loop_.set_paused_by_user(true);
             video_view->set_playing(false);
         }
     });
@@ -774,7 +772,7 @@ void FrameComparePanel::release_held() {
         }
         // Drop cached stills and the displayed image (~33 MB each at 4K) so they
         // are re-extracted on return, while preserving any status message.
-        cache_.clear();
+        stills_.forget_images();
         if (!viewer->image().isNull()) {
             viewer->set_message(QString());
         }
@@ -818,7 +816,7 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
     ++generation_;
     cancel_frame_extracts();
     // Clear previous frame-extraction errors so files that returned are retried.
-    errors_.clear();
+    stills_.forget_errors();
 
     std::size_t current = 0;
     for (std::size_t index = 0; index < entries_.size(); ++index) {
@@ -888,7 +886,7 @@ void FrameComparePanel::apply_last_frame() {
     const long long maximum = tab_last_frame(current_entry());
     frame_ = std::min(frame_, maximum);
     // Clamp the loop center too so the loop row never references a frame past the end.
-    loop_centre_ = std::min(loop_centre_, maximum);
+    loop_.keep_within(maximum);
     set_ranges(maximum);
     sync_seek_widgets();  // Frame may have been clamped to the shorter video's end.
 }
@@ -906,8 +904,7 @@ void FrameComparePanel::set_frame(long long frame) {
     frame_ = bounded;
     if (!syncing_video_position_) {
         // User-initiated seek: re-center the loop around this frame.
-        loop_centre_ = frame_;
-        loop_jump_pending_ = false;
+        loop_.go_to(frame_);
         refresh_loop_text();
     }
     sync_seek_widgets();
@@ -945,8 +942,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
     }
     // Set the target frame before loading so stills/playback start there directly.
     frame_ = frame;
-    loop_centre_ = frame;
-    loop_jump_pending_ = false;
+    loop_.go_to(frame);
     refresh_loop_text();
     sync_seek_widgets();
     if (on_screen_) {
@@ -1001,7 +997,7 @@ void FrameComparePanel::cancel() {
     seek_timer_->stop();
     ++generation_;
     cancel_frame_extracts();
-    cancel_crop_detections();
+    black_bars_.cancel_detections();
     if (still_save_) {
         still_save_->cancel();
     }
@@ -1081,7 +1077,7 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     display_retried_ = false;
     ++generation_;
     cancel_frame_extracts();
-    cancel_crop_detections();
+    black_bars_.cancel_detections();
     // Mark off-screen before pausing so a Loop-enabled pause at the final frame
     // does not trigger restart_loop_at_end() on a hidden tab.
     on_screen_ = false;
@@ -1528,10 +1524,10 @@ void FrameComparePanel::on_play_clicked() {
                    std::string("Video Compare: ") + (play ? "Play" : "Pause") + " pressed (playing asked for: " +
                        (view.playback_requested() ? "yes" : "no") + ", playing: " +
                        (view.is_playing() ? "yes" : "no") + ", at frame " + std::to_string(frame_) + ")");
-    user_paused_ = !play;
-    if (play && loop_checkbox->isChecked() && frame_ == loop_centre_ && entry->comparison.fps > 0) {
+    loop_.set_paused_by_user(!play);
+    if (play && loop_checkbox->isChecked() && frame_ == loop_.centre()) {
         // Starting playback right on the loop center: jump to loop start first.
-        loop_jump_to(loop_start(loop_centre_, loop_before_spin->value(), entry->comparison.fps));
+        loop_jump_to_start();
     }
     view.set_playing(play);
 }
@@ -1844,7 +1840,7 @@ void FrameComparePanel::update_frame_line() {
     }
     if (comparison.auto_crop_pending) {
         // Warn explicitly while auto-crop is pending so uncropped frames are not mistaken for cropped ones.
-        parts.append((crop_detections_.contains(pair_key(*entry))
+        parts.append((black_bars_.detecting(pair_key(*entry))
                           ? app::tr("detecting black bars\xE2\x80\xA6")
                           : app::tr("black bars not detected yet \xE2\x80\x94 shown uncropped"))
                          .toHtmlEscaped());
@@ -2026,7 +2022,7 @@ void FrameComparePanel::update_color_status() {
 
 // ------------------------------------------------------------------ Still decoding
 
-std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSide side) const {
+std::optional<StillKey> FrameComparePanel::still_key(FrameSide side) const {
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr) {
         return std::nullopt;
@@ -2035,7 +2031,7 @@ std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSid
     const PreviewColorSettings colors = color_settings();
     const VideoInfo& info = frame_video_info(comparison, side);
     // Key by the video's own aligned frame index so changing lead-in offsets invalidates the cache.
-    return CacheKey{entry->identity,
+    return StillKey{entry->identity,
                     std::max(0LL, video_frame(comparison, side, frame_)),
                     static_cast<int>(side),
                     platform::path_text(info.path),
@@ -2047,13 +2043,8 @@ std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSid
 }
 
 const QImage* FrameComparePanel::current_image() const {
-    const std::optional<CacheKey> key = cache_key(shown_side());
-    if (!key) {
-        return nullptr;
-    }
-    const auto found =
-        std::find_if(cache_.begin(), cache_.end(), [&key](const auto& item) { return item.first == *key; });
-    return found == cache_.end() ? nullptr : &found->second;
+    const std::optional<StillKey> key = still_key(shown_side());
+    return key ? stills_.find(*key) : nullptr;
 }
 
 void FrameComparePanel::show_or_request() {
@@ -2080,12 +2071,12 @@ void FrameComparePanel::show_or_request() {
         }
     }
     ensure_auto_crop(entry);
-    const std::optional<CacheKey> key = cache_key(shown_side());
+    const std::optional<StillKey> key = still_key(shown_side());
     if (key) {
         if (show_kept_frame(*key)) {
             return;
         }
-        if (!errors_.contains(*key)) {
+        if (stills_.error(*key) == nullptr) {
             // Omit the key guide on transient loading messages so it does not flash between frames.
             viewer->set_message(shown_side() == FrameSide::source
                                     ? app::tr("Loading source frame {frame:,}\xE2\x80\xA6", {{"frame", frame_}})
@@ -2096,18 +2087,14 @@ void FrameComparePanel::show_or_request() {
     seek_timer_->start();
 }
 
-bool FrameComparePanel::show_kept_frame(const CacheKey& key) {
+bool FrameComparePanel::show_kept_frame(const StillKey& key) {
     // Displays the cached frame (promoting it to MRU) or cached error for key; returns true if an image was shown.
-    const auto found = std::find_if(cache_.begin(), cache_.end(), [&key](const auto& item) { return item.first == key; });
-    if (found != cache_.end()) {
-        std::pair<CacheKey, QImage> item = *found;  // Promote to most recently used.
-        cache_.erase(found);
-        cache_.push_back(std::move(item));
-        viewer->set_image(cache_.back().second);
+    if (const QImage* image = stills_.use(key)) {
+        viewer->set_image(*image);
         return true;
     }
-    if (const auto error = errors_.find(key); error != errors_.end()) {
-        viewer->set_message(app::tr("Could not load frame:\n{error}", {{"error", tr_message(error->second)}}));
+    if (const QString* error = stills_.error(key)) {
+        viewer->set_message(app::tr("Could not load frame:\n{error}", {{"error", tr_message(*error)}}));
     }
     return false;
 }
@@ -2127,10 +2114,8 @@ void FrameComparePanel::request_current_frames() {
     const FrameSide preferred = shown_side();
     for (const FrameSide side :
          {preferred, preferred == FrameSide::source ? FrameSide::distorted : FrameSide::source}) {
-        const std::optional<CacheKey> key = cache_key(side);
-        const bool cached =
-            std::any_of(cache_.begin(), cache_.end(), [&key](const auto& item) { return item.first == *key; });
-        if (!cached && !errors_.contains(*key)) {
+        const std::optional<StillKey> key = still_key(side);
+        if (stills_.find(*key) == nullptr && stills_.error(*key) == nullptr) {
             sides.push_back(side);
         }
     }
@@ -2141,7 +2126,7 @@ void FrameComparePanel::request_current_frames() {
     if (sides.front() != preferred) {
         // The visible side is already cached (only the hidden side needs extraction):
         // show it now so the previous frame does not remain under the new frame's label.
-        show_kept_frame(*cache_key(preferred));
+        show_kept_frame(*still_key(preferred));
     }
     cancel_frame_extracts();
     // `this` is only dereferenced in callbacks posted to the UI thread via tasks_,
@@ -2161,13 +2146,13 @@ FrameComparisonEntry FrameComparePanel::apply_auto_crop(const FrameComparisonEnt
     if (!entry.comparison.auto_crop_pending) {
         return entry;
     }
-    const auto found = auto_crops_.find(pair_key(entry));
-    if (found == auto_crops_.end()) {
+    const DetectedCrops* crops = black_bars_.compared(pair_key(entry));
+    if (crops == nullptr) {
         return entry;
     }
     FrameComparisonEntry cropped = entry;
-    cropped.comparison.source_crop = found->second.source;
-    cropped.comparison.distorted_crop = found->second.distorted;
+    cropped.comparison.source_crop = crops->source;
+    cropped.comparison.distorted_crop = crops->distorted;
     cropped.comparison.auto_crop_pending = false;
     return cropped;
 }
@@ -2177,16 +2162,16 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     // in flight. Cancels detections for other pairs so rapid stepping does not
     // saturate the task pool with stale work.
     if (entry == nullptr) {
-        cancel_crop_detections();
+        black_bars_.cancel_detections();
         return;
     }
     const PairKey key = pair_key(*entry);
-    cancel_crop_detections(key);
+    black_bars_.cancel_detections(key);
     if (!entry->comparison.auto_crop_pending) {
         return;
     }
     const std::string identity = entry->identity;
-    if (auto_crops_.contains(key)) {
+    if (black_bars_.compared(key) != nullptr) {
         // Normally applied in set_runs(), but the entry may have been replaced while a result arrived.
         for (FrameComparisonEntry& current : entries_) {
             if (current.identity == identity) {
@@ -2196,7 +2181,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
         }
         return;
     }
-    if (crop_detections_.contains(key)) {
+    if (black_bars_.detecting(key)) {
         return;
     }
     const VideoInfo source = entry->comparison.source_info;
@@ -2204,24 +2189,21 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     if (!found_(source.path) || !found_(distorted.path)) {
         return;
     }
-    const auto known = [this](const std::string& file) -> CropDetectJob::Known {
-        const auto found = auto_crop_files_.find(file);
-        return found == auto_crop_files_.end() ? CropDetectJob::Known() : CropDetectJob::Known(found->second);
-    };
-    const CropDetectJob::Known source_crop = known(key.source_file);
-    const CropDetectJob::Known distorted_crop = known(key.distorted_file);
+    const KnownBlackBars::OfFile source_crop = black_bars_.of_file(key.source_file);
+    const KnownBlackBars::OfFile distorted_crop = black_bars_.of_file(key.distorted_file);
     // Both per-file crops are cached: resolve compared crops synchronously unless
     // picture decoding is required (in which case run on the worker pool).
     if (source_crop && distorted_crop &&
         !crops_need_pictures(crop_mode(key.test_full_frame), source, distorted, *source_crop, *distorted_crop)) {
-        auto_crops_[key] = compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame);
+        black_bars_.set_compared(
+            key, compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame));
         for (FrameComparisonEntry& current : entries_) {
             current = apply_auto_crop(current);
         }
         update_labels();
         return;
     }
-    const std::uint64_t number = next_crop_detection_++;
+    const std::uint64_t number = black_bars_.new_detection();
     CancelToken cancel = tasks_.run(
         pool_, TaskPool::When::later,
         [this, key,
@@ -2229,17 +2211,12 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
             const BackgroundTasks::Post& post, const CancelToken& cancel) {
             detect_crops(key, job, this, post, cancel);
         },
-        [this, key, number] {
-            const auto found = crop_detections_.find(key);
-            if (found != crop_detections_.end() && found->second.number == number) {
-                crop_detections_.erase(found);
-            }
-        });
-    crop_detections_.insert_or_assign(key, CropDetection{std::move(cancel), number});
+        [this, key, number] { black_bars_.ended(key, number); });
+    black_bars_.started(key, number, std::move(cancel));
     update_labels();
 }
 
-FrameComparePanel::PairKey FrameComparePanel::pair_key(const FrameComparisonEntry& entry) const {
+PairKey FrameComparePanel::pair_key(const FrameComparisonEntry& entry) const {
     return {entry.identity, file_checks_.facts(entry.comparison.source_info.path).identity,
             file_checks_.facts(entry.comparison.distorted_info.path).identity, entry.comparison.test_full_frame};
 }
@@ -2315,9 +2292,9 @@ void FrameComparePanel::missing_files_looked_at() {
 void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& source, const VideoInfo& distorted,
                                            const DetectedCrops& files, const std::optional<DetectedCrops>& compared) {
     // Caches per-file and compared crop boxes, and reloads the pair if it is still active.
-    auto_crop_files_[key.source_file] = files.source;
-    auto_crop_files_[key.distorted_file] = files.distorted;
-    auto_crops_[key] = compared ? *compared : compared_crops(source, distorted, files, key.test_full_frame);
+    black_bars_.set_files(key, files);
+    black_bars_.set_compared(key, compared ? *compared
+                                           : compared_crops(source, distorted, files, key.test_full_frame));
     std::optional<FrameComparison> previous;
     for (FrameComparisonEntry& entry : entries_) {
         if (pair_key(entry) == key) {
@@ -2345,18 +2322,6 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
     }
 }
 
-void FrameComparePanel::cancel_crop_detections(const std::optional<PairKey>& keep) {
-    // Erase cancelled entries so returning to a pair restarts detection instead
-    // of leaving it stuck on "detecting black bars".
-    std::erase_if(crop_detections_, [&keep](auto& item) {
-        if (keep && item.first == *keep) {
-            return false;
-        }
-        item.second.cancel.cancel();
-        return true;
-    });
-}
-
 void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& image) {
     // Caches an extracted still frame and displays it if it belongs to the active side.
     if (generation != generation_) {
@@ -2366,22 +2331,11 @@ void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& i
         on_frame_failed(generation, side, app::tr("FFmpeg returned an unreadable image."));
         return;
     }
-    const std::optional<CacheKey> key = cache_key(static_cast<FrameSide>(side));
+    const std::optional<StillKey> key = still_key(static_cast<FrameSide>(side));
     if (!key) {
         return;
     }
-    std::erase_if(cache_, [&key](const auto& item) { return item.first == *key; });
-    cache_.emplace_back(*key, image);
-    const auto bytes = [this] {
-        qsizetype total = 0;
-        for (const auto& [kept_key, kept] : cache_) {
-            total += kept.sizeInBytes();
-        }
-        return total;
-    };
-    while (cache_.size() > cache_limit || (cache_.size() > 2 && bytes() > cache_byte_limit)) {
-        cache_.pop_front();
-    }
+    stills_.keep(*key, image);
     if (static_cast<FrameSide>(side) == shown_side()) {
         viewer->set_image(image);
     }
@@ -2392,8 +2346,8 @@ void FrameComparePanel::on_frame_failed(int generation, int side, const QString&
     if (generation != generation_) {
         return;
     }
-    if (const std::optional<CacheKey> key = cache_key(static_cast<FrameSide>(side))) {
-        errors_[*key] = error;
+    if (const std::optional<StillKey> key = still_key(static_cast<FrameSide>(side))) {
+        stills_.fail(*key, error);
     }
     if (static_cast<FrameSide>(side) == shown_side()) {
         viewer->set_message(app::tr("Could not load frame:\n{error}", {{"error", tr_message(error)}}));

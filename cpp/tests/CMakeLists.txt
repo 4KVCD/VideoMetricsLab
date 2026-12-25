@@ -205,6 +205,7 @@ if(TARGET vml_app)
         app/film_grain_control_test.cpp
         app/focus_stays_near_test.cpp
         app/frame_drag_test.cpp
+        app/video_compare_state_test.cpp
         app/cvvdp_display_dialog_test.cpp
         app/resample_target_dialog_test.cpp
         app/relocate_dialog_test.cpp

@@ -14,9 +14,7 @@
 #include <QTimer>
 #include <QWidget>
 
-#include <compare>  // IWYU pragma: keep (the defaulted operator<=> below names nothing from it)
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -33,6 +31,9 @@
 #include "display_hdr.h"
 #include "file_checks.h"
 #include "frame_drag.h"
+#include "frame_loop.h"
+#include "kept_stills.h"
+#include "known_black_bars.h"
 #include "playback_status.h"
 #include "tab_widgets.h"
 #include "video_names.h"
@@ -83,13 +84,6 @@ struct FrameComparisonEntry {
 // Parses seconds, M:SS, or H:MM:SS(.sss) into seconds; throws std::invalid_argument on invalid text.
 double parse_timestamp(const QString& value);
 
-// Loop range helpers around `centre` (clamped to [0, last - 1], minimum length 1 frame).
-long long loop_start(long long centre, double before, double fps);
-std::optional<long long> loop_restart(long long frame, long long centre, double before, double after, double fps,
-                                      long long last);
-std::pair<long long, long long> loop_frames(long long centre, double before, double after, double fps,
-                                            long long last);
-
 // Still-frame viewer supporting shared Zoom, mouse pan, and empty/status message overlays.
 class FrameView : public QWidget {
     Q_OBJECT
@@ -134,20 +128,13 @@ struct FrameExtractJob {
     PreviewColorSettings colors;
 };
 
-// Detected black-bar crop boxes for a pair (std::nullopt = no crop).
-struct DetectedCrops {
-    std::optional<CropBox> source;
-    std::optional<CropBox> distorted;
-};
-
 // Background black-bar detection job for a pair's uncached sides.
 struct CropDetectJob {
-    using Known = std::optional<std::optional<CropBox>>;  // Outer nullopt = not yet detected
     std::string ffmpeg;
     VideoInfo source;
     VideoInfo distorted;
-    Known known_source;
-    Known known_distorted;
+    KnownBlackBars::OfFile known_source;
+    KnownBlackBars::OfFile known_distorted;
     bool test_full_frame;
 };
 
@@ -364,32 +351,6 @@ protected:
 private:
     friend class FramePanelTest;  // the panel's tests (tests/app)
 
-    // A frame kept: whose, which, and what it is made from. A pair keeps its
-    // identity while what its frames are made from changes (its black bars
-    // found, its scaling edited, another reference chosen), and a frame kept
-    // from before must not stand for the new one.
-    struct CacheKey {
-        std::string identity;  // the pair's
-        long long frame = 0;
-        int side = 0;
-        std::string file;      // the side's video
-        std::string timing;    // where its frames start, and the frame rate
-        std::string colours;   // PreviewColorSettings::cache_token
-        std::string filters;   // the crops, the scaling, the tone mapping
-        std::string grain;     // what its film grain depends on (still_grain)
-        auto operator<=>(const CacheKey&) const = default;
-    };
-    // A pair's key for its black bars: the pair, and its two files (each
-    // one's path, size and time). A pair keeps its identity when another
-    // reference is chosen, and the bars found against the old one are not
-    // the new one's.
-    struct PairKey {
-        std::string identity;
-        std::string source_file;
-        std::string distorted_file;
-        bool test_full_frame = false;  // FrameComparison::test_full_frame: the compared boxes differ
-        auto operator<=>(const PairKey&) const = default;
-    };
     // Its files' identities from file_checks_.
     PairKey pair_key(const FrameComparisonEntry& entry) const;
     // FileChecks' reread of `path`, on the pool.
@@ -421,6 +382,8 @@ private:
     void show_worst_tips();
     // The pair shown's frame rate, 0 with none (the loop's frame boxes).
     double loop_fps() const;
+    // The Loop row's seconds, for the pair shown.
+    LoopSpan loop_span() const;
     // The loop's frame boxes from its seconds, at the pair shown's frame
     // rate; empty and unusable where it has none.
     // The tab's last frame with `shown` the pair shown (tab_last_frame), and
@@ -433,6 +396,7 @@ private:
     // Loop is ticked.
     void refresh_loop_text();
     void on_loop_toggled(bool on);
+    void loop_jump_to_start();
     void loop_jump_to(long long frame);
     void follow_loop(long long frame);
     void restart_loop_at_end();
@@ -464,11 +428,11 @@ private:
     PreviewColorSettings color_settings() const;
     bool refresh_display_hdr();
     void on_display_maybe_changed();
-    std::optional<CacheKey> cache_key(FrameSide side) const;
+    std::optional<StillKey> still_key(FrameSide side) const;
     const QImage* current_image() const;
     void show_or_request();
     void request_current_frames();
-    bool show_kept_frame(const CacheKey& key);
+    bool show_kept_frame(const StillKey& key);
     void show_chosen_video();
     FrameComparisonEntry apply_auto_crop(const FrameComparisonEntry& entry) const;
     void ensure_auto_crop(const FrameComparisonEntry* entry);
@@ -479,8 +443,6 @@ private:
     void on_frame_ready(int generation, int side, const QImage& image);
     void on_frame_failed(int generation, int side, const QString& error);
     void cancel_frame_extracts();
-    // Every black-bar detection under way cancelled, but `keep`'s.
-    void cancel_crop_detections(const std::optional<PairKey>& keep = std::nullopt);
     // The tasks' work, on a pool thread: each tells `panel` through `post`.
     static void extract_frames(const FrameExtractJob& job, FrameComparePanel* panel, const BackgroundTasks::Post& post,
                                const CancelToken& cancel);
@@ -525,19 +487,7 @@ private:
     bool showing_source_ = false;
     int generation_ = 0;
     CancelToken frame_extract_;  // the frames asked for last: those before were cancelled
-    // Black-bar detections under way, by pair, each with its number: one
-    // cancelled no longer counts, so a pair shown again detects anew.
-    struct CropDetection {
-        CancelToken cancel;
-        std::uint64_t number = 0;
-    };
-    std::map<PairKey, CropDetection> crop_detections_;
-    std::uint64_t next_crop_detection_ = 0;
-    // Black bars found. By pair: the boxes compared, the picture both files
-    // show. By file (path, size and time): the file's own bars, so that
-    // another pair with the same file does not detect them again.
-    std::map<PairKey, DetectedCrops> auto_crops_;
-    std::map<std::string, std::optional<CropBox>> auto_crop_files_;
+    KnownBlackBars black_bars_;
     bool window_filters_installed_ = false;
     // Hold to see the source's key watched on the application while it is held (watch_source_hold).
     QObject* source_hold_watch_ = nullptr;
@@ -550,9 +500,7 @@ private:
     // before the timers it starts.
     std::unique_ptr<DisplayWatch> display_watch_;
     std::unique_ptr<AppHideWatch> app_hide_watch_;
-    // The frames extracted, oldest first, and why some could not be.
-    std::deque<std::pair<CacheKey, QImage>> cache_;
-    std::map<CacheKey, QString> errors_;
+    KeptStills stills_;
     Zoom zoom_;
     QStackedWidget* content_stack_ = nullptr;
     QTimer* seek_timer_ = nullptr;
@@ -591,14 +539,9 @@ private:
     QString unplayable_;
     QPointer<TextPanel> advanced_info_panel_;
     WorstStepper stepper_;  // what Previous / Next worst step through
-    // The loop: the frame it is around (the one the user last went to), a
-    // jump back made whose position has not come yet, and whether the last
-    // pause was the user's (not playback's own stop at the end).
-    long long loop_centre_ = 0;
-    bool loop_jump_pending_ = false;
+    FrameLoop loop_;
     // restart_loop_at_end is under way (it is not entered again).
     bool restarting_loop_ = false;
-    bool user_paused_ = false;
     std::optional<CancelToken> still_save_;  // the stills being saved, if any
     // What is known of the pairs' files (whether each is there, its identity),
     // and its answer to whether a file is there, for playback.
