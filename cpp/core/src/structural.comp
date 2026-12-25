@@ -36,13 +36,13 @@ int sampleAt(uint base,uint i,bool wide) {
 }
 // A luma sample as 0 to 255. Several programs calculate it, and compilers may round
 // a division or fused operations differently in each: so one multiplication, by a
-// constant folded when the shader is compiled, and precise.
+// constant folded when the shader is compiled. It rounds once and leaves nothing to
+// fuse. Not precise: MoltenVK makes precise operations function calls (3-SSIM -12 %).
 float luma(uint base,uint i,uint fmt) {
     bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
     int black=full?0:(wide?64:16);
     float scale=fmt==7?255./65535.:(full?(wide?255./1023.:1.):(wide?255./876.:255./219.));
-    precise float level=clamp(float(sampleAt(base,i,wide)-black)*scale,0.,255.);
-    return level;
+    return clamp(float(sampleAt(base,i,wide)-black)*scale,0.,255.);
 }
 vec3 planarRgb(uint i,uint base,uint fmt,ivec4 coeff,ivec2 uv) {
     bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
