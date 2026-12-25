@@ -37,7 +37,7 @@ TEST(GpuShare, SharedWorkIsCountedOnce) {
     EXPECT_EQ(at_4k(false, {"vmaf", "psnr", "ssim"}).weight, 25);
     EXPECT_EQ(at_4k(false, {"psnr", "psnr_yuv", "psnr_yuv_mse"}).weight, 3);
     EXPECT_EQ(at_4k(false, {"ssim", "ssim_yuv"}).weight, 5);
-    EXPECT_EQ(at_4k(false, {"xpsnr", "psnr_hvs"}).weight, 25);
+    EXPECT_EQ(at_4k(false, {"xpsnr", "psnr_hvs"}).weight, 13);
     EXPECT_EQ(at_4k(false, {"3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}).weight, 40);
 }
 
@@ -344,6 +344,10 @@ TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     EXPECT_EQ(joined[0].gpu_planned, engine.metric_keys);
     EXPECT_EQ(joined[1].stands_by_for, engine.metric_keys);
     EXPECT_FALSE(share_vmafs_pass(without_vship, true, false, 1920, 1080, true, false)[1].stands_by());
+    // Integrated/serial GPUs (can_share=false) still merge the Vulkan engine lane into VMAF's pass.
+    const auto serial_joined = share_vmafs_pass(without_vship, false, false, 1920, 1080, true, true);
+    EXPECT_EQ(serial_joined[0].gpu_planned, engine.metric_keys);
+    EXPECT_EQ(serial_joined[1].stands_by_for, engine.metric_keys);
 }
 
 TEST(GpuShare, VshipsMetricsJoinVmafsTaskWhereItsPassCanScoreThem) {

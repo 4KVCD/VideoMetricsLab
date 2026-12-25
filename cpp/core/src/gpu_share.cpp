@@ -46,7 +46,7 @@ constexpr MetricCost metric_costs[] = {
     {"ssim", 3, 10},
     {"ssim_yuv", 5, 30},
     {"xpsnr", 5, 40},  // +2 device-local previous luma buffers (32 MB at 4K 10-bit).
-    {"psnr_hvs", 20, 30},
+    {"psnr_hvs", 8, 30},
     {"ms_ssim", 20, 0},
     {"ms_ssim_yuv", 30, 70},  // Includes MS-SSIM Y.
     {"cambi", 25, 50},  // Weighted at 25 (actual GPU time ~15) because running it with MS-SSIM YUV beside SSIMULACRA2 slowed 4K.
