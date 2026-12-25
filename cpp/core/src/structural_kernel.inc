@@ -363,6 +363,9 @@ VML_INLINE F fmadd_f(F a, F b, F c) {
 #elif VML_WIDTH == 64
     return reinterpret_cast<F>(
         _mm512_fmadd_ps(reinterpret_cast<__m512>(a), reinterpret_cast<__m512>(b), reinterpret_cast<__m512>(c)));
+#elif VML_WIDTH == 16 && defined(__aarch64__)
+    return reinterpret_cast<F>(vfmaq_f32(reinterpret_cast<float32x4_t>(c), reinterpret_cast<float32x4_t>(a),
+                                         reinterpret_cast<float32x4_t>(b)));
 #else
     return a * b + c;
 #endif
@@ -385,6 +388,9 @@ VML_INLINE D fmadd_d(D a, D b, D c) {
 #elif VML_WIDTH == 64
     return reinterpret_cast<D>(
         _mm512_fmadd_pd(reinterpret_cast<__m512d>(a), reinterpret_cast<__m512d>(b), reinterpret_cast<__m512d>(c)));
+#elif VML_WIDTH == 16 && defined(__aarch64__)
+    return reinterpret_cast<D>(vfmaq_f64(reinterpret_cast<float64x2_t>(c), reinterpret_cast<float64x2_t>(a),
+                                         reinterpret_cast<float64x2_t>(b)));
 #else
     return a * b + c;
 #endif
