@@ -82,9 +82,9 @@ public:
 private:
     // Runtime state for a single task.
     struct TaskState {
-        // Completed result (either non-perceptual or perceptual).
+        // Completed or in-progress partial result (uniform across FFmpeg, GPU, and perceptual tasks).
         std::optional<ComparisonResult> result;
-        std::optional<PerceptualTaskOutput> perceptual;
+        bool complete = false;     // True once the task finished without throwing (distinct from partial pass results).
         std::exception_ptr error;  // Set on failure or cancellation.
         long long counted = 0;     // Cumulative frames reported across continuous passes.
         bool counts = false;       // True once at least one progress tick arrived since start/reset.
@@ -105,7 +105,7 @@ private:
         PassClock pass_clock;
         bool pass_gave_scores = false;  // True if the active pass emitted partial scores (report_pass).
 
-        bool finished() const { return result.has_value() || perceptual.has_value(); }
+        bool finished() const { return complete; }
     };
 
     // Human-readable task name for logs (e.g. "GPU metrics (SSIMULACRA2, CVVDP)").
@@ -118,13 +118,12 @@ private:
     std::optional<FramesShort> check_frame_pairing();
     std::optional<long long> rate_of_the_part();
     ComparisonResult execute_task(std::size_t task);
-    PerceptualTaskOutput execute_perceptual(std::size_t task);
     // Returns an earlier perceptual task's ComparisonCutShortError so sibling perceptual tasks fail fast.
     std::exception_ptr cut_short_before(std::size_t task) const;
     void report_progress(std::size_t task, long long current, long long total);
     void report_status(std::size_t task, const RunStatus& status);
     // Records an intermediate GPU pass output and emits updated partial results.
-    void report_pass(std::size_t task, const PerceptualTaskOutput& output);
+    void report_pass(std::size_t task, const ComparisonResult& output);
     // Discards and withdraws intermediate pass scores before restarting `task`.
     void drop_pass_scores(std::size_t task);
     // Returns tasks whose scores may be tainted by distrusted GPU decoding or mismatched black bars (mutex_ held).
@@ -173,7 +172,7 @@ private:
     std::pair<std::string, std::string> why_failed(std::size_t task) const;
     // True if `task` or any of its passes produced a score for `key`.
     bool scored(std::size_t task, const std::string& key) const;
-    std::optional<PerceptualTaskOutput> perceptual_so_far() const;
+    ComparisonResult comparison_from_perceptual(const PerceptualTaskOutput& output) const;
     std::optional<ComparisonResult> merged() const;
     bool saved_scores_fit() const;
     bool task_calculates(const std::string& key) const;
@@ -188,11 +187,10 @@ private:
     // Helpers for finish() (mutex_ held).
     // Returns failed task indices excluding those stopped by run-wide cancellation.
     std::vector<std::size_t> failures_to_report(bool cancelled) const;
-    // Collects per-metric failures from completed tasks and mismatched cached scores.
-    PerceptualFailures metric_failures(const std::optional<PerceptualTaskOutput>& perceptual) const;
+    // Collects per-metric failures from completed/partial tasks and mismatched cached scores.
+    PerceptualFailures metric_failures() const;
     // Builds the final ComparisonResult with pairing and part-bitrate metadata, or nullopt if cancelled with no scores.
-    std::optional<ComparisonResult> result_of(bool cancelled, bool perceptual_scored,
-                                              const std::optional<FramesShort>& frames_short,
+    std::optional<ComparisonResult> result_of(bool cancelled, const std::optional<FramesShort>& frames_short,
                                               std::optional<long long> part_rate) const;
     void log_pairing(const FramesShort& frames_short) const;
     // Records failures for YUV metrics that could not be combined due to mismatched frame sets.
@@ -232,8 +230,6 @@ private:
     StateWriter video_;
     bool state_fault_logged_ = false;
     VideoProgress progress_;
-    // Completed GPU perceptual pass outputs while their parent task is still running.
-    std::vector<std::pair<std::size_t, PerceptualTaskOutput>> pass_outputs_;
     std::vector<std::size_t> failed_;  // Failed task indices in failure order.
     std::size_t finished_tasks_ = 0;
     std::vector<std::size_t> again_;  // Pending tasks for take_again().

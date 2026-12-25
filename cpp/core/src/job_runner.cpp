@@ -34,6 +34,7 @@
 #include "vml/task_plan.h"
 #include "vml/video.h"
 #include "vml/vmaf_job.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
@@ -386,10 +387,71 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
                     job.result_distorted_path, job.gpu_answers.engine);
 }
 
+ComparisonResult run_scoring_task(const RunEnvironment& environment, const VmafJob& job, const MetricTask& task,
+                                  const VmafOptions& options, bool together, const TaskHooks& hooks,
+                                  const CancelToken& cancel) {
+    if (!task.perceptual()) {
+        return run_job_task(environment, job, options, hooks.on_progress, hooks.on_status, cancel);
+    }
+    PerceptualHooks perceptual_hooks;
+    perceptual_hooks.on_progress = hooks.on_progress;
+    perceptual_hooks.on_status = hooks.on_status;
+    if (hooks.on_pass_done) {
+        perceptual_hooks.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](
+                                            const PerceptualTaskOutput& output) {
+            on_pass_done(comparison_from_perceptual(job, options, output));
+        };
+    }
+    perceptual_hooks.on_scores_dropped = hooks.on_scores_dropped;
+    perceptual_hooks.on_pass = hooks.on_pass;
+    perceptual_hooks.on_cpu = hooks.on_cpu;
+    const PerceptualRequest request{environment, job.source_info,         job.distorted_info,
+                                    options,     job.perceptual_backends, job.cvvdp};
+    return comparison_from_perceptual(
+        job, options, run_perceptual_task(request, task.metric_keys, together, perceptual_hooks, cancel));
+}
+
+namespace {
+
+// Adapts legacy separate TaskRunner + PerceptualRunner callbacks into one ScoringRunner.
+ScoringRunner combine_runners(TaskRunner runner, PerceptualRunner perceptual) {
+    return [runner = std::move(runner), perceptual = std::move(perceptual)](
+               const VmafJob& job, const MetricTask& task, const VmafOptions& options, bool together,
+               const TaskHooks& hooks, const CancelToken& cancel) -> ComparisonResult {
+        if (!task.perceptual()) {
+            return runner(job, options, hooks.on_progress, hooks.on_status, cancel);
+        }
+        if (!perceptual) {
+            throw std::logic_error("no runner for the perceptual metrics");
+        }
+        PerceptualHooks perceptual_hooks;
+        perceptual_hooks.on_progress = hooks.on_progress;
+        perceptual_hooks.on_status = hooks.on_status;
+        if (hooks.on_pass_done) {
+            perceptual_hooks.on_pass_done = [&job, &options, on_pass_done = hooks.on_pass_done](
+                                                const PerceptualTaskOutput& output) {
+                on_pass_done(comparison_from_perceptual(job, options, output));
+            };
+        }
+        perceptual_hooks.on_scores_dropped = hooks.on_scores_dropped;
+        perceptual_hooks.on_pass = hooks.on_pass;
+        perceptual_hooks.on_cpu = hooks.on_cpu;
+        return comparison_from_perceptual(
+            job, options, perceptual(job, task.metric_keys, together, perceptual_hooks, cancel));
+    };
+}
+
+}  // namespace
+
+void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const ScoringRunner& runner,
+              bool gpu_metrics_together, int gpu_capacity, const CancelToken& cancel) {
+    Scheduler(jobs, events, runner, gpu_metrics_together, gpu_capacity, cancel).run();
+}
+
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
               const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
               const CancelToken& cancel) {
-    Scheduler(jobs, events, runner, perceptual, gpu_metrics_together, gpu_capacity, cancel).run();
+    run_jobs(jobs, events, combine_runners(runner, perceptual), gpu_metrics_together, gpu_capacity, cancel);
 }
 
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
@@ -453,27 +515,28 @@ void calculate_saved_scores_of_other_bars(std::vector<VmafJob>& jobs, const std:
 
 // Owns all state referenced by `Scheduler` for the lifetime of JobScheduler.
 struct JobScheduler::Parts {
-    Parts(std::vector<VmafJob> jobs_given, RunEvents events_given, TaskRunner runner_given,
-          PerceptualRunner perceptual_given, bool gpu_metrics_together, int gpu_capacity, CancelToken cancel_given)
+    Parts(std::vector<VmafJob> jobs_given, RunEvents events_given, ScoringRunner runner_given,
+          bool gpu_metrics_together, int gpu_capacity, CancelToken cancel_given)
         : jobs(std::move(jobs_given)),
           events(std::move(events_given)),
-          runner(std::move(runner_given)),
-          perceptual(std::move(perceptual_given)),
           cancel(std::move(cancel_given)),
-          scheduler(jobs, events, runner, perceptual, gpu_metrics_together, gpu_capacity, cancel) {}
+          scheduler(jobs, events, std::move(runner_given), gpu_metrics_together, gpu_capacity, cancel) {}
 
     std::vector<VmafJob> jobs;  // Mutated only before run() by calculate_saved_scores_of_other_bars().
     const RunEvents events;
-    const TaskRunner runner;
-    const PerceptualRunner perceptual;
     const CancelToken cancel;
     Scheduler scheduler;  // Declared last; references the fields above.
 };
 
+JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, ScoringRunner runner, bool gpu_metrics_together,
+                           int gpu_capacity, CancelToken cancel)
+    : parts_(std::make_unique<Parts>(std::move(jobs), std::move(events), std::move(runner), gpu_metrics_together,
+                                     gpu_capacity, std::move(cancel))) {}
+
 JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
                            bool gpu_metrics_together, int gpu_capacity, CancelToken cancel)
-    : parts_(std::make_unique<Parts>(std::move(jobs), std::move(events), std::move(runner), std::move(perceptual),
-                                     gpu_metrics_together, gpu_capacity, std::move(cancel))) {}
+    : JobScheduler(std::move(jobs), std::move(events), combine_runners(std::move(runner), std::move(perceptual)),
+                   gpu_metrics_together, gpu_capacity, std::move(cancel)) {}
 
 JobScheduler::~JobScheduler() = default;
 

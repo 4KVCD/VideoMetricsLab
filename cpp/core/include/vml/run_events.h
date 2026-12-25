@@ -74,4 +74,20 @@ using PerceptualRunner = std::function<PerceptualTaskOutput(const VmafJob& job, 
                                                             bool together, const PerceptualHooks& hooks,
                                                             const CancelToken& cancel)>;
 
+// Callbacks for a unified scoring task (FFmpeg, GPU VMAF, HDR VMAF, Vship, CPU perceptual, Structural).
+struct TaskHooks {
+    ProgressCallback on_progress;
+    StatusCallback on_status;
+    // Partial pass result emitted mid-task by multi-pass scorers (e.g. Vship).
+    std::function<void(const ComparisonResult&)> on_pass_done;
+    std::function<void()> on_scores_dropped;
+    std::function<void(int number, int count, const std::vector<std::string>& keys)> on_pass;
+    std::function<void(const std::vector<std::string>& keys)> on_cpu;
+};
+
+// Unified task executor for any MetricTask (FFmpeg, GPU VMAF, Vship, CPU perceptual, Structural).
+using ScoringRunner = std::function<ComparisonResult(const VmafJob& job, const MetricTask& task,
+                                                     const VmafOptions& options, bool together, const TaskHooks& hooks,
+                                                     const CancelToken& cancel)>;
+
 }  // namespace vml

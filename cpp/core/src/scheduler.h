@@ -38,12 +38,10 @@ inline std::vector<CancelToken> job_tokens(const CancelToken& cancel, std::size_
 // Dispatches video comparison tasks across CPU and GPU worker lanes.
 class Scheduler {
 public:
-    Scheduler(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
-              const CancelToken& cancel)
+    Scheduler(const std::vector<VmafJob>& jobs, const RunEvents& events, ScoringRunner scoring_runner,
+              bool gpu_metrics_together, int gpu_capacity, const CancelToken& cancel)
         : events(events),
-          runner(runner),
-          perceptual_runner(perceptual),
+          scoring_runner(std::move(scoring_runner)),
           gpu_metrics_together(gpu_metrics_together),
           gpu_capacity(gpu_capacity),
           cancel(cancel),
@@ -60,8 +58,7 @@ public:
     }
 
     const RunEvents& events;
-    const TaskRunner& runner;
-    const PerceptualRunner& perceptual_runner;
+    const ScoringRunner scoring_runner;
     const bool gpu_metrics_together;
     const int gpu_capacity;  // concurrent GPU pass capacity (gpu_run_capacity)
     const CancelToken& cancel;

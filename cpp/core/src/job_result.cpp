@@ -65,37 +65,38 @@ void conform(ComparisonResult& result, const VmafJob& job) {
     result.metric_results = std::move(conformed);
 }
 
-// Combines completed perceptual task outputs (and in-progress pass outputs) so far, or nullopt if none.
-std::optional<PerceptualTaskOutput> JobRun::perceptual_so_far() const {
-    std::vector<const PerceptualTaskOutput*> parts;
-    for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        if (tasks_[task].perceptual) {
-            parts.push_back(&*tasks_[task].perceptual);
-        } else if (plan_[task].perceptual()) {
-            for (const auto& [pass_task, output] : pass_outputs_) {
-                if (pass_task == task) {
-                    parts.push_back(&output);
-                }
-            }
-        }
+ComparisonResult comparison_from_perceptual(const VmafJob& job, const VmafOptions& options,
+                                            const PerceptualTaskOutput& output) {
+    ComparisonResult result;
+    result.source = job.source_info.path;
+    result.distorted = job.result_distorted_path.value_or(job.distorted_info.path);
+    result.fps = job.source_info.fps;
+    result.source_crop = output.source_crop;
+    result.distorted_crop = output.distorted_crop;
+    result.source_info = job.source_info;
+    result.distorted_info = job.distorted_info;
+    // Record mid-stream size changes at the cropped resolution (size_changes.h).
+    mark_size_changes(result.source_info, result.distorted_info);
+    result.scale_direction = options.scale_direction;
+    result.scale_algorithm = options.scale_algorithm;
+    result.compared_frame_count = output.compared_frame_count;
+    result.leads = options.pair_leads();
+    if (options.resample_test) {  // Match resample_test_on_gpu() synthetic path and metadata.
+        result.distorted = job.result_distorted_path.value_or(
+            synthetic_resample_distorted_path(job.source_info.path, *options.resample_test));
+        result.resample_target = options.resample_test;
+        result.scale_algorithm = options.resample_test->scaler;
     }
-    if (parts.empty()) {
-        return std::nullopt;
+    result.metric_results = output.metrics;
+    for (const auto& [key, reason] : output.failures) {
+        result.metric_failures[key] = reason;
     }
-    if (parts.size() == 1) {
-        return *parts.front();
-    }
-    PerceptualTaskOutput combined;
-    combined.source_crop = parts.front()->source_crop;
-    combined.distorted_crop = parts.front()->distorted_crop;
-    for (const PerceptualTaskOutput* part : parts) {
-        combined.metrics.add_all(part->metrics);
-        for (const auto& [key, reason] : part->failures) {
-            set_failure(combined.failures, key, reason);
-        }
-        combined.compared_frame_count = std::max(combined.compared_frame_count, part->compared_frame_count);
-    }
-    return combined;
+    return result;
+}
+
+// Converts a PerceptualTaskOutput into a uniform ComparisonResult carrying job metadata.
+ComparisonResult JobRun::comparison_from_perceptual(const PerceptualTaskOutput& output) const {
+    return job_parts::comparison_from_perceptual(job_, options_, output);
 }
 
 bool JobRun::task_calculates(const std::string& key) const {
@@ -109,36 +110,37 @@ bool JobRun::saved_scores_fit() const {
     const auto fits = [this](const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop) {
         return cuts_as_saved(*job_.cached_result, job_.source_info, job_.distorted_info, source_crop, distorted_crop);
     };
-    const std::optional<PerceptualTaskOutput> perceptual = perceptual_so_far();
-    return (!perceptual || fits(perceptual->source_crop, perceptual->distorted_crop)) &&
-           std::all_of(tasks_.begin(), tasks_.end(), [&fits](const TaskState& state) {
-               return !state.result || fits(state.result->source_crop, state.result->distorted_crop);
-           });
+    return std::all_of(tasks_.begin(), tasks_.end(), [&fits](const TaskState& state) {
+        return !state.result || fits(state.result->source_crop, state.result->distorted_crop);
+    });
 }
 
 // Merges finished tasks, partial perceptual passes, and compatible cached scores into a single ComparisonResult.
 std::optional<ComparisonResult> JobRun::merged() const {
-    // Collect finished non-perceptual task results in plan order (the first serves as the base result).
-    std::vector<const ComparisonResult*> parts;
-    for (const TaskState& state : tasks_) {
-        if (state.result) {
-            parts.push_back(&*state.result);
+    // Collect finished/partial results in plan order, keeping non-perceptual results separate
+    // so base metadata priority stays: (1) non-perceptual, (2) cached, (3) perceptual.
+    std::vector<const ComparisonResult*> primary_parts;
+    std::vector<const ComparisonResult*> perceptual_parts;
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        if (!tasks_[task].result) {
+            continue;
         }
+        (plan_[task].perceptual() ? perceptual_parts : primary_parts).push_back(&*tasks_[task].result);
     }
-    const ComparisonResult* ffmpeg = parts.empty() ? nullptr : parts.front();
-    // Keep cached metrics only when their crops match this run.
     const bool cached = job_.cached_result && !job_.cached_metrics.empty() && saved_scores_fit();
     std::optional<ComparisonResult> result;
-    if (ffmpeg != nullptr) {
-        result = *ffmpeg;
+    if (!primary_parts.empty()) {
+        result = *primary_parts.front();
     } else if (cached) {
         // Use the cached result as the base, refreshing VideoInfo fields with the current probe.
         result = *job_.cached_result;
         result->source_info.take_current_reading(job_.source_info);
         result->distorted_info.take_current_reading(job_.distorted_info);
+    } else if (!perceptual_parts.empty()) {
+        result = *perceptual_parts.front();
     }
-    for (std::size_t part = 1; part < parts.size(); ++part) {
-        const ComparisonResult& other = *parts[part];
+    for (std::size_t part = 1; part < primary_parts.size(); ++part) {
+        const ComparisonResult& other = *primary_parts[part];
         result->metric_results.add_all(other.metric_results);
         // Preserve VMAF model metadata from whichever task actually computed each VMAF variant.
         if (other.has_metric("vmaf")) {
@@ -153,31 +155,13 @@ std::optional<ComparisonResult> JobRun::merged() const {
             result->model_choice_hdr = other.model_choice_hdr;
         }
     }
-    if (const std::optional<PerceptualTaskOutput> perceptual = perceptual_so_far()) {
-        if (!result) {
-            // Perceptual-only job: construct the base result from job metadata and perceptual crops/counts.
-            result.emplace();
-            result->source = job_.source_info.path;
-            result->distorted = job_.result_distorted_path.value_or(job_.distorted_info.path);
-            result->fps = job_.source_info.fps;
-            result->source_crop = perceptual->source_crop;
-            result->distorted_crop = perceptual->distorted_crop;
-            result->source_info = job_.source_info;
-            result->distorted_info = job_.distorted_info;
-            // Record mid-stream size changes at the cropped resolution (size_changes.h).
-            mark_size_changes(result->source_info, result->distorted_info);
-            result->scale_direction = options_.scale_direction;
-            result->scale_algorithm = options_.scale_algorithm;
-            result->compared_frame_count = perceptual->compared_frame_count;
-            result->leads = options_.pair_leads();
-            if (options_.resample_test) {  // Match resample_test_on_gpu() synthetic path and metadata.
-                result->distorted = job_.result_distorted_path.value_or(
-                    synthetic_resample_distorted_path(job_.source_info.path, *options_.resample_test));
-                result->resample_target = options_.resample_test;
-                result->scale_algorithm = options_.resample_test->scaler;
-            }
+    const std::size_t perceptual_start = (primary_parts.empty() && !cached && !perceptual_parts.empty()) ? 1u : 0u;
+    for (std::size_t part = perceptual_start; part < perceptual_parts.size(); ++part) {
+        const ComparisonResult& other = *perceptual_parts[part];
+        result->metric_results.add_all(other.metric_results);
+        if (primary_parts.empty() && !cached) {
+            result->compared_frame_count = std::max(result->compared_frame_count, other.compared_frame_count);
         }
-        result->metric_results.add_all(perceptual->metrics);
     }
     if (result && cached) {
         // Backfill only metrics not computed in this run (new scores always take precedence).
@@ -223,9 +207,9 @@ std::vector<std::size_t> JobRun::failures_to_report(bool cancelled) const {
     return failed;
 }
 
-// Collects per-metric failures from completed tasks and incompatible cached scores.
-PerceptualFailures JobRun::metric_failures(const std::optional<PerceptualTaskOutput>& perceptual) const {
-    PerceptualFailures failed_metrics = perceptual ? perceptual->failures : PerceptualFailures{};
+// Collects per-metric failures from completed/partial tasks and incompatible cached scores.
+PerceptualFailures JobRun::metric_failures() const {
+    PerceptualFailures failed_metrics;
     for (const TaskState& state : tasks_) {
         if (state.result) {
             for (const auto& [key, why] : state.result->metric_failures) {
@@ -258,13 +242,11 @@ PerceptualFailures JobRun::metric_failures(const std::optional<PerceptualTaskOut
     return failed_metrics;
 }
 
-std::optional<ComparisonResult> JobRun::result_of(bool cancelled, bool perceptual_scored,
-                                                  const std::optional<FramesShort>& frames_short,
+std::optional<ComparisonResult> JobRun::result_of(bool cancelled, const std::optional<FramesShort>& frames_short,
                                                   std::optional<long long> part_rate) const {
     // If cancelled before any task produced scores, treat the job as cancelled even if cached scores existed.
-    const bool calculated = perceptual_scored || std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) {
-                                return state.result.has_value();
-                            });
+    const bool calculated =
+        std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) { return state.result.has_value(); });
     if (cancelled && !calculated) {
         return std::nullopt;
     }

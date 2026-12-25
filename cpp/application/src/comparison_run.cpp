@@ -362,7 +362,7 @@ public:
           timed_out_(request.jobs.size(), false),
           deadlines_(0.0, std::nullopt, request.video_timeout),
           gpu_capacity_(gpu_run_capacity(request.more_gpu_metrics_at_once, known_small_integrated_gpu())),
-          scheduler_(jobs_of(request.jobs), events(), task_runner(), perceptual_runner(),
+          scheduler_(jobs_of(request.jobs), events(), scoring_runner(),
                      request.gpu_metrics_together && gpu_capacity_ != gpu_pass_alone, gpu_capacity_, cancel) {}
     Comparisons(const Comparisons&) = delete;
     Comparisons& operator=(const Comparisons&) = delete;
@@ -775,25 +775,14 @@ private:
         return events;
     }
 
-    // Runs a job task using the per-job CancelToken supplied by JobScheduler.
-    TaskRunner task_runner() const {
-        return [this](const VmafJob& job, const VmafOptions& options, const ProgressCallback& on_progress,
-                      const StatusCallback& on_status, const CancelToken& token) {
-            if (fake_ != FakeRun::none) {
-                fake_task(fake_, job.distorted_info.nb_frames, on_progress, token);  // Never returns.
-            }
-            return run_job_task(environment_, job, options, on_progress, on_status, token);
-        };
-    }
-    PerceptualRunner perceptual_runner() const {
-        return [this](const VmafJob& job, const std::vector<std::string>& keys, bool together,
-                      const PerceptualHooks& hooks, const CancelToken& token) {
+    // Runs any scoring task (FFmpeg, GPU VMAF, Vship, CPU perceptual, Structural) through one unified runner.
+    ScoringRunner scoring_runner() const {
+        return [this](const VmafJob& job, const MetricTask& task, const VmafOptions& options, bool together,
+                      const TaskHooks& hooks, const CancelToken& token) -> ComparisonResult {
             if (fake_ != FakeRun::none) {
                 fake_task(fake_, job.distorted_info.nb_frames, hooks.on_progress, token);  // Never returns.
             }
-            const PerceptualRequest request{environment_, job.source_info,         job.distorted_info,
-                                            job.options,  job.perceptual_backends, job.cvvdp};
-            return run_perceptual_task(request, keys, together, hooks, token);
+            return run_scoring_task(environment_, job, task, options, together, hooks, token);
         };
     }
 

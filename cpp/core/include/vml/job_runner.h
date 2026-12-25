@@ -45,6 +45,15 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
                               const ProgressCallback& on_progress, const StatusCallback& on_status,
                               const CancelToken& cancel);
 
+// Dispatches any MetricTask (FFmpeg, GPU VMAF, Vship, CPU perceptual, Structural) through one interface.
+ComparisonResult run_scoring_task(const RunEnvironment& environment, const VmafJob& job, const MetricTask& task,
+                                  const VmafOptions& options, bool together, const TaskHooks& hooks,
+                                  const CancelToken& cancel);
+
+// Executes all jobs across CPU and GPU queues using a unified ScoringRunner.
+void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const ScoringRunner& runner,
+              bool gpu_metrics_together, int gpu_capacity, const CancelToken& cancel);
+
 // Executes all jobs across CPU and GPU queues (up to max_videos_in_flight
 // videos concurrently), isolating task failures per metric. `gpu_metrics_together`
 // merges Vship GPU metrics into one pass (`--vship-pass one`); `gpu_capacity`
@@ -61,6 +70,8 @@ void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const T
 // checks and per-job timeout cancellation can be applied.
 class JobScheduler {
 public:
+    JobScheduler(std::vector<VmafJob> jobs, RunEvents events, ScoringRunner runner, bool gpu_metrics_together,
+                 int gpu_capacity, CancelToken cancel);
     JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
                  bool gpu_metrics_together, int gpu_capacity, CancelToken cancel);
     ~JobScheduler();

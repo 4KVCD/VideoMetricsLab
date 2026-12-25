@@ -347,52 +347,48 @@ bool JobRun::finalized() const {
 
 bool JobRun::has_results() const {
     const std::lock_guard lock(mutex_);
-    return !pass_outputs_.empty() ||
-           std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) { return state.finished(); });
+    return std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) { return state.result.has_value(); });
 }
 
 ComparisonResult JobRun::execute_task(std::size_t task) {
-    VmafOptions options =
-        options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });
-    for (const std::string& key : plan_[task].metric_keys) {
-        if (metric_definition(key).is_plane()) {
-            options.set_metric_enabled(key, true);  // Enable implicitly planned plane metrics.
+    const bool perceptual = plan_[task].perceptual();
+    VmafOptions options = options_;
+    if (!perceptual) {
+        options =
+            options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });
+        for (const std::string& key : plan_[task].metric_keys) {
+            if (metric_definition(key).is_plane()) {
+                options.set_metric_enabled(key, true);  // Enable implicitly planned plane metrics.
+            }
         }
+        if (contains(plan_[task].metric_keys, "xpsnr")) {
+            options.ssim_step = options.n_subsample;
+        }
+        if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
+            options.n_subsample = 1;
+        }
+        options.vmaf_on_gpu = vmaf_family_on_gpu(task);
+        options.vship_beside = plan_[task].vship_beside;
+        options.cvvdp_beside = job_.cvvdp;
+        options.structural_beside = plan_[task].structural_beside;
     }
-    if (contains(plan_[task].metric_keys, "xpsnr")) {
-        options.ssim_step = options.n_subsample;
-    }
-    if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
-        options.n_subsample = 1;
-    }
-    options.vmaf_on_gpu = vmaf_family_on_gpu(task);
-    options.vship_beside = plan_[task].vship_beside;
-    options.cvvdp_beside = job_.cvvdp;
-    options.structural_beside = plan_[task].structural_beside;
-    ComparisonResult result = scheduler_.runner(
-        job_, options,
-        [this, task](long long current, long long total) { report_progress(task, current, total); },
-        [this, task](const RunStatus& status) { report_status(task, status); }, cancel_);
-    conform(result, job_);
-    return result;
-}
-
-PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
-    if (!scheduler_.perceptual_runner) {
-        throw std::logic_error("no runner for the perceptual metrics");
-    }
-    PerceptualHooks hooks;
-    hooks.on_progress = [this, task](long long current, long long total) {
-        report_progress(task, current, total);
-    };
+    TaskHooks hooks;
+    hooks.on_progress = [this, task](long long current, long long total) { report_progress(task, current, total); };
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
-    hooks.on_pass_done = [this, task](const PerceptualTaskOutput& output) { report_pass(task, output); };
-    hooks.on_scores_dropped = [this, task] { drop_pass_scores(task); };
-    hooks.on_pass = [this, task](int number, int count, const std::vector<std::string>& keys) {
-        report_pass_start(task, number, count, keys);
-    };
-    hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
-    return scheduler_.perceptual_runner(job_, plan_[task].metric_keys, scheduler_.gpu_metrics_together, hooks, cancel_);
+    if (perceptual) {
+        hooks.on_pass_done = [this, task](const ComparisonResult& output) { report_pass(task, output); };
+        hooks.on_scores_dropped = [this, task] { drop_pass_scores(task); };
+        hooks.on_pass = [this, task](int number, int count, const std::vector<std::string>& keys) {
+            report_pass_start(task, number, count, keys);
+        };
+        hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
+    }
+    ComparisonResult result = scheduler_.scoring_runner(job_, plan_[task], options, scheduler_.gpu_metrics_together,
+                                                        hooks, cancel_);
+    if (!perceptual) {
+        conform(result, job_);
+    }
+    return result;
 }
 
 std::exception_ptr JobRun::cut_short_before(std::size_t task) const {
@@ -409,17 +405,26 @@ std::exception_ptr JobRun::cut_short_before(std::size_t task) const {
     return nullptr;
 }
 
-void JobRun::report_pass(std::size_t task, const PerceptualTaskOutput& output) {
+void JobRun::report_pass(std::size_t task, const ComparisonResult& output) {
     const std::lock_guard lock(mutex_);
-    pass_outputs_.emplace_back(task, output);
     TaskState& state = tasks_[task];
+    if (!state.result) {
+        state.result = output;
+    } else {
+        state.result->metric_results.add_all(output.metric_results);
+        for (const auto& [key, reason] : output.metric_failures) {
+            state.result->metric_failures[key] = reason;
+        }
+        state.result->compared_frame_count =
+            std::max(state.result->compared_frame_count, output.compared_frame_count);
+    }
     state.pass_gave_scores = true;
     // The frames counted, not output.compared_frame_count, which leaves out those scored around a part of the video.
     const double fps =
         state.pass_clock.fps_so_far(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), state.counted);
     tell_state([&](StateWriter& video) {
         video.timed(task, fps);  // First: a pass with all its scores ends in made(), before close_pass().
-        video.made(task, output.metrics.keys());
+        video.made(task, output.metric_results.keys());
     });
     send_state();
     if (job_.metric_keys.size() > 1) {  // Single-metric jobs emit their final result immediately.
@@ -431,7 +436,7 @@ void JobRun::drop_pass_scores(std::size_t task) {
     const std::lock_guard lock(mutex_);
     const std::optional<ComparisonResult> before = merged();
     MetricResultSet own = scores_of(task);
-    std::erase_if(pass_outputs_, [task](const auto& pass) { return pass.first == task; });
+    tasks_[task].result.reset();
     begin_anew(task);
     tasks_[task].on_cpu = false;
     tell_state(
@@ -444,14 +449,6 @@ MetricResultSet JobRun::scores_of(std::size_t task) const {
     MetricResultSet own;
     if (tasks_[task].result) {
         own.add_all(tasks_[task].result->metric_results);
-    } else if (tasks_[task].perceptual) {
-        own.add_all(tasks_[task].perceptual->metrics);
-    } else {
-        for (const auto& [pass_task, output] : pass_outputs_) {
-            if (pass_task == task) {
-                own.add_all(output.metrics);
-            }
-        }
     }
     return own;
 }
@@ -480,14 +477,8 @@ std::vector<std::size_t> JobRun::made_from_wrong_pictures(std::optional<std::siz
     using Crops = std::pair<std::optional<CropBox>, std::optional<CropBox>>;
     const auto crops_of = [this](std::size_t task) -> std::optional<Crops> {
         const TaskState& state = tasks_[task];
-        const auto passed = std::find_if(pass_outputs_.begin(), pass_outputs_.end(),
-                                         [task](const auto& pass) { return pass.first == task; });
         return state.result ? std::optional<Crops>({state.result->source_crop, state.result->distorted_crop})
-               : state.perceptual
-                   ? std::optional<Crops>({state.perceptual->source_crop, state.perceptual->distorted_crop})
-               : passed != pass_outputs_.end()
-                   ? std::optional<Crops>({passed->second.source_crop, passed->second.distorted_crop})
-                   : std::nullopt;
+                            : std::nullopt;
     };
     // Skip crop comparison for resolution tests (tasks represent its single crop differently).
     const bool bars_found = detects_black_bars(options_.crop_mode) && !options_.resample_test;
@@ -510,7 +501,6 @@ void JobRun::forget_task(std::size_t task) {
     TaskState fresh;
     fresh.timings = std::move(tasks_[task].timings);
     tasks_[task] = std::move(fresh);
-    std::erase_if(pass_outputs_, [task](const auto& pass) { return pass.first == task; });
     std::erase(failed_, task);
     tell_state([&](StateWriter& video) { video.starts_afresh(task, Restart::other_decoder, true); });
     withdraw(std::move(own), before);
@@ -761,17 +751,13 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
     }
     const auto began = std::chrono::steady_clock::now();
     std::optional<ComparisonResult> output;
-    std::optional<PerceptualTaskOutput> perceptual;
     std::exception_ptr error;
+    const bool perceptual = plan_[task].perceptual();
     try {
         if (const std::exception_ptr cut_short = cut_short_before(task)) {
             std::rethrow_exception(cut_short);
         }
-        if (plan_[task].perceptual()) {
-            perceptual = execute_perceptual(task);
-        } else {
-            output = execute_task(task);
-        }
+        output = execute_task(task);
     } catch (...) {
         // Let sibling tasks finish so one task's failure does not discard the video's other metrics.
         error = std::current_exception();
@@ -783,15 +769,15 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         logger.error(name() + ": " + half + " failed after " + took_since(began) + ": " + why + stderr_note(tail));
     } else {
         logger.info(name() + ": " + half + " done in " + took_since(began));
-        if (perceptual) {
-            for (const auto& [key, why] : perceptual->failures) {
+        if (perceptual && output) {
+            for (const auto& [key, why] : output->metric_failures) {
                 logger.error(name() + ": " + std::string(metric_definition(key).label) + " failed: " + why);
             }
         }
     }
     const std::lock_guard lock(mutex_);
     TaskState& state = tasks_[task];
-    if (!error || (!holds<Cancelled>(error) && failure_cause(error) == FailureCause::other)) {
+    if (!perceptual && (!error || (!holds<Cancelled>(error) && failure_cause(error) == FailureCause::other))) {
         leave_to_vships_passes(task, output ? &*output : nullptr,
                                error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
     }
@@ -799,17 +785,18 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         queue_vships_passes();
     }
     // Use exact compared_frame_count for non-perceptual results (last progress tick may lag final frame).
+    const bool non_perceptual_ok = !perceptual && output.has_value();
     close_pass(task,
-               output                             ? "done"
+               non_perceptual_ok                  ? "done"
                : error && holds<Cancelled>(error) ? "cancelled"
                                                   : "failed",
-               output ? std::optional(output->compared_frame_count) : std::nullopt);
+               non_perceptual_ok ? std::optional(output->compared_frame_count) : std::nullopt);
     if (error) {
         state.error = error;
         failed_.push_back(task);
     } else {
-        state.result = std::move(output);
-        state.perceptual = std::move(perceptual);
+        state.result = std::move(*output);
+        state.complete = true;
     }
     tell_state([&](StateWriter& video) {
         video.ends(task, [this, task](const std::string& key) { return metric_end(task, key); });
@@ -835,14 +822,7 @@ std::pair<std::string, std::string> JobRun::why_failed(std::size_t task) const {
 
 bool JobRun::scored(std::size_t task, const std::string& key) const {
     const TaskState& state = tasks_[task];
-    if (state.result) {
-        return state.result->has_metric(key);
-    }
-    if (state.perceptual) {
-        return state.perceptual->metrics.has(key);
-    }
-    return std::any_of(pass_outputs_.begin(), pass_outputs_.end(),
-                       [&key, task](const auto& pass) { return pass.first == task && pass.second.metrics.has(key); });
+    return state.result && state.result->has_metric(key);
 }
 
 MetricEnd JobRun::metric_end(std::size_t task, const std::string& key) const {
@@ -857,12 +837,11 @@ MetricEnd JobRun::metric_end(std::size_t task, const std::string& key) const {
         return {MetricPhase::failed, why_failed(task).first};
     }
     std::string why;
-    if (state.perceptual) {
-        const std::string* found = vml::failure_of(state.perceptual->failures, key);
-        why = found != nullptr ? *found : std::string();
-    } else if (const auto found = state.result->metric_failures.find(key);
-               found != state.result->metric_failures.end()) {
-        why = found->second;
+    if (state.result) {
+        if (const auto found = state.result->metric_failures.find(key);
+            found != state.result->metric_failures.end()) {
+            why = found->second;
+        }
     }
     return {MetricPhase::failed, why.empty() ? "its scorer gave no score of it" : why};
 }
@@ -987,10 +966,8 @@ void JobRun::finish() {
     }
     const bool cancelled = scheduler_.cancel.cancelled();
     const std::vector<std::size_t> failed = failures_to_report(cancelled);
-    const std::optional<PerceptualTaskOutput> perceptual = perceptual_so_far();
-    PerceptualFailures failed_metrics = metric_failures(perceptual);
-    const std::optional<ComparisonResult> result =
-        result_of(cancelled, perceptual.has_value(), frames_short, part_rate);
+    PerceptualFailures failed_metrics = metric_failures();
+    const std::optional<ComparisonResult> result = result_of(cancelled, frames_short, part_rate);
     if (result && !cancelled) {
         add_unmade_yuv_failures(*result, failed, failed_metrics);
     }
@@ -1027,9 +1004,7 @@ PerceptualFailures JobRun::failures_by_metric(const PerceptualFailures& failed_m
 void JobRun::release_task_results() {
     for (TaskState& state : tasks_) {
         state.result.reset();
-        state.perceptual.reset();
     }
-    pass_outputs_.clear();
 }
 
 void JobRun::report_outcome(const std::optional<ComparisonResult>& result, const std::vector<std::size_t>& failed,

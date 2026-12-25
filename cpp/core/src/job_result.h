@@ -14,5 +14,8 @@ bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const
                    const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop);
 // Aligns frame metrics in `result` to the subsampling interval requested by `job`.
 void conform(ComparisonResult& result, const VmafJob& job);
+// Converts a PerceptualTaskOutput into a uniform ComparisonResult carrying job metadata.
+ComparisonResult comparison_from_perceptual(const VmafJob& job, const VmafOptions& options,
+                                            const PerceptualTaskOutput& output);
 
 }  // namespace vml::job_parts
