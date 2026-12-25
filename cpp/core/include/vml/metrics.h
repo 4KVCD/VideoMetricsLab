@@ -43,9 +43,8 @@ enum class MetricScorer {
     vmaf_model,         // Vulkan/CUDA VMAF or libvmaf CPU (VMAF v1: Vulkan or CPU)
     hdr_vmaf,           // libvmaf HDR VMAF (features offloaded to Vulkan where possible)
     vmaf_of_planes,     // VMAF YUV composed from VMAF (Y) + U/V on Vulkan or libvmaf
-    libvmaf_or_ffmpeg,  // in-app libvmaf CPU or FFmpeg filters
     libvmaf_only,       // in-app libvmaf CPU only
-    libvmaf_or_engine,  // in-app libvmaf CPU or Vulkan engine (gpu_metrics_of)
+    libvmaf_or_engine,  // in-app libvmaf CPU or Vulkan engine (gpu_metrics_of); FFmpeg if has_own_ffmpeg_filter
     vship_or_cpu,       // Vship GPU or built-in CPU engines
     structural_cpu,    // RGB48 input, built-in CPU SIMD kernels
     vship_only,         // Vship GPU only
@@ -151,6 +150,10 @@ bool uses_vmaf_model(std::string_view key);
 // True if `key` is a VMAF model metric ("vmaf", "vmaf_neg", "vmaf_v1").
 bool is_vmaf_model_key(std::string_view key);
 bool has_vmaf_model_key(const std::vector<std::string>& keys);
+
+// True if FFmpeg has a filter of its own for `key` (PSNR, SSIM and XPSNR),
+// which scores it where the app's libvmaf cannot.
+bool has_own_ffmpeg_filter(std::string_view key);
 
 // True if `key` is scored exclusively by bundled libvmaf-fast (not FFmpeg
 // filters). Throws std::out_of_range if unknown.

@@ -23,8 +23,7 @@ namespace vml {
 // metric with its planes; VMAF YUV U/V with VMAF; every other metric alone).
 std::vector<std::vector<std::string>> memory_groups(const std::vector<std::string>& keys);
 
-// Returns true if `group` allocates GPU memory (all GPU-capable metrics;
-// PSNR, SSIM, XPSNR, and PSNR-HVS-M are CPU-only).
+// Returns true if `group` can allocate GPU memory: VMAF's models, the Vulkan engine's metrics and Vship's.
 bool group_uses_gpu_memory(const std::vector<std::string>& group);
 
 // Counts splittable groups in `keys` for GPU memory (`gpu == true`) or RAM.

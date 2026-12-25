@@ -43,6 +43,11 @@ bool on_the_engine(const DeviceFindings& found, std::string_view key) {
     return found.vmaf.backend == GpuApi::vulkan && follows_vulkan_engine(key);
 }
 
+// The Vulkan engine's GPU as the lines and the JSON name it.
+std::string engine_gpu(const DeviceFindings& found) {
+    return "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0));
+}
+
 // Describes which parts of a Vulkan-eligible metric still fall back to CPU (see `gpu_metrics_of`), or empty if none.
 std::string engine_exception(const MetricDefinition& metric) {
     if (metric.key == "cambi") {
@@ -70,7 +75,7 @@ std::vector<std::string> app_only_lines(const DeviceFindings& found, const std::
     }
     std::vector<std::string> lines;
     if (!on_gpu.empty()) {
-        lines.push_back(on_gpu + ": GPU (Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0)) + ")");
+        lines.push_back(on_gpu + ": GPU (" + engine_gpu(found) + ")");
     }
     if (!on_cpu.empty()) {
         lines.push_back(on_cpu + ": CPU (" + in_app + ")");
@@ -118,7 +123,7 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
         lines.push_back("VMAF v0.6.1, VMAF NEG: GPU (" +
                         (found.vmaf.backend == GpuApi::cuda
                              ? std::string("libvmaf CUDA")
-                             : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0))) +
+                             : engine_gpu(found)) +
                         ")");
     }
     // On CPU, VMAF uses the same engine as PSNR, SSIM, and XPSNR: bundled libvmaf-fast if available, otherwise FFmpeg's libvmaf.
@@ -130,8 +135,9 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
         lines.push_back("VMAF v0.6.1, VMAF NEG: " + on_cpu(found.vmaf.text));
     }
     lines.push_back("VMAF v1: " + (found.v1.available ? "GPU (" + found.v1.text + ")" : on_cpu(found.v1.text)));
-    lines.push_back(found.cpu_metrics_in_app ? "PSNR, SSIM, XPSNR: CPU (" + in_app + ")"
-                                             : "PSNR, SSIM, XPSNR: CPU (FFmpeg)");
+    lines.push_back("PSNR, SSIM, XPSNR: " + (!found.cpu_metrics_in_app        ? std::string("CPU (FFmpeg)")
+                                             : on_the_engine(found, "psnr") ? "GPU (" + engine_gpu(found) + ")"
+                                                                            : "CPU (" + in_app + ")"));
     for (std::string& line : app_only_lines(found, in_app)) {
         lines.push_back(std::move(line));
     }
@@ -158,7 +164,7 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     const std::string vmaf_detail = found.vmaf.backend == GpuApi::none ? found.vmaf.text
                                     : found.vmaf.backend == GpuApi::cuda
                                         ? std::string("libvmaf CUDA")
-                                        : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0));
+                                        : engine_gpu(found);
     const char* vmaf_on = found.vmaf.backend == GpuApi::none ? "cpu" : "gpu";
     const std::optional<std::string> vmaf_gpu =
         found.vmaf.backend == GpuApi::none ? std::nullopt : found.chosen_gpu;  // Selected GPU, if any.
@@ -168,7 +174,8 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     const std::string cpu_detail = found.cpu_metrics_in_app ? "libvmaf-fast " + found.libvmaf_fast_version + " in the app"
                                                             : std::string("FFmpeg");
     for (const char* key : {"psnr", "ssim", "xpsnr"}) {
-        metrics[key] = where("cpu", std::nullopt, cpu_detail);
+        metrics[key] = found.cpu_metrics_in_app && on_the_engine(found, key) ? where("gpu", vmaf_gpu, vmaf_detail)
+                                                                             : where("cpu", std::nullopt, cpu_detail);
     }
     for (const MetricDefinition* metric : app_only_metrics()) {
         const std::string exception = engine_exception(*metric);

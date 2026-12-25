@@ -50,7 +50,7 @@
    "Butteraugli: GPU: NVIDIA GeForce RTX 5090 (Vship-fast 5.1.2, Vulkan)",
    "VMAF v0.6.1, VMAF NEG: GPU (Vulkan, GPU 0)",
    "VMAF v1: GPU (NVIDIA GeForce RTX 5090)",
-   "PSNR, SSIM, XPSNR: CPU (libvmaf-fast v1-4-g994b1814 in the app)"
+   "PSNR, SSIM, XPSNR: GPU (Vulkan, GPU 0)"
   ]
  },
  {

@@ -56,7 +56,7 @@ struct Metric {
         const bool chroma_vmaf = is_chroma_vmaf(key);
         const MetricScorer scorer = metric.scorer;
         engine = scorer == libvmaf_or_engine;
-        libvmaf = engine || scorer == libvmaf_only || scorer == libvmaf_or_ffmpeg || chroma_vmaf;
+        libvmaf = engine || scorer == libvmaf_only || chroma_vmaf;
         vship = scorer == vship_or_cpu || scorer == vship_only;
         gpu = engine || vship || chroma_vmaf || scorer == vmaf_model || scorer == hdr_vmaf || scorer == structural_cpu;
     }

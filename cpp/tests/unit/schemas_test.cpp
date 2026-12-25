@@ -340,11 +340,22 @@ TEST(Schemas, DevicesSaysWhatTheVulkanEngineTakes) {
         }
         const std::vector<std::string> lines = device_lines(found);
         const std::string on_the_engine =
-            "HDR VMAF, PSNR, SSIM, XPSNR, PSNR YUV avg. dB, PSNR YUV, SSIM YUV, MS-SSIM, MS-SSIM YUV, PSNR-HVS-M, "
+            "HDR VMAF, PSNR YUV avg. dB, PSNR YUV, SSIM YUV, MS-SSIM, MS-SSIM YUV, PSNR-HVS-M, "
             "CAMBI (CPU with some of its options), CIEDE2000, "
             "VMAF YUV (its U and V on the CPU above 10 bits or with a model file): GPU (Vulkan, GPU 1)";
         EXPECT_EQ(std::ranges::count(lines, on_the_engine), api == GpuApi::vulkan ? 1 : 0);
+        EXPECT_EQ(std::ranges::count_if(lines, [](const std::string& line) { return line.find("XPSNR") != std::string::npos; }),
+                  1);
     }
+    // Without the app's libvmaf FFmpeg's own filters score these three, on the CPU, and nothing else of its metrics.
+    found.vmaf.backend = GpuApi::vulkan;
+    found.cpu_metrics_in_app = false;
+    const nlohmann::ordered_json json = devices_json(found, {});
+    for (const char* key : {"psnr", "ssim", "xpsnr"}) {
+        EXPECT_EQ(json["metrics"][key]["on"], "cpu") << key;
+        EXPECT_EQ(json["metrics"][key]["detail"], "FFmpeg") << key;
+    }
+    EXPECT_TRUE(json["metrics"]["ms_ssim"]["on"].is_null());
 }
 
 // Score summary: each metric's score with the columns asked for, in their

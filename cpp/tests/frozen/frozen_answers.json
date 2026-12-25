@@ -356,7 +356,7 @@
       "alone, no GPU": "ffmpeg: psnr",
       "alone, set to the CPU": "ffmpeg: psnr",
       "asked for, brings": "psnr",
-      "by the app only": true,
+      "by the app only": false,
       "frames decoded of 48-95": [
         48,
         96
@@ -746,7 +746,7 @@
       "alone, no GPU": "ffmpeg: ssim",
       "alone, set to the CPU": "ffmpeg: ssim",
       "asked for, brings": "ssim",
-      "by the app only": true,
+      "by the app only": false,
       "frames decoded of 48-95": [
         48,
         96
@@ -1286,7 +1286,7 @@
       "alone, no GPU": "ffmpeg: xpsnr",
       "alone, set to the CPU": "ffmpeg: xpsnr",
       "asked for, brings": "xpsnr",
-      "by the app only": true,
+      "by the app only": false,
       "frames decoded of 48-95": [
         24,
         97

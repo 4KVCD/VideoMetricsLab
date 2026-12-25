@@ -537,9 +537,6 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     }
     bool app_only = false;  // True if any selected metric cannot be scored by FFmpeg filters.
     for (const MetricDefinition& metric : vml::metrics()) {  // Keeps plane metrics adjacent to their parent.
-        if (metric.key == "psnr" || metric.key == "ssim" || metric.key == "xpsnr") {
-            continue;  // Added above (psnr/ssim) or below (xpsnr) so FFmpeg fallback & xpsnr_in_app stay intact.
-        }
         if (scored_in_app(metric.key) && options.metric_enabled(metric.key)) {
             metrics.emplace_back(metric.key);
             app_only = true;

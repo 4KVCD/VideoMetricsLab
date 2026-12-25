@@ -39,7 +39,7 @@ bool cpu_metrics_in_app() {
 }
 
 bool is_cpu_metric(std::string_view key) {
-    return scorer_of(key) == MetricScorer::libvmaf_or_ffmpeg || scored_in_app(key);
+    return scored_in_app(key) || has_own_ffmpeg_filter(key);
 }
 
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample) {

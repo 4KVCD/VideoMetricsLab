@@ -376,9 +376,12 @@ bool has_vmaf_model_key(const std::vector<std::string>& keys) {
     return std::any_of(keys.begin(), keys.end(), [](const std::string& key) { return is_vmaf_model_key(key); });
 }
 
+bool has_own_ffmpeg_filter(std::string_view key) { return key == "psnr" || key == "ssim" || key == "xpsnr"; }
+
 bool scored_in_app(std::string_view key) {
     const MetricScorer scorer = metric_definition(key).scorer;
-    return scorer == libvmaf_only || scorer == libvmaf_or_engine || scorer == vmaf_of_planes;
+    return (scorer == libvmaf_only || scorer == libvmaf_or_engine || scorer == vmaf_of_planes) &&
+           !has_own_ffmpeg_filter(key);
 }
 
 std::vector<std::string> with_planes(std::vector<std::string> keys) {
