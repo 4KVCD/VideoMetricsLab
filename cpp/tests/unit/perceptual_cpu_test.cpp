@@ -244,6 +244,7 @@ TEST(PerceptualCpu, TakesButteraugli3NormTheSameOnAnEnginesThreads) {
     }
 }
 
+#if !defined(__APPLE__)
 // A twelfth of the cores pairs at a time, whatever the metrics, and no more than 60% of the free memory holds with
 // each metric's engine at the threads it gets.
 TEST(PerceptualCpu, CapsWorkersByTheirEnginesRealMemory) {
@@ -259,6 +260,39 @@ TEST(PerceptualCpu, CapsWorkersByTheirEnginesRealMemory) {
     EXPECT_EQ(capped.workers, 1u);
     EXPECT_EQ(capped.threads, 24u);
     EXPECT_EQ(in_app_schedule(3840, 2160, {"butteraugli"}, 24, free_for(2 * worker - 600)).workers, 2u);  // one engine
+}
+#else
+// On Apple a fifth of the cores pairs at a time when Butteraugli is scored, else a twelfth, and no more than 60% of
+// the free memory holds.
+TEST(PerceptualCpu, GivesButteraugliAPairForEveryFiveCoresOnApple) {
+    const std::vector<std::string> butteraugli{"butteraugli"};
+    const std::vector<std::string> both{"ssimulacra2", "butteraugli"};
+    const InAppSchedule ten = in_app_schedule(3840, 2160, butteraugli, 10, std::nullopt);
+    EXPECT_EQ(ten.workers, 2u);
+    EXPECT_EQ(ten.threads, 5u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, both, 10, std::nullopt).workers, 2u);
+    const InAppSchedule ssimulacra2 = in_app_schedule(3840, 2160, {"ssimulacra2"}, 10, std::nullopt);
+    EXPECT_EQ(ssimulacra2.workers, 1u);
+    EXPECT_EQ(ssimulacra2.threads, 10u);
+    const InAppSchedule eight = in_app_schedule(3840, 2160, butteraugli, 8, std::nullopt);
+    EXPECT_EQ(eight.workers, 1u);
+    EXPECT_EQ(eight.threads, 8u);
+    const std::size_t worker = 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, 5);
+    const auto free_for = [](std::size_t bytes) { return static_cast<unsigned long long>(bytes / 0.6) + 2; };
+    EXPECT_EQ(in_app_schedule(3840, 2160, butteraugli, 10, free_for(2 * worker)).workers, 2u);
+    const InAppSchedule capped = in_app_schedule(3840, 2160, butteraugli, 10, free_for(2 * worker - 600));
+    EXPECT_EQ(capped.workers, 1u);
+    EXPECT_EQ(capped.threads, 10u);
+}
+#endif
+
+// No more pairs at a time than there are frame pairs to score, each with all the threads.
+TEST(PerceptualCpu, StartsNoMoreWorkersThanFramePairs) {
+    const InAppSchedule one = in_app_schedule(3840, 2160, {"butteraugli"}, 24, std::nullopt, 1);
+    EXPECT_EQ(one.workers, 1u);
+    EXPECT_EQ(one.threads, 24u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, {"butteraugli"}, 24, std::nullopt, 0).workers, 1u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, {"3ssim"}, 24, std::nullopt, 3).workers, 3u);
 }
 
 // ---------------------------------------------------------------- with FFmpeg

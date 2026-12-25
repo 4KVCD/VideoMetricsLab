@@ -280,7 +280,7 @@ private:
 // ----------------------------------------------------------------- Public API
 
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
-                              std::optional<unsigned long long> free_memory) {
+                              std::optional<unsigned long long> free_memory, std::size_t pairs) {
     const std::size_t task_cores = std::max(1u, cores);
     // Structural kernels parallelize across frames, with no internal thread pool.
     const bool structural = !metrics.empty() && std::ranges::all_of(metrics, [](const auto& key) {
@@ -293,8 +293,20 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
     // 12 workers on 8c/16t typical PCs, 18 on 24-core CPUs), while keeping <=8 on <=10-core CPUs.
     const std::size_t structural_workers =
         task_cores >= 12 ? (task_cores * 3) / 4 : std::min<std::size_t>(task_cores, 8);
-    InAppSchedule schedule = sharing(structural ? structural_workers
-                                                : std::max<std::size_t>(1, task_cores / 12));
+    // A pair at a time for every 12 cores. On Apple, one for every 5 when Butteraugli is scored: its threads meet
+    // after every step, and on an M1 Pro (10 cores) 2 pairs x 5 threads were 5 % (4K) to 6.5 % (1080p) faster than
+    // 1 x 10, for +349 MB at 4K. 8-core Macs keep one pair (not measured).
+    constexpr bool apple =
+#if defined(__APPLE__)
+        true;
+#else
+        false;
+#endif
+    const bool butteraugli = std::ranges::find(metrics, "butteraugli") != metrics.end();
+    const std::size_t cores_per_pair = apple && butteraugli ? 5 : 12;
+    InAppSchedule schedule =
+        sharing(std::clamp<std::size_t>(structural ? structural_workers : task_cores / cores_per_pair, 1,
+                                        std::max<std::size_t>(1, pairs)));
     if (free_memory) {
         const auto columns = static_cast<std::size_t>(std::max(1, width));
         const auto rows = static_cast<std::size_t>(std::max(1, height));
@@ -1235,7 +1247,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         }
         const InAppSchedule schedule =
             use_vulkan ? InAppSchedule{1, 1}
-                       : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
+                       : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory,
+                                         static_cast<std::size_t>(std::max<long long>(1, total_units / step)));
         if (!use_vulkan)
             logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
                         (schedule.workers == 1 ? "" : "s") + " at a time, on " + std::to_string(schedule.threads) +
