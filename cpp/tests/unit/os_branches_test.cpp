@@ -105,6 +105,7 @@ constexpr Branches listed[] = {
     {5, "os", "core/src/saved_relocation.cpp"},
     {2, "os", "core/src/score_validity.cpp"},
     {1, "os", "core/src/ssimulacra2.cpp"},
+    {1, "maker", "core/src/structural_gpu.cpp"},
     {1, "os", "core/src/temp_files.cpp"},
     {1, "os", "core/src/time_format.cpp"},
     {2, "os", "core/src/update_check.cpp"},

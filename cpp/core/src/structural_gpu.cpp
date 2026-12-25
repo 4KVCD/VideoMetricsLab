@@ -18,7 +18,6 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
-#include <string_view>
 #include <vector>
 namespace vml {
 namespace {
@@ -503,8 +502,14 @@ struct StructuralGpu::State {
 
         // Reserve the optional slot last. Only use it for the measured
         // configurations, and return one RGB pair to the host reader pool.
+        // Apple's GPUs (measured on the M1 Pro) share the Mac's memory, and the slot holds one more input pair
+        // (95 MB as RGB): not on Macs with 8 GB. MoltenVK gives the whole memory of the Mac as the heap's size.
+        VkDeviceSize gpu_memory = 0;
+        for (U i = 0; i < memory.memoryHeapCount; ++i)
+            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                gpu_memory = std::max(gpu_memory, memory.memoryHeaps[i].size);
         const bool tuned = upload == StructuralUpload::automatic && w == 3840 && h == 2160 &&
-                           (concurrent || std::string_view(props.deviceName) == "Apple M1 Pro");
+                           (concurrent || (props.vendorID == 0x106B && gpu_memory > (8ull << 30)));
         if (overlap || tuned) {
             try {
                 allocate(alternate, inputBytes, !staged && !external, true);
