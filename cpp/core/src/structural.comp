@@ -22,7 +22,7 @@ layout(push_constant) uniform Params {
     ivec4 coeffA,coeffB;
     uint formatA,formatB;
 };
-const uint PSNR=1,SSIM=2,MS=4,THREE=8;
+const uint PSNR=1,SSIM=2,MS=4,THREE=8,DIRECT=32;  // DIRECT: 3-SSIM reads the lumas itself (no op 0)
 shared vec2 patchY[26*26];
 shared vec4 vert[26*16];
 const float weights[6]=float[](.26601172486,.21300553771,.10936068951,.03600077213,.00759875814,.00102838008);
@@ -34,11 +34,15 @@ int sampleAt(uint base,uint i,bool wide) {
     uint a=raw[base+(wide?i/2:i/4)];
     return int(wide ? (a>>((i&1)*16))&65535 : (a>>((i&3)*8))&255);
 }
+// A luma sample as 0 to 255. Several programs calculate it, and compilers may round
+// a division or fused operations differently in each: so one multiplication, by a
+// constant folded when the shader is compiled, and precise.
 float luma(uint base,uint i,uint fmt) {
     bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
-    float black=full?0.:(wide?64.:16.);
-    float span=fmt==7?65535.:(full?(wide?1023.:255.):(wide?876.:219.));
-    return clamp((float(sampleAt(base,i,wide))-black)*(255./span),0.,255.);
+    int black=full?0:(wide?64:16);
+    float scale=fmt==7?255./65535.:(full?(wide?255./1023.:1.):(wide?255./876.:255./219.));
+    precise float level=clamp(float(sampleAt(base,i,wide)-black)*scale,0.,255.);
+    return level;
 }
 vec3 planarRgb(uint i,uint base,uint fmt,ivec4 coeff,ivec2 uv) {
     bool wide=(fmt&1)!=0,full=(fmt&2)!=0;
@@ -181,7 +185,8 @@ void main() {
         // reading 8 vec2 neighbors per pixel and discarding the test channel.
         for(uint i=lane;i<324u;i+=256u) {
             ivec2 q=clamp(ivec2(origin)-ivec2(1)+ivec2(int(i%18u),int(i/18u)),ivec2(0),ivec2(int(w)-1,int(h)-1));
-            patchY[i].x=y[uint(q.y)*w+uint(q.x)].x;
+            uint at=uint(q.y)*w+uint(q.x);
+            patchY[i].x=(flags&DIRECT)!=0?luma(0,at,formatA):y[at].x;
         }
         barrier();
         float m=0.;
@@ -230,7 +235,8 @@ void main() {
         uint at=q.y*w+q.x;
         // After the last RGB conversion, odd pyramid levels can use
         // the current input slot. The other slot may still be uploading.
-        if(recycle && src!=0) patchY[i]=uintBitsToFloat(uvec2(raw[2*at],raw[2*at+1]));
+        if((flags&DIRECT)!=0) patchY[i]=vec2(luma(0,at,formatA),luma(pitch,at,formatB));
+        else if(recycle && src!=0) patchY[i]=uintBitsToFloat(uvec2(raw[2*at],raw[2*at+1]));
         else patchY[i]=y[src+at];
     }
     barrier();

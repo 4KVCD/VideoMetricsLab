@@ -180,6 +180,8 @@ struct StructuralGpu::State {
     bool baseline = false;
     bool recycle = false;
     bool wave = false, fused = false, packed = false;
+    // 3-SSIM's ops 3 and 5 read the lumas from the input themselves, without op 0 and its y[] copy.
+    bool direct = false;
     bool pending = false, pipeline = false, concurrent = false;
     std::array<Buffer, 5> buffers{};
     std::string name;
@@ -472,11 +474,14 @@ struct StructuralGpu::State {
         if (staged)
             allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
         allocate(buffers[0], inputBytes, !staged && !external, true);
+        // The planar and gray16 lumas need no conversion beyond luma(), and the local Sobel (packed) reads no y[].
+        // Only where the input is device-local: the tiles' halos read a pixel about 4 times.
+        direct = options.three && packed && (first.depth != 0 || options.gray16) && buffers[0].device_local;
         // Reuse the current device-local input slot for odd MS-SSIM pyramid levels
         // once conversion finishes, saving (w/2)*(h/2)*8 bytes of VRAM.
         recycle = fused && options.multi && buffers[0].device_local &&
                   buffers[0].size >= 8ull * (w / 2) * (h / 2);
-        const bool store = options.three || options.ssim || options.multi || separate;
+        const bool store = (options.three && !direct) || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi && !recycle ? (w / 2) * (h / 2) : 0)) : 8, false);
         // Binding 2 is retained as a minimal placeholder; PQ/PU21 are evaluated directly in the shader.
         allocate(buffers[2], 4, false);
@@ -679,10 +684,11 @@ struct StructuralGpu::State {
             b = coefficients.blue;
         };
         if (options.three) {
-            p.flags = 8;
+            p.flags = 8u | (direct ? 32u : 0u);
             weights(options.matrix, p.r, p.b);
             weights(options.test_matrix ? options.test_matrix : options.matrix, p.r2, p.b2);
-            dispatch(0, p, w, h);
+            if (!direct)
+                dispatch(0, p, w, h);
             dispatch(3, p, w, h);
             regions = dispatch(5, p, w - 10, h - 10, packed ? 1 : 2);
         }
