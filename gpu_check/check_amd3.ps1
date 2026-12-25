@@ -32,6 +32,7 @@ function Invoke-Vml([string]$Build, [string]$Pair, [string]$Metrics, [int]$Frame
     & "$app\VideoMetricsLab-cli-$Program.exe" $arguments | Out-Null
     $seconds = $watch.Elapsed.TotalSeconds
     if ($LASTEXITCODE -ne 0) { throw "$Build $Pair $Metrics ended with code $LASTEXITCODE`n$(Get-Content "$out\run.log" -Tail 12 | Out-String)" }
+    $moved = @(Select-String -LiteralPath "$out\run.log" -Pattern 'calculated on the CPU: |the pass is made again|running it again alone').Count
     $json = [IO.File]::ReadAllText((Get-ChildItem $out -Filter *.json | Select-Object -First 1).FullName) | ConvertFrom-Json
     $times = [ordered]@{}
     if (Test-Path "$out\time.txt") {
@@ -42,7 +43,7 @@ function Invoke-Vml([string]$Build, [string]$Pair, [string]$Metrics, [int]$Frame
         }
     }
     Remove-Item -Recurse -Force -LiteralPath $out
-    [pscustomobject]@{ Seconds = $seconds; Rows = ($json.rows | ConvertTo-Json -Compress -Depth 4); Count = @($json.rows).Count; Times = $times }
+    [pscustomobject]@{ Seconds = $seconds; Rows = ($json.rows | ConvertTo-Json -Compress -Depth 4); Count = @($json.rows).Count; Times = $times; Moved = $moved }
 }
 
 function Stop-AtReset([string]$After) {
@@ -86,22 +87,26 @@ try {
     New-Item -ItemType Directory $env:VML_HOME | Out-Null
     "GPUs: $((Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) $($_.DriverVersion)" }) -join '; ')"
 
+    $env:VV_GPU_TIME_PASSES = '0'  # the passes run beside each other, as in the app
     '--- 1. first runs of the final library, 8 frames, each alone'
-    foreach ($pair in '1080p', '4K') { foreach ($metrics in 'psnr,xpsnr', 'psnr_hvs') { Invoke-Vml 'final' $pair $metrics 8 | Out-Null; Stop-AtReset "$metrics $pair" } }
+    foreach ($pair in '1080p', '4K') { foreach ($metrics in 'psnr,psnr_yuv,xpsnr', 'psnr_hvs') { Invoke-Vml 'final' $pair $metrics 8 | Out-Null; Stop-AtReset "$metrics $pair" } }
     '  no reset'
 
     '--- 2. scores'
     foreach ($pair in $pairs.Keys) {
-        $onGpu = Invoke-Vml 'final' $pair 'psnr,xpsnr' 48
-        $onCpu = Invoke-Vml 'final' $pair 'psnr,xpsnr' 48 'cpu'
-        "  $pair, $($onGpu.Count) frames: PSNR beside XPSNR equals the CPU's: $($onGpu.Rows -ceq $onCpu.Rows); the GPU did it: $($onGpu.Times.Contains('whole pair'))"
+        $onGpu = Invoke-Vml 'final' $pair 'psnr,psnr_yuv,xpsnr' 48
+        $onCpu = Invoke-Vml 'final' $pair 'psnr,psnr_yuv,xpsnr' 48 'cpu'
+        "  $pair, $($onGpu.Count) frames: PSNR and PSNR YUV beside XPSNR equal the CPU's: $($onGpu.Rows -ceq $onCpu.Rows); the GPU did it: $($onGpu.Times.Contains('whole pair'))"
         $others = 'vmaf,vmaf_v1,ms_ssim,cambi,ciede2000,psnr_yuv,ssim_yuv'
-        "  $pair, the other metrics of the library, published against final: same digits $((Invoke-Vml 'v34' $pair $others 48).Rows -ceq (Invoke-Vml 'final' $pair $others 48).Rows)"
+        $before = Invoke-Vml 'v34' $pair $others 48
+        $after = Invoke-Vml 'final' $pair $others 48
+        "  $pair, the other metrics, $($before.Count) and $($after.Count) frames, published against final: same digits $($before.Rows -ceq $after.Rows); the GPU did it: $($before.Times.Contains('whole pair')) $($after.Times.Contains('whole pair')); moved to the CPU: $($before.Moved) $($after.Moved)"
     }
     Stop-AtReset 'the scores'
 
-    '--- 3. GPU time, published against final library'
+    '--- 3. GPU time, published against final library: the passes beside each other, then one at a time'
     Measure-GpuTime 'psnr,xpsnr' @(@('published', 'v34', ''), @('final', 'final', ''))
+    $env:VV_GPU_TIME_PASSES = $null
     Measure-GpuTime 'psnr,ssim,xpsnr,psnr_hvs' @(@('published', 'v34', ''), @('final', 'final', ''))
     Stop-AtReset 'the GPU times'
     "done in $([int]((Get-Date) - $started).TotalSeconds) s; no display-driver reset"
