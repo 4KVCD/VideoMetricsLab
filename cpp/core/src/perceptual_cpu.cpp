@@ -8,7 +8,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <exception>
 #include <functional>
 #include <future>
@@ -69,7 +68,7 @@ constexpr double memory_share = 0.6;
 // Minimum interval between progress updates after the first scored pair.
 constexpr std::chrono::milliseconds progress_interval{250};
 
-// Per-worker frame buffer overhead beyond engine scratch memory: two RGB48 frames (6 bytes/px each).
+// What a worker holds beyond engine scratch memory: the pair it scores, two RGB48 frames (6 bytes/px each).
 constexpr std::size_t in_app_picture_bytes_per_pixel = 12;
 
 // Normalizes CRLF/CR line endings to LF and replaces invalid UTF-8 bytes.
@@ -383,7 +382,7 @@ namespace {
 constexpr const char* decoder_threads = "8";
 
 // Cap muxer queue at 1 packet (default 8 wastes ~400 MB at 4K) because the app's
-// StreamReader pipe already buffers `pipe_frames` ahead.
+// StreamReader pipe already buffers `read_ahead_pairs` ahead.
 constexpr const char* muxer_queue_packets = "1";
 
 // Builds FFmpeg input arguments for `video`: either a fed pipe (grain_feed.h) or file input.
@@ -468,8 +467,8 @@ std::pair<VideoColour, VideoColour> scored_colours(const VideoInfo& source, cons
 
 // ------------------------------------------------- In-process CPU scoring
 
-// Pipe ring capacity per video (1 frame being copied + 2 read ahead) for backpressure.
-constexpr std::size_t pipe_frames = 3;
+// Pairs read from the pipes beyond those being scored; FFmpeg waits when they are there.
+constexpr std::size_t read_ahead_pairs = 2;
 
 // Byte size of one rgb48le frame (6 bytes per pixel).
 std::size_t rgb48_bytes(int width, int height) {
@@ -502,8 +501,9 @@ struct InAppScoring {
     const StructuralSetup* gpu = nullptr;
     std::optional<StructuralOptions> borrowed;
     bool gray = false;
-    // Reserve one read-ahead pair while the GPU initializes in parallel.
-    std::size_t reader_frames() const { return borrowed ? schedule.workers + 1 : gpu ? 2 : pipe_frames; }
+    // A worker keeps its pair in the readers' buffers while it scores. The GPU's takes a copy: its second pair is read
+    // while the GPU initializes.
+    std::size_t reader_frames() const { return gpu ? 2 : schedule.workers + (borrowed ? 1 : read_ahead_pairs); }
 };
 
 // Pulls paired RGB48 or gray16 frames from two FFmpeg pipes and scores them across
@@ -579,6 +579,10 @@ public:
 private:
     StreamReader& reader(std::size_t command) { return command == 0 ? test_ : source_; }
 
+    static const std::uint16_t* samples_of(const std::vector<std::uint8_t>& frame) {
+        return reinterpret_cast<const std::uint16_t*>(frame.data());
+    }
+
     // The GPU queue has one owner and returns results in submission order.
     // Drain once even for an odd length or a one-frame comparison.
     void work_gpu() {
@@ -636,35 +640,23 @@ private:
                     logger.mark("Structural first decoded pair ready");
                 number = handed_++;
             }
-            // Borrow the matched pair until scoring finishes. One extra
-            // pair lets the readers keep filling during the computation.
-            if (scoring_.borrowed) {
-                try {
+            // The pair stays in the readers' buffers until it is scored; they read on into the others. After a failure
+            // it is not given back: fail() stops the readers.
+            const auto give_back = [&] {
+                test_.release(test_frame);
+                source_.release(source_frame);
+            };
+            try {
+                if (scoring_.borrowed) {
                     const auto result = structural_rgb48(*scoring_.borrowed, source_frame->data(), test_frame->data(),
                                                          scoring_.width, scoring_.height, scratch);
-                    test_.release(test_frame);
-                    test_frame = nullptr;
-                    source_.release(source_frame);
-                    source_frame = nullptr;
+                    give_back();
                     keep_structural(book_, scoring_.keys, number, result);
-                } catch (...) {
-                    if (test_frame)
-                        test_.release(test_frame);
-                    if (source_frame)
-                        source_.release(source_frame);
-                    fail(std::current_exception());
-                    return;
+                } else {
+                    std::vector<double> scores = scorer->score(samples_of(*source_frame), samples_of(*test_frame));
+                    give_back();
+                    book_.keep(number, std::move(scores));
                 }
-                continue;
-            }
-            // Copy outside the lock so another worker can pull the next pair immediately,
-            // then return the pipe buffers to FFmpeg right away.
-            std::memcpy(scorer->test_samples(), test_frame->data(), frame_bytes_);
-            std::memcpy(scorer->source_samples(), source_frame->data(), frame_bytes_);
-            test_.release(test_frame);
-            source_.release(source_frame);
-            try {
-                book_.keep(number, scorer->score());
             } catch (...) {
                 fail(std::current_exception());
                 return;
@@ -1068,7 +1060,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     // from available RAM before sizing worker count.
     std::optional<unsigned long long> free_memory = platform::available_memory();
     // The CPU worker estimate already includes one pair per worker.
-    unsigned long long pipes = 2 * (borrow ? 1 : pipe_frames) * rgb48_bytes(width, height);
+    unsigned long long pipes = 2 * (borrow ? 1 : read_ahead_pairs) * rgb48_bytes(width, height);
     for (const auto& [info, accel] : {std::pair{&source, gpu_feed.source}, std::pair{&distorted, gpu_feed.distorted}}) {
         if (accel) {
             const unsigned long long pixel_bytes = downloads_from_gpu(info->pix_fmt, info->width, info->height) ? 3 : 6;

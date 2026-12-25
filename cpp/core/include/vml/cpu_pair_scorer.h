@@ -39,15 +39,11 @@ public:
     CpuPairScorer(const CpuPairScorer&) = delete;
     CpuPairScorer& operator=(const CpuPairScorer&) = delete;
 
-    // Caller-writable frame buffers: packed 16-bit RGB (FFmpeg rgb48le),
-    // top row first, `width * 3` samples per row.
-    std::uint16_t* source_samples();
-    std::uint16_t* test_samples();
-
-    // Scores the loaded pair and returns results in `keys` order: SSIMULACRA2
-    // rounded to CLI precision, Butteraugli as the 3-norm of the distortion map
-    // (butteraugli_norm3_top_row_first).
-    std::vector<double> score();
+    // Scores a pair of pictures: packed 16-bit RGB (FFmpeg rgb48le), top row
+    // first, `width * 3` samples per row. Returns results in `keys` order:
+    // SSIMULACRA2 rounded to CLI precision, Butteraugli as the 3-norm of the
+    // distortion map (butteraugli_norm3_top_row_first).
+    std::vector<double> score(const std::uint16_t* source, const std::uint16_t* test);
 
 private:
     struct State;

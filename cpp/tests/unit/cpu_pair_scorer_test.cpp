@@ -45,8 +45,9 @@ void write_synthetic_pair(std::uint16_t* source, std::uint16_t* test) {
 
 std::vector<double> scores(const VideoColour& source, const VideoColour& test, std::size_t threads) {
     CpuPairScorer scorer({"ssimulacra2", "butteraugli"}, source, test, width, height, threads);
-    write_synthetic_pair(scorer.source_samples(), scorer.test_samples());
-    return scorer.score();
+    std::vector<std::uint16_t> source_samples(width * height * 3), test_samples(source_samples.size());
+    write_synthetic_pair(source_samples.data(), test_samples.data());
+    return scorer.score(source_samples.data(), test_samples.data());
 }
 
 const VideoColour bt709{1, 1, 1, false};

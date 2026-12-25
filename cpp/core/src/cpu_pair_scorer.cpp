@@ -77,20 +77,18 @@ struct CpuPairScorer::State {
     std::vector<std::string> keys;
     std::size_t width = 0;
     std::size_t height = 0;
-    std::vector<std::uint16_t> source;
-    std::vector<std::uint16_t> test;
     std::optional<Ssimulacra2> ssimulacra2;
     std::optional<Butteraugli> butteraugli;
 
     StructuralOptions structural;
     StructuralScratch scratch;
-    double ssimulacra2_score() {
-        return as_printed_by_ssimulacra2(ssimulacra2->score(source.data(), test.data(), width * 3));
+    double ssimulacra2_score(const std::uint16_t* source, const std::uint16_t* test) {
+        return as_printed_by_ssimulacra2(ssimulacra2->score(source, test, width * 3));
     }
 
     // Accumulate 3-norm bottom-to-top to match libjxl's PFM map order down to the last bit.
-    double butteraugli_score() {
-        const std::vector<float>& map = butteraugli->distortion_map(source.data(), test.data(), width * 3);
+    double butteraugli_score(const std::uint16_t* source, const std::uint16_t* test) {
+        const std::vector<float>& map = butteraugli->distortion_map(source, test, width * 3);
         return butteraugli_norm3_top_row_first(std::span<const float>(map), width, &*butteraugli);
     }
 };
@@ -109,8 +107,6 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
     const JxlLinearRgb source_reading = reading_of(source_colour);
     const JxlLinearRgb test_reading = reading_of(test_colour);
     try {
-        s.source.resize(s.width * rows * 3);
-        s.test.resize(s.width * rows * 3);
         for (const std::string& key : keys) {
             if (key == "ssimulacra2") {
                 s.ssimulacra2.emplace(source_reading, test_reading, s.width, rows, Ssimulacra2::Terms::weighted, threads);
@@ -138,25 +134,21 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
 
 CpuPairScorer::~CpuPairScorer() = default;
 
-std::uint16_t* CpuPairScorer::source_samples() { return state_->source.data(); }
-
-std::uint16_t* CpuPairScorer::test_samples() { return state_->test.data(); }
-
-std::vector<double> CpuPairScorer::score() {
+std::vector<double> CpuPairScorer::score(const std::uint16_t* source, const std::uint16_t* test) {
     State& s = *state_;
     std::vector<double> values;
     try {
         const auto& o = s.structural;
         StructuralScores scores;
         if (o.three || o.psnr || o.ssim || o.multi) {
-            scores = structural_scores(o, s.source.data(), s.test.data(), s.width, s.height, s.scratch);
+            scores = structural_scores(o, source, test, s.width, s.height, s.scratch);
         }
         for (const std::string& key : s.keys) {
             if (key == "3ssim") values.push_back(scores.three);
             else if (key == "hdr_psnr") values.push_back(scores.psnr);
             else if (key == "hdr_ssim") values.push_back(scores.ssim);
             else if (key == "hdr_ms_ssim") values.push_back(scores.multi);
-            else values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score() : s.butteraugli_score());
+            else values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score(source, test) : s.butteraugli_score(source, test));
         }
     } catch (const std::bad_alloc&) {
         throw out_of_memory(s.width, s.height);  // per-thread scratch growth failed
