@@ -172,6 +172,7 @@ add_library(vml_core
     src/size_changes.cpp
     src/soundtrack_clock.cpp
     src/splot_library.cpp
+    src/stage_run.cpp
     src/stats.cpp
     src/stream_reader.cpp
     src/temp_files.cpp

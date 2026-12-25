@@ -23,15 +23,15 @@ constexpr std::uint64_t make_claim(std::uint32_t pass, std::uint64_t bands, std:
     return static_cast<std::uint64_t>(pass) << 32 | bands << 16 | next;
 }
 
-inline void cpu_relax() {
+}  // namespace
+
+void RowPool::relax() {
 #if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
     _mm_pause();
 #elif defined(__aarch64__) || defined(_M_ARM64)
     __asm__ __volatile__("yield");
 #endif
 }
-
-}  // namespace
 
 RowPool::RowPool(std::size_t threads) {
     const std::size_t helpers = threads > 1 ? threads - 1 : 0;
@@ -79,7 +79,7 @@ void RowPool::dispatch(std::size_t rows, std::size_t band_rows, Call call, void*
         const std::uint32_t left = pending_.load(std::memory_order_acquire);
         if (left == 0) return;
         if (spin < kSpins) {
-            cpu_relax();
+            relax();
         } else {
             pending_.wait(left, std::memory_order_acquire);  // notified by thread finishing the last band
         }
@@ -113,7 +113,7 @@ void RowPool::worker() {
     for (;;) {
         std::uint32_t pass = pass_.load(std::memory_order_acquire);
         for (int spin = 0; pass == seen && spin < kSpins; ++spin) {
-            cpu_relax();
+            relax();
             pass = pass_.load(std::memory_order_acquire);
         }
         while (pass == seen) {

@@ -85,5 +85,25 @@ std::ptrdiff_t start_row(const float* in, float* out, std::ptrdiff_t width, RowS
     return end;
 }
 
+// The outputs of a halved row from `begin` on, one at a time (Kernels::halve_rows).
+inline void halve_pixels(const float* upper, const float* lower, std::size_t in_width, float* out, std::size_t begin) {
+    for (std::size_t x = begin; 2 * x < in_width; ++x) {
+        const std::size_t left = 2 * x;
+        const std::size_t right = left + 1 < in_width ? left + 1 : left;
+        out[x] = (0.0f + upper[left] + upper[right] + lower[left] + lower[right]) * 0.25f;
+    }
+}
+
+// Adds a row's pixels to its sums, four pixels at a time.
+template <class Sums>
+void add_row(std::size_t width, Sums sums) {
+    std::size_t x = 0;
+    for (; x + 4 <= width; x += 4)
+        sums.add(x, 4);
+    if (x < width)
+        sums.add(x, width - x);
+    sums.save();
+}
+
 }  // namespace
 }  // namespace vml::ssimulacra2_kernels

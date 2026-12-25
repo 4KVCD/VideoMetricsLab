@@ -143,47 +143,101 @@ void blur_row(const float* in, float* out, std::size_t row_width) {
     blur_pixels(in, out, width, n, width, state, scalar_multiply_add);
 }
 
-void blur_rows2(const float* in_a, float* out_a, const float* in_b, float* out_b, std::size_t width) {
-    blur_row(in_a, out_a, width);
-    blur_row(in_b, out_b, width);
+void blur_rows(const float* const* in, float* const* out, std::size_t rows, std::size_t width) {
+    for (std::size_t i = 0; i < rows; ++i)
+        blur_row(in[i], out[i], width);
 }
 
-// One of the three recursive filters down four columns.
-struct ColumnFilter {
-    __m128 previous, before_previous;
+constexpr std::size_t kLanes = 4;
+// Vectors of columns side by side: each step of a filter waits for the one before, and the CPU makes the other vector's
+// meanwhile.
+constexpr std::size_t kVectors = 2;
 
-    __m128 step(int k, __m128 sum) {
-        const __m128 from_before = _mm_sub_ps(_mm_mul_ps(_mm_set1_ps(-kColumnPrevious[k]), previous), before_previous);
-        const __m128 out = multiply_add(_mm_set1_ps(kColumnInput[k]), sum, from_before);
-        before_previous = previous;
-        previous = out;
-        return out;
+// The three recursive filters down kVectors * kLanes columns. An output takes the place of the one before the previous
+// one, so a filter's two states change their roles with every step: with `swapped`, `before` holds the later output.
+struct ColumnFilters {
+    __m128 previous[kFilters][kVectors];
+    __m128 before[kFilters][kVectors];
+
+    // `state`: the filters' rows of outputs, `count` floats apart.
+    ColumnFilters(const float* state, std::size_t count) {
+        for (int k = 0; k < kFilters; ++k) {
+            for (std::size_t j = 0; j < kVectors; ++j) {
+                previous[k][j] = _mm_load_ps(state + 2 * k * count + j * kLanes);
+                before[k][j] = _mm_load_ps(state + (2 * k + 1) * count + j * kLanes);
+            }
+        }
+    }
+
+    // Takes the rows' sums and replaces them by the outputs. Filter by filter, so that the compiler needs a register for
+    // one weight at a time and the states can keep theirs.
+    template <bool swapped>
+    void step(__m128 (&sums)[kVectors]) {
+        __m128(&later)[kFilters][kVectors] = swapped ? before : previous;
+        __m128(&out)[kFilters][kVectors] = swapped ? previous : before;
+        for (int k = 0; k < kFilters; ++k) {
+            for (std::size_t j = 0; j < kVectors; ++j)
+                out[k][j] = _mm_sub_ps(_mm_mul_ps(_mm_load_ps(blur_weights.column_previous[j][k]), later[k][j]), out[k][j]);
+            for (std::size_t j = 0; j < kVectors; ++j)
+                out[k][j] = multiply_add(_mm_load_ps(blur_weights.column_input[j][k]), sums[j], out[k][j]);
+        }
+        for (std::size_t j = 0; j < kVectors; ++j)
+            sums[j] = _mm_add_ps(out[0][j], _mm_add_ps(out[1][j], out[2][j]));
+    }
+
+    void save(float* state, std::size_t count, bool swapped) const {
+        for (int k = 0; k < kFilters; ++k) {
+            for (std::size_t j = 0; j < kVectors; ++j) {
+                _mm_store_ps(state + 2 * k * count + j * kLanes, swapped ? before[k][j] : previous[k][j]);
+                _mm_store_ps(state + (2 * k + 1) * count + j * kLanes, swapped ? previous[k][j] : before[k][j]);
+            }
+        }
     }
 };
 
 void blur_column_steps(const float* const* tops, const float* const* bottoms, float* state, float* const* outs,
                        std::size_t steps, std::size_t count) {
-    for (std::size_t i = 0; i < count; i += 4) {
-        const auto state_row = [=](std::size_t row) { return state + row * count + i; };
-        ColumnFilter filter0{_mm_load_ps(state_row(0)), _mm_load_ps(state_row(1))};
-        ColumnFilter filter1{_mm_load_ps(state_row(2)), _mm_load_ps(state_row(3))};
-        ColumnFilter filter2{_mm_load_ps(state_row(4)), _mm_load_ps(state_row(5))};
-        for (std::size_t k = 0; k < steps; ++k) {
-            const __m128 below = _mm_load_ps(bottoms[k] + i);
-            const __m128 sum = tops[k] ? _mm_add_ps(_mm_load_ps(tops[k] + i), below) : below;
-            const __m128 out0 = filter0.step(0, sum);
-            const __m128 out1 = filter1.step(1, sum);
-            const __m128 out2 = filter2.step(2, sum);
-            if (outs[k])
-                _mm_store_ps(outs[k] + i, _mm_add_ps(out0, _mm_add_ps(out1, out2)));
+    for (std::size_t i = 0; i < count; i += kVectors * kLanes) {
+        ColumnFilters filters(state + i, count);
+        const auto step = [&]<bool swapped>(std::size_t k) {
+            __m128 rows[kVectors];
+            for (std::size_t j = 0; j < kVectors; ++j)
+                rows[j] = _mm_load_ps(bottoms[k] + i + j * kLanes);
+            if (tops[k]) {
+                for (std::size_t j = 0; j < kVectors; ++j)
+                    rows[j] = _mm_add_ps(_mm_load_ps(tops[k] + i + j * kLanes), rows[j]);
+            }
+            filters.step<swapped>(rows);
+            if (outs[k]) {
+                for (std::size_t j = 0; j < kVectors; ++j)
+                    _mm_store_ps(outs[k] + i + j * kLanes, rows[j]);
+            }
+        };
+        std::size_t k = 0;
+        for (; k + 2 <= steps; k += 2) {
+            step.template operator()<false>(k);
+            step.template operator()<true>(k + 1);
         }
-        _mm_store_ps(state_row(0), filter0.previous);
-        _mm_store_ps(state_row(1), filter0.before_previous);
-        _mm_store_ps(state_row(2), filter1.previous);
-        _mm_store_ps(state_row(3), filter1.before_previous);
-        _mm_store_ps(state_row(4), filter2.previous);
-        _mm_store_ps(state_row(5), filter2.before_previous);
+        if (k < steps)
+            step.template operator()<false>(k);
+        filters.save(state + i, count, k < steps);
     }
+}
+
+void halve_rows(const float* upper, const float* lower, std::size_t in_width, float* out) {
+    std::size_t x = 0;
+    for (; 2 * x + 8 <= in_width; x += 4) {
+        // Of a row's 8 pixels, the ones with an even place and the ones with an odd place.
+        const auto add_row = [x](__m128 sum, const float* row) {
+            const __m128 first = _mm_loadu_ps(row + 2 * x);
+            const __m128 second = _mm_loadu_ps(row + 2 * x + 4);
+            sum = _mm_add_ps(sum, _mm_shuffle_ps(first, second, 0x88));
+            return _mm_add_ps(sum, _mm_shuffle_ps(first, second, 0xDD));
+        };
+        const __m128 sum = add_row(add_row(_mm_setzero_ps(), upper), lower);
+        _mm_storeu_ps(out + x, _mm_mul_ps(sum, _mm_set1_ps(0.25f)));
+    }
+    halve_pixels(upper, lower, in_width, out, x);
 }
 
 // Four doubles, in pixel order.
@@ -215,15 +269,19 @@ __m128d add_terms(__m128d totals, __m128d v, std::size_t left) {
     return totals;
 }
 
-void add_ssim_row(const float* m1, const float* m2, const float* s11, const float* s22, const float* s12,
-                  std::size_t width, float c2_value, double* sums) {
-    const __m128d one = _mm_set1_pd(1.0);
-    const __m128 two = _mm_set1_ps(2.0f);
-    const __m128 c2 = _mm_set1_ps(c2_value);
-    __m128d totals = _mm_loadu_pd(sums);
-    for (std::size_t x = 0; x < width; x += 4) {
-        const __m128 mu1 = _mm_loadu_ps(m1 + x);
-        const __m128 mu2 = _mm_loadu_ps(m2 + x);
+// The sums of an SsimRow.
+struct SsimSums {
+    const SsimRow& row;
+    __m128 c2;
+    __m128d totals;
+
+    SsimSums(const SsimRow& of, float c2_value) : row(of), c2(_mm_set1_ps(c2_value)), totals(_mm_loadu_pd(of.sums)) {}
+
+    // Adds the first `count` of the four pixels from x on.
+    void add(std::size_t x, std::size_t count) {
+        const __m128d one = _mm_set1_pd(1.0);
+        const __m128 mu1 = _mm_loadu_ps(row.mean1 + x);
+        const __m128 mu2 = _mm_loadu_ps(row.mean2 + x);
         const __m128 mu11 = _mm_mul_ps(mu1, mu1);
         const __m128 mu22 = _mm_mul_ps(mu2, mu2);
         const __m128 mu12 = _mm_mul_ps(mu1, mu2);
@@ -232,50 +290,64 @@ void add_ssim_row(const float* m1, const float* m2, const float* s11, const floa
         const Doubles square = to_doubles(_mm_mul_ps(diff, diff));
         const __m128 num_m =
             _mm_movelh_ps(_mm_cvtpd_ps(_mm_sub_pd(one, square.low)), _mm_cvtpd_ps(_mm_sub_pd(one, square.high)));
-        const __m128 num_s = _mm_add_ps(_mm_mul_ps(two, _mm_sub_ps(_mm_loadu_ps(s12 + x), mu12)), c2);
-        const __m128 denom_s = _mm_add_ps(
-            _mm_add_ps(_mm_sub_ps(_mm_loadu_ps(s11 + x), mu11), _mm_sub_ps(_mm_loadu_ps(s22 + x), mu22)), c2);
+        const __m128 covariance = _mm_sub_ps(_mm_loadu_ps(row.product + x), mu12);
+        const __m128 num_s = _mm_add_ps(_mm_mul_ps(_mm_set1_ps(2.0f), covariance), c2);
+        const __m128 variance1 = _mm_sub_ps(_mm_loadu_ps(row.square1 + x), mu11);
+        const __m128 variance2 = _mm_sub_ps(_mm_loadu_ps(row.square2 + x), mu22);
+        const __m128 denom_s = _mm_add_ps(_mm_add_ps(variance1, variance2), c2);
         const Doubles similarity = to_doubles(_mm_div_ps(_mm_mul_ps(num_m, num_s), denom_s));
-        totals = add_terms(totals, _mm_sub_pd(one, similarity.low), width - x);
-        if (width - x > 2)
-            totals = add_terms(totals, _mm_sub_pd(one, similarity.high), width - x - 2);
+        totals = add_terms(totals, _mm_sub_pd(one, similarity.low), count);
+        if (count > 2)
+            totals = add_terms(totals, _mm_sub_pd(one, similarity.high), count - 2);
     }
-    _mm_storeu_pd(sums, totals);
-}
 
-void add_edge_row(const float* img1, const float* mu1, const float* img2, const float* mu2, std::size_t width,
-                  double* sums) {
-    const __m128d one = _mm_set1_pd(1.0);
-    const __m128d sign = _mm_set1_pd(-0.0);
-    const __m128 no_sign = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
-    __m128d artifacts = _mm_loadu_pd(sums);
-    __m128d details_lost = _mm_loadu_pd(sums + 2);
-    // Adds the terms of two pixels, made from their edges in both pictures.
-    const auto add_pair = [&](std::size_t left, __m128d edge1, __m128d edge2) {
-        const __m128d d1 = _mm_sub_pd(_mm_div_pd(_mm_add_pd(one, edge2), _mm_add_pd(one, edge1)), one);
-        artifacts = add_terms(artifacts, d1, left);
-        details_lost = add_terms(details_lost, _mm_xor_pd(d1, sign), left);
-    };
-    for (std::size_t x = 0; x < width; x += 4) {
-        // As libjxl: the absolute difference as floats, the rest as doubles.
-        const auto edge = [&](const float* image, const float* mean) {
-            const __m128 difference = _mm_sub_ps(_mm_loadu_ps(image + x), _mm_loadu_ps(mean + x));
-            return to_doubles(_mm_and_ps(difference, no_sign));
-        };
-        const Doubles edge1 = edge(img1, mu1);
-        const Doubles edge2 = edge(img2, mu2);
-        add_pair(width - x, edge1.low, edge2.low);
-        if (width - x > 2)
-            add_pair(width - x - 2, edge1.high, edge2.high);
+    void save() const { _mm_storeu_pd(row.sums, totals); }
+};
+
+// The sums of an EdgeRow.
+struct EdgeSums {
+    const EdgeRow& row;
+    __m128d artifacts, details_lost;
+
+    explicit EdgeSums(const EdgeRow& of)
+        : row(of), artifacts(_mm_loadu_pd(of.sums)), details_lost(_mm_loadu_pd(of.sums + 2)) {}
+
+    // |image - mean| of four pixels. As libjxl: the absolute difference as floats, the rest as doubles.
+    static Doubles edge(const float* image, const float* mean) {
+        const __m128 no_sign = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+        return to_doubles(_mm_and_ps(_mm_sub_ps(_mm_loadu_ps(image), _mm_loadu_ps(mean)), no_sign));
     }
-    _mm_storeu_pd(sums, artifacts);
-    _mm_storeu_pd(sums + 2, details_lost);
-}
+
+    // Adds the terms of two pixels, made from their edges in both pictures.
+    void add_pair(std::size_t count, __m128d edge1, __m128d edge2) {
+        const __m128d one = _mm_set1_pd(1.0);
+        const __m128d d1 = _mm_sub_pd(_mm_div_pd(_mm_add_pd(one, edge2), _mm_add_pd(one, edge1)), one);
+        artifacts = add_terms(artifacts, d1, count);
+        details_lost = add_terms(details_lost, _mm_xor_pd(d1, _mm_set1_pd(-0.0)), count);
+    }
+
+    // Adds the first `count` of the four pixels from x on.
+    void add(std::size_t x, std::size_t count) {
+        const Doubles edge1 = edge(row.image1 + x, row.mean1 + x);
+        const Doubles edge2 = edge(row.image2 + x, row.mean2 + x);
+        add_pair(count, edge1.low, edge2.low);
+        if (count > 2)
+            add_pair(count - 2, edge1.high, edge2.high);
+    }
+
+    void save() const {
+        _mm_storeu_pd(row.sums, artifacts);
+        _mm_storeu_pd(row.sums + 2, details_lost);
+    }
+};
+
+void add_edge_row(const EdgeRow& row, std::size_t width) { add_row(width, EdgeSums(row)); }
+void add_ssim_row(const SsimRow& row, std::size_t width, float c2) { add_row(width, SsimSums(row, c2)); }
 
 }  // namespace
 
 const Kernels sse2_kernels = {
-    positive_xyb_row, multiply_row, blur_row, blur_rows2, blur_column_steps, add_ssim_row, add_edge_row,
+    positive_xyb_row, multiply_row, blur_rows, blur_column_steps, halve_rows, add_edge_row, add_ssim_row,
 };
 
 }  // namespace vml::ssimulacra2_kernels

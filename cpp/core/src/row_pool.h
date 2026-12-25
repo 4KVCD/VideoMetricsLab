@@ -23,6 +23,9 @@ public:
 
     std::size_t threads() const { return workers_.size() + 1; }
 
+    // Tells the CPU that this thread is waiting in a loop.
+    static void relax();
+
     // Invokes fn(y0, y1) across bands covering [0, rows) and waits for completion.
     // Every band except possibly the last is a multiple of `align` rows (avoiding
     // false sharing on transposed writes).

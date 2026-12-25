@@ -113,9 +113,9 @@ void blur_row(const float* in, float* out, std::size_t row_width) {
     blur_pixels(in, out, width, n, width, state, multiply_add);
 }
 
-void blur_rows2(const float* in_a, float* out_a, const float* in_b, float* out_b, std::size_t width) {
-    blur_row(in_a, out_a, width);
-    blur_row(in_b, out_b, width);
+void blur_rows(const float* const* in, float* const* out, std::size_t rows, std::size_t width) {
+    for (std::size_t i = 0; i < rows; ++i)
+        blur_row(in[i], out[i], width);
 }
 
 // One of the three recursive filters down four columns.
@@ -131,29 +131,65 @@ struct ColumnFilter {
     }
 };
 
+// The three filters down four columns. `state`: their rows of outputs, `count` floats apart.
+struct FourColumns {
+    ColumnFilter filter0, filter1, filter2;
+
+    FourColumns(const float* state, std::size_t count)
+        : filter0{vld1q_f32(state), vld1q_f32(state + count)},
+          filter1{vld1q_f32(state + 2 * count), vld1q_f32(state + 3 * count)},
+          filter2{vld1q_f32(state + 4 * count), vld1q_f32(state + 5 * count)} {}
+
+    float32x4_t step(float32x4_t sum) {
+        const float32x4_t out0 = filter0.step(0, sum);
+        const float32x4_t out1 = filter1.step(1, sum);
+        const float32x4_t out2 = filter2.step(2, sum);
+        return vaddq_f32(out0, vaddq_f32(out1, out2));
+    }
+
+    void save(float* state, std::size_t count) const {
+        vst1q_f32(state, filter0.previous);
+        vst1q_f32(state + count, filter0.before_previous);
+        vst1q_f32(state + 2 * count, filter1.previous);
+        vst1q_f32(state + 3 * count, filter1.before_previous);
+        vst1q_f32(state + 4 * count, filter2.previous);
+        vst1q_f32(state + 5 * count, filter2.before_previous);
+    }
+};
+
+// Sixteen columns side by side: each step of a filter waits for the one before, and the CPU makes the other columns'
+// meanwhile.
 void blur_column_steps(const float* const* tops, const float* const* bottoms, float* state, float* const* outs,
                        std::size_t steps, std::size_t count) {
-    for (std::size_t i = 0; i < count; i += 4) {
-        const auto state_row = [=](std::size_t row) { return state + row * count + i; };
-        ColumnFilter filter0{vld1q_f32(state_row(0)), vld1q_f32(state_row(1))};
-        ColumnFilter filter1{vld1q_f32(state_row(2)), vld1q_f32(state_row(3))};
-        ColumnFilter filter2{vld1q_f32(state_row(4)), vld1q_f32(state_row(5))};
+    for (std::size_t i = 0; i < count; i += 16) {
+        FourColumns columns[4] = {{state + i, count}, {state + i + 4, count}, {state + i + 8, count},
+                                  {state + i + 12, count}};
         for (std::size_t k = 0; k < steps; ++k) {
-            const float32x4_t below = vld1q_f32(bottoms[k] + i);
-            const float32x4_t sum = tops[k] ? vaddq_f32(vld1q_f32(tops[k] + i), below) : below;
-            const float32x4_t out0 = filter0.step(0, sum);
-            const float32x4_t out1 = filter1.step(1, sum);
-            const float32x4_t out2 = filter2.step(2, sum);
-            if (outs[k])
-                vst1q_f32(outs[k] + i, vaddq_f32(out0, vaddq_f32(out1, out2)));
+            for (std::size_t j = 0; j < 4; ++j) {
+                const std::size_t x = i + 4 * j;
+                const float32x4_t below = vld1q_f32(bottoms[k] + x);
+                const float32x4_t sum = tops[k] ? vaddq_f32(vld1q_f32(tops[k] + x), below) : below;
+                const float32x4_t out = columns[j].step(sum);
+                if (outs[k])
+                    vst1q_f32(outs[k] + x, out);
+            }
         }
-        vst1q_f32(state_row(0), filter0.previous);
-        vst1q_f32(state_row(1), filter0.before_previous);
-        vst1q_f32(state_row(2), filter1.previous);
-        vst1q_f32(state_row(3), filter1.before_previous);
-        vst1q_f32(state_row(4), filter2.previous);
-        vst1q_f32(state_row(5), filter2.before_previous);
+        for (std::size_t j = 0; j < 4; ++j)
+            columns[j].save(state + i + 4 * j, count);
     }
+}
+
+void halve_rows(const float* upper, const float* lower, std::size_t in_width, float* out) {
+    std::size_t x = 0;
+    for (; 2 * x + 8 <= in_width; x += 4) {
+        // A row's 8 pixels: the ones with an even place, then the ones with an odd place.
+        const float32x4x2_t above = vld2q_f32(upper + 2 * x);
+        const float32x4x2_t below = vld2q_f32(lower + 2 * x);
+        const float32x4_t of_upper = vaddq_f32(vaddq_f32(vdupq_n_f32(0.0f), above.val[0]), above.val[1]);
+        const float32x4_t sum = vaddq_f32(vaddq_f32(of_upper, below.val[0]), below.val[1]);
+        vst1q_f32(out + x, vmulq_n_f32(sum, 0.25f));
+    }
+    halve_pixels(upper, lower, in_width, out, x);
 }
 
 // Four doubles, in pixel order.
@@ -185,14 +221,19 @@ float64x2_t add_terms(float64x2_t totals, float64x2_t v, std::size_t left) {
     return totals;
 }
 
-void add_ssim_row(const float* m1, const float* m2, const float* s11, const float* s22, const float* s12,
-                  std::size_t width, float c2_value, double* sums) {
-    const float64x2_t one = vdupq_n_f64(1.0);
-    const float32x4_t c2 = vdupq_n_f32(c2_value);
-    float64x2_t totals = vld1q_f64(sums);
-    for (std::size_t x = 0; x < width; x += 4) {
-        const float32x4_t mu1 = vld1q_f32(m1 + x);
-        const float32x4_t mu2 = vld1q_f32(m2 + x);
+// The sums of an SsimRow.
+struct SsimSums {
+    const SsimRow& row;
+    float32x4_t c2;
+    float64x2_t totals;
+
+    SsimSums(const SsimRow& of, float c2_value) : row(of), c2(vdupq_n_f32(c2_value)), totals(vld1q_f64(of.sums)) {}
+
+    // Adds the first `count` of the four pixels from x on.
+    void add(std::size_t x, std::size_t count) {
+        const float64x2_t one = vdupq_n_f64(1.0);
+        const float32x4_t mu1 = vld1q_f32(row.mean1 + x);
+        const float32x4_t mu2 = vld1q_f32(row.mean2 + x);
         const float32x4_t mu11 = vmulq_f32(mu1, mu1);
         const float32x4_t mu22 = vmulq_f32(mu2, mu2);
         const float32x4_t mu12 = vmulq_f32(mu1, mu2);
@@ -201,44 +242,58 @@ void add_ssim_row(const float* m1, const float* m2, const float* s11, const floa
         const Doubles square = to_doubles(vmulq_f32(diff, diff));
         const float32x4_t num_m =
             vcvt_high_f32_f64(vcvt_f32_f64(vsubq_f64(one, square.low)), vsubq_f64(one, square.high));
-        const float32x4_t num_s = vaddq_f32(vmulq_n_f32(vsubq_f32(vld1q_f32(s12 + x), mu12), 2.0f), c2);
-        const float32x4_t denom_s =
-            vaddq_f32(vaddq_f32(vsubq_f32(vld1q_f32(s11 + x), mu11), vsubq_f32(vld1q_f32(s22 + x), mu22)), c2);
+        const float32x4_t num_s = vaddq_f32(vmulq_n_f32(vsubq_f32(vld1q_f32(row.product + x), mu12), 2.0f), c2);
+        const float32x4_t variance1 = vsubq_f32(vld1q_f32(row.square1 + x), mu11);
+        const float32x4_t variance2 = vsubq_f32(vld1q_f32(row.square2 + x), mu22);
+        const float32x4_t denom_s = vaddq_f32(vaddq_f32(variance1, variance2), c2);
         const Doubles similarity = to_doubles(vdivq_f32(vmulq_f32(num_m, num_s), denom_s));
-        totals = add_terms(totals, vsubq_f64(one, similarity.low), width - x);
-        if (width - x > 2)
-            totals = add_terms(totals, vsubq_f64(one, similarity.high), width - x - 2);
+        totals = add_terms(totals, vsubq_f64(one, similarity.low), count);
+        if (count > 2)
+            totals = add_terms(totals, vsubq_f64(one, similarity.high), count - 2);
     }
-    vst1q_f64(sums, totals);
-}
 
-void add_edge_row(const float* img1, const float* mu1, const float* img2, const float* mu2, std::size_t width,
-                  double* sums) {
-    const float64x2_t one = vdupq_n_f64(1.0);
-    float64x2_t artifacts = vld1q_f64(sums);
-    float64x2_t details_lost = vld1q_f64(sums + 2);
+    void save() const { vst1q_f64(row.sums, totals); }
+};
+
+// The sums of an EdgeRow.
+struct EdgeSums {
+    const EdgeRow& row;
+    float64x2_t artifacts, details_lost;
+
+    explicit EdgeSums(const EdgeRow& of)
+        : row(of), artifacts(vld1q_f64(of.sums)), details_lost(vld1q_f64(of.sums + 2)) {}
+
     // Adds the terms of two pixels, made from their edges in both pictures.
-    const auto add_pair = [&](std::size_t left, float64x2_t edge1, float64x2_t edge2) {
+    void add_pair(std::size_t count, float64x2_t edge1, float64x2_t edge2) {
+        const float64x2_t one = vdupq_n_f64(1.0);
         const float64x2_t d1 = vsubq_f64(vdivq_f64(vaddq_f64(one, edge2), vaddq_f64(one, edge1)), one);
-        artifacts = add_terms(artifacts, d1, left);
-        details_lost = add_terms(details_lost, vnegq_f64(d1), left);
-    };
-    for (std::size_t x = 0; x < width; x += 4) {
-        // As libjxl: the absolute difference as floats, the rest as doubles.
-        const Doubles edge1 = to_doubles(vabdq_f32(vld1q_f32(img1 + x), vld1q_f32(mu1 + x)));
-        const Doubles edge2 = to_doubles(vabdq_f32(vld1q_f32(img2 + x), vld1q_f32(mu2 + x)));
-        add_pair(width - x, edge1.low, edge2.low);
-        if (width - x > 2)
-            add_pair(width - x - 2, edge1.high, edge2.high);
+        artifacts = add_terms(artifacts, d1, count);
+        details_lost = add_terms(details_lost, vnegq_f64(d1), count);
     }
-    vst1q_f64(sums, artifacts);
-    vst1q_f64(sums + 2, details_lost);
-}
+
+    // Adds the first `count` of the four pixels from x on.
+    void add(std::size_t x, std::size_t count) {
+        // As libjxl: the absolute difference as floats, the rest as doubles.
+        const Doubles edge1 = to_doubles(vabdq_f32(vld1q_f32(row.image1 + x), vld1q_f32(row.mean1 + x)));
+        const Doubles edge2 = to_doubles(vabdq_f32(vld1q_f32(row.image2 + x), vld1q_f32(row.mean2 + x)));
+        add_pair(count, edge1.low, edge2.low);
+        if (count > 2)
+            add_pair(count - 2, edge1.high, edge2.high);
+    }
+
+    void save() const {
+        vst1q_f64(row.sums, artifacts);
+        vst1q_f64(row.sums + 2, details_lost);
+    }
+};
+
+void add_edge_row(const EdgeRow& row, std::size_t width) { add_row(width, EdgeSums(row)); }
+void add_ssim_row(const SsimRow& row, std::size_t width, float c2) { add_row(width, SsimSums(row, c2)); }
 
 }  // namespace
 
 const Kernels neon_kernels = {
-    positive_xyb_row, multiply_row, blur_row, blur_rows2, blur_column_steps, add_ssim_row, add_edge_row,
+    positive_xyb_row, multiply_row, blur_rows, blur_column_steps, halve_rows, add_edge_row, add_ssim_row,
 };
 
 }  // namespace vml::ssimulacra2_kernels

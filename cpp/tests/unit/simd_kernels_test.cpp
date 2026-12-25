@@ -1,6 +1,7 @@
 // The vector code of the SSIMULACRA2 and Butteraugli engines, for every instruction set this CPU runs: what each kernel
 // makes, to the last bit. The hashes were taken when every kernel had been compared with libjxl 0.12's own code: a
 // changed one is a changed score.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -71,8 +72,9 @@ std::uint64_t hash_of_ssimulacra2(const vml::ssimulacra2_kernels::Kernels& kerne
                                      0.24f, 0.205f, 0.552f, 0.0038f, -0.156f};
         kernels.positive_xyb_row(in.at(0), in.at(1), in.at(2), opsin, out.at(0), out.at(1), out.at(2), padded);
         kernels.multiply_row(in.at(3), in.at(4), out.at(3), padded);
-        kernels.blur_row(in.at(5), out.at(4), width);
-        kernels.blur_rows2(in.at(6), out.at(5), in.at(7), out.at(6), width);
+        const float* const blur_in[3] = {in.at(5), in.at(6), in.at(7)};
+        float* const blur_out[3] = {out.at(4), out.at(5), out.at(6)};
+        kernels.blur_rows(blur_in, blur_out, 3, width);
         add_rows(0, 7);
 
         // Twelve steps of the vertical blur, the last two of them with a row above; the first four only warm up.
@@ -91,11 +93,46 @@ std::uint64_t hash_of_ssimulacra2(const vml::ssimulacra2_kernels::Kernels& kerne
             hash.add(outs[k], 16);
 
         double sums[4] = {0.5, 0.25, 0.0, 1.0};
-        kernels.add_ssim_row(in.at(0), in.at(1), in.at(2), in.at(3), in.at(4), width, 0.0009f, sums);
-        kernels.add_edge_row(in.at(5), in.at(6), in.at(7), in.at(8), width, sums);
+        kernels.add_ssim_row({in.at(0), in.at(1), in.at(2), in.at(3), in.at(4), sums}, width, 0.0009f);
+        kernels.add_edge_row({in.at(5), in.at(6), in.at(7), in.at(8), sums}, width);
         hash.add(sums, 4);
     }
     return hash.value();
+}
+
+// A full set of rows blurred at once is each row blurred alone, whatever the width leaves over at the end.
+void expect_sets_blur_like_single_rows(const vml::ssimulacra2_kernels::Kernels& kernels) {
+    constexpr std::size_t set = vml::ssimulacra2_kernels::kBlurRows;
+    Rows in, together, alone;
+    in.fill_with_noise();
+    const float* rows[set];
+    float* outs[set];
+    for (std::size_t i = 0; i < set; ++i) {
+        rows[i] = in.at(i);
+        outs[i] = together.at(i);
+    }
+    for (std::size_t width = 1; width <= 64; ++width) {
+        kernels.blur_rows(rows, outs, set, width);
+        for (std::size_t i = 0; i < set; ++i) {
+            float* const out = alone.at(i);
+            kernels.blur_rows(&rows[i], &out, 1, width);
+            ASSERT_EQ(std::memcmp(together.at(i), out, width * sizeof(float)), 0) << "row " << i << ", width " << width;
+        }
+    }
+}
+
+// The means of 2x2 pixels, the last column of an odd width counted twice, added in libjxl's order.
+void expect_halves(const vml::ssimulacra2_kernels::Kernels& kernels) {
+    Rows in, out;
+    in.fill_with_noise();
+    for (std::size_t width = 1; width <= 64; ++width) {
+        kernels.halve_rows(in.at(0), in.at(1), width, out.at(0));
+        for (std::size_t x = 0; x < (width + 1) / 2; ++x) {
+            const std::size_t left = 2 * x, right = std::min(left + 1, width - 1);
+            const float sum = in.at(0)[left] + in.at(0)[right] + in.at(1)[left] + in.at(1)[right];
+            ASSERT_EQ(out.at(0)[x], sum * 0.25f) << "pixel " << x << ", width " << width;
+        }
+    }
 }
 
 std::uint64_t hash_of_butteraugli(const vml::butteraugli::Kernels& kernels) {
@@ -172,6 +209,8 @@ TEST(SimdKernels, MakeLibjxlsBitsWithEveryInstructionSet) {
         SCOPED_TRACE(expected.name);
         EXPECT_EQ(hash_of_ssimulacra2(vml::ssimulacra2_kernels::kernels_for(expected.level)), expected.ssimulacra2);
         EXPECT_EQ(hash_of_butteraugli(vml::butteraugli::kernels_for(expected.level)), expected.butteraugli);
+        expect_sets_blur_like_single_rows(vml::ssimulacra2_kernels::kernels_for(expected.level));
+        expect_halves(vml::ssimulacra2_kernels::kernels_for(expected.level));
     }
 }
 

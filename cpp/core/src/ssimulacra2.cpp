@@ -12,26 +12,27 @@
 //   2. Column stage: vertical blur in column strips (row n depends on rows n - 6 and n + 4).
 //   3. Sum stage: SSIM and edge map accumulation.
 // Every stage in step k reads only rows produced in earlier steps, so tasks within a step
-// run in any order on any thread while ring buffers retain only live rows. Each sum task
-// walks its rows sequentially so floating-point addition matches libjxl's pixel order and
-// scores are thread-count independent.
+// run in any order on any thread while ring buffers retain only live rows. There is no common
+// barrier after a step (stage_run.h). Each sum task walks its rows sequentially so
+// floating-point addition matches libjxl's pixel order and scores are thread-count independent.
 #include "vml/ssimulacra2.h"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <limits>
-#include <mutex>
+#include <memory>
 #include <new>
 #include <utility>
+#include <vector>
 
 #include "row_pool.h"
+#include "ssimulacra2_kernel_parts.h"
 #include "ssimulacra2_kernels.h"
+#include "stage_run.h"
 
 namespace vml {
 
@@ -43,6 +44,35 @@ const ssimulacra2_kernels::Kernels& ssimulacra2_kernels::kernels_for(SimdLevel l
     return neon_kernels;
 #endif
 }
+
+#if defined(_M_X64) || defined(__x86_64__)
+namespace ssimulacra2_kernels {
+namespace {
+
+constexpr BlurWeights make_blur_weights() {
+    BlurWeights weights{};
+    const auto fill = [](BlurWeights::Lanes& lanes, float weight) {
+        for (float& lane : lanes) lane = weight;
+    };
+    for (int k = 0; k < kFilters; ++k) {
+        for (int i = 0; i < 4; ++i) {
+            fill(weights.row_input[k][i], kInput[k][0][i]);
+            fill(weights.row_previous[k][i], kPrevious[k][i]);
+            fill(weights.row_before_previous[k][i], kBeforePrevious[k][i]);
+        }
+        for (int j = 0; j < 2; ++j) {
+            fill(weights.column_input[j][k], kColumnInput[k]);
+            fill(weights.column_previous[j][k], -kColumnPrevious[k]);
+        }
+    }
+    return weights;
+}
+
+}  // namespace
+
+constinit const BlurWeights blur_weights = make_blur_weights();
+}  // namespace ssimulacra2_kernels
+#endif
 
 namespace {
 
@@ -123,22 +153,6 @@ AlignedRows allocate_floats(std::size_t count) {
     return AlignedRows(rows);
 }
 
-// Matches libjxl's Downsample(in, 2, 2) for one output row, summing the 2x2 block in the
-// same order from 0 and duplicating the last row or column on odd dimensions.
-void downsample_row(const float* upper, const float* lower, std::size_t in_width, float* out,
-                    std::size_t out_width) {
-    for (std::size_t ox = 0; ox < out_width; ++ox) {
-        const std::size_t x0 = 2 * ox;
-        const std::size_t x1 = std::min(2 * ox + 1, in_width - 1);
-        float sum = 0.0f;
-        sum += upper[x0];
-        sum += upper[x1];
-        sum += lower[x0];
-        sum += lower[x1];
-        out[ox] = sum * 0.25f;
-    }
-}
-
 // ---- Schedule ----
 
 // Per-scale stages: row processing (linear, XYB, products, horizontal blur),
@@ -153,23 +167,30 @@ constexpr std::size_t stage_of(std::size_t scale, StageKind kind) { return scale
 constexpr std::int64_t kWarmUpSteps = kBlurBelow;
 constexpr std::int64_t kTopBehind = kBlurAbove + kBlurBelow;
 
-// Ring buffers written by each scale's stages: linear RGB (read by the next scale),
-// XYB, horizontal blur, and vertical blur.
-enum Group { kLinear, kXyb, kHorizontal, kVertical, kGroups };
+// Ring buffers written by each scale's stages: linear RGB (read by the next scale), XYB, and the blurred planes.
+// Step m of the vertical blur is the last to read horizontally blurred row m - 10, and puts its output there: that
+// row is in the cache already, and a second set of rings would have to be fetched as well. So the blurred row n is
+// in the place of row n - 6; the first 6 are in the free places before row 0.
+enum Group { kLinear, kXyb, kBlurredPlanes, kGroups };
 
 // Dependency pattern from a consumer row to its producer rows.
 enum class Reach : std::uint8_t {
     kSame,       // Row y reads row y.
     kSubsample,  // Next scale's row y reads rows 2y and 2y + 1 (clamped).
+    kSubsampleTwice,  // Row y is made of rows 4y to 4y + 3 (clamped).
     kColumn,     // Vertical blur step m reads rows m - 10 and m (clamped).
     kBlurred,    // Sum row n reads vertical blur step n + 4.
+    kInPlace,    // Sum row n reads that step's output in the place of row n - 6.
 };
 
 struct Edge {
     std::size_t consumer;
     std::size_t producer;
     Reach reach;
-    Group group;  // Producer ring buffer read by this edge
+    // The ring read, which the producer writes, and which of its rows.
+    Group group;
+    std::size_t ring_scale;
+    Reach ring_reach;
 };
 
 // Returns the highest producer row index read by consumer row y.
@@ -177,8 +198,10 @@ std::int64_t last_read(Reach reach, std::int64_t y, std::int64_t producer_rows) 
     switch (reach) {
     case Reach::kSame: return y;
     case Reach::kSubsample: return std::min(2 * y + 1, producer_rows - 1);
+    case Reach::kSubsampleTwice: return std::min(4 * y + 3, producer_rows - 1);
     case Reach::kColumn: return std::min(y, producer_rows - 1);
     case Reach::kBlurred: return y + kWarmUpSteps;
+    case Reach::kInPlace: return std::max<std::int64_t>(y - kBlurAbove, 0);
     }
     return y;
 }
@@ -188,8 +211,10 @@ std::int64_t last_reader(Reach reach, std::int64_t j, std::int64_t consumer_rows
     switch (reach) {
     case Reach::kSame: return std::min(j, consumer_rows - 1);
     case Reach::kSubsample: return std::min(j / 2, consumer_rows - 1);
+    case Reach::kSubsampleTwice: return std::min(j / 4, consumer_rows - 1);
     case Reach::kColumn: return std::min(j + kTopBehind, consumer_rows - 1);
     case Reach::kBlurred: return std::clamp<std::int64_t>(j - kWarmUpSteps, 0, consumer_rows - 1);
+    case Reach::kInPlace: return std::min(j + kBlurAbove, consumer_rows - 1);
     }
     return j;
 }
@@ -206,10 +231,10 @@ std::int64_t window_rows(Reach reach) {
 // Ceiling division n / d for d > 0 and any signed n.
 std::int64_t ceil_div(std::int64_t n, std::int64_t d) { return n >= 0 ? (n + d - 1) / d : -(-n / d); }
 
-// Step schedule matching Butteraugli (butteraugli.cpp): every row produced in step k reads
-// only rows from steps < k, allowing lock-free parallel execution within a step, and each
-// ring retains a row until after its last reader's step. Rows are mapped to full-res coordinates
-// (scale s has pitch 2^s); stage s runs rows in [k * band - lag, (k + 1) * band - lag) at step k.
+// Which rows each stage makes in which step. Rows are counted in rows of the full-size picture (scale s has pitch 2^s):
+// a stage makes rows [k * band - lag, (k + 1) * band - lag) in step k. What a step reads was made in earlier steps. The
+// stages run side by side (stage_run.h): a stage waits until those it reads from and those that read from it have
+// finished the steps before its own. A ring keeps a row until the step after its last reader's.
 struct Schedule {
     std::size_t scales = 0;
     std::int64_t band = 1;
@@ -229,22 +254,21 @@ struct Schedule {
 };
 
 // Chooses full-res rows per step for `threads` and `width` (coarser scales scale down
-// proportionally). Single-threaded runs use 1 row/step to stay L1/L2-resident (~25% faster
-// than 64 rows). Multi-threaded runs target ~16 rows of 4K pixels to fit in LLC (on 12
-// threads of a Core Ultra 9 285K, 4K took 2.0x CPU time at 64 rows and 1.2x at 32 or 8;
-// 12-24 matched 16; 1080p plateaued at 16-64). Builds with VML_SSIMULACRA2_BAND_FROM_ENV
-// allow overriding via VML_SSIMULACRA2_BAND to verify score invariance.
+// proportionally). Single-threaded runs use 8: with fewer, the vertical blur loads and stores its
+// filters' states more often than it blurs. Multi-threaded runs use 24 rows of 4K pixels: with fewer,
+// 16 threads run out of tasks, and more need rings larger than most PCs' last-level cache. Always even:
+// the rows of scale 0 are halved in pairs. Builds with VML_SSIMULACRA2_BAND_FROM_ENV read it from there.
 std::int64_t band_rows(std::size_t threads, std::size_t width) {
-    constexpr std::size_t kBandPixels = 16 * 3840;
-    const auto rows_for_width = static_cast<std::int64_t>(kBandPixels / std::max<std::size_t>(width, 1));
-    const std::int64_t kBandRows = threads > 1 ? std::clamp<std::int64_t>(rows_for_width, 8, 64) : 1;
+    constexpr std::size_t kBandPixels = 24 * 3840;
+    const auto rows_for_width = static_cast<std::int64_t>(kBandPixels / std::max<std::size_t>(width, 1) / 2 * 2);
+    const std::int64_t kBandRows = threads > 1 ? std::clamp<std::int64_t>(rows_for_width, 8, 48) : 8;
 #if defined(VML_SSIMULACRA2_BAND_FROM_ENV) && defined(_WIN32)
     char* text = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&text, &length, "VML_SSIMULACRA2_BAND") == 0 && text != nullptr) {
         const long value = std::strtol(text, nullptr, 10);
         std::free(text);
-        if (value >= 1 && value <= 1024) return value;
+        if (value >= 2 && value <= 128) return value / 2 * 2;
     }
 #endif
     return kBandRows;
@@ -271,14 +295,17 @@ struct Scale {
 
     Ring linear[kPictures][kChannels];
     Ring xyb[kPictures][kChannels];
-    Ring horizontal[kChannels][kQuantities];  // Horizontally blurred planes
-    Ring vertical[kChannels][kQuantities];    // Vertically blurred planes, indexed by blur step
+    Ring blurred[kChannels][kQuantities];  // Blurred along the rows, then down the columns (Group)
     float* column_state[kChannels][kQuantities] = {};  // 6 state rows per column strip for blur_column_steps
     float* zeros = nullptr;
 
     double ssim_sums[kChannels][2] = {};
     double edge_sums[kChannels][4] = {};
 
+    // The output of the vertical blur's step m: in the place of row m - 10.
+    static float* step_row(const Ring& ring, std::int64_t m) {
+        return ring.row(m - kTopBehind + static_cast<std::int64_t>(ring.rows));
+    }
     bool uses(std::size_t c, std::size_t q) const {
         return q <= kMu2 ? ssim_map[c] || edge_maps[c] : ssim_map[c];
     }
@@ -320,13 +347,21 @@ std::vector<Edge> make_edges(const std::vector<Scale>& scales) {
     std::vector<Edge> edges;
     for (std::size_t s = 0; s < scales.size(); ++s) {
         const std::size_t rows = stage_of(s, kRowStage);
-        if (s > 0) edges.push_back({rows, stage_of(s - 1, kRowStage), Reach::kSubsample, kLinear});
+        const auto add = [&](std::size_t consumer, std::size_t producer, Reach reach, Group group) {
+            edges.push_back({consumer, producer, reach, group, s, reach});
+        };
+        // The linear rows of scale 1 are made along with those of scale 0. Every other scale makes its own out of the
+        // scale above.
+        if (s == 1) edges.push_back({rows, stage_of(0, kRowStage), Reach::kSubsample, kLinear, 1, Reach::kSame});
+        if (s == 2) edges.push_back({rows, stage_of(0, kRowStage), Reach::kSubsampleTwice, kLinear, 1, Reach::kSubsample});
+        if (s > 2) edges.push_back({rows, stage_of(s - 1, kRowStage), Reach::kSubsample, kLinear, s - 1, Reach::kSubsample});
         if (!scales[s].any_blurs()) continue;
         const std::size_t columns = stage_of(s, kColumnStage);
         const std::size_t sums = stage_of(s, kSumStage);
-        edges.push_back({columns, rows, Reach::kColumn, kHorizontal});
-        edges.push_back({sums, columns, Reach::kBlurred, kVertical});
-        if (scales[s].any_edge_maps()) edges.push_back({sums, rows, Reach::kSame, kXyb});
+        add(columns, rows, Reach::kColumn, kBlurredPlanes);
+        add(sums, columns, Reach::kBlurred, kBlurredPlanes);
+        add(sums, rows, Reach::kInPlace, kBlurredPlanes);
+        if (scales[s].any_edge_maps()) add(sums, rows, Reach::kSame, kXyb);
     }
     return edges;
 }
@@ -367,33 +402,37 @@ Schedule make_schedule(const std::vector<Scale>& scales, std::int64_t band) {
 
     // Size each ring so row j is never overwritten until after its last consumer step,
     // while holding at least one step's output and any simultaneous consumer window.
-    const StageKind producer_of[kGroups] = {kRowStage, kRowStage, kRowStage, kColumnStage};
     for (std::size_t s = 0; s < scales.size(); ++s) {
+        const std::int64_t rows = schedule.rows[stage_of(s, kRowStage)];
+        const std::int64_t pitch = schedule.pitch[stage_of(s, kRowStage)];
         for (std::size_t g = 0; g < kGroups; ++g) {
-            const std::size_t p = stage_of(s, producer_of[g]);
-            std::int64_t ring = ceil_div(band, schedule.pitch[p]);
+            const std::int64_t before_first = g == kBlurredPlanes ? kBlurAbove : 0;  // places in use before row 0
+            std::int64_t ring = ceil_div(band, pitch);
             for (const Edge& e : edges) {
-                if (e.producer != p || e.group != g) continue;
-                ring = std::max(ring, window_rows(e.reach));
-                for (std::int64_t j = 0; j < schedule.rows[p]; ++j) {
+                // A place is written by the row stage first; the vertical blur's output there is read by the sums.
+                if (e.ring_scale != s || e.group != g || e.reach == Reach::kBlurred) continue;
+                ring = std::max(ring, window_rows(e.ring_reach));
+                for (std::int64_t j = -before_first; j < rows; ++j) {
                     const std::int64_t read =
-                        schedule.step_of(e.consumer, last_reader(e.reach, j, schedule.rows[e.consumer]));
-                    ring = std::max(ring, ceil_div((read + 1) * band - schedule.lag[p], schedule.pitch[p]) - j);
+                        schedule.step_of(e.consumer, last_reader(e.ring_reach, j, schedule.rows[e.consumer]));
+                    ring = std::max(ring, ceil_div((read + 1) * band - schedule.lag[e.producer], pitch) - j);
                 }
             }
-            schedule.ring_rows[s][g] = static_cast<std::size_t>(std::min(ring, schedule.rows[p]));
+            schedule.ring_rows[s][g] = static_cast<std::size_t>(std::min(ring, rows + before_first));
         }
     }
+    schedule.ring_rows[0][kLinear] = 0;  // the tasks' own rows (Engine::make_full_size_rows)
     return schedule;
 }
 
 // Column strip width for multi-threaded vertical blur (multiple of 16 floats for full
 // SIMD vectors; the final strip may be narrower). Single-threaded runs process whole rows.
-constexpr std::size_t kStripFloats = 256;
-
-std::size_t strip_floats(std::size_t threads) {
+std::size_t strip_floats(std::size_t threads, std::size_t width) {
+    constexpr std::size_t kStripFloats = 512;
     constexpr std::size_t kWholeRow = std::numeric_limits<std::size_t>::max() / 2;  // Wider than any row.
-    return threads > 1 ? kStripFloats : kWholeRow;
+    if (threads == 1) return kWholeRow;
+    // No more strips than StageRun takes, however wide the picture.
+    return std::max(kStripFloats, (width / StageRun::kMostTasks / 16 + 1) * 16);
 }
 std::size_t strips_of(const Scale& scale, std::size_t strip) { return (scale.stride + strip - 1) / strip; }
 
@@ -420,8 +459,7 @@ std::size_t lay_out(Scale& scale, const Schedule& schedule, std::size_t s, float
     for (std::size_t c = 0; c < kChannels; ++c) {
         for (std::size_t q = 0; q < kQuantities; ++q) {
             if (!scale.uses(c, q)) continue;
-            ring(scale.horizontal[c][q], kHorizontal);
-            ring(scale.vertical[c][q], kVertical);
+            ring(scale.blurred[c][q], kBlurredPlanes);
             scale.column_state[c][q] = take(kColumnStateRows);
         }
     }
@@ -429,27 +467,76 @@ std::size_t lay_out(Scale& scale, const Schedule& schedule, std::size_t s, float
     return used;
 }
 
-// Thread-local scratch space for two product rows fed into the horizontal blur.
-constexpr std::size_t kProductRows = 2;
-float* product_rows(std::size_t stride) {
-    thread_local AlignedRows rows;
+// Rows for the calling thread's own use, each `stride` floats. They stay valid until the thread asks for others.
+float* scratch_rows(std::size_t rows, std::size_t stride) {
+    thread_local AlignedRows memory;
     thread_local std::size_t size = 0;
-    if (size < stride) {
-        rows = allocate_floats(kProductRows * stride);
-        size = stride;
+    if (size < rows * stride) {
+        memory = allocate_floats(rows * stride);
+        size = rows * stride;
     }
-    return rows.get();
+#ifdef VML_SSIMULACRA2_POISON
+    std::fill_n(memory.get(), size, std::numeric_limits<float>::quiet_NaN());
+#endif
+    return memory.get();
 }
 
-// Single unit of work in a step: one row, one vertical-blur column strip, or one channel's
-// SSIM/edge summation over the step's rows.
-struct Task {
-    std::uint8_t scale;
-    std::uint8_t kind;    // StageKind
-    std::uint16_t index;  // Column task: channel * strips + strip; sum task: channel * 2 + is_edge
-    std::uint32_t first;  // Row range [first, end)
-    std::uint32_t end;
+// Collects rows to blur along and blurs a full set at a time, which costs the least per row. Rows of all planes go
+// together. The products are made in the set's own rows.
+class RowBlur {
+public:
+    static constexpr std::size_t kRows = ssimulacra2_kernels::kBlurRows;
+
+    // `scratch`: kRows rows for the products.
+    RowBlur(const ssimulacra2_kernels::Kernels& kernels, const Scale& scale, float* scratch)
+        : kernels_(kernels), width_(scale.width), stride_(scale.stride), scratch_(scratch) {}
+
+    void add(const float* in, float* out) {
+        in_[rows_] = in;
+        out_[rows_] = out;
+        if (++rows_ == kRows) finish();
+    }
+
+    void add_product(const float* a, const float* b, float* out) {
+        float* product = scratch_ + rows_ * stride_;
+        kernels_.multiply_row(a, b, product, stride_);
+        add(product, out);
+    }
+
+    // Blurs what is left.
+    void finish() {
+        if (rows_ > 0) kernels_.blur_rows(in_, out_, rows_, width_);
+        rows_ = 0;
+    }
+
+private:
+    const ssimulacra2_kernels::Kernels& kernels_;
+    std::size_t width_;
+    std::size_t stride_;
+    float* scratch_;
+    const float* in_[kRows] = {};
+    float* out_[kRows] = {};
+    std::size_t rows_ = 0;
 };
+
+// Rows one task of the row stage makes: enough that most of them are blurred in full sets.
+constexpr std::int64_t kTaskRows = 2;
+// Its scratch rows: products to blur, and at full size the linear rows.
+constexpr std::size_t kScratchRows = RowBlur::kRows + kTaskRows * kPictures * kChannels;
+
+// One of the sums of a scale's maps: a channel's edges or its SSIM.
+struct MapSum {
+    std::size_t channel;
+    bool edges;
+};
+std::vector<MapSum> map_sums_of(const Scale& scale) {
+    std::vector<MapSum> sums;
+    for (std::size_t c = 0; c < kChannels; ++c) {
+        if (scale.edge_maps[c]) sums.push_back({c, true});
+        if (scale.ssim_map[c]) sums.push_back({c, false});
+    }
+    return sums;
+}
 
 }  // namespace
 
@@ -457,7 +544,7 @@ class Ssimulacra2::Engine {
 public:
     Engine(const JxlLinearRgb& source_reading, const JxlLinearRgb& test_reading, std::size_t width,
            std::size_t height, Terms terms, std::size_t threads)
-        : pool_(threads), strip_(strip_floats(threads)), readings_{source_reading, test_reading}, width_(width),
+        : pool_(threads), strip_(strip_floats(threads, width)), readings_{source_reading, test_reading}, width_(width),
           height_(height),
           opsin_{opsin_constants(source_reading.intensity_target()),
                  opsin_constants(test_reading.intensity_target())},
@@ -465,7 +552,7 @@ public:
         if (scales_.empty()) return;
         const Schedule schedule = make_schedule(scales_, band_rows(threads, width));
         allocate(schedule);
-        make_tasks(schedule);
+        make_stages(schedule);
     }
 
     std::size_t width() const { return width_; }
@@ -477,7 +564,9 @@ public:
         pictures_[1] = test;
         stride_ = stride;
         for (Scale& scale : scales_) start(scale);
-        run_steps();
+        if (stages_) {
+            stages_->run(pool_, [this](std::size_t stage, std::size_t step, std::size_t task) { run_task(stage, step, task); });
+        }
         averages_.clear();
         for (const Scale& scale : scales_) averages_.push_back(averages_of(scale));
         return score_of(averages_);
@@ -485,7 +574,7 @@ public:
 
 private:
     // Allocates all scales' rings in one contiguous block. When VML_SSIMULACRA2_POISON is
-    // defined, fills it with NaNs (leaving zero rows at 0) to catch any read-before-write.
+    // defined, fills it (and scratch_rows) with NaNs, but for the zero rows, to catch any read-before-write.
     void allocate(const Schedule& schedule) {
         std::size_t total = 0;
         for (std::size_t s = 0; s < scales_.size(); ++s) total += lay_out(scales_[s], schedule, s, nullptr);
@@ -500,49 +589,30 @@ private:
         }
     }
 
-    // Builds the task list per step: sums first (longest sequential tasks), then column
-    // strips, then individual rows to fill tail latency; largest scale first within each stage.
-    void make_tasks(const Schedule& schedule) {
-        for (std::int64_t k = 0; k < schedule.steps; ++k) {
-            step_begin_.push_back(tasks_.size());
-            for (const StageKind kind : {kSumStage, kColumnStage, kRowStage}) {
-                for (std::size_t s = 0; s < scales_.size(); ++s) {
-                    const std::size_t stage = stage_of(s, kind);
-                    const std::int64_t first = schedule.first_row(stage, k);
-                    const std::int64_t end = schedule.first_row(stage, k + 1);
-                    if (first < end) add_tasks(s, kind, first, end);
-                }
+    // The schedule's stages for stages_: the tasks of each step, and what a stage waits for. A task is kTaskRows rows, a
+    // strip of columns of all planes, or one of the map sums.
+    void make_stages(const Schedule& schedule) {
+        std::vector<StageRun::Stage> stages(scales_.size() * kStageKinds);
+        for (std::size_t s = 0; s < scales_.size(); ++s) {
+            map_sums_.push_back(map_sums_of(scales_[s]));
+            const std::size_t strips = scales_[s].any_blurs() ? strips_of(scales_[s], strip_) : 0;
+            const auto add_step = [&](StageKind kind, std::int64_t k, const auto& tasks_of_rows) {
+                const std::size_t stage = stage_of(s, kind);
+                const std::int64_t rows = schedule.first_row(stage, k + 1) - schedule.first_row(stage, k);
+                stages[stage].tasks.push_back(rows > 0 ? tasks_of_rows(rows) : std::size_t{0});
+            };
+            for (std::int64_t k = 0; k < schedule.steps; ++k) {
+                add_step(kRowStage, k, [](std::int64_t rows) { return static_cast<std::size_t>(ceil_div(rows, kTaskRows)); });
+                add_step(kColumnStage, k, [&](std::int64_t) { return strips; });
+                add_step(kSumStage, k, [&](std::int64_t) { return map_sums_[s].size(); });
             }
         }
-        step_begin_.push_back(tasks_.size());
-    }
-
-    void add_tasks(std::size_t s, StageKind kind, std::int64_t first, std::int64_t end) {
-        const Scale& scale = scales_[s];
-        const auto add = [&](std::size_t index, std::int64_t from, std::int64_t to) {
-            tasks_.push_back({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(kind),
-                              static_cast<std::uint16_t>(index), static_cast<std::uint32_t>(from),
-                              static_cast<std::uint32_t>(to)});
-        };
-        switch (kind) {
-        case kRowStage:
-            for (std::int64_t y = first; y < end; ++y) add(0, y, y + 1);
-            break;
-        case kColumnStage:
-            for (std::size_t c = 0; c < kChannels; ++c) {
-                if (!scale.blurs(c)) continue;
-                const std::size_t strips = strips_of(scale, strip_);
-                for (std::size_t strip = 0; strip < strips; ++strip) add(c * strips + strip, first, end);
-            }
-            break;
-        case kSumStage:
-            for (std::size_t c = 0; c < kChannels; ++c) {
-                if (scale.ssim_map[c]) add(c * 2, first, end);
-                if (scale.edge_maps[c]) add(c * 2 + 1, first, end);
-            }
-            break;
-        default: break;
+        for (const Edge& edge : make_edges(scales_)) {
+            stages[edge.consumer].waits.push_back(edge.producer);
+            stages[edge.producer].waits.push_back(edge.consumer);
         }
+        stages_ = std::make_unique<StageRun>(stages);
+        schedule_ = schedule;
     }
 
     // Resets per-frame state: zeroes vertical filter states (matching libjxl) and map sums.
@@ -556,64 +626,90 @@ private:
         }
     }
 
-    // Captures any task exception (e.g., first thread-local allocation failing) so it never
-    // escapes the pool worker; skips remaining tasks and rethrows on the calling thread.
-    // Subsequent score() calls remain valid because start() resets all state.
-    void run_steps() {
-        std::mutex failure_mutex;
-        std::exception_ptr failure;
-        std::atomic<bool> failed{false};
-        for (std::size_t k = 0; k + 1 < step_begin_.size(); ++k) {
-            const std::size_t begin = step_begin_[k];
-            pool_.run_each(step_begin_[k + 1] - begin, [&](std::size_t i) {
-                if (failed.load(std::memory_order_relaxed)) return;
-                try {
-                    run_task(tasks_[begin + i]);
-                } catch (...) {
-                    const std::lock_guard lock(failure_mutex);
-                    if (!failure) failure = std::current_exception();
-                    failed.store(true, std::memory_order_relaxed);
-                }
-            });
-            if (failed.load(std::memory_order_relaxed)) std::rethrow_exception(failure);
-        }
-    }
-
-    void run_task(const Task& task) {
-        Scale& scale = scales_[task.scale];
-        switch (task.kind) {
-        case kRowStage: make_row(task.scale, task.first); break;
-        case kColumnStage:
-            blur_columns(scale, task.index / strips_of(scale, strip_), task.index % strips_of(scale, strip_),
-                         task.first, task.end);
+    void run_task(std::size_t stage, std::size_t step, std::size_t task) {
+        const std::size_t s = stage / kStageKinds;
+        const std::int64_t first = schedule_.first_row(stage, static_cast<std::int64_t>(step));
+        const std::int64_t end = schedule_.first_row(stage, static_cast<std::int64_t>(step) + 1);
+        Scale& scale = scales_[s];
+        switch (static_cast<StageKind>(stage % kStageKinds)) {
+        case kRowStage: {
+            const std::int64_t from = first + static_cast<std::int64_t>(task) * kTaskRows;
+            make_rows(s, static_cast<std::size_t>(from), static_cast<std::size_t>(std::min(from + kTaskRows, end)));
             break;
-        case kSumStage: add_map_rows(scale, task.index / 2, task.index % 2 != 0, task.first, task.end); break;
+        }
+        case kColumnStage:
+            for (std::size_t c = 0; c < kChannels; ++c) {
+                if (scale.blurs(c)) blur_columns(scale, c, task, first, end);
+            }
+            break;
+        case kSumStage: add_map_rows(scale, map_sums_[s][task], first, end); break;
         default: break;
         }
     }
 
-    // Computes row y of scale s: linear RGB (from input at scale 0, else 2x2 downsampled
-    // with odd last row duplicated), XYB, products, and horizontal blurs.
-    void make_row(std::size_t s, std::size_t y) {
+    using LinearRow = float* [kPictures][kChannels];
+
+    void make_rows(std::size_t s, std::size_t first, std::size_t end) {
         Scale& scale = scales_[s];
-        float* linear[kPictures][kChannels];
-        for (std::size_t i = 0; i < kPictures; ++i) {
-            for (std::size_t c = 0; c < kChannels; ++c) linear[i][c] = scale.linear[i][c].row(y);
-            if (s == 0) {
-                readings_[i].convert_row(pictures_[i] + y * stride_, width_, linear[i][0], linear[i][1], linear[i][2]);
-                continue;
-            }
-            const Scale& above = scales_[s - 1];
-            const std::size_t upper = 2 * y;
-            const std::size_t lower = std::min(2 * y + 1, above.height - 1);
-            for (std::size_t c = 0; c < kChannels; ++c) {
-                downsample_row(above.linear[i][c].row(upper), above.linear[i][c].row(lower), above.width,
-                               linear[i][c], scale.width);
+        float* const scratch = scratch_rows(kScratchRows, scale.stride);
+        RowBlur blur(kernels_, scale, scratch);
+        if (s == 0) {
+            make_full_size_rows(first, end, scratch + RowBlur::kRows * scale.stride, blur);
+        } else {
+            for (std::size_t y = first; y < end; ++y) {
+                LinearRow linear;
+                row_of(scale.linear, y, linear);
+                if (s > 1) {
+                    LinearRow upper, lower;
+                    row_of(scales_[s - 1].linear, 2 * y, upper);
+                    row_of(scales_[s - 1].linear, std::min(2 * y + 1, scales_[s - 1].height - 1), lower);
+                    halve(upper, lower, scales_[s - 1].width, linear);
+                }
+                blur_row(scale, y, linear, blur);
             }
         }
+        blur.finish();
+    }
+
+    // Rows `first` and `first` + 1 of the pictures. Their linear RGB is needed twice, here and halved for scale 1. Both
+    // are done while it is in this core's cache; it is kept nowhere else.
+    void make_full_size_rows(std::size_t first, std::size_t end, float* scratch, RowBlur& blur) {
+        LinearRow linear[kTaskRows];
+        for (std::size_t y = first; y < end; ++y) {
+            for (std::size_t i = 0; i < kPictures; ++i) {
+                auto& rgb = linear[y - first][i];
+                for (float*& row : rgb) {
+                    row = scratch;
+                    scratch += scales_[0].stride;
+                }
+                readings_[i].convert_row(pictures_[i] + y * stride_, width_, rgb[0], rgb[1], rgb[2]);
+            }
+            blur_row(scales_[0], y, linear[y - first], blur);
+        }
+        if (scales_.size() == 1) return;
+        LinearRow halved;
+        row_of(scales_[1].linear, first / 2, halved);
+        halve(linear[0], linear[end - first - 1], width_, halved);
+    }
+
+    static void row_of(const Ring (&rings)[kPictures][kChannels], std::size_t y, LinearRow& row) {
+        for (std::size_t i = 0; i < kPictures; ++i) {
+            for (std::size_t c = 0; c < kChannels; ++c) row[i][c] = rings[i][c].row(static_cast<std::int64_t>(y));
+        }
+    }
+
+    // `lower` is `upper` again at the end of an odd height.
+    void halve(const LinearRow& upper, const LinearRow& lower, std::size_t in_width, const LinearRow& out) const {
+        for (std::size_t i = 0; i < kPictures; ++i) {
+            for (std::size_t c = 0; c < kChannels; ++c) kernels_.halve_rows(upper[i][c], lower[i][c], in_width, out[i][c]);
+        }
+    }
+
+    // Row y of a scale, from linear RGB to XYB. Hands it and its products to `blur`.
+    void blur_row(Scale& scale, std::size_t y, const LinearRow& linear, RowBlur& blur) const {
         float* xyb[kPictures][kChannels];
         for (std::size_t i = 0; i < kPictures; ++i) {
-            for (std::size_t c = 0; c < kChannels; ++c) xyb[i][c] = scale.xyb[i][c].row(y);
+            for (std::size_t c = 0; c < kChannels; ++c) xyb[i][c] = scale.xyb[i][c].row(static_cast<std::int64_t>(y));
             kernels_.positive_xyb_row(linear[i][0], linear[i][1], linear[i][2], opsin_[i].data(), xyb[i][0],
                                       xyb[i][1], xyb[i][2], scale.stride);
         }
@@ -621,30 +717,14 @@ private:
             if (!scale.blurs(c)) continue;
             const float* img1 = xyb[0][c];
             const float* img2 = xyb[1][c];
-            // Two rows at a time, in little more time than one: the means, then the squares.
-            kernels_.blur_rows2(img1, scale.horizontal[c][kMu1].row(y), img2, scale.horizontal[c][kMu2].row(y),
-                                scale.width);
+            const auto& blurred = scale.blurred[c];
+            blur.add(img1, blurred[kMu1].row(y));
+            blur.add(img2, blurred[kMu2].row(y));
             if (!scale.ssim_map[c]) continue;
-            float* products = product_rows(scale.stride);
-            float* const squares[2] = {products, products + scale.stride};
-            kernels_.multiply_row(img1, img1, squares[0], scale.stride);
-            kernels_.multiply_row(img2, img2, squares[1], scale.stride);
-            kernels_.blur_rows2(squares[0], scale.horizontal[c][kSigma11].row(y), squares[1],
-                                scale.horizontal[c][kSigma22].row(y), scale.width);
+            blur.add_product(img1, img1, blurred[kSigma11].row(y));
+            blur.add_product(img2, img2, blurred[kSigma22].row(y));
+            blur.add_product(img1, img2, blurred[kSigma12].row(y));
         }
-        // Then the cross-products of the channels, two at a time as well.
-        float* const products = product_rows(scale.stride);
-        float* blurred[kProductRows];
-        std::size_t waiting = 0;
-        for (std::size_t c = 0; c < kChannels; ++c) {
-            if (!scale.ssim_map[c]) continue;
-            kernels_.multiply_row(xyb[0][c], xyb[1][c], products + waiting * scale.stride, scale.stride);
-            blurred[waiting++] = scale.horizontal[c][kSigma12].row(y);
-            if (waiting < kProductRows) continue;
-            kernels_.blur_rows2(products, blurred[0], products + scale.stride, blurred[1], scale.width);
-            waiting = 0;
-        }
-        if (waiting != 0) kernels_.blur_row(products, blurred[0], scale.width);
     }
 
     // Runs vertical blur steps [first, end) for one column strip of channel c. Matching
@@ -661,34 +741,36 @@ private:
         float* outs[kColumnStepsAtOnce];
         for (std::size_t q = 0; q < kQuantities; ++q) {
             if (!scale.uses(c, q)) continue;
-            const Ring& horizontal = scale.horizontal[c][q];
-            const Ring& vertical = scale.vertical[c][q];
+            const Ring& ring = scale.blurred[c][q];
             float* state = scale.column_state[c][q] + kColumnStateRows * x0;
             for (std::int64_t from = first; from < end; from += kColumnStepsAtOnce) {
                 const std::int64_t steps = std::min(kColumnStepsAtOnce, end - from);
                 for (std::int64_t k = 0; k < steps; ++k) {
                     const std::int64_t m = from + k;
-                    bottoms[k] = (m < height ? horizontal.row(m) : scale.zeros) + x0;
-                    tops[k] = m >= kTopBehind ? horizontal.row(m - kTopBehind) + x0 : nullptr;
-                    outs[k] = m >= kWarmUpSteps ? vertical.row(m) + x0 : nullptr;
+                    bottoms[k] = (m < height ? ring.row(m) : scale.zeros) + x0;
+                    tops[k] = m >= kTopBehind ? ring.row(m - kTopBehind) + x0 : nullptr;
+                    outs[k] = m >= kWarmUpSteps ? Scale::step_row(ring, m) + x0 : nullptr;
                 }
                 kernels_.blur_column_steps(tops, bottoms, state, outs, static_cast<std::size_t>(steps), count);
             }
         }
     }
 
-    // Accumulates SSIM or edge map rows [first, end) for channel c in row order.
-    void add_map_rows(Scale& scale, std::size_t c, bool edge, std::int64_t first, std::int64_t end) const {
-        const Ring* blurred = scale.vertical[c];
+    // Adds rows [first, end) to one of the map sums, in row order.
+    void add_map_rows(Scale& scale, const MapSum& sum, std::int64_t first, std::int64_t end) const {
+        const std::size_t c = sum.channel;
+        const Ring* blurred = scale.blurred[c];
         for (std::int64_t n = first; n < end; ++n) {
             const std::int64_t m = n + kWarmUpSteps;
-            if (edge) {
-                kernels_.add_edge_row(scale.xyb[0][c].row(n), blurred[kMu1].row(m), scale.xyb[1][c].row(n),
-                                      blurred[kMu2].row(m), scale.width, scale.edge_sums[c]);
+            const float* mean1 = Scale::step_row(blurred[kMu1], m);
+            const float* mean2 = Scale::step_row(blurred[kMu2], m);
+            if (sum.edges) {
+                kernels_.add_edge_row({scale.xyb[0][c].row(n), mean1, scale.xyb[1][c].row(n), mean2, scale.edge_sums[c]},
+                                      scale.width);
             } else {
-                kernels_.add_ssim_row(blurred[kMu1].row(m), blurred[kMu2].row(m), blurred[kSigma11].row(m),
-                                      blurred[kSigma22].row(m), blurred[kSigma12].row(m), scale.width, kC2,
-                                      scale.ssim_sums[c]);
+                kernels_.add_ssim_row({mean1, mean2, Scale::step_row(blurred[kSigma11], m), Scale::step_row(blurred[kSigma22], m),
+                                       Scale::step_row(blurred[kSigma12], m), scale.ssim_sums[c]},
+                                      scale.width, kC2);
             }
         }
     }
@@ -735,8 +817,9 @@ private:
     std::array<std::array<float, 11>, kPictures> opsin_;  // Pre-scaled opsin constants per image
     std::vector<Scale> scales_;
     AlignedRows memory_;
-    std::vector<Task> tasks_;
-    std::vector<std::size_t> step_begin_;  // Start index in tasks_ for each step, plus sentinel tasks_.size()
+    Schedule schedule_;
+    std::vector<std::vector<MapSum>> map_sums_;  // of each scale
+    std::unique_ptr<StageRun> stages_;
     const std::uint16_t* pictures_[kPictures] = {};
     std::size_t stride_ = 0;
     std::vector<ScaleAverages> averages_;
@@ -756,7 +839,7 @@ std::size_t Ssimulacra2::memory_bytes(std::size_t width, std::size_t height, std
     std::vector<Scale> scales = scales_for(width, height, Terms::weighted);
     if (scales.empty()) return 0;
     const Schedule schedule = make_schedule(scales, band_rows(threads, width));
-    std::size_t floats = threads * kProductRows * scales[0].stride;  // Per-thread product scratch rows
+    std::size_t floats = threads * kScratchRows * scales[0].stride;
     for (std::size_t s = 0; s < scales.size(); ++s) floats += lay_out(scales[s], schedule, s, nullptr);
     return floats * sizeof(float);
 }
