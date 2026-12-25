@@ -79,7 +79,8 @@ std::string planned(const VideoInfo& source, const VmafOptions& options, const K
 }
 
 void all_on_cpu(VmafOptions& options) {
-    options.vmaf_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = options.ms_ssim_on_gpu = false;
+    options.vmaf_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = options.ms_ssim_on_gpu =
+        options.psnr_on_gpu = options.ssim_on_gpu = options.xpsnr_on_gpu = options.psnr_hvs_on_gpu = false;
 }
 
 // The GPU switch metric `key` follows: the one that moves it when turned off.
@@ -88,7 +89,12 @@ std::string gpu_switch(const std::string& key) {
     for (const auto& [name, on_gpu] : {std::pair{"VMAF's", &VmafOptions::vmaf_on_gpu},
                                        std::pair{"CAMBI's", &VmafOptions::cambi_on_gpu},
                                        std::pair{"CIEDE2000's", &VmafOptions::ciede2000_on_gpu},
-                                       std::pair{"MS-SSIM's", &VmafOptions::ms_ssim_on_gpu}, std::pair{"Structural", &VmafOptions::structural_on_gpu}}) {
+                                       std::pair{"MS-SSIM's", &VmafOptions::ms_ssim_on_gpu},
+                                       std::pair{"Structural", &VmafOptions::structural_on_gpu},
+                                       std::pair{"PSNR's", &VmafOptions::psnr_on_gpu},
+                                       std::pair{"SSIM's", &VmafOptions::ssim_on_gpu},
+                                       std::pair{"XPSNR's", &VmafOptions::xpsnr_on_gpu},
+                                       std::pair{"PSNR-HVS-M's", &VmafOptions::psnr_hvs_on_gpu}}) {
         VmafOptions options;
         options.structural_on_gpu = true;
         options.*on_gpu = false;

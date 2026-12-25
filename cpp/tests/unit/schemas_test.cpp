@@ -324,7 +324,9 @@ TEST(Schemas, DevicesSaysWhatTheVulkanEngineTakes) {
     DeviceFindings found;
     found.cpu_metrics_in_app = true;
     found.libvmaf_fast_version = "1.2.3";
-    const std::vector<std::string> taken{"vmaf_hdr", "ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000", "vmaf_yuv"};
+    const std::vector<std::string> taken{"vmaf_hdr", "psnr",     "ssim",     "xpsnr",      "psnr_yuv",
+                                         "psnr_yuv_mse", "ssim_yuv", "ms_ssim",  "ms_ssim_yuv", "psnr_hvs",
+                                         "cambi",    "ciede2000", "vmaf_yuv"};
     for (const GpuApi api : {GpuApi::vulkan, GpuApi::cuda, GpuApi::none}) {
         found.vmaf.backend = api;
         found.vmaf.device = 1;
@@ -336,10 +338,10 @@ TEST(Schemas, DevicesSaysWhatTheVulkanEngineTakes) {
         for (const std::string& key : taken) {
             EXPECT_EQ(json["metrics"][key]["on"], api == GpuApi::vulkan ? "gpu" : "cpu") << key;
         }
-        EXPECT_EQ(json["metrics"]["psnr_hvs"]["on"], "cpu");
         const std::vector<std::string> lines = device_lines(found);
         const std::string on_the_engine =
-            "HDR VMAF, MS-SSIM, MS-SSIM YUV, CAMBI (CPU with some of its options), CIEDE2000, "
+            "HDR VMAF, PSNR, SSIM, XPSNR, PSNR YUV avg. dB, PSNR YUV, SSIM YUV, MS-SSIM, MS-SSIM YUV, PSNR-HVS-M, "
+            "CAMBI (CPU with some of its options), CIEDE2000, "
             "VMAF YUV (its U and V on the CPU above 10 bits or with a model file): GPU (Vulkan, GPU 1)";
         EXPECT_EQ(std::ranges::count(lines, on_the_engine), api == GpuApi::vulkan ? 1 : 0);
     }

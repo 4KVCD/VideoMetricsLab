@@ -34,11 +34,20 @@ bool has(const std::vector<std::string>& metrics, const std::string& key) {
     return std::find(metrics.begin(), metrics.end(), key) != metrics.end();
 }
 
-// MS-SSIM YUV or one of its planes.
+// MS-SSIM YUV, PSNR YUV, SSIM YUV, PSNR-HVS-M, or one of their planes.
 bool of_ms_ssim_yuv(const std::string& key) { return scored_by(key) == "ms_ssim_yuv"; }
+bool of_psnr_yuv(const std::string& key) {
+    const std::string_view owner = scored_by(key);
+    return owner == "psnr_yuv" || owner == "psnr_yuv_mse";
+}
+bool of_ssim_yuv(const std::string& key) { return scored_by(key) == "ssim_yuv"; }
+bool of_psnr_hvs(const std::string& key) { return scored_by(key) == "psnr_hvs"; }
 
-// The engine's columns of MS-SSIM's planes, Y, Cb and Cr, by libvmaf's feature names.
+// The engine's columns of MS-SSIM, PSNR, SSIM, and PSNR-HVS-M by libvmaf's feature names.
 constexpr std::array<const char*, 3> ms_ssim_features{"float_ms_ssim", "float_ms_ssim_cb", "float_ms_ssim_cr"};
+constexpr std::array<const char*, 3> psnr_features{"psnr_y", "psnr_cb", "psnr_cr"};
+constexpr std::array<const char*, 3> ssim_features{"float_ssim", "float_ssim_cb", "float_ssim_cr"};
+constexpr std::array<const char*, 4> psnr_hvs_features{"psnr_hvs_y", "psnr_hvs_cb", "psnr_hvs_cr", "psnr_hvs"};
 
 }  // namespace
 
@@ -48,6 +57,18 @@ std::vector<std::string> gpu_metrics_of(const std::vector<std::string>& offered,
     std::vector<std::string> metrics = offered;
     std::erase_if(metrics, [&kept_on_cpu](const std::string& key) { return has(kept_on_cpu, key); });
     std::vector<std::string> on_gpu;
+    if (has(metrics, "psnr")) {
+        on_gpu.emplace_back("psnr");
+    }
+    std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(on_gpu), of_psnr_yuv);
+    if (has(metrics, "ssim")) {
+        on_gpu.emplace_back("ssim");
+    }
+    std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(on_gpu), of_ssim_yuv);
+    if (has(metrics, "xpsnr")) {
+        on_gpu.emplace_back("xpsnr");
+    }
+    std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(on_gpu), of_psnr_hvs);
     if (has(metrics, "ciede2000")) {
         on_gpu.emplace_back("ciede2000");
     }
@@ -116,6 +137,10 @@ struct GpuMetricsScorer::State {
     VulkanContext* gpu = nullptr;
     std::vector<std::string> metrics;
     int ms_ssim_planes = 0;    // 1: the luma (MS-SSIM), 3: Y, Cb and Cr (MS-SSIM YUV); 0: none
+    int psnr_planes = 0;       // 1: Y (PSNR), 3: Y, Cb and Cr (PSNR YUV / MSE); 0: none
+    int ssim_planes = 0;       // 1: Y (SSIM), 3: Y, Cb and Cr (SSIM YUV); 0: none
+    bool xpsnr = false;        // XPSNR (needs every frame for t-1 / t-2 temporal activity)
+    bool psnr_hvs = false;     // PSNR-HVS-M (Y, Cb, Cr, 8:1:1)
     unsigned vmaf_planes = 0;  // whose VMAF it scores: 2 Cb, 4 Cr (VMAF YUV's U and V)
     std::string vmaf_version;  // and the built-in model they are scored with
     unsigned step = 1;
@@ -163,7 +188,7 @@ struct GpuMetricsScorer::State {
     }
     bool reads_chroma() const { return (test_planes & 6U) != 0; }
     bool scores_next() const { return count % step == 0; }
-    bool reads_next() const { return scores_next() || vmaf_planes != 0; }
+    bool reads_next() const { return scores_next() || vmaf_planes != 0 || xpsnr; }
     // The pair given to the engine, in its words.
     void submit_done(int error) {
         check_pair(error);
@@ -188,7 +213,7 @@ struct GpuMetricsScorer::State {
 GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int device, std::vector<std::string> metrics,
                                    int n_subsample,
                                    const std::vector<std::pair<std::string, std::string>>& cambi_options,
-                                   const std::string& vmaf_model, GpuFrameStream* shared)
+                                   const std::string& vmaf_model, GpuFrameStream* shared, int frame_rate)
     : state_(std::make_unique<State>()) {
     State& s = *state_;
     s.step = static_cast<unsigned>(std::max(1, n_subsample));
@@ -247,14 +272,36 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         }
         return false;
     };
-    // MS-SSIM and MS-SSIM YUV share the luma's scales.
+    // MS-SSIM, PSNR, and SSIM share their luma planes with their YUV variants.
     const int ms_ssim_planes = std::any_of(metrics.begin(), metrics.end(), of_ms_ssim_yuv) ? 3 : 1;
+    const int psnr_planes = std::any_of(metrics.begin(), metrics.end(), of_psnr_yuv) ? 3 : 1;
+    const int ssim_planes = std::any_of(metrics.begin(), metrics.end(), of_ssim_yuv) ? 3 : 1;
     const unsigned vmaf_planes = (has(metrics, vmaf_u_key) ? 2U : 0U) | (has(metrics, vmaf_v_key) ? 4U : 0U);
     if (vmaf_planes != 0) {
         s.vmaf_version = gpu_models(true, false, vmaf_model).at(0).second;
         libvmaf();  // it predicts their scores at the end: one that cannot load fails the run now
     }
     const auto start_all = [&] {
+        if (engine.v1_start != nullptr && engine.scores != nullptr) {
+            if (start({"psnr", "psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "psnr_yuv_mse"},
+                      [&] { return engine.v1_start(s.gpu, "psnr", psnr_planes == 3 ? 7U : 1U, nullptr, 0); })) {
+                s.psnr_planes = psnr_planes;
+            }
+            if (start({"ssim", "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"},
+                      [&] { return engine.v1_start(s.gpu, "ssim", ssim_planes == 3 ? 7U : 1U, nullptr, 0); })) {
+                s.ssim_planes = ssim_planes;
+            }
+            if (start({"xpsnr"}, [&] {
+                    const std::array<double, 2> xopts{static_cast<double>(frame_rate), 0.0};
+                    return engine.v1_start(s.gpu, "xpsnr", 1U, xopts.data(), 2);
+                })) {
+                s.xpsnr = true;
+            }
+            if (start({"psnr_hvs", "psnr_hvs_y", "psnr_hvs_u", "psnr_hvs_v"},
+                      [&] { return engine.v1_start(s.gpu, "psnr_hvs", 7U, nullptr, 0); })) {
+                s.psnr_hvs = true;
+            }
+        }
         start({"ciede2000"}, [&] { return engine.v1_ciede(s.gpu); });
         start({"cambi"}, [&] {
             const std::optional<std::array<double, 9>> values = cambi_gpu_values(cambi_options);
@@ -272,6 +319,10 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
     const auto drop_context = [&] {
         s.metrics.clear();
         s.ms_ssim_planes = 0;
+        s.psnr_planes = 0;
+        s.ssim_planes = 0;
+        s.xpsnr = false;
+        s.psnr_hvs = false;
         s.vmaf_planes = 0;
         s.shared_chroma.reset();
         s.shared.reset();  // the decoder's imports go back before the context
@@ -426,7 +477,7 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
             return read ? base + chroma.offset + index * chroma.spacing : 0;
         };
         reference.copy_planes(reference_slot,
-                              {score && (s.reference_planes & 1U) ? next.reference : 0, at(1, next.base, 0),
+                              {(score || s.xpsnr) && (s.reference_planes & 1U) ? next.reference : 0, at(1, next.base, 0),
                                at(2, next.base, 1)},
                               pitches);
         if (score) {
@@ -450,9 +501,9 @@ std::map<std::string, std::vector<double>> GpuMetricsScorer::finish() {
     if (s.submitted != 0) {
         s.check(s.engine.flush(s.gpu), "Scoring");
     }
-    // The engine's rows are the pairs it was given: every pair with U or V, whose scores are every step-th's, else
-    // those scored alone.
-    const unsigned stride = s.vmaf_planes != 0 ? s.step : 1;
+    // The engine's rows are the pairs it was given: every pair with U/V or XPSNR,
+    // whose scores are every step-th's, else those scored alone.
+    const unsigned stride = (s.vmaf_planes != 0 || s.xpsnr) ? s.step : 1;
     std::vector<unsigned> scored;
     for (unsigned row = 0; row < s.submitted; row += stride) {
         scored.push_back(row);
@@ -468,6 +519,27 @@ std::map<std::string, std::vector<double>> GpuMetricsScorer::finish() {
             column.push_back(rows[row]);
         }
     };
+    for (int plane = 0; plane < s.psnr_planes; ++plane) {
+        read(psnr_features[plane],
+             [&](double* out) { return s.engine.scores(s.gpu, "psnr", plane, out, s.submitted); });
+    }
+    for (int plane = 0; plane < s.ssim_planes; ++plane) {
+        read(ssim_features[plane],
+             [&](double* out) { return s.engine.scores(s.gpu, "ssim", plane, out, s.submitted); });
+    }
+    if (s.xpsnr) {
+        read("xpsnr_y", [&](double* out) { return s.engine.scores(s.gpu, "xpsnr", -1, out, s.submitted); });
+    }
+    if (s.psnr_hvs && !scored.empty()) {
+        std::vector<double> hvs(static_cast<std::size_t>(s.submitted) * 4);
+        s.check(s.engine.scores(s.gpu, "psnr_hvs", -1, hvs.data(), s.submitted), "Reading psnr_hvs");
+        for (std::size_t k = 0; k < 4; ++k) {
+            std::vector<double>& column = scores[psnr_hvs_features[k]];
+            for (const unsigned row : scored) {
+                column.push_back(hvs[static_cast<std::size_t>(row) * 4 + k]);
+            }
+        }
+    }
     if (has(s.metrics, "ciede2000")) {
         read("ciede2000", [&](double* out) { return s.engine.v1_ciede_scores(s.gpu, out, s.submitted); });
     }

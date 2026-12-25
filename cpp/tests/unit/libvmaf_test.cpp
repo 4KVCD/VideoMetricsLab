@@ -367,19 +367,21 @@ TEST(Libvmaf, OnlyTheCpuMetricsTheGpuCalculatesAsLibvmafGoToIt) {
     using Options = std::vector<std::pair<std::string, std::string>>;
     using Keys = std::vector<std::string>;
     const Keys metrics{"psnr", "ciede2000", "ms_ssim", "cambi"};
-    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"eotf", "pq"}}), (Keys{"ciede2000", "cambi", "ms_ssim"}));
-    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"enc_bitdepth", "8"}}), (Keys{"ciede2000", "ms_ssim"}));
+    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"eotf", "pq"}}), (Keys{"psnr", "ciede2000", "cambi", "ms_ssim"}));
+    EXPECT_EQ(gpu_metrics_of(metrics, Options{{"enc_bitdepth", "8"}}), (Keys{"psnr", "ciede2000", "ms_ssim"}));
     EXPECT_EQ(gpu_metrics_of(metrics, Options{{"enc_height", "1080"}, {"enc_width", "1920"}}),
-              (Keys{"ciede2000", "ms_ssim"}));
+              (Keys{"psnr", "ciede2000", "ms_ssim"}));
     const Keys yuv{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"};
-    EXPECT_EQ(gpu_metrics_of(yuv, {}), (Keys{"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
-    EXPECT_TRUE(gpu_metrics_of({"psnr", "ssim", "psnr_hvs"}, {}).empty());
+    EXPECT_EQ(gpu_metrics_of(yuv, {}), (Keys{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
+    EXPECT_EQ(gpu_metrics_of({"psnr", "ssim", "xpsnr", "psnr_hvs"}, {}),
+              (Keys{"psnr", "ssim", "xpsnr", "psnr_hvs"}));
     // Those set to the CPU stay there, MS-SSIM's keys together (kept_on_cpu_of).
     VmafOptions options;
     options.cambi_on_gpu = false;
-    EXPECT_EQ(gpu_metrics_of(metrics, {}, kept_on_cpu_of(metrics, options)), (Keys{"ciede2000", "ms_ssim"}));
+    EXPECT_EQ(gpu_metrics_of(metrics, {}, kept_on_cpu_of(metrics, options)), (Keys{"psnr", "ciede2000", "ms_ssim"}));
     options.ms_ssim_on_gpu = false;
-    EXPECT_EQ(kept_on_cpu_of(yuv, options), (Keys{"ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
+    options.psnr_on_gpu = false;
+    EXPECT_EQ(kept_on_cpu_of(yuv, options), (Keys{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
     EXPECT_TRUE(gpu_metrics_of(yuv, {}, kept_on_cpu_of(yuv, options)).empty());
 }
 

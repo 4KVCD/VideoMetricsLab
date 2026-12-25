@@ -208,6 +208,10 @@ void visit_options(Visit& field, Options& options) {
     field("ciede2000_on_gpu", options.ciede2000_on_gpu);
     field("ms_ssim_on_gpu", options.ms_ssim_on_gpu);
     field("structural_on_gpu", options.structural_on_gpu);
+    field("psnr_on_gpu", options.psnr_on_gpu);
+    field("ssim_on_gpu", options.ssim_on_gpu);
+    field("xpsnr_on_gpu", options.xpsnr_on_gpu);
+    field("psnr_hvs_on_gpu", options.psnr_hvs_on_gpu);
     field.enum_int("vship_build", options.vship_build);
     field.enum_int("crop_mode", options.crop_mode);
     field.custom("manual_source_crop", options.manual_source_crop, edges_json, edges_from);

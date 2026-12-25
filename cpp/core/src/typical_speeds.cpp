@@ -19,11 +19,12 @@ struct Typical {
 
 // Baseline 1080p frame times (ms) measured on an RTX 3070 + Core i7-10700 for the main
 // GPU/CPU metrics, with remaining metrics estimated relative to those.
-constexpr std::array<Typical, 19> typical{{
+constexpr std::array<Typical, 23> typical{{
     {"vmaf", 7.8, 2.2},         {"vmaf_neg", 7.8, 2.2},       {"vmaf_v1", 20.0, 2.5},   {"vmaf_hdr", 30.0, 2.5},
-    {"psnr", 0.6, 0.2},         {"ssim", 1.5, 0.4},           {"psnr_yuv", 0.9, 0.3},   {"psnr_yuv_mse", 0.9, 0.3},
-    {"ssim_yuv", 2.3, 0.6},     {"xpsnr", 2.5, 0.6},          {"ms_ssim", 8.0, 1.4},    {"ms_ssim_yuv", 12.0, 1.9},
-    {"psnr_hvs", 10.0, 10.0},   {"cambi", 20.0, 1.6},         {"ciede2000", 15.0, 1.5}, {"vmaf_yuv", 16.0, 3.5},
+    {"psnr", 0.6, 0.1},         {"ssim", 1.5, 0.2},           {"psnr_yuv", 0.9, 0.2},   {"psnr_yuv_mse", 0.9, 0.2},
+    {"ssim_yuv", 2.3, 0.3},     {"xpsnr", 2.5, 0.3},          {"ms_ssim", 8.0, 1.4},    {"ms_ssim_yuv", 12.0, 1.9},
+    {"psnr_hvs", 10.0, 1.8},    {"cambi", 20.0, 1.6},         {"ciede2000", 15.0, 1.5}, {"vmaf_yuv", 16.0, 3.5},
+    {"3ssim", 0.9, 0.6},        {"hdr_psnr", 0.8, 0.3},       {"hdr_ssim", 1.1, 0.7},   {"hdr_ms_ssim", 1.3, 0.9},
     {"ssimulacra2", 60.0, 8.0}, {"butteraugli", 110.0, 7.0}, {"cvvdp", 300.0, 13.0},
 }};
 constexpr double decoding = 2.6;  // Both videos sharing a single hardware decoder

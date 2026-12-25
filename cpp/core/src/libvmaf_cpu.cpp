@@ -485,7 +485,7 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, const CpuPart& h
     }
     try {
         gpu_ = std::make_unique<GpuMetricsScorer>(width, height, bit_depth, *how.gpu, wanted, static_cast<int>(step_),
-                                                  cambi_with, how.vmaf_model, shared_decoder);
+                                                  cambi_with, how.vmaf_model, shared_decoder, how.frame_rate);
     } catch (const LibvmafError& error) {  // Includes VmafVulkanError.
         if (memory_refused(error) == true) {
             // Propagate OOM so the pass caller can retry alone on the GPU before falling back to CPU.
@@ -814,7 +814,7 @@ PairScores CpuScorer::finish() {
         };
         std::vector<double> column;
         column.reserve(result.frames.size());
-        const bool exact = keeps_exact(metric) && !metric_on_gpu;
+        const bool exact = keeps_exact(metric);
         std::vector<double> exact_column;
         exact_column.reserve(exact ? result.frames.size() : 0);
         const bool of_planes = feature.value == Value::planes_611 || feature.value == Value::planes_611_mse;

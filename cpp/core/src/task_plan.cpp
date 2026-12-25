@@ -127,7 +127,7 @@ std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
     if (helpers_share_pairs(key)) {
         return "";
     }
-    if (follows_vulkan_engine(key)) {
+    if (key == "vmaf_hdr" || key == "cambi" || key == "ciede2000") {
         return routes.on_vulkan(key) ? "" : key;
     }
     return "";
@@ -301,8 +301,9 @@ std::pair<MetricTask, MetricTask> place_perceptual(const PlanInputs& inputs, con
         }
     }
     // CPU SSIMULACRA2/Butteraugli (whether selected for CPU or falling back when Vship has no GPU)
-    // are heavy and run one at a time (MetricRouting::run_on_cpu).
-    perceptual_cpu.heavy_cpu = true;
+    // are heavy and run one at a time (MetricRouting::run_on_cpu). Structural metrics scheduled on
+    // GPU use their GPU weights instead of gpu_runs_alone_weight.
+    perceptual_cpu.heavy_cpu = perceptual_cpu.gpu_planned.size() < perceptual_cpu.metric_keys.size();
     vship.heavy_cpu =
         !inputs.gpu.vship && std::any_of(vship.metric_keys.begin(), vship.metric_keys.end(), is_vship_or_cpu);
     return {std::move(vship), std::move(perceptual_cpu)};
@@ -513,7 +514,9 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     arranged.reserve(tasks.size() + 2);
     const auto add = [&](MetricTask task) {
         if (task.reserves_gpu()) {
-            auto keys = task.kind == TaskKind::ffmpeg && !task.engine_lane ? task.gpu_planned : task.metric_keys;
+            auto keys = (task.kind == TaskKind::ffmpeg && !task.engine_lane) || task.kind == TaskKind::perceptual_cpu
+                            ? task.gpu_planned
+                            : task.metric_keys;
             if (task.reserve_hdr) {
                 keys.emplace_back("vmaf_hdr");
             }

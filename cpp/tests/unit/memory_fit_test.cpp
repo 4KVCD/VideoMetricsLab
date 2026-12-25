@@ -15,19 +15,19 @@ using Keys = std::vector<std::string>;
 const Keys run_keys{"vmaf", "vmaf_yuv_u", "vmaf_yuv_v", "psnr", "psnr_yuv", "psnr_yuv_y", "cambi", "ms_ssim", "ciede2000"};
 
 TEST(MemoryFitTest, HalvesKeepGroupsTogetherAndCpuMetricsFirstForTheGpu) {
-    // For the GPU's memory: its four groups halved; PSNR and PSNR YUV keep none, so they stay in the first pass.
+    // For the GPU's memory: all six groups keep GPU memory, so they split evenly in half.
     const auto gpu = halve_metrics(run_keys, true);
     ASSERT_TRUE(gpu);
-    EXPECT_EQ(gpu->first, (Keys{"vmaf", "vmaf_yuv_u", "vmaf_yuv_v", "psnr", "psnr_yuv", "psnr_yuv_y", "cambi"}));
-    EXPECT_EQ(gpu->second, (Keys{"ms_ssim", "ciede2000"}));
+    EXPECT_EQ(gpu->first, (Keys{"vmaf", "vmaf_yuv_u", "vmaf_yuv_v", "psnr", "psnr_yuv", "psnr_yuv_y"}));
+    EXPECT_EQ(gpu->second, (Keys{"cambi", "ms_ssim", "ciede2000"}));
     // For the PC's: all six groups halved, the planes with their metric.
     const auto ram = halve_metrics(run_keys, false);
     ASSERT_TRUE(ram);
     EXPECT_EQ(ram->first, (Keys{"vmaf", "vmaf_yuv_u", "vmaf_yuv_v", "psnr", "psnr_yuv", "psnr_yuv_y"}));
     EXPECT_EQ(ram->second, (Keys{"cambi", "ms_ssim", "ciede2000"}));
-    // One group, or one that keeps GPU memory, is not split.
+    // One group is not split; multiple GPU-memory groups are split.
     EXPECT_FALSE(halve_metrics({"psnr_yuv", "psnr_yuv_y"}, false));
-    EXPECT_FALSE(halve_metrics({"vmaf", "psnr", "ssim"}, true));
+    EXPECT_TRUE(halve_metrics({"vmaf", "psnr", "ssim"}, true));
 }
 
 TEST(MemoryWatchTest, ChecksTheFirstReportsAfterFramesAreScored) {

@@ -4996,9 +4996,11 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     for (const auto& [key, on] :
          {std::pair("vmaf", Device::gpu), std::pair("vmaf_v1", Device::gpu), std::pair("cambi", Device::cpu),
           std::pair("ms_ssim", Device::gpu), std::pair("ssimulacra2", Device::gpu), std::pair("cvvdp", Device::gpu),
-          std::pair("psnr", Device::cpu)}) {
+          std::pair("psnr", Device::gpu)}) {
         EXPECT_EQ(metric_device(routes, key), on) << key;
     }
+    routes.default_psnr_on_gpu = false;
+    EXPECT_EQ(metric_device(routes, "psnr"), Device::cpu);
     routes.default_vmaf_on_gpu = false;
     EXPECT_EQ(metric_device(routes, "vmaf"), Device::cpu);
 

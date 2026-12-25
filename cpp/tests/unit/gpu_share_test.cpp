@@ -33,8 +33,12 @@ TEST(GpuShare, SharedWorkIsCountedOnce) {
     EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"}).weight, 70);
     EXPECT_EQ(at_4k(false, {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}).weight, 25);
     EXPECT_EQ(at_4k(false, {"ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000"}).weight, 60);
-    // The CPU's metrics beside VMAF on the GPU weigh nothing.
-    EXPECT_EQ(at_4k(false, {"vmaf", "psnr", "ssim"}).weight, 20);
+    // PSNR, SSIM, XPSNR, PSNR-HVS-M, and structural metrics have calibrated GPU weights.
+    EXPECT_EQ(at_4k(false, {"vmaf", "psnr", "ssim"}).weight, 25);
+    EXPECT_EQ(at_4k(false, {"psnr", "psnr_yuv", "psnr_yuv_mse"}).weight, 3);
+    EXPECT_EQ(at_4k(false, {"ssim", "ssim_yuv"}).weight, 5);
+    EXPECT_EQ(at_4k(false, {"xpsnr", "psnr_hvs"}).weight, 25);
+    EXPECT_EQ(at_4k(false, {"3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}).weight, 40);
 }
 
 GpuLoad one_running(const GpuCost& cost, const void* owner) {

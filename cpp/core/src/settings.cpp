@@ -89,6 +89,10 @@ constexpr KeyedField saved_fields[] = {
     {"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
     {"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
     {"default_structural_on_gpu", &Settings::default_structural_on_gpu},
+    {"default_psnr_on_gpu", &Settings::default_psnr_on_gpu},
+    {"default_ssim_on_gpu", &Settings::default_ssim_on_gpu},
+    {"default_xpsnr_on_gpu", &Settings::default_xpsnr_on_gpu},
+    {"default_psnr_hvs_on_gpu", &Settings::default_psnr_hvs_on_gpu},
     {"default_vship_build", &Settings::default_vship_build},
     {"film_grain_default", &Settings::film_grain_default},
     {"graph_metric", &Settings::graph_metric},
@@ -570,7 +574,11 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
     // Legacy migration: CAMBI, CIEDE2000, and MS-SSIM previously followed default_vmaf_on_gpu.
     for (const auto& [key, field] : {std::pair{"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
                                      std::pair{"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
-                                     std::pair{"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu}}) {
+                                     std::pair{"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
+                                     std::pair{"default_psnr_on_gpu", &Settings::default_psnr_on_gpu},
+                                     std::pair{"default_ssim_on_gpu", &Settings::default_ssim_on_gpu},
+                                     std::pair{"default_xpsnr_on_gpu", &Settings::default_xpsnr_on_gpu},
+                                     std::pair{"default_psnr_hvs_on_gpu", &Settings::default_psnr_hvs_on_gpu}}) {
         if (!data.contains(key)) {
             settings.*field = settings.default_vmaf_on_gpu;
         }
@@ -931,6 +939,10 @@ constexpr DefaultRoute default_routes[] = {
     {&Settings::default_ciede2000_on_gpu, &VmafOptions::ciede2000_on_gpu},
     {&Settings::default_ms_ssim_on_gpu, &VmafOptions::ms_ssim_on_gpu},
     {&Settings::default_structural_on_gpu, &VmafOptions::structural_on_gpu},
+    {&Settings::default_psnr_on_gpu, &VmafOptions::psnr_on_gpu},
+    {&Settings::default_ssim_on_gpu, &VmafOptions::ssim_on_gpu},
+    {&Settings::default_xpsnr_on_gpu, &VmafOptions::xpsnr_on_gpu},
+    {&Settings::default_psnr_hvs_on_gpu, &VmafOptions::psnr_hvs_on_gpu},
 };
 
 }  // namespace

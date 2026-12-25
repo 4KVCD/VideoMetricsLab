@@ -68,7 +68,7 @@ public:
     // to host memory if chroma copy or import is unavailable.
     GpuMetricsScorer(int width, int height, int bit_depth, int device, std::vector<std::string> metrics,
                      int n_subsample, const std::vector<std::pair<std::string, std::string>>& cambi_options,
-                     const std::string& vmaf_model, GpuFrameStream* shared = nullptr);
+                     const std::string& vmaf_model, GpuFrameStream* shared = nullptr, int frame_rate = 0);
     ~GpuMetricsScorer();
     GpuMetricsScorer(const GpuMetricsScorer&) = delete;
     GpuMetricsScorer& operator=(const GpuMetricsScorer&) = delete;

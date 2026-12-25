@@ -178,7 +178,8 @@ std::map<std::string, std::string> app_only_metrics(const VmafOptions& options, 
     }
     for (const MetricDefinition& metric : metrics()) {
         const std::string_view key = metric.key;
-        if (scored_in_app(key) && options.metric_enabled(key)) {
+        const bool ffmpeg_has_filter = key == "psnr" || key == "ssim" || key == "xpsnr";
+        if (scored_in_app(key) && !ffmpeg_has_filter && options.metric_enabled(key)) {
             const bool yuv = scored_by(key) == "psnr_yuv" || scored_by(key) == "psnr_yuv_mse" ||
                              scored_by(key) == "ssim_yuv";
             refused[std::string(key)] =
