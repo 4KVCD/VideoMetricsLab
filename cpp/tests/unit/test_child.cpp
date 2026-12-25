@@ -97,11 +97,13 @@ std::string variable(const char* name) {
 }
 
 // A file of this process's own in the folder VML_TEST_TOOL_LOG names,
-// holding `text`.
+// holding `text`. The time is in its name as Windows gives the number of a
+// process that has ended to the next one: its file replaced the other's.
 void log_file(const std::string& name, const std::string& text) {
     const std::string folder = variable("VML_TEST_TOOL_LOG");
     if (!folder.empty()) {
-        std::ofstream(path_of(folder) / (name + "-" + process_number() + ".txt"), std::ios::binary) << text;
+        const std::string now = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        std::ofstream(path_of(folder) / (name + "-" + process_number() + "-" + now + ".txt"), std::ios::binary) << text;
     }
 }
 
