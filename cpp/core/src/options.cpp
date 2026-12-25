@@ -165,12 +165,7 @@ bool VmafOptions::metric_enabled(std::string_view key) const { return asks_for(*
 
 bool VmafOptions::on_gpu_chosen(std::string_view key) const {
     const MetricDefinition* metric = find_metric(key);
-    for (const MetricGpuRoute& route : metric_gpu_routes) {
-        if (metric != nullptr && metric->route_choice == route.choice) {
-            return this->*route.on_gpu;
-        }
-    }
-    return vmaf_on_gpu;
+    return on_gpu[metric != nullptr ? metric->route_choice : RouteChoice::vmaf];
 }
 
 void VmafOptions::set_metric_enabled(std::string_view key, bool enabled) {

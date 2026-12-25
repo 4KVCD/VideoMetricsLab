@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
         [build = default_vship_build(settings.default_vship_build)] { detect_vship_device(build, gpu_probes_token()); });
     (void)QtConcurrent::run([] { gpu_vmaf_backend(gpu_probes_token()); });
     (void)QtConcurrent::run([] { small_integrated_gpu(gpu_probes_token()); });  // Determines GPU concurrency limit.
-    if (settings.default_compute_vmaf_v1 && settings.default_vmaf_on_gpu) {
+    if (settings.default_compute_vmaf_v1 && settings.default_on_gpu[RouteChoice::vmaf]) {
         (void)QtConcurrent::run([] { v1_available(gpu_probes_token()); });
     }
 

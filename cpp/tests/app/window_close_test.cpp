@@ -93,7 +93,7 @@ protected:
             }
         }
         data.extra_metric_keys.clear();
-        data.options.vmaf_on_gpu = false;
+        data.options.on_gpu[RouteChoice::vmaf] = false;
         data.options.gpu_decode = false;
         window_->videos_->set_checked(row, true);
         window_->fake_run_ = FakeRun::endless;

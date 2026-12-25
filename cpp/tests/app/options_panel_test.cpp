@@ -54,7 +54,7 @@ TEST(OptionsPanel, TheGpuDecoderChoiceIsTheSystemsOwn) {
     ASSERT_EQ(panel.gpu_vendor_combo->count(), 1);
     EXPECT_EQ(panel.gpu_vendor_combo->itemText(0), QStringLiteral("Apple (VideoToolbox)"));
     EXPECT_EQ(read.gpu_vendor, GpuVendor::automatic);
-    for (const QString& tooltip : {panel.gpu_checkbox->toolTip(), panel.vmaf_backend_combo->toolTip()}) {
+    for (const QString& tooltip : {panel.gpu_checkbox->toolTip(), panel.route_combos[RouteChoice::vmaf]->toolTip()}) {
         EXPECT_FALSE(tooltip.contains("CUDA")) << tooltip.toStdString();
         EXPECT_FALSE(tooltip.contains("NVIDIA")) << tooltip.toStdString();
     }
@@ -230,38 +230,38 @@ TEST(OptionsPanel, ManualCropsAreShownAndReadBack) {
 TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
     OptionsPanel panel({GpuVendor::nvidia});
     VmafOptions mixed;
-    mixed.vmaf_on_gpu = false;
-    mixed.cambi_on_gpu = false;
+    mixed.on_gpu[RouteChoice::vmaf] = false;
+    mixed.on_gpu[RouteChoice::cambi] = false;
     panel.show_options(mixed, {mixed});
     VmafOptions read = panel.read_options();
-    EXPECT_FALSE(read.vmaf_on_gpu);
-    EXPECT_FALSE(read.cambi_on_gpu);
-    EXPECT_TRUE(read.ciede2000_on_gpu);
-    EXPECT_TRUE(read.ms_ssim_on_gpu);
+    EXPECT_FALSE(read.on_gpu[RouteChoice::vmaf]);
+    EXPECT_FALSE(read.on_gpu[RouteChoice::cambi]);
+    EXPECT_TRUE(read.on_gpu[RouteChoice::ciede2000]);
+    EXPECT_TRUE(read.on_gpu[RouteChoice::ms_ssim]);
     std::optional<PanelField> edited;
     QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited = field; });
-    panel.metric_route_combos[2]->setCurrentIndex(1);  // MS-SSIM: CPU
-    EXPECT_EQ(edited, PanelField::ms_ssim_on_gpu);
-    EXPECT_FALSE(panel.read_options().ms_ssim_on_gpu);
+    panel.route_combos[RouteChoice::ms_ssim]->setCurrentIndex(1);  // MS-SSIM: CPU
+    EXPECT_EQ(edited, route_field(RouteChoice::ms_ssim));
+    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::ms_ssim]);
 
     panel.show_metric_route_rows([](std::string_view key) { return key == "ms_ssim_yuv"; });
-    EXPECT_FALSE(panel.metric_route_combos[0]->isVisibleTo(&panel));
-    EXPECT_FALSE(panel.metric_route_combos[1]->isVisibleTo(&panel));
-    EXPECT_TRUE(panel.metric_route_combos[2]->isVisibleTo(&panel));
-    EXPECT_FALSE(panel.metric_route_combos[3]->isVisibleTo(&panel));
+    EXPECT_FALSE(panel.route_combos[RouteChoice::cambi]->isVisibleTo(&panel));
+    EXPECT_FALSE(panel.route_combos[RouteChoice::ciede2000]->isVisibleTo(&panel));
+    EXPECT_TRUE(panel.route_combos[RouteChoice::ms_ssim]->isVisibleTo(&panel));
+    EXPECT_FALSE(panel.route_combos[RouteChoice::structural]->isVisibleTo(&panel));
     panel.show_metric_route_rows([](std::string_view key) { return key == "hdr_psnr"; });
-    EXPECT_TRUE(panel.metric_route_combos[3]->isVisibleTo(&panel));
-    EXPECT_FALSE(panel.read_options().structural_on_gpu);
-    panel.metric_route_combos[3]->setCurrentIndex(0);
-    EXPECT_EQ(edited, PanelField::structural_on_gpu);
-    EXPECT_TRUE(panel.read_options().structural_on_gpu);
-    EXPECT_FALSE(panel.read_options().ms_ssim_on_gpu);
+    EXPECT_TRUE(panel.route_combos[RouteChoice::structural]->isVisibleTo(&panel));
+    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::structural]);
+    panel.route_combos[RouteChoice::structural]->setCurrentIndex(0);
+    EXPECT_EQ(edited, route_field(RouteChoice::structural));
+    EXPECT_TRUE(panel.read_options().on_gpu[RouteChoice::structural]);
+    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::ms_ssim]);
 
 #ifndef __APPLE__  // a Mac always has its GPU
     OptionsPanel no_gpu({});
     no_gpu.show_options(VmafOptions{}, {VmafOptions{}});
-    EXPECT_FALSE(no_gpu.metric_route_combos[0]->isEnabled());
-    EXPECT_EQ(no_gpu.metric_route_combos[0]->currentIndex(), 1);
+    EXPECT_FALSE(no_gpu.route_combos[RouteChoice::cambi]->isEnabled());
+    EXPECT_EQ(no_gpu.route_combos[RouteChoice::cambi]->currentIndex(), 1);
 #endif
 }
 

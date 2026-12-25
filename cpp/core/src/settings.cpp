@@ -38,9 +38,10 @@ struct JsonObject {
     std::string Settings::*text;
     bool operator==(const JsonObject&) const = default;
 };
-// Pointer-to-member variant covering every persistable Settings field type.
-using Field = std::variant<bool Settings::*, int Settings::*, std::string Settings::*,
-                           std::vector<std::string> Settings::*, std::vector<int> Settings::*, JsonList, JsonObject>;
+// Every persistable Settings field: a member, or one choice of Settings::default_on_gpu.
+using Field =
+    std::variant<bool Settings::*, int Settings::*, std::string Settings::*, std::vector<std::string> Settings::*,
+                 std::vector<int> Settings::*, JsonList, JsonObject, RouteChoice>;
 
 // Schema table mapping settings.json keys (in output order) to Settings members and export scopes.
 struct KeyedField {
@@ -83,15 +84,15 @@ constexpr KeyedField saved_fields[] = {
     {"default_compute_ssimulacra2", &Settings::default_compute_ssimulacra2},
     {"default_compute_butteraugli", &Settings::default_compute_butteraugli},
     {"default_compute_cvvdp", &Settings::default_compute_cvvdp},
-    {"default_vmaf_on_gpu", &Settings::default_vmaf_on_gpu},
-    {"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
-    {"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
-    {"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
-    {"default_structural_on_gpu", &Settings::default_structural_on_gpu},
-    {"default_psnr_on_gpu", &Settings::default_psnr_on_gpu},
-    {"default_ssim_on_gpu", &Settings::default_ssim_on_gpu},
-    {"default_xpsnr_on_gpu", &Settings::default_xpsnr_on_gpu},
-    {"default_psnr_hvs_on_gpu", &Settings::default_psnr_hvs_on_gpu},
+    {"default_vmaf_on_gpu", RouteChoice::vmaf},
+    {"default_cambi_on_gpu", RouteChoice::cambi},
+    {"default_ciede2000_on_gpu", RouteChoice::ciede2000},
+    {"default_ms_ssim_on_gpu", RouteChoice::ms_ssim},
+    {"default_structural_on_gpu", RouteChoice::structural},
+    {"default_psnr_on_gpu", RouteChoice::psnr},
+    {"default_ssim_on_gpu", RouteChoice::ssim},
+    {"default_xpsnr_on_gpu", RouteChoice::xpsnr},
+    {"default_psnr_hvs_on_gpu", RouteChoice::psnr_hvs},
     {"default_vship_build", &Settings::default_vship_build},
     {"film_grain_default", &Settings::film_grain_default},
     {"graph_metric", &Settings::graph_metric},
@@ -247,7 +248,7 @@ std::optional<std::string> misfit(const std::string& key, const Json& value) {
     if (std::holds_alternative<JsonObject>(field)) {
         return value.is_object() ? std::nullopt : std::optional<std::string>("dict");
     }
-    if (std::holds_alternative<bool Settings::*>(field)) {
+    if (std::holds_alternative<bool Settings::*>(field) || std::holds_alternative<RouteChoice>(field)) {
         return value.is_boolean() ? std::nullopt : std::optional<std::string>("<class 'bool'>");
     }
     if (std::holds_alternative<int Settings::*>(field)) {
@@ -277,6 +278,7 @@ void set_field(Settings& settings, const Field& field, const Json& value) {
     const auto set = Overloaded{
         [&](JsonList list) { settings.*list.text = value.dump(); },
         [&](JsonObject object) { settings.*object.text = value.dump(); },
+        [&](RouteChoice choice) { value.get_to(settings.default_on_gpu[choice]); },
         [&](auto member) { value.get_to(settings.*member); },
     };
     std::visit(set, field);
@@ -293,6 +295,7 @@ std::optional<Json> saved_value(const Settings& settings, const Field& field) {
             Json changed = Json::parse(settings.*object.text, nullptr, false);
             return changed.is_object() && !changed.empty() ? std::optional(changed) : std::nullopt;
         },
+        [&](RouteChoice choice) -> std::optional<Json> { return Json(settings.default_on_gpu[choice]); },
         [&](auto member) -> std::optional<Json> { return Json(settings.*member); },
     };
     return std::visit(value, field);
@@ -306,22 +309,23 @@ void log_unfit(const std::string& name, const Json& value, const std::string& ki
                    "Settings: " + name + " is " + held + ", not a " + kind + "; left out");
 }
 
-// Invokes `act` with the underlying Settings member pointer of `field`.
-auto with_member(const Field& field, const auto& act) {
-    const auto member_of = Overloaded{
-        [&](JsonList list) { return act(list.text); },
-        [&](JsonObject object) { return act(object.text); },
-        [&](auto member) { return act(member); },
+// Calls `act` with what `field` holds in each of `settings`.
+auto with_values(const Field& field, const auto& act, auto&... settings) {
+    const auto values = Overloaded{
+        [&](JsonList list) { return act(settings.*list.text...); },
+        [&](JsonObject object) { return act(settings.*object.text...); },
+        [&](RouteChoice choice) { return act(settings.default_on_gpu[choice]...); },
+        [&](auto member) { return act(settings.*member...); },
     };
-    return std::visit(member_of, field);
+    return std::visit(values, field);
 }
 
 bool differs(const Settings& a, const Settings& b, const Field& field) {
-    return with_member(field, [&](auto member) { return a.*member != b.*member; });
+    return with_values(field, [](const auto& in_a, const auto& in_b) { return in_a != in_b; }, a, b);
 }
 
 void copy_setting(const Settings& from, Settings& into, const Field& field) {
-    with_member(field, [&](auto member) { into.*member = from.*member; });
+    with_values(field, [](const auto& value, auto& copy) { copy = value; }, from, into);
 }
 
 // Drops click="play_pause" when double_click is still bound, returning true if modified.
@@ -520,16 +524,10 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
         settings.dark_look = "mocha";
     }
     hide_new_metrics(settings);
-    // Legacy migration: CAMBI, CIEDE2000, and MS-SSIM previously followed default_vmaf_on_gpu.
-    for (const auto& [key, field] : {std::pair{"default_cambi_on_gpu", &Settings::default_cambi_on_gpu},
-                                     std::pair{"default_ciede2000_on_gpu", &Settings::default_ciede2000_on_gpu},
-                                     std::pair{"default_ms_ssim_on_gpu", &Settings::default_ms_ssim_on_gpu},
-                                     std::pair{"default_psnr_on_gpu", &Settings::default_psnr_on_gpu},
-                                     std::pair{"default_ssim_on_gpu", &Settings::default_ssim_on_gpu},
-                                     std::pair{"default_xpsnr_on_gpu", &Settings::default_xpsnr_on_gpu},
-                                     std::pair{"default_psnr_hvs_on_gpu", &Settings::default_psnr_hvs_on_gpu}}) {
-        if (!data.contains(key)) {
-            settings.*field = settings.default_vmaf_on_gpu;
+    // Legacy migration: a choice saved before it had its own setting went where VMAF went.
+    for (const GpuRoute& route : gpu_routes) {
+        if (route.follows_vmaf && !data.contains("default_" + std::string(route.name) + "_on_gpu")) {
+            settings.default_on_gpu[route.choice] = settings.default_on_gpu[RouteChoice::vmaf];
         }
     }
     return settings;
@@ -874,32 +872,9 @@ std::vector<std::string> default_metric_keys(const Settings& settings) {
     return keys;
 }
 
-namespace {
-
-// Mapping between default GPU/CPU Settings booleans and VmafOptions fields.
-struct DefaultRoute {
-    bool Settings::*setting;
-    bool VmafOptions::*option;
-};
-constexpr DefaultRoute default_routes[] = {
-    {&Settings::default_gpu_decode, &VmafOptions::gpu_decode},
-    {&Settings::default_vmaf_on_gpu, &VmafOptions::vmaf_on_gpu},
-    {&Settings::default_cambi_on_gpu, &VmafOptions::cambi_on_gpu},
-    {&Settings::default_ciede2000_on_gpu, &VmafOptions::ciede2000_on_gpu},
-    {&Settings::default_ms_ssim_on_gpu, &VmafOptions::ms_ssim_on_gpu},
-    {&Settings::default_structural_on_gpu, &VmafOptions::structural_on_gpu},
-    {&Settings::default_psnr_on_gpu, &VmafOptions::psnr_on_gpu},
-    {&Settings::default_ssim_on_gpu, &VmafOptions::ssim_on_gpu},
-    {&Settings::default_xpsnr_on_gpu, &VmafOptions::xpsnr_on_gpu},
-    {&Settings::default_psnr_hvs_on_gpu, &VmafOptions::psnr_hvs_on_gpu},
-};
-
-}  // namespace
-
 void Settings::take_default_routes(VmafOptions& options) const {
-    for (const auto& [setting, option] : default_routes) {
-        options.*option = this->*setting;
-    }
+    options.gpu_decode = default_gpu_decode;
+    options.on_gpu = default_on_gpu;
     options.vship_build = vml::default_vship_build(default_vship_build);
 }
 
@@ -912,15 +887,16 @@ void Settings::take_default_metrics(VmafOptions& options) const {
 }
 
 void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const VmafOptions& now) {
-    const auto take = [&](auto member) {
-        if (was.*member != now.*member) {
-            options.*member = now.*member;
+    const auto take = [](auto& option, const auto& was_value, const auto& now_value) {
+        if (was_value != now_value) {
+            option = now_value;
         }
     };
-    for (const DefaultRoute& route : default_routes) {
-        take(route.option);
+    take(options.gpu_decode, was.gpu_decode, now.gpu_decode);
+    for (const GpuRoute& route : gpu_routes) {
+        take(options.on_gpu[route.choice], was.on_gpu[route.choice], now.on_gpu[route.choice]);
     }
-    take(&VmafOptions::vship_build);
+    take(options.vship_build, was.vship_build, now.vship_build);
     for (const std::string_view key : switched_metrics()) {
         if (was.metric_enabled(key) != now.metric_enabled(key)) {
             options.set_metric_enabled(key, now.metric_enabled(key));

@@ -530,6 +530,15 @@ Action gpu_or_cpu(std::vector<std::string> names, std::optional<Device>& field) 
     return words(std::move(names), WordValues<Device>{{"gpu", Device::gpu}, {"cpu", Device::cpu}}, field);
 }
 
+// Builds the device option of each GPU/CPU choice (`--vmaf-on`, `--cambi-on` ...).
+std::vector<Action> route_options(PerRoute<std::optional<Device>>& metrics_on) {
+    std::vector<Action> options;
+    for (const GpuRoute& route : gpu_routes) {
+        options.push_back(gpu_or_cpu({route_option(route)}, metrics_on[route.choice]));
+    }
+    return options;
+}
+
 // Builds `--black-bars` accepting all CropModes except manual (set by --source-crop / --test-crop).
 Action black_bars_option(CropMode& field) {
     WordValues<CropMode> taken;
@@ -715,15 +724,9 @@ Parser compare_parser(CompareArguments& parsed) {
         flag({"--cvvdp-fill"}, parsed.cvvdp_fill),
         typed({"--subsample"}, within(subsample_range), parsed.subsample),
         typed({"--threads"}, within(threads_range), parsed.threads),
-        gpu_or_cpu({"--vmaf-on"}, parsed.vmaf_on),
-        gpu_or_cpu({"--cambi-on"}, parsed.cambi_on),
-        gpu_or_cpu({"--ciede2000-on"}, parsed.ciede2000_on),
-        gpu_or_cpu({"--ms-ssim-on"}, parsed.ms_ssim_on),
-        gpu_or_cpu({"--structural-on"}, parsed.structural_on),
-        gpu_or_cpu({"--psnr-on"}, parsed.psnr_on),
-        gpu_or_cpu({"--ssim-on"}, parsed.ssim_on),
-        gpu_or_cpu({"--xpsnr-on"}, parsed.xpsnr_on),
-        gpu_or_cpu({"--psnr-hvs-on"}, parsed.psnr_hvs_on),
+    };
+    append(parser.actions, route_options(parsed.metrics_on));
+    append(parser.actions, std::vector<Action>{
         words({"--vship"}, vship_words(), parsed.vship),
         words({"--vship-pass"}, WordValues<bool>{{"one", true}, {"each", false}}, parsed.vship_one_pass),
         on_off({"--more-gpu-at-once"}, parsed.more_gpu_at_once),
@@ -751,7 +754,7 @@ Parser compare_parser(CompareArguments& parsed) {
         text({"--save-list"}, parsed.save_list),
         text({"--scores-csv"}, parsed.scores_csv),
         worst_option(parsed),
-    };
+    });
     parser.exclusive = {{"--duration", "--range"},
                         {"--duration", "--frames"},
                         {"--range", "--frames"},
@@ -1137,6 +1140,12 @@ bool progress_jsonl_asked(const std::vector<std::string>& arguments) {
 }
 
 }  // namespace
+
+std::string route_option(const GpuRoute& route) {
+    std::string option = "--" + std::string(route.name) + "-on";
+    std::ranges::replace(option, '_', '-');
+    return option;
+}
 
 std::string top_help() {
     return std::string(top_usage) + "\n" + version_text + ": video quality metrics from the command line.\n" +

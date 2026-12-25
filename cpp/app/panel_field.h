@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "vml/gpu_choices.h"
 #include "vml/options.h"
 
 namespace vml::app {
@@ -36,17 +37,8 @@ enum class PanelField {
     scale_direction,
     n_subsample,
     n_threads,
-    vmaf_on_gpu,
-    // Per-metric GPU/CPU route choices (metric_gpu_routes).
-    cambi_on_gpu,
-    ciede2000_on_gpu,
-    ms_ssim_on_gpu,
-    structural_on_gpu,
-    psnr_on_gpu,
-    ssim_on_gpu,
-    xpsnr_on_gpu,
-    psnr_hvs_on_gpu,
     vship_build,
+    first_route,  // From here on one field for each GPU/CPU choice (route_field).
 };
 
 // Pointer-to-member pair addressing one edge of manual source or test crop.
@@ -60,8 +52,9 @@ struct ManualCropBox {
 PanelField manual_crop_field(bool source, std::size_t column);
 std::optional<ManualCropBox> manual_crop_box_of(PanelField field);
 
-PanelField metric_route_field(std::size_t route);
-const MetricGpuRoute* metric_route_of(PanelField field);
+// The field of a metric's GPU/CPU choice, and the choice a field stands for.
+PanelField route_field(RouteChoice choice);
+std::optional<RouteChoice> route_of(PanelField field);
 
 // True for pair-specific geometry/timing fields (crop, range, leads) that must
 // not be copied into default_options_ for future rows (#22).

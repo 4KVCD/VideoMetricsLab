@@ -106,8 +106,8 @@ protected:
             }
         }
         data->extra_metric_keys.clear();
-        data->options.vmaf_on_gpu = false;
-        data->options.psnr_on_gpu = false;
+        data->options.on_gpu[RouteChoice::vmaf] = false;
+        data->options.on_gpu[RouteChoice::psnr] = false;
         data->options.gpu_decode = false;
         window_->set_row_info(row, video(path));
         return data;

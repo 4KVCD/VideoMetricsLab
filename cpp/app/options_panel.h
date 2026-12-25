@@ -63,11 +63,9 @@ public:
     // Commit any pending text in spin, time, and lead editors (needed when a run
     // starts via F5 or auto-resume without moving focus).
     void commit_typed_values();
-    // Show VMAF GPU/CPU selection (forced to CPU if no GPU is available).
-    void show_vmaf_backend(bool on_gpu);
-    // Show CAMBI, CIEDE2000, and MS-SSIM GPU/CPU choices (forced to CPU without a GPU).
-    void show_metric_routes(const VmafOptions& options);
-    // Show each metric-route row only while its metric is visible in the table.
+    // Show the metrics' GPU/CPU choices (forced to CPU without a GPU).
+    void show_routes(const GpuChoices& on_gpu);
+    // Show the row of each choice but VMAF's only while a metric that follows it is visible in the table.
     void show_metric_route_rows(const std::function<bool(std::string_view)>& listed);
     // Display selected rows' CVVDP preset ("Automatic", named preset, "Custom", or
     // "Mixed"), summary line, and tri-state resize checkbox.
@@ -113,8 +111,7 @@ public:
     QCheckBox* cvvdp_resize_check = nullptr;
     QCheckBox* gpu_checkbox = nullptr;
     QComboBox* gpu_vendor_combo = nullptr;
-    QComboBox* vmaf_backend_combo = nullptr;
-    std::array<QComboBox*, metric_gpu_routes.size()> metric_route_combos{};  // Matches metric_gpu_routes order.
+    PerRoute<QComboBox*> route_combos;
     QComboBox* vship_build_combo = nullptr;
     QSpinBox* threads_spin = nullptr;
 
@@ -140,7 +137,7 @@ private:
     void build_metric_settings(QFormLayout* form);
     void build_cvvdp(QFormLayout* form);
     void build_performance(QFormLayout* form, const std::vector<GpuVendor>& gpu_vendors);
-    void build_metric_routes(QFormLayout* form);
+    void build_routes(QFormLayout* form);
     void on_cvvdp_delete_clicked();
 
     ClickTwice* cvvdp_delete_guard_ = nullptr;

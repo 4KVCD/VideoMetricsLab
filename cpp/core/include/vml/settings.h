@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "vml/gpu_choices.h"
 #include "vml/metrics.h"
 #include "vml/notifications.h"
 
@@ -86,17 +87,8 @@ struct Settings {
     bool default_compute_ssimulacra2 = true;
     bool default_compute_butteraugli = true;
     bool default_compute_cvvdp = true;
-    // Run VMAF v0.6.1, NEG, and v1 on the GPU by default.
-    bool default_vmaf_on_gpu = true;
-    // Run CAMBI, CIEDE2000, and MS-SSIM on the GPU (older settings files inherit default_vmaf_on_gpu).
-    bool default_cambi_on_gpu = true;
-    bool default_ciede2000_on_gpu = true;
-    bool default_ms_ssim_on_gpu = true;
-    bool default_structural_on_gpu = false;
-    bool default_psnr_on_gpu = true;
-    bool default_ssim_on_gpu = true;
-    bool default_xpsnr_on_gpu = true;
-    bool default_psnr_hvs_on_gpu = true;
+    // Which metrics run on the GPU by default (default_<name>_on_gpu in the file).
+    GpuChoices default_on_gpu;
     // Default Vship build for SSIMULACRA2, Butteraugli, and CVVDP
     // ("vship-fast", "vship", "vship-hip", or "vship-cuda").
     std::string default_vship_build = "vship-fast";

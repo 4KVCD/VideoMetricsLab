@@ -307,7 +307,7 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     const bool engine_metrics = std::any_of(keys.begin(), keys.end(), [&options](const std::string& key) {
         return vulkan_engine_supports(key) && options.on_gpu_chosen(key);
     });
-    const bool chroma_on_engine = options.vmaf_on_gpu && chroma_vmaf;
+    const bool chroma_on_engine = options.on_gpu[RouteChoice::vmaf] && chroma_vmaf;
     if (chroma_on_engine || engine_metrics) {
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
             plan->cpu.vmaf_on_vulkan = chroma_on_engine;
@@ -600,7 +600,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
     // at 4K, 12 threads matched 24 threads' speed — 8.5 s vs 9.0 s — using 3.2 GB less RAM).
     plan.hdr.threads =
         options.n_threads > 0 ? options.n_threads : std::max(1, static_cast<int>(run.environment.cores) / 2);
-    if (options.vmaf_on_gpu) {
+    if (options.on_gpu[RouteChoice::vmaf]) {
         // Offload HDR VMAF features to the Vulkan engine when available (skipped on CUDA-only GPUs).
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
             plan.hdr.gpu = place.device;

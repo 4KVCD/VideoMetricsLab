@@ -36,15 +36,11 @@ auto fields_of(const VideoInfo& video) {
 auto fields_of(const VmafOptions& options) {
     const auto& [model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                  scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
-                 range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu, ciede2000_on_gpu,
-                 ms_ssim_on_gpu, structural_on_gpu, psnr_on_gpu, ssim_on_gpu, xpsnr_on_gpu, psnr_hvs_on_gpu,
-                 vship_build, crop_mode, manual_source_crop, manual_test_crop, resample_test,
+                 range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop, resample_test,
                  range_seeks, vship_beside, cvvdp_beside, structural_beside, leads, source_lead_near, test_lead_near] = options;
     return std::tie(model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                     scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
-                    range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, vmaf_on_gpu, cambi_on_gpu,
-                    ciede2000_on_gpu, ms_ssim_on_gpu, structural_on_gpu, psnr_on_gpu, ssim_on_gpu, xpsnr_on_gpu,
-                    psnr_hvs_on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop,
+                    range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, on_gpu, vship_build, crop_mode, manual_source_crop, manual_test_crop,
                     resample_test, range_seeks, vship_beside, cvvdp_beside, structural_beside, leads, source_lead_near,
                     test_lead_near);
 }
@@ -162,15 +158,9 @@ TEST(RunJson, APassIsToldEveryOption) {
     options.gpu_decode = !options.gpu_decode;
     options.vvc_on_gpu = !options.vvc_on_gpu;
     options.gpu_vendor = GpuVendor::intel;
-    options.vmaf_on_gpu = !options.vmaf_on_gpu;
-    options.cambi_on_gpu = !options.cambi_on_gpu;
-    options.ciede2000_on_gpu = !options.ciede2000_on_gpu;
-    options.ms_ssim_on_gpu = !options.ms_ssim_on_gpu;
-    options.structural_on_gpu = !options.structural_on_gpu;
-    options.psnr_on_gpu = !options.psnr_on_gpu;
-    options.ssim_on_gpu = !options.ssim_on_gpu;
-    options.xpsnr_on_gpu = !options.xpsnr_on_gpu;
-    options.psnr_hvs_on_gpu = !options.psnr_hvs_on_gpu;
+    for (const GpuRoute& route : gpu_routes) {
+        options.on_gpu[route.choice] = !options.on_gpu[route.choice];
+    }
     options.vship_build = VshipBuild::stock;
     options.crop_mode = CropMode::manual;
     options.manual_source_crop = {2, 4, 6, 8};

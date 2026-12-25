@@ -93,7 +93,7 @@ Json values_of(const Arguments& parsed) {
         {"cvvdp_fill", a.cvvdp_fill},
         {"subsample", a.subsample},
         {"threads", either(a.threads)},
-        {"vmaf_on", device(a.vmaf_on)},
+        {"vmaf_on", device(a.metrics_on[RouteChoice::vmaf])},
         {"vship", either(a.vship)},
         {"vship_pass", a.vship_one_pass ? Json("one") : Json(nullptr)},
         {"cpu", a.cpu},
@@ -112,10 +112,9 @@ Json values_of(const Arguments& parsed) {
         values["resolution_tests"] = a.resolution_tests;
     }
     // Younger too, so only where given.
-    for (const auto& [name, value] : {std::pair{"cambi_on", &a.cambi_on}, std::pair{"ciede2000_on", &a.ciede2000_on},
-                                      std::pair{"ms_ssim_on", &a.ms_ssim_on}}) {
-        if (*value) {
-            values[name] = **value;
+    for (const GpuRoute& route : gpu_routes) {
+        if (const std::optional<Device>& given = a.metrics_on[route.choice]; given && route.choice != RouteChoice::vmaf) {
+            values[std::string(route.name) + "_on"] = device(given);
         }
     }
     if (a.more_gpu_at_once) {
@@ -520,7 +519,7 @@ TEST(CommandLine, AListedVmafYuvBringsItsVmaf) {
     ComparisonEntry entry;
     entry.path = "C:/clips/test.mkv";
     entry.metrics = {"vmaf_yuv"};
-    entry.options.vmaf_on_gpu = false;
+    entry.options.on_gpu[RouteChoice::vmaf] = false;
     entry.options.gpu_decode = false;
     list.entries.push_back(entry);
     VideoInfo tested = clip;
@@ -748,20 +747,24 @@ TEST(CommandLine, AnOptionNotGivenIsNotOff) {
     };
     for (const bool setting : {true, false}) {
         Settings settings;
-        settings.default_vmaf_on_gpu = settings.vvc_decode_on_gpu = setting;
+        settings.default_on_gpu[RouteChoice::vmaf] = settings.vvc_decode_on_gpu = setting;
         const auto options = [&](const std::vector<std::string>& given) {
             return row_options(parsed(given), settings, {"vmaf"});
         };
-        EXPECT_EQ(options({}).vmaf_on_gpu, setting);
+        EXPECT_EQ(options({}).on_gpu[RouteChoice::vmaf], setting);
         EXPECT_EQ(options({}).vvc_on_gpu, setting);
-        EXPECT_TRUE(options({"--vmaf-on", "gpu"}).vmaf_on_gpu);
-        EXPECT_FALSE(options({"--vmaf-on", "cpu"}).vmaf_on_gpu);
+        EXPECT_TRUE(options({"--vmaf-on", "gpu"}).on_gpu[RouteChoice::vmaf]);
+        EXPECT_FALSE(options({"--vmaf-on", "cpu"}).on_gpu[RouteChoice::vmaf]);
         EXPECT_TRUE(options({"--vvc-decoder", "gpu"}).vvc_on_gpu);
         EXPECT_FALSE(options({"--vvc-decoder", "cpu"}).vvc_on_gpu);
         // CAMBI, as CIEDE2000 and MS-SSIM: its own option, else where VMAF is asked to be.
-        EXPECT_FALSE(options({"--cpu"}).cambi_on_gpu);
-        EXPECT_TRUE(options({"--cpu", "--cambi-on", "gpu"}).cambi_on_gpu);
-        EXPECT_FALSE(options({"--vmaf-on", "gpu", "--cambi-on", "cpu"}).cambi_on_gpu);
+        EXPECT_FALSE(options({"--cpu"}).on_gpu[RouteChoice::cambi]);
+        EXPECT_TRUE(options({"--cpu", "--cambi-on", "gpu"}).on_gpu[RouteChoice::cambi]);
+        EXPECT_FALSE(options({"--vmaf-on", "gpu", "--cambi-on", "cpu"}).on_gpu[RouteChoice::cambi]);
+        // 3-SSIM and the PU21 metrics go by their own option alone, and to the CPU with --cpu.
+        EXPECT_FALSE(options({"--vmaf-on", "gpu"}).on_gpu[RouteChoice::structural]);
+        EXPECT_TRUE(options({"--structural-on", "gpu"}).on_gpu[RouteChoice::structural]);
+        EXPECT_FALSE(options({"--cpu", "--structural-on", "gpu"}).on_gpu[RouteChoice::structural]);
     }
     for (const std::string option :
          {"--align", "--align-whole-video", "--more-gpu-at-once", "--frame-counts", "--test-remuxes"}) {

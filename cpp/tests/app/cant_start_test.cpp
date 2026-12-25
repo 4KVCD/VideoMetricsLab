@@ -259,8 +259,8 @@ protected:
             }
         }
         data.extra_metric_keys.clear();
-        data.options.vmaf_on_gpu = false;
-        data.options.psnr_on_gpu = false;
+        data.options.on_gpu[RouteChoice::vmaf] = false;
+        data.options.on_gpu[RouteChoice::psnr] = false;
         data.options.gpu_decode = false;  // no asking FFmpeg which GPU decoders it has
         return row;
     }
@@ -1111,7 +1111,7 @@ TEST_F(CantStartTest, ARunStartingByItselfLeavesAReferencePathBeingTyped) {
 // left it, and a new row started with 1 again. A default Settings does
 // give, changed there, is still taken.
 TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
-    const bool vmaf_on_gpu = settings().default_vmaf_on_gpu;
+    const bool vmaf_on_gpu = settings().default_on_gpu[RouteChoice::vmaf];
     set_reference(640, 360);
     const int row = add_psnr_row("C:/clips/crf20.mkv");
     select_row(row);
@@ -1120,12 +1120,12 @@ TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
     select_row(-1);
     settings().theme = settings().theme == "dark" ? "light" : "dark";  // a click in the title bar
     settings_edited();
-    settings().default_vmaf_on_gpu = !vmaf_on_gpu;  // one that is a default for new rows
+    settings().default_on_gpu[RouteChoice::vmaf] = !vmaf_on_gpu;  // one that is a default for new rows
     settings_edited();
     const int added = add_psnr_row("C:/clips/crf22.mkv");
     EXPECT_EQ(options_of(added).n_subsample, 5);
-    EXPECT_EQ(default_options().vmaf_on_gpu, !vmaf_on_gpu);
-    settings().default_vmaf_on_gpu = vmaf_on_gpu;
+    EXPECT_EQ(default_options().on_gpu[RouteChoice::vmaf], !vmaf_on_gpu);
+    settings().default_on_gpu[RouteChoice::vmaf] = vmaf_on_gpu;
     settings_edited();
 }
 

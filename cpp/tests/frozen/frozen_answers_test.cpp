@@ -79,25 +79,26 @@ std::string planned(const VideoInfo& source, const VmafOptions& options, const K
 }
 
 void all_on_cpu(VmafOptions& options) {
-    options.vmaf_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = options.ms_ssim_on_gpu =
-        options.psnr_on_gpu = options.ssim_on_gpu = options.xpsnr_on_gpu = options.psnr_hvs_on_gpu = false;
+    for (const GpuRoute& route : gpu_routes) {
+        options.on_gpu[route.choice] = false;
+    }
 }
 
 // The GPU switch metric `key` follows: the one that moves it when turned off.
 std::string gpu_switch(const std::string& key) {
     std::string found;
-    for (const auto& [name, on_gpu] : {std::pair{"VMAF's", &VmafOptions::vmaf_on_gpu},
-                                       std::pair{"CAMBI's", &VmafOptions::cambi_on_gpu},
-                                       std::pair{"CIEDE2000's", &VmafOptions::ciede2000_on_gpu},
-                                       std::pair{"MS-SSIM's", &VmafOptions::ms_ssim_on_gpu},
-                                       std::pair{"Structural", &VmafOptions::structural_on_gpu},
-                                       std::pair{"PSNR's", &VmafOptions::psnr_on_gpu},
-                                       std::pair{"SSIM's", &VmafOptions::ssim_on_gpu},
-                                       std::pair{"XPSNR's", &VmafOptions::xpsnr_on_gpu},
-                                       std::pair{"PSNR-HVS-M's", &VmafOptions::psnr_hvs_on_gpu}}) {
+    for (const auto& [name, choice] : {std::pair{"VMAF's", RouteChoice::vmaf},
+                                       std::pair{"CAMBI's", RouteChoice::cambi},
+                                       std::pair{"CIEDE2000's", RouteChoice::ciede2000},
+                                       std::pair{"MS-SSIM's", RouteChoice::ms_ssim},
+                                       std::pair{"Structural", RouteChoice::structural},
+                                       std::pair{"PSNR's", RouteChoice::psnr},
+                                       std::pair{"SSIM's", RouteChoice::ssim},
+                                       std::pair{"XPSNR's", RouteChoice::xpsnr},
+                                       std::pair{"PSNR-HVS-M's", RouteChoice::psnr_hvs}}) {
         VmafOptions options;
-        options.structural_on_gpu = true;
-        options.*on_gpu = false;
+        options.on_gpu[RouteChoice::structural] = true;
+        options.on_gpu[choice] = false;
         if (!options.on_gpu_chosen(key)) {
             found += name;
         }
@@ -226,10 +227,12 @@ std::map<std::string, std::string> plans_today() {
     }
     const std::map<std::string, std::function<void(VmafOptions&, VideoInfo&)>> choices{
         {"nothing chosen", [](VmafOptions&, VideoInfo&) {}},
-        {"VMAF on the CPU", [](VmafOptions& options, VideoInfo&) { options.vmaf_on_gpu = false; }},
+        {"VMAF on the CPU", [](VmafOptions& options, VideoInfo&) { options.on_gpu[RouteChoice::vmaf] = false; }},
         {"CAMBI, CIEDE2000 and MS-SSIM on the CPU",
          [](VmafOptions& options, VideoInfo&) {
-             options.cambi_on_gpu = options.ciede2000_on_gpu = options.ms_ssim_on_gpu = false;
+             for (const RouteChoice choice : {RouteChoice::cambi, RouteChoice::ciede2000, RouteChoice::ms_ssim}) {
+                 options.on_gpu[choice] = false;
+             }
          }},
         {"a model file", [](VmafOptions& options, VideoInfo&) { options.model = "path=C\\:/own.json"; }},
         {"12 bits", [](VmafOptions&, VideoInfo& info) { info.pix_fmt = "yuv420p12le"; }},

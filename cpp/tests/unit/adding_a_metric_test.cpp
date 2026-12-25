@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "argument_texts.h"
+#include "arguments.h"
 #include "ffmpeg_run_parts.h"
 #include "vml/analysis_request.h"
 #include "vml/chroma_vmaf.h"
@@ -141,7 +142,7 @@ void expect_scored(const Metric& metric) {
     expect(metric, has(gpu_metrics_of({metric.key}, {}), metric.key), metric.engine,
            "place in gpu_metrics_of (core/src/gpu_cpu_metrics.cpp, whose GpuMetricsScorer starts and reads it)");
     expect(metric, metric.entry.route_choice != RouteChoice::vmaf, metric.engine || metric.entry.scorer == structural,
-           "GPU/CPU choice of its own (.route_choice in its entry, metric_gpu_routes in vml/options.h)");
+           "GPU/CPU choice of its own (.route_choice in its entry, gpu_routes in vml/gpu_choices.h)");
 }
 
 // A metric without bands says where weak segments start.
@@ -249,10 +250,17 @@ TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
     for (const std::string_view key : run_parts::column_keys) {
         EXPECT_NE(find_metric(key), nullptr) << key << " in column_keys is no metric";
     }
-    for (const MetricGpuRoute& route : metric_gpu_routes) {
+    const std::string settings = Settings().text();
+    for (const GpuRoute& route : gpu_routes) {
+        const std::string setting = "default_" + std::string(route.name) + "_on_gpu";
+        EXPECT_NE(settings.find('"' + setting + '"'), std::string::npos)
+            << setting << " is not in saved_fields (core/src/settings.cpp)";
+        EXPECT_NE(std::string(cli::argument_texts::compare_sections).find(cli::route_option(route) + " {gpu,cpu}"),
+                  std::string::npos)
+            << cli::route_option(route) << " is not in compare's --help (cli/argument_texts.cpp)";
         EXPECT_TRUE(std::ranges::any_of(metrics(), [&](const MetricDefinition& entry) {
             return entry.route_choice == route.choice;
-        })) << "a choice in metric_gpu_routes that no metric follows";
+        })) << "a choice in gpu_routes that no metric follows";
     }
 }
 

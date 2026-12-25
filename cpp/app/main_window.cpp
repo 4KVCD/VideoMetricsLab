@@ -267,13 +267,12 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
 }
 
 void MainWindow::log_settings() const {
+    std::string routes;
+    for (const GpuRoute& route : gpu_routes) {
+        routes += ", " + std::string(route.name) + " on " + (settings_.default_on_gpu[route.choice] ? "GPU" : "CPU");
+    }
     logger.info(std::string("Settings: GPU decode ") + (settings_.default_gpu_decode ? "on" : "off") +
-                ", VVC decoded on the " +
-                (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") + ", VMAF v0.6.1 and NEG on " +
-                (settings_.default_vmaf_on_gpu ? "GPU" : "CPU") + ", CAMBI on " +
-                (settings_.default_cambi_on_gpu ? "GPU" : "CPU") + ", CIEDE2000 on " +
-                (settings_.default_ciede2000_on_gpu ? "GPU" : "CPU") + ", MS-SSIM on " +
-                (settings_.default_ms_ssim_on_gpu ? "GPU" : "CPU") + ", GPU metrics " +
+                ", VVC decoded on the " + (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") + routes + ", GPU metrics " +
                 (settings_.more_gpu_metrics_at_once ? "twice as many at once" : "as many at once as fit a typical GPU") +
                 " with " +
                 std::string(vship_build_label(default_vship_build(settings_.default_vship_build))) +

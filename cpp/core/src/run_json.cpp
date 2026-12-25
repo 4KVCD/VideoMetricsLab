@@ -206,15 +206,9 @@ void visit_options(Visit& field, Options& options) {
     field("gpu_decode", options.gpu_decode);
     field("vvc_on_gpu", options.vvc_on_gpu);
     field.enum_int("gpu_vendor", options.gpu_vendor);
-    field("vmaf_on_gpu", options.vmaf_on_gpu);
-    field("cambi_on_gpu", options.cambi_on_gpu);
-    field("ciede2000_on_gpu", options.ciede2000_on_gpu);
-    field("ms_ssim_on_gpu", options.ms_ssim_on_gpu);
-    field("structural_on_gpu", options.structural_on_gpu);
-    field("psnr_on_gpu", options.psnr_on_gpu);
-    field("ssim_on_gpu", options.ssim_on_gpu);
-    field("xpsnr_on_gpu", options.xpsnr_on_gpu);
-    field("psnr_hvs_on_gpu", options.psnr_hvs_on_gpu);
+    for (const GpuRoute& route : gpu_routes) {
+        field((std::string(route.name) + "_on_gpu").c_str(), options.on_gpu[route.choice]);
+    }
     field.enum_int("vship_build", options.vship_build);
     field.enum_int("crop_mode", options.crop_mode);
     field.custom("manual_source_crop", options.manual_source_crop, edges_json, edges_from);

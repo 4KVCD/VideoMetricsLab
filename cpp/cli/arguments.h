@@ -10,6 +10,7 @@
 #include "argument_parser.h"
 #include "vml/device.h"
 #include "vml/encoding_loop.h"
+#include "vml/gpu_choices.h"
 #include "vml/option_values.h"
 #include "vml/quality_gates.h"
 #include "vml/video.h"
@@ -130,15 +131,7 @@ struct CompareArguments : OutputArguments {
     bool cvvdp_fill = false;  // Maps to CvvdpSettings::resize_to_display.
     int subsample = 1;
     std::optional<int> threads;
-    std::optional<Device> vmaf_on;
-    std::optional<Device> cambi_on;
-    std::optional<Device> ciede2000_on;
-    std::optional<Device> ms_ssim_on;
-    std::optional<Device> structural_on;
-    std::optional<Device> psnr_on;
-    std::optional<Device> ssim_on;
-    std::optional<Device> xpsnr_on;
-    std::optional<Device> psnr_hvs_on;
+    PerRoute<std::optional<Device>> metrics_on;  // --vmaf-on, --cambi-on ... (route_option)
     std::optional<std::string> vship;      // Vship build choice ("vship-fast", "vship", etc.).
     bool vship_one_pass = false;           // --vship-pass one (RunRequest::gpu_metrics_together).
     std::optional<bool> more_gpu_at_once;  // Overrides Settings::more_gpu_metrics_at_once.
@@ -312,6 +305,9 @@ public:
 private:
     std::string error_;
 };
+
+// The option of a GPU/CPU choice: "--ms-ssim-on".
+std::string route_option(const GpuRoute& route);
 
 // Parses CLI arguments (excluding argv[0]). Throws UsageError on invalid input.
 Arguments parse_arguments(const std::vector<std::string>& arguments);

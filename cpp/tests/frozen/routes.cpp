@@ -233,7 +233,7 @@ const std::vector<Case>& cases() {
         {"VMAF, NEG and v1", {"vmaf", "vmaf_neg", "vmaf_v1"}},
         {"v1 alone", {"vmaf_v1"}},
         {"VMAF on the CPU", {"vmaf", "psnr"},
-         [](VmafOptions& options, VideoInfo&, VideoInfo&) { options.vmaf_on_gpu = false; }},
+         [](VmafOptions& options, VideoInfo&, VideoInfo&) { options.on_gpu[RouteChoice::vmaf] = false; }},
         {"VMAF, PSNR, SSIM and XPSNR", {"vmaf", "psnr", "ssim", "xpsnr"}},
         {"PSNR", {"psnr"}},
         {"XPSNR of every 3rd frame", {"xpsnr"},
@@ -242,7 +242,7 @@ const std::vector<Case>& cases() {
          [](VmafOptions&, VideoInfo& source, VideoInfo& test) { source.pix_fmt = test.pix_fmt = "yuv420p"; }},
         {"the engine's metrics", {"ms_ssim", "cambi", "ciede2000"}},
         {"the engine's metrics, CAMBI on the CPU", {"ms_ssim", "cambi", "ciede2000"},
-         [](VmafOptions& options, VideoInfo&, VideoInfo&) { options.cambi_on_gpu = false; }},
+         [](VmafOptions& options, VideoInfo&, VideoInfo&) { options.on_gpu[RouteChoice::cambi] = false; }},
         {"VMAF with its U and V", {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v", "psnr_yuv"}},
         {"HDR VMAF", {"vmaf_hdr"}},
         {"HDR VMAF beside the others", {"vmaf", "vmaf_v1", "vmaf_hdr", "psnr", "cambi", "vmaf_yuv_u", "vmaf_yuv_v"}},
@@ -422,7 +422,10 @@ void record_plans() {
     note("Every metric planned");
     note_plan("on the GPU", source, test, options, keys, {}, false);
     note_plan("on the GPU, decoded once", source, test, options, keys, {}, true);
-    options.vmaf_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = options.ms_ssim_on_gpu = false;
+    for (const RouteChoice choice :
+         {RouteChoice::vmaf, RouteChoice::cambi, RouteChoice::ciede2000, RouteChoice::ms_ssim}) {
+        options.on_gpu[choice] = false;
+    }
     note_plan("on the CPU", source, test, options, keys, {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}},
               false);
 }

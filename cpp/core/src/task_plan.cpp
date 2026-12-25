@@ -203,7 +203,7 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
         const std::optional<VshipDevice> device =
             detect_vship_device(options.vship_build, gpu_probes_token()).first;
         answers.vship = device.has_value();
-        const bool vulkan_host = (options.vmaf_on_gpu && has_vmaf_model_key(metric_keys)) ||
+        const bool vulkan_host = (options.on_gpu[RouteChoice::vmaf] && has_vmaf_model_key(metric_keys)) ||
                                  plan_asks_vulkan_engine(options, metric_keys);
         if (device && takes_two_libraries(*device) && vulkan_host) {
             answers.vship_beside = engine_place(gpu_probes_token()).on_engine;
@@ -302,7 +302,7 @@ DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std
             continue;
         }
         if (scorer_of(key) == MetricScorer::structural) {
-            if (inputs.options.structural_on_gpu) {
+            if (inputs.options.on_gpu[RouteChoice::structural]) {
                 out.structural.gpu_planned.push_back(key);
             }
             out.structural.metric_keys.push_back(key);
@@ -314,7 +314,7 @@ DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std
         (cpu ? out.perceptual_cpu : out.vship).metric_keys.push_back(key);
     }
     out.perceptual_cpu.heavy_cpu = !out.perceptual_cpu.metric_keys.empty();
-    out.structural.heavy_cpu = !out.structural.metric_keys.empty() && !inputs.options.structural_on_gpu;
+    out.structural.heavy_cpu = !out.structural.metric_keys.empty() && !inputs.options.on_gpu[RouteChoice::structural];
     out.vship.heavy_cpu =
         !inputs.gpu.vship && std::any_of(out.vship.metric_keys.begin(), out.vship.metric_keys.end(), is_vship_or_cpu);
     return out;
@@ -330,9 +330,9 @@ std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, co
     if (has_vmaf_model_key(keys)) {
         // GPU probes have already completed before planning; use the non-run probe token.
         on_gpu = scores_on_gpu(contains(inputs.metric_keys, "vmaf"), contains(inputs.metric_keys, "vmaf_neg"),
-                               options.model, options.vmaf_on_gpu, context.depth, context.size, gpu_probes_token(),
-                               contains(inputs.metric_keys, "vmaf_v1"), options.model_v1, &check_failures,
-                               inputs.gpu.vmaf ? &*inputs.gpu.vmaf : nullptr);
+                               options.model, options.on_gpu[RouteChoice::vmaf], context.depth, context.size,
+                               gpu_probes_token(), contains(inputs.metric_keys, "vmaf_v1"), options.model_v1,
+                               &check_failures, inputs.gpu.vmaf ? &*inputs.gpu.vmaf : nullptr);
     }
     MetricTask ffmpeg{TaskKind::ffmpeg, {}};
     ffmpeg.fallbacks = fallback_notes(check_failures, keys);
@@ -503,7 +503,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // Keep at most one heavy CPU-routed metric per FFmpeg task, splitting any additional ones
     // into their own tasks. VMAF YUV U/V and HDR VMAF follow VMAF's CPU/GPU placement;
     // CAMBI, CIEDE2000, and MS-SSIM follow their own GPU settings (TaskRoutes).
-    const bool vmaf_on_vulkan = inputs.options.vmaf_on_gpu && context.engine && !vmaf_on_cpu;
+    const bool vmaf_on_vulkan = inputs.options.on_gpu[RouteChoice::vmaf] && context.engine && !vmaf_on_cpu;
     const TaskRoutes routes{inputs.options, context.engine, vmaf_on_vulkan, context.chroma_on_gpu, engine_refused};
     // PSNR reuses XPSNR's squared errors. Only combine light luma metrics at
     // full rate. Expensive CPU metrics must keep their original sample step.
@@ -524,7 +524,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         from_ffmpeg.apart.push_back(MetricTask{TaskKind::ffmpeg, {"xpsnr"}});
     }
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
-    if (context.engine && inputs.options.vmaf_on_gpu && contains(ffmpeg.metric_keys, "vmaf_hdr")) {
+    if (context.engine && inputs.options.on_gpu[RouteChoice::vmaf] && contains(ffmpeg.metric_keys, "vmaf_hdr")) {
         ffmpeg.reserve_hdr = true;
     }
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);

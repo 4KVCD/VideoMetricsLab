@@ -21,12 +21,16 @@ namespace vml::cli {
 
 namespace {
 
-// Resolves CLI VMAF device override (`--vmaf-on`, falling back to `--cpu`).
-std::optional<Device> vmaf_where(const CompareArguments& arguments) {
-    if (arguments.vmaf_on) {
-        return arguments.vmaf_on;
+// Where the command line asks `route`'s metrics to run: by its own option, else by `--vmaf-on`, else by `--cpu`.
+// A route that does not follow VMAF ignores `--vmaf-on`, and `--cpu` overrules its own option.
+std::optional<Device> asked_device(const CompareArguments& arguments, const GpuRoute& route) {
+    const std::optional<Device>& own = arguments.metrics_on[route.choice];
+    const std::optional<Device> cpu = arguments.cpu ? std::optional(Device::cpu) : std::nullopt;
+    if (!route.follows_vmaf) {
+        return cpu ? cpu : own;
     }
-    return arguments.cpu ? std::optional(Device::cpu) : std::nullopt;
+    const std::optional<Device>& vmaf = arguments.metrics_on[RouteChoice::vmaf];
+    return own ? own : vmaf ? vmaf : cpu;
 }
 
 // Returns true if a metric/decoder should run on GPU (explicit flag overrides `setting`).
@@ -84,24 +88,15 @@ std::optional<bool> film_grain_choice(const CompareArguments& arguments, const S
 
 VmafOptions row_options(const CompareArguments& arguments, const Settings& settings,
                         const std::vector<std::string>& metric_keys) {
-    const std::optional<Device> vmaf_on = vmaf_where(arguments);
     VmafOptions options;
     settings.take_default_routes(options);  // Start from GUI defaults; CLI flags override below.
     // Explicit `--gpu-decode` enables GPU decoding even if Settings disabled it.
     options.gpu_decode = arguments.gpu_decode || (options.gpu_decode && !arguments.no_gpu_decode);
     options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
     options.vvc_on_gpu = on_gpu(arguments.vvc_decoder, settings.vvc_decode_on_gpu);
-    options.vmaf_on_gpu = on_gpu(vmaf_on, options.vmaf_on_gpu);
-    // CAMBI, CIEDE2000, and MS-SSIM inherit `--vmaf-on`/`--cpu` unless overridden individually.
-    options.cambi_on_gpu = on_gpu(arguments.cambi_on ? arguments.cambi_on : vmaf_on, options.cambi_on_gpu);
-    options.ciede2000_on_gpu =
-        on_gpu(arguments.ciede2000_on ? arguments.ciede2000_on : vmaf_on, options.ciede2000_on_gpu);
-    options.structural_on_gpu = !arguments.cpu && on_gpu(arguments.structural_on, options.structural_on_gpu);
-    options.ms_ssim_on_gpu = on_gpu(arguments.ms_ssim_on ? arguments.ms_ssim_on : vmaf_on, options.ms_ssim_on_gpu);
-    options.psnr_on_gpu = on_gpu(arguments.psnr_on ? arguments.psnr_on : vmaf_on, options.psnr_on_gpu);
-    options.ssim_on_gpu = on_gpu(arguments.ssim_on ? arguments.ssim_on : vmaf_on, options.ssim_on_gpu);
-    options.xpsnr_on_gpu = on_gpu(arguments.xpsnr_on ? arguments.xpsnr_on : vmaf_on, options.xpsnr_on_gpu);
-    options.psnr_hvs_on_gpu = on_gpu(arguments.psnr_hvs_on ? arguments.psnr_hvs_on : vmaf_on, options.psnr_hvs_on_gpu);
+    for (const GpuRoute& route : gpu_routes) {
+        options.on_gpu[route.choice] = on_gpu(asked_device(arguments, route), options.on_gpu[route.choice]);
+    }
     if (arguments.vship) {
         options.vship_build = vship_build_from(*arguments.vship);
     }
@@ -296,22 +291,16 @@ std::optional<std::string> model_file_wrong(const CompareArguments& arguments, c
 
 std::vector<std::string> options_from_settings(const CompareArguments& arguments, bool gpu_from_settings) {
     std::vector<std::string> taken;
-    const auto left_out = [&taken](bool given, const char* option) {
+    const auto left_out = [&taken](bool given, const std::string& option) {
         if (!given) {
-            taken.emplace_back(option);
+            taken.push_back(option);
         }
     };
     // With `--list`, metrics, film-grain choices, and CVVDP displays come from the list file.
     left_out(arguments.metrics.has_value() || arguments.list, "--metrics");
-    left_out(arguments.vmaf_on || arguments.cpu, "--vmaf-on");
-    left_out(arguments.cambi_on || arguments.vmaf_on || arguments.cpu, "--cambi-on");
-    left_out(arguments.ciede2000_on || arguments.vmaf_on || arguments.cpu, "--ciede2000-on");
-    left_out(arguments.structural_on || arguments.cpu, "--structural-on");
-    left_out(arguments.ms_ssim_on || arguments.vmaf_on || arguments.cpu, "--ms-ssim-on");
-    left_out(arguments.psnr_on || arguments.vmaf_on || arguments.cpu, "--psnr-on");
-    left_out(arguments.ssim_on || arguments.vmaf_on || arguments.cpu, "--ssim-on");
-    left_out(arguments.xpsnr_on || arguments.vmaf_on || arguments.cpu, "--xpsnr-on");
-    left_out(arguments.psnr_hvs_on || arguments.vmaf_on || arguments.cpu, "--psnr-hvs-on");
+    for (const GpuRoute& route : gpu_routes) {
+        left_out(asked_device(arguments, route).has_value(), route_option(route));
+    }
     left_out(arguments.vship.has_value(), "--vship");
     left_out(arguments.more_gpu_at_once.has_value(), "--more-gpu-at-once");
     left_out(arguments.film_grain.has_value() || arguments.list, "--film-grain");

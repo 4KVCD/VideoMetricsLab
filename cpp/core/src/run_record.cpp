@@ -285,18 +285,15 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     for (const auto& [key, backend] : settings.metric_backends) {
         perceptual[key] = device_text(backend);
     }
-    json["calculated_on"] = Json{{"vmaf", options.vmaf_on_gpu ? "gpu" : "cpu"},
-                                 {"cambi", options.cambi_on_gpu ? "gpu" : "cpu"},
-                                 {"ciede2000", options.ciede2000_on_gpu ? "gpu" : "cpu"},
-                                 {"ms_ssim", options.ms_ssim_on_gpu ? "gpu" : "cpu"},
-                                 {"psnr", options.psnr_on_gpu ? "gpu" : "cpu"},
-                                 {"ssim", options.ssim_on_gpu ? "gpu" : "cpu"},
-                                 {"xpsnr", options.xpsnr_on_gpu ? "gpu" : "cpu"},
-                                 {"psnr_hvs", options.psnr_hvs_on_gpu ? "gpu" : "cpu"},
-                                 {"perceptual", std::move(perceptual)},
-                                 {"vship", vship_build_value(options.vship_build)},
-                                 {"vship_in_use", vship_build_value(vship_build_in_use(options.vship_build))},
-                                 {"libvmaf_threads", options.n_threads}};
+    Json calculated_on = Json::object();
+    for (const GpuRoute& route : gpu_routes) {
+        calculated_on[std::string(route.name)] = options.on_gpu[route.choice] ? "gpu" : "cpu";
+    }
+    calculated_on["perceptual"] = std::move(perceptual);
+    calculated_on["vship"] = vship_build_value(options.vship_build);
+    calculated_on["vship_in_use"] = vship_build_value(vship_build_in_use(options.vship_build));
+    calculated_on["libvmaf_threads"] = options.n_threads;
+    json["calculated_on"] = std::move(calculated_on);
     return json;
 }
 

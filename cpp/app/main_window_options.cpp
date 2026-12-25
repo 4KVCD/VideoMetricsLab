@@ -65,8 +65,7 @@ void MainWindow::on_table_selection_changed() {
         options_panel_->target_label->setText(
             app::tr("Select one or more videos in the table to view or edit their settings."));
         syncing_panel_ = true;
-        options_panel_->show_vmaf_backend(default_options_.vmaf_on_gpu);
-        options_panel_->show_metric_routes(default_options_);
+        options_panel_->show_routes(default_options_.on_gpu);
         syncing_panel_ = false;
         return;
     }
@@ -220,19 +219,8 @@ void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std
 
 void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& panel) {
     // Persist GPU/CPU routing choices for future sessions.
-    if (field == PanelField::vmaf_on_gpu) {
-        settings_.default_vmaf_on_gpu = panel.vmaf_on_gpu;
-        settings_changed();
-    }
-    if (metric_route_of(field) != nullptr) {
-        settings_.default_cambi_on_gpu = panel.cambi_on_gpu;
-        settings_.default_ciede2000_on_gpu = panel.ciede2000_on_gpu;
-        settings_.default_ms_ssim_on_gpu = panel.ms_ssim_on_gpu;
-        settings_.default_structural_on_gpu = panel.structural_on_gpu;
-        settings_.default_psnr_on_gpu = panel.psnr_on_gpu;
-        settings_.default_ssim_on_gpu = panel.ssim_on_gpu;
-        settings_.default_xpsnr_on_gpu = panel.xpsnr_on_gpu;
-        settings_.default_psnr_hvs_on_gpu = panel.psnr_hvs_on_gpu;
+    if (const std::optional<RouteChoice> route = route_of(field)) {
+        settings_.default_on_gpu[*route] = panel.on_gpu[*route];
         settings_changed();
     }
 }

@@ -538,38 +538,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     gpu_row->addWidget(gpu_vendor_combo);
     form->addRow(app::tr("GPU decode:"), gpu_row);
 
-    // VMAF v0.6.1, NEG, v1, and HDR GPU/CPU compute selector (Vulkan, with CUDA fallback on NVIDIA).
-    vmaf_backend_combo = new QComboBox;
-    vmaf_backend_combo->addItems({"GPU", "CPU"});
-#ifdef __APPLE__
-    vmaf_backend_combo->setToolTip(app::tr(
-        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (MoltenVK on Metal). VMAF "
-        "v1: for a model whose options the GPU code does not support, its banding and color features (CAMBI, SpEED) "
-        "on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's "
-        "to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU "
-        "calculation fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: its features on "
-        "the GPU, its pictures converted on the CPU."));
-#else
-    vmaf_backend_combo->setToolTip(app::tr(
-        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG with "
-        "CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model whose options the GPU code "
-        "does not support, its banding and color features (CAMBI, SpEED) on the CPU. PSNR, SSIM and XPSNR are "
-        "calculated on the CPU either way. The GPU's scores agree with the CPU's to within a thousandth of a point on "
-        "every frame, so a saved score is kept whichever is chosen. If the GPU calculation fails, they are calculated "
-        "on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the "
-        "GPU where it can (else on the CPU)."));
-#endif
-    connect(vmaf_backend_combo, &QComboBox::currentIndexChanged, this,
-            [this] { emit field_edited(PanelField::vmaf_on_gpu); });
-    form->addRow(app::tr("VMAF compute:"), vmaf_backend_combo);
-    build_metric_routes(form);
-
-    // Lock to CPU when no GPU is detected (see show_vmaf_backend()).
-    if (!vmaf_gpu_possible_) {
-        vmaf_backend_combo->setEnabled(false);
-        vmaf_backend_combo->setToolTip(
-            app::tr("No GPU was found: VMAF v0.6.1 and VMAF NEG are calculated on the CPU."));
-    }
+    build_routes(form);
 
     vship_build_combo = new QComboBox;
     add_vship_choices(*vship_build_combo, bundled_vship_builds());
@@ -690,8 +659,7 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         vendor == gpu_vendor_entries.end() ? 0 : static_cast<int>(vendor - gpu_vendor_entries.begin()));
     gpu_vendor_combo->setEnabled(options.gpu_decode);
 
-    show_vmaf_backend(options.vmaf_on_gpu);
-    show_metric_routes(options);
+    show_routes(options.on_gpu);
     show_vship_choice(*vship_build_combo, options.vship_build);
 
     crop_combo->setCurrentIndex(std::max(0, crop_combo->findData(static_cast<int>(options.crop_mode))));
@@ -759,63 +727,104 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
     subsample_spin->setEnabled(uses_libvmaf || any([](const VmafOptions& item) { return item.n_subsample > 1; }));
 }
 
-void OptionsPanel::show_vmaf_backend(bool on_gpu) {
-    vmaf_backend_combo->setCurrentIndex(on_gpu && vmaf_gpu_possible_ ? 0 : 1);
+namespace {
+
+QString vmaf_tooltip() {
+#ifdef __APPLE__
+    return app::tr(
+        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (MoltenVK on Metal). VMAF "
+        "v1: for a model whose options the GPU code does not support, its banding and color features (CAMBI, SpEED) "
+        "on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's "
+        "to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU "
+        "calculation fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: its features on "
+        "the GPU, its pictures converted on the CPU.");
+#else
+    return app::tr(
+        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG with "
+        "CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model whose options the GPU code "
+        "does not support, its banding and color features (CAMBI, SpEED) on the CPU. PSNR, SSIM and XPSNR are "
+        "calculated on the CPU either way. The GPU's scores agree with the CPU's to within a thousandth of a point on "
+        "every frame, so a saved score is kept whichever is chosen. If the GPU calculation fails, they are calculated "
+        "on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the "
+        "GPU where it can (else on the CPU).");
+#endif
 }
 
-void OptionsPanel::build_metric_routes(QFormLayout* form) {
-    // Per-metric GPU/CPU selectors for CAMBI, CIEDE2000, and MS-SSIM (Vulkan engine).
-    const std::array<QString, metric_gpu_routes.size()> labels{
-        app::tr("CAMBI compute:"),    app::tr("CIEDE2000 compute:"), app::tr("MS-SSIM compute:"),
-        QStringLiteral("3-SSIM / HDR (PU21)"), QStringLiteral("PSNR compute:"),
-        QStringLiteral("SSIM compute:"), QStringLiteral("XPSNR compute:"),
-        QStringLiteral("PSNR-HVS-M compute:")};
-    const std::array<QString, metric_gpu_routes.size()> agreement{
-        app::tr("Its scores on the GPU are the CPU's exactly."),
-        app::tr("Its scores on the GPU agree with the CPU's to within a few millionths."),
-        app::tr("Its scores on the GPU agree with the CPU's to within a few millionths. MS-SSIM YUV follows "
-                "this choice too."),
-        QString{},
-        app::tr("Its scores on the GPU are the CPU's exactly."),
-        app::tr("Its scores on the GPU agree with the CPU's to within a few millionths."),
-        app::tr("Its scores on the GPU are the CPU's exactly."),
-        app::tr("Its scores on the GPU agree with the CPU's to within a few millionths.")};
+// The tooltip of a metric the Vulkan engine calculates in libvmaf's place; `agreement` says how its scores compare.
+QString engine_tooltip(const QString& agreement) {
+    return app::tr("With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through "
+                   "MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; "
+                   "on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf "
+                   "calculates it on the CPU.") +
+           " " + agreement + " " + app::tr("A saved score is kept whichever is chosen.");
+}
+
+struct RouteTexts {
+    QString label;
+    QString tooltip;
+};
+
+// The label and the tooltip of a GPU/CPU choice.
+RouteTexts route_texts(RouteChoice choice) {
+    const QString exactly = app::tr("Its scores on the GPU are the CPU's exactly.");
+    const QString millionths = app::tr("Its scores on the GPU agree with the CPU's to within a few millionths.");
+    switch (choice) {
+    case RouteChoice::vmaf: return {app::tr("VMAF compute:"), vmaf_tooltip()};
+    case RouteChoice::cambi: return {app::tr("CAMBI compute:"), engine_tooltip(exactly)};
+    case RouteChoice::ciede2000: return {app::tr("CIEDE2000 compute:"), engine_tooltip(millionths)};
+    case RouteChoice::ms_ssim:
+        return {app::tr("MS-SSIM compute:"),
+                engine_tooltip(app::tr("Its scores on the GPU agree with the CPU's to within a few millionths. MS-SSIM "
+                                       "YUV follows this choice too."))};
+    case RouteChoice::structural:
+        return {QStringLiteral("3-SSIM / HDR (PU21)"),
+                QStringLiteral("3-SSIM / HDR PSNR / HDR SSIM / HDR MS-SSIM\nGPU (Vulkan) / CPU (SIMD)")};
+    case RouteChoice::psnr: return {QStringLiteral("PSNR compute:"), engine_tooltip(exactly)};
+    case RouteChoice::ssim: return {QStringLiteral("SSIM compute:"), engine_tooltip(millionths)};
+    case RouteChoice::xpsnr: return {QStringLiteral("XPSNR compute:"), engine_tooltip(exactly)};
+    case RouteChoice::psnr_hvs: return {QStringLiteral("PSNR-HVS-M compute:"), engine_tooltip(millionths)};
+    }
+    return {};
+}
+
+}  // namespace
+
+void OptionsPanel::build_routes(QFormLayout* form) {
     performance_form_ = form;
-    for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
+    for (const GpuRoute& route : gpu_routes) {
+        const auto [label, tooltip] = route_texts(route.choice);
         auto* combo = new QComboBox;
         combo->addItems({"GPU", "CPU"});
-        if (vmaf_gpu_possible_ && metric_gpu_routes[i].choice == RouteChoice::structural) {
-            combo->setToolTip(QStringLiteral("3-SSIM / HDR PSNR / HDR SSIM / HDR MS-SSIM\nGPU (Vulkan) / CPU (SIMD)"));
-        } else if (vmaf_gpu_possible_) {
-            combo->setToolTip(
-                app::tr("With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through "
-                        "MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; "
-                        "on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf "
-                        "calculates it on the CPU.") +
-                " " + agreement[i] + " " + app::tr("A saved score is kept whichever is chosen."));
+        if (vmaf_gpu_possible_) {
+            combo->setToolTip(tooltip);
         } else {  // No GPU detected: lock to CPU.
             combo->setEnabled(false);
-            combo->setToolTip(app::tr("No GPU was found: it is calculated on the CPU."));
+            combo->setToolTip(route.choice == RouteChoice::vmaf
+                                  ? app::tr("No GPU was found: VMAF v0.6.1 and VMAF NEG are calculated on the CPU.")
+                                  : app::tr("No GPU was found: it is calculated on the CPU."));
         }
         connect(combo, &QComboBox::currentIndexChanged, this,
-                [this, field = metric_route_field(i)] { emit field_edited(field); });
-        form->addRow(labels[i], combo);
-        metric_route_combos[i] = combo;
+                [this, field = route_field(route.choice)] { emit field_edited(field); });
+        form->addRow(label, combo);
+        route_combos[route.choice] = combo;
     }
 }
 
-void OptionsPanel::show_metric_routes(const VmafOptions& options) {
-    for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
-        metric_route_combos[i]->setCurrentIndex(options.*metric_gpu_routes[i].on_gpu && vmaf_gpu_possible_ ? 0 : 1);
+void OptionsPanel::show_routes(const GpuChoices& on_gpu) {
+    for (const GpuRoute& route : gpu_routes) {
+        route_combos[route.choice]->setCurrentIndex(on_gpu[route.choice] && vmaf_gpu_possible_ ? 0 : 1);
     }
 }
 
 void OptionsPanel::show_metric_route_rows(const std::function<bool(std::string_view)>& listed) {
-    for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
+    for (const GpuRoute& route : gpu_routes) {
+        if (route.choice == RouteChoice::vmaf) {
+            continue;
+        }
         const bool followed = std::ranges::any_of(metrics(), [&](const MetricDefinition& metric) {
-            return metric.route_choice == metric_gpu_routes[i].choice && !metric.is_plane() && listed(metric.key);
+            return metric.route_choice == route.choice && !metric.is_plane() && listed(metric.key);
         });
-        performance_form_->setRowVisible(metric_route_combos[i], followed);
+        performance_form_->setRowVisible(route_combos[route.choice], followed);
     }
 }
 
@@ -932,9 +941,8 @@ VmafOptions OptionsPanel::read_options() const {
     options.gpu_decode = gpu_checkbox->isChecked();
     options.gpu_vendor = gpu_vendor_for(gpu_checkbox->isChecked(),
                                         gpu_vendor_entries[static_cast<std::size_t>(gpu_vendor_combo->currentIndex())]);
-    options.vmaf_on_gpu = vmaf_backend_combo->currentIndex() == 0;
-    for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
-        options.*metric_gpu_routes[i].on_gpu = metric_route_combos[i]->currentIndex() == 0;
+    for (const GpuRoute& route : gpu_routes) {
+        options.on_gpu[route.choice] = route_combos[route.choice]->currentIndex() == 0;
     }
     options.vship_build = shown_vship_choice(*vship_build_combo);
     options.crop_mode = static_cast<CropMode>(crop_combo->currentData().toInt());

@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "vml/gpu_choices.h"
+
 namespace vml {
 
 // Per-frame metric vs whole-video sequence metric (e.g. CVVDP).
@@ -50,9 +52,6 @@ enum class MetricScorer {
     vship_only,         // Vship GPU only
 };
 
-// Which GPU/CPU toggle setting governs this metric (VmafOptions::on_gpu_chosen).
-enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim, structural, psnr, ssim, xpsnr, psnr_hvs };
-
 // UI section in Add/remove metrics and Settings > Metrics.
 enum class MetricSection { general_purpose, specialized };
 
@@ -85,7 +84,7 @@ struct MetricDefinition {
     std::string_view bands_of = {};
     std::optional<double> weak_limit = {};
     MetricScorer scorer = MustBeGiven();  // planes inherit parent metric's scorer
-    RouteChoice route_choice = RouteChoice::vmaf;
+    RouteChoice route_choice = RouteChoice::vmaf;  // the GPU/CPU choice it follows (gpu_choices.h)
     // True if frame scores depend on neighboring frames (requires temporal
     // decode padding in ranged runs).
     bool looks_around = MustBeGiven();

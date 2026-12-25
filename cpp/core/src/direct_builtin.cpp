@@ -1081,7 +1081,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     }
     const bool structural_only =
         std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural; });
-    const bool use_vulkan = options.structural_on_gpu && structural_only;
+    const bool use_vulkan = options.on_gpu[RouteChoice::structural] && structural_only;
     const bool borrow = structural_only && !use_vulkan;
     const auto* progress_text = use_vulkan ? "Calculating perceptual metrics on the GPU as frames are extracted"
                                            : "Calculating perceptual metrics on the CPU as frames are extracted";
@@ -1424,13 +1424,13 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
     if (!pu21_takes(keys, source, test)) {
         throw DirectRunError(pu21_refusal);
     }
-    if (!request.options.structural_on_gpu &&
+    if (!request.options.on_gpu[RouteChoice::structural] &&
         std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural; })) {
         logger.info(std::string("Structural CPU SIMD: ") + structural_target());
     }
     const CropPair found = crops ? *crops : direct_metric_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
-    if (request.options.structural_on_gpu) {
+    if (request.options.on_gpu[RouteChoice::structural]) {
         std::vector<std::string> gpu, cpu;
         for (const auto& key : keys)
             (scorer_of(key) == MetricScorer::structural ? gpu : cpu).push_back(key);
@@ -1444,7 +1444,7 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
                     throw;
                 logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ") + e.what());
                 auto fallback = request;
-                fallback.options.structural_on_gpu = false;
+                fallback.options.on_gpu[RouteChoice::structural] = false;
                 return score_cpu_task_fitting(fallback, keys, found, on_progress, on_status, cancel);
             }
             if (!cpu.empty()) {

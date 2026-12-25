@@ -4992,16 +4992,16 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     EXPECT_EQ(scoring_gpu("Arc", listed), "");  // names none: no GPU scores
     EXPECT_EQ(scoring_gpu("Apple M4", {}), "Apple M4");
     Settings routes;
-    routes.default_cambi_on_gpu = false;
+    routes.default_on_gpu[RouteChoice::cambi] = false;
     for (const auto& [key, on] :
          {std::pair("vmaf", Device::gpu), std::pair("vmaf_v1", Device::gpu), std::pair("cambi", Device::cpu),
           std::pair("ms_ssim", Device::gpu), std::pair("ssimulacra2", Device::gpu), std::pair("cvvdp", Device::gpu),
           std::pair("psnr", Device::gpu)}) {
         EXPECT_EQ(metric_device(routes, key), on) << key;
     }
-    routes.default_psnr_on_gpu = false;
+    routes.default_on_gpu[RouteChoice::psnr] = false;
     EXPECT_EQ(metric_device(routes, "psnr"), Device::cpu);
-    routes.default_vmaf_on_gpu = false;
+    routes.default_on_gpu[RouteChoice::vmaf] = false;
     EXPECT_EQ(metric_device(routes, "vmaf"), Device::cpu);
 
     SpeedHistory sized;

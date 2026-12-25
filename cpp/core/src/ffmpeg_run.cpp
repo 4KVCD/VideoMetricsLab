@@ -495,8 +495,9 @@ GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, in
         return {};
     }
     GpuModels gpu =
-        scores_on_gpu(options.switches.on("vmaf"), options.switches.on("vmaf_neg"), model, options.vmaf_on_gpu, depth,
-                      std::pair(width, height), cancel, options.switches.on("vmaf_v1"), options.model_v1);
+        scores_on_gpu(options.switches.on("vmaf"), options.switches.on("vmaf_neg"), model,
+                      options.on_gpu[RouteChoice::vmaf], depth, std::pair(width, height), cancel,
+                      options.switches.on("vmaf_v1"), options.model_v1);
     if (gpu.size() != requested.size()) {
         gpu.clear();
     }
@@ -585,7 +586,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
 
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
     VshipWish vship{{options.vship_beside, {}}, options.cvvdp_beside};
-    StructuralWish structural{{options.structural_beside, {}}, options.structural_on_gpu};
+    StructuralWish structural{{options.structural_beside, {}}, options.on_gpu[RouteChoice::structural]};
     const RunFrames run{environment, source,         distorted, source_crop, distorted_crop, width,
                         height,      depth,          decoded_frames, decoding, cancel,         engine,
                         &vship,      &structural};
@@ -843,7 +844,8 @@ std::optional<ComparisonResult> resample_test_on_gpu(const RunEnvironment& envir
             logger.info(std::string("Resolution test made by FFmpeg: ") + error.what());
             return std::nullopt;
         }
-    } else if ((!options.vmaf_on_gpu || gpu_vmaf_backend(cancel).backend == GpuApi::none) && !cpu_metrics_in_app()) {
+    } else if ((!options.on_gpu[RouteChoice::vmaf] || gpu_vmaf_backend(cancel).backend == GpuApi::none) &&
+               !cpu_metrics_in_app()) {
         return std::nullopt;
     }
     try {

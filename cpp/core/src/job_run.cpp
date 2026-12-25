@@ -179,7 +179,7 @@ std::vector<std::vector<PlannedPass>> passes_of(const std::vector<MetricTask>& p
         for (const std::vector<std::string>& keys : passes) {
             PlannedPass pass{task.reserves_gpu() ? Device::gpu : Device::cpu, {}};
             for (const std::string& key : keys) {
-                pass.metrics.emplace_back(key, planned_place(task, key, job.options.vmaf_on_gpu));
+                pass.metrics.emplace_back(key, planned_place(task, key, job.options.on_gpu[RouteChoice::vmaf]));
             }
             tasks.back().push_back(std::move(pass));
         }
@@ -209,7 +209,7 @@ bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
     const MetricTask& planned = plan_[task];
     const std::vector<std::string>& keys = planned.metric_keys;
     const bool kept_on_cpu = planned.kind != TaskKind::gpu_vmaf && (planned.vmaf_on_cpu || has_vmaf_model_key(keys));
-    return job_.options.vmaf_on_gpu && !kept_on_cpu;
+    return job_.options.on_gpu[RouteChoice::vmaf] && !kept_on_cpu;
 }
 
 std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys(std::size_t task) const {
@@ -217,7 +217,7 @@ std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys
     std::vector<std::string> own = as_asked(own_keys(planned), job_.metric_keys);
     std::vector<std::string> beside = as_asked(planned.cpu_beside, job_.metric_keys);
     // HDR VMAF alongside GPU VMAF scores its features on GPU, so list it under GPU metrics.
-    if (pool_of(task) == Device::gpu && job_.options.vmaf_on_gpu) {
+    if (pool_of(task) == Device::gpu && job_.options.on_gpu[RouteChoice::vmaf]) {
         if (const auto hdr = std::find(beside.begin(), beside.end(), "vmaf_hdr"); hdr != beside.end()) {
             own.push_back(*hdr);
             beside.erase(hdr);
@@ -371,7 +371,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
         if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
             options.n_subsample = 1;
         }
-        options.vmaf_on_gpu = vmaf_family_on_gpu(task);
+        options.on_gpu[RouteChoice::vmaf] = vmaf_family_on_gpu(task);
         options.vship_beside = plan_[task].vship_beside;
         options.cvvdp_beside = job_.cvvdp;
         options.structural_beside = plan_[task].structural_beside;

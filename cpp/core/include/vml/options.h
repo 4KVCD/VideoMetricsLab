@@ -14,6 +14,7 @@
 
 #include "vml/compared_range.h"
 #include "vml/cvvdp.h"
+#include "vml/gpu_choices.h"
 #include "vml/metrics.h"
 #include "vml/option_values.h"
 #include "vml/range_seek.h"
@@ -121,18 +122,9 @@ struct VmafOptions {
     // Enable vvdec-vulkan GPU VVC decoding (requires `gpu_decode`).
     bool vvc_on_gpu = false;
     GpuVendor gpu_vendor = GpuVendor::automatic;
-    // Run VMAF v0.6.1, NEG, and v1 on the GPU when available.
-    bool vmaf_on_gpu = true;
-    // Independent GPU/CPU toggles for Vulkan-offloadable CPU-route metrics
-    // (scores match CPU, so excluded from comparison identity).
-    bool cambi_on_gpu = true;
-    bool ciede2000_on_gpu = true;
-    bool ms_ssim_on_gpu = true;
-    bool structural_on_gpu = false;
-    bool psnr_on_gpu = true;
-    bool ssim_on_gpu = true;
-    bool xpsnr_on_gpu = true;
-    bool psnr_hvs_on_gpu = true;
+    // Which metrics are asked for on the GPU, where it is available. Scores match the CPU's, so they are no part of a
+    // comparison's identity (but for the structural metrics': analysis_request.cpp).
+    GpuChoices on_gpu;
     VshipBuild vship_build = VshipBuild::fast;
     CropMode crop_mode = CropMode::automatic;
     // Manual edge crops (used only when crop_mode == CropMode::manual).
@@ -193,22 +185,6 @@ struct VmafOptions {
 
     bool operator==(const VmafOptions&) const = default;
 };
-
-// Mapping from RouteChoice to the corresponding VmafOptions GPU-toggle member.
-struct MetricGpuRoute {
-    RouteChoice choice;
-    bool VmafOptions::*on_gpu;
-};
-inline constexpr std::array<MetricGpuRoute, 8> metric_gpu_routes{{
-    {RouteChoice::cambi, &VmafOptions::cambi_on_gpu},
-    {RouteChoice::ciede2000, &VmafOptions::ciede2000_on_gpu},
-    {RouteChoice::ms_ssim, &VmafOptions::ms_ssim_on_gpu},
-    {RouteChoice::structural, &VmafOptions::structural_on_gpu},
-    {RouteChoice::psnr, &VmafOptions::psnr_on_gpu},
-    {RouteChoice::ssim, &VmafOptions::ssim_on_gpu},
-    {RouteChoice::xpsnr, &VmafOptions::xpsnr_on_gpu},
-    {RouteChoice::psnr_hvs, &VmafOptions::psnr_hvs_on_gpu},
-}};
 
 // Non-plane metric keys controlled by MetricSwitches (all FFmpeg/libvmaf metrics, excluding planes).
 const std::vector<std::string_view>& switched_metrics();

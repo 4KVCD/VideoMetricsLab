@@ -56,7 +56,7 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
         {"default_compute_ssimulacra2", [](const Settings& s) { return Json(s.default_compute_ssimulacra2); }},
         {"default_compute_butteraugli", [](const Settings& s) { return Json(s.default_compute_butteraugli); }},
         {"default_compute_cvvdp", [](const Settings& s) { return Json(s.default_compute_cvvdp); }},
-        {"default_vmaf_on_gpu", [](const Settings& s) { return Json(s.default_vmaf_on_gpu); }},
+        {"default_vmaf_on_gpu", [](const Settings& s) { return Json(s.default_on_gpu[RouteChoice::vmaf]); }},
         {"default_vship_build", [](const Settings& s) { return Json(s.default_vship_build); }},
         {"film_grain_default", [](const Settings& s) { return Json(s.film_grain_default); }},
         {"graph_metric", [](const Settings& s) { return Json(s.graph_metric); }},
@@ -193,11 +193,11 @@ TEST(Settings, MetricRoutesSavedBeforeTheirSettingFollowVmaf) {
         return Settings::load_from(folder / "settings.json");
     };
     const Settings fresh = load("{}");
-    EXPECT_TRUE(fresh.default_cambi_on_gpu && fresh.default_ciede2000_on_gpu && fresh.default_ms_ssim_on_gpu);
+    EXPECT_TRUE(fresh.default_on_gpu == GpuChoices());
     const Settings cpu = load(R"({"default_vmaf_on_gpu": false, "default_ciede2000_on_gpu": true})");
-    EXPECT_FALSE(cpu.default_cambi_on_gpu);
-    EXPECT_TRUE(cpu.default_ciede2000_on_gpu);
-    EXPECT_FALSE(cpu.default_ms_ssim_on_gpu);
+    EXPECT_FALSE(cpu.default_on_gpu[RouteChoice::cambi]);
+    EXPECT_TRUE(cpu.default_on_gpu[RouteChoice::ciede2000]);
+    EXPECT_FALSE(cpu.default_on_gpu[RouteChoice::ms_ssim]);
 }
 
 // Mocha, a theme before there were looks, is Dark in Mocha's look; the
@@ -453,9 +453,10 @@ TEST(Settings, EachChangedDefaultReachesTheOptions) {
         const VmafOptions was = options_of(before);
         const VmafOptions now = options_of(Settings::from_object_text(file.dump()));
         VmafOptions options = was;
-        options.n_subsample = 5;
         VmafOptions expected = now;
-        expected.n_subsample = 5;
+        options.n_subsample = expected.n_subsample = 5;
+        const RouteChoice chosen = key == "default_xpsnr_on_gpu" ? RouteChoice::cambi : RouteChoice::xpsnr;
+        options.on_gpu[chosen] = expected.on_gpu[chosen] = false;
         take_changed_defaults(options, was, now);
         EXPECT_TRUE(options == expected) << key;
         changes += was == now ? 0 : 1;
@@ -516,7 +517,7 @@ TEST(Settings, ASaveIntoAnOlderVersionsFileChangesNothingElse) {
     };
     const std::string v26 = R"({"hidden_metrics": ["xpsnr"], "default_vmaf_on_gpu": true})";
     saved_into(v26, [](Settings& now) { now.hidden_metrics.clear(); });
-    saved_into(v26, [](Settings& now) { now.default_vmaf_on_gpu = false; });
+    saved_into(v26, [](Settings& now) { now.default_on_gpu[RouteChoice::vmaf] = false; });
     saved_into(R"({"theme": "mocha", "remember_window_size": false})", [](Settings& now) { now.theme = "light"; });
 }
 

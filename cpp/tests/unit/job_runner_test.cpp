@@ -193,7 +193,7 @@ TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
             const std::lock_guard lock(mutex);
             asked.push_back(keys);
             met = met && together;
-            vmaf_on_gpu_as_planned = vmaf_on_gpu_as_planned && options.vmaf_on_gpu;
+            vmaf_on_gpu_as_planned = vmaf_on_gpu_as_planned && options.on_gpu[RouteChoice::vmaf];
             if (options.switches.on("vmaf")) {
                 return result_with({{"vmaf", {0, 2, 4}}}, "version=vmaf_v0.6.1");
             }
@@ -1817,8 +1817,8 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     VideoInfo source = full_hd("reference.mkv");
     VideoInfo test = full_hd("encode.mkv");
     VmafOptions options;
-    options.vmaf_on_gpu = false;  // VMAF with FFmpeg's other metrics
-    options.psnr_on_gpu = options.ssim_on_gpu = options.xpsnr_on_gpu = false;
+    options.on_gpu[RouteChoice::vmaf] = false;  // VMAF with FFmpeg's other metrics
+    options.on_gpu[RouteChoice::psnr] = options.on_gpu[RouteChoice::ssim] = options.on_gpu[RouteChoice::xpsnr] = false;
     const std::vector<std::string> asked{"vmaf", "psnr", "ssimulacra2", "butteraugli"};
 
     std::vector<MetricTask> planned =
@@ -1842,7 +1842,7 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     // With VMAF on the GPU, NEG missing beside a VMAF saved from the CPU (one
     // with a model file of its own) is calculated where the two would be, on
     // the CPU, and alone: the saved VMAF is not calculated again.
-    options.vmaf_on_gpu = true;
+    options.on_gpu[RouteChoice::vmaf] = true;
     options.model = "model_path=C\\:/models/own.json";
     MetricResultSet cpu_vmaf = saved_scores({"vmaf"});
     FrameMetricResult made_on_cpu = *cpu_vmaf.frame("vmaf");
@@ -1928,8 +1928,8 @@ TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
     VmafJob job;
     job.source_info = source;
     job.distorted_info = test;
-    job.options.vmaf_on_gpu = false;
-    job.options.psnr_on_gpu = false;
+    job.options.on_gpu[RouteChoice::vmaf] = false;
+    job.options.on_gpu[RouteChoice::psnr] = false;
     job.metric_keys = {"vmaf", "psnr", "vmaf_yuv", "vmaf_yuv_y"};
     for (const std::string& key : job.metric_keys) {
         job.options.set_metric_enabled(key, true);
@@ -2103,9 +2103,9 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
 
     // Set to the CPU: VMAF takes VMAF YUV's U and V there with it, and CAMBI and CIEDE2000 set to the CPU too.
     VmafOptions options;
-    options.vmaf_on_gpu = false;
-    options.cambi_on_gpu = options.ciede2000_on_gpu = false;
-    options.psnr_on_gpu = options.ssim_on_gpu = false;
+    options.on_gpu[RouteChoice::vmaf] = false;
+    options.on_gpu[RouteChoice::cambi] = options.on_gpu[RouteChoice::ciede2000] = false;
+    options.on_gpu[RouteChoice::psnr] = options.on_gpu[RouteChoice::ssim] = false;
     EXPECT_EQ(
         shape(plan_tasks_of(source, test, options,
                             {"vmaf", "psnr", "ssim", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"},
@@ -2117,7 +2117,7 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
             {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
             {vship_cpu, {"ssimulacra2", "butteraugli"}, true, false}}));
     // CAMBI and CIEDE2000 set to the GPU with VMAF on the CPU: the engine's pass of their own all the same.
-    options.cambi_on_gpu = options.ciede2000_on_gpu = true;
+    options.on_gpu[RouteChoice::cambi] = options.on_gpu[RouteChoice::ciede2000] = true;
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi", "ciede2000", "vmaf_yuv"}, {}, {})),
               (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
                                                                    {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
@@ -2126,8 +2126,8 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     // VMAF on the GPU, CAMBI and MS-SSIM set to the CPU: CAMBI, the first heavy one, keeps the CPU's metrics in a
     // task beside VMAF's, MS-SSIM (never a task of its own) with it; CIEDE2000, set to the GPU, in the engine's pass.
     // On a PC whose GPU scores VMAF, said rather than checked: the check takes seconds and needs such a GPU.
-    options.vmaf_on_gpu = true;
-    options.cambi_on_gpu = options.ms_ssim_on_gpu = false;
+    options.on_gpu[RouteChoice::vmaf] = true;
+    options.on_gpu[RouteChoice::cambi] = options.on_gpu[RouteChoice::ms_ssim] = false;
     const GpuAnswers vmaf_on_vulkan{std::nullopt, true, GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan (test)", false}};
     EXPECT_EQ(
         shape(plan_tasks(
@@ -2135,7 +2135,7 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
         (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"psnr", "ms_ssim", "cambi"}, true, false},
                                                              {TaskKind::gpu_vmaf, {"vmaf"}, false, false},
                                                              {ffmpeg, {"ciede2000"}, false, false}}));
-    options.cambi_on_gpu = options.ms_ssim_on_gpu = true;
+    options.on_gpu[RouteChoice::cambi] = options.on_gpu[RouteChoice::ms_ssim] = true;
 
     // Set to the GPU on a PC whose checks found no Vulkan engine and no GPU for Vship.
     const Keys asked{"psnr", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"};
@@ -2159,7 +2159,7 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi"}, {}, {})),
               (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
                                                                    {ffmpeg, {"cambi"}, false, false}}));
-    options.cambi_on_gpu = false;
+    options.on_gpu[RouteChoice::cambi] = false;
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi"}, {}, {})),
               (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
                                                                    {ffmpeg, {"cambi"}, true, true}}));
@@ -2195,8 +2195,8 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
         return ordered;
     };
     VmafOptions options;
-    options.vmaf_on_gpu = true;
-    options.psnr_on_gpu = false;
+    options.on_gpu[RouteChoice::vmaf] = true;
+    options.on_gpu[RouteChoice::psnr] = false;
     options.crop_mode = CropMode::none;
     const Keys asked{"psnr", "ms_ssim", "cambi", "ciede2000"};
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
@@ -2215,9 +2215,9 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
     const auto planned = arrange_gpu_tasks(hdr, false, 3840, 2160, 24, true);
     EXPECT_EQ(planned.front().gpu_cost.memory_mb,
               gpu_task_cost(false, {"vmaf_hdr"}, 3840, 2160, false, 24, true).memory_mb);
-    options.vmaf_on_gpu = false;
+    options.on_gpu[RouteChoice::vmaf] = false;
     EXPECT_FALSE(plan_tasks_of(source, test, options, {"vmaf_hdr"}, {}, {}).front().reserves_gpu());
-    options.vmaf_on_gpu = true;
+    options.on_gpu[RouteChoice::vmaf] = true;
     // No engine: on the CPU, as before (AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask).
     for (const MetricTask& task :
          plan_tasks({source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true, std::nullopt}})) {
@@ -2245,7 +2245,7 @@ TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
         return made;
     };
     VmafOptions options;
-    options.psnr_on_gpu = false;
+    options.on_gpu[RouteChoice::psnr] = false;
     options.crop_mode = CropMode::none;
     const Keys asked{"psnr", "cambi", "ciede2000"};
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
@@ -2265,7 +2265,7 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
     using Shape = std::vector<std::tuple<TaskKind, Keys, Keys, bool>>;  // kind, metrics, those beside, heavy
     VmafOptions options;
     options.crop_mode = CropMode::none;
-    options.vmaf_on_gpu = true;
+    options.on_gpu[RouteChoice::vmaf] = true;
     GpuAnswers gpu{std::nullopt, true, GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan (test)", false}};
     const auto planned = [&](const Keys& asked) {
         Shape made;
@@ -2284,8 +2284,10 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
     const TaskKind ffmpeg = TaskKind::ffmpeg;
     const TaskKind vmaf = TaskKind::gpu_vmaf;
 
-    options.ms_ssim_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = false;
-    options.psnr_on_gpu = options.ssim_on_gpu = options.xpsnr_on_gpu = false;
+    for (const RouteChoice choice : {RouteChoice::ms_ssim, RouteChoice::cambi, RouteChoice::ciede2000,
+                                     RouteChoice::psnr, RouteChoice::ssim, RouteChoice::xpsnr}) {
+        options.on_gpu[choice] = false;
+    }
     EXPECT_EQ(planned({"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}),
               (Shape{{ffmpeg, {"ms_ssim", "cambi"}, {}, true},
                      {ffmpeg, {"ciede2000"}, {}, true},
@@ -2303,7 +2305,9 @@ TEST(JobRunner, ASlowCpuMetricNeverJoinsVmafsPass) {
     options.n_subsample = 1;
 
     // Set to the GPU, and CAMBI refused by the engine: an 8-bit encode of a 10-bit source.
-    options.ms_ssim_on_gpu = options.cambi_on_gpu = options.ciede2000_on_gpu = true;
+    for (const RouteChoice choice : {RouteChoice::ms_ssim, RouteChoice::cambi, RouteChoice::ciede2000}) {
+        options.on_gpu[choice] = true;
+    }
     EXPECT_EQ(planned({"vmaf", "psnr", "cambi"}),
               (Shape{{vmaf, {"vmaf", "psnr"}, {"psnr"}, false}, {ffmpeg, {"cambi"}, {}, false}}));
     test.pix_fmt = "yuv420p";
@@ -2514,15 +2518,18 @@ TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
 TEST(JobRunner, CpuMetricsTheGpuMayTakeAreNamedSo) {
     const std::vector<std::string> keys{"psnr", "cambi", "ciede2000"};
     VmafOptions gpu;  // CAMBI/CIEDE2000/MS-SSIM on GPU; PSNR/SSIM kept on CPU here to test mixed CPU+GPU text
-    gpu.psnr_on_gpu = gpu.ssim_on_gpu = false;
+    gpu.on_gpu[RouteChoice::psnr] = gpu.on_gpu[RouteChoice::ssim] = false;
     VmafOptions cpu;
-    cpu.psnr_on_gpu = cpu.ssim_on_gpu = cpu.cambi_on_gpu = cpu.ciede2000_on_gpu = cpu.ms_ssim_on_gpu = false;
+    for (const RouteChoice choice : {RouteChoice::psnr, RouteChoice::ssim, RouteChoice::cambi,
+                                     RouteChoice::ciede2000, RouteChoice::ms_ssim}) {
+        cpu.on_gpu[choice] = false;
+    }
     EXPECT_EQ(cpu_metrics_text(keys, gpu, true), "PSNR; CAMBI and CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text(keys, gpu, false), "PSNR; CAMBI and CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"ciede2000"}, gpu, true), "CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text(keys, cpu, true), "PSNR, CAMBI, CIEDE2000 (\xCE\x94" "E)");
     VmafOptions cambi_cpu = gpu;
-    cambi_cpu.cambi_on_gpu = false;
+    cambi_cpu.on_gpu[RouteChoice::cambi] = false;
     EXPECT_EQ(cpu_metrics_text(keys, cambi_cpu, true), "PSNR, CAMBI; CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, gpu, true), "PSNR, SSIM");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, VmafOptions{}, true), "PSNR and SSIM on the GPU where it can");

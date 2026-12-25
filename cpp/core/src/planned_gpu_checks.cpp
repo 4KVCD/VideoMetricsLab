@@ -28,13 +28,15 @@ GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::stri
     if (perceptual_on_vship(metric_keys, metric_backends) || std::ranges::any_of(metric_keys, is_vship_only)) {
         checks.vship.insert(options.vship_build);
     }
-    checks.vmaf = (options.vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||
+    const bool vmaf_on_gpu = options.on_gpu[RouteChoice::vmaf];
+    checks.vmaf = (vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||
                   plan_asks_vulkan_engine(options, metric_keys);
-    checks.v1 = options.vmaf_on_gpu && (contains(metric_keys, "vmaf_v1") ||
-                                        (speed_checked_apart && contains(metric_keys, "vmaf_hdr")));
-    checks.structural = options.structural_on_gpu && std::ranges::any_of(metric_keys, [](const auto& key) {
-        return scorer_of(key) == MetricScorer::structural;
-    });
+    checks.v1 = vmaf_on_gpu && (contains(metric_keys, "vmaf_v1") ||
+                                (speed_checked_apart && contains(metric_keys, "vmaf_hdr")));
+    checks.structural =
+        options.on_gpu[RouteChoice::structural] && std::ranges::any_of(metric_keys, [](const auto& key) {
+            return scorer_of(key) == MetricScorer::structural;
+        });
     checks.gpu_kind = !checks.vship.empty() || checks.vmaf || checks.v1;
     return checks;
 }
