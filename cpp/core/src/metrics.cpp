@@ -90,20 +90,20 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .aggregation = arithmetic, .fixed_y_max = 100.0, .thresholds = ssimulacra2_thresholds,
      .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
      .smallest_side = 8,
-     .section = MetricSection::general_purpose},
+     .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit},
     {.key = "butteraugli", .label = "Butteraugli", .short_label = "Butteraugli", .table_header = "Butteraugli",
      .axis_label = "Butteraugli", .decimals = 4, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
      .weak_limit = 2.0,
      .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
      .smallest_side = 8,
-     .section = MetricSection::general_purpose},
+     .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit},
     // ColorVideoVDP: single sequence score in JOD (10 = no visible difference); GPU only.
     {.key = "cvvdp", .label = "CVVDP", .short_label = "CVVDP", .table_header = "CVVDP", .axis_label = "CVVDP (JOD)",
      .decimals = 3, .kind = sequence, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 10.0,
      .weak_limit = 9.0,
      .scorer = vship_only, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0,
-     .section = MetricSection::general_purpose},
+     .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit},
     // 6:1:1 weighted YUV PSNR/SSIM ((6*Y + Cb + Cr) / 8), scored in-app via libvmaf-fast.
     // SSIM requires an 11x11 window per plane (22x22 in 4:2:0).
     {.key = "psnr_yuv", .label = "PSNR YUV avg. dB (6:1:1)", .short_label = "PSNR YUV avg. dB",
@@ -233,19 +233,23 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "3ssim", .label = "3-SSIM", .short_label = "3-SSIM", .table_header = "3-SSIM",
      .axis_label = "3-SSIM", .decimals = 5, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
-     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = false, .smallest_side = 11},
+     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = false,
+     .smallest_side = 11, .decode_sharing = DecodeSharing::up_to_10bit},
     {.key = "hdr_psnr", .label = "HDR PSNR", .short_label = "HDR PSNR", .table_header = "HDR PSNR",
      .axis_label = "HDR PSNR", .decimals = 2, .value_suffix = " dB", .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .weak_limit = 35.0,
-     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true, .smallest_side = 1},
+     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 1, .decode_sharing = DecodeSharing::up_to_10bit},
     {.key = "hdr_ssim", .label = "HDR SSIM", .short_label = "HDR SSIM", .table_header = "HDR SSIM",
      .axis_label = "HDR SSIM", .decimals = 5, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
-     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true, .smallest_side = 11},
+     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 11, .decode_sharing = DecodeSharing::up_to_10bit},
     {.key = "hdr_ms_ssim", .label = "HDR MS-SSIM", .short_label = "HDR MS-SSIM", .table_header = "HDR MS-SSIM",
      .axis_label = "HDR MS-SSIM", .decimals = 5, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
-     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true, .smallest_side = 176},
+     .scorer = structural_cpu, .route_choice = RouteChoice::structural, .looks_around = false, .reads_chroma = true,
+     .smallest_side = 176, .decode_sharing = DecodeSharing::up_to_10bit},
 }};
 
 }  // namespace
@@ -364,6 +368,22 @@ std::string_view scored_by(std::string_view key) {
 std::optional<MetricScorer> scorer_of(std::string_view key) {
     const MetricDefinition* metric = find_metric(key);
     return metric != nullptr ? std::optional(metric->scorer) : std::nullopt;
+}
+
+bool can_share_decode(std::string_view key, int bit_depth) {
+    const MetricDefinition* metric = find_metric(key);
+    if (metric == nullptr) {
+        return false;
+    }
+    switch (metric->decode_sharing) {
+    case DecodeSharing::always:
+        return true;
+    case DecodeSharing::up_to_10bit:
+        return bit_depth <= 10;
+    case DecodeSharing::separate:
+        return false;
+    }
+    return false;
 }
 
 bool uses_vmaf_model(std::string_view key) {

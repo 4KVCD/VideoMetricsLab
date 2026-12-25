@@ -10,9 +10,27 @@
 #include <vector>
 
 #include "vml/gpu_frames.h"
+#include "vml/gpu_plan.h"
 #include "vml/vmaf_vulkan.h"
 
 namespace vml {
+
+// Aggregated frame-layout and transport requirements derived once from a pass's
+// GpuPlan and attached side scorers, so pair_plans() and choose_transport() never
+// disagree on luma-only vs full YUV420 frames.
+struct PassRequirements {
+    bool needs_420_chroma = false;  // Decode 4:2:0 chroma (excludes Vship-only, which uses keeps_own_chroma)
+    bool has_beside = false;        // GpuPlan::beside non-empty
+    bool has_hdr_beside = false;    // "vmaf_hdr" in GpuPlan::beside
+    bool has_vship = false;         // VshipBeside attached
+    bool has_structural = false;    // StructuralBeside attached
+    bool has_attached_side = false; // Any attached SideScorer (Vship, structural, ...)
+    bool may_hand_over = false;     // Pass permits GPU frame handover to beside metrics
+};
+
+// Computes PassRequirements for `plan` plus attached side-scorer flags.
+PassRequirements pass_requirements(const GpuPlan& plan, bool has_vship, bool has_structural,
+                                   bool structural_luma_only);
 
 // Primary GPU VMAF scorer family for a pass.
 enum class PairEngine {
@@ -50,6 +68,11 @@ struct StreamChoice {
 // Selects StreamChoice from `facts`, `{test, source}` plans, and `{source, test}` decoders.
 StreamChoice choose_streams(const StreamFacts& facts, const std::vector<DecodePlan>& plans,
                             const std::pair<std::string, std::string>& decoders);
+
+// Builds StreamFacts for a Vulkan or VMAF v1 pass from its PassRequirements and DecodePlans.
+StreamFacts stream_facts_for(PairEngine engine, const GpuPlan& plan, const PassRequirements& requirements,
+                             const std::vector<DecodePlan>& plans, bool want_vvdec,
+                             bool (*decoder_gives_textures)(std::string_view) = hands_over_textures);
 
 // Frame transport path from decoders to scorers.
 enum class Transport {

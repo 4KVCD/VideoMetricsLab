@@ -56,6 +56,9 @@ enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim, structural, psnr, ssim
 // UI section in Add/remove metrics and Settings > Metrics.
 enum class MetricSection { general_purpose, specialized };
 
+// Whether a metric can share another pass's decoded frames by default.
+enum class DecodeSharing { always, up_to_10bit, separate };
+
 // Sentinel default forcing every constexpr MetricDefinition entry to specify
 // required fields explicitly (omitting one fails to compile).
 struct MustBeGiven {
@@ -100,6 +103,8 @@ struct MetricDefinition {
     bool has_ceiling = false;
     // Default UI visibility section (planes inherit parent metric's section).
     MetricSection section = MetricSection::specialized;
+    // Shared-decode eligibility (defaults to always so new metrics share decode automatically).
+    DecodeSharing decode_sharing = DecodeSharing::always;
 
     bool is_plane() const { return !plane_of.empty(); }
     // True if toggled by a dedicated boolean option (MetricSwitches).
@@ -139,6 +144,9 @@ const MetricDefinition& metric_definition(std::string_view key);
 
 // Returns MetricDefinition::scorer for `key`, or std::nullopt if unknown.
 std::optional<MetricScorer> scorer_of(std::string_view key);
+
+// True if `key` may share another pass's decoded frames at `bit_depth`.
+bool can_share_decode(std::string_view key, int bit_depth);
 
 // Returns the metric key whose pass computes `key` (plane_of or `key` itself).
 // Throws std::out_of_range if unknown.

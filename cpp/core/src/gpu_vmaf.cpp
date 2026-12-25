@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include "structural_beside.h"
 #include "vml/app_log.h"
 #include "vml/beside_scorer.h"
 #include "vml/decode_errors.h"
@@ -110,24 +109,10 @@ std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std
 
 PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
     const int n_subsample = request.n_subsample;
-    // HDR VMAF and 6:1:1/Vship/HDR-structural metrics beside VMAF need chroma planes; otherwise decode luma only.
-    const bool hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
-    const bool structural_beside = request.structural != nullptr;
-    const bool structural_chroma = structural_beside && !request.structural->luma_only();
-    const bool chroma_beside = cpu_metrics_read_chroma(plan.beside) || structural_chroma;
-    const bool vship_beside = request.vship != nullptr;
-    std::vector<DecodePlan> plans = pair_plans(request, !hdr_beside && !chroma_beside);
+    const PassRequirements req = pass_requirements(request, plan);
+    std::vector<DecodePlan> plans = pair_plans(request, !req.needs_420_chroma);
     // Select stream configuration and GPU/CPU frame transport (pair_transport.h).
-    const StreamFacts asked{.engine = PairEngine::vulkan,
-                            .beside = !plan.beside.empty(),
-                            .hdr_beside = hdr_beside,
-                            .may_hand_over_beside = pass_may_hand_over_beside(plan),
-                            .vship_beside = vship_beside || structural_beside,
-                            .test_vvdec = vvdec_chosen(plans[0], request.want_vvdec),
-                            .reference_vvdec = vvdec_chosen(plans[1], request.want_vvdec),
-                            .v1_model = false,
-                            .device = plan.device,
-                            .decoder_gives_textures = hands_over_textures};
+    const StreamFacts asked = stream_facts_for(PairEngine::vulkan, plan, req, plans, request.want_vvdec);
     const StreamChoice stream_choice = choose_streams(asked, plans, request.decoders);
     PairStreams streams(request, std::move(plans), stream_choice);
     // Check cancellation before initializing the Vulkan engine (which can take seconds).
@@ -190,13 +175,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }
-    start_vship_beside(beside, request, reference, test, in_memory);
-    start_structural_beside(beside, request, reference, test, in_memory);
-    // Declared last so it destroys first and unpins host buffers before streams close.
-    std::optional<HostPairs> pairs;
-    if (in_memory) {
-        pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
-    }
+    start_side_scorers(beside, request, reference, test, in_memory);
     // For mixed transport, extract luma from full frames when the CPU-side decoder produces chroma too.
     GpuFrameStream& on_cpu = mixed == VulkanScorer::HostSide::reference ? reference : test;
     const DecodePlan& cpu_plan = &on_cpu == &reference ? streams.reference_plan() : streams.test_plan();
@@ -205,7 +184,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         cpu_frames.emplace(on_cpu, cpu_plan);
     }
     // Issue both luma copies concurrently when running alongside Vship on CUDA decoders.
-    const bool lumas_at_once = vship_beside && copies_at_once(reference, test);
+    const bool lumas_at_once = req.has_vship && copies_at_once(reference, test);
     const std::size_t luma_bytes = luma_bytes_of(plan);
     const auto write_luma = [&](int slot, std::uint8_t* plane) {
         if (!cpu_frames) {
@@ -216,44 +195,35 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         copy_rows(cpu_frames->take(slot)[0], row, static_cast<std::size_t>(plan.height), plane,
                   static_cast<std::ptrdiff_t>(row));
     };
-    const auto score_pair = [&](int test_slot, int reference_slot) {
-        if (pairs) {
-            // Unscored frames only need the reference (for motion), unless a beside metric reads them.
-            pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
-                         (beside && beside->reads_next()) || scorer->scores_next());
-            return;
-        }
-        if (transport == Transport::beside_writes) {
-            // Download luma once into the beside scorer's buffer and share it with VulkanScorer.
+    if (transport == Transport::beside_writes) {
+        // Download luma once into the beside scorer's buffer and share it with VulkanScorer.
+        streams.run([&](int test_slot, int reference_slot) {
             beside->add_decoded(reference, reference_slot, test, test_slot,
                                 [&](Plane source_plane, Plane test_plane) {
                                     scorer->add_planes(FramePlanes{source_plane}, FramePlanes{test_plane});
                                 });
-            return;
-        }
-        const auto add_to_scorer = [&] {
-            if (mixed) {
-                const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
-                const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
-                scorer->add_shared_mixed(*mixed, [&](std::uint8_t* plane) { write_luma(cpu_slot, plane); },
-                                         reference_on_cpu ? luma_copy(*scorer, test, test_slot)
-                                                          : luma_copy(*scorer, reference, reference_slot));
-            } else if (shared) {
-                scorer->add_shared(luma_copy(*scorer, reference, reference_slot),
-                                   luma_copy(*scorer, test, test_slot), lumas_at_once);
-            } else {
-                scorer->add_decoded(
-                    [&](std::uint8_t* plane) { reference.download(reference_slot, {plane, luma_bytes}); },
-                    [&](std::uint8_t* plane) { test.download(test_slot, {plane, luma_bytes}); });
-            }
-        };
-        if (beside) {
-            beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
-        } else {
-            add_to_scorer();
-        }
-    };
-    streams.run(score_pair);
+        });
+    } else {
+        run_shared_pass(
+            streams, *scorer, beside, in_memory,
+            [&](int test_slot, int reference_slot) {
+                if (mixed) {
+                    const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
+                    const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
+                    scorer->add_shared_mixed(*mixed, [&](std::uint8_t* plane) { write_luma(cpu_slot, plane); },
+                                             reference_on_cpu ? luma_copy(*scorer, test, test_slot)
+                                                              : luma_copy(*scorer, reference, reference_slot));
+                } else if (shared) {
+                    scorer->add_shared(luma_copy(*scorer, reference, reference_slot),
+                                       luma_copy(*scorer, test, test_slot), lumas_at_once);
+                } else {
+                    scorer->add_decoded(
+                        [&](std::uint8_t* plane) { reference.download(reference_slot, {plane, luma_bytes}); },
+                        [&](std::uint8_t* plane) { test.download(test_slot, {plane, luma_bytes}); });
+                }
+            },
+            {}, [&] { return scorer->scores_next(); });
+    }
     PairScores scores = scorer->finish();
     add_beside(scores, beside);
     return scores;

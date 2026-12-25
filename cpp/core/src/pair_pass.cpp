@@ -12,7 +12,9 @@
 #include <future>
 
 #include "vml/app_log.h"
+#include "vml/beside_scorer.h"
 #include "vml/gpu_decoders.h"
+#include "vml/host_frames.h"
 #include "vml/number_format.h"
 #include "vml/run_status.h"
 
@@ -251,6 +253,11 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     }
 }
 
+PassRequirements pass_requirements(const PairRequest& request, const GpuPlan& plan) {
+    return pass_requirements(plan, request.vship != nullptr, request.structural != nullptr,
+                             request.structural == nullptr || request.structural->luma_only());
+}
+
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
     require_same_range(request.source, request.distorted);
     std::vector<DecodePlan> plans =
@@ -262,13 +269,6 @@ std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
                 plan.luma_only = false;
             } else {
                 plan.keeps_own_chroma = !plan.scaled();  // VshipBeside does not accept scaled non-4:2:0 frames
-            }
-        }
-    }
-    if (request.structural != nullptr && !request.structural->luma_only()) {
-        for (DecodePlan& plan : plans) {
-            if (plan.chroma == ChromaLayout::yuv420) {
-                plan.luma_only = false;
             }
         }
     }
@@ -325,6 +325,34 @@ void PairStreams::run(const std::function<void(int, int)>& score, const SlotRele
     reference_.start();
     score_frame_pairs(test_, reference_, request_.range, request_.total_frames, score, request_.on_progress,
                       request_.cancel, releases);
+}
+
+void run_shared_pass(PairStreams& streams, PairScorer& primary, std::optional<BesideScorer>& beside, bool in_memory,
+                     const std::function<void(int, int)>& score_gpu, const SlotReleases& releases,
+                     const std::function<bool()>& primary_reads_next) {
+    // Declared locally so its side thread joins and unpins host buffers before scorers/streams close.
+    std::optional<HostPairs> pairs;
+    if (in_memory) {
+        pairs.emplace(streams.reference(), streams.reference_plan(), streams.test(), streams.test_plan());
+    }
+    GpuFrameStream& reference = streams.reference();
+    GpuFrameStream& test = streams.test();
+    streams.run(
+        [&](int test_slot, int reference_slot) {
+            if (pairs) {
+                const bool test_read =
+                    (beside && beside->reads_next()) || !primary_reads_next || primary_reads_next();
+                pairs->score(reference_slot, test_slot, primary, beside ? &*beside : nullptr, test_read);
+                return;
+            }
+            const auto add_to_primary = [&] { score_gpu(test_slot, reference_slot); };
+            if (beside) {
+                beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_primary);
+            } else {
+                add_to_primary();
+            }
+        },
+        releases);
 }
 
 }  // namespace vml

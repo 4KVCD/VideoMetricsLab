@@ -528,14 +528,20 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     }
     plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
     plan_chroma(gpu, gpu.cpu_beside, vmaf_on_vulkan, context.chroma_on_gpu);
-    // Allow GPU VMAF (or the Vulkan engine lane when VMAF is absent, or a light CPU pass for
-    // structural metrics) to host Vship, Vulkan engine, and structural metrics in one decode pass.
-    const bool vship_fits = context.depth <= 10 && inputs.gpu.vship_beside;
-    const bool structural_fits = context.depth <= 10 && !structural.metric_keys.empty();
+    // Allow GPU VMAF, Vulkan engine lane, HDR VMAF, or a light CPU pass to host Vship, Vulkan
+    // engine, and structural metrics in one decode pass (governed by MetricDefinition::decode_sharing).
+    const auto all_share = [depth = context.depth](const std::vector<std::string>& metric_keys) {
+        return !metric_keys.empty() &&
+               std::ranges::all_of(metric_keys, [depth](const std::string& key) { return can_share_decode(key, depth); });
+    };
+    const bool vship_fits = inputs.gpu.vship_beside && all_share(vship.metric_keys);
+    const bool structural_fits = all_share(structural.metric_keys);
     if (!gpu.metric_keys.empty()) {
         gpu.feeds_vship = inputs.share_vship && (vship_fits || !engines.metric_keys.empty() || structural_fits);
     } else if (!engines.metric_keys.empty()) {
         engines.feeds_vship = inputs.share_vship && (vship_fits || structural_fits);
+    } else if (ffmpeg.reserve_hdr && inputs.share_vship && (vship_fits || structural_fits)) {
+        ffmpeg.feeds_vship = true;
     } else if (!ffmpeg.metric_keys.empty() && !ffmpeg.heavy_cpu && structural_fits && inputs.share_decode) {
         ffmpeg.feeds_vship = true;
     }
@@ -587,9 +593,16 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can
     const int base_mb = gpu_task_cost(false, {}, width, height, false, 0, deep).memory_mb;
     GpuCost& cost = host->gpu_cost;
     int heaviest = cost.weight;
-    if (can_share && bit_depth <= 10 && (host->kind == TaskKind::gpu_vmaf || host->engine_lane)) {
+    const auto task_shares = [bit_depth](const MetricTask& task) {
+        return !task.metric_keys.empty() &&
+               std::ranges::all_of(task.metric_keys, [bit_depth](const std::string& key) {
+                   return can_share_decode(key, bit_depth);
+               });
+    };
+    if (can_share && (host->kind == TaskKind::gpu_vmaf || host->engine_lane || host->reserve_hdr)) {
         for (MetricTask& vship : tasks) {
-            if (vship.kind != TaskKind::perceptual || (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
+            if (vship.kind != TaskKind::perceptual || !task_shares(vship) ||
+                (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
                 continue;
             }
             vship.memory_beside_mb = vship.gpu_cost.memory_mb - process_mb;
@@ -617,10 +630,10 @@ std::vector<MetricTask> share_vmafs_pass(std::vector<MetricTask> tasks, bool can
             cost.beside = cost.weight - heaviest;
         }
     }
-    // Structural metrics (3-SSIM, HDR PU21) share decoded 8/10-bit frames with the host pass.
-    if (share_structural && bit_depth <= 10) {
-        const auto is_structural_task = [](const MetricTask& task) {
-            return task.kind == TaskKind::perceptual_cpu && !task.metric_keys.empty() &&
+    // Structural metrics (3-SSIM, HDR PU21) share decoded frames whenever their sharing policy allows.
+    if (share_structural) {
+        const auto is_structural_task = [&task_shares](const MetricTask& task) {
+            return task.kind == TaskKind::perceptual_cpu && task_shares(task) &&
                    std::ranges::all_of(task.metric_keys, [](const std::string& key) {
                        return scorer_of(key) == MetricScorer::structural_cpu;
                    });

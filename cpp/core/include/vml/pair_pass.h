@@ -20,6 +20,8 @@ namespace vml {
 
 struct VshipWork;       // vship_beside.h
 struct StructuralWork;  // structural_beside.h
+class BesideScorer;     // beside_scorer.h
+class PairScorer;       // pair_scorer.h
 
 // Non-owning input bundle for an in-app decoded scoring pass (all referenced
 // objects must outlive the pass).
@@ -80,6 +82,9 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
 // matching range and exact output size/bit depth). Throws GpuDecodeUnavailableError.
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only);
 
+// Derives PassRequirements from `request` and `plan` so decode layout and transport agree.
+PassRequirements pass_requirements(const PairRequest& request, const GpuPlan& plan);
+
 // Builds a simple 4-slot StreamChoice for passes without transport selection.
 StreamChoice plain_streams(const std::vector<DecodePlan>& plans, bool want_vvdec, bool hand_over);
 
@@ -107,5 +112,12 @@ private:
     GpuFrameStream test_;       // opened before reference_, destroyed after it
     GpuFrameStream reference_;
 };
+
+// Runs a shared decode pass: owns HostPairs when `in_memory` (destroying and unpinning
+// before callers' scorers/streams close), otherwise dispatches GPU slots to `score_gpu`
+// overlapped with any attached `beside` scorers.
+void run_shared_pass(PairStreams& streams, PairScorer& primary, std::optional<BesideScorer>& beside, bool in_memory,
+                     const std::function<void(int, int)>& score_gpu, const SlotReleases& releases = {},
+                     const std::function<bool()>& primary_reads_next = {});
 
 }  // namespace vml

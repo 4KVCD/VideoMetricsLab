@@ -201,18 +201,11 @@ PairScores MultiScorer::finish() {
 
 PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
     const int n_subsample = request.n_subsample;
-    std::vector<DecodePlan> plans = pair_plans(request, false);
+    const PassRequirements req = pass_requirements(request, plan);
+    std::vector<DecodePlan> plans = pair_plans(request, !req.needs_420_chroma);
     // Determine how decoded frames reach the scorers (pair_transport.h).
-    const StreamFacts asked{.engine = plan.backend == PlanRoute::vulkan ? PairEngine::v1_vulkan : PairEngine::v1_cuda,
-                            .beside = !plan.beside.empty(),
-                            .hdr_beside = false,
-                            .may_hand_over_beside = pass_may_hand_over_beside(plan),
-                            .test_vvdec = vvdec_chosen(plans[0], request.want_vvdec),
-                            .reference_vvdec = vvdec_chosen(plans[1], request.want_vvdec),
-                            .v1_model = std::any_of(plan.models.begin(), plan.models.end(),
-                                                    [](const auto& model) { return model.first == "vmaf_v1"; }),
-                            .device = plan.device,
-                            .decoder_gives_textures = hands_over_textures};
+    const PairEngine engine = plan.backend == PlanRoute::vulkan ? PairEngine::v1_vulkan : PairEngine::v1_cuda;
+    const StreamFacts asked = stream_facts_for(engine, plan, req, plans, request.want_vvdec);
     const StreamChoice stream_choice = choose_streams(asked, plans, request.decoders);
     PairStreams streams(request, std::move(plans), stream_choice);
     GpuFrameStream& test = streams.test();
@@ -263,14 +256,7 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         beside.reset();
         start_beside(beside, plan, n_subsample);
     }
-    start_vship_beside(beside, request, reference, test, !on_gpu);
-    start_structural_beside(beside, request, reference, test, !on_gpu);
-    // Host-memory transport (borrowing software decoder planes in place saves ~3.4 ms per 4K
-    // 10-bit frame). Declared last so its worker joins and unpins before scorers/streams close.
-    std::optional<HostPairs> pairs;
-    if (!on_gpu) {
-        pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
-    }
+    start_side_scorers(beside, request, reference, test, !on_gpu);
     logger.info("The GPU's scorers were made in " +
                 format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - making).count(), 1) +
                 " s");
@@ -286,44 +272,31 @@ PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
         releases.test = [&](int slot) { scorer->release_later(test, slot, false); };
         releases.reference = [&](int slot) { scorer->release_later(reference, slot, true); };
     }
-    const auto score_pair = [&](int test_slot, int reference_slot) {
-        const auto add_mixed = [&] {
-            const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
-            const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
-            FramePlanes cpu_planes{};  // Empty for skipped distorted frames when subsampling.
-            if (reference_on_cpu || scorer->reads_next_distorted()) {
-                if (cpu_frame.empty()) {
-                    cpu_planes = on_cpu.slot_planes(cpu_slot);
-                } else {
-                    on_cpu.download(cpu_slot, cpu_frame);
-                    cpu_planes = cpu_layout.planes(cpu_frame.data());
-                }
-            }
-            scorer->add_decoded_mixed(*mixed, cpu_planes, reference_on_cpu ? test : reference,
-                                      reference_on_cpu ? test_slot : reference_slot);
-        };
-        if (on_gpu) {
-            // Overlap alongside CPU downloads / GPU copies with the main GPU scorer.
-            const auto add_to_scorer = [&] {
-                if (mixed) {
-                    add_mixed();
-                } else {
-                    scorer->add_decoded(reference, reference_slot, test, test_slot);
-                }
-            };
-            if (beside) {
-                beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
+    const auto add_mixed = [&](int test_slot, int reference_slot) {
+        const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
+        const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
+        FramePlanes cpu_planes{};  // Empty for skipped distorted frames when subsampling.
+        if (reference_on_cpu || scorer->reads_next_distorted()) {
+            if (cpu_frame.empty()) {
+                cpu_planes = on_cpu.slot_planes(cpu_slot);
             } else {
-                add_to_scorer();
+                on_cpu.download(cpu_slot, cpu_frame);
+                cpu_planes = cpu_layout.planes(cpu_frame.data());
             }
-            return;
         }
-        // Overlap CPU-metric luma copies with GPU scorer submission (sequentially with downloads
-        // took 15.5 ms/pair at 4K 10-bit). Skip downloading distorted frames when nothing reads them.
-        pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr,
-                     (beside && beside->reads_next()) || scorer->reads_next_distorted());
+        scorer->add_decoded_mixed(*mixed, cpu_planes, reference_on_cpu ? test : reference,
+                                  reference_on_cpu ? test_slot : reference_slot);
     };
-    streams.run(score_pair, releases);
+    run_shared_pass(
+        streams, *scorer, beside, !on_gpu,
+        [&](int test_slot, int reference_slot) {
+            if (mixed) {
+                add_mixed(test_slot, reference_slot);
+            } else {
+                scorer->add_decoded(reference, reference_slot, test, test_slot);
+            }
+        },
+        releases, [&] { return scorer->reads_next_distorted(); });
     PairScores scores = scorer->finish();
     add_beside(scores, beside);
     return scores;

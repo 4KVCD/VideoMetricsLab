@@ -39,8 +39,10 @@ nlohmann::json pair_json(const RunEnvironment& environment, const VideoInfo& sou
 PassPair pair_from(const nlohmann::json& request);
 
 // Serializes/deserializes PerceptualTaskOutput across child-process IPC,
-// writing large score arrays (preserving NaN/exact bits) into `folder`.
-nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder);
-PerceptualTaskOutput perceptual_output_from(const nlohmann::json& result, const std::filesystem::path& folder);
+// writing large score arrays (preserving NaN/exact bits) into `folder / file_name`.
+nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder,
+                                      std::string_view file_name = "perceptual.bin");
+PerceptualTaskOutput perceptual_output_from(const nlohmann::json& result, const std::filesystem::path& folder,
+                                            std::string_view file_name = "perceptual.bin");
 
 }  // namespace vml

@@ -16,6 +16,7 @@
 #include "vml/gpu_plan.h"
 #include "vml/pair_pass.h"
 #include "vml/perceptual.h"
+#include "vml/side_scorer.h"
 #include "vml/structural.h"
 #include "vml/structural_gpu.h"
 #include "vml/threads.h"
@@ -34,20 +35,21 @@ struct StructuralWork {
 // Scores decoded frame pairs for a StructuralWork alongside a primary pass. Failures are isolated
 // to StructuralWork::output so the primary pass finishes and failed metrics retry in their own pass.
 // Must be constructed after (and destroyed before) the decoders whose memory it reads.
-class StructuralBeside {
+class StructuralBeside : public SideScorer {
 public:
     StructuralBeside(StructuralWork& work, const PairRequest& pair, GpuFrameStream& source, GpuFrameStream& test,
                      bool in_memory);
     StructuralBeside(const StructuralBeside&) = delete;
     StructuralBeside& operator=(const StructuralBeside&) = delete;
-    ~StructuralBeside();
+    ~StructuralBeside() override;
 
+    bool takes_next() const override { return active_; }
     bool active() const { return active_; }
     bool luma_only() const { return config_.luma_only(); }
 
-    void add_decoded(int source_slot, int test_slot);
-    void add_planes(const FramePlanes& source, const FramePlanes& test);
-    void finish();
+    void add_decoded(int source_slot, int test_slot) override;
+    void add_planes(const FramePlanes& source, const FramePlanes& test) override;
+    void finish() override;
 
 private:
     struct CpuSlot {

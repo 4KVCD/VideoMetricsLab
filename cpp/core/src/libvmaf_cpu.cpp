@@ -12,7 +12,6 @@
 #include "vml/app_log.h"
 #include "vml/beside_scorer.h"
 #include "vml/chroma_vmaf.h"
-#include "structural_beside.h"
 #include "vml/colour.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
@@ -894,12 +893,10 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
 
 PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
     const std::vector<std::string> metrics = plan_keys(plan);
-    const bool has_side = request.vship != nullptr || request.structural != nullptr;
-    const bool need_chroma = cpu_metrics_read_chroma(metrics) || request.vship != nullptr ||
-                             (request.structural != nullptr && !request.structural->luma_only());
-    std::vector<DecodePlan> plans = pair_plans(request, !need_chroma);
+    const PassRequirements req = pass_requirements(request, plan);
+    std::vector<DecodePlan> plans = pair_plans(request, !req.needs_420_chroma);
     // Use vvdec-vulkan for VVC when requested; enable handover when Vship shares this pass.
-    const StreamChoice choice = plain_streams(plans, request.want_vvdec, request.vship != nullptr);
+    const StreamChoice choice = plain_streams(plans, request.want_vvdec, req.has_vship);
     PairStreams streams(request, std::move(plans), choice);
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
@@ -907,7 +904,7 @@ PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
     const bool shared_gpu = plan.cpu.gpu && !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
     // When side scorers (Vship/Structural) share a non-NVIDIA/host pass, download once via HostPairs
     // so every scorer reads the same host planes without redundant downloads.
-    const bool host_pairs = choice.vvdec.any() || (has_side && !shared_gpu);
+    const bool host_pairs = choice.vvdec.any() || (req.has_attached_side && !shared_gpu);
     const bool may_share = shared_gpu && !host_pairs;
     // Declared after `streams` so it unpins/unimports memory before decoders close.
     CpuScorer scorer(request.size.first, request.size.second, request.bit_depth, metrics, request.n_subsample,
@@ -916,22 +913,9 @@ PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
         plan.on_gpu_metrics(scorer.metric_keys(), scorer.gpu_metrics());
     }
     std::optional<BesideScorer> beside;
-    start_vship_beside(beside, request, reference, test, host_pairs);
-    start_structural_beside(beside, request, reference, test, host_pairs);
-    // Declared last so its side thread joins and unpins before `scorer` and `beside` destroy.
-    std::optional<HostPairs> pairs;
-    if (host_pairs) {
-        pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
-    }
-    streams.run([&](int test_slot, int reference_slot) {
-        if (pairs) {
-            pairs->score(reference_slot, test_slot, scorer, beside ? &*beside : nullptr);
-        } else if (beside) {
-            beside->add_decoded_alongside(reference, reference_slot, test, test_slot,
-                                          [&] { scorer.add_decoded(reference, reference_slot, test, test_slot); });
-        } else {
-            scorer.add_decoded(reference, reference_slot, test, test_slot);
-        }
+    start_side_scorers(beside, request, reference, test, host_pairs);
+    run_shared_pass(streams, scorer, beside, host_pairs, [&](int test_slot, int reference_slot) {
+        scorer.add_decoded(reference, reference_slot, test, test_slot);
     });
     if (beside) {
         (void)beside->finish();

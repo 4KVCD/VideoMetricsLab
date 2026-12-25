@@ -758,10 +758,11 @@ PairScores HdrScorer::finish() {
 // ------------------------------------------------------- In-process decoded pass
 
 PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
-    std::vector<DecodePlan> plans = pair_plans(request, false);
+    const PassRequirements req = pass_requirements(request, plan);
+    std::vector<DecodePlan> plans = pair_plans(request, !req.needs_420_chroma);
     // Use vvdec-vulkan for VVC if requested. AMD hands frames over on GPU only when no
     // alongside CPU metrics need host access (pass_may_hand_over); NVIDIA always hands over.
-    const StreamChoice choice = plain_streams(plans, request.want_vvdec, pass_may_hand_over(plan));
+    const StreamChoice choice = plain_streams(plans, request.want_vvdec, req.may_hand_over);
     PairStreams streams(request, std::move(plans), choice);
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
@@ -770,26 +771,12 @@ PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
     const bool may_share = !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
     HdrScorer scorer(plan.width, plan.height, plan.bit_depth, plan.hdr, request.n_subsample,
                      may_share ? &test : nullptr);
-    std::optional<BesideScorer> beside;  // Alongside CPU metrics sharing the same decoded frames.
+    const bool in_memory = !scorer.takes_decoded();
+    std::optional<BesideScorer> beside;  // Alongside CPU and side scorers sharing the same decoded frames.
     start_beside(beside, plan, request.n_subsample);
-    // When GPU conversion/handover isn't active, feed frames via HostPairs. Declared last
-    // so its worker thread joins before scorers are destroyed.
-    std::optional<HostPairs> pairs;
-    if (!scorer.takes_decoded()) {
-        pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
-    }
-    streams.run([&](int test_slot, int reference_slot) {
-        if (pairs) {
-            pairs->score(reference_slot, test_slot, scorer, beside ? &*beside : nullptr);
-            return;
-        }
-        // Download only the planes needed by alongside CPU metrics while GPU scores.
-        const auto add_to_scorer = [&] { scorer.add_decoded(reference, reference_slot, test, test_slot); };
-        if (beside) {
-            beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
-        } else {
-            add_to_scorer();
-        }
+    start_side_scorers(beside, request, reference, test, in_memory);
+    run_shared_pass(streams, scorer, beside, in_memory, [&](int test_slot, int reference_slot) {
+        scorer.add_decoded(reference, reference_slot, test, test_slot);
     });
     PairScores scores = scorer.finish();
     add_beside(scores, beside);

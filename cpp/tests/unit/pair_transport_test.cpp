@@ -408,5 +408,46 @@ TEST(PairTransport, TheScorersAreMadeTheFirstWayThatWorks) {
     EXPECT_EQ(cpu_written_side(Transport::shared), std::nullopt);
 }
 
+// PassRequirements keeps decode chroma layout and host-fallback transport in sync
+// for side scorers (Vship and structural) on every GPU maker.
+TEST(PairTransport, PassRequirementsKeepDecodeAndTransportInSync) {
+    GpuPlan vmaf_with_psnr;
+    vmaf_with_psnr.backend = PlanRoute::vulkan;
+    vmaf_with_psnr.models = {{"vmaf", "vmaf_v0.6.1"}};
+    vmaf_with_psnr.beside = {"psnr"};
+
+    // Structural HDR (chroma) beside Vulkan VMAF + PSNR: needs 4:2:0 chroma AND host_pairs on Intel/Apple.
+    const PassRequirements hdr_struct = pass_requirements(vmaf_with_psnr, false, true, false);
+    EXPECT_TRUE(hdr_struct.needs_420_chroma);
+    EXPECT_TRUE(hdr_struct.has_attached_side);
+    EXPECT_FALSE(hdr_struct.has_vship);
+    const std::vector<DecodePlan> plans{plan_of(), plan_of()};
+    const StreamFacts intel_facts = stream_facts_for(PairEngine::vulkan, vmaf_with_psnr, hdr_struct, plans, false);
+    const StreamChoice intel_streams = choose_streams(intel_facts, plans, {std::string(intel_decoder), std::string(intel_decoder)});
+    const TransportFacts intel_opened{.may_share = false, .as_planes_both = false};
+    EXPECT_EQ(choose_transport(intel_facts, intel_streams, intel_opened).fallback, Transport::host_pairs);
+
+    // Vship alone beside Vulkan VMAF keeps needs_420_chroma false (so 4:2:2/4:4:4 uses keeps_own_chroma)
+    // while still requesting host_pairs on non-handover decoders.
+    GpuPlan vmaf_only;
+    vmaf_only.backend = PlanRoute::vulkan;
+    vmaf_only.models = {{"vmaf", "vmaf_v0.6.1"}};
+    const PassRequirements vship_only = pass_requirements(vmaf_only, true, false, true);
+    EXPECT_FALSE(vship_only.needs_420_chroma);
+    EXPECT_TRUE(vship_only.has_vship);
+    EXPECT_TRUE(vship_only.has_attached_side);
+    const StreamFacts vship_facts = stream_facts_for(PairEngine::vulkan, vmaf_only, vship_only, plans, false);
+    EXPECT_EQ(choose_transport(vship_facts, intel_streams, intel_opened).fallback, Transport::host_pairs);
+
+    // HDR VMAF and VMAF v1 always decode 4:2:0 chroma; HDR VMAF honors pass_may_hand_over.
+    GpuPlan hdr_plan;
+    hdr_plan.backend = PlanRoute::hdr;
+    hdr_plan.models = {{"vmaf_hdr", "model"}};
+    hdr_plan.beside = {"psnr"};
+    const PassRequirements hdr_req = pass_requirements(hdr_plan, false, false, true);
+    EXPECT_TRUE(hdr_req.needs_420_chroma);
+    EXPECT_FALSE(hdr_req.may_hand_over);
+}
+
 }  // namespace
 }  // namespace vml

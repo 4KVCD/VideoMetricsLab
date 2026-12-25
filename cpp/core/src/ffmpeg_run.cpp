@@ -442,10 +442,10 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
                           {"features_on_gpu", scores.features_on_gpu},
                           {"exact", exact}};
     if (plan.vship) {
-        result["vship"] = perceptual_output_json(vship.output, folder);
+        result["vship"] = perceptual_output_json(vship.output, folder, "vship.bin");
     }
     if (plan.structural) {
-        result["structural"] = perceptual_output_json(structural.output, folder);
+        result["structural"] = perceptual_output_json(structural.output, folder, "structural.bin");
     }
     return result;
 }

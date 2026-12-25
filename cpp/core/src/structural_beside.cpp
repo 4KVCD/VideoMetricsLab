@@ -272,8 +272,8 @@ void StructuralBeside::add_decoded(int source_slot, int test_slot) {
     if (!active_) {
         return;
     }
-    const long long frame_idx = seen_++;
-    if (frame_idx % step_ != 0) {
+    const long long frame = range_.decode_start + seen_++;
+    if (frame < range_.start || (range_.end && frame >= *range_.end) || (frame - range_.start) % step_ != 0) {
         return;
     }
     try {
@@ -317,8 +317,8 @@ void StructuralBeside::add_planes(const FramePlanes& source, const FramePlanes& 
     if (!active_) {
         return;
     }
-    const long long frame_idx = seen_++;
-    if (frame_idx % step_ != 0) {
+    const long long frame = range_.decode_start + seen_++;
+    if (frame < range_.start || (range_.end && frame >= *range_.end) || (frame - range_.start) % step_ != 0) {
         return;
     }
     try {
@@ -368,9 +368,9 @@ void StructuralBeside::finish() {
         std::vector<double> times;
         std::vector<std::size_t> kept;
         for (long long index = 0; index < total; ++index) {
-            const long long frame = range_.decode_start + index * step_;
-            if (frame < range_.start) {
-                continue;
+            const long long frame = range_.start + index * step_;
+            if (range_.end && frame >= *range_.end) {
+                break;
             }
             frames.push_back(static_cast<int>(frame));
             times.push_back(static_cast<double>(frame) / std::max(fps_, 1.0));

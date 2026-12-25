@@ -3,8 +3,11 @@
 
 #include "vml/pair_transport.h"
 
+#include <algorithm>
+
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/libvmaf_cpu.h"
 
 namespace vml {
 
@@ -171,6 +174,51 @@ TransportChoice v1_transport(const StreamFacts& facts, const StreamChoice& strea
 }
 
 }  // namespace
+
+PassRequirements pass_requirements(const GpuPlan& plan, bool has_vship, bool has_structural,
+                                   bool structural_luma_only) {
+    const PassKind kind = pass_kind(plan);
+    const bool has_hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
+    const bool structural_chroma = has_structural && !structural_luma_only;
+    bool needs_420_chroma = false;
+    switch (kind) {
+    case PassKind::v1:
+    case PassKind::hdr:
+        needs_420_chroma = true;
+        break;
+    case PassKind::cpu:
+        needs_420_chroma = cpu_metrics_read_chroma(plan_keys(plan)) || structural_chroma;
+        break;
+    case PassKind::vulkan:
+    case PassKind::cuda:
+        needs_420_chroma = has_hdr_beside || cpu_metrics_read_chroma(plan.beside) || structural_chroma;
+        break;
+    }
+    return {.needs_420_chroma = needs_420_chroma,
+            .has_beside = !plan.beside.empty(),
+            .has_hdr_beside = has_hdr_beside,
+            .has_vship = has_vship,
+            .has_structural = has_structural,
+            .has_attached_side = has_vship || has_structural,
+            .may_hand_over = kind == PassKind::hdr ? pass_may_hand_over(plan) : pass_may_hand_over_beside(plan)};
+}
+
+StreamFacts stream_facts_for(PairEngine engine, const GpuPlan& plan, const PassRequirements& requirements,
+                             const std::vector<DecodePlan>& plans, bool want_vvdec,
+                             bool (*decoder_gives_textures)(std::string_view)) {
+    const bool v1_model = engine != PairEngine::vulkan &&
+                          std::ranges::any_of(plan.models, [](const auto& model) { return model.first == "vmaf_v1"; });
+    return {.engine = engine,
+            .beside = requirements.has_beside,
+            .hdr_beside = engine == PairEngine::vulkan && requirements.has_hdr_beside,
+            .may_hand_over_beside = requirements.may_hand_over,
+            .vship_beside = engine == PairEngine::vulkan && requirements.has_attached_side,
+            .test_vvdec = vvdec_chosen(plans[0], want_vvdec),
+            .reference_vvdec = vvdec_chosen(plans[1], want_vvdec),
+            .v1_model = v1_model,
+            .device = plan.device,
+            .decoder_gives_textures = decoder_gives_textures};
+}
 
 StreamChoice choose_streams(const StreamFacts& facts, const std::vector<DecodePlan>& plans,
                             const std::pair<std::string, std::string>& decoders) {

@@ -63,10 +63,11 @@ void read_numbers(std::ifstream& file, std::size_t count, std::vector<int>& fram
 }  // namespace
 
 // Serializes PerceptualTaskOutput metadata to JSON and writes numeric score arrays
-// (and 8-byte exact double sequence scores, preserving NaN) to `perceptual.bin` in `folder`.
-nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder) {
+// (and 8-byte exact double sequence scores, preserving NaN) to `file_name` in `folder`.
+nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const std::filesystem::path& folder,
+                                      std::string_view file_name) {
     nlohmann::json metrics = nlohmann::json::array();
-    std::ofstream file(folder / perceptual_scores_file, std::ios::binary);
+    std::ofstream file(folder / file_name, std::ios::binary);
     for (const std::string& key : output.metrics.keys()) {
         if (const FrameMetricResult* result = output.metrics.frame(key)) {
             metrics.push_back(
@@ -92,9 +93,10 @@ nlohmann::json perceptual_output_json(const PerceptualTaskOutput& output, const 
             {"failures", output.failures}};
 }
 
-PerceptualTaskOutput perceptual_output_from(const nlohmann::json& result, const std::filesystem::path& folder) {
+PerceptualTaskOutput perceptual_output_from(const nlohmann::json& result, const std::filesystem::path& folder,
+                                            std::string_view file_name) {
     PerceptualTaskOutput output;
-    std::ifstream file(folder / perceptual_scores_file, std::ios::binary);
+    std::ifstream file(folder / file_name, std::ios::binary);
     for (const nlohmann::json& metric : result.at("metrics")) {
         const auto count = metric.at("count").get<std::size_t>();
         if (metric.value("sequence", false)) {

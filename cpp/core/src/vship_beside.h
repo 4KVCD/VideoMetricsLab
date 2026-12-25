@@ -14,6 +14,7 @@
 #include "vml/pair_pass.h"
 #include "vml/pair_scorer.h"
 #include "vml/perceptual.h"
+#include "vml/side_scorer.h"
 #include "vml/threads.h"
 #include "vship_pass_parts.h"
 #include "vship_run_parts.h"
@@ -35,7 +36,7 @@ struct VshipWork {
 // Scores decoded frame pairs for a VshipWork alongside VMAF. Failures are isolated to
 // VshipWork::output so VMAF finishes and failed Vship metrics retry in their own pass.
 // Must be constructed after (and destroyed before) the decoders whose memory it shares.
-class VshipBeside {
+class VshipBeside : public SideScorer {
 public:
     // `in_memory`: true when the host pass already has frames in RAM and calls add_planes(),
     // avoiding a second download; false when GPU decoder slots go to add_alongside().
@@ -43,20 +44,20 @@ public:
                 bool in_memory);
     VshipBeside(const VshipBeside&) = delete;
     VshipBeside& operator=(const VshipBeside&) = delete;
-    ~VshipBeside();
+    ~VshipBeside() override;
 
     // Returns true if Vship should score the next pair (false if failed or outside Vship's range/step).
-    bool takes_next() const;
+    bool takes_next() const override;
 
     // Copies the next pair for Vship concurrently with `alongside` (when copies_at_once allows)
     // so GPU copy waits overlap. Rethrows `alongside` errors or decoder handover failures.
-    void add_alongside(int source_slot, int test_slot, const std::function<void()>& alongside);
+    void add_alongside(int source_slot, int test_slot, const std::function<void()>& alongside) override;
     // Supplies decoder slot indices before add_planes() so 4:2:2/4:4:4 videos can download native chroma.
-    void next_slots(int source_slot, int test_slot) { next_slots_ = {source_slot, test_slot}; }
-    void add_planes(const FramePlanes& source, const FramePlanes& test);
+    void next_slots(int source_slot, int test_slot) override { next_slots_ = {source_slot, test_slot}; }
+    void add_planes(const FramePlanes& source, const FramePlanes& test) override;
 
     // Stops scorer lanes and writes results/failures into `work_.output`.
-    void finish();
+    void finish() override;
 
 private:
     void open(const PairRequest& pair, bool in_memory);

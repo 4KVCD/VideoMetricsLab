@@ -626,6 +626,15 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         logger.error(std::string("HDR VMAF failed: ") + error.what());
         return std::string("HDR VMAF failed: ") + error.what();
     }
+    if (plan.hdr.gpu && run.vship != nullptr && !run.vship->refused() && run.depth <= 10) {
+        GpuPlan vship_host = plan;
+        vship_host.backend = PlanRoute::vulkan;
+        vship_host.device = *plan.hdr.gpu;
+        plan.vship = vship_part(*run.vship, vship_host, run.cancel);
+    }
+    if (run.structural != nullptr && !run.structural->refused() && run.depth <= 10) {
+        plan.structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
+    }
     return plan;
 }
 
