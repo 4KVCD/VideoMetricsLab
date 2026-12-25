@@ -99,9 +99,9 @@ template <class Sums>
 void add_row(std::size_t width, Sums sums) {
     std::size_t x = 0;
     for (; x + 4 <= width; x += 4)
-        sums.add(x, 4);
+        sums.add_pixels(x, 4);
     if (x < width)
-        sums.add(x, width - x);
+        sums.add_pixels(x, width - x);
     sums.save();
 }
 

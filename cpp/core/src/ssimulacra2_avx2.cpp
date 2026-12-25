@@ -418,7 +418,7 @@ struct SsimSums {
     SsimSums(const SsimRow& of, float c2_value) : row(of), c2(_mm_set1_ps(c2_value)), totals(_mm_loadu_pd(of.sums)) {}
 
     // Adds the first `count` of the four pixels from x on.
-    void add(std::size_t x, std::size_t count) {
+    void add_pixels(std::size_t x, std::size_t count) {
         const __m256d one = _mm256_set1_pd(1.0);
         const __m128 mu1 = _mm_loadu_ps(row.mean1 + x);
         const __m128 mu2 = _mm_loadu_ps(row.mean2 + x);
@@ -468,7 +468,7 @@ struct EdgeSums {
     }
 
     // Adds the first `count` of the four pixels from x on.
-    void add(std::size_t x, std::size_t count) {
+    void add_pixels(std::size_t x, std::size_t count) {
         const __m256d ratio = _mm256_div_pd(edge(row.image2 + x, row.mean2 + x), edge(row.image1 + x, row.mean1 + x));
         const __m256d d1 = _mm256_sub_pd(ratio, _mm256_set1_pd(1.0));
         const __m256d minus_d1 = _mm256_xor_pd(d1, _mm256_set1_pd(-0.0));
