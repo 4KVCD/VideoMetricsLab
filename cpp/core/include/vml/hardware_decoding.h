@@ -89,11 +89,6 @@ void warm_video_toolbox();
 // FFmpeg playback fallback where macOS has no Vulkan libplacebo path).
 enum class MacGpuDecoding { off, on };
 
-// Selects an FFmpeg `-hwaccel` for a codec/format/size, or std::nullopt for software.
-std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
-                                       const std::string& codec, const std::string& pix_fmt, int width, int height,
-                                       MacGpuDecoding mac = MacGpuDecoding::on);
-
 // Returns true if `video` uses an H.264 4:4:4 profile (which may carry lossless frames).
 bool h264_444_profile(const VideoInfo& video);
 
@@ -105,9 +100,9 @@ bool h264_profile_unknown(const VideoInfo& video);
 // Returns true if anything changed.
 bool take_read_details(VideoInfo& saved, const VideoInfo& read);
 
-// Full VideoInfo overload of pick_decode(): enforces profile/chroma accuracy
-// rules (H.264 4:4:4 lossless only on Apple/RTX 50, monochrome H.264 software-only,
-// 4:2:2/4:4:4 via probed `other_chroma`, ProRes 422 via VideoToolbox or Vulkan).
+// Selects the FFmpeg `-hwaccel` that decodes `video` to FFmpeg's own pictures, or
+// std::nullopt for software (4:2:2/4:4:4 by the probed `other_chroma`, ProRes 422
+// via VideoToolbox or Vulkan, all else by the rules software_decoding_rule() names).
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac = MacGpuDecoding::on);
 

@@ -65,6 +65,18 @@ GpuVendor vendor_named(const std::string& name) {
     return name == "none" ? GpuVendor::none : GpuVendor::automatic;
 }
 
+// A progressive video no rule but those of its codec, pixel format and size is about.
+VideoInfo plain_video(const std::string& codec, const std::string& pix_fmt, int width = 1920, int height = 1080) {
+    VideoInfo video;
+    video.codec_name = codec;
+    video.pix_fmt = pix_fmt;
+    video.width = width;
+    video.height = height;
+    video.profile = codec == "h264" ? "High" : "";
+    video.film_grain = 0;
+    return video;
+}
+
 TEST(Decisions, PixelFormatsAreReadAsThePythonAppReadsThem) {
     for (const Json& item : decisions()["pixel_formats"]) {
         const std::string format = item["format"].get<std::string>();
@@ -93,8 +105,9 @@ TEST(Decisions, GpuDecodingIsChosenAsThePythonAppChoosesIt) {
             capabilities.vendors.push_back(vendor_named(vendor.get<std::string>()));
         }
         const std::optional<std::string> chosen =
-            pick_decode(capabilities, vendor_named(item["vendor"].get<std::string>()), item["codec"].get<std::string>(),
-                        item["pix_fmt"].get<std::string>(), item["size"][0].get<int>(), item["size"][1].get<int>());
+            pick_decode(capabilities, vendor_named(item["vendor"].get<std::string>()),
+                        plain_video(item["codec"].get<std::string>(), item["pix_fmt"].get<std::string>(),
+                                    item["size"][0].get<int>(), item["size"][1].get<int>()));
         const std::optional<std::string> expected =
             item["hwaccel"].is_null() ? std::nullopt : std::optional<std::string>(item["hwaccel"].get<std::string>());
         EXPECT_EQ(chosen, expected) << item.dump();
@@ -177,12 +190,12 @@ TEST(Decisions, AMacsGpuDecodesWhereTheCallerAllowsIt) {
     mac.videotoolbox_codecs = {"h264", "hevc", "mpeg2video"};
     const auto pick = [&mac](const std::string& codec, const std::string& pix_fmt, int width, MacGpuDecoding allowed,
                              GpuVendor vendor = GpuVendor::automatic) {
-        return pick_decode(mac, vendor, codec, pix_fmt, width, 1080, allowed);
+        return pick_decode(mac, vendor, plain_video(codec, pix_fmt, width), allowed);
     };
     EXPECT_EQ(pick("hevc", "yuv420p10le", 1920, MacGpuDecoding::on), "videotoolbox");
     EXPECT_EQ(pick("h264", "yuv420p", 1920, MacGpuDecoding::on), "videotoolbox");
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, "hevc", "yuv420p10le", 1920, 1080), "videotoolbox");  // by default
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, "hevc", "yuv420p", 640, 360), "videotoolbox");  // any size
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, plain_video("hevc", "yuv420p10le")), "videotoolbox");
+    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, plain_video("hevc", "yuv420p", 640, 360)), "videotoolbox");
     EXPECT_EQ(pick("hevc", "yuv420p", 1920, MacGpuDecoding::off), std::nullopt);
     EXPECT_EQ(pick("hevc", "yuv420p", 1920, MacGpuDecoding::on, GpuVendor::none), std::nullopt);
     EXPECT_EQ(pick("vp9", "yuv420p", 1920, MacGpuDecoding::on), std::nullopt);   // not this GPU's
@@ -281,12 +294,12 @@ TEST(Decisions, D3d11vaDecodesOnlyTheCodecsTheGpuHasADecoderFor) {
     DecodingCapabilities pc;
     pc.hwaccels = {"d3d11va"};
     pc.vendors = {GpuVendor::amd};
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, "vc1", "yuv420p", 1920, 1080), "d3d11va");  // not known
+    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, plain_video("vc1", "yuv420p")), "d3d11va");  // not known
     pc.d3d11va_codecs = std::set<std::string>{"h264", "hevc", "vp9", "av1"};
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, "vc1", "yuv420p", 1920, 1080), std::nullopt);
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, "vc1", "yuv420p", 1920, 1080), std::nullopt);
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, "h264", "yuv420p", 1920, 1080), "d3d11va");
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, "hevc", "yuv420p10le", 1920, 1080), "d3d11va");
+    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, plain_video("vc1", "yuv420p")), std::nullopt);
+    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, plain_video("vc1", "yuv420p")), std::nullopt);
+    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, plain_video("h264", "yuv420p")), "d3d11va");
+    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, plain_video("hevc", "yuv420p10le")), "d3d11va");
 }
 
 // H.264 in a 4:4:4 profile (x264's lossless -qp 0 writes "High 4:4:4
@@ -404,6 +417,7 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     EXPECT_EQ(picked("hevc", "yuv444p"), std::nullopt);  // Intel's takes it, but NVIDIA's is chosen
     EXPECT_EQ(picked("hevc", "yuv444p", GpuVendor::intel), "qsv");
     EXPECT_EQ(picked("hevc", "yuv422p10le", GpuVendor::nvidia, "Rext", MacGpuDecoding::off), std::nullopt);
+    pc.nvidia_decodes_10bit_h264 = true;  // an RTX 50 series, which takes the 4:4:4 profile in 4:2:0
     EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:4:4 Predictive"), std::nullopt);
     EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, ""), std::nullopt);
     EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:2:2", MacGpuDecoding::on, "tt"), std::nullopt);

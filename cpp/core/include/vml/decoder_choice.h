@@ -26,9 +26,8 @@ bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, c
 // through FFmpeg pipes instead of the in-app software decoder (for comparison).
 inline constexpr std::string_view software_decode_variable = "VML_SOFTWARE_DECODE";
 
-// Returns true if `backend` ("nvidia", "intel", "amd", "software") handles
-// `codec`: GPU backends handle H.264/HEVC/AV1; software handles those plus
-// VVC, VP9, MPEG-2, FFV1, and ProRes.
+// Returns true if the app's decoder `backend` ("nvidia", "software") handles `codec`: a GPU's those of its row
+// (GpuDecoder::app_codecs), the software decoder all the app decodes.
 bool decodes_codec(std::string_view codec, std::string_view backend);
 
 // Fast file-presence check for the in-app software decoder and FFmpeg libs

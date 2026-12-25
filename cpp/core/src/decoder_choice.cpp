@@ -34,14 +34,9 @@ bool decodes_on_gpu(const HardwareDecoding& decoding, const VideoInfo& source, c
     return decoding.uses_gpu() || (want_vvdec && (source.codec_name == "vvc" || distorted.codec_name == "vvc"));
 }
 
-// VideoToolbox also supports VP9 and ProRes via libavcodec's videotoolbox hwaccel.
 bool decodes_codec(std::string_view codec, std::string_view backend) {
-    if (decodes_with_vulkan(backend)) {
-        return codec == (backend == vvdec_decoder ? "vvc" : "prores");
-    }
-    const Codec* found = find_codec(codec);
-    return found != nullptr && (backend == software_decoder || found->gpu ||
-                                (backend == apple_decoder && (codec == "vp9" || codec == "prores")));
+    return backend == software_decoder ? find_codec(codec) != nullptr
+                                       : std::ranges::count(gpu_decoder(backend).app_codecs, codec) != 0;
 }
 
 bool software_decoder_bundled() {

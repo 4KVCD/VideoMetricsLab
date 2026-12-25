@@ -71,6 +71,7 @@ struct GpuDecoder {
 
     // In-process decoder properties.
     std::string_view library = {};  // native library name (empty = FFmpeg pipes)
+    std::span<const std::string_view> app_codecs = {};  // what it decodes there (decodes_codec)
     HandOver hand_over = HandOver::never;
     bool cuda_copies = false;          // supports CUDA page-locked host copies and GPU luma handover
     bool scales_in_two_steps = false;  // supports resolution-test two-step scaling

@@ -14,8 +14,8 @@
 namespace vml::frames_parts {
 
 // Codec table mapping FFmpeg codec names to native decoder ABI IDs (CODEC_*),
-// required bitstream filters, and default GPU-decode eligibility (Apple's
-// decoder additionally supports VP9 and ProRes in decodes_codec()).
+// and required bitstream filters: every codec the app decodes (on which GPU:
+// GpuDecoder::app_codecs).
 //
 // Notes on bitstream filters:
 // - H.264/HEVC/VVC: mp4toannexb converts to Annex B; PacketReader strips
@@ -29,19 +29,18 @@ struct Codec {
     std::string_view name;
     int number;
     std::string_view filters;
-    bool gpu;
 };
 inline constexpr Codec codecs[] = {
-    {"h264", CODEC_H264, "h264_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
-    {"hevc", CODEC_HEVC, "hevc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
-    {"av1", CODEC_AV1, "", true},
-    {"vvc", CODEC_VVC, "vvc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", false},
-    {"vp9", CODEC_VP9, "", false},
-    {"mpeg2video", CODEC_MPEG2, "dump_extra=freq=keyframe", false},
-    {"ffv1", CODEC_FFV1, "", false},
-    {"prores", CODEC_PRORES, "", false},
-    {"dnxhd", CODEC_DNXHD, "", false},  // FFmpeg uses one decoder for DNxHD and DNxHR.
-    {"av2", CODEC_AV2, "", false},  // read by av2_stream.h (FFmpeg has no AV2 demuxer)
+    {"h264", CODEC_H264, "h264_mp4toannexb,setts=pts=PTS:dts=N-1000000000"},
+    {"hevc", CODEC_HEVC, "hevc_mp4toannexb,setts=pts=PTS:dts=N-1000000000"},
+    {"av1", CODEC_AV1, ""},
+    {"vvc", CODEC_VVC, "vvc_mp4toannexb,setts=pts=PTS:dts=N-1000000000"},
+    {"vp9", CODEC_VP9, ""},
+    {"mpeg2video", CODEC_MPEG2, "dump_extra=freq=keyframe"},
+    {"ffv1", CODEC_FFV1, ""},
+    {"prores", CODEC_PRORES, ""},
+    {"dnxhd", CODEC_DNXHD, ""},  // FFmpeg uses one decoder for DNxHD and DNxHR.
+    {"av2", CODEC_AV2, ""},  // read by av2_stream.h (FFmpeg has no AV2 demuxer)
 };
 
 // decode_plan.cpp helpers: codec lookup, swscale rounding detection/caching,

@@ -539,21 +539,6 @@ void warm_video_toolbox() {
 #endif
 }
 
-std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
-                                       const std::string& codec, const std::string& pix_fmt, int width, int height,
-                                       MacGpuDecoding mac) {
-    if (!downloads_from_gpu(pix_fmt, width, height) || !gpu_decodes_exactly(codec)) {
-        return std::nullopt;
-    }
-    std::optional<std::string> hwaccel = pick_hwaccel(capabilities, vendor, codec, mac);
-    // Only NVIDIA RTX 50-series GPUs decode >8-bit H.264 in hardware; others fail or fall back to CPU.
-    if (ascii_lower(codec) == "h264" && !pix_fmt.empty() && bit_depth(pix_fmt) > 8 &&
-        !(hwaccel == "cuda" && capabilities.nvidia_decodes_10bit_h264 == true)) {
-        return std::nullopt;
-    }
-    return hwaccel;
-}
-
 bool h264_444_profile(const VideoInfo& video) {
     return ascii_lower(video.codec_name) == "h264" && video.profile.find("4:4:4") != std::string::npos;
 }
@@ -599,21 +584,37 @@ bool apps_amd_decoders_add_av1_grain(const VideoInfo& video, const std::string& 
     return hwaccel == "d3d11va" && grain.scoring == GrainScoring::without && (grain.kinds & film_grain_av1) != 0;
 }
 
+// Some of the reasons and rules are a Mac's own.
+#ifdef __APPLE__
+constexpr bool on_a_mac = true;
+#else
+constexpr bool on_a_mac = false;
+#endif
+
+// Why `hwaccel`'s decoder does not give `video`'s pictures with the film grain they are scored with, or without it
+// (nullopt: it does). Without a decoder: why some GPU decoder does not.
+std::optional<std::string> grain_refusal(const VideoInfo& video, const std::optional<std::string>& hwaccel) {
+    const FilmGrainScoring grain = effective_film_grain(video);
+    if (no_gpu_decoder_adds(grain)) {
+        return "it is scored with its film grain, which GPU decoders do not add";
+    }
+    const bool apples = hwaccel == "videotoolbox";
+    if ((apples || !hwaccel) && grain.scoring != GrainScoring::none && (grain.kinds & film_grain_av1) != 0) {
+        return grain.scoring == GrainScoring::without
+                   ? "no GPU decoder here for av1 that leaves its film grain out (AMD's and Apple's cannot)"
+                   : "no GPU decoder here for av1 known to add its film grain (Apple's is not)";
+    }
+    // dav1d decodes it rather than VideoToolbox, whose pictures may differ in their grain.
+    if ((hwaccel ? apples : on_a_mac) && ascii_lower(video.codec_name) == "av1" && !video.film_grain) {
+        return "its film grain is not known, and Apple's decoder may leave it out";
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 bool grain_needs_software_decoding(const VideoInfo& video, const std::string& hwaccel) {
-    const FilmGrainScoring grain = effective_film_grain(video);
-    if (no_gpu_decoder_adds(grain)) {
-        return true;
-    }
-    // Unknown AV1 grain status on macOS: decode with dav1d rather than risking VideoToolbox grain differences.
-    if (hwaccel == "videotoolbox" && ascii_lower(video.codec_name) == "av1" && !video.film_grain) {
-        return true;
-    }
-    if ((grain.kinds & film_grain_av1) == 0 || grain.scoring == GrainScoring::none) {
-        return false;
-    }
-    return hwaccel == "videotoolbox";
+    return grain_refusal(video, hwaccel).has_value();
 }
 
 namespace {
@@ -628,16 +629,67 @@ std::optional<std::string> other_chroma_format(const VideoInfo& video) {
     return formats.contains(format) ? std::optional(format) : std::nullopt;
 }
 
-// VideoToolbox on Apple Silicon rejects interlaced H.264.
-bool interlaced_h264(const VideoInfo& video) {
-    return ascii_lower(video.codec_name) == "h264" && video.marked_interlaced();
+// The GPU decoder chosen for a video.
+struct ChosenDecoder {
+    std::string hwaccel;
+    bool decodes_10bit_h264 = false;  // NVIDIA's RTX 50 series
+};
+
+// Why `chosen` does not decode `video` to the pictures FFmpeg's software decoders give (nullopt: it does).
+// Without a decoder: the first rule that keeps the video from some GPU decoder, for saying why the CPU decoded it.
+// A new rule goes here alone: pick_decode() and software_decoding_rule() both ask this.
+//
+// ProRes, 4:2:2 and 4:4:4 go by what the GPU's decoder was asked (DecodingCapabilities), in pick_decode().
+std::optional<std::string> video_refusal(const VideoInfo& video,
+                                         const std::optional<ChosenDecoder>& chosen = std::nullopt) {
+    if (is_prores_422(video) || is_prores_4444(video)) {
+        return std::nullopt;
+    }
+    if (other_chroma_format(video) && !is_odd_size(video.width, video.height)) {
+        return video.marked_interlaced() ? std::optional("it is interlaced " + video.pix_fmt) : std::nullopt;
+    }
+    if (!downloads_from_gpu(video.pix_fmt, video.width, video.height)) {
+        return "GPU decoding takes 8 or 10 bits and an even size, not " + video.pix_fmt + " at " +
+               std::to_string(video.width) + "x" + std::to_string(video.height);
+    }
+    if (!gpu_decodes_exactly(video.codec_name)) {
+        return "the GPUs decode " + video.codec_name + " to other pictures than FFmpeg's";
+    }
+    const bool apples = chosen && chosen->hwaccel == "videotoolbox";
+    const bool rtx_50 = chosen && chosen->hwaccel == "cuda" && chosen->decodes_10bit_h264;
+    const bool h264 = ascii_lower(video.codec_name) == "h264";
+    if (h264 && bit_depth(video.pix_fmt) > 8 && !rtx_50) {
+        return on_a_mac ? "the Mac's GPU decoder (VideoToolbox) does not decode H.264 deeper than 8 bits"
+                        : "only NVIDIA's GPUs (the RTX 50 series) decode H.264 deeper than 8 bits";
+    }
+    if (video.monochrome_h264) {
+        // Rejected on all GPU vendors (only NVIDIA was measured, leaving chroma unset).
+        return "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
+               "unset)";
+    }
+    if (h264_444_profile(video) && !apples && !rtx_50) {
+        return "only Apple's GPUs and NVIDIA's of the RTX 50 series decode H.264's " + video.profile +
+               " profile exactly";
+    }
+    if (h264_profile_unknown(video) && !apples && !rtx_50) {
+        return "its H.264 profile is not known (a run saved before 2.3) and may be a lossless 4:4:4 one, which only "
+               "Apple's GPUs and NVIDIA's of the RTX 50 series decode exactly";
+    }
+    const std::optional<std::string> hwaccel = chosen ? std::optional(chosen->hwaccel) : std::nullopt;
+    if (std::optional<std::string> grain = grain_refusal(video, hwaccel)) {
+        return grain;
+    }
+    if ((chosen ? apples : on_a_mac) && h264 && video.marked_interlaced()) {
+        return "it is interlaced H.264, which the Mac's GPU decoder does not take";
+    }
+    return std::nullopt;
 }
 
-// pick_decode() for 4:2:2 / 4:4:4 formats (decoded in-app only; excludes H.264 4:4:4/unknown profiles).
+// The decoder of a 4:2:2 or 4:4:4 video (decoded in the app only), where it was found to take `format`. H.264's
+// 4:4:4 profiles stay on the CPU whatever the GPU.
 std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                              const VideoInfo& video, const std::string& format, MacGpuDecoding mac) {
-    if (mac == MacGpuDecoding::off || is_odd_size(video.width, video.height) || video.marked_interlaced() ||
-        h264_444_profile(video) || h264_profile_unknown(video)) {
+    if (mac == MacGpuDecoding::off || h264_444_profile(video) || h264_profile_unknown(video)) {
         return std::nullopt;
     }
     const std::optional<std::string> hwaccel =
@@ -671,22 +723,12 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
         // Otherwise VideoToolbox only.
         return pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
     }
-    if (const std::optional<std::string> format = other_chroma_format(video)) {
-        return pick_other_chroma(capabilities, vendor, video, *format, mac);
-    }
-    std::optional<std::string> hwaccel =
-        pick_decode(capabilities, vendor, video.codec_name, video.pix_fmt, video.width, video.height, mac);
-    if (hwaccel &&
-        (grain_needs_software_decoding(video, *hwaccel) || apps_amd_decoders_add_av1_grain(video, *hwaccel))) {
-        return std::nullopt;
-    }
-    // Only Apple and NVIDIA RTX 50-series decode H.264 High 4:4:4 lossless profiles accurately;
-    // unknown profiles (e.g. pre-v2.3 saved runs) are treated conservatively as potentially lossless.
-    if (hwaccel && (h264_444_profile(video) || h264_profile_unknown(video)) && hwaccel != "videotoolbox" &&
-        !(hwaccel == "cuda" && capabilities.nvidia_decodes_10bit_h264 == true)) {
-        return std::nullopt;
-    }
-    if (video.monochrome_h264 || (hwaccel == "videotoolbox" && interlaced_h264(video))) {
+    const std::optional<std::string> format = other_chroma_format(video);
+    const std::optional<std::string> hwaccel =
+        format ? pick_other_chroma(capabilities, vendor, video, *format, mac)
+               : pick_hwaccel(capabilities, vendor, video.codec_name, mac);
+    if (!hwaccel || video_refusal(video, ChosenDecoder{*hwaccel, capabilities.nvidia_decodes_10bit_h264 == true}) ||
+        apps_amd_decoders_add_av1_grain(video, *hwaccel)) {
         return std::nullopt;
     }
     return hwaccel;
@@ -697,19 +739,6 @@ static std::string no_decoder_here(const VideoInfo& info) {
     return "no GPU decoder here for " + info.codec_name + (other_chroma_format(info) ? " in " + info.pix_fmt : "");
 }
 
-// macOS-specific software-decoding reasons for software_decoding_rule().
-static std::optional<std::string> macs_rule([[maybe_unused]] const VideoInfo& info) {
-#ifdef __APPLE__
-    if (ascii_lower(info.codec_name) == "av1" && !info.film_grain) {
-        return "its film grain is not known, and Apple's decoder may leave it out";
-    }
-    if (interlaced_h264(info)) {
-        return "it is interlaced H.264, which the Mac's GPU decoder does not take";
-    }
-#endif
-    return std::nullopt;
-}
-
 std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gpu_decode) {
     if (!gpu_decode) {
         return "GPU decoding is off";
@@ -717,55 +746,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     if (info.scaled_to) {
         return what_changes(info);
     }
-    if (is_prores_422(info) || is_prores_4444(info)) {
-        return std::nullopt;
-    }
-    if (other_chroma_format(info) && !is_odd_size(info.width, info.height)) {
-        // Supported 4:2:2 / 4:4:4 codecs are checked against the GPU's probed list (no_decoder_here).
-        if (info.marked_interlaced()) {
-            return "it is interlaced " + info.pix_fmt;
-        }
-        return std::nullopt;
-    }
-    if (!downloads_from_gpu(info.pix_fmt, info.width, info.height)) {
-        return "GPU decoding takes 8 or 10 bits and an even size, not " + info.pix_fmt + " at " +
-               std::to_string(info.width) + "x" + std::to_string(info.height);
-    }
-    if (!gpu_decodes_exactly(info.codec_name)) {
-        return "the GPUs decode " + info.codec_name + " to other pictures than FFmpeg's";
-    }
-    // General rules matching pick_decode() (kept hardware-agnostic so they hold even without a GPU).
-    if (ascii_lower(info.codec_name) == "h264" && bit_depth(info.pix_fmt) > 8) {
-#ifdef __APPLE__
-        return "the Mac's GPU decoder (VideoToolbox) does not decode H.264 deeper than 8 bits";
-#else
-        return "only NVIDIA's GPUs (the RTX 50 series) decode H.264 deeper than 8 bits";
-#endif
-    }
-    if (info.monochrome_h264) {
-        // Rejected on all GPU vendors (only NVIDIA was measured, leaving chroma unset).
-        return "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
-               "unset)";
-    }
-    if (h264_444_profile(info)) {
-        return "only Apple's GPUs and NVIDIA's of the RTX 50 series decode H.264's " + info.profile +
-               " profile exactly";
-    }
-    if (h264_profile_unknown(info)) {
-        return "its H.264 profile is not known (a run saved before 2.3) and may be a lossless 4:4:4 one, which only "
-               "Apple's GPUs and NVIDIA's of the RTX 50 series decode exactly";
-    }
-    const FilmGrainScoring grain = effective_film_grain(info);
-    if (no_gpu_decoder_adds(grain)) {
-        return "it is scored with its film grain, which GPU decoders do not add";
-    }
-    if (grain.scoring != GrainScoring::none && (grain.kinds & film_grain_av1) != 0) {
-        // Keep phrasing hardware-agnostic since no GPU decoder may be present at all.
-        return grain.scoring == GrainScoring::without
-                   ? "no GPU decoder here for av1 that leaves its film grain out (AMD's and Apple's cannot)"
-                   : "no GPU decoder here for av1 known to add its film grain (Apple's is not)";
-    }
-    return macs_rule(info);
+    return video_refusal(info);
 }
 
 std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode) {

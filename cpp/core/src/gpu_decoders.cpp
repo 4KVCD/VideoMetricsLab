@@ -13,6 +13,12 @@ constexpr std::array<std::string_view, 8> cuda_codecs{"h264", "hevc", "vp8", "vp
 constexpr std::array<std::string_view, 6> qsv_codecs{"h264", "hevc", "vp8", "vp9", "mpeg2video", "av1"};
 constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", "mpeg2video", "vc1", "av1"};
 
+// What the app's own decoders take (the software decoder: every codec of decode_plan_parts.h).
+constexpr std::array<std::string_view, 3> makers_app_codecs{"h264", "hevc", "av1"};
+constexpr std::array<std::string_view, 5> apples_app_codecs{"h264", "hevc", "av1", "vp9", "prores"};
+constexpr std::array<std::string_view, 1> vulkan_app_codecs{"prores"};
+constexpr std::array<std::string_view, 1> vvdec_app_codecs{"vvc"};
+
 // Documented reasons for missing per-vendor capabilities (enforced by gpu_frames_test).
 constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
 constexpr std::array<Gap, 2> intel_gaps{{
@@ -38,6 +44,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .hwaccel_codecs = cuda_codecs,
      .ffmpeg_downloads = true,
      .library = "nvdec_frames",
+     .app_codecs = makers_app_codecs,
      .hand_over = HandOver::always,
      .cuda_copies = true,
      .scales_in_two_steps = true,
@@ -50,6 +57,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .output_format = "qsv",
      .hwaccel_codecs = qsv_codecs,
      .library = "vpl_frames",
+     .app_codecs = makers_app_codecs,
      .feeds_two_libraries = true,
      .takes_other_chroma = true,
      .probe = "vpl-probe",
@@ -61,6 +69,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .hwaccel_codecs = d3d11va_codecs,
      .ffmpeg_downloads = true,
      .library = "amf_frames",
+     .app_codecs = makers_app_codecs,
      .hand_over = HandOver::when_unscaled,
      .feeds_two_libraries = true,
      .shares_when_serial = true,
@@ -71,6 +80,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .output_format = "videotoolbox_vld",
      .ffmpeg_downloads = true,
      .library = "software_frames",
+     .app_codecs = apples_app_codecs,
      .scales_in_two_steps = true,
      .feeds_two_libraries = true,
      .takes_other_chroma = true,
@@ -80,6 +90,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .hwaccel = "vulkan",
      .output_format = "vulkan",
      .library = "software_frames",
+     .app_codecs = vulkan_app_codecs,
      .hand_over = HandOver::when_unscaled,
      .scales_in_two_steps = true,
      .feeds_two_libraries = true,
@@ -90,6 +101,7 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .feeds_two_libraries = true},
     {.name = vvdec_decoder,
      .library = "vvdecvk_frames",
+     .app_codecs = vvdec_app_codecs,
      .hand_over = HandOver::when_unscaled},
 }};
 
