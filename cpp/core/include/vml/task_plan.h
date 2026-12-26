@@ -22,6 +22,7 @@ namespace vml {
 
 // True if `key` is scored by Vship on GPU or built-in CPU engines (SSIMULACRA2/Butteraugli).
 inline bool is_vship_or_cpu(const std::string& key) { return scorer_of(key) == MetricScorer::vship_or_cpu; }
+inline bool is_structural(const std::string& key) { return scorer_of(key) == MetricScorer::structural; }
 
 // A single execution unit computing a subset of a video's metrics on one backend.
 struct MetricTask {

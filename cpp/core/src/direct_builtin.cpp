@@ -839,9 +839,7 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
         MetricProvenance provenance{key,
                                     structural ? version : std::string(in_app_scoring_version),
                                     gpu ? "gpu" : "cpu",
-                                    gpu          ? score_identity::structural_gpu(key)
-                                    : structural ? score_identity::structural(key)
-                                                 : score_identity::libjxl_cpu(key),
+                                    structural ? score_identity::structural(key) : score_identity::libjxl_cpu(key),
                                     std::move(parameters),
                                     build_stamp()};
         mark_range(provenance, range);

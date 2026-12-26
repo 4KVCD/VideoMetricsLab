@@ -465,7 +465,9 @@ options:
   --threads N           libvmaf CPU thread count (default: automatic)
   --vmaf-on {gpu,cpu}   compute device for VMAF v0.6.1, VMAF NEG, and VMAF v1
                         (default: app setting)
-  --structural-on {gpu,cpu}   Score 3-SSIM and PU21 metrics with Vulkan or CPU SIMD (default CPU).
+  --structural-on {gpu,cpu}
+                        compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR
+                        MS-SSIM, not moved by --vmaf-on (default: app setting)
   --cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}, --ms-ssim-on {gpu,cpu}
                         compute device for CAMBI, CIEDE2000, and MS-SSIM (and
                         MS-SSIM YUV), independent of VMAF (default: --vmaf-on /

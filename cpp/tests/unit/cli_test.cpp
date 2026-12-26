@@ -762,8 +762,8 @@ TEST(CommandLine, AnOptionNotGivenIsNotOff) {
         EXPECT_TRUE(options({"--cpu", "--cambi-on", "gpu"}).on_gpu[RouteChoice::cambi]);
         EXPECT_FALSE(options({"--vmaf-on", "gpu", "--cambi-on", "cpu"}).on_gpu[RouteChoice::cambi]);
         // 3-SSIM and the PU21 metrics go by their own option alone, and to the CPU with --cpu.
-        EXPECT_FALSE(options({"--vmaf-on", "gpu"}).on_gpu[RouteChoice::structural]);
-        EXPECT_TRUE(options({"--structural-on", "gpu"}).on_gpu[RouteChoice::structural]);
+        EXPECT_TRUE(options({"--vmaf-on", "cpu"}).on_gpu[RouteChoice::structural]);
+        EXPECT_FALSE(options({"--structural-on", "cpu"}).on_gpu[RouteChoice::structural]);
         EXPECT_FALSE(options({"--cpu", "--structural-on", "gpu"}).on_gpu[RouteChoice::structural]);
     }
     for (const std::string option :

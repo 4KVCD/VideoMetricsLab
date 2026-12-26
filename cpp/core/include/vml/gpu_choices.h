@@ -15,7 +15,6 @@ enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim, structural, psnr, ssim
 struct GpuRoute {
     RouteChoice choice;
     std::string_view name;  // "ms_ssim": default_ms_ssim_on_gpu in settings.json, --ms-ssim-on on the command line
-    bool gpu_by_default;
     // Inherits VMAF's GPU/CPU choice unless explicitly overridden on the command line,
     // or when loading older settings that predated this route.
     bool follows_vmaf;
@@ -23,16 +22,15 @@ struct GpuRoute {
 
 // In RouteChoice's order.
 inline constexpr std::array gpu_routes{
-    GpuRoute{RouteChoice::vmaf, "vmaf", true, true},  // VMAF v0.6.1, NEG, v1 and HDR
-    GpuRoute{RouteChoice::cambi, "cambi", true, true},
-    GpuRoute{RouteChoice::ciede2000, "ciede2000", true, true},
-    GpuRoute{RouteChoice::ms_ssim, "ms_ssim", true, true},
-    // 3-SSIM and the PU21 metrics: the CPU unless asked for.
-    GpuRoute{RouteChoice::structural, "structural", false, false},
-    GpuRoute{RouteChoice::psnr, "psnr", true, true},
-    GpuRoute{RouteChoice::ssim, "ssim", true, true},
-    GpuRoute{RouteChoice::xpsnr, "xpsnr", true, true},
-    GpuRoute{RouteChoice::psnr_hvs, "psnr_hvs", true, true},
+    GpuRoute{RouteChoice::vmaf, "vmaf", true},  // VMAF v0.6.1, NEG, v1 and HDR
+    GpuRoute{RouteChoice::cambi, "cambi", true},
+    GpuRoute{RouteChoice::ciede2000, "ciede2000", true},
+    GpuRoute{RouteChoice::ms_ssim, "ms_ssim", true},
+    GpuRoute{RouteChoice::structural, "structural", false},  // 3-SSIM and the HDR (PU21) metrics
+    GpuRoute{RouteChoice::psnr, "psnr", true},
+    GpuRoute{RouteChoice::ssim, "ssim", true},
+    GpuRoute{RouteChoice::xpsnr, "xpsnr", true},
+    GpuRoute{RouteChoice::psnr_hvs, "psnr_hvs", true},
 };
 
 static_assert(
@@ -63,7 +61,7 @@ private:
 struct GpuChoices : PerRoute<bool> {
     constexpr GpuChoices() {
         for (const GpuRoute& route : gpu_routes) {
-            (*this)[route.choice] = route.gpu_by_default;
+            (*this)[route.choice] = true;
         }
     }
 

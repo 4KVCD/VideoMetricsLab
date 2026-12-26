@@ -31,9 +31,8 @@ inline bool is_vship51_gpu(std::string_view key, std::string_view id) {
     const std::string prefix = std::string(key) + "-vship-";
     return id.starts_with(prefix) && id.ends_with("-gpu-v1");
 }
-inline std::string structural_gpu(std::string_view key) {
-    return std::string(key) + (key == "3ssim" ? "-structural-vulkan-v2" : "-structural-vulkan-v1");
-}
+// 3-SSIM and the HDR (PU21) metrics: the GPU's and the CPU's scores agree to within a millionth (HDR PSNR: 0.0001 dB),
+// so either answers for the other. The "cpu" in the name is from before the GPU's were saved as the same.
 inline std::string structural(std::string_view key) {
     return std::string(key) + (key == "3ssim" ? "-structural-cpu-v2" : "-structural-cpu-v1");
 }

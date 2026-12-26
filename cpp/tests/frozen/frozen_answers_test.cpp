@@ -97,7 +97,6 @@ std::string gpu_switch(const std::string& key) {
                                        std::pair{"XPSNR's", RouteChoice::xpsnr},
                                        std::pair{"PSNR-HVS-M's", RouteChoice::psnr_hvs}}) {
         VmafOptions options;
-        options.on_gpu[RouteChoice::structural] = true;
         options.on_gpu[choice] = false;
         if (!options.on_gpu_chosen(key)) {
             found += name;

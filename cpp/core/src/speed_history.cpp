@@ -272,7 +272,7 @@ Device metric_device(const Settings& settings, std::string_view key) {
     VmafOptions options;
     settings.take_default_routes(options);
     const GpuChecks checks = gpu_checks_for(options, {std::string(key)}, automatic_metric_backends);
-    return checks.vmaf || checks.v1 || !checks.vship.empty() ? Device::gpu : Device::cpu;
+    return checks.vmaf || checks.v1 || checks.structural || !checks.vship.empty() ? Device::gpu : Device::cpu;
 }
 
 }  // namespace vml

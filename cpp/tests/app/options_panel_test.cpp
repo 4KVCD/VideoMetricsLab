@@ -251,10 +251,10 @@ TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
     EXPECT_FALSE(panel.route_combos[RouteChoice::structural]->isVisibleTo(&panel));
     panel.show_metric_route_rows([](std::string_view key) { return key == "hdr_psnr"; });
     EXPECT_TRUE(panel.route_combos[RouteChoice::structural]->isVisibleTo(&panel));
-    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::structural]);
-    panel.route_combos[RouteChoice::structural]->setCurrentIndex(0);
-    EXPECT_EQ(edited, route_field(RouteChoice::structural));
     EXPECT_TRUE(panel.read_options().on_gpu[RouteChoice::structural]);
+    panel.route_combos[RouteChoice::structural]->setCurrentIndex(1);
+    EXPECT_EQ(edited, route_field(RouteChoice::structural));
+    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::structural]);
     EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::ms_ssim]);
 
 #ifndef __APPLE__  // a Mac always has its GPU

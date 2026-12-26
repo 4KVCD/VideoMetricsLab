@@ -295,14 +295,16 @@ struct DirectTasks {
 
 // Splits perceptual metrics into GPU Vship, slow CPU perceptual (SSIMULACRA2/Butteraugli, kept
 // separate), and structural metrics (3-SSIM/HDR PU21, eligible to share a decode pass).
-DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std::string>& keys) {
+DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std::string>& keys,
+                                 const PlanContext& context) {
+    const bool structural_on_gpu = inputs.options.on_gpu[RouteChoice::structural] && context.engine;
     DirectTasks out;
     for (const std::string& key : keys) {
         if (!is_direct_metric(key)) {
             continue;
         }
         if (scorer_of(key) == MetricScorer::structural) {
-            if (inputs.options.on_gpu[RouteChoice::structural]) {
+            if (structural_on_gpu) {
                 out.structural.gpu_planned.push_back(key);
             }
             out.structural.metric_keys.push_back(key);
@@ -314,7 +316,7 @@ DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std
         (cpu ? out.direct_cpu : out.vship).metric_keys.push_back(key);
     }
     out.direct_cpu.heavy_cpu = !out.direct_cpu.metric_keys.empty();
-    out.structural.heavy_cpu = !out.structural.metric_keys.empty() && !inputs.options.on_gpu[RouteChoice::structural];
+    out.structural.heavy_cpu = !out.structural.metric_keys.empty() && !structural_on_gpu;
     out.vship.heavy_cpu =
         !inputs.gpu.vship && std::any_of(out.vship.metric_keys.begin(), out.vship.metric_keys.end(), is_vship_or_cpu);
     return out;
@@ -479,7 +481,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // requested set so partial re-runs route identically and produce matching scores.
     const std::vector<std::string> keys = keys_to_calculate(inputs);
     const PlanContext context = context_of(inputs, keys);
-    auto [vship, direct_cpu, structural] = place_direct_metrics(inputs, keys);
+    auto [vship, direct_cpu, structural] = place_direct_metrics(inputs, keys, context);
     auto [ffmpeg, gpu] = place_vmaf_family(inputs, keys, context);
     // Keep VMAF YUV U/V and HDR VMAF on CPU whenever VMAF itself is routed to CPU.
     const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);

@@ -357,6 +357,10 @@ bool JobRun::has_results() const {
 ComparisonResult JobRun::execute_task(std::size_t task) {
     const bool is_direct = plan_[task].is_direct();
     VmafOptions options = options_;
+    if (std::ranges::any_of(plan_[task].metric_keys, is_structural)) {
+        // The plan leaves them to the CPU where the GPU was chosen but found missing.
+        options.on_gpu[RouteChoice::structural] = std::ranges::any_of(plan_[task].gpu_planned, is_structural);
+    }
     if (!is_direct) {
         options =
             options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });

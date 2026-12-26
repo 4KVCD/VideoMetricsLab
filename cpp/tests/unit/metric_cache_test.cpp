@@ -4457,6 +4457,39 @@ TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
     EXPECT_FALSE(takes(gpu, cpu, true));  // not the file its implementation is saved in
 }
 
+// A 3-SSIM score saved by either device answers a run that asks for the other: their scores are the same, and a PC
+// whose GPU cannot make them would otherwise calculate them again on every run.
+TEST(MetricCache, A3SsimScoreOfEitherDeviceAnswersForBoth) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mp4", "s");
+    touch(folder / "t.mp4", "t");
+    const auto request_on = [](bool gpu) {
+        VmafOptions options;
+        options.on_gpu[RouteChoice::structural] = gpu;
+        return analysis_request(options, {"3ssim"}, automatic_metric_backends, CvvdpSettings{}, VideoInfo{},
+                                VideoInfo{});
+    };
+    for (const bool made_on_gpu : {true, false}) {
+        const AnalysisRequest saving = request_on(made_on_gpu);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        FrameMetricResult score = *result.metric_results.frame("ssimulacra2");
+        score.key = "3ssim";
+        score.provenance = {"3ssim", "structural-v2", made_on_gpu ? "gpu" : "cpu", score_identity::structural("3ssim"),
+                            {{"coverage_step", "1"}}};
+        result.metric_results = MetricResultSet();
+        result.metric_results.add(score);
+        const std::filesystem::path base = folder / (made_on_gpu ? "by_gpu" : "by_cpu");
+        store_result(base, folder / "s.mp4", folder / "t.mp4", saving.recipe, result, "t", saving.metrics);
+
+        const AnalysisRequest asking = request_on(!made_on_gpu);
+        const auto read = load_result(base, folder / "s.mp4", folder / "t.mp4", asking.recipe, asking.metrics,
+                                      asking.metric_backends);
+        ASSERT_TRUE(read);
+        EXPECT_TRUE(read->first.metric_results.has("3ssim"));
+    }
+}
+
 // Arrays come back from an .npz file as they went in, text past ASCII too,
 // and a file that is not one reads as none.
 TEST(Npz, ReadsWhatItWrites) {

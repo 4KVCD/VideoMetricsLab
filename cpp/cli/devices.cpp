@@ -48,6 +48,9 @@ std::string engine_gpu(const DeviceFindings& found) {
     return "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0));
 }
 
+// How the CPU scores 3-SSIM and the HDR (PU21) metrics.
+const std::string built_in = "built-in SIMD";
+
 // Describes which parts of a Vulkan-eligible metric still fall back to CPU (see `gpu_metrics_of`), or empty if none.
 std::string engine_exception(const MetricDefinition& metric) {
     if (metric.key == "cambi") {
@@ -57,6 +60,18 @@ std::string engine_exception(const MetricDefinition& metric) {
         return "its U and V on the CPU above 10 bits or with a model file";
     }
     return "";
+}
+
+// The line for 3-SSIM and the HDR (PU21) metrics, which are scored together.
+std::string structural_line(const DeviceFindings& found) {
+    std::string names;
+    for (const MetricDefinition& metric : metrics()) {
+        if (metric.scorer == MetricScorer::structural) {
+            names += (names.empty() ? "" : ", ") + std::string(metric.short_label);
+        }
+    }
+    return names + ": " +
+           (found.vmaf.backend == GpuApi::vulkan ? "GPU (" + engine_gpu(found) + ")" : "CPU (" + built_in + ")");
 }
 
 // Formats device_lines() output for app_only_metrics(), split into Vulkan GPU and CPU lines.
@@ -141,6 +156,7 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
     for (std::string& line : app_only_lines(found, in_app)) {
         lines.push_back(std::move(line));
     }
+    lines.push_back(structural_line(found));
     return lines;
 }
 
@@ -187,7 +203,9 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     }
     for (const MetricDefinition& metric : vml::metrics()) {
         if (metric.scorer == MetricScorer::structural) {
-            metrics[std::string(metric.key)] = where("cpu", std::nullopt, "Built-in SIMD (optional Vulkan via --structural-on gpu)");
+            metrics[std::string(metric.key)] = found.vmaf.backend == GpuApi::vulkan
+                                                   ? where("gpu", vmaf_gpu, vmaf_detail)
+                                                   : where("cpu", std::nullopt, built_in);
         } else if (is_direct_metric(metric.key)) {
             metrics[std::string(metric.key)] =
                 found.vship ? where("gpu", found.vship->name,
