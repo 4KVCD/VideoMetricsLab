@@ -73,18 +73,36 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     combine_combo_ = new QComboBox;
     combine_combo_->addItem(app::tr("any condition holds"));
     combine_combo_->addItem(app::tr("every condition holds"));
+    combine_combo_->setToolTip(
+        app::tr("Choose whether a frame is flagged when any single condition fails (OR) or only when every condition "
+                "fails at once (AND)."));
     connect(combine_combo_, &QComboBox::currentIndexChanged, this, [this] { edited(); });
-    form->addRow(app::tr("Flag frames where:"), combine_combo_);
+    auto* combine_label = new QLabel(app::tr("Flag frames where:"));
+    combine_label->setBuddy(combine_combo_);
+    combine_label->setToolTip(combine_combo_->toolTip());
+    form->addRow(combine_label, combine_combo_);
     min_frames_spin_ = new QSpinBox;
     min_frames_spin_->setRange(1, 1'000'000);
     min_frames_spin_->setMinimumWidth(theme::scaled(120));
+    min_frames_spin_->setToolTip(
+        app::tr("Ignores isolated dips shorter than this many consecutive flagged frames, so only sustained quality "
+                "drops are reported as weak segments."));
     connect(min_frames_spin_, &QSpinBox::valueChanged, this, [this] { edited(); });
-    form->addRow(app::tr("Shortest segment (frames):"), min_frames_spin_);
+    auto* min_frames_label = new QLabel(app::tr("Shortest segment (frames):"));
+    min_frames_label->setBuddy(min_frames_spin_);
+    min_frames_label->setToolTip(min_frames_spin_->toolTip());
+    form->addRow(min_frames_label, min_frames_spin_);
     merge_frames_spin_ = new QSpinBox;
     merge_frames_spin_->setRange(0, 1'000'000);
     merge_frames_spin_->setMinimumWidth(theme::scaled(120));
+    merge_frames_spin_->setToolTip(
+        app::tr("Merges two nearby weak segments into one when the gap between them is this many frames or fewer "
+                "(0 disables merging)."));
     connect(merge_frames_spin_, &QSpinBox::valueChanged, this, [this] { edited(); });
-    form->addRow(app::tr("Join segments up to this many frames apart:"), merge_frames_spin_);
+    auto* merge_frames_label = new QLabel(app::tr("Join segments up to this many frames apart:"));
+    merge_frames_label->setBuddy(merge_frames_spin_);
+    merge_frames_label->setToolTip(merge_frames_spin_->toolTip());
+    form->addRow(merge_frames_label, merge_frames_spin_);
     layout->addLayout(form);
 }
 

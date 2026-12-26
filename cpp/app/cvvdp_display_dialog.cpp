@@ -56,12 +56,24 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     intro->setWordWrap(true);
     form->addRow(intro);
 
+    const auto add_row = [form](const QString& text, QWidget* field, const QString& tip) {
+        auto* label = new QLabel(text);
+        label->setBuddy(field);
+        label->setToolTip(tip);
+        form->addRow(label, field);
+    };
+    const auto add_row_layout = [form](const QString& text, QLayout* field, const QString& tip) {
+        auto* label = new QLabel(text);
+        label->setToolTip(tip);
+        form->addRow(label, field);
+    };
+
     const bool own = own_preset_.has_value() && !own_preset_->empty();
     name_edit = new QLineEdit(QString::fromStdString(own_preset_.value_or("")));
     name_edit->setPlaceholderText(new_preset || !own_preset_ ? app::tr("Name for the new preset") : QString());
     name_edit->setToolTip(own ? app::tr("Edit the name and click Save preset to rename it.")
                               : app::tr("Enter a name and click Save as new preset to save this display."));
-    form->addRow(app::tr("Preset name:"), name_edit);
+    add_row(app::tr("Preset name:"), name_edit, name_edit->toolTip());
 
     width_spin = new QSpinBox;
     height_spin = new QSpinBox;
@@ -75,9 +87,9 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     resolution->addWidget(new QLabel("x"));
     resolution->addWidget(height_spin);
     resolution->addStretch(1);
-    form->addRow(app::tr("Resolution:"), resolution);
+    add_row_layout(app::tr("Resolution:"), resolution, width_spin->toolTip());
     diagonal_spin = spin(1, 1000, display.diagonal_inches, 1, app::tr(" in"), 1, app::tr("The screen's diagonal size."));
-    form->addRow(app::tr("Screen size:"), diagonal_spin);
+    add_row(app::tr("Screen size:"), diagonal_spin, diagonal_spin->toolTip());
     distance_spin = spin(0.05, 50, display.viewing_distance_m, 4, app::tr(" m"), 0.05,
                          app::tr("How far the viewer's eyes are from the screen. Closer makes small artifacts "
                                  "easier to see."));
@@ -87,26 +99,26 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     distance->addWidget(distance_spin);
     distance->addWidget(distance_note);
     distance->addStretch(1);
-    form->addRow(app::tr("Viewing distance:"), distance);
+    add_row_layout(app::tr("Viewing distance:"), distance, distance_spin->toolTip());
     peak_spin = spin(1, 10000, display.peak_luminance, 0, app::tr(" cd/m\xC2\xB2"), 50,
                      app::tr("The display's peak brightness (nits): about 200 for an office monitor, 600-1500 for an "
                              "HDR monitor, 1000-4000 for an HDR TV."));
-    form->addRow(app::tr("Peak brightness:"), peak_spin);
+    add_row(app::tr("Peak brightness:"), peak_spin, peak_spin->toolTip());
     contrast_spin = spin(1, 10'000'000, display.contrast, 0, " : 1", 100,
                          app::tr("Peak to black: about 1000:1 for a typical LCD, 1,000,000:1 for OLED or the official "
                                  "HDR displays."));
-    form->addRow(app::tr("Contrast:"), contrast_spin);
+    add_row(app::tr("Contrast:"), contrast_spin, contrast_spin->toolTip());
     ambient_spin = spin(0, 100'000, display.ambient_lux, 1, app::tr(" lux"), 10,
                         app::tr("Light falling on the screen: about 250 lux in an office, 50 in a lit living room, "
                                 "5-10 watching a film with the lights low, 0 in the dark."));
-    form->addRow(app::tr("Room light:"), ambient_spin);
+    add_row(app::tr("Room light:"), ambient_spin, ambient_spin->toolTip());
     reflectivity_spin = spin(0, 99.9, display.reflectivity * 100, 2, " %", 0.1,
                              app::tr("How much of the room light the screen reflects back at the viewer; 0.5% is the "
                                      "official models' value."));
-    form->addRow(app::tr("Screen reflectivity:"), reflectivity_spin);
+    add_row(app::tr("Screen reflectivity:"), reflectivity_spin, reflectivity_spin->toolTip());
     exposure_spin = spin(0.01, 100, display.exposure, 2, QString(), 0.1,
                          app::tr("Brightness multiplier for the pictures; 1 shows them as encoded."));
-    form->addRow(app::tr("Exposure:"), exposure_spin);
+    add_row(app::tr("Exposure:"), exposure_spin, exposure_spin->toolTip());
     hdr_check = new QCheckBox(app::tr("HDR display"));
     hdr_check->setChecked(display.hdr);
     hdr_check->setToolTip(app::tr("Models an HDR display (matching official HDR display models). Unchecked models an SDR display."));

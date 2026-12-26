@@ -352,8 +352,14 @@ QWidget* WorstFramesTab::build_conditions() {
     auto* title = title_label(app::tr("Conditions"));
     column->addWidget(title);
     auto* profile_row = new QHBoxLayout;
-    profile_row->addWidget(new QLabel(app::tr("Profile:")));
+    const QString profile_tip =
+        app::tr("Saved set of weak-segment thresholds and rules. Switch profiles to check different quality targets, "
+                "or edit the conditions below.");
+    auto* profile_label = new QLabel(app::tr("Profile:"));
+    profile_label->setToolTip(profile_tip);
+    profile_row->addWidget(profile_label);
     profile_combo_ = new QComboBox;
+    profile_combo_->setToolTip(profile_tip);
     connect(profile_combo_, &QComboBox::currentIndexChanged, this, [this] {
         if (!building_) {
             start_from_profile();
@@ -502,6 +508,7 @@ QWidget* WorstFramesTab::build_lists() {
     worst_head->addWidget(worst_title);
     worst_head->addStretch(1);
     count_combo_ = new QComboBox;
+    count_combo_->setToolTip(app::tr("Maximum number of lowest-scoring individual frames to list in this table."));
     for (const int count : worst_frame_counts) {
         count_combo_->addItem(ntr("{count} dip", "{count} dips", count), count);
     }

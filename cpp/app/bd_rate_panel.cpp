@@ -324,6 +324,9 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
     row->addWidget(warnings_button);
     row->addStretch(1);
     copy_button = new QPushButton(app::tr("Copy as markdown"));
+    copy_button->setToolTip(
+        app::tr("Copies the BD-rate results table as GitHub-flavored Markdown so you can paste it directly into "
+                "notes, forums, or GitHub."));
     connect(copy_button, &QPushButton::clicked, this, [this] { on_copy(); });
     row->addWidget(copy_button);
     root->addWidget(bar);
@@ -376,6 +379,7 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
     row->addWidget(sequence_label);
     metric_combo = new QComboBox;
     metric_combo->setAccessibleName(app::tr("Metric"));
+    metric_combo->setToolTip(app::tr("Selects which metric's rate-distortion curve to plot in the chart below."));
     fill_metric_combo();
     connect(metric_combo, &QComboBox::currentIndexChanged, this, [this] { refresh_chart(); });
     row->addWidget(metric_combo);

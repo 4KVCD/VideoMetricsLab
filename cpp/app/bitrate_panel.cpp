@@ -349,8 +349,15 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     view_choice->addWidget(new QLabel(app::tr("Plot view:")));
     auto* views = new QButtonGroup(this);
     frame_radio = new QRadioButton(app::tr("Frame based"));
+    frame_radio->setToolTip(
+        app::tr("Plots the exact encoded size of each individual video frame (useful for spotting I/P/B frame "
+                "spikes)."));
     second_radio = new QRadioButton(app::tr("Second based"));
+    second_radio->setToolTip(
+        app::tr("Plots average video bitrate per 1-second window (the standard view for comparing encoding bitrate "
+                "over time)."));
     gop_radio = new QRadioButton(app::tr("GOP based"));
+    gop_radio->setToolTip(app::tr("Plots average bitrate per Group of Pictures (from one keyframe to the next)."));
     second_radio->setChecked(true);
     int id = 0;
     for (QRadioButton* button : {frame_radio, second_radio, gop_radio}) {
@@ -377,6 +384,9 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
         }
     });
     adjust_start_checkbox = new QCheckBox(app::tr("Adjust stream start time to zero"));
+    adjust_start_checkbox->setToolTip(
+        app::tr("Shifts each video's timeline so its first frame starts at 0:00, aligning files whose containers "
+                "have non-zero start timestamps."));
     adjust_start_checkbox->setChecked(true);
     connect(adjust_start_checkbox, &QCheckBox::toggled, this, [this](bool /*checked*/) {
         refresh_plot();

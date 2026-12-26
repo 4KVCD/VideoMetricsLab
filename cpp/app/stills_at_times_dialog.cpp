@@ -94,7 +94,13 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     size_->setItemData(1, app::tr("Each frame at its video's own size, its black bars cropped as compared, not "
                                   "scaled to the other's."),
                        Qt::ToolTipRole);
-    form->addRow(app::tr("Size:"), size_);
+    size_->setToolTip(
+        app::tr("Choose whether to save frames cropped and scaled to match metric comparison, or each video at its "
+                "own native resolution."));
+    auto* size_label = new QLabel(app::tr("Size:"));
+    size_label->setBuddy(size_);
+    size_label->setToolTip(size_->toolTip());
+    form->addRow(size_label, size_);
     auto* folder_row = new QHBoxLayout;
     folder_ = new QLineEdit(QDir::toNativeSeparators(host.export_folder()));
     folder_->setObjectName(QStringLiteral("stillsFolder"));

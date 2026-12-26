@@ -434,6 +434,9 @@ QWidget* GraphPanel::build_action_bar() {
     FlowLayout* layout = bar->flow();
     // Imports a run file directly onto the graphs without adding a row to the Videos tab.
     auto* add_button = new QPushButton(app::tr("Import run file..."));
+    add_button->setToolTip(
+        app::tr("Loads a previously exported JSON or CSV results file onto the graphs without adding a row to the "
+                "Videos tab."));
     connect(add_button, &QPushButton::clicked, this, [this] { on_add_saved_run(); });
     layout->addWidget(add_button);
     layout->add_separator(theme::separator());

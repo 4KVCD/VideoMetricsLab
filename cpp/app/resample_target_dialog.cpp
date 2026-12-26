@@ -59,7 +59,13 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     auto* outer = new QVBoxLayout(body());
     auto* form = new QFormLayout;
     outer->addLayout(form);
-    form->addRow(app::tr("Downscale to (then scale back up):"), sizes_);
+    sizes_->setToolTip(
+        app::tr("Target resolution to downscale the reference to, then upscale back to its original size to measure "
+                "scaling quality loss."));
+    auto* sizes_label = new QLabel(app::tr("Downscale to (then scale back up):"));
+    sizes_label->setBuddy(sizes_);
+    sizes_label->setToolTip(sizes_->toolTip());
+    form->addRow(sizes_label, sizes_);
     form->addRow(app::tr("Width:"), width_);
     form->addRow(app::tr("Height:"), height_);
     // Retain layout space while hidden so toggling the warning does not shift controls below it.
@@ -79,7 +85,11 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     auto* black_bars_note = new QLabel(app::tr("With black bars cut, the height follows the picture without them."));
     black_bars_note->setWordWrap(true);
     form->addRow(black_bars_note);
-    form->addRow(app::tr("Scaling algorithm:"), scalers_);
+    scalers_->setToolTip(app::tr("Resampling filter used for both the downscale and upscale pass."));
+    auto* scalers_label = new QLabel(app::tr("Scaling algorithm:"));
+    scalers_label->setBuddy(scalers_);
+    scalers_label->setToolTip(scalers_->toolTip());
+    form->addRow(scalers_label, scalers_);
     ok_ = add_dialog_buttons(*this, outer);
 
     // Default to the second preset (or the first unadded preset wrapping around from it);

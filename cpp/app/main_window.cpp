@@ -1462,9 +1462,15 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(click_twice_, &ClickTwice::changed, this, [this] { show_footer_note(); });
     // Import a saved run file as a table row (locked during runs since it may change the reference).
     load_button_ = new QPushButton(app::tr("Import run file..."));
+    load_button_->setToolTip(
+        app::tr("Loads a previously exported JSON or CSV results file so you can view its scores and graphs "
+                "without recalculating."));
     connect(load_button_, &QPushButton::clicked, this, [this] { on_load_saved_run(); });
     // Save/open comparison list files (CLI --save-list / --list format; locked during runs).
     auto* comparison_button = new QPushButton(app::tr("Comparison file"));
+    comparison_button->setToolTip(
+        app::tr("Save the current reference, test videos, and metric choices to a comparison list file "
+                "(compatible with the CLI --list option), or open a saved one."));
     auto* comparison_menu = new QMenu(comparison_button);
     comparison_menu->addAction(app::tr("Save comparison..."), this, [this] { on_save_comparison(); });
     comparison_menu->addAction(app::tr("Open comparison..."), this, [this] { on_open_comparison(); });
@@ -1494,6 +1500,9 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     }
     connect(comparison_menu, &QMenu::aboutToShow, click_twice_, &ClickTwice::disarm);
     highlight_check_ = new QCheckBox(app::tr("Highlight best/worst scores"));
+    highlight_check_->setToolTip(
+        app::tr("Highlights the highest score in green and lowest score in red for each metric column when "
+                "comparing multiple test videos."));
     highlight_check_->setChecked(settings_.highlight_best_worst);
     connect(highlight_check_, &QCheckBox::toggled, this, [this](bool on) { on_highlight_toggled(on); });
     end->addWidget(highlight_check_);

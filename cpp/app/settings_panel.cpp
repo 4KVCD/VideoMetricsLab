@@ -642,6 +642,9 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     run_locked_.insert(run_locked_.end(), {delete_scope, delete_days, delete_from, delete_to, delete_button});
 
     use_cache = new QCheckBox(app::tr("Reuse a saved result when a video is added again"));
+    use_cache->setToolTip(
+        app::tr("Automatically loads previously saved scores when you add the same reference and test video again, "
+                "skipping recalculation."));
     bind(use_cache, &Settings::use_cache);
     saved_form->addRow("", use_cache);
     // Pointer to the remux-recognition checkbox now grouped under Storage > Extra video scans.
@@ -1002,6 +1005,9 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     theme::style(hint, "color: {muted};");
     defaults_layout->addWidget(hint);
     default_gpu = new QCheckBox(app::tr("Use GPU decoding"));
+    default_gpu->setToolTip(
+        app::tr("Enables hardware video decoding by default for newly added videos. Unsupported formats fall back to "
+                "CPU decoding automatically."));
     bind(default_gpu, &Settings::default_gpu_decode);
     defaults_layout->addWidget(default_gpu);
 
@@ -1227,9 +1233,11 @@ QGroupBox* SettingsPanel::build_window_box() {
     bind(video_names, &Settings::video_names);
     video_name_start = new QSpinBox;
     video_name_start->setRange(0, 200);
+    video_name_start->setToolTip(app::tr("Number of characters to keep from the beginning of each video filename."));
     bind(video_name_start, &Settings::video_name_start);
     video_name_end = new QSpinBox;
     video_name_end->setRange(0, 200);
+    video_name_end->setToolTip(app::tr("Number of characters to keep from the end of each video filename."));
     bind(video_name_end, &Settings::video_name_end);
     video_name_ends = new QWidget;
     auto* ends_row = new QHBoxLayout(video_name_ends);

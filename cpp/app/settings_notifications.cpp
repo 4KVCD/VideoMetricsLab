@@ -129,9 +129,14 @@ QGroupBox* SettingsPanel::build_notify_when_box() {
     notify_min_minutes->setRange(0, 24 * 60);
     notify_min_minutes->setSuffix(app::tr(" min"));
     notify_min_minutes->setSpecialValueText(app::tr("Every run"));
+    const QString min_minutes_tip =
+        app::tr("Skips notifications for quick runs shorter than this duration (0 notifies for every run).");
+    notify_min_minutes->setToolTip(min_minutes_tip);
     bind(notify_min_minutes, &Settings::notify_min_minutes);
     auto* length = new QHBoxLayout;
-    length->addWidget(new QLabel(app::tr("Only for runs of at least:")));
+    auto* length_label = new QLabel(app::tr("Only for runs of at least:"));
+    length_label->setToolTip(min_minutes_tip);
+    length->addWidget(length_label);
     length->addWidget(notify_min_minutes);
     length->addStretch(1);
     layout->addLayout(length);
@@ -365,6 +370,9 @@ QGroupBox* SettingsPanel::build_keys_box() {
     auto* box = new QGroupBox(app::tr("Keys"));
     auto* layout = new QVBoxLayout(box);
     secret_storage = new QComboBox;
+    secret_storage->setToolTip(
+        app::tr("Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the "
+                "plain-text settings file."));
     secret_storage->addItem(app::tr("Encrypted for this Windows user"), true);
     secret_storage->addItem(app::tr("As plain text in settings.json"), false);
     const bool can_encrypt = secrets_can_be_encrypted();
