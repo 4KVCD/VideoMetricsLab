@@ -201,6 +201,45 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
 // What each choice and each fact of the videos adds to the identity its comparison's folder is named by: one byte
 // changed, and every score saved that way is found no more. The requests above are older than most of these; the
 // ranges' are FrameRange.EachUnitKeepsItsSavedIdentity's. A new field adds a row, and changes no other.
+TEST(MetricCache, StoredScoresSurviveExecutionAndDerivedChangesOnly) {
+    test::SavedScores scores({"psnr"});
+    VmafOptions options;
+    const auto request = [&] {
+        return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, scores.result.source_info,
+                                scores.result.distorted_info);
+    };
+    scores.request = request();
+    scores.save("t.mp4");
+    const auto hit = [&] {
+        scores.request = request();
+        const auto read = scores.load("t.mp4");
+        return read && read->first.metric_results.has("psnr");
+    };
+    ASSERT_TRUE(hit());
+    options.n_threads = 4;
+    options.gpu_decode = false;
+    options.gpu_vendor = GpuVendor::amd;
+    options.vvc_on_gpu = true;
+    EXPECT_TRUE(hit());
+    options.range_seeks.source.emplace().landed = 240;
+    options.range_seeks.distorted.emplace().start = 1.5;
+    options.structural_beside = {"3ssim"};
+    options.vship_beside = {"cvvdp"};
+    options.cvvdp_beside.resize_to_display = !options.cvvdp_beside.resize_to_display;
+    options.test_lead_near = 4;
+    options.ssim_step = 7;
+    EXPECT_TRUE(hit());
+    options.crop_mode = CropMode::manual;
+    options.manual_source_crop = {2, 2, 0, 0};
+    EXPECT_FALSE(hit());
+    options.crop_mode = CropMode::automatic;
+    EXPECT_TRUE(hit());
+    options.scale_algorithm = "lanczos";
+    EXPECT_FALSE(hit());
+    options.scale_algorithm = std::string(default_scaler);
+    EXPECT_TRUE(hit());
+}
+
 TEST(MetricCache, ExecutionOptionsNeverChangeTheRecipeOrSampleIdentity) {
     const auto identity = [](const VmafOptions& options) {
         const auto request = analysis_request(options, {"psnr", "xpsnr", "3ssim", "hdr_ssim", "cvvdp"},

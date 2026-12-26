@@ -67,6 +67,14 @@ Task planning, job results and CLI descriptions exchange device capabilities thr
 
 Because runs snapshot row options at start, editing a row mid-run affects only the next run.
 
+### Cache identity
+
+Classify each new option before storing it. Check the on-disk hit and miss behavior in MetricCache as well as the serialized identity.
+
+- **Score inputs** change the comparison recipe (active crop, resolved leads, range, scaling, grain) or metric request (model, sampling coverage, display, score-affecting implementation).
+- **Execution settings** such as worker count, decoder vendor, GPU decode and VVC acceleration select how to produce the requested frames.
+- **Derived state** such as verified range seeks, approximate alignment hints, inactive crop values, internal SSIM cadence and attached side scorers is specific to an attempt. Only the resolved score inputs belong in the cache key.
+
 ### Attempt ownership
 
 1. The scheduler reserves work from requested keys. `PassSampling` keeps a full-rate input requirement distinct from each metric's exported samples. A CPU XPSNR lane needs every picture even when SSIM retains a longer interval.
