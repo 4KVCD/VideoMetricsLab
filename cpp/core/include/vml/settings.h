@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "vml/gpu_choices.h"
+#include "vml/device_choices.h"
 #include "vml/metrics.h"
 #include "vml/notifications.h"
 
@@ -87,11 +87,8 @@ struct Settings {
     bool default_compute_ssimulacra2 = true;
     bool default_compute_butteraugli = true;
     bool default_compute_cvvdp = true;
-    // Which metrics run on the GPU by default (default_<name>_on_gpu in the file).
-    GpuChoices default_on_gpu;
-    // Default Vship build for SSIMULACRA2, Butteraugli, and CVVDP
-    // ("vship-fast", "vship", "vship-hip", or "vship-cuda").
-    std::string default_vship_build = "vship-fast";
+    // What calculates each metric of new videos ("metric_devices" in the file).
+    DeviceChoices default_devices;
     // Default film-grain handling for videos with optional synthesis: "with",
     // "without", or "" to prompt when starting a run.
     std::string film_grain_default;
@@ -319,8 +316,8 @@ struct Settings {
     std::optional<std::filesystem::path> cache_dir_path() const;
     // Copies default FFmpeg/libvmaf metric toggles into `options` (excluding direct metrics).
     void take_default_metrics(VmafOptions& options) const;
-    // Copies default decode/compute routes (GPU decode, all per-metric gpu_routes,
-    // Vship build) into `options`.
+    // Copies GPU decoding and what calculates each metric into `options`; a Vship that this package does not have
+    // becomes the GPU's own.
     void take_default_routes(VmafOptions& options) const;
     // Default non-FFmpeg direct metrics (Vship and structural) enabled for new videos.
     std::set<std::string> default_extra_metrics() const;

@@ -1,3 +1,4 @@
+#include "../device_groups.h"
 #include "vml/libvmaf.h"
 
 #include <gtest/gtest.h>
@@ -377,10 +378,10 @@ TEST(Libvmaf, OnlyTheCpuMetricsTheGpuCalculatesAsLibvmafGoToIt) {
               (Keys{"psnr", "ssim", "xpsnr", "psnr_hvs"}));
     // Those set to the CPU stay there, MS-SSIM's keys together (kept_on_cpu_of).
     VmafOptions options;
-    options.on_gpu[RouteChoice::cambi] = false;
+    test::put(options.devices, "cambi", MetricDevice::cpu);
     EXPECT_EQ(gpu_metrics_of(metrics, {}, kept_on_cpu_of(metrics, options)), (Keys{"psnr", "ciede2000", "ms_ssim"}));
-    options.on_gpu[RouteChoice::ms_ssim] = false;
-    options.on_gpu[RouteChoice::psnr] = false;
+    test::put(options.devices, "ms_ssim", MetricDevice::cpu);
+    test::put(options.devices, "psnr", MetricDevice::cpu);
     EXPECT_EQ(kept_on_cpu_of(yuv, options), (Keys{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
     EXPECT_TRUE(gpu_metrics_of(yuv, {}, kept_on_cpu_of(yuv, options)).empty());
 }

@@ -106,11 +106,6 @@ struct VshipWish : SideWish {
     CvvdpSettings cvvdp;  // the display CVVDP models
 };
 
-// Request/output carrier for structural metrics (3-SSIM, HDR PU21) piggybacked onto a shared pass.
-struct StructuralWish : SideWish {
-    bool on_gpu = false;
-};
-
 // Shared parameters for all passes of a comparison run (crops, analysis size/depth,
 // frame count, decode plan, cancel token, engine placement, optional Vship piggyback).
 struct RunFrames {
@@ -127,7 +122,7 @@ struct RunFrames {
     const CancelToken& cancel;
     std::optional<EnginePlace> engine;
     VshipWish* vship = nullptr;  // what it asks of Vship beside VMAF/engine on the GPU, if anything
-    StructuralWish* structural = nullptr;  // what it asks of 3-SSIM/HDR beside the pass, if anything
+    SideWish* structural = nullptr;  // what it asks of 3-SSIM/HDR beside the pass, if anything
 
     // The same run for a part on a thread beside it, stopped by a token of its own (ScoresBeside).
     RunFrames with_cancel(const CancelToken& stop) const {

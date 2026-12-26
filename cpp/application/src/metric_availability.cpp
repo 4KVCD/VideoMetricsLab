@@ -16,7 +16,7 @@ std::optional<MetricUnavailable> metric_unavailable(std::string_view key, const 
         return MetricUnavailable{Why::needs_every_frame, {}};  // CVVDP is temporal and requires every frame.
     }
     if (is_vship_only(key)) {
-        if (!vship_usable(options.vship_build)) {
+        if (!vship_usable(options.devices.vship_build(key))) {
             return MetricUnavailable{Why::no_gpu, {}};
         }
     } else if (key == "vmaf_hdr") {

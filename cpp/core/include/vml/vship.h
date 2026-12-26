@@ -208,11 +208,14 @@ std::vector<VshipBuild> bundled_vship_builds();
 // True for Vulkan-based Vship builds (which can share GPU memory/ordinals with Vulkan decoders).
 inline bool vship_build_on_vulkan(VshipBuild build) { return build == VshipBuild::fast || build == VshipBuild::stock; }
 
+// The maker whose GPUs alone `build` can use, or GpuVendor::none for any that runs Vulkan.
+GpuVendor vship_build_vendor(VshipBuild build);
+
 // Display name of the compute API for `build` ("Vulkan", "HIP", or "CUDA").
 std::string vship_build_api(VshipBuild build);
 
-// Resolves Settings::default_vship_build, falling back to Vship-fast if not bundled.
-VshipBuild default_vship_build(std::string_view setting);
+// `choices`, with the GPU's own Vship (Vship-fast) for each metric given one that is not bundled.
+DeviceChoices with_bundled_vships(DeviceChoices choices);
 
 // Selected GPU and Vship build metadata.
 struct VshipDevice {

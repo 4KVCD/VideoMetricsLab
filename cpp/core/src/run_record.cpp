@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 
 #include "vml/scored_part.h"
 #include "vml/analysis_request.h"
@@ -16,6 +18,7 @@
 #include "vml/platform/system.h"
 #include "vml/result_json.h"
 #include "vml/results_summary.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
@@ -217,6 +220,30 @@ long long last_scored_frame(const ComparisonResult& result, long long first) {
     return last.value_or(first + result.compared_frame_count - 1);
 }
 
+// Adds which Vship was chosen for each of `keys` that Vship scores, and for all of them together ("mixed" where they
+// differ): as chosen, and as used, where another took its place.
+void add_vship_versions(Json& calculated_on, const std::vector<std::string>& keys, const DeviceChoices& devices) {
+    Json versions = Json::object();
+    std::set<std::string_view> asked;
+    std::set<std::string_view> in_use;
+    for (const std::string& key : keys) {
+        if (is_vship_metric(key) && devices.on_gpu(key)) {
+            const VshipBuild build = devices.vship_build(key);
+            versions[key] = vship_build_value(vship_build_in_use(build));
+            asked.insert(vship_build_value(build));
+            in_use.insert(vship_build_value(vship_build_in_use(build)));
+        }
+    }
+    const auto together = [](const std::set<std::string_view>& values) {
+        return values.empty()       ? vship_build_value(VshipBuild::fast)
+               : values.size() == 1 ? *values.begin()
+                                    : std::string_view("mixed");
+    };
+    calculated_on["vship"] = together(asked);
+    calculated_on["vship_in_use"] = together(in_use);
+    calculated_on["vship_versions"] = std::move(versions);
+}
+
 Json settings_json(const VideoSettings& settings, const ComparisonResult* result, const std::string& cvvdp_display) {
     const VmafOptions& options = settings.options;
     Json json{{"metrics", settings.metrics}};
@@ -286,15 +313,13 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
         perceptual[key] = device_text(backend);
     }
     Json calculated_on = Json::object();
-    for (const GpuRoute& route : gpu_routes) {
-        if (settings.metric_backends.contains(std::string(route.name))) {
-            continue;  // SSIMULACRA2 and Butteraugli: under "perceptual"
+    for (const std::string_view key : metrics_with_a_device()) {
+        if (!is_vship_metric(key)) {  // SSIMULACRA2, Butteraugli and CVVDP: under "perceptual"
+            calculated_on[std::string(key)] = options.devices.on_gpu(key) ? "gpu" : "cpu";
         }
-        calculated_on[std::string(route.name)] = options.on_gpu[route.choice] ? "gpu" : "cpu";
     }
     calculated_on["perceptual"] = std::move(perceptual);
-    calculated_on["vship"] = vship_build_value(options.vship_build);
-    calculated_on["vship_in_use"] = vship_build_value(vship_build_in_use(options.vship_build));
+    add_vship_versions(calculated_on, settings.metrics, options.devices);
     calculated_on["libvmaf_threads"] = options.n_threads;
     json["calculated_on"] = std::move(calculated_on);
     return json;

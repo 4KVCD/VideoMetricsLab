@@ -21,6 +21,7 @@
 #include "remembered_videos.h"
 #include "settings_panel.h"
 #include "test_window.h"
+#include "../device_groups.h"
 #include "vml/comparison_run.h"
 #include "vml/metrics.h"
 #include "vml/settings.h"
@@ -93,7 +94,7 @@ protected:
             }
         }
         data.extra_metric_keys.clear();
-        data.options.on_gpu[RouteChoice::vmaf] = false;
+        test::put(data.options.devices, "vmaf", MetricDevice::cpu);
         data.options.gpu_decode = false;
         window_->videos_->set_checked(row, true);
         window_->fake_run_ = FakeRun::endless;

@@ -54,6 +54,7 @@
 #include "vml/temp_files.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace {
 
@@ -264,11 +265,17 @@ int main(int argc, char** argv) {
                        settings.light_look + ", " + settings.dark_look + ")");
     // Pre-warm GPU capability probes in the background so driver initialization
     // finishes before the user starts a run (runs wait via MainWindow::wait_for_gpu_checks).
-    (void)QtConcurrent::run(
-        [build = default_vship_build(settings.default_vship_build)] { detect_vship_device(build, gpu_probes_token()); });
+    (void)QtConcurrent::run([devices = with_bundled_vships(settings.default_devices)] {
+        std::set<VshipBuild> builds;  // One after another: a process loads one Vship at a time.
+        for (const std::string_view key : metrics_with_a_device()) {
+            if (is_vship_metric(key) && builds.insert(devices.vship_build(key)).second) {
+                detect_vship_device(devices.vship_build(key), gpu_probes_token());
+            }
+        }
+    });
     (void)QtConcurrent::run([] { gpu_vmaf_backend(gpu_probes_token()); });
     (void)QtConcurrent::run([] { small_integrated_gpu(gpu_probes_token()); });  // Determines GPU concurrency limit.
-    if (settings.default_compute_vmaf_v1 && settings.default_on_gpu[RouteChoice::vmaf]) {
+    if (settings.default_compute_vmaf_v1 && settings.default_devices.on_gpu("vmaf_v1")) {
         (void)QtConcurrent::run([] { v1_available(gpu_probes_token()); });
     }
 

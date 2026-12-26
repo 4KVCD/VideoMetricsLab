@@ -5,7 +5,8 @@
 #include <cstddef>
 #include <string_view>
 
-#include "vml/options.h"
+#include "vml/device_choices.h"
+#include "vml/video.h"
 
 namespace vml {
 

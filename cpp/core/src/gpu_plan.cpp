@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <string>
 
+#include "vml/append.h"
 #include "vml/chroma_vmaf.h"
 
 namespace vml {
@@ -76,11 +77,21 @@ void visit_plan(Visit& field, Plan& plan) {
                              vship_device_from(j.at("device")).value(),
                              CvvdpSettings::from_parameters(j.at("cvvdp"))};
         });
-    field.optional(
+    field.custom(
         "structural", plan.structural,
-        [](const StructuralPart& s) { return nlohmann::json{{"keys", s.keys}, {"on_gpu", s.on_gpu}}; },
-        [](const nlohmann::json& j) {
-            return StructuralPart{j.at("keys").get<std::vector<std::string>>(), j.at("on_gpu").get<bool>()};
+        [](const std::vector<StructuralPart>& parts) {
+            nlohmann::json list = nlohmann::json::array();
+            for (const StructuralPart& part : parts) {
+                list.push_back({{"keys", part.keys}, {"on_gpu", part.on_gpu}});
+            }
+            return list;
+        },
+        [](const nlohmann::json& list) {
+            std::vector<StructuralPart> parts;
+            for (const nlohmann::json& part : list) {
+                parts.push_back({part.at("keys").get<std::vector<std::string>>(), part.at("on_gpu").get<bool>()});
+            }
+            return parts;
         });
 }
 
@@ -90,6 +101,14 @@ std::vector<std::string> plan_keys(const GpuPlan& plan) {
     std::vector<std::string> keys;
     for (const auto& [key, model] : plan.models) {
         keys.push_back(key);
+    }
+    return keys;
+}
+
+std::vector<std::string> structural_keys(const GpuPlan& plan) {
+    std::vector<std::string> keys;
+    for (const StructuralPart& part : plan.structural) {
+        append(keys, part.keys);
     }
     return keys;
 }

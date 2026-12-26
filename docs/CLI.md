@@ -117,12 +117,10 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 
 | Option | Meaning |
 | --- | --- |
-| `--cpu` | Run every CPU-capable metric on the CPU (CVVDP remains GPU-only). |
-| `--vmaf-on gpu\|cpu` | Compute device for VMAF v0.6.1, VMAF NEG, and VMAF v1. |
-| `--cambi-on`, `--ciede2000-on`, `--ms-ssim-on gpu\|cpu` | Independent compute device for CAMBI, CIEDE2000, and MS-SSIM (including MS-SSIM YUV). |
-| `--structural-on gpu\|cpu` | Compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR MS-SSIM together. Not moved by `--vmaf-on`; `--cpu` overrules it. |
-| `--ssimulacra2-on`, `--butteraugli-on gpu\|cpu` | Compute device for SSIMULACRA2 and Butteraugli. Not moved by `--vmaf-on`; `--cpu` overrules it. The GPU's and the CPU's scores differ slightly and are saved apart. |
-| `--vship vship-fast\|vship\|vship-hip\|vship-cuda` | Vship backend for SSIMULACRA2, Butteraugli, and CVVDP (`vship-fast` is default; stock Vship backends share scores cached separately from `vship-fast`). |
+| `--cpu` | Run every metric without an option of its own below on the CPU (CVVDP remains GPU-only). |
+| `--<metric>-on gpu\|cpu` | Compute device for one metric, named by its key: `--vmaf-on`, `--vmaf-neg-on`, `--vmaf-v1-on`, `--vmaf-hdr-on`, `--vmaf-yuv-on` (its U and V), `--psnr-on`, `--psnr-yuv-on`, `--psnr-yuv-mse-on`, `--ssim-on`, `--ssim-yuv-on`, `--ms-ssim-on`, `--ms-ssim-yuv-on`, `--xpsnr-on`, `--psnr-hvs-on`, `--cambi-on`, `--ciede2000-on`, `--3ssim-on`, `--hdr-psnr-on`, `--hdr-ssim-on`, `--hdr-ms-ssim-on`. Without its own option, a YUV version follows the option of its plain metric, and all of these but the last four follow `--vmaf-on`. A metric's own option overrules `--cpu`. |
+| `--ssimulacra2-on`, `--butteraugli-on gpu\|cpu\|vship\|vship-hip\|vship-cuda`, `--cvvdp-on gpu\|vship\|vship-hip\|vship-cuda` | What calculates SSIMULACRA2, Butteraugli, and CVVDP: `gpu` is Vship-fast (default); `vship` (Vulkan), `vship-hip` (AMD), and `vship-cuda` (NVIDIA) are the original Vship. The CPU, the original Vship, and Vship-fast give slightly different scores, saved apart. |
+| `--vship vship-fast\|vship\|vship-hip\|vship-cuda` | The Vship for each of those three that is not on the CPU and has no option of its own. |
 | `--vship-pass one\|each` | Run Vship metrics in `one` combined pass or `each` in its own pass (default: `each`). |
 | `--more-gpu-at-once on\|off` | Double GPU concurrency budget (beneficial only on high-end GPUs with ample VRAM; ignored on integrated GPUs). |
 | `--no-gpu-decode` | Decode all videos on the CPU (including VVC). |

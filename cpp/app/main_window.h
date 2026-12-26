@@ -402,7 +402,7 @@ private:
     // ------------------------------------------------------------------ Metrics
     std::shared_ptr<const RunFacts> saved_facts(const RowData& row_data, const ComparisonResult& shown) const;
     void apply_metric_visibility();
-    void show_metric_route_rows();
+    void show_device_rows();
     void show_metrics_panel(const QPoint& top_left, std::optional<QPoint> top_right = std::nullopt,
                             QWidget* anchor = nullptr);
     void on_metrics_shown_changed(const std::set<std::string>& shown);

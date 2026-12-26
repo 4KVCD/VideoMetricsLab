@@ -59,14 +59,18 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
     return std::nullopt;
 }
 
-// Returns true if `metric_keys` includes SSIMULACRA2 or Butteraugli configured for GPU
-// (default when unspecified), which fall back to CPU if no GPU Vship device is available.
-bool vship_or_cpu_on_gpu(const std::vector<std::string>& metric_keys, const MetricBackends& metric_backends) {
-    return std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
+// The Vship versions that `metric_keys` need: those of the metrics Vship scores, but where the CPU was chosen (the GPU
+// when unspecified).
+std::set<VshipBuild> vship_builds_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
+                                      const MetricBackends& metric_backends) {
+    std::set<VshipBuild> builds;
+    for (const std::string& key : metric_keys) {
         const auto chosen = metric_backends.find(key);
-        return is_vship_or_cpu(key) &&
-               (chosen == metric_backends.end() || chosen->second != Device::cpu);
-    });
+        if (is_vship_metric(key) && (chosen == metric_backends.end() || chosen->second != Device::cpu)) {
+            builds.insert(options.devices.vship_build(key));
+        }
+    }
+    return builds;
 }
 
 }  // namespace job_parts
@@ -78,19 +82,26 @@ namespace {
 // Routing predicate for metrics that can run on the Vulkan engine (cpu_plan, hdr_plan):
 // CAMBI, CIEDE2000, and MS-SSIM when enabled on GPU and not refused by the engine
 // (e.g., CAMBI on lower-bit-depth or upscaled encodes), plus VMAF YUV chroma and HDR VMAF
-// features when VMAF runs on Vulkan (`vmaf_on_vulkan`) and `chroma_on_gpu` allows it.
+// features unless VMAF fell back to the CPU (`vmaf_fell_back`), and where `chroma_on_gpu` allows it.
 struct TaskRoutes {
     const VmafOptions& options;
     bool engine = false;
-    bool vmaf_on_vulkan = false;
+    bool vmaf_fell_back = false;
     bool chroma_on_gpu = false;
     const std::vector<std::string>& engine_refused;
 
     bool on_vulkan(std::string_view key) const {
-        if (vulkan_engine_supports(key)) {
-            return engine && options.on_gpu_chosen(key) && !contains(engine_refused, key);
-        }
-        return vmaf_on_vulkan;
+        const bool refused = vulkan_engine_supports(key) ? contains(engine_refused, key)
+                             : is_chroma_vmaf(key)       ? vmaf_fell_back || !chroma_on_gpu
+                                                         : vmaf_fell_back;
+        return engine && options.devices.on_gpu(key) && !refused;
+    }
+
+    // Whether HDR VMAF or VMAF YUV's U and V, which a CPU task can hold, are on the GPU among `keys`.
+    bool vmaf_features_on_vulkan(const std::vector<std::string>& keys) const {
+        return std::ranges::any_of(keys, [this](const std::string& key) {
+            return (key == "vmaf_hdr" || is_chroma_vmaf(key)) && on_vulkan(key);
+        });
     }
 };
 
@@ -121,7 +132,7 @@ std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
         return key;  // Only called for CPU task keys; GPU tasks score VMAF on GPU.
     }
     if (is_chroma_vmaf(key)) {
-        return routes.on_vulkan(key) && routes.chroma_on_gpu ? "" : "vmaf_yuv";
+        return routes.on_vulkan(key) ? "" : "vmaf_yuv";
     }
     // Keep CPU MS-SSIM in the main CPU task: libvmaf's helper threads parallelize pairs
     // (cpu_threads), and splitting it out would require an extra decode pass.
@@ -172,7 +183,7 @@ HeavySplit split_heavy_units(const std::vector<std::string>& keys, const TaskRou
 
 bool plan_asks_vulkan_engine(const VmafOptions& options, const std::vector<std::string>& metric_keys) {
     return std::any_of(metric_keys.begin(), metric_keys.end(), [&options](const std::string& key) {
-        return follows_vulkan_engine(key) && options.on_gpu_chosen(key);
+        return follows_vulkan_engine(key) && options.devices.on_gpu(key);
     });
 }
 
@@ -199,13 +210,15 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
     if (plan_asks_vulkan_engine(options, metric_keys)) {
         answers.engine = engine_place(gpu_probes_token());
     }
-    if (vship_or_cpu_on_gpu(metric_keys, metric_backends)) {
-        const std::optional<VshipDevice> device =
-            detect_vship_device(options.vship_build, gpu_probes_token()).first;
-        answers.vship = device.has_value();
-        const bool vulkan_host = (options.on_gpu[RouteChoice::vmaf] && has_vmaf_model_key(metric_keys)) ||
-                                 plan_asks_vulkan_engine(options, metric_keys);
-        if (device && takes_two_libraries(*device) && vulkan_host) {
+    const bool vulkan_host = plan_asks_vulkan_engine(options, metric_keys) ||
+                             std::ranges::any_of(metric_keys, [&options](const std::string& key) {
+                                 return is_vmaf_model_key(key) && options.devices.on_gpu(key);
+                             });
+    for (const VshipBuild build : vship_builds_for(options, metric_keys, metric_backends)) {
+        const std::optional<VshipDevice> device = detect_vship_device(build, gpu_probes_token()).first;
+        if (!device) {
+            answers.vship_missing.insert(build);
+        } else if (build == VshipBuild::fast && takes_two_libraries(*device) && vulkan_host) {
             answers.vship_beside = engine_place(gpu_probes_token()).on_engine;
             const GpuDecoder* maker = decoder_of_vendor(device->vendor.value_or(GpuVendor::none));
             answers.shares_when_serial = maker && maker->shares_when_serial;
@@ -288,66 +301,95 @@ PlanContext context_of(const PlanInputs& inputs, const std::vector<std::string>&
 }
 
 struct DirectTasks {
-    MetricTask vship{TaskKind::vship_gpu, {}};
+    std::vector<MetricTask> vship;  // one for each version, as one process loads one Vship
     MetricTask direct_cpu{TaskKind::direct_builtin, {}};
-    MetricTask structural{TaskKind::direct_builtin, {}};
+    std::vector<MetricTask> structural;  // those on the GPU, then those on the CPU
 };
 
 // Splits perceptual metrics into GPU Vship, slow CPU perceptual (SSIMULACRA2/Butteraugli, kept
 // separate), and structural metrics (3-SSIM/HDR PU21, eligible to share a decode pass).
 DirectTasks place_direct_metrics(const PlanInputs& inputs, const std::vector<std::string>& keys,
                                  const PlanContext& context) {
-    const bool structural_on_gpu = inputs.options.on_gpu[RouteChoice::structural] && context.engine;
     DirectTasks out;
+    MetricTask structural_gpu{TaskKind::direct_builtin, {}};
+    MetricTask structural_cpu{TaskKind::direct_builtin, {}};
+    const auto vship_task = [&out](VshipBuild build) -> MetricTask& {
+        const auto same = std::ranges::find(out.vship, build, &MetricTask::vship_build);
+        if (same != out.vship.end()) {
+            return *same;
+        }
+        MetricTask& task = out.vship.emplace_back(TaskKind::vship_gpu);
+        task.vship_build = build;
+        return task;
+    };
     for (const std::string& key : keys) {
         if (!is_direct_metric(key)) {
             continue;
         }
-        if (scorer_of(key) == MetricScorer::structural) {
-            if (structural_on_gpu) {
-                out.structural.gpu_planned.push_back(key);
-            }
-            out.structural.metric_keys.push_back(key);
+        if (is_structural(key)) {
+            const bool on_gpu = context.engine && inputs.options.devices.on_gpu(key);
+            (on_gpu ? structural_gpu : structural_cpu).metric_keys.push_back(key);
             continue;
         }
         const auto chosen = inputs.metric_backends.find(key);
         const bool cpu = is_vship_or_cpu(key) && chosen != inputs.metric_backends.end() &&
                          chosen->second == Device::cpu;
-        (cpu ? out.direct_cpu : out.vship).metric_keys.push_back(key);
+        (cpu ? out.direct_cpu : vship_task(inputs.options.devices.vship_build(key))).metric_keys.push_back(key);
     }
-    out.direct_cpu.heavy_cpu = !out.direct_cpu.metric_keys.empty();
-    out.structural.heavy_cpu = !out.structural.metric_keys.empty() && !structural_on_gpu;
-    out.vship.heavy_cpu =
-        !inputs.gpu.vship && std::any_of(out.vship.metric_keys.begin(), out.vship.metric_keys.end(), is_vship_or_cpu);
+    out.direct_cpu.heavy_cpu = true;
+    structural_gpu.gpu_planned = structural_gpu.metric_keys;
+    structural_cpu.heavy_cpu = true;
+    for (MetricTask* task : {&structural_gpu, &structural_cpu}) {
+        if (!task->metric_keys.empty()) {
+            out.structural.push_back(std::move(*task));
+        }
+    }
+    for (MetricTask& task : out.vship) {
+        task.heavy_cpu = inputs.gpu.vship_missing.contains(task.vship_build) &&
+                         std::ranges::any_of(task.metric_keys, is_vship_or_cpu);
+    }
     return out;
 }
 
+struct VmafTasks {
+    MetricTask ffmpeg{TaskKind::ffmpeg, {}};
+    MetricTask gpu{TaskKind::gpu_vmaf, {}};
+    // The VMAF models set to the CPU. They are in no task yet, so that where the other metrics go does not depend on
+    // them (add_cpu_models).
+    std::vector<std::string> cpu_models;
+};
+
 // Partitions non-perceptual metrics into an FFmpeg/CPU task and a GPU VMAF task using
 // scores_on_gpu(), recording fallback notes for any GPU checks that failed.
-std::pair<MetricTask, MetricTask> place_vmaf_family(const PlanInputs& inputs, const std::vector<std::string>& keys,
-                                                    const PlanContext& context) {
+VmafTasks place_vmaf_family(const PlanInputs& inputs, const std::vector<std::string>& keys,
+                            const PlanContext& context) {
     const VmafOptions& options = inputs.options;
+    const auto offered = [&](const char* key) {
+        return contains(inputs.metric_keys, key) && options.devices.on_gpu(key);
+    };
     GpuModels on_gpu;
     std::vector<std::pair<std::string, std::string>> check_failures;  // (metric key, failure reason)
     if (has_vmaf_model_key(keys)) {
         // GPU probes have already completed before planning; use the non-run probe token.
-        on_gpu = scores_on_gpu(contains(inputs.metric_keys, "vmaf"), contains(inputs.metric_keys, "vmaf_neg"),
-                               options.model, options.on_gpu[RouteChoice::vmaf], context.depth, context.size,
-                               gpu_probes_token(), contains(inputs.metric_keys, "vmaf_v1"), options.model_v1,
-                               &check_failures, inputs.gpu.vmaf ? &*inputs.gpu.vmaf : nullptr);
+        on_gpu = scores_on_gpu(offered("vmaf"), offered("vmaf_neg"), options.model, context.depth, context.size,
+                               gpu_probes_token(), offered("vmaf_v1"), options.model_v1, &check_failures,
+                               inputs.gpu.vmaf ? &*inputs.gpu.vmaf : nullptr);
     }
-    MetricTask ffmpeg{TaskKind::ffmpeg, {}};
-    ffmpeg.fallbacks = fallback_notes(check_failures, keys);
-    MetricTask gpu{TaskKind::gpu_vmaf, {}};
+    VmafTasks tasks;
+    tasks.ffmpeg.fallbacks = fallback_notes(check_failures, keys);
     for (const std::string& key : keys) {
         if (is_direct_metric(key)) {
             continue;  // Handled by place_direct_metrics().
         }
         const bool scored_on_gpu = std::any_of(on_gpu.begin(), on_gpu.end(),
                                                [&key](const auto& model) { return model.first == key; });
-        (scored_on_gpu ? gpu : ffmpeg).metric_keys.push_back(key);
+        const bool set_to_cpu = is_vmaf_model_key(key) && !options.devices.on_gpu(key);
+        (scored_on_gpu ? tasks.gpu.metric_keys
+         : set_to_cpu  ? tasks.cpu_models
+                       : tasks.ffmpeg.metric_keys)
+            .push_back(key);
     }
-    return {std::move(ffmpeg), std::move(gpu)};
+    return tasks;
 }
 
 // Extracts GPU-eligible CPU-family metrics (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM YUV) from
@@ -364,7 +406,7 @@ std::pair<MetricTask, std::vector<std::string>> take_engine_lane(const PlanInput
         std::vector<std::string> candidates;
         std::copy_if(
             ffmpeg.metric_keys.begin(), ffmpeg.metric_keys.end(), std::back_inserter(candidates),
-            [&options](const std::string& key) { return vulkan_engine_supports(key) && options.on_gpu_chosen(key); });
+            [&options](const std::string& key) { return vulkan_engine_supports(key) && options.devices.on_gpu(key); });
         if (!candidates.empty()) {
             const std::optional<std::pair<int, int>> at =
                 context.size ? context.size : planned_size(inputs.source, inputs.test, options);
@@ -431,13 +473,12 @@ struct HeavyTasks {
     std::vector<MetricTask> apart;
 };
 
-HeavyTasks split_heavy(std::vector<std::string>& task_keys, const TaskRoutes& routes, bool vmaf_on_cpu) {
+HeavyTasks split_heavy(std::vector<std::string>& task_keys, const TaskRoutes& routes) {
     HeavySplit parts = split_heavy_units(task_keys, routes);
     task_keys = std::move(parts.kept);
     HeavyTasks split{parts.kept_heavy, {}};
     for (std::vector<std::string>& part : parts.apart) {
         MetricTask task{TaskKind::ffmpeg, std::move(part)};
-        task.vmaf_on_cpu = vmaf_on_cpu;
         task.heavy_cpu = true;
         split.apart.push_back(std::move(task));
     }
@@ -445,9 +486,9 @@ HeavyTasks split_heavy(std::vector<std::string>& task_keys, const TaskRoutes& ro
 }
 
 // Marks VMAF YUV U and V in `task.gpu_planned` when the Vulkan engine will score them.
-void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bool vmaf_on_vulkan, bool chroma_on_gpu) {
+void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, const TaskRoutes& routes) {
     for (const char* key : {vmaf_u_key, vmaf_v_key}) {
-        if (vmaf_on_vulkan && chroma_on_gpu && contains(task_keys, key)) {
+        if (contains(task_keys, key) && routes.on_vulkan(key)) {
             task.gpu_planned.emplace_back(key);
         }
     }
@@ -456,8 +497,7 @@ void plan_chroma(MetricTask& task, const std::vector<std::string>& task_keys, bo
 // Assembles non-empty tasks in queue priority order. On the GPU queue, tasks are ordered:
 // VMAF, Vship, then engine lane (Scheduler::take_next still prefers tasks that fit capacity).
 std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from_ffmpeg, MetricTask gpu,
-                                 MetricTask vship, MetricTask engines, MetricTask direct_cpu,
-                                 MetricTask structural) {
+                                 MetricTask engines, DirectTasks direct) {
     std::vector<MetricTask> tasks;
     const auto add = [&tasks](MetricTask& task) {
         if (!task.metric_keys.empty()) {
@@ -467,11 +507,30 @@ std::vector<MetricTask> assemble(MetricTask ffmpeg, std::vector<MetricTask> from
     add(ffmpeg);
     std::for_each(from_ffmpeg.begin(), from_ffmpeg.end(), add);
     add(gpu);
-    add(vship);
+    std::ranges::for_each(direct.vship, add);
     add(engines);
-    add(direct_cpu);
-    add(structural);
+    add(direct.direct_cpu);
+    std::ranges::for_each(direct.structural, add);
     return tasks;
+}
+
+// Adds the VMAF models set to the CPU to the CPU's task, or, where that task has metrics on the GPU, plans each as a
+// task of its own: in it, they would hold the GPU for as long as they take.
+void add_cpu_models(const std::vector<std::string>& models, const std::vector<std::string>& keys,
+                    const TaskRoutes& routes, MetricTask& ffmpeg, std::vector<MetricTask>& apart) {
+    if (routes.vmaf_features_on_vulkan(ffmpeg.metric_keys)) {
+        for (const std::string& model : models) {
+            MetricTask task{TaskKind::ffmpeg, {model}};
+            task.heavy_cpu = true;
+            apart.push_back(std::move(task));
+        }
+        return;
+    }
+    std::vector<std::string> all;
+    std::ranges::copy_if(keys, std::back_inserter(all), [&](const std::string& key) {  // Preserve registry order.
+        return contains(ffmpeg.metric_keys, key) || contains(models, key);
+    });
+    ffmpeg.metric_keys = std::move(all);
 }
 
 }  // namespace
@@ -481,14 +540,16 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // requested set so partial re-runs route identically and produce matching scores.
     const std::vector<std::string> keys = keys_to_calculate(inputs);
     const PlanContext context = context_of(inputs, keys);
-    auto [vship, direct_cpu, structural] = place_direct_metrics(inputs, keys, context);
-    auto [ffmpeg, gpu] = place_vmaf_family(inputs, keys, context);
-    // Keep VMAF YUV U/V and HDR VMAF on CPU whenever VMAF itself is routed to CPU.
-    const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);
+    DirectTasks direct = place_direct_metrics(inputs, keys, context);
+    auto [ffmpeg, gpu, cpu_models] = place_vmaf_family(inputs, keys, context);
+    // Keep VMAF YUV U/V and HDR VMAF on the CPU too where a VMAF model set to the GPU fell back to it.
+    const bool vmaf_fell_back = has_vmaf_model_key(ffmpeg.metric_keys);
     auto [engines, engine_refused] = take_engine_lane(inputs, context, ffmpeg);
-    // When HDR VMAF runs on GPU without main VMAF, keep Vulkan engine metrics in the same pass
-    // (score_hdr_beside) so both videos are decoded once.
-    if (gpu.metric_keys.empty() && !vmaf_on_cpu && contains(ffmpeg.metric_keys, "vmaf_hdr") &&
+    const TaskRoutes routes{inputs.options, context.engine, vmaf_fell_back, context.chroma_on_gpu, engine_refused};
+    // When HDR VMAF runs without main VMAF, keep Vulkan engine metrics in the same pass
+    // (score_hdr_beside) so both videos are decoded once. Not if the CPU's VMAF models are to join that pass.
+    if (gpu.metric_keys.empty() && !vmaf_fell_back && contains(ffmpeg.metric_keys, "vmaf_hdr") &&
+        (cpu_models.empty() || routes.vmaf_features_on_vulkan(ffmpeg.metric_keys)) &&
         !engines.metric_keys.empty() && inputs.share_decode &&
         (inputs.options.n_subsample == 1 || !contains(engines.metric_keys, "xpsnr"))) {
         std::vector<std::string> merged;
@@ -502,11 +563,11 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         engines.metric_keys.clear();
         engines.gpu_planned.clear();
     }
-    // Keep at most one heavy CPU-routed metric per FFmpeg task, splitting any additional ones
-    // into their own tasks. VMAF YUV U/V and HDR VMAF follow VMAF's CPU/GPU placement;
-    // CAMBI, CIEDE2000, and MS-SSIM follow their own GPU settings (TaskRoutes).
-    const bool vmaf_on_vulkan = inputs.options.on_gpu[RouteChoice::vmaf] && context.engine && !vmaf_on_cpu;
-    const TaskRoutes routes{inputs.options, context.engine, vmaf_on_vulkan, context.chroma_on_gpu, engine_refused};
+    // Beside GPU VMAF, the CPU's models come in only once its pass has taken the fast metrics along.
+    std::vector<MetricTask> models_apart;
+    if (gpu.metric_keys.empty()) {
+        add_cpu_models(std::exchange(cpu_models, {}), keys, routes, ffmpeg, models_apart);
+    }
     // PSNR reuses XPSNR's squared errors. Only combine light luma metrics at
     // full rate. Expensive CPU metrics must keep their original sample step.
     bool separate_xpsnr = false;
@@ -520,26 +581,36 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         }
     }
     share_decode_beside(inputs, keys, routes, ffmpeg, gpu);
-    ffmpeg.vmaf_on_cpu = vmaf_on_cpu;
-    HeavyTasks from_ffmpeg = split_heavy(ffmpeg.metric_keys, routes, vmaf_on_cpu);
+    if (!cpu_models.empty()) {
+        if (inputs.options.n_subsample > 1 && std::erase(ffmpeg.metric_keys, "xpsnr") > 0) {
+            separate_xpsnr = true;  // It scores every frame, and the models would with it.
+        }
+        add_cpu_models(cpu_models, keys, routes, ffmpeg, models_apart);
+    }
+    // Keep at most one heavy CPU-routed metric per FFmpeg task, splitting any additional ones into their own tasks.
+    HeavyTasks from_ffmpeg = split_heavy(ffmpeg.metric_keys, routes);
+    append(from_ffmpeg.apart, models_apart);
     if (separate_xpsnr) {
         from_ffmpeg.apart.push_back(MetricTask{TaskKind::ffmpeg, {"xpsnr"}});
     }
     ffmpeg.heavy_cpu = from_ffmpeg.kept_heavy;
-    if (context.engine && inputs.options.on_gpu[RouteChoice::vmaf] && contains(ffmpeg.metric_keys, "vmaf_hdr")) {
-        ffmpeg.reserve_hdr = true;
-    }
-    plan_chroma(ffmpeg, ffmpeg.metric_keys, vmaf_on_vulkan, context.chroma_on_gpu);
-    plan_chroma(gpu, gpu.beside_vmaf, vmaf_on_vulkan, context.chroma_on_gpu);
+    ffmpeg.reserve_hdr = contains(ffmpeg.metric_keys, "vmaf_hdr") && routes.on_vulkan("vmaf_hdr");
+    plan_chroma(ffmpeg, ffmpeg.metric_keys, routes);
+    plan_chroma(gpu, gpu.beside_vmaf, routes);
     // Allow GPU VMAF, Vulkan engine lane, HDR VMAF, or a light CPU pass to host Vship, Vulkan
     // engine, and structural metrics in one decode pass (governed by MetricDefinition::decode_sharing).
     const auto all_share = [depth = context.depth](const std::vector<std::string>& metric_keys) {
         return !metric_keys.empty() &&
                std::ranges::all_of(metric_keys, [depth](const std::string& key) { return can_share_decode(key, depth); });
     };
-    const bool vship_fits = inputs.gpu.vship_beside && all_share(vship.metric_keys);
-    const bool structural_fits = all_share(structural.metric_keys) &&
-                                 structural_can_share(inputs.metric_keys, inputs.source, inputs.test, inputs.options);
+    const auto fast_vship = std::ranges::find(direct.vship, VshipBuild::fast, &MetricTask::vship_build);
+    const bool vship_fits =
+        inputs.gpu.vship_beside && fast_vship != direct.vship.end() && all_share(fast_vship->metric_keys);
+    const bool structural_fits =
+        std::ranges::any_of(direct.structural, all_share, &MetricTask::metric_keys) &&
+        structural_can_share(inputs.metric_keys, inputs.source, inputs.test, inputs.options);
+    // HDR VMAF's features or VMAF YUV's U and V: a pass of the CPU's that decodes for the GPU as well.
+    const bool ffmpeg_feeds_vulkan = ffmpeg.reserve_hdr || (!ffmpeg.gpu_planned.empty() && !ffmpeg.heavy_cpu);
     // XPSNR scores every frame, and with it its whole pass: one that skips frames for the others hosts none of them.
     // GPU VMAF's pass skips frames for each metric by itself.
     const auto scores_every_frame = [&inputs](const MetricTask& task) {
@@ -552,13 +623,27 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
             inputs.share_side_scorers && !scores_every_frame(engines) && (vship_fits || structural_fits);
     } else if (scores_every_frame(ffmpeg)) {
         ffmpeg.hosts_side_scorers = false;
-    } else if (ffmpeg.reserve_hdr && inputs.share_side_scorers && (vship_fits || structural_fits)) {
+    } else if (ffmpeg_feeds_vulkan && inputs.share_side_scorers && (vship_fits || structural_fits)) {
         ffmpeg.hosts_side_scorers = true;
     } else if (!ffmpeg.metric_keys.empty() && !ffmpeg.heavy_cpu && structural_fits && inputs.share_decode) {
         ffmpeg.hosts_side_scorers = true;
     }
-    return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(vship),
-                    std::move(engines), std::move(direct_cpu), std::move(structural));
+    return assemble(std::move(ffmpeg), std::move(from_ffmpeg.apart), std::move(gpu), std::move(engines),
+                    std::move(direct));
+}
+
+DeviceChoices devices_in(const MetricTask& task, DeviceChoices chosen) {
+    for (const std::string& key : task.metric_keys) {
+        const bool left_to_cpu =
+            is_vmaf_model_key(key)                       ? task.kind != TaskKind::gpu_vmaf
+            : key == "vmaf_hdr"                          ? task.kind != TaskKind::gpu_vmaf && !task.reserve_hdr
+            : is_chroma_vmaf(key) || is_structural(key) ? !contains(task.gpu_planned, key)
+                                                         : false;
+        if (left_to_cpu) {
+            chosen.set(key, MetricDevice::cpu);
+        }
+    }
+    return chosen;
 }
 
 std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height,
@@ -611,9 +696,10 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
                    return can_share_decode(key, bit_depth);
                });
     };
-    if (can_share && (host->kind == TaskKind::gpu_vmaf || host->engine_lane || host->reserve_hdr)) {
+    // Only Vship-fast: a pass loads no other Vship.
+    if (can_share && (host->kind == TaskKind::gpu_vmaf || host->reserves_gpu())) {
         for (MetricTask& vship : tasks) {
-            if (vship.kind != TaskKind::vship_gpu || !task_shares(vship) ||
+            if (vship.kind != TaskKind::vship_gpu || vship.vship_build != VshipBuild::fast || !task_shares(vship) ||
                 (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
                 continue;
             }
@@ -650,19 +736,21 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
                        return scorer_of(key) == MetricScorer::structural;
                    });
         };
-        const auto structural = std::ranges::find_if(tasks, is_structural_task);
-        if (structural != tasks.end()) {
+        for (MetricTask& structural : tasks) {
+            if (!is_structural_task(structural)) {
+                continue;
+            }
             // A pass of CPU metrics alone counts no GPU memory yet, so the first GPU metrics bring the base with them.
             const int counted_mb = cost.memory_mb > 0 ? base_mb : 0;
-            structural->memory_beside_mb = std::max(0, structural->gpu_cost.memory_mb - counted_mb);
-            structural->stands_by_for = std::exchange(structural->metric_keys, {});
-            append(host->structural_beside, structural->stands_by_for);
-            append(host->metric_keys, structural->stands_by_for);
-            append(host->gpu_planned, structural->gpu_planned);
-            if (structural->gpu_cost.weight > 0) {
-                heaviest = std::max(heaviest, structural->gpu_cost.weight);
-                cost.memory_mb += structural->memory_beside_mb;
-                cost.weight += structural->gpu_cost.weight;
+            structural.memory_beside_mb = std::max(0, structural.gpu_cost.memory_mb - counted_mb);
+            structural.stands_by_for = std::exchange(structural.metric_keys, {});
+            append(host->structural_beside, structural.stands_by_for);
+            append(host->metric_keys, structural.stands_by_for);
+            append(host->gpu_planned, structural.gpu_planned);
+            if (structural.gpu_cost.weight > 0) {
+                heaviest = std::max(heaviest, structural.gpu_cost.weight);
+                cost.memory_mb += structural.memory_beside_mb;
+                cost.weight += structural.gpu_cost.weight;
                 cost.beside = cost.weight - heaviest;
             }
         }

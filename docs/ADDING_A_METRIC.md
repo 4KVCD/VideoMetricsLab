@@ -11,11 +11,11 @@ Every metric is defined once in the metric registry (`cpp/core/src/metrics.cpp`)
 
 2. **Add the registry entry (`core/src/metrics.cpp`):**
    - Copy an existing entry that uses the same scoring path and fill in its key, labels, unit, direction, and bands.
-   - Set the four routing fields carefully:
+   - Set the routing fields carefully:
      - `.scorer` — Which engine scores it (`MetricScorer` in `vml/metrics.h`).
      - `.looks_around` — `true` if frame *N* depends on neighboring frames. **Not automatically testable:** verify manually that scoring a mid-video range matches those frames in a full-video run.
      - `.reads_chroma` — `true` if the metric reads U and V planes (use `.reads_reference = false` for no-reference metrics like CAMBI).
-     - `.route_choice` — Which GPU/CPU toggle it follows (if supported by the Vulkan engine). A new toggle is a row in `gpu_routes` (`vml/gpu_choices.h`), which gives it its place in options, reports and the command line; add its row in `saved_fields` (`core/src/settings.cpp`), its tooltip in `route_tooltip()` (`app/options_panel.cpp`), and its line in `cli/argument_texts.cpp`.
+     - `.chosen_with` — The metric whose GPU/CPU choice it takes in settings saved before it existed and on the command line without an option of its own (empty: none). Its selector, setting, and `--<key>-on` option follow from the registry; add the option's line to `cli/argument_texts.cpp`, and check that `device_tooltip()` (`app/options_panel.cpp`) says how its GPU and CPU scores compare.
    - Multi-plane YUV metrics register four entries: the combined metric plus its Y, U, and V planes (`.plane_of`).
    - New metrics default to `.section = Specialized` (ticked but hidden initially) unless approved as General Purpose.
 

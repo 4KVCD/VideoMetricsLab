@@ -16,24 +16,40 @@
 #include "vml/option_values.h"
 #include "vml/pair_job.h"
 #include "vml/python_text.h"
+#include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace vml::cli {
 
 namespace {
 
-// Where the command line asks `route`'s metrics to run: by its own option, else by `--vmaf-on`, else by `--cpu`.
-// A route that does not follow VMAF ignores `--vmaf-on`, and `--cpu` overrules its own option.
-std::optional<Device> asked_device(const CompareArguments& arguments, const GpuRoute& route) {
-    const std::optional<Device>& own = arguments.metrics_on[route.choice];
-    const std::optional<Device> cpu = arguments.cpu ? std::optional(Device::cpu) : std::nullopt;
-    if (!route.follows_vmaf) {
-        return cpu ? cpu : own;
+// What the command line asks to calculate `metric_key`: by its own option, else by that of the metric it goes with
+// (MetricDefinition::chosen_with: PSNR YUV with PSNR, PSNR with VMAF), else by `--cpu` where it can be on the CPU.
+std::optional<MetricDevice> asked_device(const CompareArguments& arguments, std::string_view metric_key) {
+    for (std::string_view key = metric_key; !key.empty(); key = metric_definition(key).chosen_with) {
+        if (const auto own = arguments.metrics_on.find(key); own != arguments.metrics_on.end()) {
+            return own->second;
+        }
     }
-    const std::optional<Device>& vmaf = arguments.metrics_on[RouteChoice::vmaf];
-    return own ? own : vmaf ? vmaf : cpu;
+    const bool cpu = arguments.cpu && can_be_on(metric_key, MetricDevice::cpu);
+    return cpu ? std::optional(MetricDevice::cpu) : std::nullopt;
 }
 
-// Returns true if a metric/decoder should run on GPU (explicit flag overrides `setting`).
+// `devices`, with what the command line asks for over them. `--vship` is for each metric that Vship scores, is not on
+// the CPU and has no option of its own.
+DeviceChoices asked_devices(const CompareArguments& arguments, DeviceChoices devices) {
+    for (const std::string_view key : metrics_with_a_device()) {
+        if (const std::optional<MetricDevice> asked = asked_device(arguments, key)) {
+            devices.set(key, *asked);
+        }
+        if (arguments.vship && is_vship_metric(key) && !arguments.metrics_on.contains(key) && devices.on_gpu(key)) {
+            devices.set(key, device_of_build(vship_build_from(*arguments.vship)));
+        }
+    }
+    return devices;
+}
+
+// Returns true if a decoder should run on GPU (explicit flag overrides `setting`).
 bool on_gpu(const std::optional<Device>& asked, bool setting) {
     return asked ? *asked == Device::gpu : setting;
 }
@@ -70,6 +86,23 @@ std::optional<std::string> missing_gpu_maker(const std::optional<std::string>& g
            (have.empty() ? "." : " (it has " + have + ").");
 }
 
+std::optional<std::string> unbundled_vship_refusal(const CompareArguments& arguments) {
+    std::vector<std::pair<std::string, VshipBuild>> asked;  // each option given, and its Vship
+    if (arguments.vship) {
+        asked.emplace_back("--vship", vship_build_from(*arguments.vship));
+    }
+    for (const auto& [key, device] : arguments.metrics_on) {
+        asked.emplace_back(device_option(key), build_of_device(device));
+    }
+    for (const auto& [option, build] : asked) {
+        if (build != VshipBuild::fast && !vship_build_bundled(build)) {
+            return option + " " + std::string(vship_build_value(build)) + ": " + std::string(vship_build_label(build)) +
+                   " is not bundled with this package.";
+        }
+    }
+    return std::nullopt;
+}
+
 #ifdef __APPLE__
 std::optional<std::string> mac_gpu_decode_refusal(const std::optional<std::string>& gpu_decode) {
     if (!gpu_decode || *gpu_decode == "auto") {
@@ -94,12 +127,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     options.gpu_decode = arguments.gpu_decode || (options.gpu_decode && !arguments.no_gpu_decode);
     options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
     options.vvc_on_gpu = on_gpu(arguments.vvc_decoder, settings.vvc_decode_on_gpu);
-    for (const GpuRoute& route : gpu_routes) {
-        options.on_gpu[route.choice] = on_gpu(asked_device(arguments, route), options.on_gpu[route.choice]);
-    }
-    if (arguments.vship) {
-        options.vship_build = vship_build_from(*arguments.vship);
-    }
+    options.devices = asked_devices(arguments, options.devices);
     options.n_threads = arguments.threads.value_or(0);
     options.n_subsample = arguments.subsample;
     options.scale_algorithm = arguments.scaler;
@@ -288,8 +316,8 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     };
     // With `--list`, metrics, film-grain choices, and CVVDP displays come from the list file.
     left_out(arguments.metrics.has_value() || arguments.list, "--metrics");
-    for (const GpuRoute& route : gpu_routes) {
-        left_out(asked_device(arguments, route).has_value(), route_option(route));
+    for (const std::string_view key : metrics_with_a_device()) {
+        left_out(asked_device(arguments, key).has_value(), device_option(key));
     }
     left_out(arguments.vship.has_value(), "--vship");
     left_out(arguments.more_gpu_at_once.has_value(), "--more-gpu-at-once");

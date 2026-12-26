@@ -8,8 +8,6 @@
 #include <string_view>
 #include <vector>
 
-#include "vml/gpu_choices.h"
-
 namespace vml {
 
 // Per-frame metric vs whole-video sequence metric (e.g. CVVDP).
@@ -84,7 +82,9 @@ struct MetricDefinition {
     std::string_view bands_of = {};
     std::optional<double> weak_limit = {};
     MetricScorer scorer = MustBeGiven();  // planes inherit parent metric's scorer
-    RouteChoice route_choice = RouteChoice::vmaf;  // the GPU/CPU choice it follows (gpu_choices.h)
+    // The metric whose GPU/CPU choice this one takes where it has none of its own: in settings saved before it had
+    // one, and on the command line (empty: none; a plane always goes by its metric). See device_choices.h.
+    std::string_view chosen_with = {};
     // True if frame scores depend on neighboring frames (requires temporal
     // decode padding in ranged runs).
     bool looks_around = MustBeGiven();

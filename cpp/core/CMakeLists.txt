@@ -62,6 +62,7 @@ add_library(vml_core
     src/decode_facts.cpp
     src/decode_plan.cpp
     src/decoder_choice.cpp
+    src/device_choices.cpp
     src/decoding_trust.cpp
     src/decode_fallback.cpp
     src/difference.cpp

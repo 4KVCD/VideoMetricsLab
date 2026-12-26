@@ -6,7 +6,6 @@
 
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
-#include "vship_builds.h"
 
 namespace vml {
 
@@ -44,23 +43,6 @@ bool MetricSwitches::on(const MetricDefinition& metric) const { return on_.test(
 void MetricSwitches::set(std::string_view key, bool on) { set(switched_metric(key), on); }
 
 void MetricSwitches::set(const MetricDefinition& metric, bool on) { on_.set(switch_bit(metric), on); }
-
-std::string_view vship_build_value(VshipBuild build) {
-    return vship_build_facts(build).value;
-}
-
-VshipBuild vship_build_from(std::string_view value) {
-    for (const VshipBuildFacts& facts : vship_build_table) {
-        if (value == facts.value) {
-            return facts.build;
-        }
-    }
-    return VshipBuild::fast;
-}
-
-std::string_view vship_build_label(VshipBuild build) {
-    return vship_build_facts(build).label;
-}
 
 std::filesystem::path synthetic_scale_direction_variant_path(const std::filesystem::path& distorted,
                                                              ScaleDirection direction) {
@@ -162,11 +144,6 @@ std::vector<std::string> VmafOptions::requested_metrics() const {
 }
 
 bool VmafOptions::metric_enabled(std::string_view key) const { return asks_for(*this, metric_definition(key)); }
-
-bool VmafOptions::on_gpu_chosen(std::string_view key) const {
-    const MetricDefinition* metric = find_metric(key);
-    return on_gpu[metric != nullptr ? metric->route_choice : RouteChoice::vmaf];
-}
 
 void VmafOptions::set_metric_enabled(std::string_view key, bool enabled) {
     const MetricDefinition& metric = metric_definition(key);

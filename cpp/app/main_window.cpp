@@ -268,15 +268,18 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
 }
 
 void MainWindow::log_settings() const {
-    std::string routes;
-    for (const GpuRoute& route : gpu_routes) {
-        routes += ", " + std::string(route.name) + " on " + (settings_.default_on_gpu[route.choice] ? "GPU" : "CPU");
+    const DeviceChoices devices = with_bundled_vships(settings_.default_devices);
+    std::string elsewhere;
+    for (const std::string_view key : metrics_with_a_device()) {
+        if (devices.of(key) != MetricDevice::gpu) {
+            elsewhere += (elsewhere.empty() ? " but " : ", ") + std::string(key) + " (" +
+                         std::string(metric_device_word(devices.of(key))) + ")";
+        }
     }
     logger.info(std::string("Settings: GPU decode ") + (settings_.default_gpu_decode ? "on" : "off") +
-                ", VVC decoded on the " + (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") + routes + ", GPU metrics " +
+                ", VVC decoded on the " + (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") +
+                ", metrics on the GPU" + elsewhere + ", " +
                 (settings_.more_gpu_metrics_at_once ? "twice as many at once" : "as many at once as fit a typical GPU") +
-                " with " +
-                std::string(vship_build_label(default_vship_build(settings_.default_vship_build))) +
                 ", saved results " + (settings_.use_cache ? "reused" : "not reused") + " (" +
                 (settings_.cache_dir.empty() ? std::string("default folder") : settings_.cache_dir) + ")");
 }
@@ -903,7 +906,7 @@ void MainWindow::build_videos_tab() {
     // Detect installed GPU vendors so OptionsPanel shows relevant GPU controls.
     detected_gpu_vendors_ = detected_gpu_vendors();
     options_panel_ = new OptionsPanel(detected_gpu_vendors_);
-    show_metric_route_rows();
+    show_device_rows();
     connect(options_panel_, &OptionsPanel::field_edited, this,
             [this](PanelField field) { on_panel_field_edited(field); });
     connect(options_panel_, &OptionsPanel::model_chosen, this, [this](int index) { on_model_changed(index); });

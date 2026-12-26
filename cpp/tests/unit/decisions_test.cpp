@@ -14,6 +14,7 @@
 #include "reference.h"
 #include "test_data.h"
 #include "test_scopes.h"
+#include "../device_groups.h"
 #include "vml/crop_detect.h"
 #include "vml/decode_fallback.h"
 #include "vml/decoder_choice.h"
@@ -1195,7 +1196,7 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
     const auto a_gpu = [](VshipBuild) { return true; };
     EXPECT_FALSE(long_cpu_run({"ssimulacra2", "butteraugli"}, video, video, options, a_gpu));
     VmafOptions chosen = options;
-    chosen.on_gpu[RouteChoice::ssimulacra2] = false;
+    test::put(chosen.devices, "ssimulacra2", MetricDevice::cpu);
     const std::optional<LongCpuRun> put = long_cpu_run({"ssimulacra2", "butteraugli"}, video, video, chosen, a_gpu);
     ASSERT_TRUE(put);
     EXPECT_EQ(put->keys, std::vector<std::string>{"ssimulacra2"});

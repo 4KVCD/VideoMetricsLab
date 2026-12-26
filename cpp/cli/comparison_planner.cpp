@@ -111,12 +111,11 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
            bool save, const std::filesystem::path& cache_folder,
            StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
     // Build the same request key the GUI uses so CLI and GUI share cached scores.
-    const MetricBackends backends = metric_backends_of(video.options.on_gpu);
-    const auto on_vship = [&video](const std::string& key) {
-        return is_vship_metric(key) && chosen_backend(key, video.options.on_gpu) != Device::cpu;
+    const MetricBackends backends = metric_backends_of(video.options.devices);
+    const auto on_vship_fast = [&video](const std::string& key) {
+        return is_vship_metric(key) && video.options.devices.of(key) == MetricDevice::gpu;
     };
-    if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
-        std::ranges::any_of(video.metrics, on_vship)) {
+    if (vship_build_bundled(VshipBuild::stock) && std::ranges::any_of(video.metrics, on_vship_fast)) {
         // Wait for the Vship-fast probe started by `start_gpu_checks` before building the request:
         // if only Vship 5.1.2 found a GPU, `vship_build_in_use` switches the request to 5.1.2.
         detect_vship_device(VshipBuild::fast, gpu_probes_token());
@@ -148,12 +147,14 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
     // Filter cached scores using the same rules as the GUI.
     MetricResultSet kept;
     if (saved) {
-        // A GPU-configured metric reuses a cached CPU score only if no GPU is available for this Vship build;
+        // A GPU-configured metric reuses a cached CPU score only if no GPU is available for its Vship build;
         // the probe runs lazily only when a cached score actually requires that check.
-        const VshipBuild build = video.options.vship_build;
+        const DeviceChoices& devices = video.options.devices;
         kept = kept_scores(
             *saved, video.request.metrics, video.metrics, backends,
-            [build](const std::string&) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); },
+            [&devices](const std::string& key) {
+                return detect_vship_device(devices.vship_build(key), gpu_probes_token()).first.has_value();
+            },
             colour_tags(source, *video.info));
     }
     if (std::all_of(video.metrics.begin(), video.metrics.end(), [&kept](const std::string& key) { return kept.has(key); })) {
@@ -756,7 +757,7 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
             break;
         case MetricUnavailable::Why::no_gpu:
             why = std::string(metric_definition(key).label) + " is calculated on the GPU only, and no GPU that " +
-                  std::string(vship_build_label(options.vship_build)) + " can use was found";
+                  std::string(vship_build_label(options.devices.vship_build(key))) + " can use was found";
             code = codes::no_gpu;
             break;
         case MetricUnavailable::Why::not_pq:

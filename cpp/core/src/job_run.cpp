@@ -115,7 +115,8 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     // One decoder feeding two libraries is still one task. The Vulkan engine lane and structural
     // metrics share decoded frames on integrated GPUs too.
     const bool parallel = gpu_capacity != gpu_pass_alone;
-    const bool can_share_vship = parallel || job.gpu_answers.shares_when_serial;
+    const bool can_share_vship =
+        job.gpu_answers.vship_beside && (parallel || job.gpu_answers.shares_when_serial);
     // With frames skipped, XPSNR and the lane's other metrics with it score more frames than VMAF's pass does.
     const bool share_engine =
         job.share_decode && (job.options.n_subsample == 1 || !contains(job.metric_keys, "xpsnr"));
@@ -149,7 +150,7 @@ std::vector<std::string> own_keys(const MetricTask& task) {
 }
 
 // Planned execution device (CPU or GPU) for `key` within `task`.
-Device planned_place(const MetricTask& task, const std::string& key, bool vmaf_on_gpu) {
+Device planned_place(const MetricTask& task, const std::string& key, const DeviceChoices& devices) {
     if (contains(task.gpu_planned, key)) {
         return Device::gpu;
     }
@@ -159,7 +160,7 @@ Device planned_place(const MetricTask& task, const std::string& key, bool vmaf_o
     if (contains(task.structural_beside, key)) {
         return Device::cpu;  // GPU-planned structural keys returned Device::gpu above.
     }
-    const bool beside = contains(task.beside_vmaf, key) && !(key == "vmaf_hdr" && vmaf_on_gpu);
+    const bool beside = contains(task.beside_vmaf, key) && !(key == "vmaf_hdr" && devices.on_gpu(key));
     return beside ? Device::cpu : Device::gpu;
 }
 
@@ -179,7 +180,7 @@ std::vector<std::vector<PlannedPass>> passes_of(const std::vector<MetricTask>& p
         for (const std::vector<std::string>& keys : passes) {
             PlannedPass pass{task.reserves_gpu() ? Device::gpu : Device::cpu, {}};
             for (const std::string& key : keys) {
-                pass.metrics.emplace_back(key, planned_place(task, key, job.options.on_gpu[RouteChoice::vmaf]));
+                pass.metrics.emplace_back(key, planned_place(task, key, job.options.devices));
             }
             tasks.back().push_back(std::move(pass));
         }
@@ -205,19 +206,12 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
         plan_, [](const MetricTask& task) { return task.stands_by(); }));  // Count standby tasks as finished until queued.
 }
 
-bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
-    const MetricTask& planned = plan_[task];
-    const std::vector<std::string>& keys = planned.metric_keys;
-    const bool kept_on_cpu = planned.kind != TaskKind::gpu_vmaf && (planned.vmaf_on_cpu || has_vmaf_model_key(keys));
-    return job_.options.on_gpu[RouteChoice::vmaf] && !kept_on_cpu;
-}
-
 std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys(std::size_t task) const {
     const MetricTask& planned = plan_[task];
     std::vector<std::string> own = as_asked(own_keys(planned), job_.metric_keys);
     std::vector<std::string> beside = as_asked(planned.beside_vmaf, job_.metric_keys);
     // HDR VMAF alongside GPU VMAF scores its features on GPU, so list it under GPU metrics.
-    if (pool_of(task) == Device::gpu && job_.options.on_gpu[RouteChoice::vmaf]) {
+    if (pool_of(task) == Device::gpu && job_.options.devices.on_gpu("vmaf_hdr")) {
         if (const auto hdr = std::find(beside.begin(), beside.end(), "vmaf_hdr"); hdr != beside.end()) {
             own.push_back(*hdr);
             beside.erase(hdr);
@@ -228,12 +222,13 @@ std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys
 
 std::string JobRun::task_name(std::size_t task) const {
     const auto [own, beside] = shown_keys(task);
-    const bool gpu_offered = vmaf_family_on_gpu(task);
+    VmafOptions options = job_.options;
+    options.devices = devices_in(plan_[task], options.devices);
     const bool on_cpu = pool_of(task) == Device::cpu;
     std::string name = std::string(on_cpu ? "CPU" : "GPU") + " metrics (" +
-                       (on_cpu ? cpu_metrics_text(own, job_.options, gpu_offered) : metric_labels(own)) + ")";
+                       (on_cpu ? cpu_metrics_text(own, options) : metric_labels(own)) + ")";
     if (!beside.empty()) {
-        name += " with CPU metrics (" + cpu_metrics_text(beside, job_.options, gpu_offered) + ") beside them";
+        name += " with CPU metrics (" + cpu_metrics_text(beside, options) + ") beside them";
     }
     return name;
 }
@@ -293,9 +288,15 @@ std::string JobRun::describe() const {
     for (const auto& [key, backend] : job_.metric_backends) {
         settings += ", " + std::string(metric_definition(key).label) + " on " + ascii_upper(device_text(backend));
     }
-    settings += ", Vship build " + std::string(vship_build_label(options.vship_build));
-    if (const VshipBuild in_use = vship_build_in_use(options.vship_build); in_use != options.vship_build) {
-        settings += " (" + std::string(vship_build_label(in_use)) + " in use)";
+    for (const std::string& key : job_.metric_keys) {
+        if (!is_vship_metric(key) || !options.devices.on_gpu(key)) {
+            continue;
+        }
+        const VshipBuild build = options.devices.vship_build(key);
+        settings += ", " + std::string(metric_definition(key).label) + " by " + std::string(vship_build_label(build));
+        if (const VshipBuild in_use = vship_build_in_use(build); in_use != build) {
+            settings += " (" + std::string(vship_build_label(in_use)) + " in use)";
+        }
     }
     settings += ", CVVDP display " + job_.cvvdp.display.describe() +
                 (job_.cvvdp.resize_to_display ? ", the frames filling it" : "");
@@ -357,10 +358,6 @@ bool JobRun::has_results() const {
 ComparisonResult JobRun::execute_task(std::size_t task) {
     const bool is_direct = plan_[task].is_direct();
     VmafOptions options = options_;
-    if (std::ranges::any_of(plan_[task].metric_keys, is_structural)) {
-        // The plan leaves them to the CPU where the GPU was chosen but found missing.
-        options.on_gpu[RouteChoice::structural] = std::ranges::any_of(plan_[task].gpu_planned, is_structural);
-    }
     if (!is_direct) {
         options =
             options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });
@@ -375,11 +372,12 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
         if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
             options.n_subsample = 1;
         }
-        options.on_gpu[RouteChoice::vmaf] = vmaf_family_on_gpu(task);
         options.vship_beside = plan_[task].vship_beside;
         options.cvvdp_beside = job_.cvvdp;
         options.structural_beside = plan_[task].structural_beside;
     }
+    // The plan leaves metrics to the CPU where the GPU was chosen but found missing.
+    options.devices = devices_in(plan_[task], options.devices);
     TaskHooks hooks;
     hooks.on_progress = [this, task](long long current, long long total) { report_progress(task, current, total); };
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };

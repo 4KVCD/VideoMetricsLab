@@ -254,8 +254,8 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
 }
 
 PassRequirements pass_requirements(const PairRequest& request, const GpuPlan& plan) {
-    return pass_requirements(plan, request.vship != nullptr, request.structural != nullptr,
-                             request.structural == nullptr || request.structural->luma_only());
+    return pass_requirements(plan, request.vship != nullptr, !request.structural.empty(),
+                             std::ranges::all_of(request.structural, &StructuralWork::luma_only));
 }
 
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {

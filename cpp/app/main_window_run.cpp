@@ -424,7 +424,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     }
     const VideoInfo& info = *row_data.video_info;
     const std::vector<std::string> metric_keys = metrics_.requested_metrics(row_data);
-    const MetricBackends backends = metric_backends_of(row_data.options.on_gpu);
+    const MetricBackends backends = metric_backends_of(row_data.options.devices);
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Snapshot VVC GPU setting at run start.
     try {
@@ -660,7 +660,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         add(checks, gpu_checks_for(row_data.options, metrics_.requested_metrics(row_data),
-                                   metric_backends_of(row_data.options.on_gpu)));
+                                   metric_backends_of(row_data.options.devices)));
     }
     if (gpu_checks_ready(checks)) {
         if (checks.gpu_kind) {

@@ -57,10 +57,11 @@ std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_
         return app::tr("CVVDP judges each frame together with the frames before it, so it needs every frame: it is "
                        "not available while the frame subsample is above 1.");
     case MetricUnavailable::Why::no_gpu:
-        if (row_data.options.vship_build != VshipBuild::fast && vship_available(VshipBuild::fast)) {
-            return app::tr("CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with "
-                           "Vship version set to GPU it can be calculated.",
-                           {{"build", vship_short_name(row_data.options.vship_build)}});
+        if (const VshipBuild build = row_data.options.devices.vship_build(key);
+            build != VshipBuild::fast && vship_available(VshipBuild::fast)) {
+            return app::tr("CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with GPU "
+                           "chosen for it in Options > Performance it can be calculated.",
+                           {{"build", vship_short_name(build)}});
         }
         return app::tr("CVVDP is calculated on the GPU only, and no GPU that Vship can use was found.");
     case MetricUnavailable::Why::not_pq:
@@ -109,7 +110,7 @@ void RowMetrics::drop_hidden_planes(MetricResultSet& scores) const {
 namespace {
 
 // Inputs for checking saved-score compatibility (matching CLI rules): the current
-// metric request specs, non-blocking GPU availability for the row's Vship build,
+// metric request specs, non-blocking GPU availability for each metric's Vship build,
 // and both videos' color tags.
 struct SavedScoreRule {
     MetricBackends backends;
@@ -120,12 +121,14 @@ struct SavedScoreRule {
 
 SavedScoreRule saved_score_rule(const RowData& row_data, const ComparisonResult& result,
                                 const std::optional<VideoInfo>& source, const std::vector<std::string>& requested) {
-    const MetricBackends backends = metric_backends_of(row_data.options.on_gpu);
+    const MetricBackends backends = metric_backends_of(row_data.options.devices);
     SavedScoreRule rule{backends,
                         analysis_request(row_data.options, requested, backends, row_data.cvvdp,
                                          result.source_info, result.distorted_info)
                             .metrics,
-                        [build = row_data.options.vship_build](const std::string&) { return vship_available(build); },
+                        [devices = row_data.options.devices](const std::string& key) {
+                            return vship_available(devices.vship_build(key));
+                        },
                         {}};
     for (const std::optional<VideoInfo>* info : {&source, &row_data.video_info}) {
         if (*info) {
@@ -178,20 +181,23 @@ bool RowMetrics::has_requested_results(const RowData& row_data) const {
 
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance) {
     // Matches metric_cache.h's made_as_chosen(): SSIMULACRA2 and Butteraugli expect the row's chosen device (the
-    // GPU only when the row's Vship build has one available); all other metrics always match.
-    const VshipBuild build = row_data.options.vship_build;
-    return made_as_chosen(key, chosen_backend(key, row_data.options.on_gpu), provenance,
-                          [build](const std::string&) { return vship_available(build); });
+    // GPU only when its Vship build has one available); all other metrics always match.
+    const DeviceChoices& devices = row_data.options.devices;
+    const auto gpu_there = [&devices](const std::string& metric) {
+        return vship_available(devices.vship_build(metric));
+    };
+    return made_as_chosen(key, chosen_backend(key, devices), provenance, gpu_there);
 }
 
-std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance) {
+std::optional<VshipBuild> other_vship_build(const RowData& row_data, std::string_view key,
+                                            const MetricProvenance& provenance) {
     // Flag when a score came from a different Vship build than the row's active build
     // (e.g. stock Vship 5.1.2 fallback after Vship-fast failed). Stock Vulkan/HIP/CUDA share one ID.
     const std::string& id = provenance.implementation_compatibility_id;
     const std::optional<VshipBuild> made = score_identity::is_vship51_id(id)      ? std::optional(VshipBuild::stock)
                                            : score_identity::is_vship_fast_id(id) ? std::optional(VshipBuild::fast)
                                                                                   : std::nullopt;
-    const bool in_use_is_stock = vship_build_in_use(row_data.options.vship_build) != VshipBuild::fast;
+    const bool in_use_is_stock = vship_build_in_use(row_data.options.devices.vship_build(key)) != VshipBuild::fast;
     return made && (*made == VshipBuild::stock) != in_use_is_stock ? made : std::nullopt;
 }
 

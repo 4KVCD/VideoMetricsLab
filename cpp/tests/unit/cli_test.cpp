@@ -31,6 +31,7 @@
 #include "settings_command.h"
 #include "test_data.h"
 #include "test_scopes.h"
+#include "../device_groups.h"
 #include "vml/metric_cache.h"
 #include "watch.h"
 #include "vml/comparison_list.h"
@@ -69,6 +70,10 @@ Json values_of(const Arguments& parsed) {
     const auto seconds = [](long long ms) { return ms % 1000 == 0 ? Json(ms / 1000) : Json(ms / 1000.0); };
     // The words of the options kept as what they stand for.
     const auto device = [](const std::optional<Device>& on) { return on ? Json(*on) : Json(nullptr); };
+    const auto chosen_for = [&a](std::string_view metric) {
+        const auto given = a.metrics_on.find(metric);
+        return given != a.metrics_on.end() ? Json(metric_device_word(given->second)) : Json(nullptr);
+    };
     const auto path = [](const std::optional<std::string>& text) {
         return text ? Json(platform::path_text(python_path(*text))) : Json(nullptr);
     };
@@ -93,7 +98,7 @@ Json values_of(const Arguments& parsed) {
         {"cvvdp_fill", a.cvvdp_fill},
         {"subsample", a.subsample},
         {"threads", either(a.threads)},
-        {"vmaf_on", device(a.metrics_on[RouteChoice::vmaf])},
+        {"vmaf_on", chosen_for("vmaf")},
         {"vship", either(a.vship)},
         {"vship_pass", a.vship_one_pass ? Json("one") : Json(nullptr)},
         {"cpu", a.cpu},
@@ -112,9 +117,9 @@ Json values_of(const Arguments& parsed) {
         values["resolution_tests"] = a.resolution_tests;
     }
     // Younger too, so only where given.
-    for (const GpuRoute& route : gpu_routes) {
-        if (const std::optional<Device>& given = a.metrics_on[route.choice]; given && route.choice != RouteChoice::vmaf) {
-            values[std::string(route.name) + "_on"] = device(given);
+    for (const auto& [metric, device_given] : a.metrics_on) {
+        if (metric != "vmaf") {
+            values[std::string(metric) + "_on"] = chosen_for(metric);
         }
     }
     if (a.more_gpu_at_once) {
@@ -519,7 +524,7 @@ TEST(CommandLine, AListedVmafYuvBringsItsVmaf) {
     ComparisonEntry entry;
     entry.path = "C:/clips/test.mkv";
     entry.metrics = {"vmaf_yuv"};
-    entry.options.on_gpu[RouteChoice::vmaf] = false;
+    test::put(entry.options.devices, "vmaf", MetricDevice::cpu);
     entry.options.gpu_decode = false;
     list.entries.push_back(entry);
     VideoInfo tested = clip;
@@ -672,11 +677,12 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
         SCOPED_TRACE(expected["name"].get<std::string>());
         DeviceFindings found;
         found.tools = ToolsStatus{tool(expected["tools"][0]), tool(expected["tools"][1])};
+        VshipFound& vship_found = found.vships[VshipBuild::fast];
         if (const Json& vship = expected["vship"]; !vship.is_null()) {
-            found.vship = VshipDevice{vship["backend"].get<std::string>(), vship["name"].get<std::string>(),
+            vship_found.first = VshipDevice{vship["backend"].get<std::string>(), vship["name"].get<std::string>(),
                                       vship["gpu_id"].get<int>(), vship["version"].get<std::string>(), std::nullopt};
         }
-        found.no_vship = expected["no_vship"].get<std::string>();
+        vship_found.second = expected["no_vship"].get<std::string>();
         // The fixture's "vulkan", "cuda", or "" for the CPU.
         const std::string api = expected["vmaf"]["backend"].get<std::string>();
         found.vmaf.backend = api == "vulkan" ? GpuApi::vulkan : api == "cuda" ? GpuApi::cuda : GpuApi::none;
@@ -747,24 +753,31 @@ TEST(CommandLine, AnOptionNotGivenIsNotOff) {
     };
     for (const bool setting : {true, false}) {
         Settings settings;
-        settings.default_on_gpu[RouteChoice::vmaf] = settings.vvc_decode_on_gpu = setting;
+        settings.vvc_decode_on_gpu = setting;
+        test::put(settings.default_devices, "vmaf", setting ? MetricDevice::gpu : MetricDevice::cpu);
         const auto options = [&](const std::vector<std::string>& given) {
             return row_options(parsed(given), settings, {"vmaf"});
         };
-        EXPECT_EQ(options({}).on_gpu[RouteChoice::vmaf], setting);
+        EXPECT_EQ(options({}).devices.on_gpu("vmaf"), setting);
         EXPECT_EQ(options({}).vvc_on_gpu, setting);
-        EXPECT_TRUE(options({"--vmaf-on", "gpu"}).on_gpu[RouteChoice::vmaf]);
-        EXPECT_FALSE(options({"--vmaf-on", "cpu"}).on_gpu[RouteChoice::vmaf]);
+        EXPECT_TRUE(options({"--vmaf-on", "gpu"}).devices.on_gpu("vmaf"));
+        EXPECT_FALSE(options({"--vmaf-on", "cpu"}).devices.on_gpu("vmaf"));
         EXPECT_TRUE(options({"--vvc-decoder", "gpu"}).vvc_on_gpu);
         EXPECT_FALSE(options({"--vvc-decoder", "cpu"}).vvc_on_gpu);
-        // CAMBI, as CIEDE2000 and MS-SSIM: its own option, else where VMAF is asked to be.
-        EXPECT_FALSE(options({"--cpu"}).on_gpu[RouteChoice::cambi]);
-        EXPECT_TRUE(options({"--cpu", "--cambi-on", "gpu"}).on_gpu[RouteChoice::cambi]);
-        EXPECT_FALSE(options({"--vmaf-on", "gpu", "--cambi-on", "cpu"}).on_gpu[RouteChoice::cambi]);
-        // 3-SSIM and the PU21 metrics go by their own option alone, and to the CPU with --cpu.
-        EXPECT_TRUE(options({"--vmaf-on", "cpu"}).on_gpu[RouteChoice::structural]);
-        EXPECT_FALSE(options({"--structural-on", "cpu"}).on_gpu[RouteChoice::structural]);
-        EXPECT_FALSE(options({"--cpu", "--structural-on", "gpu"}).on_gpu[RouteChoice::structural]);
+        // A metric's own option, else that of the metric it was once chosen with (CAMBI's is VMAF's), else --cpu.
+        EXPECT_FALSE(options({"--cpu"}).devices.on_gpu("cambi"));
+        EXPECT_TRUE(options({"--cpu", "--cambi-on", "gpu"}).devices.on_gpu("cambi"));
+        EXPECT_FALSE(options({"--vmaf-on", "gpu", "--cambi-on", "cpu"}).devices.on_gpu("cambi"));
+        EXPECT_FALSE(options({"--vmaf-on", "cpu"}).devices.on_gpu("vmaf_v1"));
+        EXPECT_TRUE(options({"--vmaf-on", "cpu", "--vmaf-v1-on", "gpu"}).devices.on_gpu("vmaf_v1"));
+        EXPECT_TRUE(options({"--vmaf-on", "cpu"}).devices.on_gpu("3ssim"));
+        EXPECT_FALSE(options({"--3ssim-on", "cpu"}).devices.on_gpu("3ssim"));
+        EXPECT_TRUE(options({"--3ssim-on", "cpu"}).devices.on_gpu("hdr_psnr"));
+        EXPECT_TRUE(options({"--cpu", "--3ssim-on", "gpu"}).devices.on_gpu("3ssim"));
+        // --vship is for the metrics Vship scores that have no option of their own.
+        const DeviceChoices vships = options({"--vship", "vship", "--cvvdp-on", "gpu"}).devices;
+        EXPECT_EQ(vships.of("ssimulacra2"), MetricDevice::vship);
+        EXPECT_EQ(vships.of("cvvdp"), MetricDevice::gpu);
     }
     for (const std::string option :
          {"--align", "--align-whole-video", "--more-gpu-at-once", "--frame-counts", "--test-remuxes"}) {

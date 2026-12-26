@@ -11,6 +11,7 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1088,7 +1089,9 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     }
     const bool structural_only =
         std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural; });
-    const bool use_vulkan = options.on_gpu[RouteChoice::structural] && structural_only;
+    const bool use_vulkan = structural_only && std::ranges::all_of(keys, [&options](const std::string& key) {
+                                return options.devices.on_gpu(key);
+                            });
     const unsigned threads = cpu_threads(options, platform::logical_cores());
     const bool borrow = structural_only && !use_vulkan;
     const auto* progress_text = use_vulkan ? "Calculating perceptual metrics on the GPU as frames are extracted"
@@ -1432,38 +1435,41 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
     if (!pu21_takes(keys, source, test)) {
         throw DirectRunError(pu21_refusal);
     }
-    if (!request.options.on_gpu[RouteChoice::structural] &&
-        std::ranges::any_of(keys, [](const auto& key) { return scorer_of(key) == MetricScorer::structural; })) {
+    const auto structural_on_gpu = [&request](const std::string& key) {
+        return scorer_of(key) == MetricScorer::structural && request.options.devices.on_gpu(key);
+    };
+    if (std::ranges::any_of(keys, [&](const std::string& key) {
+            return scorer_of(key) == MetricScorer::structural && !structural_on_gpu(key);
+        })) {
         logger.info(std::string("Structural CPU SIMD: ") + structural_target());
     }
     const CropPair found = crops ? *crops : direct_metric_crops(request, on_status, cancel);
     refuse_too_small(request, keys, found);
-    if (request.options.on_gpu[RouteChoice::structural]) {
-        std::vector<std::string> gpu, cpu;
-        for (const auto& key : keys)
-            (scorer_of(key) == MetricScorer::structural ? gpu : cpu).push_back(key);
-        if (!gpu.empty()) {
-            PartsInSequence passes(on_progress, cpu.empty() ? 1 : 2);
-            DirectTaskOutput result;
-            try {
-                result = score_cpu_task_fitting(request, gpu, found, passes.next(), on_status, cancel);
-            } catch (const std::exception& e) {
-                if (cancel.cancelled() || ends_the_run(e))
-                    throw;
-                logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ") + e.what());
-                auto fallback = request;
-                fallback.options.on_gpu[RouteChoice::structural] = false;
-                return score_cpu_task_fitting(fallback, keys, found, on_progress, on_status, cancel);
-            }
-            if (!cpu.empty()) {
-                auto other = score_cpu_task_fitting(request, cpu, found, passes.next(), on_status, cancel);
-                result.metrics.add_all(other.metrics);
-                result.failures.insert(result.failures.end(), other.failures.begin(), other.failures.end());
-            }
-            return result;
-        }
+    std::vector<std::string> gpu;
+    std::vector<std::string> cpu;
+    std::ranges::partition_copy(keys, std::back_inserter(gpu), std::back_inserter(cpu), structural_on_gpu);
+    if (gpu.empty()) {
+        return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);
     }
-    return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);
+    PartsInSequence passes(on_progress, cpu.empty() ? 1 : 2);
+    DirectTaskOutput result;
+    try {
+        result = score_cpu_task_fitting(request, gpu, found, passes.next(), on_status, cancel);
+    } catch (const std::exception& error) {
+        if (cancel.cancelled() || ends_the_run(error)) {
+            throw;
+        }
+        logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ") + error.what());
+        DirectMetricRequest fallback = request;
+        fallback.options.devices.set_all(MetricDevice::cpu);
+        return score_cpu_task_fitting(fallback, keys, found, on_progress, on_status, cancel);
+    }
+    if (!cpu.empty()) {
+        const DirectTaskOutput other = score_cpu_task_fitting(request, cpu, found, passes.next(), on_status, cancel);
+        result.metrics.add_all(other.metrics);
+        append(result.failures, other.failures);
+    }
+    return result;
 }
 
 nlohmann::json direct_builtin_task(const nlohmann::json& request, const std::filesystem::path& folder) {

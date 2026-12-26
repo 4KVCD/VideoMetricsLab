@@ -3,6 +3,7 @@
 #pragma once
 
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,8 @@ struct MetricTask {
     // Subset of GPU task's `metric_keys` (PSNR, SSIM, XPSNR, HDR VMAF, VMAF YUV
     // chroma) computed alongside GPU VMAF from the same decode (`share_decode`).
     std::vector<std::string> beside_vmaf{};
+    // For a Vship task: the version that scores its metrics.
+    VshipBuild vship_build = VshipBuild::fast;
     // Vship metrics piggybacking on a shared decode pass (merge_shared_passes()).
     std::vector<std::string> vship_beside{};
     // Structural metrics (3-SSIM, HDR PU21) piggybacking on a shared decode pass (merge_shared_passes()).
@@ -44,9 +47,6 @@ struct MetricTask {
     bool stands_by() const { return !stands_by_for.empty(); }
     // True if this task's decode pass can host side scorers (Vship, Vulkan engine, or structural).
     bool hosts_side_scorers = false;
-    // True if VMAF/NEG/v1 ran on CPU, keeping dependent metrics (CAMBI, CIEDE2000,
-    // VMAF YUV U/V, HDR VMAF features) on CPU across split tasks as well.
-    bool vmaf_on_cpu = false;
     // True if this CPU task computes a heavy metric with a GPU route; scheduled
     // at most one at a time per video (Scheduler::take_next()).
     bool heavy_cpu = false;
@@ -59,7 +59,7 @@ struct MetricTask {
     // on Vulkan) for initial UI placement until the scorer reports actual placement.
     std::vector<std::string> gpu_planned{};
 
-    // HDR may use Vulkan for features even though prediction runs on CPU.
+    // For a CPU task: HDR VMAF's features are calculated on Vulkan, though prediction runs on the CPU.
     bool reserve_hdr = false;
 
     // Native GPU task kinds. Mixed FFmpeg tasks can also reserve GPU memory.
@@ -72,12 +72,15 @@ struct MetricTask {
     bool is_direct() const { return kind == TaskKind::vship_gpu || kind == TaskKind::direct_builtin; }
 };
 
+// `chosen` as `task` calculates its metrics: on the CPU where the plan left there what was set to the GPU.
+DeviceChoices devices_in(const MetricTask& task, DeviceChoices chosen);
+
 // Cached GPU preflight results used by plan_tasks(). Unset fields assume GPU
 // availability until probed; `vship_beside` is true when Vulkan VMAF and
 // Vship-fast can share a process on this GPU vendor.
 struct GpuAnswers {
     std::optional<EnginePlace> engine;
-    bool vship = true;
+    std::set<VshipBuild> vship_missing{};  // the versions asked for that found no GPU
     std::optional<GpuVmafBackend> vmaf{};
     bool vship_beside = false;
     bool shares_when_serial = false;
@@ -106,7 +109,7 @@ struct PlanInputs {
 
 // Partitions `inputs.metric_keys` (excluding already-`saved` metrics) into
 // MetricTasks: GPU VMAF family, FFmpeg/CPU metrics (splitting heavy CPU metrics
-// into separate one-at-a-time tasks), Vship GPU tasks, and CPU perceptual tasks.
+// into separate one-at-a-time tasks), a Vship GPU task for each version, and CPU perceptual tasks.
 // When `share_decode` is true, lightweight CPU metrics (PSNR, SSIM, XPSNR) join
 // GPU VMAF's `beside_vmaf` to reuse its decode pass.
 std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);

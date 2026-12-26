@@ -14,7 +14,7 @@
 
 #include "vml/compared_range.h"
 #include "vml/cvvdp.h"
-#include "vml/gpu_choices.h"
+#include "vml/device_choices.h"
 #include "vml/metrics.h"
 #include "vml/option_values.h"
 #include "vml/range_seek.h"
@@ -57,18 +57,6 @@ std::filesystem::path synthetic_cvvdp_display_variant_path(const std::filesystem
                                                            const std::string& display);
 // Extracts the parent row path from a synthetic CVVDP display variant path, or std::nullopt.
 std::optional<std::filesystem::path> cvvdp_display_variant_parent(const std::filesystem::path& path);
-
-// Bundled Vship backend build: Vship-fast (Vulkan, matching libjxl/pycvvdp) or
-// stock Vship (Vulkan 5.1.2, HIP 5.1.1, CUDA 5.1.2). Vship-fast scores are
-// cached separately from stock Vship's three builds.
-enum class VshipBuild { fast, stock, hip, cuda };
-inline constexpr std::array<VshipBuild, 4> vship_builds{VshipBuild::fast, VshipBuild::stock, VshipBuild::hip,
-                                                        VshipBuild::cuda};
-
-// Serialized tokens ("vship-fast", "vship", "vship-hip", "vship-cuda") and log labels.
-std::string_view vship_build_value(VshipBuild build);
-VshipBuild vship_build_from(std::string_view value);
-std::string_view vship_build_label(VshipBuild build);
 
 // Optional verified start seeks for each video in a ranged run.
 struct RangeSeeks {
@@ -122,10 +110,9 @@ struct VmafOptions {
     // Enable vvdec-vulkan GPU VVC decoding (requires `gpu_decode`).
     bool vvc_on_gpu = false;
     GpuVendor gpu_vendor = GpuVendor::automatic;
-    // Which metrics are asked for on the GPU, where it is available. Scores match the CPU's, so they are no part of a
-    // comparison's identity (but for the structural metrics': analysis_request.cpp).
-    GpuChoices on_gpu;
-    VshipBuild vship_build = VshipBuild::fast;
+    // What is to calculate each metric, where it is available. Only what gives other scores is part of a comparison's
+    // identity: the CPU or the GPU, and the Vship, of the metrics Vship scores (analysis_request.cpp).
+    DeviceChoices devices;
     CropMode crop_mode = CropMode::automatic;
     // Manual edge crops (used only when crop_mode == CropMode::manual).
     CropEdges manual_source_crop;
@@ -180,9 +167,6 @@ struct VmafOptions {
     std::vector<std::string> libvmaf_features() const;
     // Returns a copy with only the metrics matching `wanted` enabled.
     VmafOptions with_only(const std::function<bool(const std::string& key)>& wanted) const;
-    // Returns whether `key` is configured to run on the GPU.
-    bool on_gpu_chosen(std::string_view key) const;
-
     bool operator==(const VmafOptions&) const = default;
 };
 

@@ -1,13 +1,16 @@
 // The `devices` subcommand: probes FFmpeg, GPU backends, and metric execution devices.
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "arguments.h"
+#include "vml/device_choices.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/settings.h"
@@ -16,15 +19,15 @@
 
 namespace vml::cli {
 
+// The GPU a Vship build can use, or why there is none.
+using VshipFound = std::pair<std::optional<VshipDevice>, std::string>;
+
 // Probed hardware, FFmpeg, and metric backend capabilities on this machine.
 struct DeviceFindings {
     std::optional<std::string> chosen_gpu;  // Selected GPU name (gpu_choice.h), if any.
     ToolsStatus tools;
-    std::optional<VshipDevice> vship;  // Active Vship build's GPU, if available.
-    std::string no_vship;              // Reason Vship is unavailable.
-    // Probe result for the secondary bundled Vship build (if both builds ship).
-    std::optional<std::pair<std::optional<VshipDevice>, std::string>> other_vship;
-    VshipBuild other_build = VshipBuild::stock;
+    DeviceChoices devices;                     // Which Vship each metric is set to.
+    std::map<VshipBuild, VshipFound> vships;  // The builds probed: those, and the bundled Vulkan ones.
     GpuVmafBackend vmaf;
     V1Probe v1;
     bool cpu_metrics_in_app = false;  // True if PSNR/SSIM/XPSNR run in-process via libvmaf-fast.

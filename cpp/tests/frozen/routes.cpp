@@ -39,6 +39,7 @@
 
 #include "plan_text.h"
 #include "routes_protocol.h"
+#include "../device_groups.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
@@ -233,7 +234,7 @@ const std::vector<Case>& cases() {
         {"VMAF, NEG and v1", {"vmaf", "vmaf_neg", "vmaf_v1"}},
         {"v1 alone", {"vmaf_v1"}},
         {"VMAF on the CPU", {"vmaf", "psnr"},
-         [](VmafOptions& options, VideoInfo&, VideoInfo&) { options.on_gpu[RouteChoice::vmaf] = false; }},
+         [](VmafOptions& options, VideoInfo&, VideoInfo&) { test::put(options.devices, "vmaf", MetricDevice::cpu); }},
         {"VMAF, PSNR, SSIM and XPSNR", {"vmaf", "psnr", "ssim", "xpsnr"}},
         {"PSNR", {"psnr"}},
         {"XPSNR of every 3rd frame", {"xpsnr"},
@@ -242,7 +243,7 @@ const std::vector<Case>& cases() {
          [](VmafOptions&, VideoInfo& source, VideoInfo& test) { source.pix_fmt = test.pix_fmt = "yuv420p"; }},
         {"the engine's metrics", {"ms_ssim", "cambi", "ciede2000"}},
         {"the engine's metrics, CAMBI on the CPU", {"ms_ssim", "cambi", "ciede2000"},
-         [](VmafOptions& options, VideoInfo&, VideoInfo&) { options.on_gpu[RouteChoice::cambi] = false; }},
+         [](VmafOptions& options, VideoInfo&, VideoInfo&) { test::put(options.devices, "cambi", MetricDevice::cpu); }},
         {"VMAF with its U and V", {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v", "psnr_yuv"}},
         {"HDR VMAF", {"vmaf_hdr"}},
         {"HDR VMAF beside the others", {"vmaf", "vmaf_v1", "vmaf_hdr", "psnr", "cambi", "vmaf_yuv_u", "vmaf_yuv_v"}},
@@ -422,9 +423,8 @@ void record_plans() {
     note("Every metric planned");
     note_plan("on the GPU", source, test, options, keys, {}, false);
     note_plan("on the GPU, decoded once", source, test, options, keys, {}, true);
-    for (const RouteChoice choice :
-         {RouteChoice::vmaf, RouteChoice::cambi, RouteChoice::ciede2000, RouteChoice::ms_ssim}) {
-        options.on_gpu[choice] = false;
+    for (const char* const key : {"vmaf", "cambi", "ciede2000", "ms_ssim"}) {
+        test::put(options.devices, key, MetricDevice::cpu);
     }
     note_plan("on the CPU", source, test, options, keys, {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}},
               false);

@@ -92,7 +92,7 @@ public:
             return on_cpu(cpu_, {}, std::nullopt);
         }
         // Select GPU device; stock Vship 5.1.2 only falls back to CPU if it fails.
-        const auto [device, reason] = routes_.find_gpu(request_.options.vship_build, cancel_);
+        const auto [device, reason] = routes_.find_gpu(vship_build(), cancel_);
         if (!device) {
             return without_gpu(reason);
         }
@@ -299,12 +299,15 @@ private:
         return messages;
     }
 
+    // The Vship chosen for the task's metrics: the plan makes a task for each version.
+    VshipBuild vship_build() const { return request_.options.devices.vship_build(gpu_.front()); }
+
     // Falls back to CPU when no usable GPU is found, marking BackupUsed if a GPU probe failed.
     DirectTaskOutput without_gpu(const std::string& reason) {
         const MetricFailures failures =
             gpu_only_.empty() ? MetricFailures{} : gpu_only_failed(std::runtime_error(reason), true);
         if (hooks_.on_status) {
-            const bool failed = routes_.gpu_check_failed && routes_.gpu_check_failed(request_.options.vship_build);
+            const bool failed = routes_.gpu_check_failed && routes_.gpu_check_failed(vship_build());
             RunStatus status{.text = "Vship GPU unavailable (" + reason + "); using CPU reference metrics\xE2\x80\xA6",
                              .restart = Restart::no_gpu,
                              .restarting = retryable_,

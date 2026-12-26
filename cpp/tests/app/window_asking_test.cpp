@@ -37,6 +37,7 @@
 #include "test_data.h"
 #include "test_scopes.h"
 #include "test_window.h"
+#include "../device_groups.h"
 #include "vml/comparison_list_file.h"
 #include "vml/cvvdp.h"
 #include "vml/film_grain_detect.h"
@@ -106,8 +107,8 @@ protected:
             }
         }
         data->extra_metric_keys.clear();
-        data->options.on_gpu[RouteChoice::vmaf] = false;
-        data->options.on_gpu[RouteChoice::psnr] = false;
+        test::put(data->options.devices, "vmaf", MetricDevice::cpu);
+        test::put(data->options.devices, "psnr", MetricDevice::cpu);
         data->options.gpu_decode = false;
         window_->set_row_info(row, video(path));
         return data;

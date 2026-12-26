@@ -67,14 +67,14 @@ void MainWindow::apply_metric_visibility() {
         shown += visible && !metric_definition(item.key).is_plane() ? 1 : 0;
     }
     metrics_count_label_->setText(shown_count_text(shown, listed_metric_count()));
-    show_metric_route_rows();
+    show_device_rows();
 }
 
-// Syncs the Options panel's list of GPU/CPU choices to the visible metrics.
+// Syncs the Options panel's list of what calculates each metric to the visible metrics.
 // Guarded because the table is built before options_panel_.
-void MainWindow::show_metric_route_rows() {
+void MainWindow::show_device_rows() {
     if (options_panel_) {
-        options_panel_->show_metric_route_rows([this](std::string_view key) { return metrics_.metric_shown(key); });
+        options_panel_->show_device_rows([this](std::string_view key) { return metrics_.metric_shown(key); });
     }
 }
 

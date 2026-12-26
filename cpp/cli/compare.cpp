@@ -73,7 +73,7 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
                                   const std::vector<std::string>& metrics, const std::string& ffmpeg) {
     const VmafOptions options = row_options(arguments, settings, metrics);
     StartedGpuChecks started;
-    const GpuChecks gpu = gpu_checks_for(options, metrics, metric_backends_of(options.on_gpu));
+    const GpuChecks gpu = gpu_checks_for(options, metrics, metric_backends_of(options.devices));
     // The scoring worker already starts Vulkan alongside the decoders.
     // Warming it in the handoff as well blocks the first task until the
     // driver loads. Multi-metric runs can hide that behind the VRAM query.
@@ -484,10 +484,8 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
             return exit_usage;
         }
     }
-    if (arguments_.vship && !vship_build_bundled(vship_build_from(*arguments_.vship))) {
-        print_error("--vship " + *arguments_.vship + ": " +
-                    std::string(vship_build_label(vship_build_from(*arguments_.vship))) +
-                    " is not bundled with this package.");
+    if (const std::optional<std::string> refused = unbundled_vship_refusal(arguments_)) {
+        print_error(*refused);
         return exit_usage;
     }
 #ifdef __APPLE__

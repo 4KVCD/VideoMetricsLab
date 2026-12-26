@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -64,11 +65,11 @@ public:
     // Commit any pending text in spin, time, and lead editors (needed when a run
     // starts via F5 or auto-resume without moving focus).
     void commit_typed_values();
-    // Show the metrics' GPU/CPU choices: the first of `on_gpu` in the list, and Custom above it if the others differ
+    // Show what calculates each metric: the first of `chosen` in the list, and Custom above it if the others differ
     // (CPU without a GPU).
-    void show_routes(const std::vector<GpuChoices>& on_gpu);
-    // List each choice that a metric visible in the table follows, named after those metrics.
-    void show_metric_route_rows(const std::function<bool(std::string_view)>& listed);
+    void show_devices(const std::vector<DeviceChoices>& chosen);
+    // List the metrics that are in the table (`listed`).
+    void show_device_rows(const std::function<bool(std::string_view)>& listed);
     // Display selected rows' CVVDP preset ("Automatic", named preset, "Custom", or
     // "Mixed"), summary line, and tri-state resize checkbox.
     void show_cvvdp(const std::vector<CvvdpSettings>& selected, const std::string& preferred,
@@ -113,10 +114,15 @@ public:
     QCheckBox* cvvdp_resize_check = nullptr;
     QCheckBox* gpu_checkbox = nullptr;
     QComboBox* gpu_vendor_combo = nullptr;
-    QComboBox* metrics_device_combo = nullptr;  // GPU, CPU, or Custom: each choice on its own in route_list.
-    QWidget* route_list = nullptr;
-    PerRoute<QComboBox*> route_combos;
-    QComboBox* vship_build_combo = nullptr;
+    QComboBox* metrics_device_combo = nullptr;  // GPU, CPU, or Custom: each metric on its own in device_list.
+    QWidget* device_list = nullptr;
+    // A metric's row in device_list. The box's items hold their MetricDevice.
+    struct DeviceRow {
+        QLabel* label = nullptr;
+        QComboBox* combo = nullptr;
+        bool listed = true;  // The metric is in the table.
+    };
+    std::map<std::string_view, DeviceRow> device_rows;
     QSpinBox* threads_spin = nullptr;
 
 signals:
@@ -141,10 +147,10 @@ private:
     void build_metric_settings(QFormLayout* form);
     void build_cvvdp(QFormLayout* form);
     void build_performance(QFormLayout* form, const std::vector<GpuVendor>& gpu_vendors);
-    void build_routes(QFormLayout* form);
+    void build_devices(QFormLayout* form, const std::vector<GpuVendor>& gpu_vendors);
     void show_metrics_device();
     void choose_metrics_device(int index);
-    void on_route_chosen(RouteChoice choice, bool gpu);
+    void on_device_chosen(std::string_view metric_key);
     void on_cvvdp_delete_clicked();
 
     ClickTwice* cvvdp_delete_guard_ = nullptr;
@@ -152,9 +158,7 @@ private:
 
     const bool vmaf_gpu_possible_;
     QFormLayout* performance_form_ = nullptr;
-    PerRoute<QLabel*> route_labels_;        // The metrics each choice is for.
-    PerRoute<bool> route_listed_;           // Whether a metric in the table follows it.
-    std::vector<GpuChoices> route_choices_;  // The selected videos'.
+    std::vector<DeviceChoices> chosen_devices_;  // The selected videos'.
     bool custom_chosen_ = false;  // Custom stays, whatever the choices are, until GPU or CPU is chosen.
 };
 

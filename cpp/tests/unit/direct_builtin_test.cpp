@@ -618,12 +618,12 @@ TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
         if (vship51 == "found the GPU") {
             gpu.fast_failure = "a shader failed";
         } else if (vship51 == "chosen") {
-            request.options.vship_build = VshipBuild::stock;  // 5.1.2's own probe found the GPU
+            request.options.devices.set_all(MetricDevice::vship);  // 5.1.2's own probe found the GPU
         }
         const DirectTaskRoutes routes = stand_in_routes(routed, gpu, frame_rates, on_cpu, stock);
         const DirectTaskOutput output = run_direct_metric_task(request, {"ssimulacra2", "cvvdp"}, false,
                                                                 recording_hooks(routed), CancelToken(), routes);
-        EXPECT_EQ(routed.build, request.options.vship_build);
+        EXPECT_EQ(routed.build, request.options.devices.vship_build("ssimulacra2"));
         // Each says that it starts over but the check's failure, said before anything has begun
         EXPECT_EQ(std::count(routed.restarts.begin(), routed.restarts.end(), Restart::gpu_error),
                   std::ssize(routed.restarts) - (vship51 == "found the GPU" ? 1 : 0));

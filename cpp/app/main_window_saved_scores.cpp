@@ -41,7 +41,7 @@ AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool wi
     const VideoInfo distorted = row_data.options.resample_test ? source : row_data.video_info.value_or(VideoInfo{});
     const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
     return analysis_request(row_data.options, with_their_planes ? with_planes(keys) : keys,
-                            metric_backends_of(row_data.options.on_gpu), row_data.cvvdp, source, distorted);
+                            metric_backends_of(row_data.options.devices), row_data.cvvdp, source, distorted);
 }
 
 std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data, const ComparisonResult& shown) const {
@@ -52,7 +52,7 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
                                     shown.distorted_info,
                                     row_data.options,
                                     metrics_.requested_metrics(row_data),
-                                    metric_backends_of(row_data.options.on_gpu),
+                                    metric_backends_of(row_data.options.devices),
                                     row_data.cvvdp};
     for (const std::string& key : facts->settings.metrics) {
         facts->metrics.emplace_back(key, shown.has_metric(key) ? MetricOutcome{metric_saved, ""}

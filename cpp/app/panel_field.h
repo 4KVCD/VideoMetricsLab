@@ -5,9 +5,9 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
-#include "vml/gpu_choices.h"
 #include "vml/options.h"
 
 namespace vml::app {
@@ -37,8 +37,7 @@ enum class PanelField {
     scale_direction,
     n_subsample,
     n_threads,
-    vship_build,
-    first_route,  // From here on one field for each GPU/CPU choice (route_field).
+    first_device,  // From here on one field for each metric: what calculates it (device_field).
 };
 
 // Pointer-to-member pair addressing one edge of manual source or test crop.
@@ -52,15 +51,15 @@ struct ManualCropBox {
 PanelField manual_crop_field(bool source, std::size_t column);
 std::optional<ManualCropBox> manual_crop_box_of(PanelField field);
 
-// The field of a metric's GPU/CPU choice, and the choice a field stands for.
-PanelField route_field(RouteChoice choice);
-std::optional<RouteChoice> route_of(PanelField field);
+// The field for what calculates a metric (one of metrics_with_a_device), and the metric a field is for.
+PanelField device_field(std::string_view metric_key);
+std::optional<std::string_view> metric_of_device_field(PanelField field);
 
 // True for pair-specific geometry/timing fields (crop, range, leads) that must
 // not be copied into default_options_ for future rows (#22).
 bool describes_one_pair(PanelField field);
-// True for execution-only fields that don't affect scores: GPU decoding, threads, and the GPU/CPU choices but
-// SSIMULACRA2's and Butteraugli's.
+// True for execution-only fields that don't affect scores: GPU decoding, threads, and what calculates a metric,
+// except for those that Vship scores.
 bool execution_only(PanelField field);
 // Returns the subset of metrics invalidated by `field`, or nullopt if all metrics are affected.
 std::optional<std::vector<std::string>> decided_metrics(PanelField field);

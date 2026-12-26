@@ -229,8 +229,8 @@ void start_side_scorers(std::optional<BesideScorer>& scorer, const PairRequest& 
     if (pair.vship != nullptr) {
         attach(std::make_unique<VshipBeside>(*pair.vship, pair, reference, test, in_memory));
     }
-    if (pair.structural != nullptr) {
-        attach(std::make_unique<StructuralBeside>(*pair.structural, pair, reference, test, in_memory));
+    for (StructuralWork* work : pair.structural) {
+        attach(std::make_unique<StructuralBeside>(*work, pair, reference, test, in_memory));
     }
 }
 

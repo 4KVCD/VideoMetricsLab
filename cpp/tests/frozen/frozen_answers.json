@@ -3,7 +3,6 @@
     "butteraugli": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "Butteraugli's",
       "GPU weight and MB at 4K": [
         150,
         3250
@@ -39,7 +38,6 @@
         true,
         true
       ],
-      "GPU switch": "CAMBI's",
       "GPU weight and MB at 4K": [
         25,
         1660
@@ -78,7 +76,6 @@
         true,
         true
       ],
-      "GPU switch": "CIEDE2000's",
       "GPU weight and MB at 4K": [
         5,
         1650
@@ -114,7 +111,6 @@
     "cvvdp": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         105,
         5277
@@ -150,7 +146,6 @@
         true,
         true
       ],
-      "GPU switch": "MS-SSIM's",
       "GPU weight and MB at 4K": [
         20,
         1610
@@ -189,7 +184,6 @@
         true,
         true
       ],
-      "GPU switch": "MS-SSIM's",
       "GPU weight and MB at 4K": [
         30,
         1680
@@ -228,7 +222,6 @@
         true,
         true
       ],
-      "GPU switch": "MS-SSIM's",
       "GPU weight and MB at 4K": [
         30,
         1680
@@ -267,7 +260,6 @@
         true,
         true
       ],
-      "GPU switch": "MS-SSIM's",
       "GPU weight and MB at 4K": [
         30,
         1680
@@ -306,7 +298,6 @@
         true,
         true
       ],
-      "GPU switch": "MS-SSIM's",
       "GPU weight and MB at 4K": [
         30,
         1680
@@ -345,7 +336,6 @@
         false,
         false
       ],
-      "GPU switch": "PSNR's",
       "GPU weight and MB at 4K": [
         2,
         1610
@@ -384,7 +374,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
         8,
         1640
@@ -423,7 +412,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
         8,
         1640
@@ -462,7 +450,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
         8,
         1640
@@ -501,7 +488,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR-HVS-M's",
       "GPU weight and MB at 4K": [
         8,
         1640
@@ -540,7 +526,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR's",
       "GPU weight and MB at 4K": [
         3,
         1630
@@ -579,7 +564,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR's",
       "GPU weight and MB at 4K": [
         3,
         1630
@@ -618,7 +602,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR's",
       "GPU weight and MB at 4K": [
         3,
         1630
@@ -657,7 +640,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR's",
       "GPU weight and MB at 4K": [
         3,
         1630
@@ -696,7 +678,6 @@
         true,
         true
       ],
-      "GPU switch": "PSNR's",
       "GPU weight and MB at 4K": [
         3,
         1630
@@ -735,7 +716,6 @@
         false,
         false
       ],
-      "GPU switch": "SSIM's",
       "GPU weight and MB at 4K": [
         3,
         1620
@@ -774,7 +754,6 @@
         true,
         true
       ],
-      "GPU switch": "SSIM's",
       "GPU weight and MB at 4K": [
         5,
         1640
@@ -813,7 +792,6 @@
         true,
         true
       ],
-      "GPU switch": "SSIM's",
       "GPU weight and MB at 4K": [
         5,
         1640
@@ -852,7 +830,6 @@
         true,
         true
       ],
-      "GPU switch": "SSIM's",
       "GPU weight and MB at 4K": [
         5,
         1640
@@ -891,7 +868,6 @@
         true,
         true
       ],
-      "GPU switch": "SSIM's",
       "GPU weight and MB at 4K": [
         5,
         1640
@@ -927,7 +903,6 @@
     "ssimulacra2": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "SSIMULACRA2's",
       "GPU weight and MB at 4K": [
         70,
         2400
@@ -963,7 +938,6 @@
         false,
         false
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         20,
         1560
@@ -971,8 +945,8 @@
       "a CPU metric": false,
       "a VMAF model's score": true,
       "alone, GPU": "vmaf_gpu: vmaf",
-      "alone, no GPU": "ffmpeg: vmaf; VMAF on the CPU; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf; VMAF on the CPU; heavy",
+      "alone, no GPU": "ffmpeg: vmaf; heavy",
+      "alone, set to the CPU": "ffmpeg: vmaf; heavy",
       "asked for, brings": "vmaf",
       "by the app only": false,
       "frames decoded of 48-95": [
@@ -1002,7 +976,6 @@
         false,
         false
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         40,
         2380
@@ -1041,7 +1014,6 @@
         false,
         false
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         20,
         1560
@@ -1049,8 +1021,8 @@
       "a CPU metric": false,
       "a VMAF model's score": true,
       "alone, GPU": "vmaf_gpu: vmaf_neg",
-      "alone, no GPU": "ffmpeg: vmaf_neg; VMAF on the CPU; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf_neg; VMAF on the CPU; heavy",
+      "alone, no GPU": "ffmpeg: vmaf_neg; heavy",
+      "alone, set to the CPU": "ffmpeg: vmaf_neg; heavy",
       "asked for, brings": "vmaf_neg",
       "by the app only": false,
       "frames decoded of 48-95": [
@@ -1080,7 +1052,6 @@
         false,
         false
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         10,
         1840
@@ -1089,7 +1060,7 @@
       "a VMAF model's score": true,
       "alone, GPU": "not asked",
       "alone, no GPU": "not asked",
-      "alone, set to the CPU": "ffmpeg: vmaf_v1; VMAF on the CPU; heavy",
+      "alone, set to the CPU": "ffmpeg: vmaf_v1; heavy",
       "asked for, brings": "vmaf_v1",
       "by the app only": false,
       "frames decoded of 48-95": [
@@ -1119,7 +1090,6 @@
         true,
         true
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         0,
         1180
@@ -1158,7 +1128,6 @@
         true,
         true
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         5,
         1445
@@ -1197,7 +1166,6 @@
         true,
         true
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         5,
         1445
@@ -1236,7 +1204,6 @@
         true,
         true
       ],
-      "GPU switch": "VMAF's",
       "GPU weight and MB at 4K": [
         0,
         1180
@@ -1275,7 +1242,6 @@
         false,
         true
       ],
-      "GPU switch": "XPSNR's",
       "GPU weight and MB at 4K": [
         5,
         1650
@@ -1311,7 +1277,6 @@
     "3ssim": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "Structural",
       "GPU weight and MB at 4K": [
         10,
         1120
@@ -1344,7 +1309,6 @@
     "hdr_psnr": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "Structural",
       "GPU weight and MB at 4K": [
         5,
         1060
@@ -1377,7 +1341,6 @@
     "hdr_ssim": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "Structural",
       "GPU weight and MB at 4K": [
         10,
         1120
@@ -1410,7 +1373,6 @@
     "hdr_ms_ssim": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "Structural",
       "GPU weight and MB at 4K": [
         15,
         1140
@@ -1443,20 +1405,20 @@
   },
   "plans": {
     "plans": [
-      "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
+      "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: vmaf_neg; heavy | ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
       "ffmpeg: vmaf_hdr psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
       "ffmpeg: vmaf_hdr ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | vmaf_gpu: vmaf vmaf_neg psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; beside: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
       "ffmpeg: vmaf_hdr psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: xpsnr | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
       "ffmpeg: vmaf_hdr ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: xpsnr | vmaf_gpu: vmaf vmaf_neg psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; beside: psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
-      "ffmpeg: vmaf; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000; planned for the GPU: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000 | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; planned for the GPU: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim",
+      "ffmpeg: vmaf; heavy | ffmpeg: vmaf_neg; heavy | ffmpeg: vmaf_hdr; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000; planned for the GPU: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000 | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; planned for the GPU: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim",
       "ffmpeg: vmaf_hdr ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: ciede2000; heavy | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; planned for the GPU: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; planned for the GPU: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim",
       "ffmpeg: ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v cambi; heavy | ffmpeg: ciede2000; heavy | vmaf_gpu: vmaf vmaf_neg vmaf_hdr vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; planned for the GPU: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; planned for the GPU: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim",
       "ffmpeg: vmaf_hdr vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | vmaf_gpu: vmaf vmaf_neg | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000; planned for the GPU: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000 | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; planned for the GPU: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim",
       "vmaf_gpu: vmaf vmaf_neg vmaf_hdr vmaf_yuv_u vmaf_yuv_v; beside: vmaf_hdr vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v | perceptual: ssimulacra2 butteraugli cvvdp | ffmpeg on the engine: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000; planned for the GPU: psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v cambi ciede2000 | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; planned for the GPU: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim",
-      "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
-      "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
-      "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | perceptual: ssimulacra2 butteraugli cvvdp; heavy | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
-      "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; VMAF on the CPU; heavy | ffmpeg: vmaf_neg; VMAF on the CPU; heavy | ffmpeg: vmaf_hdr; VMAF on the CPU; heavy | ffmpeg: cambi; VMAF on the CPU; heavy | ffmpeg: ciede2000; VMAF on the CPU; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; VMAF on the CPU; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp; heavy | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy"
+      "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; heavy | ffmpeg: vmaf_neg; heavy | ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
+      "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; noted: The GPU check failed (the check crashed); calculating VMAF v0.6.1 and VMAF NEG on the CPU…; heavy | ffmpeg: vmaf_neg; heavy | ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
+      "ffmpeg: vmaf psnr ssim xpsnr psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: vmaf_neg; heavy | ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | perceptual: ssimulacra2 butteraugli cvvdp; heavy | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy",
+      "ffmpeg: vmaf psnr ssim psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v ms_ssim ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; heavy | ffmpeg: vmaf_neg; heavy | ffmpeg: vmaf_hdr; heavy | ffmpeg: cambi; heavy | ffmpeg: ciede2000; heavy | ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy | ffmpeg: xpsnr | perceptual: ssimulacra2 butteraugli cvvdp; heavy | perceptual_cpu: 3ssim hdr_psnr hdr_ssim hdr_ms_ssim; heavy"
     ],
     "rows": {
       "CUDA, 12 bits": 0,

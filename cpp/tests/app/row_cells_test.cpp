@@ -22,7 +22,7 @@ struct Cells : ::testing::Test {
 // Highlight best/worst scores: it is on another build's scale.
 TEST_F(Cells, AnotherVshipBuildsScoreIsMarkedAndNotCompared) {
     RowData row;
-    row.options.vship_build = VshipBuild::stock;
+    row.options.devices.set("cvvdp", MetricDevice::vship);
     row.completed_run = std::make_shared<CompletedRun>();
     SequenceMetricResult cvvdp;
     cvvdp.key = "cvvdp";

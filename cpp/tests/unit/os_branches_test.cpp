@@ -63,7 +63,7 @@ constexpr Branches listed[] = {
     {21, "os", "app/native_soundtrack.cpp"},
     {1, "os", "app/native_soundtrack.h"},
     {3, "maker", "app/options_panel.cpp"},
-    {6, "os", "app/options_panel.cpp"},
+    {5, "os", "app/options_panel.cpp"},
     {1, "os", "app/saved_results_panel.cpp"},
     {2, "os", "app/screen_frame_clock.cpp"},
     {2, "os", "app/screen_frame_clock.h"},

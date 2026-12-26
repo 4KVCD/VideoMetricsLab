@@ -161,6 +161,7 @@ TEST(SettingsTransfer, AnImportLeavesOutWhatASettingCannotHold) {
     here.saved_results_column_widths = {120, 80};
     here.cvvdp_presets_json = R"([{"name":"mine"}])";
     here.key_bindings_json = R"({"play_pause":["K"]})";
+    here.default_devices.set("vmaf", MetricDevice::cpu);
     const auto import = [&here](const char* settings) {
         const std::string text = R"({"format": ")" + std::string(settings_export_format) +
                                  R"(", "export": "complete", "settings": {)" + settings + "}}";
@@ -170,7 +171,8 @@ TEST(SettingsTransfer, AnImportLeavesOutWhatASettingCannotHold) {
     for (const char* unfit :
          {R"("graph_worst_frames": 12.5)", R"("graph_worst_frames": 99999999999)", R"("graph_worst_frames": "12")",
           R"("hidden_metrics": [1])", R"("saved_results_column_widths": [120, 99999999999])",
-          R"("cvvdp_presets": [1])", R"("key_bindings": ["K"])"}) {
+          R"("cvvdp_presets": [1])", R"("key_bindings": ["K"])", R"("metric_devices": {"vmaf": 5})",
+          R"("metric_devices": "cpu")"}) {
         SCOPED_TRACE(unfit);
         const SettingsImported imported = import(unfit);
         EXPECT_EQ(imported.settings_changed, 0);
@@ -191,6 +193,24 @@ TEST(SettingsTransfer, AnImportLeavesOutWhatASettingCannotHold) {
     // settings.json read with such a number: the default, not the number cut to fit.
     EXPECT_EQ(Settings::from_object_text(R"({"graph_worst_frames": 99999999999})").graph_worst_frames,
               Settings().graph_worst_frames);
+}
+
+// An export from v3.3, which had one choice for several metrics and one for all that Vship scores, over choices made
+// for each metric here.
+TEST(SettingsTransfer, AnImportOfAnOlderVersionsDevicesReplacesThisPcs) {
+    Settings here;
+    here.default_devices.set("xpsnr", MetricDevice::cpu);
+    const std::string text = R"({"format": ")" + std::string(settings_export_format) +
+                             R"(", "export": "complete", "settings": {"default_vmaf_on_gpu": false, )"
+                             R"("default_cambi_on_gpu": true, "default_vship_build": "vship-cuda"}})";
+    const DeviceChoices devices =
+        apply_settings_import(here, read_settings_import_text(text, "v33.json"),
+                              [](const std::string&) { return ProfileConflict::skip; })
+            .settings.default_devices;
+    EXPECT_FALSE(devices.on_gpu("vmaf"));
+    EXPECT_FALSE(devices.on_gpu("vmaf_v1"));
+    EXPECT_TRUE(devices.on_gpu("cambi"));
+    EXPECT_EQ(devices.of("cvvdp"), MetricDevice::vship_cuda);
 }
 
 // settings.json holds the changed keys and mouse gestures only once one is

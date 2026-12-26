@@ -25,9 +25,13 @@
 
 #include "options_panel.h"
 #include "panel_field.h"
+#include "vship_names.h"
 #include "widgets.h"
+#include "../device_groups.h"
 #include "vml/cvvdp.h"
 #include "vml/options.h"
+#include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace vml::app {
 namespace {
@@ -54,7 +58,7 @@ TEST(OptionsPanel, TheGpuDecoderChoiceIsTheSystemsOwn) {
     ASSERT_EQ(panel.gpu_vendor_combo->count(), 1);
     EXPECT_EQ(panel.gpu_vendor_combo->itemText(0), QStringLiteral("Apple (VideoToolbox)"));
     EXPECT_EQ(read.gpu_vendor, GpuVendor::automatic);
-    for (const QString& tooltip : {panel.gpu_checkbox->toolTip(), panel.route_combos[RouteChoice::vmaf]->toolTip()}) {
+    for (const QString& tooltip : {panel.gpu_checkbox->toolTip(), panel.device_rows.at("vmaf").combo->toolTip()}) {
         EXPECT_FALSE(tooltip.contains("CUDA")) << tooltip.toStdString();
         EXPECT_FALSE(tooltip.contains("NVIDIA")) << tooltip.toStdString();
     }
@@ -228,88 +232,120 @@ TEST(OptionsPanel, ManualCropsAreShownAndReadBack) {
 TEST(OptionsPanel, OneChoiceSetsEveryMetricsDevice) {
     OptionsPanel panel({GpuVendor::nvidia});
     const auto custom = [&panel] {
-        EXPECT_EQ(panel.route_list->isVisibleTo(&panel), panel.metrics_device_combo->currentIndex() == 2);
+        EXPECT_EQ(panel.device_list->isVisibleTo(&panel), panel.metrics_device_combo->currentIndex() == 2);
         return panel.metrics_device_combo->currentIndex() == 2;
     };
     VmafOptions mixed;
-    mixed.on_gpu[RouteChoice::cambi] = false;
+    test::put(mixed.devices, "cambi", MetricDevice::cpu);
     panel.show_options(VmafOptions{}, {VmafOptions{}, mixed});
     EXPECT_TRUE(custom());  // two videos that differ
-    panel.show_metric_route_rows([](std::string_view key) { return key != "cambi"; });
+    panel.show_device_rows([](std::string_view key) { return key != "cambi"; });
     EXPECT_FALSE(custom());  // only in a metric that is not in the table
     std::vector<PanelField> edited;
     QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited.push_back(field); });
     panel.metrics_device_combo->setCurrentIndex(1);  // CPU
-    EXPECT_EQ(edited.size(), gpu_routes.size());
-    for (const GpuRoute& route : gpu_routes) {
-        EXPECT_FALSE(panel.read_options().on_gpu[route.choice]) << route.name;
+    EXPECT_EQ(edited.size(), metrics_with_a_device().size());
+    for (const std::string_view key : metrics_with_a_device()) {
+        EXPECT_EQ(panel.read_options().devices.on_gpu(key), key == "cvvdp") << key;  // CVVDP needs a GPU
     }
     panel.show_options(VmafOptions{}, {VmafOptions{}});
     EXPECT_EQ(panel.metrics_device_combo->currentIndex(), 0);
     panel.metrics_device_combo->setCurrentIndex(2);  // Custom
-    EXPECT_EQ(edited.size(), gpu_routes.size()) << "nothing was changed yet";
+    EXPECT_EQ(edited.size(), metrics_with_a_device().size()) << "nothing was changed yet";
     panel.show_options(VmafOptions{}, {VmafOptions{}});
     EXPECT_TRUE(custom());
 }
 
-// Every metric but CVVDP that is in the table is named in the list, beside its choice.
-TEST(OptionsPanel, TheListNamesEveryMetricInTheTable) {
+// Every metric has a selector of its own, in the table's order, shown while the metric is in the table.
+TEST(OptionsPanel, EachMetricHasItsOwnSelector) {
     OptionsPanel panel({GpuVendor::nvidia});
     QStringList named;
-    for (const QLabel* label : panel.route_list->findChildren<QLabel*>()) {
-        named += label->text().split(", ");
+    for (const QLabel* label : panel.device_list->findChildren<QLabel*>()) {
+        named += label->text();
     }
     QStringList expected;
     for (const MetricDefinition& metric : metrics()) {
-        if (!metric.is_plane() && metric.key != "cvvdp") {
-            expected.append(QString::fromUtf8(metric.short_label.data(), static_cast<qsizetype>(metric.short_label.size())));
+        if (!metric.is_plane()) {
+            expected += QString::fromUtf8(metric.short_label.data(), static_cast<qsizetype>(metric.short_label.size()));
         }
     }
-    named.sort();
-    expected.sort();
     EXPECT_EQ(named, expected) << named.join(" | ").toStdString();
+
+    panel.show_options(VmafOptions{}, {VmafOptions{}});
+    std::vector<PanelField> edited;
+    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited.push_back(field); });
+    for (const std::string_view key : metrics_with_a_device()) {
+        const VmafOptions before = panel.read_options();
+        QComboBox* const combo = panel.device_rows.at(key).combo;
+        combo->setCurrentIndex(combo->count() - 1);
+        const VmafOptions now = panel.read_options();
+        VmafOptions wanted = before;
+        apply_field(device_field(key), now, wanted, 0);
+        EXPECT_NE(now.devices.of(key), before.devices.of(key)) << key;
+        EXPECT_TRUE(now == wanted) << key << "'s selector changed another metric's";
+        EXPECT_EQ(edited, std::vector{device_field(key)}) << key;
+        edited.clear();
+    }
+
+    panel.show_device_rows([](std::string_view key) { return key == "ms_ssim_yuv" || key == "vmaf_yuv"; });
+    for (const auto& [key, row] : panel.device_rows) {
+        // VMAF YUV's Y is VMAF's score, so VMAF's selector is there with it.
+        EXPECT_EQ(row.combo->isVisibleTo(&panel), key == "ms_ssim_yuv" || key == "vmaf_yuv" || key == "vmaf") << key;
+    }
 }
 
-// Each choice has a row of its own, shown while a metric that follows it is
-// listed (MS-SSIM's for MS-SSIM YUV too), and is the CPU without a GPU.
-TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
-    OptionsPanel panel({GpuVendor::nvidia});
-    VmafOptions mixed;
-    mixed.on_gpu[RouteChoice::vmaf] = false;
-    mixed.on_gpu[RouteChoice::cambi] = false;
-    panel.show_options(mixed, {mixed});
-    VmafOptions read = panel.read_options();
-    EXPECT_FALSE(read.on_gpu[RouteChoice::vmaf]);
-    EXPECT_FALSE(read.on_gpu[RouteChoice::cambi]);
-    EXPECT_TRUE(read.on_gpu[RouteChoice::ciede2000]);
-    EXPECT_TRUE(read.on_gpu[RouteChoice::ms_ssim]);
-    std::optional<PanelField> edited;
-    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited = field; });
-    panel.route_combos[RouteChoice::ms_ssim]->setCurrentIndex(1);  // MS-SSIM: CPU
-    EXPECT_EQ(edited, route_field(RouteChoice::ms_ssim));
-    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::ms_ssim]);
-
-    panel.show_metric_route_rows([](std::string_view key) { return key == "ms_ssim_yuv"; });
-    EXPECT_FALSE(panel.route_combos[RouteChoice::cambi]->isVisibleTo(&panel));
-    EXPECT_FALSE(panel.route_combos[RouteChoice::ciede2000]->isVisibleTo(&panel));
-    EXPECT_TRUE(panel.route_combos[RouteChoice::ms_ssim]->isVisibleTo(&panel));
-    EXPECT_FALSE(panel.route_combos[RouteChoice::structural]->isVisibleTo(&panel));
-    panel.show_metric_route_rows([](std::string_view key) { return key == "hdr_psnr"; });
-    EXPECT_TRUE(panel.route_combos[RouteChoice::structural]->isVisibleTo(&panel));
-    EXPECT_TRUE(panel.read_options().on_gpu[RouteChoice::structural]);
-    panel.route_combos[RouteChoice::structural]->setCurrentIndex(1);
-    EXPECT_EQ(edited, route_field(RouteChoice::structural));
-    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::structural]);
-    EXPECT_FALSE(panel.read_options().on_gpu[RouteChoice::ms_ssim]);
+// Only what Vship scores lists the original Vships, those this PC's GPUs can use; CVVDP has no CPU. One chosen on
+// another PC is shown all the same.
+TEST(OptionsPanel, OnlyVshipsMetricsListItsVersions) {
+    const auto listed = [](const OptionsPanel& panel, std::string_view key) {
+        QStringList names;
+        const QComboBox* const combo = panel.device_rows.at(key).combo;
+        for (int item = 0; item < combo->count(); ++item) {
+            names += combo->itemText(item);
+        }
+        return names;
+    };
+    const auto names_of = [](const std::vector<GpuVendor>& gpus, bool cpu) {
+        QStringList names{metric_device_name(MetricDevice::gpu)};
+        for (const auto& [build, needed] : {std::pair(VshipBuild::stock, GpuVendor::none),
+                                            std::pair(VshipBuild::hip, GpuVendor::amd),
+                                            std::pair(VshipBuild::cuda, GpuVendor::nvidia)}) {
+            if (vship_build_bundled(build) &&
+                (needed == GpuVendor::none || std::ranges::find(gpus, needed) != gpus.end())) {
+                names += metric_device_name(device_of_build(build));
+            }
+        }
+        if (cpu) {
+            names += metric_device_name(MetricDevice::cpu);
+        }
+        return names;
+    };
+    for (const std::vector<GpuVendor>& gpus : {std::vector{GpuVendor::nvidia}, std::vector{GpuVendor::amd},
+                                               std::vector{GpuVendor::intel}}) {
+        OptionsPanel panel(gpus);
+        for (const std::string_view key : metrics_with_a_device()) {
+            EXPECT_EQ(listed(panel, key), is_vship_metric(key) ? names_of(gpus, key != "cvvdp")
+                                                               : QStringList({"GPU", "CPU"}))
+                << key << ": " << listed(panel, key).join(", ").toStdString();
+        }
+        VmafOptions elsewhere;
+        elsewhere.devices.set("cvvdp", gpus.front() == GpuVendor::amd ? MetricDevice::vship_cuda : MetricDevice::vship_hip);
+        panel.show_options(elsewhere, {elsewhere});
+        EXPECT_TRUE(panel.read_options().devices == elsewhere.devices);
+        EXPECT_EQ(panel.metrics_device_combo->currentIndex(), 2);
+    }
+}
 
 #ifndef __APPLE__  // a Mac always has its GPU
+// Without a GPU every metric is on the CPU, and nothing can be chosen.
+TEST(OptionsPanel, WithoutAGpuTheMetricsAreOnTheCpu) {
     OptionsPanel no_gpu({});
     no_gpu.show_options(VmafOptions{}, {VmafOptions{}});
     EXPECT_FALSE(no_gpu.metrics_device_combo->isEnabled());
     EXPECT_EQ(no_gpu.metrics_device_combo->currentIndex(), 1);
-    EXPECT_FALSE(no_gpu.read_options().on_gpu[RouteChoice::cambi]);
-#endif
+    EXPECT_FALSE(no_gpu.read_options().devices.on_gpu("cambi"));
 }
+#endif
 
 // A model choice is open while a video shown asks for its VMAF.
 TEST(OptionsPanel, TheModelsFollowTheirVmafs) {

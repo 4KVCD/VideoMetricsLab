@@ -22,12 +22,26 @@
 #include "vml/score_identity.h"
 #include "vml/variant_names.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 #include "window_helpers.h"
 
 // Use app::tr() explicitly because inside a Q_OBJECT class, bare tr() resolves to Qt's QObject::tr().
 namespace vml::app {
 
 namespace {
+
+// Gives `devices` the Vship that made the score of `key` with compatibility id `id`, where that metric is on the GPU.
+void take_vship_of(std::string_view key, std::string_view id, DeviceChoices& devices) {
+    if (!is_vship_metric(key) || !devices.on_gpu(key)) {
+        return;
+    }
+    if (score_identity::is_vship_fast_id(id)) {
+        devices.set(key, MetricDevice::gpu);
+    } else if (score_identity::is_vship51_id(id) && devices.of(key) == MetricDevice::gpu &&
+               vship_build_bundled(VshipBuild::stock) && vship_build_in_use(VshipBuild::fast) == VshipBuild::fast) {
+        devices.set(key, MetricDevice::vship);
+    }
+}
 
 // Populates a row's VmafOptions from an imported ComparisonResult so the table
 // columns, model selector, range, leads, and Vship build match how it was scored.
@@ -66,15 +80,14 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     options.scale_direction = result.scale_direction;
     options.scale_algorithm = result.scale_algorithm;
     options.resample_test = result.resample_target;
-    // Collect implementation IDs (to infer Vship build) and scored frame/second range from provenance.
-    std::vector<std::string> ids;
+    // Take each metric's Vship and the scored frame/second range from provenance.
     std::optional<ComparedRange> range;
     std::optional<ComparedRange> cvvdp_range;
     for (const std::string& key : result.metric_results.keys()) {
         const FrameMetricResult* frame = result.metric_results.frame(key);
         const SequenceMetricResult* sequence = result.metric_results.sequence(key);
         const MetricProvenance& provenance = frame != nullptr ? frame->provenance : sequence->provenance;
-        ids.push_back(provenance.implementation_compatibility_id);
+        take_vship_of(key, provenance.implementation_compatibility_id, options.devices);
         if (frame != nullptr) {
             range = range ? range : scored_frames(provenance, result.source_info.fps);
         } else if (const auto seconds = scored_seconds(provenance, result.source_info.fps)) {
@@ -86,14 +99,6 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     options.range_end = scored.end;
     options.range_unit = scored.in_frames() ? RangeUnit::frames : RangeUnit::seconds;
     options.leads = result.resample_target ? Leads{} : result.leads;
-    const auto any = [&ids](bool (*made_by)(std::string_view)) { return std::any_of(ids.begin(), ids.end(), made_by); };
-    if (any(score_identity::is_vship_fast_id)) {
-        options.vship_build = VshipBuild::fast;
-    } else if (options.vship_build == VshipBuild::fast && any(score_identity::is_vship51_id) &&
-               vship_build_bundled(VshipBuild::stock) &&
-               vship_build_in_use(VshipBuild::fast) == VshipBuild::fast) {
-        options.vship_build = VshipBuild::stock;
-    }
 }
 
 // Restores synthetic variant metadata (resolution test, film-grain twin, CVVDP

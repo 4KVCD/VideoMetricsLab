@@ -35,6 +35,9 @@ std::optional<bool> film_grain_choice(const CompareArguments& arguments, const S
 std::optional<std::string> missing_gpu_maker(const std::optional<std::string>& gpu_decode,
                                              const std::vector<GpuVendor>& found, bool listed);
 
+// Refuses an original Vship asked for (`--vship`, or a metric's own option) that this package does not have.
+std::optional<std::string> unbundled_vship_refusal(const CompareArguments& arguments);
+
 #ifdef __APPLE__
 // Rejects vendor-specific `--gpu-decode` values on macOS (only "auto" is valid).
 std::optional<std::string> mac_gpu_decode_refusal(const std::optional<std::string>& gpu_decode);

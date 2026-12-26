@@ -203,10 +203,7 @@ void visit_options(Visit& field, Options& options) {
     field("gpu_decode", options.gpu_decode);
     field("vvc_on_gpu", options.vvc_on_gpu);
     field.enum_int("gpu_vendor", options.gpu_vendor);
-    for (const GpuRoute& route : gpu_routes) {
-        field((std::string(route.name) + "_on_gpu").c_str(), options.on_gpu[route.choice]);
-    }
-    field.enum_int("vship_build", options.vship_build);
+    field("devices", options.devices);
     field.enum_int("crop_mode", options.crop_mode);
     field.custom("manual_source_crop", options.manual_source_crop, edges_json, edges_from);
     field.custom("manual_test_crop", options.manual_test_crop, edges_json, edges_from);

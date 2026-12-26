@@ -16,6 +16,7 @@
 #include "ffmpeg_run_parts.h"
 #include "plan_text.h"
 #include "reference.h"
+#include "../device_groups.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_share.h"
 #include "vml/job_runner.h"
@@ -54,14 +55,14 @@ VideoInfo video(const char* path) {
 
 // What the GPU's checks answer, said rather than asked: a check would take seconds, and ask this PC's GPU.
 GpuAnswers engine_scores() {
-    return {EnginePlace{true, 0}, true, GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan (test)", false}};
+    return {EnginePlace{true, 0}, {}, GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan (test)", false}};
 }
 GpuAnswers cuda_scores() {
-    return {EnginePlace{}, true, GpuVmafBackend{GpuApi::cuda, std::nullopt, "CUDA (test)", false}};
+    return {EnginePlace{}, {}, GpuVmafBackend{GpuApi::cuda, std::nullopt, "CUDA (test)", false}};
 }
-GpuAnswers no_gpu() { return {EnginePlace{}, false, GpuVmafBackend{GpuApi::none, std::nullopt, "none", false}}; }
+GpuAnswers no_gpu() { return {EnginePlace{}, {VshipBuild::fast}, GpuVmafBackend{GpuApi::none, std::nullopt, "none", false}}; }
 GpuAnswers check_crashed() {
-    return {EnginePlace{}, true, GpuVmafBackend{GpuApi::none, std::nullopt, "the check crashed", true}};
+    return {EnginePlace{}, {}, GpuVmafBackend{GpuApi::none, std::nullopt, "the check crashed", true}};
 }
 
 std::string planned(const VideoInfo& source, const VmafOptions& options, const Keys& keys,
@@ -79,32 +80,7 @@ std::string planned(const VideoInfo& source, const VmafOptions& options, const K
 }
 
 void all_on_cpu(VmafOptions& options) {
-    for (const GpuRoute& route : gpu_routes) {
-        options.on_gpu[route.choice] = false;
-    }
-}
-
-// The GPU switch metric `key` follows: the one that moves it when turned off.
-std::string gpu_switch(const std::string& key) {
-    std::string found;
-    for (const auto& [name, choice] : {std::pair{"VMAF's", RouteChoice::vmaf},
-                                       std::pair{"CAMBI's", RouteChoice::cambi},
-                                       std::pair{"CIEDE2000's", RouteChoice::ciede2000},
-                                       std::pair{"MS-SSIM's", RouteChoice::ms_ssim},
-                                       std::pair{"Structural", RouteChoice::structural},
-                                       std::pair{"PSNR's", RouteChoice::psnr},
-                                       std::pair{"SSIM's", RouteChoice::ssim},
-                                       std::pair{"XPSNR's", RouteChoice::xpsnr},
-                                       std::pair{"PSNR-HVS-M's", RouteChoice::psnr_hvs},
-                                       std::pair{"SSIMULACRA2's", RouteChoice::ssimulacra2},
-                                       std::pair{"Butteraugli's", RouteChoice::butteraugli}}) {
-        VmafOptions options;
-        options.on_gpu[choice] = false;
-        if (!options.on_gpu_chosen(key)) {
-            found += name;
-        }
-    }
-    return found;
+    options.devices.set_all(MetricDevice::cpu);
 }
 
 // `options` asking for metric `key` alone, over frames 48 to 95.
@@ -129,7 +105,6 @@ const std::map<std::string, std::function<Json(const std::string& key)>>& questi
         {"perceptual", [](const std::string& key) { return Json(is_direct_metric(key)); }},
         {"the engine can take it", [](const std::string& key) { return Json(vulkan_engine_supports(key)); }},
         {"goes where the engine is", [](const std::string& key) { return Json(follows_vulkan_engine(key)); }},
-        {"GPU switch", [](const std::string& key) { return Json(gpu_switch(key)); }},
         {"kept as calculated", [](const std::string& key) { return Json(keeps_exact(key)); }},
         {"made of its planes", [](const std::string& key) { return Json(made_of_exact_planes(key)); }},
         {"reads chroma", [](const std::string& key) { return Json(cpu_metrics_read_chroma({key})); }},
@@ -228,11 +203,11 @@ std::map<std::string, std::string> plans_today() {
     }
     const std::map<std::string, std::function<void(VmafOptions&, VideoInfo&)>> choices{
         {"nothing chosen", [](VmafOptions&, VideoInfo&) {}},
-        {"VMAF on the CPU", [](VmafOptions& options, VideoInfo&) { options.on_gpu[RouteChoice::vmaf] = false; }},
+        {"VMAF on the CPU", [](VmafOptions& options, VideoInfo&) { test::put(options.devices, "vmaf", MetricDevice::cpu); }},
         {"CAMBI, CIEDE2000 and MS-SSIM on the CPU",
          [](VmafOptions& options, VideoInfo&) {
-             for (const RouteChoice choice : {RouteChoice::cambi, RouteChoice::ciede2000, RouteChoice::ms_ssim}) {
-                 options.on_gpu[choice] = false;
+             for (const char* const key : {"cambi", "ciede2000", "ms_ssim"}) {
+                 test::put(options.devices, key, MetricDevice::cpu);
              }
          }},
         {"a model file", [](VmafOptions& options, VideoInfo&) { options.model = "path=C\\:/own.json"; }},

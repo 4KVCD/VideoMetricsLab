@@ -190,7 +190,6 @@ public:
     MetricList* default_metrics = nullptr;  // Default metrics checked on newly added videos
     QComboBox* cvvdp_default = nullptr;
     QComboBox* film_grain_default = nullptr;
-    QComboBox* vship_build_default = nullptr;  // Null when stock Vship 5.1.2 is not bundled
     QCheckBox* more_gpu_at_once = nullptr;
     QComboBox* gpu_choice = nullptr;    // Null on single-GPU systems with no saved choice
     QComboBox* vvc_decoder = nullptr;   // Null when vvdec-vulkan is not bundled (e.g. macOS)

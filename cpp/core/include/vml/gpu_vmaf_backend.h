@@ -58,12 +58,12 @@ bool stale_failure(bool on_cpu, std::chrono::steady_clock::duration age);
 // Clears a stale CPU-fallback probe cache so gpu_vmaf_backend() re-probes.
 void forget_failed_gpu_vmaf_probe();
 
-// Determines which VMAF/NEG/v1 models can run on the GPU given `enabled`,
+// Determines which VMAF/NEG/v1 models can run on the GPU given
 // `bit_depth` (12-bit requires verified Vulkan v0/NEG), `size` (CUDA's v0/NEG was never checked at an odd one),
 // and GPU probes (appending any probe errors to `check_failures`). Reuses `backend` if already probed.
 // Models omitted here fall back to FFmpeg libvmaf on the CPU.
-GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model, bool enabled,
-                        int bit_depth, std::optional<std::pair<int, int>> size, const CancelToken& cancel,
+GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model, int bit_depth,
+                        std::optional<std::pair<int, int>> size, const CancelToken& cancel,
                         bool compute_vmaf_v1 = false, const std::string& model_v1 = "",
                         std::vector<std::pair<std::string, std::string>>* check_failures = nullptr,
                         const GpuVmafBackend* backend = nullptr);

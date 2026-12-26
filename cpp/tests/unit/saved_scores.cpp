@@ -39,7 +39,8 @@ VmafOptions options_from(const nlohmann::json& fields) {
     if (const nlohmann::json& target = fields.at("resample_test"); !target.is_null()) {
         options.resample_test = ResampleTarget{target.at("width"), target.at("label")};
     }
-    options.vship_build = vship_build_from(fields.value("vship_build", std::string("vship-fast")));
+    options.devices.set_all(
+        device_of_build(vship_build_from(fields.value("vship_build", std::string("vship-fast")))));
     return options;
 }
 

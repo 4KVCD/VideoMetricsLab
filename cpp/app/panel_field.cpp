@@ -93,13 +93,15 @@ std::optional<ManualCropBox> manual_crop_box_of(PanelField field) {
     return std::nullopt;
 }
 
-PanelField route_field(RouteChoice choice) {
-    return static_cast<PanelField>(static_cast<int>(PanelField::first_route) + static_cast<int>(choice));
+PanelField device_field(std::string_view metric_key) {
+    const std::vector<std::string_view>& keys = metrics_with_a_device();
+    const auto place = std::ranges::find(keys, metric_key) - keys.begin();
+    return static_cast<PanelField>(static_cast<int>(PanelField::first_device) + static_cast<int>(place));
 }
 
-std::optional<RouteChoice> route_of(PanelField field) {
-    const int route = static_cast<int>(field) - static_cast<int>(PanelField::first_route);
-    return route >= 0 ? std::optional(static_cast<RouteChoice>(route)) : std::nullopt;
+std::optional<std::string_view> metric_of_device_field(PanelField field) {
+    const int place = static_cast<int>(field) - static_cast<int>(PanelField::first_device);
+    return place >= 0 ? std::optional(metrics_with_a_device()[static_cast<std::size_t>(place)]) : std::nullopt;
 }
 
 bool describes_one_pair(PanelField field) {
@@ -108,27 +110,14 @@ bool describes_one_pair(PanelField field) {
            field == PanelField::source_lead_frames || field == PanelField::test_lead_frames;
 }
 
-namespace {
-
-// The metric whose scores a GPU/CPU choice changes (its two devices' scores differ), or nullptr.
-const MetricDefinition* scored_apart_by(RouteChoice choice) {
-    const auto found = std::ranges::find_if(metrics(), [choice](const MetricDefinition& metric) {
-        return metric.scorer == MetricScorer::vship_or_cpu && metric.route_choice == choice;
-    });
-    return found == metrics().end() ? nullptr : &*found;
-}
-
-}  // namespace
-
 bool execution_only(PanelField field) {
-    const std::optional<RouteChoice> route = route_of(field);
-    return field == PanelField::gpu || field == PanelField::n_threads || (route && scored_apart_by(*route) == nullptr);
+    const std::optional<std::string_view> metric = metric_of_device_field(field);
+    return field == PanelField::gpu || field == PanelField::n_threads || (metric && !is_vship_metric(*metric));
 }
 
 std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
-    if (const std::optional<RouteChoice> route = route_of(field)) {
-        const MetricDefinition* const metric = scored_apart_by(*route);
-        return metric != nullptr ? std::vector<std::string>{std::string(metric->key)} : std::vector<std::string>();
+    if (const std::optional<std::string_view> metric = metric_of_device_field(field)) {
+        return is_vship_metric(*metric) ? std::vector<std::string>{std::string(*metric)} : std::vector<std::string>();
     }
     switch (field) {
     case PanelField::model:
@@ -137,15 +126,6 @@ std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
         return std::vector<std::string>{"vmaf_v1"};
     case PanelField::model_hdr:
         return std::vector<std::string>{"vmaf_hdr"};
-    case PanelField::vship_build: {
-        std::vector<std::string> keys;
-        for (const MetricDefinition& metric : metrics()) {
-            if (is_vship_metric(metric.key)) {
-                keys.emplace_back(metric.key);
-            }
-        }
-        return keys;
-    }
     default:
         return std::nullopt;
     }
@@ -153,8 +133,8 @@ std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
 
 bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target, double reference_fps) {
     const VmafOptions before = target;
-    if (const std::optional<RouteChoice> route = route_of(field)) {
-        target.on_gpu[*route] = panel.on_gpu[*route];
+    if (const std::optional<std::string_view> metric = metric_of_device_field(field)) {
+        target.devices.set(*metric, panel.devices.of(*metric));
         return !(target == before);
     }
     switch (field) {
@@ -212,10 +192,7 @@ bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target
     case PanelField::n_threads:
         target.n_threads = panel.n_threads;
         break;
-    case PanelField::vship_build:
-        target.vship_build = panel.vship_build;
-        break;
-    case PanelField::first_route:  // done above, as all routes are
+    case PanelField::first_device:  // done above, as every metric's is
         break;
     }
     return !(target == before);

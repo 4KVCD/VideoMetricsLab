@@ -298,6 +298,8 @@ std::filesystem::path vship_library_path(VshipBuild build) {
            platform::shared_library_name("libvship");
 }
 
+GpuVendor vship_build_vendor(VshipBuild build) { return vship_build_facts(build).vendor; }
+
 std::string vship_build_api(VshipBuild build) {
     return std::string(vship_build_facts(build).api);
 }
@@ -317,9 +319,14 @@ std::vector<VshipBuild> bundled_vship_builds() {
     return builds;
 }
 
-VshipBuild default_vship_build(std::string_view setting) {
-    const VshipBuild chosen = vship_build_from(setting);
-    return vship_build_bundled(chosen) ? chosen : VshipBuild::fast;
+DeviceChoices with_bundled_vships(DeviceChoices choices) {
+    for (const std::string_view key : metrics_with_a_device()) {
+        const VshipBuild build = choices.vship_build(key);
+        if (build != VshipBuild::fast && !vship_build_bundled(build)) {
+            choices.set(key, MetricDevice::gpu);
+        }
+    }
+    return choices;
 }
 
 const VshipLibrary& vship_library(VshipBuild build) {

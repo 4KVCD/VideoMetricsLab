@@ -1,16 +1,18 @@
 // CLI argument definitions and parser entry points (using argument_parser.h).
 #pragma once
 
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "argument_parser.h"
 #include "vml/device.h"
+#include "vml/device_choices.h"
 #include "vml/encoding_loop.h"
-#include "vml/gpu_choices.h"
 #include "vml/option_values.h"
 #include "vml/quality_gates.h"
 #include "vml/video.h"
@@ -131,7 +133,7 @@ struct CompareArguments : OutputArguments {
     bool cvvdp_fill = false;  // Maps to CvvdpSettings::resize_to_display.
     int subsample = 1;
     std::optional<int> threads;
-    PerRoute<std::optional<Device>> metrics_on;  // --vmaf-on, --cambi-on ... (route_option)
+    std::map<std::string_view, MetricDevice> metrics_on;  // --vmaf-on, --cambi-on ... by metric (device_option)
     std::optional<std::string> vship;      // Vship build choice ("vship-fast", "vship", etc.).
     bool vship_one_pass = false;           // --vship-pass one (RunRequest::gpu_metrics_together).
     std::optional<bool> more_gpu_at_once;  // Overrides Settings::more_gpu_metrics_at_once.
@@ -306,8 +308,8 @@ private:
     std::string error_;
 };
 
-// The option of a GPU/CPU choice: "--ms-ssim-on".
-std::string route_option(const GpuRoute& route);
+// The option for what calculates `metric_key`: "--ms-ssim-on".
+std::string device_option(std::string_view metric_key);
 
 // Parses CLI arguments (excluding argv[0]). Throws UsageError on invalid input.
 Arguments parse_arguments(const std::vector<std::string>& arguments);

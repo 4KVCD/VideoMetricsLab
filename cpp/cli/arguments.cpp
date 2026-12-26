@@ -530,11 +530,22 @@ Action gpu_or_cpu(std::vector<std::string> names, std::optional<Device>& field) 
     return words(std::move(names), WordValues<Device>{{"gpu", Device::gpu}, {"cpu", Device::cpu}}, field);
 }
 
-// Builds the device option of each GPU/CPU choice (`--vmaf-on`, `--cambi-on` ...).
-std::vector<Action> route_options(PerRoute<std::optional<Device>>& metrics_on) {
+// Builds each metric's device option (`--vmaf-on`, `--cambi-on` ...), which takes the devices that metric can have.
+std::vector<Action> device_options(std::map<std::string_view, MetricDevice>& metrics_on) {
     std::vector<Action> options;
-    for (const GpuRoute& route : gpu_routes) {
-        options.push_back(gpu_or_cpu({route_option(route)}, metrics_on[route.choice]));
+    for (const std::string_view key : metrics_with_a_device()) {
+        std::vector<std::string> choices;
+        for (const MetricDevice device : devices_of_metric(key)) {
+            choices.emplace_back(metric_device_word(device));
+        }
+        Action action = option({device_option(key)}, [key, choices, &metrics_on](const std::string& given) {
+            if (std::ranges::find(choices, given) == choices.end()) {
+                throw ArgumentError{wrong_word(given, choices)};
+            }
+            metrics_on[key] = *metric_device_named(given);
+        });
+        action.choices = std::move(choices);
+        options.push_back(std::move(action));
     }
     return options;
 }
@@ -726,7 +737,7 @@ Parser compare_parser(CompareArguments& parsed) {
         typed({"--subsample"}, within(subsample_range), parsed.subsample),
         typed({"--threads"}, within(threads_range), parsed.threads),
     };
-    append(parser.actions, route_options(parsed.metrics_on));
+    append(parser.actions, device_options(parsed.metrics_on));
     append(parser.actions, std::vector<Action>{
         words({"--vship"}, vship_words(), parsed.vship),
         words({"--vship-pass"}, WordValues<bool>{{"one", true}, {"each", false}}, parsed.vship_one_pass),
@@ -1142,8 +1153,8 @@ bool progress_jsonl_asked(const std::vector<std::string>& arguments) {
 
 }  // namespace
 
-std::string route_option(const GpuRoute& route) {
-    std::string option = "--" + std::string(route.name) + "-on";
+std::string device_option(std::string_view metric_key) {
+    std::string option = "--" + std::string(metric_key) + "-on";
     std::ranges::replace(option, '_', '-');
     return option;
 }

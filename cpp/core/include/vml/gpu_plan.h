@@ -69,7 +69,8 @@ struct VshipPart {
     CvvdpSettings cvvdp;  // CVVDP display model
 };
 
-// Structural metrics (3-SSIM, HDR PSNR/SSIM/MS-SSIM) piggybacking on a shared pass (StructuralBeside).
+// Structural metrics (3-SSIM, HDR PSNR/SSIM/MS-SSIM) piggybacking on a shared pass (StructuralBeside): those on the
+// GPU, or those on the CPU.
 struct StructuralPart {
     std::vector<std::string> keys;
     bool on_gpu = false;
@@ -97,8 +98,8 @@ struct GpuPlan {
     HdrPart hdr;  // configuration for primary or `beside` HDR VMAF
     // Optional Vship metrics sharing a Vulkan VMAF or engine pass (failures isolated from primary).
     std::optional<VshipPart> vship;
-    // Optional structural metrics (3-SSIM, HDR PU21) sharing decoded frames (failures isolated from primary).
-    std::optional<StructuralPart> structural;
+    // Structural metrics (3-SSIM, HDR PU21) sharing decoded frames, if any (failures isolated from primary).
+    std::vector<StructuralPart> structural;
     // Runtime callback reporting which CPU-route metrics offloaded to GPU
     // (populated by the scoring process; not serialized in plan_json).
     GpuMetricsReport on_gpu_metrics;
@@ -106,6 +107,8 @@ struct GpuPlan {
 
 // Returns the primary metric keys in `plan.models` (excluding `beside`).
 std::vector<std::string> plan_keys(const GpuPlan& plan);
+// Returns the keys of every part of `plan.structural`.
+std::vector<std::string> structural_keys(const GpuPlan& plan);
 
 // Serializes/deserializes GpuPlan for child-process IPC (throws nlohmann errors
 // on missing required keys).

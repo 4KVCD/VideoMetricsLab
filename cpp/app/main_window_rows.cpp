@@ -33,6 +33,7 @@
 #include "vml/geometry.h"
 #include "vml/metric_cache.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -93,7 +94,10 @@ void MainWindow::on_vship_checked() {
         }
         std::vector<int> rows;
         for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-            if (rows_[static_cast<std::size_t>(row)]->options.vship_build == VshipBuild::fast) {
+            const DeviceChoices& devices = rows_[static_cast<std::size_t>(row)]->options.devices;
+            if (std::ranges::any_of(metrics_with_a_device(), [&devices](std::string_view key) {
+                    return is_vship_metric(key) && devices.of(key) == MetricDevice::gpu;
+                })) {
                 rows.push_back(row);
             }
         }

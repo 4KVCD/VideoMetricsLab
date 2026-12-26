@@ -1,6 +1,8 @@
 #include "devices.h"
 
+#include <algorithm>
 #include <future>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +48,30 @@ bool on_the_engine(const DeviceFindings& found, std::string_view key) {
 // The Vulkan engine's GPU as the lines and the JSON name it.
 std::string engine_gpu(const DeviceFindings& found) {
     return "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0));
+}
+
+// What was found for `build`.
+VshipFound vship_found(const DeviceFindings& found, VshipBuild build) {
+    const auto probed = found.vships.find(build);
+    return probed != found.vships.end() ? probed->second : VshipFound{};
+}
+
+// "Vship-fast 5.1.2 (Vulkan)" as the lines and the JSON have it: "Vship-fast 5.1.2, Vulkan".
+std::string build_and_api(const VshipDevice& device) {
+    return vship_build_name(device) + ", " + vship_build_api(device.build);
+}
+
+// A probed build that no metric is set to, if any.
+std::optional<VshipBuild> other_vship(const DeviceFindings& found) {
+    for (const auto& [build, probed] : found.vships) {
+        const bool chosen = std::ranges::any_of(metrics(), [&, build](const MetricDefinition& metric) {
+            return is_vship_metric(metric.key) && found.devices.vship_build(metric.key) == build;
+        });
+        if (!chosen) {
+            return build;
+        }
+    }
+    return std::nullopt;
 }
 
 // How the CPU scores 3-SSIM and the HDR (PU21) metrics.
@@ -114,25 +140,24 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
             lines.push_back("FFmpeg: NOT USABLE: " + problem);
         }
     }
-    const std::string vship = found.vship ? "GPU: " + found.vship->name + " (" + vship_build_name(*found.vship) + ", " +
-                                                vship_build_api(found.vship->build) + ")"
-                                          : "";
+    const auto vship_text = [](const VshipFound& vship, const std::string& without) {
+        const auto& [device, reason] = vship;
+        return device ? "GPU: " + device->name + " (" + build_and_api(*device) + ")" : without;
+    };
     for (const MetricScorer scorer : {MetricScorer::vship_only, MetricScorer::vship_or_cpu}) {
         for (const MetricDefinition& metric : metrics()) {
             if (metric.scorer == scorer) {
+                const VshipFound vship = vship_found(found, found.devices.vship_build(metric.key));
                 lines.push_back(std::string(metric.label) + ": " +
-                                (found.vship                         ? vship
-                                 : scorer == MetricScorer::vship_only ? "not available (" + found.no_vship + ")"
-                                                                      : "CPU"));
+                                vship_text(vship, scorer == MetricScorer::vship_only ? "not available (" + vship.second + ")"
+                                                                                     : "CPU"));
             }
         }
     }
-    if (found.other_vship) {
-        const auto& [device, reason] = *found.other_vship;
-        lines.push_back("With --vship " + std::string(vship_build_value(found.other_build)) + ": " +
-                        (device ? "GPU: " + device->name + " (" + vship_build_name(*device) + ", " +
-                                      vship_build_api(device->build) + ")"
-                                : "not available (" + reason + ")"));
+    if (const std::optional<VshipBuild> other = other_vship(found)) {
+        const VshipFound vship = vship_found(found, *other);
+        lines.push_back("With --vship " + std::string(vship_build_value(*other)) + ": " +
+                        vship_text(vship, "not available (" + vship.second + ")"));
     }
     if (found.vmaf.backend != GpuApi::none) {
         lines.push_back("VMAF v0.6.1, VMAF NEG: GPU (" +
@@ -207,22 +232,20 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
                                                    ? where("gpu", vmaf_gpu, vmaf_detail)
                                                    : where("cpu", std::nullopt, built_in);
         } else if (is_direct_metric(metric.key)) {
+            const auto [device, no_vship] = vship_found(found, found.devices.vship_build(metric.key));
             metrics[std::string(metric.key)] =
-                found.vship ? where("gpu", found.vship->name,
-                                    vship_build_name(*found.vship) + ", " + vship_build_api(found.vship->build))
+                device ? where("gpu", device->name, build_and_api(*device))
                 : metric.scorer == MetricScorer::vship_or_cpu
-                    ? where("cpu", std::nullopt, "no GPU for Vship: " + found.no_vship)
-                    : where(nullptr, std::nullopt, "not available: " + found.no_vship);
+                    ? where("cpu", std::nullopt, "no GPU for Vship: " + no_vship)
+                    : where(nullptr, std::nullopt, "not available: " + no_vship);
         }
     }
     json["metrics"] = std::move(metrics);
-    if (found.other_vship) {
-        const auto& [device, reason] = *found.other_vship;
-        json["other_vship"] = Json{
-            {"vship", vship_build_value(found.other_build)},
-            {"gpu", device ? Json(device->name) : Json(nullptr)},
-            {"detail", device ? vship_build_name(*device) + ", " + vship_build_api(device->build)
-                              : "not available: " + reason}};
+    if (const std::optional<VshipBuild> other = other_vship(found)) {
+        const auto [device, reason] = vship_found(found, *other);
+        json["other_vship"] = Json{{"vship", vship_build_value(*other)},
+                                   {"gpu", device ? Json(device->name) : Json(nullptr)},
+                                   {"detail", device ? build_and_api(*device) : "not available: " + reason}};
     }
     return json;
 }
@@ -239,26 +262,31 @@ int devices(const DevicesArguments& arguments, const Settings& settings) {
     // Clear cached GPU probe results so `devices` always reports current hardware state; passing probes are re-cached.
     forget_gpu_checks();
     // Run GPU probes in parallel since each spawns a subprocess (Vship ~1.8 s, VMAF and VMAF v1 ~0.5 s).
-    // Metric lines reflect the default Vship build; the alternate bundled build is probed for its own line.
-    const VshipBuild build = default_vship_build(settings.default_vship_build);
-    const VshipBuild other = build == VshipBuild::fast ? VshipBuild::stock : VshipBuild::fast;
-    std::future<std::pair<std::optional<VshipDevice>, std::string>> vship_check =
-        std::async(std::launch::async, [build] { return detect_vship_device(build, gpu_probes_token()); });
-    std::future<std::pair<std::optional<VshipDevice>, std::string>> other_check;
+    DeviceFindings found;
+    found.devices = with_bundled_vships(settings.default_devices);
+    // Each metric's line is of the Vship it is set to; a bundled one that none is set to has its own line.
+    std::map<VshipBuild, std::future<VshipFound>> vship_checks;
+    const auto check_vship = [&vship_checks](VshipBuild build) {
+        if (!vship_checks.contains(build)) {
+            vship_checks[build] =
+                std::async(std::launch::async, [build] { return detect_vship_device(build, gpu_probes_token()); });
+        }
+    };
+    for (const MetricDefinition& metric : metrics()) {
+        if (is_vship_metric(metric.key)) {
+            check_vship(found.devices.vship_build(metric.key));
+        }
+    }
+    check_vship(VshipBuild::fast);
     if (vship_build_bundled(VshipBuild::stock)) {
-        other_check = std::async(std::launch::async, [other] { return detect_vship_device(other, gpu_probes_token()); });
+        check_vship(VshipBuild::stock);
     }
     std::future<GpuVmafBackend> vmaf_check = std::async(std::launch::async, [] { return gpu_vmaf_backend(gpu_probes_token()); });
     std::future<V1Probe> v1_check = std::async(std::launch::async, [] { return v1_available(gpu_probes_token()); });
-    DeviceFindings found;
     found.chosen_gpu = chosen_gpu();
     found.tools = check_tools(settings);
-    const auto [vship, no_vship] = vship_check.get();
-    found.vship = vship;
-    found.no_vship = no_vship;
-    if (other_check.valid()) {
-        found.other_vship = other_check.get();
-        found.other_build = other;
+    for (auto& [build, check] : vship_checks) {
+        found.vships[build] = check.get();
     }
     found.vmaf = vmaf_check.get();
     found.v1 = v1_check.get();

@@ -112,8 +112,6 @@ private:
     std::string task_name(std::size_t task) const;
     // Splits a task's metrics into primary metrics and co-scheduled CPU metrics for logging.
     std::pair<std::vector<std::string>, std::vector<std::string>> shown_keys(std::size_t task) const;
-    // True if `task` may place VMAF-family metrics on GPU (false for tasks explicitly assigned CPU VMAF).
-    bool vmaf_family_on_gpu(std::size_t task) const;
     // Checks for frame-pairing shortfalls without holding `mutex_` (skipped when cancelled).
     std::optional<FramesShort> check_frame_pairing();
     std::optional<long long> rate_of_the_part();

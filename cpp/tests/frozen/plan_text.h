@@ -33,7 +33,6 @@ inline std::string task_text(const MetricTask& task) {
         noted.push_back(note.text + "\xE2\x80\xA6");
     }
     add_list("noted", noted);
-    text += task.vmaf_on_cpu ? "; VMAF on the CPU" : "";
     text += task.heavy_cpu ? "; heavy" : "";
     return text;
 }

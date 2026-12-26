@@ -252,6 +252,22 @@ std::optional<VshipPart> vship_part(VshipWish& wish, const GpuPlan& plan, const 
     return std::nullopt;
 }
 
+// The parts that score `wish` beside a pass: those chosen for the GPU, and those for the CPU.
+std::vector<StructuralPart> structural_parts(const SideWish& wish, const DeviceChoices& devices) {
+    StructuralPart gpu{{}, true};
+    StructuralPart cpu{{}, false};
+    for (const std::string& key : wish.keys) {
+        (devices.on_gpu(key) ? gpu : cpu).keys.push_back(key);
+    }
+    std::vector<StructuralPart> parts;
+    for (StructuralPart* part : {&gpu, &cpu}) {
+        if (!part->keys.empty()) {
+            parts.push_back(std::move(*part));
+        }
+    }
+    return parts;
+}
+
 // Plans a GPU pass for VMAF, NEG, and/or VMAF v1 (Vulkan or CUDA), or returns nullopt
 // if all requested models run on CPU. Attaches Vship when requested and compatible.
 std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options, const std::string& model) {
@@ -278,7 +294,7 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
         plan.vship = vship_part(*run.vship, plan, run.cancel);
     }
     if (still_wanted(run.structural) && plan.backend == PlanRoute::vulkan && plan.bit_depth <= 10) {
-        plan.structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
+        plan.structural = structural_parts(*run.structural, options.devices);
     }
     return plan;
 }
@@ -306,9 +322,9 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     const std::vector<std::string> keys = plan_keys(*plan);
     plan->cpu.kept_on_cpu = kept_on_cpu_of(keys, options);
     const bool engine_metrics = std::any_of(keys.begin(), keys.end(), [&options](const std::string& key) {
-        return vulkan_engine_supports(key) && options.on_gpu_chosen(key);
+        return vulkan_engine_supports(key) && options.devices.on_gpu(key);
     });
-    const bool chroma_on_engine = options.on_gpu[RouteChoice::vmaf] && chroma_vmaf;
+    const bool chroma_on_engine = chroma_vmaf && options.devices.on_gpu("vmaf_yuv");
     if (chroma_on_engine || engine_metrics) {
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
             plan->cpu.vmaf_on_vulkan = chroma_on_engine;
@@ -322,7 +338,7 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
         plan->vship = vship_part(*run.vship, vship_host, run.cancel);
     }
     if (still_wanted(run.structural) && plan->bit_depth <= 10) {
-        plan->structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
+        plan->structural = structural_parts(*run.structural, options.devices);
     }
     return plan;
 }
@@ -602,7 +618,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
     // at 4K, 12 threads matched 24 threads' speed — 8.5 s vs 9.0 s — using 3.2 GB less RAM).
     plan.hdr.threads =
         options.n_threads > 0 ? options.n_threads : std::max(1, static_cast<int>(run.environment.cores) / 2);
-    if (options.on_gpu[RouteChoice::vmaf]) {
+    if (options.devices.on_gpu("vmaf_hdr")) {
         // Offload HDR VMAF features to the Vulkan engine when available (skipped on CUDA-only GPUs).
         if (const EnginePlace place = run_engine_place(run); place.on_engine) {
             plan.hdr.gpu = place.device;
@@ -635,7 +651,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         plan.vship = vship_part(*run.vship, vship_host, run.cancel);
     }
     if (still_wanted(run.structural) && run.depth <= 10) {
-        plan.structural = StructuralPart{run.structural->keys, run.structural->on_gpu};
+        plan.structural = structural_parts(*run.structural, options.devices);
     }
     return plan;
 }

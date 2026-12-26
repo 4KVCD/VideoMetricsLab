@@ -25,18 +25,13 @@ using namespace job_parts;
 GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                          const MetricBackends& metric_backends) {
     GpuChecks checks;
-    if (vship_or_cpu_on_gpu(metric_keys, metric_backends) || std::ranges::any_of(metric_keys, is_vship_only)) {
-        checks.vship.insert(options.vship_build);
-    }
-    const bool vmaf_on_gpu = options.on_gpu[RouteChoice::vmaf];
-    checks.vmaf = (vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||
-                  plan_asks_vulkan_engine(options, metric_keys);
-    checks.v1 = vmaf_on_gpu && (contains(metric_keys, "vmaf_v1") ||
-                                (speed_checked_apart && contains(metric_keys, "vmaf_hdr")));
-    checks.structural =
-        options.on_gpu[RouteChoice::structural] && std::ranges::any_of(metric_keys, [](const auto& key) {
-            return scorer_of(key) == MetricScorer::structural;
-        });
+    const auto on_gpu = [&](const char* key) { return contains(metric_keys, key) && options.devices.on_gpu(key); };
+    checks.vship = vship_builds_for(options, metric_keys, metric_backends);
+    checks.vmaf = on_gpu("vmaf") || on_gpu("vmaf_neg") || plan_asks_vulkan_engine(options, metric_keys);
+    checks.v1 = on_gpu("vmaf_v1") || (speed_checked_apart && on_gpu("vmaf_hdr"));
+    checks.structural = std::ranges::any_of(metric_keys, [&options](const std::string& key) {
+        return is_structural(key) && options.devices.on_gpu(key);
+    });
     checks.gpu_kind = !checks.vship.empty() || checks.vmaf || checks.v1;
     return checks;
 }

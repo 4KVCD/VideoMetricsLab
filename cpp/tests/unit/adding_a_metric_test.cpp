@@ -141,9 +141,6 @@ void expect_scored(const Metric& metric) {
            "measured GPU time and memory in metric_costs (core/src/gpu_share.cpp)");
     expect(metric, has(gpu_metrics_of({metric.key}, {}), metric.key), metric.engine,
            "place in gpu_metrics_of (core/src/gpu_cpu_metrics.cpp, whose GpuMetricsScorer starts and reads it)");
-    expect(metric, metric.entry.route_choice != RouteChoice::vmaf,
-           metric.engine || metric.entry.scorer == structural || metric.entry.scorer == vship_or_cpu,
-           "GPU/CPU choice of its own (.route_choice in its entry, gpu_routes in vml/gpu_choices.h)");
 }
 
 // A metric without bands says where weak segments start.
@@ -170,9 +167,8 @@ void expect_planes(const Metric& metric) {
     const CpuFeature* const feature = cpu_feature(metric.key);
     if (entry.is_plane()) {
         EXPECT_FALSE(metric.whole.is_plane()) << metric.key << " is a plane of a plane";
-        EXPECT_TRUE(entry.scorer == metric.whole.scorer && entry.route_choice == metric.whole.route_choice &&
-                    entry.reads_chroma == metric.whole.reads_chroma)
-            << metric.key << "'s .scorer, .route_choice or .reads_chroma is not " << metric.whole.key << "'s";
+        EXPECT_TRUE(entry.scorer == metric.whole.scorer && entry.reads_chroma == metric.whole.reads_chroma)
+            << metric.key << "'s .scorer or .reads_chroma is not " << metric.whole.key << "'s";
         if (const CpuFeature* const whole = cpu_feature(metric.whole.key); whole != nullptr && feature != nullptr) {
             EXPECT_EQ(feature->cost, whole->cost) << metric.key << "'s cost is not its metric's (cpu_features)";
         }
@@ -252,16 +248,14 @@ TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
         EXPECT_NE(find_metric(key), nullptr) << key << " in column_keys is no metric";
     }
     const std::string settings = Settings().text();
-    for (const GpuRoute& route : gpu_routes) {
-        const std::string setting = "default_" + std::string(route.name) + "_on_gpu";
-        EXPECT_NE(settings.find('"' + setting + '"'), std::string::npos)
-            << setting << " is not in saved_fields (core/src/settings.cpp)";
-        EXPECT_NE(std::string(cli::argument_texts::compare_sections).find(cli::route_option(route) + " {gpu,cpu}"),
-                  std::string::npos)
-            << cli::route_option(route) << " is not in compare's --help (cli/argument_texts.cpp)";
-        EXPECT_TRUE(std::ranges::any_of(metrics(), [&](const MetricDefinition& entry) {
-            return entry.route_choice == route.choice;
-        })) << "a choice in gpu_routes that no metric follows";
+    for (const std::string_view key : metrics_with_a_device()) {
+        EXPECT_NE(settings.find('"' + std::string(key) + "\": \"gpu\""), std::string::npos) << key << " in metric_devices";
+        std::string option = cli::device_option(key) + " {gpu";
+        for (const MetricDevice device : devices_of_metric(key)) {
+            option += device != MetricDevice::gpu ? "," + std::string(metric_device_word(device)) : "";
+        }
+        EXPECT_NE(std::string(cli::argument_texts::compare_sections).find(option + "}"), std::string::npos)
+            << option << "} is not in compare's --help (cli/argument_texts.cpp)";
     }
 }
 

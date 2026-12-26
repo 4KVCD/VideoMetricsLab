@@ -1,6 +1,7 @@
 // The saved scores, held to reference/metric_cache.json and to the comparison folder reference/metric_cache, which a
 // version before v2.1 saved: the names requests and recipes are filed under, the files a stored result writes, which
 // scores answer a request, what requests load from that folder's files, and the VMAF model a loaded result has.
+#include "../device_groups.h"
 #include "vml/metric_cache.h"
 #include "vml/colour.h"
 #include "vml/cvvdp.h"
@@ -4098,7 +4099,8 @@ TEST(MetricCache, AnswersAsThePythonApp) {
     const nlohmann::json reference = test::load_reference("metric_cache.json");
     for (const nlohmann::json& item : reference.at("answers")) {
         VmafOptions options;
-        options.vship_build = vship_build_from(item.value("vship_build", std::string("vship-fast")));
+        const VshipBuild build = vship_build_from(item.value("vship_build", std::string("vship-fast")));
+        options.devices.set("ssimulacra2", device_of_build(build));
         const AnalysisRequest request =
             analysis_request(options, {"ssimulacra2", "xpsnr", "vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
         std::vector<ColourTags> infos;
@@ -4141,7 +4143,7 @@ TEST(MetricCache, AnswersAsThePythonApp) {
 // guesses; the rest are kept, whichever the build.
 TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     VmafOptions vship51;
-    vship51.vship_build = VshipBuild::stock;
+    vship51.devices.set_all(MetricDevice::vship);
     const AnalysisRequest request =
         analysis_request(vship51, {"ssimulacra2", "cvvdp"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
     const MetricRequestSpec& spec = *request.metric("ssimulacra2");
@@ -4466,7 +4468,7 @@ TEST(MetricCache, A3SsimScoreOfEitherDeviceAnswersForBoth) {
     touch(folder / "t.mp4", "t");
     const auto request_on = [](bool gpu) {
         VmafOptions options;
-        options.on_gpu[RouteChoice::structural] = gpu;
+        options.devices.set("3ssim", gpu ? MetricDevice::gpu : MetricDevice::cpu);
         return analysis_request(options, {"3ssim"}, automatic_metric_backends, CvvdpSettings{}, VideoInfo{},
                                 VideoInfo{});
     };
@@ -4539,7 +4541,7 @@ TEST(Npz, RefusesAMatrixInFortranOrder) {
 TEST(MetricCache, StockVshipsBuildsShareTheirSavedScores) {
     const auto ids_of = [](VshipBuild build) {
         VmafOptions options;
-        options.vship_build = build;
+        options.devices.set_all(device_of_build(build));
         const VideoInfo video;
         std::vector<std::string> ids;
         for (const MetricRequestSpec& spec :
@@ -5025,16 +5027,16 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     EXPECT_EQ(scoring_gpu("Arc", listed), "");  // names none: no GPU scores
     EXPECT_EQ(scoring_gpu("Apple M4", {}), "Apple M4");
     Settings routes;
-    routes.default_on_gpu[RouteChoice::cambi] = false;
+    test::put(routes.default_devices, "cambi", MetricDevice::cpu);
     for (const auto& [key, on] :
          {std::pair("vmaf", Device::gpu), std::pair("vmaf_v1", Device::gpu), std::pair("cambi", Device::cpu),
           std::pair("ms_ssim", Device::gpu), std::pair("ssimulacra2", Device::gpu), std::pair("cvvdp", Device::gpu),
           std::pair("psnr", Device::gpu)}) {
         EXPECT_EQ(metric_device(routes, key), on) << key;
     }
-    routes.default_on_gpu[RouteChoice::psnr] = false;
+    test::put(routes.default_devices, "psnr", MetricDevice::cpu);
     EXPECT_EQ(metric_device(routes, "psnr"), Device::cpu);
-    routes.default_on_gpu[RouteChoice::vmaf] = false;
+    test::put(routes.default_devices, "vmaf", MetricDevice::cpu);
     EXPECT_EQ(metric_device(routes, "vmaf"), Device::cpu);
 
     SpeedHistory sized;

@@ -25,13 +25,28 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--size WIDTHxHEIGHT] [--pix-fmt FORMAT]
                                    [--cvvdp-display PRESET] [--cvvdp-fill]
                                    [--subsample N] [--threads N]
-                                   [--vmaf-on {gpu,cpu}] [--cambi-on {gpu,cpu}]
-                                   [--ciede2000-on {gpu,cpu}]
-                                   [--ms-ssim-on {gpu,cpu}] [--structural-on {gpu,cpu}]
+                                   [--vmaf-on {gpu,cpu}]
+                                   [--vmaf-neg-on {gpu,cpu}]
+                                   [--vmaf-v1-on {gpu,cpu}]
+                                   [--vmaf-hdr-on {gpu,cpu}]
                                    [--psnr-on {gpu,cpu}] [--ssim-on {gpu,cpu}]
-                                   [--xpsnr-on {gpu,cpu}] [--psnr-hvs-on {gpu,cpu}]
-                                   [--ssimulacra2-on {gpu,cpu}]
-                                   [--butteraugli-on {gpu,cpu}]
+                                   [--xpsnr-on {gpu,cpu}]
+                                   [--ssimulacra2-on {gpu,cpu,vship,vship-hip,vship-cuda}]
+                                   [--butteraugli-on {gpu,cpu,vship,vship-hip,vship-cuda}]
+                                   [--cvvdp-on {gpu,vship,vship-hip,vship-cuda}]
+                                   [--psnr-yuv-on {gpu,cpu}]
+                                   [--psnr-yuv-mse-on {gpu,cpu}]
+                                   [--ssim-yuv-on {gpu,cpu}]
+                                   [--ms-ssim-on {gpu,cpu}]
+                                   [--ms-ssim-yuv-on {gpu,cpu}]
+                                   [--psnr-hvs-on {gpu,cpu}]
+                                   [--cambi-on {gpu,cpu}]
+                                   [--ciede2000-on {gpu,cpu}]
+                                   [--vmaf-yuv-on {gpu,cpu}]
+                                   [--3ssim-on {gpu,cpu}]
+                                   [--hdr-psnr-on {gpu,cpu}]
+                                   [--hdr-ssim-on {gpu,cpu}]
+                                   [--hdr-ms-ssim-on {gpu,cpu}]
                                    [--vship {vship-fast,vship,vship-hip,vship-cuda}]
                                    [--vship-pass {one,each}] [--cpu]
                                    [--more-gpu-at-once {on,off}]
@@ -466,28 +481,43 @@ options:
                         always score every frame)
   --threads N           CPU threads for each metric calculated on the CPU
                         (default: automatic)
-  --vmaf-on {gpu,cpu}   compute device for VMAF v0.6.1, VMAF NEG, and VMAF v1
-                        (default: app setting)
-  --structural-on {gpu,cpu}
-                        compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR
-                        MS-SSIM, not moved by --vmaf-on (default: app setting)
-  --ssimulacra2-on {gpu,cpu}, --butteraugli-on {gpu,cpu}
-                        compute device for SSIMULACRA2 and Butteraugli, not
-                        moved by --vmaf-on (default: app setting). The two
-                        devices' scores differ slightly and are saved apart
-  --cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}, --ms-ssim-on {gpu,cpu}
-                        compute device for CAMBI, CIEDE2000, and MS-SSIM (and
-                        MS-SSIM YUV), independent of VMAF (default: --vmaf-on /
-                        --cpu, else app setting)
-  --psnr-on {gpu,cpu}, --ssim-on {gpu,cpu}, --xpsnr-on {gpu,cpu}, --psnr-hvs-on {gpu,cpu}
-                        compute device for PSNR, SSIM, XPSNR, and PSNR-HVS-M
-                        (and their YUV variants), independent of VMAF (default:
+  --vmaf-on {gpu,cpu}   compute device for VMAF v0.6.1 and, without an option
+                        of their own, for the metrics of the next four entries
+                        (default: --cpu, else app setting)
+  --vmaf-neg-on {gpu,cpu}, --vmaf-v1-on {gpu,cpu}, --vmaf-hdr-on {gpu,cpu}, --vmaf-yuv-on {gpu,cpu}
+                        compute device for VMAF NEG, VMAF v1, HDR VMAF, and the
+                        U and V of VMAF YUV (its Y is VMAF v0.6.1's score)
+                        (default: --vmaf-on / --cpu, else app setting)
+  --psnr-on {gpu,cpu}, --ssim-on {gpu,cpu}, --ms-ssim-on {gpu,cpu}
+                        compute device for PSNR, SSIM, and MS-SSIM (default:
                         --vmaf-on / --cpu, else app setting)
+  --psnr-yuv-on {gpu,cpu}, --psnr-yuv-mse-on {gpu,cpu}, --ssim-yuv-on {gpu,cpu}, --ms-ssim-yuv-on {gpu,cpu}
+                        compute device for the YUV versions of PSNR, SSIM, and
+                        MS-SSIM (default: --psnr-on, --ssim-on, or --ms-ssim-on,
+                        then --vmaf-on / --cpu, else app setting)
+  --xpsnr-on {gpu,cpu}, --psnr-hvs-on {gpu,cpu}, --cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}
+                        compute device for XPSNR, PSNR-HVS-M, CAMBI, and
+                        CIEDE2000 (default: --vmaf-on / --cpu, else app setting)
+  --3ssim-on {gpu,cpu}, --hdr-psnr-on {gpu,cpu}, --hdr-ssim-on {gpu,cpu}, --hdr-ms-ssim-on {gpu,cpu}
+                        compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR
+                        MS-SSIM (default: --cpu, else app setting)
+  --ssimulacra2-on {gpu,cpu,vship,vship-hip,vship-cuda}
+                        what calculates SSIMULACRA2: gpu is Vship-fast
+                        (fastest); vship (Vulkan), vship-hip (AMD), and
+                        vship-cuda (NVIDIA) are the original Vship. The CPU, the
+                        original Vship, and Vship-fast give slightly different
+                        scores, saved apart (default: --vship / --cpu, else app
+                        setting)
+  --butteraugli-on {gpu,cpu,vship,vship-hip,vship-cuda}
+                        what calculates Butteraugli (see --ssimulacra2-on;
+                        default: --vship / --cpu, else app setting)
+  --cvvdp-on {gpu,vship,vship-hip,vship-cuda}
+                        what calculates CVVDP, which needs a GPU (see
+                        --ssimulacra2-on; default: --vship, else app setting)
   --vship {vship-fast,vship,vship-hip,vship-cuda}
-                        GPU backend for SSIMULACRA2, Butteraugli, and CVVDP:
-                        vship-fast (default, fastest), or stock Vship (vship,
-                        vship-hip, vship-cuda; cached separately from
-                        vship-fast) (default: app setting)
+                        the Vship for each of SSIMULACRA2, Butteraugli, and
+                        CVVDP that is not on the CPU and has no option of its
+                        own (default: app setting)
   --vship-pass {one,each}
                         one: combine Vship metrics in one pass (needs more
                         VRAM); each: separate pass per metric (default: each)
@@ -495,8 +525,8 @@ options:
                         on: double GPU concurrency budget (only faster on
                         high-end GPUs with ample VRAM; ignored on iGPUs); off:
                         typical discrete GPU budget (default: app setting)
-  --cpu                 run all CPU-capable metrics on CPU (CVVDP remains
-                        GPU-only)
+  --cpu                 run every metric without an option of its own on the
+                        CPU (CVVDP remains GPU-only)
 )"
 // Split into two string literals because MSVC limits a single literal to 16,380 bytes (C2026);
 // verified by SourceLimits.StringLiteralsFitMsvc.

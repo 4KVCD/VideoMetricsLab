@@ -1,3 +1,4 @@
+#include "../device_groups.h"
 #include "vml/settings.h"
 
 #include <gtest/gtest.h>
@@ -56,8 +57,8 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
         {"default_compute_ssimulacra2", [](const Settings& s) { return Json(s.default_compute_ssimulacra2); }},
         {"default_compute_butteraugli", [](const Settings& s) { return Json(s.default_compute_butteraugli); }},
         {"default_compute_cvvdp", [](const Settings& s) { return Json(s.default_compute_cvvdp); }},
-        {"default_vmaf_on_gpu", [](const Settings& s) { return Json(s.default_on_gpu[RouteChoice::vmaf]); }},
-        {"default_vship_build", [](const Settings& s) { return Json(s.default_vship_build); }},
+        {"default_vmaf_on_gpu", [](const Settings& s) { return Json(s.default_devices.on_gpu("vmaf")); }},
+        {"default_vship_build", [](const Settings& s) { return Json(vship_build_value(s.default_devices.vship_build("cvvdp"))); }},
         {"film_grain_default", [](const Settings& s) { return Json(s.film_grain_default); }},
         {"graph_metric", [](const Settings& s) { return Json(s.graph_metric); }},
         {"graph_readout", [](const Settings& s) { return Json(s.graph_readout); }},
@@ -193,11 +194,11 @@ TEST(Settings, MetricRoutesSavedBeforeTheirSettingFollowVmaf) {
         return Settings::load_from(folder / "settings.json");
     };
     const Settings fresh = load("{}");
-    EXPECT_TRUE(fresh.default_on_gpu == GpuChoices());
+    EXPECT_TRUE(fresh.default_devices == DeviceChoices());
     const Settings cpu = load(R"({"default_vmaf_on_gpu": false, "default_ciede2000_on_gpu": true})");
-    EXPECT_FALSE(cpu.default_on_gpu[RouteChoice::cambi]);
-    EXPECT_TRUE(cpu.default_on_gpu[RouteChoice::ciede2000]);
-    EXPECT_FALSE(cpu.default_on_gpu[RouteChoice::ms_ssim]);
+    EXPECT_FALSE(cpu.default_devices.on_gpu("cambi"));
+    EXPECT_TRUE(cpu.default_devices.on_gpu("ciede2000"));
+    EXPECT_FALSE(cpu.default_devices.on_gpu("ms_ssim"));
 }
 
 // Mocha, a theme before there were looks, is Dark in Mocha's look; the
@@ -319,11 +320,14 @@ TEST(Settings, SavesSettingsJsonAsThePythonAppDoes) {
 // one that is not saved at all fails SavesSettingsJsonAsThePythonAppDoes.
 TEST(Settings, EverySettingIsReadAndSavedAgainAsItself) {
     const Json defaults = Json::parse(Settings().text());
-    // The values that cannot be made from the default: lists that are empty by default and not of texts, the key and
-    // mouse bindings, which the file holds only once changed, and the list every save fills up with the metrics.
+    // The values that cannot be made from the default: lists that are empty by default and not of texts, what
+    // calculates each metric, the key and mouse bindings, which the file holds only once changed, and the list every save fills up with the metrics.
     std::vector<std::string> listed = defaults.at("listed_metrics");
     listed.insert(listed.begin(), "a_metric_of_another_version");
+    Json devices = defaults.at("metric_devices");
+    devices["cvvdp"] = "vship-hip";
     const std::map<std::string, Json> by_hand{
+        {"metric_devices", devices},
         {"weak_segment_profiles", Json::parse(R"([{"name": "changed"}])")},
         {"cvvdp_presets", Json::parse(R"([{"name": "changed"}])")},
         {"saved_results_column_widths", Json::array({123})},
@@ -441,25 +445,33 @@ TEST(Settings, EachChangedDefaultReachesTheOptions) {
         return options;
     };
     const Settings before;
-    const auto defaults = nlohmann::ordered_json::parse(before.text());
+    const VmafOptions was = options_of(before);
     int changes = 0;
-    for (const auto& [key, value] : defaults.items()) {
-        if (!key.starts_with("default_")) {
-            continue;
-        }
-        auto file = defaults;
-        file[key] = value.is_boolean() ? nlohmann::ordered_json(!value.get<bool>())
-                                       : nlohmann::ordered_json("another build");
-        const VmafOptions was = options_of(before);
-        const VmafOptions now = options_of(Settings::from_object_text(file.dump()));
+    // `other`: a metric whose device was chosen in Options, not the one `changed` differs in.
+    const auto expect_taken = [&](const Settings& changed, const char* other, std::string_view what) {
+        const VmafOptions now = options_of(changed);
         VmafOptions options = was;
         VmafOptions expected = now;
         options.n_subsample = expected.n_subsample = 5;
-        const RouteChoice chosen = key == "default_xpsnr_on_gpu" ? RouteChoice::cambi : RouteChoice::xpsnr;
-        options.on_gpu[chosen] = expected.on_gpu[chosen] = false;
+        for (VmafOptions* each : {&options, &expected}) {
+            each->devices.set(other, MetricDevice::cpu);
+        }
         take_changed_defaults(options, was, now);
-        EXPECT_TRUE(options == expected) << key;
+        EXPECT_TRUE(options == expected) << what;
         changes += was == now ? 0 : 1;
+    };
+    const auto defaults = nlohmann::ordered_json::parse(before.text());
+    for (const auto& [key, value] : defaults.items()) {
+        if (key.starts_with("default_") && value.is_boolean()) {
+            auto file = defaults;
+            file[key] = !value.get<bool>();
+            expect_taken(Settings::from_object_text(file.dump()), "xpsnr", key);
+        }
+    }
+    for (const std::string_view key : metrics_with_a_device()) {
+        Settings changed;
+        changed.default_devices.set(key, key == "cvvdp" ? MetricDevice::vship : MetricDevice::cpu);
+        expect_taken(changed, key == "xpsnr" ? "cambi" : "xpsnr", key);
     }
     EXPECT_GE(changes, 20);
 }
@@ -517,7 +529,7 @@ TEST(Settings, ASaveIntoAnOlderVersionsFileChangesNothingElse) {
     };
     const std::string v26 = R"({"hidden_metrics": ["xpsnr"], "default_vmaf_on_gpu": true})";
     saved_into(v26, [](Settings& now) { now.hidden_metrics.clear(); });
-    saved_into(v26, [](Settings& now) { now.default_on_gpu[RouteChoice::vmaf] = false; });
+    saved_into(v26, [](Settings& now) { test::put(now.default_devices, "vmaf", MetricDevice::cpu); });
     saved_into(R"({"theme": "mocha", "remember_window_size": false})", [](Settings& now) { now.theme = "light"; });
 }
 

@@ -21,6 +21,7 @@
 #include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace vml {
 
@@ -38,10 +39,10 @@ struct JsonObject {
     std::string Settings::*text;
     bool operator==(const JsonObject&) const = default;
 };
-// Every persistable Settings field: a member, or one choice of Settings::default_on_gpu.
+// Every persistable Settings field.
 using Field =
     std::variant<bool Settings::*, int Settings::*, std::string Settings::*, std::vector<std::string> Settings::*,
-                 std::vector<int> Settings::*, JsonList, JsonObject, RouteChoice>;
+                 std::vector<int> Settings::*, JsonList, JsonObject, DeviceChoices Settings::*>;
 
 // Schema table mapping settings.json keys (in output order) to Settings members and export scopes.
 struct KeyedField {
@@ -50,6 +51,7 @@ struct KeyedField {
     SettingScope scope = SettingScope::everywhere;
 };
 using enum SettingScope;
+constexpr const char* devices_key = "metric_devices";
 constexpr KeyedField saved_fields[] = {
     {"ffmpeg_dir", &Settings::ffmpeg_dir, this_pc},
     {"cache_dir", &Settings::cache_dir, this_pc},
@@ -84,18 +86,7 @@ constexpr KeyedField saved_fields[] = {
     {"default_compute_ssimulacra2", &Settings::default_compute_ssimulacra2},
     {"default_compute_butteraugli", &Settings::default_compute_butteraugli},
     {"default_compute_cvvdp", &Settings::default_compute_cvvdp},
-    {"default_vmaf_on_gpu", RouteChoice::vmaf},
-    {"default_cambi_on_gpu", RouteChoice::cambi},
-    {"default_ciede2000_on_gpu", RouteChoice::ciede2000},
-    {"default_ms_ssim_on_gpu", RouteChoice::ms_ssim},
-    {"default_structural_on_gpu", RouteChoice::structural},
-    {"default_psnr_on_gpu", RouteChoice::psnr},
-    {"default_ssim_on_gpu", RouteChoice::ssim},
-    {"default_xpsnr_on_gpu", RouteChoice::xpsnr},
-    {"default_psnr_hvs_on_gpu", RouteChoice::psnr_hvs},
-    {"default_ssimulacra2_on_gpu", RouteChoice::ssimulacra2},
-    {"default_butteraugli_on_gpu", RouteChoice::butteraugli},
-    {"default_vship_build", &Settings::default_vship_build},
+    {devices_key, &Settings::default_devices},
     {"film_grain_default", &Settings::film_grain_default},
     {"graph_metric", &Settings::graph_metric},
     {"graph_worst_frames", &Settings::graph_worst_frames},
@@ -250,7 +241,11 @@ std::optional<std::string> misfit(const std::string& key, const Json& value) {
     if (std::holds_alternative<JsonObject>(field)) {
         return value.is_object() ? std::nullopt : std::optional<std::string>("dict");
     }
-    if (std::holds_alternative<bool Settings::*>(field) || std::holds_alternative<RouteChoice>(field)) {
+    if (std::holds_alternative<DeviceChoices Settings::*>(field)) {
+        const bool fits = value.is_object() && std::ranges::all_of(value, &Json::is_string);
+        return fits ? std::nullopt : std::optional<std::string>("dict[str, str]");
+    }
+    if (std::holds_alternative<bool Settings::*>(field)) {
         return value.is_boolean() ? std::nullopt : std::optional<std::string>("<class 'bool'>");
     }
     if (std::holds_alternative<int Settings::*>(field)) {
@@ -280,7 +275,6 @@ void set_field(Settings& settings, const Field& field, const Json& value) {
     const auto set = Overloaded{
         [&](JsonList list) { settings.*list.text = value.dump(); },
         [&](JsonObject object) { settings.*object.text = value.dump(); },
-        [&](RouteChoice choice) { value.get_to(settings.default_on_gpu[choice]); },
         [&](auto member) { value.get_to(settings.*member); },
     };
     std::visit(set, field);
@@ -297,7 +291,6 @@ std::optional<Json> saved_value(const Settings& settings, const Field& field) {
             Json changed = Json::parse(settings.*object.text, nullptr, false);
             return changed.is_object() && !changed.empty() ? std::optional(changed) : std::nullopt;
         },
-        [&](RouteChoice choice) -> std::optional<Json> { return Json(settings.default_on_gpu[choice]); },
         [&](auto member) -> std::optional<Json> { return Json(settings.*member); },
     };
     return std::visit(value, field);
@@ -316,7 +309,6 @@ auto with_values(const Field& field, const auto& act, auto&... settings) {
     const auto values = Overloaded{
         [&](JsonList list) { return act(settings.*list.text...); },
         [&](JsonObject object) { return act(settings.*object.text...); },
-        [&](RouteChoice choice) { return act(settings.default_on_gpu[choice]...); },
         [&](auto member) { return act(settings.*member...); },
     };
     return std::visit(values, field);
@@ -367,6 +359,47 @@ constexpr std::pair<std::string_view, std::string_view> typed_keys[] = {
     {"recognize_test_remuxes", "recognise_test_remuxes"},
 };
 
+namespace {
+
+// What calculates each metric, from settings written before every metric had its own choice (up to v3.3: some had a
+// default_<key>_on_gpu, and default_vship_build was for all that Vship scores), or before a metric was added. One
+// without a choice of its own goes with the metric it went with then (MetricDefinition::chosen_with).
+void complete_metric_devices(Json& data) {
+    constexpr const char* older_vship_key = "default_vship_build";
+    const auto older_key = [](std::string_view key) { return "default_" + std::string(key) + "_on_gpu"; };
+    const std::vector<std::string_view>& keys = metrics_with_a_device();
+    const auto there = data.find(devices_key);
+    const bool chosen = there != data.end();
+    if (chosen ? misfit(devices_key, *there).has_value()
+               : !data.contains(older_vship_key) && std::ranges::none_of(keys, [&](std::string_view key) {
+                     return data.contains(older_key(key));
+                 })) {
+        return;  // nothing chosen yet, or not to be read
+    }
+    const Json written = chosen ? *there : Json::object();
+    const auto older_vship = data.find(older_vship_key);
+    DeviceChoices devices;
+    written.get_to(devices);
+    for (const std::string_view key : keys) {
+        if (written.contains(key)) {
+            continue;
+        }
+        const std::string_view with = metric_definition(key).chosen_with;
+        MetricDevice device = with.empty() ? MetricDevice::gpu : devices.of(with);
+        if (const auto older = data.find(older_key(key)); older != data.end() && older->is_boolean()) {
+            device = older->get<bool>() ? MetricDevice::gpu : MetricDevice::cpu;
+        }
+        if (is_vship_metric(key) && device == MetricDevice::gpu && older_vship != data.end() &&
+            older_vship->is_string()) {
+            device = device_of_build(vship_build_from(older_vship->get<std::string>()));
+        }
+        devices.set(key, device);
+    }
+    data[devices_key] = devices;
+}
+
+}  // namespace
+
 nlohmann::ordered_json with_written_keys(nlohmann::ordered_json data, bool log) {
     for (const auto& [typed, written] : typed_keys) {
         const std::string typed_key(typed);
@@ -384,6 +417,7 @@ nlohmann::ordered_json with_written_keys(nlohmann::ordered_json data, bool log) 
                                ", its name as written, is there too");
         }
     }
+    complete_metric_devices(data);
     return data;
 }
 
@@ -526,12 +560,6 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
         settings.dark_look = "mocha";
     }
     hide_new_metrics(settings);
-    // Legacy migration: a choice saved before it had its own setting went where VMAF went.
-    for (const GpuRoute& route : gpu_routes) {
-        if (route.follows_vmaf && !data.contains("default_" + std::string(route.name) + "_on_gpu")) {
-            settings.default_on_gpu[route.choice] = settings.default_on_gpu[RouteChoice::vmaf];
-        }
-    }
     return settings;
 }
 
@@ -876,8 +904,7 @@ std::vector<std::string> default_metric_keys(const Settings& settings) {
 
 void Settings::take_default_routes(VmafOptions& options) const {
     options.gpu_decode = default_gpu_decode;
-    options.on_gpu = default_on_gpu;
-    options.vship_build = vml::default_vship_build(default_vship_build);
+    options.devices = with_bundled_vships(default_devices);
 }
 
 void Settings::take_default_metrics(VmafOptions& options) const {
@@ -895,10 +922,11 @@ void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const V
         }
     };
     take(options.gpu_decode, was.gpu_decode, now.gpu_decode);
-    for (const GpuRoute& route : gpu_routes) {
-        take(options.on_gpu[route.choice], was.on_gpu[route.choice], now.on_gpu[route.choice]);
+    for (const std::string_view key : metrics_with_a_device()) {
+        if (was.devices.of(key) != now.devices.of(key)) {
+            options.devices.set(key, now.devices.of(key));
+        }
     }
-    take(options.vship_build, was.vship_build, now.vship_build);
     for (const std::string_view key : switched_metrics()) {
         if (was.metric_enabled(key) != now.metric_enabled(key)) {
             options.set_metric_enabled(key, now.metric_enabled(key));

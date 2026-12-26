@@ -37,6 +37,7 @@
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 
 // Window text uses app::tr(), as in main_window.cpp.
 namespace vml::app {
@@ -65,7 +66,7 @@ void MainWindow::on_table_selection_changed() {
         options_panel_->target_label->setText(
             app::tr("Select one or more videos in the table to view or edit their settings."));
         syncing_panel_ = true;
-        options_panel_->show_routes({default_options_.on_gpu});
+        options_panel_->show_devices({default_options_.devices});
         syncing_panel_ = false;
         return;
     }
@@ -185,9 +186,11 @@ void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std
         apply_field(field, panel, default_options_, reference_fps);
     }
     remember_panel_choice(field, panel);
-    if (field == PanelField::vship_build && !vship_probe_ready(panel.vship_build)) {
+    if (const std::optional<std::string_view> metric = metric_of_device_field(field);
+        metric && is_vship_metric(*metric) && !vship_probe_ready(panel.devices.vship_build(*metric))) {
         // Probe non-default Vship builds lazily when a row selects them.
-        (void)QtConcurrent::run([build = panel.vship_build] { detect_vship_device(build, gpu_probes_token()); });
+        (void)QtConcurrent::run(
+            [build = panel.devices.vship_build(*metric)] { detect_vship_device(build, gpu_probes_token()); });
     }
     const bool unit_switched = field == PanelField::range_in_frames;
     const std::vector<int>& edited = rows ? *rows : panel_target_rows_;
@@ -218,9 +221,9 @@ void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std
 }
 
 void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& panel) {
-    // Persist GPU/CPU routing choices for future sessions.
-    if (const std::optional<RouteChoice> route = route_of(field)) {
-        settings_.default_on_gpu[*route] = panel.on_gpu[*route];
+    // Persist what calculates each metric for future sessions.
+    if (const std::optional<std::string_view> metric = metric_of_device_field(field)) {
+        settings_.default_devices.set(*metric, panel.devices.of(*metric));
         settings_changed();
     }
 }
@@ -262,7 +265,7 @@ std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double re
 
 void MainWindow::forget_scores_decided_by(PanelField field, const std::vector<int>& changed) {
     // Invalidate scores in `changed` that depend on `field`. Fields that only
-    // affect specific metrics (e.g. VMAF model or Vship build) drop only those
+    // affect specific metrics (e.g. VMAF model or a metric's Vship) drop only those
     // metrics' scores.
     const std::optional<std::vector<std::string>> decided = decided_metrics(field);
     if (!decided) {

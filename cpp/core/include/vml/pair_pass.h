@@ -44,7 +44,7 @@ struct PairRequest {
     std::function<void(long long, long long)> on_progress;
     const CancelToken& cancel;
     VshipWork* vship = nullptr;            // optional VshipBeside state sharing this pass
-    StructuralWork* structural = nullptr;  // optional StructuralBeside state sharing this pass
+    std::vector<StructuralWork*> structural{};  // the state of each StructuralBeside sharing this pass
 };
 
 // Throws GpuDecodeUnavailableError if source and distorted have mismatched

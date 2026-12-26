@@ -45,9 +45,9 @@ std::vector<std::string> may_run_on_gpu(const std::vector<std::string>& keys, bo
 // `maybe_gpu` metrics as "on the GPU where it can".
 std::string cpu_metrics_text(const std::vector<std::string>& keys, const std::vector<std::string>& maybe_gpu);
 
-// Overload used before VMAF's GPU backend is known, inferring GPU-eligible
-// metrics from `options` and `vmaf_offered`.
-std::string cpu_metrics_text(const std::vector<std::string>& keys, const VmafOptions& options, bool vmaf_offered);
+// Overload used before the GPU backend is known, inferring GPU-eligible
+// metrics from the choices in `options`.
+std::string cpu_metrics_text(const std::vector<std::string>& keys, const VmafOptions& options);
 
 // Thrown when GpuMetricsScorer fails mid-pass or runs out of VRAM, triggering
 // a pass retry without failing the other metrics in the pass.

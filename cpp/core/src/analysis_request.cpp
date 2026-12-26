@@ -96,18 +96,18 @@ const MetricRequestSpec* AnalysisRequest::metric(const std::string& key) const {
     return found == metrics.end() ? nullptr : &*found;
 }
 
-std::optional<Device> chosen_backend(std::string_view key, const GpuChoices& on_gpu) {
+std::optional<Device> chosen_backend(std::string_view key, const DeviceChoices& devices) {
     const MetricDefinition* const metric = find_metric(key);
     if (metric == nullptr || metric->scorer != MetricScorer::vship_or_cpu) {
         return std::nullopt;
     }
-    return on_gpu[metric->route_choice] ? Device::gpu : Device::cpu;
+    return devices.on_gpu(key) ? Device::gpu : Device::cpu;
 }
 
-MetricBackends metric_backends_of(const GpuChoices& on_gpu) {
+MetricBackends metric_backends_of(const DeviceChoices& devices) {
     MetricBackends backends;
     for (const MetricDefinition& metric : metrics()) {
-        if (const std::optional<Device> device = chosen_backend(metric.key, on_gpu)) {
+        if (const std::optional<Device> device = chosen_backend(metric.key, devices)) {
             backends.emplace(metric.key, *device);
         }
     }
@@ -184,7 +184,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
         if (!definition.ffmpeg_binding) {
             spec.backend_id = "perceptual";
             // Keep Vship-fast scores separate from stock Vship 5.1.x (Vulkan/HIP/CUDA).
-            const bool vship51 = vship_build_in_use(options.vship_build) != VshipBuild::fast;
+            const bool vship51 = vship_build_in_use(options.devices.vship_build(key)) != VshipBuild::fast;
             if (key == "cvvdp") {
                 spec.parameters = cvvdp.parameters();
             }

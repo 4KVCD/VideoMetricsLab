@@ -88,7 +88,6 @@
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
 #include "vml/vship.h"
-#include "vship_names.h"
 #include "widgets.h"
 #include "window_helpers.h"
 
@@ -1123,22 +1122,6 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         choice_row->addWidget(gpu_choice);
         choice_row->addStretch(1);
         gpu_layout->addLayout(choice_row);
-    }
-    if (vship_build_bundled(VshipBuild::stock)) {
-        // Item data stores Settings::default_vship_build values.
-        auto* build_row = new QHBoxLayout;
-        build_row->addWidget(new QLabel(app::tr("New videos use:")));
-        vship_build_default = new QComboBox;
-        add_vship_choices(*vship_build_default, bundled_vship_builds());
-        // Show full choice labels here (OptionsPanel uses a compact width).
-        vship_build_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-        vship_build_default->setToolTip(app::tr(
-            "Default GPU backend for SSIMULACRA2, Butteraugli, and CVVDP on newly added videos (and on the CLI "
-            "without --vship). Per-video overrides are in Options > Performance > Vship version."));
-        bind(vship_build_default, &Settings::default_vship_build);
-        build_row->addWidget(vship_build_default);
-        build_row->addStretch(1);
-        gpu_layout->addLayout(build_row);
     }
     more_gpu_at_once = new QCheckBox(app::tr("Calculate more GPU metrics at the same time"));
     more_gpu_at_once->setToolTip(app::tr(

@@ -140,8 +140,8 @@ Metrics measure different aspects of fidelity and are not interchangeable qualit
 
 ### Choosing GPU or CPU
 
-- **Calculate metrics on:** In each video's **Options > Performance** section, choose **GPU** (the default) or **CPU** for all metrics at once, or **Custom** to choose for each metric in the table. Metrics that are calculated together, such as VMAF v0.6.1, NEG, v1, and HDR VMAF, share one choice. If a small integrated GPU is slower than your CPU, switch to CPU here. New videos inherit your last choice.
-- **CVVDP** is GPU-only and has no choice.
+- **Calculate metrics on:** In each video's **Options > Performance** section, choose **GPU** (the default) or **CPU** for all metrics at once, or **Custom** to choose for each metric in the table: every metric has its own box. If a small integrated GPU is slower than your CPU, switch to CPU here. New videos inherit your last choice.
+- **CVVDP** is GPU-only: its box has no CPU.
 
 ### VMAF, PSNR, SSIM, XPSNR, and the other metrics
 
@@ -154,7 +154,7 @@ Metrics measure different aspects of fidelity and are not interchangeable qualit
 ### SSIMULACRA2, Butteraugli, and CVVDP (Vship)
 
 - **GPU (Vship-fast, default):** Runs on any Vulkan GPU (NVIDIA, AMD, Intel, Apple Silicon) using the app's bundled [Vship-fast](https://github.com/4KVCD/Vship-fast), matching libjxl and reference CVVDP math.
-- **Stock Vship alternatives:** Under **Options > Performance > Vship version** (default set in **Settings > Metrics > GPU metrics**), you can switch to upstream stock Vship: **Vship Vulkan**, **Vship HIP** (AMD, Windows), or **Vship CUDA** (NVIDIA, Windows) if a Vulkan driver misbehaves. Stock Vship's three backends share saved scores; Vship-fast scores differ slightly and are cached separately.
+- **Stock Vship alternatives:** In each of these three metrics' own box under **Options > Performance**, you can switch to upstream stock Vship: **Vship Vulkan**, **Vship HIP** (AMD, Windows), or **Vship CUDA** (NVIDIA, Windows) if a Vulkan driver misbehaves. Stock Vship's three backends share saved scores; Vship-fast scores differ slightly and are cached separately.
 - **Fallback behavior:** If Vship-fast fails on the GPU, the run retries with stock Vship (marked `[Vship]`, and retried with Vship-fast next time). If GPU scoring is unavailable or fails completely, **SSIMULACRA2** and **Butteraugli** fall back to the app's built-in CPU engines (matching libjxl 0.12.0). Because CPU and GPU convert YUV to RGB differently, their scores are saved apart: a score made on the device you have not chosen is marked `(CPU)` or `(GPU)` and recalculated on the next run. **CVVDP** is GPU-only.
 
 ### Single-pass GPU scoring & parallel GPU metrics

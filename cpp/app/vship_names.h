@@ -1,17 +1,12 @@
-// UI display names, combo-box helpers, and cell mismatch markers for Vship
-// builds ("GPU" for Vship-fast vs. stock "Vship Vulkan/HIP/CUDA"). Logs,
+// UI display names of what calculates a metric ("GPU" for Vship-fast vs. stock
+// "Vship Vulkan/HIP/CUDA"), and cell mismatch markers for Vship builds. Logs,
 // self-tests, and CLI `devices` use vship_build_label() instead.
 #pragma once
 
-#include <QAbstractItemView>
-#include <QComboBox>
 #include <QString>
 
-#include <algorithm>
-#include <vector>
-
 #include "i18n.h"
-#include "vml/options.h"
+#include "vml/device_choices.h"
 
 namespace vml::app {
 
@@ -29,39 +24,9 @@ inline QString vship_short_name(VshipBuild build) {
     }
 }
 
-// Descriptive combo-box label for `build`.
-inline QString vship_choice_label(VshipBuild build) {
-    switch (build) {
-    case VshipBuild::stock:
-        return app::tr("Vship Vulkan (preferred)");
-    case VshipBuild::hip:
-        return app::tr("Vship HIP (use only if Vulkan has problems)");
-    case VshipBuild::cuda:
-        return app::tr("Vship CUDA (use only if Vulkan has problems)");
-    default:
-        return app::tr("GPU (fastest and most accurate)");
-    }
-}
-
-// Populates `combo` with `builds`, sizing the dropdown popup wide enough for
-// full labels while keeping the closed box compact.
-inline void add_vship_choices(QComboBox& combo, const std::vector<VshipBuild>& builds) {
-    for (const VshipBuild build : builds) {
-        combo.addItem(vship_choice_label(build), QString::fromUtf8(vship_build_value(build)));
-    }
-    combo.setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    combo.setMinimumContentsLength(12);
-    combo.view()->setMinimumWidth(combo.view()->sizeHintForColumn(0) + 16);
-}
-
-// Selects `build` in `combo`, falling back to index 0 if absent.
-inline void show_vship_choice(QComboBox& combo, VshipBuild build) {
-    combo.setCurrentIndex(std::max(0, combo.findData(QString::fromUtf8(vship_build_value(build)))));
-}
-
-// Reads the currently selected VshipBuild from `combo`.
-inline VshipBuild shown_vship_choice(const QComboBox& combo) {
-    return vship_build_from(combo.currentData().toString().toStdString());
+// UI name of what calculates a metric.
+inline QString metric_device_name(MetricDevice device) {
+    return device == MetricDevice::cpu ? QStringLiteral("CPU") : vship_short_name(build_of_device(device));
 }
 
 // Bracketed tag shown on cells scored by a different Vship build than the

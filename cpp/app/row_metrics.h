@@ -65,8 +65,9 @@ std::vector<std::string> selected_metrics(const RowData& row_data);
 bool row_metric_enabled(const RowData& row_data, int column);
 // True if `provenance` matches the compute backend currently expected for `key` on `row_data`.
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance);
-// Returns the Vship build that produced `provenance` if it differs from the row's active build.
-std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance);
+// Returns the Vship build that produced `provenance`, a score of `key`, if it differs from the row's active build.
+std::optional<VshipBuild> other_vship_build(const RowData& row_data, std::string_view key,
+                                            const MetricProvenance& provenance);
 // Tooltip note explaining why an SSIMULACRA2 or Butteraugli score is tagged "(CPU)" or "(GPU)": it was made on the
 // device that is not the one chosen now.
 QString other_scale_note(const MetricProvenance& provenance);

@@ -73,18 +73,16 @@ std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, con
     if (seconds <= long_cpu_run_seconds) {
         return std::nullopt;
     }
-    const auto gpu_chosen = [&options](const std::string& key) {
-        return chosen_backend(key, options.on_gpu) == Device::gpu;
-    };
-    if (std::any_of(run.keys.begin(), run.keys.end(), gpu_chosen)) {
-        if (gpu_can_score(options.vship_build)) {
-            std::erase_if(run.keys, gpu_chosen);
-            if (run.keys.empty()) {
-                return std::nullopt;
-            }
-        } else {
-            run.no_gpu = true;
+    std::erase_if(run.keys, [&](const std::string& key) {
+        if (!options.devices.on_gpu(key)) {
+            return false;
         }
+        const bool scored_there = gpu_can_score(options.devices.vship_build(key));
+        run.no_gpu = run.no_gpu || !scored_there;
+        return scored_there;
+    });
+    if (run.keys.empty()) {
+        return std::nullopt;
     }
     const double megapixels = static_cast<double>(test.width) * test.height / 1e6;
     run.video_seconds = seconds;

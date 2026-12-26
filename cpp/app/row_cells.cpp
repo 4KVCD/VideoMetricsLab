@@ -236,7 +236,7 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
                                              : sequence_metric != nullptr ? &sequence_metric->provenance
                                                                           : nullptr;
         const std::optional<VshipBuild> other_build =
-            provenance != nullptr ? other_vship_build(row_data, *provenance) : std::nullopt;
+            provenance != nullptr ? other_vship_build(row_data, metric.key, *provenance) : std::nullopt;
         if (other_scale) {
             // Tag visibly without hover because CPU and GPU perceptual scores are on different scales.
             look.text += " (" + QString::fromStdString(frame_metric->provenance.compute_backend).toUpper() + ")";
@@ -246,7 +246,8 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
         // Exclude from best/worst highlighting if computed on a different scale or Vship build.
         look.score = other_scale || other_build ? std::nullopt : score;
         const QString build_note =
-            other_build ? other_vship_build_note(*other_build, vship_build_in_use(row_data.options.vship_build))
+            other_build ? other_vship_build_note(
+                              *other_build, vship_build_in_use(row_data.options.devices.vship_build(metric.key)))
                         : QString();
         look.tooltip = definition.kind == MetricKind::sequence
                            ? metrics.cvvdp_note(row_data) + build_note

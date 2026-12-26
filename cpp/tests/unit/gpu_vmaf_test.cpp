@@ -208,8 +208,7 @@ TEST(GpuVmaf, KnowsWhichPipesTheAppClosed) {
 }
 
 // VMAF and NEG go to the GPU with the app's own models; a custom model keeps
-// both on the CPU, as do an unsupported bit depth, an odd size with CUDA, and
-// VMAF set to the CPU.
+// both on the CPU, as do an unsupported bit depth and an odd size with CUDA.
 TEST(GpuVmaf, ScoresOnTheGpuWhatThePythonAppDoes) {
     EXPECT_EQ(gpu_models(true, true, "version=vmaf_v0.6.1"),
               (GpuModels{{"vmaf", "vmaf_v0.6.1"}, {"vmaf_neg", "vmaf_v0.6.1neg"}}));
@@ -219,10 +218,9 @@ TEST(GpuVmaf, ScoresOnTheGpuWhatThePythonAppDoes) {
     EXPECT_TRUE(gpu_models(false, false, "version=vmaf_v0.6.1").empty());
 
     const std::string model = "version=vmaf_v0.6.1";
-    EXPECT_TRUE(scores_on_gpu(true, true, model, false, 8, std::pair(1920, 1080), CancelToken()).empty());
-    EXPECT_TRUE(scores_on_gpu(true, true, model, true, 16, std::pair(1920, 1080), CancelToken()).empty());
+    EXPECT_TRUE(scores_on_gpu(true, true, model, 16, std::pair(1920, 1080), CancelToken()).empty());
     const auto at_12_bits = [&](const GpuVmafBackend& gpu) {
-        return scores_on_gpu(true, true, model, true, 12, std::pair(1920, 1080), CancelToken(), true, "", nullptr,
+        return scores_on_gpu(true, true, model, 12, std::pair(1920, 1080), CancelToken(), true, "", nullptr,
                              &gpu);
     };
     EXPECT_TRUE(at_12_bits({GpuApi::cuda, std::nullopt, "CUDA"}).empty());
@@ -230,10 +228,10 @@ TEST(GpuVmaf, ScoresOnTheGpuWhatThePythonAppDoes) {
     EXPECT_TRUE(at_12_bits(vulkan).empty());
     vulkan.verified_12_bit = true;
     EXPECT_EQ(at_12_bits(vulkan), gpu_models(true, true, model));
-    EXPECT_TRUE(scores_on_gpu(false, false, model, true, 12, std::nullopt, CancelToken(), true).empty());
+    EXPECT_TRUE(scores_on_gpu(false, false, model, 12, std::nullopt, CancelToken(), true).empty());
     const auto at_size = [&](int width, int height, GpuApi api) {
         const GpuVmafBackend gpu{api, 0, ""};
-        return scores_on_gpu(true, true, model, true, 10, std::pair(width, height), CancelToken(), false, "", nullptr,
+        return scores_on_gpu(true, true, model, 10, std::pair(width, height), CancelToken(), false, "", nullptr,
                              &gpu);
     };
     for (const auto& [width, height] : {std::pair(1919, 1080), std::pair(1920, 1079)}) {
@@ -241,7 +239,7 @@ TEST(GpuVmaf, ScoresOnTheGpuWhatThePythonAppDoes) {
         EXPECT_TRUE(at_size(width, height, GpuApi::cuda).empty());
     }
     EXPECT_EQ(at_size(1920, 1080, GpuApi::cuda), gpu_models(true, true, model));
-    EXPECT_TRUE(scores_on_gpu(true, true, "path=C:/models/mine.json", true, 8, std::nullopt, CancelToken()).empty());
+    EXPECT_TRUE(scores_on_gpu(true, true, "path=C:/models/mine.json", 8, std::nullopt, CancelToken()).empty());
 }
 
 // The window asks the GPU again only about a failure a minute old or more: a
@@ -296,6 +294,7 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
                 .asked_threads = 6,
                 .gpu = 1,
                 .speed_on_cpu = true};
+    plan.structural = {{.keys = {"3ssim"}, .on_gpu = true}, {.keys = {"hdr_psnr"}, .on_gpu = false}};
     plan.speed_on_cpu = true;
     const nlohmann::json written = plan_json(plan);
     EXPECT_EQ(plan_json(plan_from(written)), written);
