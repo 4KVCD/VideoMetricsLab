@@ -271,8 +271,8 @@ if(TARGET vml_app)
         # Native playback, where it is built (app/CMakeLists.txt), with
         # FFmpeg's headers; no min and max macros from Windows' headers.
         target_sources(vml_app_tests PRIVATE app/decoder_mailbox_test.cpp app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp
-                                             app/native_upload_test.cpp app/sound_queue_test.cpp)
-        target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
+                                             app/native_upload_test.cpp app/seek_skipping_test.cpp app/sound_queue_test.cpp)
+        target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include ${PROJECT_SOURCE_DIR}/../native)
         target_compile_definitions(vml_app_tests PRIVATE NOMINMAX)
     endif()
     if(APPLE)
@@ -283,8 +283,8 @@ if(TARGET vml_app)
         # Native playback on macOS, where FFmpeg's libraries are built
         # (app/CMakeLists.txt).
         target_sources(vml_app_tests PRIVATE app/decoder_mailbox_test.cpp app/frame_types_test.cpp app/native_pacing_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp
-                                             app/native_upload_test.cpp app/sound_queue_test.cpp)
-        target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
+                                             app/native_upload_test.cpp app/seek_skipping_test.cpp app/sound_queue_test.cpp)
+        target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include ${PROJECT_SOURCE_DIR}/../native)
     endif()
     if(WIN32 AND VML_DEPLOY_QT)
         # Qt beside the tests, with the platform they run on, and Qt's

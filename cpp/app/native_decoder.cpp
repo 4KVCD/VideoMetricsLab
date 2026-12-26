@@ -30,6 +30,7 @@
 #include "native_dav1d.h"
 #include "native_device.h"
 #include "native_probe.h"
+#include "seek_skipping.h"
 #include "yuv_upload.h"
 #include "vml/annex_b.h"
 #include "vml/app_log.h"
@@ -267,6 +268,8 @@ struct FfmpegNativeVideo::Decoding {
         }
     }
     std::string codec_name;
+    // Where FFmpeg decodes: which pictures before a seek's target it may leave out.
+    std::optional<SeekSkipping> skipping;
 #ifdef _WIN32
     ComPtr<ID3D11Texture2D> staging;
     std::shared_ptr<UploadTextures> uploads;
@@ -310,7 +313,8 @@ struct FfmpegNativeVideo::Decoding {
         }
         return 0;
     }
-    int send(const AVPacket* given) {
+    // `discard`: what the decoder need not decode of the packet.
+    int send(const AVPacket* given, AVDiscard discard = AVDISCARD_DEFAULT) {
         if (software) {
             return software->send(given);
         }
@@ -319,6 +323,7 @@ struct FfmpegNativeVideo::Decoding {
         } else if (given != nullptr && shown_before_start(*given)) {
             return 0;
         }
+        codec->skip_frame = discard;
         return avcodec_send_packet(codec, given);
     }
     int receive(AVFrame* into) { return software ? software->receive(into) : avcodec_receive_frame(codec, into); }
@@ -330,6 +335,9 @@ struct FfmpegNativeVideo::Decoding {
         }
         avcodec_flush_buffers(codec);
         flushed_ = true;
+        if (skipping) {
+            skipping->flushed();
+        }
         // Drain any stale buffered frames left in FFmpeg 9.0.2's HEVC output_fifo after flush.
         while (avcodec_receive_frame(codec, frame) >= 0) {
             av_frame_unref(frame);
@@ -589,8 +597,11 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
         return nullptr;
     }
     decoding->hardware = hardware;
+    decoding->skipping.emplace(*stream->codecpar);
     return decoding;
 }
+
+QString seek_failed() { return QStringLiteral("FFmpeg could not seek to that frame."); }
 
 // Return frame timestamp in nanoseconds on the stream timeline, or nullopt.
 std::optional<std::int64_t> picture_time(const FfmpegNativeVideo::Decoding& decoding, const AVFrame* frame) {
@@ -631,6 +642,8 @@ private:
     bool make_seek();
     bool can_decode_forward(std::int64_t target_ns) const;
     bool seek_from(std::int64_t time_ns);
+    bool start_from(std::int64_t target_ns);
+    AVDiscard discard_before_target(const AVPacket& packet);
     void check_seek(std::int64_t target_ns);
     bool seek_further_back();
     bool leave_out(const AVPacket& packet);
@@ -639,6 +652,10 @@ private:
     // Timestamp of the video's first frame on the lead-adjusted timeline.
     std::int64_t first_frame_ns() const { return -video_.lead_ns_; }
     std::int64_t counted_time_ns(std::int64_t number) const;
+    // A time stamp of the stream on the lead-adjusted timeline, once `origin_ns_` is known.
+    std::int64_t since_first_frame_ns(std::int64_t stamp) const {
+        return av_rescale_q(stamp, decoding_->time_base, AVRational{1, 1'000'000'000}) - *origin_ns_;
+    }
     long long presentation_frame(std::int64_t ns) const {
         return playback_frame_at_ns(ns, video_.comparison_.fps);
     }
@@ -756,7 +773,7 @@ void FfmpegNativeVideo::Session::run() {
                         reported_ = false;
                     }
                 }
-                result = decoding_->send(decoding_->packet);
+                result = decoding_->send(decoding_->packet, discard_before_target(*decoding_->packet));
                 av_packet_unref(decoding_->packet);
             }
         }
@@ -823,6 +840,11 @@ bool FfmpegNativeVideo::Session::can_decode_forward(std::int64_t target_ns) cons
         target_ns - *last_decoded_ns_ > max_forward_ns) {
         return false;
     }
+    // Pictures left out on the way to an earlier target are not there to be shown.
+    if (const std::optional<std::int64_t> skipped = decoding_->skipping ? decoding_->skipping->skipped_to() : std::nullopt;
+        skipped && presentation_frame(target_ns) <= presentation_frame(since_first_frame_ns(*skipped))) {
+        return false;
+    }
     // Without an index, limit forward work to a short hop.
     const bool nearby = target_ns - *last_decoded_ns_ <= counted_time_ns(12);
     if (!decoding_->format) {
@@ -850,11 +872,7 @@ bool FfmpegNativeVideo::Session::make_seek() {
         seek_from_ns_ = target_ns;
         check_seek(target_ns);
     } else if (!counted_) {
-        sought = seek_from(target_ns);
-        check_seek(target_ns);
-        decoding_->flush();
-        decoding_->draining = false;
-        at_end_ = false;
+        sought = start_from(target_ns);
     } else {
         // Counted stream: jump via keyframe index for backward or far-forward
         // seeks; decode forward directly for short forward hops (<= counted_decode_on_ns).
@@ -902,7 +920,7 @@ bool FfmpegNativeVideo::Session::make_seek() {
     // Set last_given_ns_ so a mid-seek GPU failure resumes in software from `target_ns`.
     last_given_ns_ = target_ns - frame_ns;
     if (!sought) {
-        mailbox_.fail(QStringLiteral("FFmpeg could not seek to that frame."));
+        mailbox_.fail(seek_failed());
     }
     mailbox_.seek_made(*seek);
     if (at_end_) {
@@ -1014,6 +1032,27 @@ bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
     return av_seek_frame(decoding_->format, decoding_->stream, stamp, AVSEEK_FLAG_BACKWARD) >= 0;
 }
 
+// Seek to a keyframe at or before `target_ns` and empty the decoder for what follows.
+bool FfmpegNativeVideo::Session::start_from(std::int64_t target_ns) {
+    const bool sought = seek_from(target_ns);
+    check_seek(target_ns);
+    decoding_->flush();
+    decoding_->draining = false;
+    at_end_ = false;
+    return sought;
+}
+
+// What the decoder may leave out of `packet`: on the way to a picture asked for, those before it that nothing refers to.
+AVDiscard FfmpegNativeVideo::Session::discard_before_target(const AVPacket& packet) {
+    if (!decoding_->skipping || !requested_ns_ || !origin_ns_ || counted_) {
+        return AVDISCARD_DEFAULT;
+    }
+    const long long before = packet.pts == AV_NOPTS_VALUE
+                                 ? 0
+                                 : presentation_frame(*requested_ns_) - presentation_frame(since_first_frame_ns(packet.pts));
+    return decoding_->skipping->discard_for(packet, before);
+}
+
 // Begin verifying that the post-seek decode reaches `target_ns`.
 void FfmpegNativeVideo::Session::check_seek(std::int64_t target_ns) {
     seek_check_ns_ = target_ns;
@@ -1065,12 +1104,9 @@ bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
     if (!origin_ns_ || !seeks_to_any_packet(info_) || decoding_->format == nullptr) {
         return false;
     }
-    const auto from_first_frame = [this](std::int64_t stamp) {
-        return av_rescale_q(stamp, decoding_->time_base, AVRational{1, 1'000'000'000}) - *origin_ns_;
-    };
     const bool unmarked = (packet.flags & AV_PKT_FLAG_KEY) == 0;
     if (!unmarked && packet.pts != AV_NOPTS_VALUE &&
-        from_first_frame(packet.pts) > first_frame_ns() + decoding_->frame_ns / 2) {
+        since_first_frame_ns(packet.pts) > first_frame_ns() + decoding_->frame_ns / 2) {
         i_pictures_ = IPictures::refused;  // Stream uses flagged keyframes; don't rely on unflagged I-pictures.
     }
     if (!seek_check_ns_) {
@@ -1080,7 +1116,7 @@ bool FfmpegNativeVideo::Session::leave_out(const AVPacket& packet) {
     std::optional<std::int64_t> past_ns;
     if (stamp != AV_NOPTS_VALUE) {
         constexpr std::int64_t decoders_delay = 128;  // Max reordering + thread pipeline delay in frames.
-        const std::int64_t at_ns = from_first_frame(stamp);
+        const std::int64_t at_ns = since_first_frame_ns(stamp);
         if (to_keyframe_ && !search_began_ns_) {
             search_began_ns_ = at_ns;
         }
@@ -1140,6 +1176,14 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         }
         if (result < 0) {
             failure = QStringLiteral("Decoding failed: %1").arg(av_error_text(result));
+            return true;
+        }
+        if (requested_ns_ && decoding_->skipping && decoding_->skipping->doubtful(*decoding_->frame)) {
+            decoding_->unref_frame();
+            decoding_->skipping->give_up();
+            if (!start_from(*requested_ns_)) {
+                mailbox_.fail(seek_failed());
+            }
             return true;
         }
         const std::optional<std::int64_t> time = frame_time();
