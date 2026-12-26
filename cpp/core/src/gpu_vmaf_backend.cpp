@@ -92,22 +92,17 @@ CudaProbe probe_cuda_apart(bool& crashed, const CancelToken& cancel) {
     }
 }
 
-// Returns the user's chosen GPU name if it is not an NVIDIA adapter; nullopt if NVIDIA or unknown.
-std::optional<std::string> chosen_gpu_not_nvidia() {
-    const std::optional<std::string> chosen = chosen_gpu();
-    if (!chosen) {
-        return std::nullopt;
+// CUDA must not override an explicit choice of a different scoring adapter.
+std::optional<std::string> cuda_refusal() {
+    const auto adapters = platform::gpu_adapters();
+    if (std::ranges::find(adapters, platform::nvidia_pci_vendor, &platform::GpuAdapter::vendor_id) == adapters.end())
+        return "no NVIDIA GPU";
+    if (const auto chosen = chosen_gpu()) {
+        const auto index = chosen_among(adapter_names(adapters), *chosen);
+        if (!index || adapters[*index].vendor_id != platform::nvidia_pci_vendor)
+            return "CUDA: the GPU chosen, " + *chosen + ", is not an NVIDIA GPU here";
     }
-    const std::vector<platform::GpuAdapter> adapters = platform::gpu_adapters();
-    std::vector<std::string> names;
-    for (const platform::GpuAdapter& adapter : adapters) {
-        names.push_back(adapter.name);
-    }
-    if (adapters.empty()) {
-        return std::nullopt;
-    }
-    const std::optional<std::size_t> index = chosen_among(names, *chosen);
-    return index && adapters[*index].vendor_id == platform::nvidia_pci_vendor ? std::nullopt : chosen;
+    return std::nullopt;
 }
 
 GpuVmafBackend probe_backends(const CancelToken& cancel) {
@@ -120,13 +115,8 @@ GpuVmafBackend probe_backends(const CancelToken& cancel) {
         // Catch all probe errors so GPU VMAF degrades cleanly to CPU instead of aborting the run.
         try {
             if (backend == GpuApi::cuda) {
-                const std::vector<unsigned> vendors = platform::gpu_vendor_ids();
-                if (std::find(vendors.begin(), vendors.end(), platform::nvidia_pci_vendor) == vendors.end()) {
-                    add_reason("no NVIDIA GPU");
-                    continue;
-                }
-                if (const std::optional<std::string> other = chosen_gpu_not_nvidia()) {
-                    add_reason("CUDA: the GPU chosen, " + *other + ", is not an NVIDIA GPU here");
+                if (const auto reason = cuda_refusal()) {
+                    add_reason(*reason);
                     continue;
                 }
                 const CudaProbe probe = probe_cuda_apart(failed, cancel);

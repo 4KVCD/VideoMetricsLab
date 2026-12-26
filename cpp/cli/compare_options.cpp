@@ -218,10 +218,7 @@ namespace {
 // Checks whether `gpu` uniquely matches one adapter in `adapters`; returns an
 // error explanation if it matches 0 or >1 adapters.
 std::optional<std::string> gpu_name_problem(const std::string& gpu, const std::vector<platform::GpuAdapter>& adapters) {
-    std::vector<std::string> names;
-    for (const platform::GpuAdapter& adapter : adapters) {
-        names.push_back(adapter.name);
-    }
+    const auto names = adapter_names(adapters);
     const std::vector<std::size_t> found = gpus_named(names, gpu);
     if (found.size() == 1) {
         return std::nullopt;

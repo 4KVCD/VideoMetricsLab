@@ -5,6 +5,7 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
+#include <wrl/client.h>
 #include <winternl.h>  // Must precede d3dkmthk.h (provides NTSTATUS).
 
 #include <d3dkmthk.h>
@@ -43,37 +44,22 @@ std::optional<std::vector<unsigned>> named_vendor_ids() {
     return std::vector<unsigned>{};  // Unknown vendor name: match no GPUs.
 }
 
-// Enumerates hardware DXGI adapters as (adapter_index, vendor_id) in DXGI order,
-// filtered by VML_GPU_VENDOR if set.
-std::vector<std::pair<UINT, unsigned>> listed_gpus() {
-    std::vector<std::pair<UINT, unsigned>> gpus;
-    IDXGIFactory1* factory = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-        return gpus;
-    }
-    const std::optional<std::vector<unsigned>> named = named_vendor_ids();
-    IDXGIAdapter1* adapter = nullptr;
-    for (UINT index = 0; factory->EnumAdapters1(index, &adapter) != DXGI_ERROR_NOT_FOUND; ++index) {
+// Keep DXGI indices even when software devices or other vendors are filtered out.
+// Driver fingerprints see all hardware, while adapter selection honors VML_GPU_VENDOR.
+template <typename Visit>
+void for_each_adapter(Visit visit) {
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+    for (UINT index = 0;; ++index) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(index, &adapter))) break;
         DXGI_ADAPTER_DESC1 description{};
-        if (SUCCEEDED(adapter->GetDesc1(&description)) && !(description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
-            (!named || std::find(named->begin(), named->end(), description.VendorId) != named->end())) {
-            gpus.emplace_back(index, description.VendorId);
-        }
-        adapter->Release();
+        if (SUCCEEDED(adapter->GetDesc1(&description)) && !(description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+            visit(index, adapter.Get(), description);
     }
-    factory->Release();
-    return gpus;
 }
 
 }  // namespace
-
-std::vector<unsigned> gpu_vendor_ids() {
-    std::vector<unsigned> vendors;
-    for (const auto& [index, vendor] : listed_gpus()) {
-        vendors.push_back(vendor);
-    }
-    return vendors;
-}
 
 bool lists_gpus() { return true; }
 
@@ -91,27 +77,17 @@ std::string driver_version_text(const LARGE_INTEGER& version) {
 // hashed separately into the probe cache key) in DXGI order.
 std::vector<std::string> gpu_lines() {
     std::vector<std::string> lines;
-    IDXGIFactory1* factory = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-        return lines;
-    }
-    IDXGIAdapter1* adapter = nullptr;
-    for (UINT index = 0; factory->EnumAdapters1(index, &adapter) != DXGI_ERROR_NOT_FOUND; ++index) {
-        DXGI_ADAPTER_DESC1 description{};
-        if (SUCCEEDED(adapter->GetDesc1(&description)) && !(description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
-            char ids[64];
-            std::snprintf(ids, sizeof ids, "%04X:%04X:%08X:%02X", description.VendorId, description.DeviceId,
-                          description.SubSysId, description.Revision);
-            // User-mode driver version shared by the D3D, Vulkan, and CUDA packages.
-            LARGE_INTEGER version{};
-            const std::string driver = SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version))
-                                           ? driver_version_text(version)
-                                           : "unknown";
-            lines.push_back(narrow(description.Description) + " " + ids + " driver " + driver);
-        }
-        adapter->Release();
-    }
-    factory->Release();
+    for_each_adapter([&](UINT, IDXGIAdapter1* adapter, const DXGI_ADAPTER_DESC1& description) {
+        char ids[64];
+        std::snprintf(ids, sizeof ids, "%04X:%04X:%08X:%02X", description.VendorId, description.DeviceId,
+                      description.SubSysId, description.Revision);
+        // User-mode driver version shared by the D3D, Vulkan, and CUDA packages.
+        LARGE_INTEGER version{};
+        const std::string driver = SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version))
+                                       ? driver_version_text(version)
+                                       : "unknown";
+        lines.push_back(narrow(description.Description) + " " + ids + " driver " + driver);
+    });
     return lines;
 }
 
@@ -223,8 +199,8 @@ std::optional<unsigned> first_gpu_adapter() {
     if (!named_vendor_ids()) {
         return 0;
     }
-    const std::vector<std::pair<UINT, unsigned>> gpus = listed_gpus();
-    return gpus.empty() ? std::nullopt : std::optional<unsigned>(gpus.front().first);
+    const auto gpus = gpu_adapters();
+    return gpus.empty() ? std::nullopt : std::optional(gpus.front().index);
 }
 
 // Microsoft's PCI vendor ID (Basic Render Driver, occasionally reported without
@@ -232,28 +208,16 @@ std::optional<unsigned> first_gpu_adapter() {
 constexpr unsigned microsoft_pci_vendor = 0x1414;
 
 std::vector<GpuAdapter> gpu_adapters() {
+    const auto named = named_vendor_ids();
     std::vector<GpuAdapter> adapters;
-    IDXGIFactory1* factory = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-        return adapters;
-    }
-    for (const auto& [index, vendor] : listed_gpus()) {
-        if (vendor == microsoft_pci_vendor) {
-            continue;  // Skip Microsoft Basic Render Driver.
-        }
-        IDXGIAdapter1* adapter = nullptr;
-        DXGI_ADAPTER_DESC1 description{};
-        std::uint64_t luid = 0;
-        if (SUCCEEDED(factory->EnumAdapters1(index, &adapter))) {
-            if (SUCCEEDED(adapter->GetDesc1(&description))) {
-                static_assert(sizeof(description.AdapterLuid) == sizeof(luid));
-                std::memcpy(&luid, &description.AdapterLuid, sizeof(luid));
-            }
-            adapter->Release();
-        }
+    for_each_adapter([&](UINT index, IDXGIAdapter1*, const DXGI_ADAPTER_DESC1& description) {
+        const auto vendor = description.VendorId;
+        if (vendor == microsoft_pci_vendor || (named && std::ranges::find(*named, vendor) == named->end())) return;
+        std::uint64_t luid;
+        static_assert(sizeof(description.AdapterLuid) == sizeof(luid));
+        std::memcpy(&luid, &description.AdapterLuid, sizeof(luid));
         adapters.push_back({index, vendor, narrow(description.Description), luid});
-    }
-    factory->Release();
+    });
     return adapters;
 }
 

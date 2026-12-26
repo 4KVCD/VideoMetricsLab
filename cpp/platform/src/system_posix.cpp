@@ -241,8 +241,6 @@ bool keep_system_awake(bool awake) {
 bool keep_system_awake(bool /*awake*/) { return false; }
 #endif
 
-std::vector<unsigned> gpu_vendor_ids() { return {}; }
-
 #ifdef __APPLE__
 namespace {
 

@@ -426,14 +426,16 @@ std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
             return exit_usage;
         }
     }
-    if (const std::optional<std::string> refused = gpu_refusal(arguments_.gpu, platform::gpu_adapters())) {
-        print_error(*refused);
-        return exit_usage;
-    }
-    if (!arguments_.gpu) {
-        if (const std::optional<std::string> problem =
-                chosen_gpu_problem(chosen_gpu(), gpu_from_settings_, platform::gpu_adapters())) {
-            progress_->problem(*problem);
+    const auto gpu = arguments_.gpu ? arguments_.gpu : chosen_gpu();
+    if (gpu && *gpu != "auto") {
+        const auto adapters = platform::gpu_adapters();
+        if (arguments_.gpu) {
+            if (auto refused = gpu_refusal(gpu, adapters)) {
+                print_error(*refused);
+                return exit_usage;
+            }
+        } else if (auto warning = chosen_gpu_problem(gpu, gpu_from_settings_, adapters)) {
+            progress_->problem(*warning);
         }
     }
     return std::nullopt;
@@ -494,10 +496,11 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
         return exit_usage;
     }
 #endif
-    if (const std::optional<std::string> missing =
-            missing_gpu_maker(arguments_.gpu_decode, detected_gpu_vendors(), platform::lists_gpus())) {
-        print_error(*missing);
-        return exit_usage;
+    if (const auto& maker = arguments_.gpu_decode; maker && *maker != "auto") {
+        if (auto missing = missing_gpu_maker(maker, detected_gpu_vendors(), platform::lists_gpus())) {
+            print_error(*missing);
+            return exit_usage;
+        }
     }
     if (arguments_.log_file &&
         !start_log_file(python_path(*arguments_.log_file), arguments_.command_line, *progress_)) {

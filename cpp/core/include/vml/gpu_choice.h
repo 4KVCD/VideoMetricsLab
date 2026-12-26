@@ -18,6 +18,9 @@ namespace vml {
 
 inline constexpr const char* gpu_variable = "VML_GPU";
 
+// Preserve enumeration order and duplicates for ordinal and alias matching.
+std::vector<std::string> adapter_names(const std::vector<platform::GpuAdapter>& adapters);
+
 // Returns the active VML_GPU selection, or std::nullopt for automatic.
 std::optional<std::string> chosen_gpu();
 

@@ -1081,10 +1081,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         gpu_choice = new QComboBox;
         gpu_choice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         gpu_choice->addItem(app::tr("Automatic (a discrete GPU first)"), QString());
-        std::vector<std::string> names;
-        for (const platform::GpuAdapter& adapter : adapters) {
-            names.push_back(adapter.name);
-        }
+        const auto names = adapter_names(adapters);
         for (const std::string& text : gpu_choice_texts(names)) {
             gpu_choice->addItem(QString::fromStdString(text), QString::fromStdString(text));
         }

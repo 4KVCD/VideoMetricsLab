@@ -311,10 +311,7 @@ std::optional<platform::GpuAdapter> chosen_adapter(const std::vector<platform::G
     if (!chosen) {
         return std::nullopt;
     }
-    std::vector<std::string> names;
-    for (const platform::GpuAdapter& adapter : adapters) {
-        names.push_back(adapter.name);
-    }
+    const auto names = adapter_names(adapters);
     const std::optional<std::size_t> found = chosen_among(names, *chosen);
     return found ? std::optional(adapters[*found]) : std::nullopt;
 }
@@ -447,17 +444,13 @@ void DecodingCapabilities::forget_remembered() {
 }
 
 std::vector<GpuVendor> detected_gpu_vendors() {
-    std::vector<GpuVendor> present;
-    for (const unsigned id : platform::gpu_vendor_ids()) {
-        present.push_back(vendor_of_pci_id(id));
-    }
+    const auto adapters = platform::gpu_adapters();
     std::vector<GpuVendor> vendors;
     for (const GpuVendor vendor : {GpuVendor::nvidia, GpuVendor::intel, GpuVendor::amd}) {
-        if (std::find(present.begin(), present.end(), vendor) != present.end()) {
+        if (std::ranges::any_of(adapters, [vendor](const auto& gpu) { return vendor_of_pci_id(gpu.vendor_id) == vendor; }))
             vendors.push_back(vendor);
-        }
     }
-    if (const std::optional<platform::GpuAdapter> chosen = chosen_adapter(platform::gpu_adapters())) {
+    if (const auto chosen = chosen_adapter(adapters)) {
         const auto found = std::find(vendors.begin(), vendors.end(), vendor_of_pci_id(chosen->vendor_id));
         if (found != vendors.end()) {
             std::rotate(vendors.begin(), found, found + 1);

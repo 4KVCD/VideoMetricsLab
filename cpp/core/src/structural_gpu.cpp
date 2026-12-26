@@ -183,7 +183,7 @@ struct StructuralGpu::State {
     Buffer uploads, alternate, partial_alt, partial_dev;
     bool stage_partials = false;
     std::array<VkCommandBuffer, 2> transfers{};
-    bool overlap = false, wide = false;
+    structural_policy::UploadPolicy policy{};
     std::array<VkCommandBuffer, 2> commands{};
     U slot = 0;
     SubmissionFence pending;
@@ -192,7 +192,6 @@ struct StructuralGpu::State {
     bool wave = false, fused = false, packed = false;
     // 3-SSIM's ops 3 and 5 read the lumas from the input themselves, without op 0 and its y[] copy.
     bool direct = false;
-    bool pipeline = false, concurrent = false;
     std::array<Buffer, 5> buffers{};
     std::string name;
     StructuralOptions options{};
@@ -271,7 +270,7 @@ struct StructuralGpu::State {
     };
     std::array<Lane, 3> lanes{};
     void start_copy_thread() {
-        for (U i = 0; i < (wide ? 3u : 1u); ++i)
+        for (U i = 0; i < (policy.wide ? 3u : 1u); ++i)
             lanes[i].start();
     }
     ~State() {
@@ -342,11 +341,11 @@ struct StructuralGpu::State {
         if (&buf == &alternate && host && !buf.device_local)
             throw std::runtime_error("No local mapped memory for second input");
         if (&buf == &buffers[0] && host) {
-            concurrent &= buf.device_local;
+            policy.concurrent &= buf.device_local;
             name += buf.device_local ? " (mapped device memory)" : " (mapped system memory)";
         }
         if (&buf == &uploads)
-            name += pipeline ? " (overlapped staging)" : " (staged)";
+            name += policy.pipeline ? " (overlapped staging)" : " (staged)";
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, choice};
         VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr,
                                                 VK_NULL_HANDLE, buf.handle};
@@ -424,11 +423,7 @@ struct StructuralGpu::State {
         }
         fused = !baseline;
         packed = !baseline;
-        auto policy = upload_policy(adapter, w, h, std::thread::hardware_concurrency(), upload, first.depth != 0);
-        pipeline = policy.pipeline;
-        concurrent = policy.concurrent;
-        overlap = policy.overlap;
-        wide = policy.wide;
+        policy = upload_policy(adapter, w, h, std::thread::hardware_concurrency(), upload, first.depth != 0);
         const bool staged = policy.staged;
         if (first.depth) {
             external = first.resident && second.resident;
@@ -474,7 +469,7 @@ struct StructuralGpu::State {
             pitch = static_cast<U>(planeBytes(first) / 4);
         const auto inputBytes = first.depth ? 4ull * pitch + planeBytes(second) : 8ull * pitch;
         if (staged)
-            allocate(uploads, (pipeline ? 16ull : 8ull) * pitch, true);
+            allocate(uploads, (policy.pipeline ? 16ull : 8ull) * pitch, true);
         allocate(buffers[0], inputBytes, !staged && !external, true);
         // The planar and gray16 lumas need no conversion beyond luma(), and the local Sobel (packed) reads no y[].
         // Only where the input is device-local: the tiles' halos read a pixel about 4 times.
@@ -508,15 +503,14 @@ struct StructuralGpu::State {
         // Apple's GPUs (measured on the M1 Pro) share the Mac's memory, and the slot holds one more input pair
         // (95 MB as RGB): not on Macs with 8 GB. MoltenVK gives the whole memory of the Mac as the heap's size.
         // Allocation can disable concurrent host copies when BAR memory is unavailable.
-        policy.concurrent = concurrent;
         const auto slots = slot_plan(adapter, policy, upload, w, h);
         if (slots != SlotPlan::single) {
             try {
                 allocate(alternate, inputBytes, !staged && !external, true);
                 if (slots == SlotPlan::opportunistic) {
-                    wide = concurrent;
-                    concurrent = true;
-                    pipeline = overlap = true;
+                    policy.wide = policy.concurrent;
+                    policy.concurrent = true;
+                    policy.pipeline = policy.overlap = true;
                 }
                 name += " (alternating GPU slots)";
             } catch (const std::runtime_error&) {
@@ -525,7 +519,7 @@ struct StructuralGpu::State {
                 release(alternate);
             }
         }
-        if (pipeline)
+        if (policy.pipeline)
             allocate(partial_alt, buffers[3].size, true);
 
         std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
@@ -534,7 +528,7 @@ struct StructuralGpu::State {
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 5,
                                            bindings.data()};
         check(CreateDescriptorSetLayout(device, &li, nullptr, &layout));
-        const U sets = pipeline ? 2u : 1u;
+        const U sets = policy.pipeline ? 2u : 1u;
         VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * sets};
         VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, sets, 1, &count};
         check(CreateDescriptorPool(device, &pci, nullptr, &descriptors));
@@ -548,7 +542,7 @@ struct StructuralGpu::State {
             std::array<VkWriteDescriptorSet, 5> writes{};
             for (U i = 0; i < 5; ++i) {
                 const VkBuffer handle =
-                    (j && i == 0 && overlap) ? alternate.handle
+                    (j && i == 0 && policy.overlap) ? alternate.handle
                     : (i == 3 && stage_partials) ? partial_dev.handle
                     : (j && i == 3) ? partial_alt.handle
                                     : buffers[i].handle;
@@ -578,9 +572,9 @@ struct StructuralGpu::State {
         check(CreateCommandPool(device, &pc, nullptr, &pool));
         VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool,
                                        VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-        ca.commandBufferCount = pipeline ? 2 : 1;
+        ca.commandBufferCount = policy.pipeline ? 2 : 1;
         check(AllocateCommandBuffers(device, &ca, commands.data()));
-        if (staged && overlap)
+        if (staged && policy.overlap)
             check(AllocateCommandBuffers(device, &ca, transfers.data()));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
         check(CreateFence(device, &fi, nullptr, &fence));
@@ -591,7 +585,7 @@ struct StructuralGpu::State {
         auto compile = [this, bindings_by_slot, sets, staged, separate] {
             // Only the input slot changes. One fence protects the single
             // compute workspace and results shared between both command buffers.
-            for (U i = 0; i < (pipeline ? 2u : 1u); ++i) {
+            for (U i = 0; i < (policy.pipeline ? 2u : 1u); ++i) {
                 cmd = commands[i];
                 used = 0;
                 VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
@@ -600,11 +594,11 @@ struct StructuralGpu::State {
                                       &bindings_by_slot[i % sets], 0, nullptr);
                 if (staged) {
                     VkBufferCopy copy{i * buffers[0].size, 0, buffers[0].size};
-                    if (overlap)
+                    if (policy.overlap)
                         check(BeginCommandBuffer(transfers[i], &begin));
-                    CmdCopyBuffer(overlap ? transfers[i] : cmd, uploads.handle,
-                                  overlap && i ? alternate.handle : buffers[0].handle, 1, &copy);
-                    if (overlap)
+                    CmdCopyBuffer(policy.overlap ? transfers[i] : cmd, uploads.handle,
+                                  policy.overlap && i ? alternate.handle : buffers[0].handle, 1, &copy);
+                    if (policy.overlap)
                         check(EndCommandBuffer(transfers[i]));
                 }
                 if (options.three)
@@ -727,16 +721,16 @@ struct StructuralGpu::State {
         auto* dest = uploads.mapped ? static_cast<U*>(uploads.mapped) + slot * 2ull * pitch
                                     : static_cast<U*>(slot ? alternate.mapped : buffers[0].mapped);
         const size_t n = (options.gray16 ? 2ull : 6ull) * w * h;
-        if (concurrent) {
-            const size_t part = wide ? n / 2 : n;
-            if (wide) {
+        if (policy.concurrent) {
+            const size_t part = policy.wide ? n / 2 : n;
+            if (policy.wide) {
                 lanes[1].copy(reinterpret_cast<char*>(dest) + part, static_cast<const char*>(source) + part, n - part);
                 lanes[2].copy(reinterpret_cast<char*>(dest + pitch) + part, static_cast<const char*>(test) + part,
                               n - part);
             }
             lanes[0].copy(dest + pitch, test, part);
             std::memcpy(dest, source, part);
-            for (U i = 0; i < (wide ? 3u : 1u); ++i)
+            for (U i = 0; i < (policy.wide ? 3u : 1u); ++i)
                 lanes[i].copied.acquire();
         } else {
             std::memcpy(dest, source, n);
@@ -843,7 +837,7 @@ struct StructuralGpu::State {
             check(ResetFences(device, 1, &fence));
             check(QueueSubmit(queue, 1, &submit, fence));
         });
-        if (!pipeline)
+        if (!policy.pipeline)
             return drain();
         slot ^= 1;
         return previous ? std::optional<StructuralScores>(reduce_partials(*previous)) : std::nullopt;
@@ -972,12 +966,12 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     }
     state_->options = options;
     state_->init(device, upload, separate);
-    if (state_->concurrent) {
+    if (state_->policy.concurrent) {
         try {
             state_->start_copy_thread();
-            state_->name += state_->wide ? " (4 copies)" : " (concurrent uploads)";
+            state_->name += state_->policy.wide ? " (4 copies)" : " (concurrent uploads)";
         } catch (const std::system_error&) {
-            state_->concurrent = false;
+            state_->policy.concurrent = false;
             if (upload != StructuralUpload::automatic)
                 throw;
         }

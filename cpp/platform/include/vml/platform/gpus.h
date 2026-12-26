@@ -15,13 +15,7 @@ inline constexpr unsigned nvidia_pci_vendor = 0x10DE;
 inline constexpr unsigned intel_pci_vendor = 0x8086;
 inline constexpr unsigned amd_pci_vendors[] = {0x1002, 0x1022};
 
-// Returns PCI vendor IDs of hardware GPUs enumerated by DXGI (Windows only;
-// empty on macOS/Linux). If VML_GPU_VENDOR is set to nvidia, intel, or amd,
-// filters to that vendor so single-vendor paths can be tested on multi-GPU PCs
-// (paired with CUDA_VISIBLE_DEVICES and VK_LOADER_DRIVERS_DISABLE).
-std::vector<unsigned> gpu_vendor_ids();
-// Returns true on platforms where gpu_vendor_ids() enumerates hardware GPUs
-// (Windows); false on macOS/Linux where it always returns empty.
+// True on platforms where gpu_adapters() can enumerate hardware.
 bool lists_gpus();
 
 // Returns the DXGI adapter index for Video Compare (0 unless VML_GPU_VENDOR

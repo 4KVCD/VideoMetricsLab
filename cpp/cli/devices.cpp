@@ -294,11 +294,7 @@ int devices(const DevicesArguments& arguments, const Settings& settings) {
     const int code = found.tools.ok() ? exit_ok : exit_usage;
     nlohmann::ordered_json document;
     if (arguments.json_path) {
-        std::vector<std::string> gpus;
-        for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
-            gpus.push_back(adapter.name);
-        }
-        document = devices_json(found, gpus);
+        document = devices_json(found, adapter_names(platform::gpu_adapters()));
     }
     std::string text = version_line() + "\n";
     for (const std::string& line : device_lines(found)) {

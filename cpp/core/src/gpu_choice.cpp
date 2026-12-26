@@ -9,6 +9,13 @@
 
 namespace vml {
 
+std::vector<std::string> adapter_names(const std::vector<platform::GpuAdapter>& adapters) {
+    std::vector<std::string> names;
+    names.reserve(adapters.size());
+    for (const auto& adapter : adapters) names.push_back(adapter.name);
+    return names;
+}
+
 std::optional<std::string> chosen_gpu() {
     const std::string name(python_strip(platform::environment_variable(gpu_variable).value_or("")));
     return name.empty() ? std::nullopt : std::optional(name);
@@ -110,10 +117,7 @@ void resolve_chosen_gpu() {
     if (!chosen) {
         return;
     }
-    std::vector<std::string> names;
-    for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
-        names.push_back(adapter.name);
-    }
+    const auto names = adapter_names(platform::gpu_adapters());
     const std::vector<std::size_t> found = gpus_named(names, *chosen);
     if (found.size() == 1) {
         choose_gpu(gpu_choice_texts(names)[found.front()]);
@@ -135,13 +139,8 @@ std::optional<int> chosen_cuda_device_among(const std::optional<std::string>& ch
     }
     std::uint64_t luid = 0;
     if (!adapters.empty()) {
-        std::vector<std::string> names;
-        std::size_t nvidia = 0;
-        for (const platform::GpuAdapter& adapter : adapters) {
-            names.push_back(adapter.name);
-            nvidia += adapter.vendor_id == platform::nvidia_pci_vendor ? 1 : 0;
-        }
-        const std::optional<std::size_t> index = chosen_among(names, *chosen);
+        const auto nvidia = std::ranges::count(adapters, platform::nvidia_pci_vendor, &platform::GpuAdapter::vendor_id);
+        const auto index = chosen_among(adapter_names(adapters), *chosen);
         if (!index || adapters[*index].vendor_id != platform::nvidia_pci_vendor || nvidia < 2) {
             return 0;
         }
