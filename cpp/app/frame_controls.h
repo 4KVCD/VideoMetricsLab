@@ -49,65 +49,54 @@ public:
     void clear();
     void forget_range();
 
-    // The boxes and the button, for the tests.
+    // Test accessors for frame controls.
     QSpinBox* frame_spin = nullptr;
     QSpinBox* range_start_spin = nullptr;
     QSpinBox* range_end_spin = nullptr;
     QPushButton* clear_range_button = nullptr;
-    // The time boxes, hidden until set_timeline.
+    // Time controls (hidden until set_timeline() is called).
     QLineEdit* time_edit = nullptr;
     QPushButton* time_go_button = nullptr;
     QLineEdit* range_start_time = nullptr;
     QLineEdit* range_end_time = nullptr;
 
 signals:
-    // Go to frame: the frame asked for.
+    // Emitted when the user requests jumping to `frame`.
     void frame_requested(int frame);
-    // The range changed (selected_frames); `finished` is false while a drag
-    // lasts, when a tab shades it but leaves its statistics until it ends.
+    // Emitted when the highlighted range changes; `finished` is false during live drag updates
+    // so tabs can shade the range immediately and defer statistics until release.
     void range_changed(bool finished);
 
 private:
-    // A range box edited: the range is its two boxes' frames once both hold one.
+    // Updates `range_` once both start and end frame spinboxes hold valid values.
     void on_range_box_changed();
-    // Both range boxes back to "—" (no end), their signals held.
+    // Resets both range spinboxes to their unset ("—") state with signals blocked.
     void reset_range_boxes();
-    // How refresh_range_boxes sets the boxes' bounds: exactly the graph's
-    // frames and the range's ends, or, after a box's own step, left as they
-    // are where they hold those already.
+    // Controls whether refresh_range_boxes() clamps bounds strictly or preserves wider bounds during stepping.
     enum class BoxBounds { exact, keep_wider };
-    // The range boxes bounded by the graph's frames and the range's ends.
     void refresh_range_boxes(BoxBounds bounds = BoxBounds::exact);
-    // Go to time: the frame shown at the time typed (the last at it or
-    // before, else the first after it).
+    // Jumps to the frame at or before the entered timestamp (or the first frame after it).
     void on_time_requested();
-    // A range time box edited: from the first frame at the first time or
-    // after to the last at the second or before, once both hold a time. With
-    // a range chosen already only the end typed moves. The other keeps its
-    // frame, never its time read back: a shown time can be another frame's
-    // too (frames within one millisecond; the last of CVVDP's seconds, whose
-    // frames are not each known), and that end moved.
+    // Updates the edited range endpoint from its timestamp box while keeping the opposite endpoint's
+    // exact frame index (avoiding rounding drift when multiple frames share a millisecond).
     enum class RangeEnd { start, end };
     void on_range_time_edited(RangeEnd edited);
-    // The time boxes showing the range's frames' times, and Go to time the
-    // frame's, as the frames are chosen another way.
+    // Syncs the time boxes to match the current frame range or frame number.
     void refresh_range_times();
     void show_frame_time(int frame);
 
-    // Nothing (no range, the whole video) until both boxes hold a frame.
-    // Each box's lowest value, shown as "—", is no end. The start boxes' end,
-    // then the end boxes', either way round as they were typed: put in order
-    // in the boxes, a start typed past the end became the end, and the end
-    // typed next replaced it. selected_frames gives them in order.
+    // Unset until both range spinboxes hold a frame (the minimum spinbox value displays as "—").
+    // Stored in typed (start, end) order so typing a start past the end does not swap inputs mid-edit;
+    // selected_frames() returns them ordered.
     std::optional<std::pair<int, int>> range_;
-    // The range while range_in_seconds, as range_ is otherwise.
+    // Active range in seconds mode (mirrors `range_` for multi-fps comparisons).
     bool in_seconds_ = false;
     std::optional<std::pair<double, double>> seconds_;
-    QString frame_range_tip_;  // the frame range boxes' own tooltip, given back after seconds
+    QString frame_range_tip_;  // Saved frame-range tooltip restored when leaving seconds mode
     int lo_ = 0;
     int hi_ = 0;
     std::optional<Timeline> timeline_;
-    std::vector<QWidget*> time_row_;  // the time boxes and their labels
+    std::vector<QWidget*> time_row_;  // Time input widgets and their labels
 };
 
 }  // namespace vml::app

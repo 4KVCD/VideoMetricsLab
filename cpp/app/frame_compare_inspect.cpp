@@ -108,14 +108,10 @@ void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* 
 
 // ------------------------------------------------------------ the row
 
-// The metric pills, then Previous / Next worst with where the list is, each
-// on a line of their own while a scored pair is shown, then the loop's
-// sentence: centred, as the controls above and the frame's line below are.
-// (On one line, they asked for more room than the window has at its usual
-// sizes.)
+// Adds the metric pills, Previous/Next worst navigation row (shown for scored pairs), and loop
+// controls as separate centered rows so they fit standard window widths without overflowing.
 void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
-    // The pair's metrics as pills, as Worst Frames' bar has them: the metric
-    // stepped through, marked on the timeline and first in the frame's line.
+    // Metric pills (mirroring Worst Frames) select which metric drives stepping, timeline markers, and the readout.
     metric_row_ = new QWidget;
     metric_row_->setObjectName("compareMetricRow");
     auto* metrics = new QHBoxLayout(metric_row_);
@@ -147,7 +143,7 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
     // Worst frames | Weak segments: what Previous / Next worst step through.
     worst_frames_choice = new QPushButton(app::tr("Worst frames"));
     weak_segments_choice = new QPushButton(app::tr("Weak segments"));
-    // A row of segments, as Settings' Theme: the one picked raised.
+    // Segmented toggle (styled like Settings > Theme) switching between Worst frames and Weak segments.
     auto* kinds_row = new QWidget;
     theme::set_role(kinds_row, "segments");
     auto* kinds_layout = new QHBoxLayout(kinds_row);
@@ -586,8 +582,7 @@ void FrameComparePanel::follow_loop(long long frame) {
     }
 }
 
-// Playback stopped at the last frame while looping, on its own: plays the
-// loop again.
+// Restarts loop playback automatically when playback reaches the end of the video.
 void FrameComparePanel::restart_loop_at_end() {
     // Guard against re-entry: seeking back under FFmpeg playback can synchronously emit stopped
     // while `frame_` is still at the end, which would otherwise recurse infinitely.
@@ -607,7 +602,7 @@ std::optional<StillSaveJob> FrameComparePanel::shown_still(StillSize size) const
     if (entry == nullptr) {
         return std::nullopt;
     }
-    // The list's metric and score where this frame is one of its stops.
+    // Include the metric name and score in the filename if this frame is a stop in the active worst list.
     QString metric_score;
     if (stepper_.list() && stepper_.list()->identity == entry->identity) {
         for (const WorstFrameList::Stop& stop : stepper_.list()->stops) {

@@ -423,10 +423,9 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
                             const PrepareDocument& document, const SegmentRules& rules, bool several,
                             const QString& name, std::vector<std::optional<std::filesystem::path>> saved_folders) {
     Plan plan{std::move(videos), reference, {}, {}, ticked(exported_items(settings_), "graphs"), several, name};
-    // An export of results or a score summary, which report the files'
-    // bitrate, is prepared once that bitrate is read and made where it is
-    // written, on the write queue's thread (`prepare`): for many saved
-    // results its reports take seconds. Any other is made now.
+    // Results and score-summary exports include bitrate stats, so defer building them until
+    // bitrate scans finish and run file generation on the background write thread (`prepare`).
+    // Other export types are generated immediately.
     std::optional<WeakCondition> taken;
     if (export_files_report(settings_, plan.videos)) {
         std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> results;
@@ -435,8 +434,7 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
         }
         plan.bitrate_files = bitrate_files_of(results);
         plan.prepare = [this, videos = plan.videos, reference, document, rules, several, name, saved_folders] {
-            // What the files take of the window, as it is now: Settings, the
-            // files' bitrate statistics, the document's.
+            // Snapshot current Settings, bitrate stats, and results document on the GUI thread.
             VideoBitrate bitrate =
                 videos_bitrate(videos, saved_folders, frozen_bitrate(bitrate_, videos_lookups(videos, saved_folders)));
             return MakeFiles([settings = settings_, videos, reference, document = document(), rules, several, name,
@@ -495,20 +493,17 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
         }
         destination = path_of(chosen);
     }
-    // The .zip file the user named is replaced, as they were asked; one
-    // written into a folder replaces none (the after-run export's is
-    // named after the video's file, which another video's may share).
+    // Overwrite an explicitly chosen .zip filename; auto-number when exporting into a folder
+    // so automatic after-run exports never overwrite another video's archive.
     const bool numbered = zip && folder.has_value();
     if (plan.graphs) {
-        // Loose files are written at once with the graphs, so that where a
-        // name is taken they are all numbered alike (write_loose_export).
+        // Queue loose files together with graphs so collision numbering stays consistent across all files.
         queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, !zip,
                        numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note,
                        std::move(plan.prepare)});
         return;
     }
-    // After a run (`automatic`): said only where it fails, on the indicator. Once the files' bitrate is
-    // read, for the results' statistics.
+    // Automatic after-run exports stay silent on ExportIndicator unless they fail.
     const QString name = zip ? name_of(destination) : plan.name;
     when_ready(std::move(plan), automatic,
                [this, name, destination, zip, numbered, folders, shared, automatic](MakeFiles make,
@@ -638,9 +633,7 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
         return;
     }
     case Export::segments: {
-        // By the starting condition where none of the rules' is on a metric
-        // scored (or they have none), as the exports and the command line's
-        // --segments saved take it, said with the file.
+        // Fall back to the default condition if none of the profile's conditions match a scored metric.
         std::vector<const ComparisonResult*> results;
         for (const ExportItem& item : set.items) {
             results.push_back(item.video.result.get());

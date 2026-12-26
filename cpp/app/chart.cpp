@@ -712,13 +712,11 @@ void ChartWidget::draw_band(QPainter& painter, const QRect& rect, const theme::C
     const auto zero_row = static_cast<int>(std::lround(row_at(rect, zero_fraction)));
     painter.setPen(QPen(colours.axis, 1));
     painter.drawLine(rect.left(), zero_row, rect.right(), zero_row);
-    painter.drawRect(rect.adjusted(0, 0, -1, -1));  // under the line, as the lines' frame
-    ChartSeries line = band_->series;  // spans and a shared owner: cheap to copy
+    painter.drawRect(rect.adjusted(0, 0, -1, -1));  // Draw border underneath the series line
+    ChartSeries line = band_->series;               // Shallow copy (spans + shared owner)
     line.color = colours.difference;
     draw_series(painter, rect, line, band_range_);
-    // Over the line, on a patch of the background, so that it stays
-    // readable where the line runs under it (a difference near the top of
-    // its range, as most are).
+    // Paint a semi-opaque background behind the label so it stays readable when the curve passes underneath.
     const QFontMetrics metrics(painter.font());
     const QString label = metrics.elidedText(band_->label, Qt::ElideMiddle, rect.width() - 12);
     QColor patch = colours.background;
@@ -855,9 +853,7 @@ void ChartWidget::mouseMoveEvent(QMouseEvent* event) {
     // pointer.
     const QPoint pos = event->position().toPoint();
     if ((selection_start_ || pan_origin_) && !event->buttons().testFlag(Qt::LeftButton)) {
-        // A drag whose release never came here (a dialog took the mouse
-        // mid-drag): it ends where the button is first seen up, as the
-        // release would have ended it, and the move is a plain move.
+        // If mouse release was swallowed by a dialog mid-drag, finish the drag on the next move.
         end_drag(pos);
     }
     if (selection_start_) {
@@ -868,7 +864,7 @@ void ChartWidget::mouseMoveEvent(QMouseEvent* event) {
         const double span = pan_view_->span;
         const double shift =
             (pan_origin_->x() - pos.x()) / static_cast<double>(std::max(1, plot_rect().width())) * span;
-        // Over the data, not drifting off its ends, as the wheel keeps it.
+        // Clamp panned viewport to the data bounds (matching mouse-wheel zoom).
         const auto [data_lo, data_hi] = data_x_range();
         view_ = View{std::clamp(pan_view_->start + shift, data_lo, std::max(data_lo, data_hi - span)), span};
         invalidate();
@@ -884,7 +880,7 @@ void ChartWidget::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void ChartWidget::report_hover(QPoint pos) {
-    key_time_ = time_at(pos.x());  // the keys go on from where the pointer is
+    key_time_ = time_at(pos.x());  // Seed keyboard cursor from mouse hover position
     emit hovered(*key_time_, value_at(pos.y()));
 }
 
@@ -1017,7 +1013,7 @@ void ChartWidget::keyPressEvent(QKeyEvent* event) {
         return;
     }
     const auto [view_lo, view_hi] = x_range();
-    // The point at the cursor, or, with none yet, the one in the view's middle.
+    // Start from the active cursor, or the center of the visible viewport if none is set.
     const double at = key_time_.value_or((view_lo + view_hi) / 2.0);
     const std::size_t index = nearest_point(times, at);
     const auto step_to = [&](long long offset) {

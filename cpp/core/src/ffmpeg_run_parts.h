@@ -42,24 +42,23 @@ std::optional<std::filesystem::path> v1_model_file(const VmafOptions& options);
 
 // ---- score_logs.cpp
 
-// One run's per-frame scores by metric key: 32-bit floats, NaN where a frame has none.
+// Per-frame scores from one run, keyed by metric (32-bit floats; NaN for unscored frames).
 struct ParsedScores {
     std::vector<int> frame;
     std::vector<double> time;
     std::map<std::string, std::vector<float>> metrics;
-    std::vector<std::string> order;  // the keys, in column_keys' order
-    // Metrics asked for that the run did not score, with why (the others stand).
+    std::vector<std::string> order;  // Metric keys in canonical column_keys order
+    // Requested metrics that failed during the run, mapped to their error reasons.
     std::map<std::string, std::string> failed;
-    // PairScores::features_on_gpu: HDR VMAF where the GPU calculated its features.
+    // Metrics whose features were computed on the GPU (e.g., HDR VMAF).
     std::vector<std::string> features_on_gpu;
-    // PairScores::exact: the scores of `metrics` kept as calculated, for
-    // those the app's libvmaf scored so (keeps_exact).
+    // Full double-precision scores preserved for metrics scored by bundled libvmaf (keeps_exact).
     std::map<std::string, std::vector<double>> exact;
 
     bool has(const std::string& key) const { return metrics.contains(key); }
 };
 
-// The times of frames numbered `frames`, at `fps` (0 where it is unknown).
+// Returns presentation timestamps (in seconds) for `frames` at `fps` (or 0 if fps is unknown).
 std::vector<double> times_of(const std::vector<int>& frames, double fps);
 
 // Maps ranged-run frame indices back to whole-video frame numbers and trims
@@ -75,15 +74,13 @@ inline constexpr std::array column_keys{
     "ssim_yuv_y", "ssim_yuv_u",    "ssim_yuv_v",    "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v",
     "psnr_hvs_y", "psnr_hvs_u",    "psnr_hvs_v",    "vmaf_yuv_u",    "vmaf_yuv_v"};
 
-// The keys `scores` has, in column_keys' order. One column_keys lacks is left out, and so counts as not scored
-// (AddingAMetric's test asks for it).
+// Returns keys present in `scores` in column_keys order (omitting any key absent from column_keys).
 std::vector<std::string> in_column_order(const std::map<std::string, std::vector<float>>& scores);
 
-// XPSNR's luma score per frame from the xpsnr filter's stats file, by frame
-// number counted from 0 (the file counts from 1).
+// Parses per-frame luma XPSNR scores from FFmpeg's xpsnr stats file, converting 1-based frames to 0-based.
 std::map<int, double> parse_xpsnr_log(const std::filesystem::path& path);
 
-// The scores in libvmaf's JSON log, with XPSNR's from its stats file.
+// Parses libvmaf's JSON log and merges optional XPSNR stats into ParsedScores.
 ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
                        const std::optional<std::filesystem::path>& xpsnr_log_path);
 
@@ -121,23 +118,22 @@ struct RunFrames {
     const HardwareDecoding& decoding;
     const CancelToken& cancel;
     std::optional<EnginePlace> engine;
-    VshipWish* vship = nullptr;  // what it asks of Vship beside VMAF/engine on the GPU, if anything
-    SideWish* structural = nullptr;  // what it asks of 3-SSIM/HDR beside the pass, if anything
+    VshipWish* vship = nullptr;      // Optional Vship metrics piggybacked onto this GPU pass
+    SideWish* structural = nullptr;  // Optional 3-SSIM/HDR metrics piggybacked onto this pass
 
-    // The same run for a part on a thread beside it, stopped by a token of its own (ScoresBeside).
+    // Returns a copy with its own cancel token for a parallel side pass (ScoresBeside).
     RunFrames with_cancel(const CancelToken& stop) const {
         return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
                 decoding, stop, engine, vship, structural};
     }
-    // The same run with the videos decoded otherwise (other_chroma_on_the_cpu).
+    // Returns a copy with an alternate decode plan (e.g., CPU fallback for unsupported chroma).
     RunFrames with_decoding(const HardwareDecoding& other) const {
         return {environment, source, distorted, source_crop, distorted_crop, width, height, depth, total_frames,
                 other, cancel, engine, vship, structural};
     }
 };
 
-// Thrown where an FFmpeg run would score only metrics FFmpeg cannot score
-// (app_only_metrics): each of them with why.
+// Thrown when an FFmpeg fallback pass only has app-only metrics that FFmpeg cannot compute.
 class AppOnlyUnavailable : public VmafRunError {
 public:
     explicit AppOnlyUnavailable(const std::map<std::string, std::string>& refused)
@@ -145,11 +141,7 @@ public:
     std::map<std::string, std::string> refused;
 };
 
-// A run's folder for its logs (run_folder); the decode plans to try in
-// turn (fallback_ladder); the end of a text (last_lines); a refused pipe
-// write and a failed attempt told (report_refused_write,
-// log_failed_attempt); a run's inputs and where it starts reading
-// (run_inputs, reading_near_range).
+// Helpers for temp log folders, decode fallback ladders, error reporting, and FFmpeg input options.
 TempFolder run_folder(std::string_view prefix);
 std::vector<HardwareDecoding> fallback_ladder(HardwareDecoding plan, const VideoInfo* source,
                                               const VideoInfo* distorted);
@@ -236,10 +228,8 @@ struct RunScores {
     PlanRoute gpu_backend = PlanRoute::cuda;      // of the scores in gpu_keys (run_provenance)
 };
 
-// The GPU's metrics filed as the run's (file_gpu_metrics); the frames a
-// run scored (count_scored_frames); a pair's result from its scores
-// (result_of_pair); a run's metrics scored in halves where the PC's memory
-// runs short (score_fitting).
+// Helpers for recording GPU metric provenance, counting scored frames, initializing ComparisonResult,
+// and splitting metrics into memory-fitting passes when system RAM is constrained.
 void file_gpu_metrics(RunScores& scores);
 void count_scored_frames(ComparisonResult& result, std::span<const ParsedScores> parts, int run_step);
 ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options,

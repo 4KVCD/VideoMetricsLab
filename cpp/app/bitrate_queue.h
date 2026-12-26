@@ -1,5 +1,5 @@
-// The Bitrate Viewer's reading of files: those waiting, those of the scan under way, and those whose frame rate the
-// user is to be asked for. Holds names only (BitratePanel's keys); the panel starts the scans and shows the files.
+// Tracks file scan state for BitratePanel: queued files, the active scan, and files awaiting a
+// user-entered frame rate. Stores BitratePanel keys only; the panel drives the scans and UI.
 #pragma once
 
 #include <QString>
@@ -14,39 +14,38 @@ namespace vml::app {
 
 class BitrateQueue {
 public:
-    // One scan runs at a time; `stopping` from Stop until it has ended.
+    // Only one scan runs at a time; `stopping` is true after Stop until the active scan exits.
     bool reading() const { return scan_.has_value(); }
     bool stopping() const { return scan_ && scan_->stopping; }
 
-    // Whether the scan under way is still to read `key`.
+    // Returns true if the active scan has not yet finished reading `key`.
     bool to_be_read(const QString& key) const { return scan_ && scan_->unread.contains(key); }
-    // Has `key` wait for the next scan. False where it does not: the scan under way is still to read it, or is
-    // being stopped.
+    // Queues `key` for the next scan. Returns false if the active scan will already read it or is stopping.
     bool add(const QString& key);
-    // `key` waits no longer. One the scan under way is to read is still read.
+    // Removes `key` from the waiting queue (does not cancel it if already in the active scan).
     void drop(const QString& key);
     bool waiting() const { return !waiting_.empty(); }
-    // Those waiting, to start a scan with.
+    // Moves and returns all queued keys to start the next scan.
     std::vector<QString> take_waiting();
 
-    // A scan of `keys` runs, stopped by `cancel`. `failed`: the file that failed last in the scans before it.
+    // Records that a scan of `keys` started with `cancel`; `failed` carries the last failed file from earlier scans.
     void started(const std::vector<QString>& keys, CancelToken cancel, const QString& failed);
     void read(const QString& key);
     void failed(const QString& key);
-    // `key` needs a frame rate from the user first. It counts as unread, so that Stop says so.
+    // Marks `key` as needing a user-supplied frame rate (kept unread so Stop reports it as unfinished).
     void wants_frame_rate(const QString& key) { frame_rates_wanted_.push_back(key); }
     bool frame_rates_wanted() const { return !frame_rates_wanted_.empty(); }
     std::vector<QString> take_frame_rates_wanted();
 
-    // Stops the scan under way, if any, and lets go of those waiting, which it returns.
+    // Cancels the active scan (if any) and clears/returns all queued keys.
     std::vector<QString> stop();
 
     struct Ended {
         bool stopped = false;
-        std::vector<QString> unread;  // left unread by a scan stopped
-        QString failed;               // the file that failed last, or empty
+        std::vector<QString> unread;  // Keys left unread because the scan was stopped
+        QString failed;               // Last failed file, or empty if none failed
     };
-    // The scan has ended.
+    // Marks the active scan as finished and returns its summary.
     Ended finish();
 
 private:

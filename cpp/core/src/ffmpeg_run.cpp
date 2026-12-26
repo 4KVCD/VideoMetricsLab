@@ -506,8 +506,7 @@ GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, in
 
 namespace {
 
-// The parameters `key` was scored with, as its provenance keeps them: the model of a metric of VMAF's (`model`: the
-// run's VMAF model). Each is its JSON text (results.h): the saved scores write them out as JSON.
+// Returns JSON-encoded provenance parameters for `key` (the VMAF model name for VMAF variants).
 std::map<std::string, std::string> scored_with(const std::string& key, const std::string& model,
                                                const VmafOptions& options) {
     const auto parameter = [](const std::string& used) {
@@ -528,9 +527,7 @@ std::map<std::string, std::string> scored_with(const std::string& key, const std
     return {};
 }
 
-// Where a run's `key` scores come from: FFmpeg (`ffmpeg_version`, `ffmpeg_build`), with
-// `model` VMAF's model; or the bundled libvmaf, where it calculated them, on
-// the CPU (`cpu_keys`) or the GPU (`gpu_keys`, with `gpu_backend`).
+// Builds provenance for `key` based on whether it ran in FFmpeg, bundled CPU libvmaf, or GPU libvmaf.
 MetricProvenance run_provenance(const std::string& key, const std::string& model, const VmafOptions& options,
                                 const std::string& ffmpeg_version, const std::string& ffmpeg_build,
                                 const std::set<std::string, std::less<>>& cpu_keys,
@@ -561,7 +558,7 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
     return provenance;
 }
 
-// score_pair's run, as its reading of the videos is set.
+// Executes one scoring pass of score_pair() using the chosen decode plan.
 ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
                                  VmafOptions options, const std::optional<CropBox>& source_crop,
                                  const std::optional<CropBox>& distorted_crop, const HardwareDecoding& decoding,
@@ -576,7 +573,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     }
     const auto [width, height] = analysis_dimensions(source, distorted, options, source_crop, distorted_crop);
     const std::string model = resolve_run_models(options, width, height);
-    // The range's frames counted at the source's rate, as the run cuts them (run_range).
+    // Total frames in the selected range at the reference's frame rate.
     const long long total_frames = estimate_total_frames(source, options, &distorted);
     const long long decoded_frames = estimate_decoded_frames(source, options, &distorted);
     const FrameRange range = run_range(options, source);

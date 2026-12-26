@@ -35,26 +35,23 @@ namespace vml::app {
 class FileWrites;
 struct Dialogs;
 
-// One comparison an Export menu's kind exports (Exports::export_as).
+// One comparison entry passed to Exports::export_as().
 struct ExportItem {
     BundleVideo video;
-    // Its reference: the Videos tab's, or the one a saved comparison names.
+    // Reference video path (from the Videos tab or the saved comparison record).
     std::filesystem::path reference;
-    // Saved Results' only: when each metric's score was saved (the score
-    // summary's "saved" column), and the comparison's folder (the graphs'
-    // saved bitrates).
+    // Populated for Saved Results exports: per-metric save timestamps (for the "saved" column)
+    // and the comparison folder (for looking up cached bitrates).
     std::map<std::string, std::chrono::system_clock::time_point> saved{};
     std::optional<std::filesystem::path> saved_folder{};
 };
 
-// What an Export menu's kind exports, from the Videos table or Saved Results.
+// Collection of items and metadata exported from the Videos table or Saved Results.
 struct ExportSet {
     std::vector<ExportItem> items;
-    // The results document (export_document): made only for the results
-    // kinds, off the window's thread.
+    // Builds the results JSON/CSV document off the GUI thread (used for results exports only).
     PrepareDocument document;
-    // The weak segments' rules: the Videos table's are the profile in use,
-    // Saved Results' the one picked there.
+    // Weak-segment rules (active profile on the Videos tab, or selected profile in Saved Results).
     SegmentRules rules;
 };
 
@@ -65,14 +62,11 @@ public:
         Dialogs& dialogs;
         FileWrites& writes;
         ExportIndicator& indicator;
-        // Hands a graph export to the window's ExportQueue, which waits for
-        // the files' bitrates: called only as an export is made, after the
-        // window is built.
+        // Submits a graph export bundle to MainWindow's ExportQueue (waits for bitrate scans).
         std::function<void(PendingBundle)> queue_bundle;
-        // The files' bitrate statistics the reports carry, and an export of
-        // them run once the files' bitrate is read (ExportQueue::when_read).
+        // Looks up per-file bitrate statistics for exported reports.
         BitrateLookup bitrate{};
-        // Whether it waits.
+        // Defers a callback until BitratePanel finishes scanning the given files; returns true if deferred.
         std::function<bool(std::vector<std::filesystem::path>, std::function<void()>)> when_read{};
     };
     explicit Exports(Parts parts);
@@ -117,30 +111,22 @@ public:
     void export_as(SavedResultsPanel::Export kind, const ExportSet& set);
 
 private:
-    // A file's bytes for the path chosen, made on the write queue's thread.
+    // Generates file bytes for the chosen output path on the background write thread.
     using MakeBytes = std::function<std::string(const QString& path)>;
-    // Asks where a file goes (`title`, `suggested`, `filter`), then writes the
-    // bytes of what `prepare` gives, prepared on the window's thread once the
-    // bitrate of `files` is read (when_read): nothing made on Cancel.
-    // `note`: said with the file (submit's).
+    // Prompts for an output path, waits for bitrate scans on `files` if needed, then writes
+    // the bytes returned by `prepare` (no-op if cancelled).
     void save_text_file(const QString& title, const QString& suggested, const QString& filter,
                         std::function<MakeBytes()> prepare, const QString& note = {},
                         std::vector<std::filesystem::path> files = {});
-    // Runs `then` once the bitrate of `files` is read (Parts' when_read),
-    // the indicator saying "Saving..." while it waits unless `quiet` (the
-    // after-run export, which says only a failure).
+    // Runs `then` once bitrate scans for `files` complete, showing "Saving..." unless `quiet`
+    // (used for automatic after-run exports, which only report failures).
     void when_read(std::vector<std::filesystem::path> files, std::function<void()> then, bool quiet = false);
-    // A save button's `files` saved into the export folder (quick_saves),
-    // the indicator saying how it went; with none (every Quick saves format
-    // unticked while when_read waited), its "Saving..." goes.
+    // Saves `files` into the export folder via quick_saves(); clears "Saving..." if `files` is empty
+    // (e.g., all Quick Save formats were unchecked while waiting).
     void quick_save(std::vector<QuickFile> files);
-    // `write`s `plan`'s files once its results' files' bitrate is read
-    // (when_read), given what makes them: prepared then by its `prepare`,
-    // where it has one. `automatic`: the after-run export, quiet while it
-    // waits.
+    // Waits for `plan`'s bitrate scans to finish, prepares its files, and invokes `write`.
     void when_ready(Plan plan, bool automatic, std::function<void(MakeFiles make, const QString& note)> write);
-    // Writes each result's per-frame scores, JSON or CSV, into a folder the
-    // user picks, each file named after its label.
+    // Writes per-frame JSON or CSV score files for each result into a user-chosen folder.
     void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,
                               bool json);
 
@@ -153,34 +139,29 @@ private:
     std::function<bool(std::vector<std::filesystem::path>, std::function<void()>)> when_read_;
 };
 
-// An export that cannot be made: said on the indicator, as one that failed,
-// not in a window.
+// Returns a failed ExportOutcome displayed on ExportIndicator (without a modal dialog).
 ExportOutcome refused_export(const QString& why);
-// Whether the comparisons are all of the first one's reference.
+// Returns true if every comparison in `results` shares the same reference video.
 bool one_reference(const std::vector<LoadedSavedResult>& results);
-// Saved Results' comparisons as an Export menu's items, in their order.
+// Converts Saved Results entries into ExportItems preserving their order.
 std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>& results);
-// Their results document (export_document, as document_preparer makes it):
-// an entry each, and the reference's facts where they have one reference.
+// Builds a PrepareDocument for Saved Results entries (including reference metadata when all share one reference).
 PrepareDocument saved_results_document(const std::vector<LoadedSavedResult>& results,
                                        std::function<MachineFacts()> machine, BitrateLookup bitrate);
-// The files whose bitrate an export of `items` reports (bitrate_files_of).
+// Returns the video file paths whose bitrates are needed to export `items`.
 std::vector<std::filesystem::path> bitrate_files_of(const std::vector<ExportItem>& items);
-// The score summary's entries of `items` (score_summary.h); `presets_json`
-// names CVVDP's displays; each file's bitrate statistics as `bitrate` finds them.
+// Builds score-summary rows for `items`, resolving CVVDP display names from `presets_json` and bitrates via `bitrate`.
 std::vector<ScoreSummaryEntry> summary_entries(const std::vector<ExportItem>& items, const std::string& presets_json,
                                                const BitrateLookup& bitrate = {});
-// The look-ups summary_entries makes of `items`.
+// Returns the bitrate lookup queries needed by summary_entries() for `items`.
 std::vector<BitrateQuery> summary_lookups(const std::vector<ExportItem>& items);
-// Whether Settings' Exports include ticks what needs one reference: the
-// graphs or the weak segments.
+// Returns true if Settings > Exports include selects graphs or weak segments (which require a single reference).
 bool needs_one_reference(const Settings& settings);
-// The bytes of Export results' file (export_document) and of the score
-// summary's, as JSON or CSV.
+// Serializes an export results document or score summary table to JSON or CSV bytes.
 std::string results_bytes(const nlohmann::ordered_json& document, bool csv);
 std::string summary_bytes(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns,
                           bool csv);
-// The file dialogs' filter for run files (.metrics.json), to open or save.
+// File dialog filter string for opening or saving run files (.metrics.json).
 QString run_file_filter();
 
 }  // namespace vml::app

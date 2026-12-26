@@ -156,92 +156,74 @@ class FrameComparePanel : public QWidget {
     Q_OBJECT
 
 public:
-    // What the panel asks of the window.
+    // Host callbacks provided by MainWindow.
     class Host {
     public:
         virtual ~Host() = default;
-        // The FFmpeg to run (the Settings tab can change it).
+        // Current FFmpeg executable path (may change in Settings).
         virtual std::string ffmpeg() const = 0;
-        // Where the frame pair's save button writes: Settings' Export folder.
+        // Default output folder for quick-saving stills (Settings > Storage > Export folder).
         virtual QString export_folder() const = 0;
-        // The folder its Save as... writes in, asked for (empty: Cancel).
+        // Prompts the user for an output folder (returns empty if cancelled).
         virtual QString choose_folder() = 0;
-        // A text file of times for Frame pairs at times..., asked for (empty:
-        // Cancel, or none to ask with).
+        // Prompts the user for a text file of timestamps (returns empty if cancelled or unsupported).
         virtual QString choose_times_file() { return {}; }
     };
 
-    // `color_mode` and `decoded_videos` are the saved settings.
-    // `pool`: where frames are extracted, black bars detected and stills
-    // saved (the Session's work).
+    // Constructs the Video Compare panel using saved `color_mode`/`decoded_videos` settings and `pool`
+    // for background frame extraction, black-bar detection, and still exports.
     FrameComparePanel(PreviewColorMode color_mode, int decoded_videos, TaskPool& pool, Host& host,
                       QWidget* parent = nullptr);
-    // Cancels its tasks, whose answers are dropped (tasks_), and waits for
-    // playback's threads, which must not outlive the panel they write into
-    // (each ends at once, ending its FFmpeg).
+    // Cancels pending background tasks and joins playback decoder threads before destruction.
     ~FrameComparePanel() override;
 
-    // The pairs to choose from, keeping the one shown if it is still there.
+    // Replaces the selectable video pairs, preserving the current selection if still present.
     void set_runs(std::vector<FrameComparisonEntry> entries);
-    // How the videos' names are shown (Settings > Window > Video names).
+    // Applies the filename shortening rule from Settings > Window > Video names.
     void set_video_name_rule(const VideoNameRule& rule);
     const FrameComparisonEntry* current_entry() const;
-    // Shows frame `frame`.
+    // Seeks to and displays `frame`.
     void set_frame(long long frame);
-    // Chooses the pair `identity` names and shows its frame `frame` (when
-    // off screen, once shown). Not when no pair has that identity, or the
-    // frame is past the frames the tab offers (the shortest pair's).
+    // Selects the pair matching `identity` and seeks to `frame` (deferred until shown if hidden).
+    // Returns `no_pair` if not listed, or `past_end` if `frame` exceeds last_frame().
     enum class OpenAt { shown, no_pair, past_end };
     OpenAt open_at(const std::string& identity, long long frame);
-    // The last frame the tab offers.
+    // Highest frame index available in Video Compare.
     long long last_frame() const;
-    // The Worst frames list to step through with Previous / Next worst, at
-    // its stop `index` (the one just opened): Worst Frames' list as shown, for
-    // its pair and metric, which the pills then show; cleared by anything else
-    // opening a frame from outside. Any other scored pair, or another metric,
-    // steps through a list made here (worst_frame_list), worst first.
+    // Attaches a Worst Frames stop list starting at `index` for Previous/Next worst stepping.
+    // Other pairs or metrics build their own worst-first list locally.
     void set_worst_list(WorstFrameList list, std::size_t index);
     void clear_worst_list();
-    // The metric to show in the pills where a pair has it (Synchronize metric
-    // focus across tabs), not said back by metric_chosen.
+    // Highlights `key` in the metric pills if present (for cross-tab sync; does not emit metric_chosen).
     void prefer_metric(const std::string& key);
-    // How many dips a list made here holds (Worst Frames' count).
+    // Sets the dip count limit used when building local worst-frame lists.
     void set_worst_count(int count);
-    // The rules weak segments are found by where none were handed over for
-    // the pair: the profile in use (Settings > Weak segments).
+    // Sets the active weak-segment profile rules used when no precomputed list was supplied.
     void set_segment_rules(SegmentRules rules);
-    // Worst frames or Weak segments: what Previous / Next worst step through.
+    // Switches Previous/Next worst stepping between Worst Frames (false) and Weak Segments (true).
     void set_segments_stepped(bool segments);
     bool segments_stepped() const { return stepper_.segments(); }
-    // Frame pairs at times... (StillsAtTimesDialog): `pairs` of the pair shown
-    // (still_pair_at its comparison) saved into `folder` at `size`, in the
-    // background, saying how far it has got (stills_progress), then
-    // still_saved or still_failed. False, and nothing started, while stills
-    // are being saved or no pair is shown.
+    // Saves `pairs` as PNGs into `folder` at `size` in the background, emitting stills_progress() and
+    // still_saved() / still_failed(). Returns false if a save is already running or no pair is loaded.
     bool save_stills_at(const std::filesystem::path& folder, std::vector<StillPair> pairs, StillSize size);
-    // Stops the stills being saved: the pair being made is dropped (neither
-    // of its files written), and the pairs written before are kept.
+    // Cancels an in-progress still export, discarding the active pair while keeping already-written files.
     void stop_saving_stills();
-    // The loop's seconds before and after its frame (the saved settings).
+    // Sets the loop lead-in/lead-out durations in seconds (from saved settings).
     void set_loop_seconds(double before, double after);
-    // Loop ticked or not, as last left (the saved settings).
+    // Sets whether looping is enabled (from saved settings).
     void set_loop_on(bool on);
-    // Shows the next (1) or previous (-1) test video.
+    // Switches to the next (+1) or previous (-1) test video.
     void cycle_distorted(int direction);
-    // How many test videos playback keeps decoding (the Settings tab).
+    // Sets how many test videos stay actively decoded for instant switching.
     void set_decoded_videos(int count);
-    // The pointer is over this tab: what playback first needs is made now,
-    // so that it is mostly ready by the click, and let go of again if the tab
-    // is not shown within release_after_ms.
+    // Pre-warms playback resources on tab hover; releases them if the tab isn't opened within release_after_ms.
     void prepare_playback();
-    // Whether work it started is still to end: frames, black bars, stills
-    // and playback's threads.
+    // Returns true while any frame extract, black-bar detect, still export, or playback thread is active.
     bool busy() const;
-    // Stops what is pending or running, as the window closes.
+    // Cancels all pending and running work (called when closing the window).
     void cancel();
 
-    // Advanced info as it is now: playback's details, a line each, plain
-    // (what its panel shows and copies).
+    // Plain-text playback diagnostics shown in and copied from the Advanced info popup.
     QString advanced_info_text() const;
 
     // The controls, for the window's tests.
@@ -295,57 +277,48 @@ public:
     VideoCompareView* video_view = nullptr;
 
 signals:
-    // The colour mode chosen, to save ("display_aware", ...).
+    // Emitted when the user changes the HDR/color display mode (e.g., "display_aware").
     void color_mode_changed(const QString& mode);
-    // The loop's seconds changed, to save.
+    // Emitted when loop lead-in/lead-out durations change.
     void loop_seconds_changed(double before, double after);
-    // Loop ticked or unticked, to save.
+    // Emitted when the Loop checkbox is toggled.
     void loop_changed(bool on);
-    // Save stills wrote `files`, or could not (the files written before a
-    // failure are kept, and named in `error`'s caller's list: still_saved
-    // is not sent then). Stopped: still_saved with the files written.
+    // Emitted when still export completes (or stops with partial files written) vs fails.
     void still_saved(const QStringList& files);
     void still_failed(const QString& error);
-    // `written` pairs of `total` are saved (each pair's two files).
+    // Progress update after `written` of `total` still pairs have been saved.
     void stills_progress(int written, int total);
-    // The stills being saved are done with, however it went: saved, failed,
-    // or stopped (even before they started, when nothing else is said).
+    // Always emitted when a still export job ends (saved, failed, or cancelled).
     void stills_finished();
-    // Previous / Next worst opened `frame`, a stop of the worst frames of
-    // `identity` by the metric keyed `metric`, so that Worst Frames' list
-    // shows that row on the way back where it is that list.
+    // Emitted when Previous/Next worst steps to `frame`, allowing Worst Frames to sync its selection.
     void worst_stop_shown(const std::string& identity, const std::string& metric, int frame, bool segment);
-    // A metric chosen in the pills by the user (not by prefer_metric, nor by
-    // a list handed over).
+    // Emitted when the user clicks a metric pill (not on programmatic sync).
     void metric_chosen(const std::string& key);
 
 protected:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
-    // Hold to see the source's key, while held, watched wherever it goes.
+    // Tracks key-release while holding the "show reference" shortcut, regardless of focus.
     void watch_source_hold();
-    // The tab's keys (key_bindings.h): whether one is taken, or nothing for
-    // a key that is none of the tab's.
+    // Handles Video Compare shortcuts (key_bindings.h); returns nullopt if key is unbound.
     std::optional<bool> on_compare_key(const QKeyEvent& key);
-    // What a key or mouse gesture of the tab does (key_bindings.h's ids).
+    // Dispatches a Video Compare key or mouse action by binding ID.
     void run_compare_action(std::string_view id);
-    // The mouse on the video or still frame; whether it took the event.
+    // Handles mouse gestures over the video/still viewer; returns true if consumed.
     bool on_video_mouse(QObject* watched, QEvent* event);
-    // The tab's keys as they are now in its hint line and its buttons' tooltips.
+    // Refreshes shortcut labels in the hint line and button tooltips.
     void show_keys();
-    // The focus on the controls under the video as the tab is arrived at.
+    // Moves keyboard focus to the controls below the viewer when entering the tab.
     void focus_controls();
-    // Them again after a drop-down's list was used by mouse (the focus ring
-    // not shown): its keys are the tab's, not the drop-down's.
+    // Restores focus from a combo box after mouse selection so tab shortcuts keep working.
     void give_back_focus_after_choice();
-    // A left click on the video (a press and release in one place).
+    // Handles a single left-click on the viewer (press and release without drag).
     void on_video_click();
-    std::optional<QPoint> click_from_;  // where a left press began, until released
-    WheelNotches wheel_notches_;        // the wheel's gestures, a notch each
-    QTimer click_timer_;                // a click, once no double-click can follow
-    // A click showed the source at once on its release: a double-click that
-    // follows hides it again before its own action.
+    std::optional<QPoint> click_from_;  // Left-button press position until release
+    WheelNotches wheel_notches_;        // Accumulates smooth-scroll wheel notches
+    QTimer click_timer_;                // Fires single-click action once double-click window expires
+    // Set when a single-click toggled reference preview immediately; cleared if a double-click follows.
     bool source_shown_by_click_ = false;
 
 private:

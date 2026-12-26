@@ -98,7 +98,7 @@ std::vector<std::string> may_run_on_gpu(const std::vector<std::string>& keys, bo
                                         bool chroma_vmaf_offered, const std::vector<std::string>& kept_on_cpu) {
     const std::vector<std::string> extra =
         extra_gpu_offered ? gpu_metrics_of(keys, {}, kept_on_cpu) : std::vector<std::string>{};
-    // VMAF YUV, as a task names U and V asked for it alone (job_runner's as_asked), is VMAF's Y and those planes.
+    // VMAF YUV combines VMAF's Y plane with separately scored U and V chroma planes.
     const auto chroma_vmaf = [](const std::string& key) { return is_chroma_vmaf(key) || key == "vmaf_yuv"; };
     std::vector<std::string> maybe;
     for (const std::string& key : keys) {
@@ -145,20 +145,19 @@ struct GpuMetricsScorer::State {
     unsigned vmaf_planes = 0;  // whose VMAF it scores: 2 Cb, 4 Cr (VMAF YUV's U and V)
     std::string vmaf_version;  // and the built-in model they are scored with
     unsigned step = 1;
-    unsigned count = 0;      // the pairs given
-    unsigned submitted = 0;  // those of them the engine was given (reads_next)
-    // A luma plane written packed: its row's bytes and the whole plane's. Where the engine pads its rows, a decoder
-    // writes the plane into `packed` first (the source's, then the test video's), and it is copied from there.
+    unsigned count = 0;      // Total frame pairs received
+    unsigned submitted = 0;  // Frame pairs submitted to the Vulkan engine (reads_next)
+    // Packed luma staging buffers (reference, then test) used when the engine requires row padding.
     std::size_t luma_row_bytes = 0;
     std::size_t luma_bytes = 0;
     std::array<std::vector<std::uint8_t>, 2> packed;
-    // The slots' memory the decoders copy the luma planes into, where they share it (takes_shared).
+    // Shared GPU slot memory that decoders copy luma planes into directly (takes_shared).
     std::optional<SharedSlots> shared;
-    // For metrics that read the chroma planes (reads_chroma).
+    // Shared GPU chroma buffers for metrics that read U/V planes (reads_chroma).
     std::optional<SharedChroma> shared_chroma;
 
     void check(int error, const std::string& what) const { check_vulkan(engine, error, what); }
-    // A call for the pair being scored: the words for what failed are made only when it does, not on every pair.
+    // Formats the pair-index error string lazily so the hot path avoids allocating on success.
     void check_pair(int error) const {
         if (error < 0) {
             check(error, "Scoring pair " + std::to_string(count));
@@ -445,14 +444,11 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
     // (source U/V occupy chroma slots 0/1, distorted U/V occupy slots 2/3).
     const SharedSlots::Next next = s.shared->next();
     if (s.shared_chroma) {
-        // Each picture's planes in one copy on the GPU, those that a metric
-        // reads of this pair: the source's U and V are the slot's first two
-        // chroma planes, the test video's the next two (one decoder's memory:
-        // base and distorted_base the same). The decoders hold the chroma, as
-        // they are opened luma-only only where nothing reads it (plan_pair).
+        // Copy only the planes read by active metrics into the shared GPU slot (source U/V first,
+        // then test U/V). Decoders always provide chroma unless opened luma-only in plan_pair().
         const SharedChroma& chroma = *s.shared_chroma;
         const std::array<std::int64_t, 3> pitches{next.pitch, chroma.stride, chroma.stride};
-        // The address of chroma plane `plane` (1 U, 2 V) as the slot's `index`th, 0 (not copied) where none reads it.
+        // Returns the GPU address for chroma plane `plane` (1=U, 2=V) at slot offset `index`, or 0 to skip copying.
         const auto at = [&](unsigned plane, std::uint64_t base, std::uint64_t index) -> std::uint64_t {
             const unsigned mask = !score ? s.vmaf_planes : (index < 2 ? s.reference_planes : s.test_planes);
             const bool read = (mask & (1U << plane)) != 0;

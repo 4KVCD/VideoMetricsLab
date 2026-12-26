@@ -370,9 +370,8 @@ public:
         }
     }
 
-    // All at once, with the caller's `alongside`, each on a thread of its own but the last, which runs on this
-    // one; where the stamps say decoding order, the rest are ended at once (probe_video throws for it). Returns
-    // once all have ended; then throws Cancelled where `cancel` was, else the first exception one of them threw.
+    // Runs all probe tasks (plus caller's `alongside` callbacks) in parallel, cancelling the rest immediately
+    // if decoding-order timestamps are detected. Rethrows Cancelled or the first worker exception once joined.
     void read_at_once(const CancelToken& cancel, const std::vector<AlongsideProbe>& alongside) {
         CancelToken reading = cancel.child();
         std::vector<Read> work = reads();
@@ -502,8 +501,7 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
         *for_sample = {probe, writer};
     }
     HeadReads reads(probed, probe, ffprobe, sampled_now);
-    // A raw stream is read one step after another, as its caller times it after (its soft pulldown's rate
-    // first, which the caller's --fps then overrides); its stamps are not judged, so nothing is lost.
+    // Raw streams run sequentially so soft-pulldown fps is detected before the caller applies --fps.
     if (probed.is_raw_stream()) {
         reads.read_one_by_one(cancel);
     } else {
@@ -516,8 +514,7 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
                          "placed. Add the raw stream instead, or mux it with a tool that writes the pictures' "
                          "display times.");
     }
-    // The video states no rate of its own: a short stretch of the file's packets gave the other streams' and the
-    // container's share (only the rates differ from `probed`).
+    // If the container omits video bitrate, apply the packet-sampled bitrate estimate.
     VideoInfo info = reads.sample ? video_info_from_probe(path, probe, reads.sample, writer) : probed;
     info.lead_in = reads.lead_in;
     info.coded_at_another_size = reads.coded_at_another_size;

@@ -1,8 +1,6 @@
-// The window's reads off its thread: newly added videos, read on the process's VideoReader (video_reader.h), and their
-// saved scores, looked up as a task (background_tasks.h). Both are slow enough to be felt: ffprobe is a process to
-// start, about 70 ms for a small file and more for a large one on a slow disk, then for an H.264, HEVC, VVC or AV1
-// video FFmpeg reads its first frames for film grain (50-400 ms), and a feature-length video's saved scores are several
-// MB to read. Eight videos done on the window's thread would freeze it for a second or more.
+// Background media probing and saved-score lookups for MainWindow. Both operations are too slow for
+// the GUI thread: ffprobe startup (~70 ms+), FFmpeg film-grain inspection (50–400 ms), and reading
+// multi-MB saved-score files would freeze the UI when adding multiple videos.
 #pragma once
 
 #include <QString>
@@ -28,50 +26,40 @@
 
 namespace vml::app {
 
-// One video read: its information, or why it could not be read.
+// Result of probing one video file: populated `info`, or an error message if probing failed.
 struct Probed {
     QString path;
     std::optional<VideoInfo> info;
     QString error;
 };
 
-// A video's rate, from a stretch of its packets (sampled_video_rate): the
-// details it was read with, of which only the rate is to be taken
-// (VideoInfo::take_bit_rate).
+// Estimated video bitrate sampled from a slice of packets (applied via VideoInfo::take_bit_rate).
 struct RateEstimated {
     VideoInfo estimate;
 };
 
-// What a read of videos tells the window, on its thread; any may be empty
-// (each `= {}`, so a designated initializer may leave it out under Clang's
-// -Wextra).
+// GUI-thread callbacks invoked as background video probing progresses. Any callback may be omitted
+// (`= {}` satisfies Clang -Wextra for designated initializers).
 struct ReadAnswers {
-    // Each video, as it is read.
+    // Called as each video finishes probing.
     std::function<void(const Probed& probed)> probed = {};
-    // Every video has been read (also once cancelled): what waits for the
-    // videos (the saved scores' lookup, "Reading..." taken down) need not
-    // wait for their rates.
+    // Called once all videos have been probed (or cancelled), before optional bitrate sampling runs,
+    // so saved-score lookups and UI updates do not wait for rate estimation.
     std::function<void()> lane_probed = {};
-    // Then each video that states no rate of its own (only with
-    // StreamScan::every_codec; none for a file changed since it was read,
-    // none once cancelled).
+    // Called for each video lacking a container bitrate (StreamScan::every_codec only; skipped if
+    // the file changed on disk or probing was cancelled).
     std::function<void(const RateEstimated& estimated)> rate_estimated = {};
-    // The read's last answer.
+    // Final callback after probing and any rate estimation finish.
     std::function<void()> finished = {};
 };
 
-// Reads `paths` on `reader` as `rules` say (the tools find_tool finds; with
-// no FFmpeg, their first frames are left unread), several at once, with no
-// thread of its own: the reader's threads post `answers` with `post`, in the
-// order above. Cancelling the reads returned ends the ffprobe or FFmpeg
-// reading a video; `lane_probed` and `finished` still come.
+// Probes `paths` concurrently on `reader` using `rules`, posting `answers` to the GUI thread via `post`.
+// Cancelling the returned handle aborts active ffprobe/FFmpeg calls; `lane_probed` and `finished` still fire.
 std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& reader, ReadRules rules,
                                         const BackgroundTasks::Post& post, ReadAnswers answers);
 
-// What to look up for a row in the saved scores: the file its comparison is
-// filed under (RowData::identity_path), its request, and every other score
-// it can show (displayable_metric_specs), and the metrics never to take from
-// another recipe's saved scores (RowData::forgotten_metrics).
+// Saved-score lookup parameters for one table row: comparison identity path, primary request,
+// supplemental displayable metrics, and metrics excluded from cross-recipe reuse.
 struct SavedScoresQuery {
     std::filesystem::path identity;
     AnalysisRequest request;
@@ -79,28 +67,23 @@ struct SavedScoresQuery {
     std::set<std::string> not_from_other_recipes;
 };
 
-// The saved scores found for a row, with the token of the request they were
-// found for (metric_cache.h's lookup_token).
+// Saved scores found for a row, paired with the request's lookup token (metric_cache.h).
 struct SavedScoresFound {
     QString path;
     ComparisonResult result;
     std::string token;
 };
 
-// CVVDP's scores saved for a row's comparison with other displays, and the
-// CVVDP parameters of the request they were looked up for.
+// Saved CVVDP scores for other display presets on the same comparison, plus the queried parameters.
 struct OtherDisplaysFound {
     QString path;
     std::vector<std::pair<CvvdpSettings, double>> scores;
     nlohmann::json parameters;
 };
 
-// A lookup of saved scores: the rows `paths`, in turn, as `queries` asks for
-// each, under `base`, compared with the reference `source`. Without
-// `whole_streams`, no test video's whole stream is read (a row that only its
-// whole stream could tell for a remux of a saved encode is said to be one:
-// stream_check_wanted); with it, such streams are read (stream_check_started
-// first).
+// Batch saved-score lookup parameters for `paths` against reference `source` in cache folder `base`.
+// When `whole_streams` is false, potential remux matches report `stream_check_wanted` instead of
+// hashing full streams; when true, full streams are hashed (`stream_check_started` fires first).
 struct SavedScoresLookup {
     QStringList paths;
     std::filesystem::path base;
@@ -109,26 +92,20 @@ struct SavedScoresLookup {
     bool whole_streams = false;
 };
 
-// What a lookup tells the window, on its thread; any may be empty (each
-// `= {}`, as in ReadAnswers).
+// GUI-thread callbacks invoked during a background saved-score lookup.
 struct LookupAnswers {
-    // Only for a row that has saved scores: a miss is the usual case.
+    // Called only when saved scores are found for a row (cache misses are silent).
     std::function<void(const SavedScoresFound& found)> saved_found = {};
-    // For every row whose lookup includes CVVDP, so that none found clears
-    // what was found before.
+    // Called for every row whose lookup includes CVVDP so an empty result clears stale entries.
     std::function<void(const OtherDisplaysFound& found)> other_displays_found = {};
-    // A row whose test video, or reference, may be a saved comparison's
-    // remuxed: only reading its whole stream tells (a lookup without
-    // whole_streams).
+    // Called when a row's test video or reference might match a saved remux and needs full-stream hashing.
     std::function<void(const QString& path)> stream_check_wanted = {};
-    // A file's whole stream is being read for a row (a lookup with
-    // whole_streams): `path` the file's, the row's test video or its reference.
+    // Called just before full-stream hashing begins for `path` (when `whole_streams` is true).
     std::function<void(const QString& path)> stream_check_started = {};
 };
 
-// The lookup, as a task's work (BackgroundTasks::run): `answers` posted with
-// `post`. Cancelled, it stops before the next row, ending a stream read
-// under way; the row being looked up is let finish.
+// Runs `lookup` on a worker thread (via BackgroundTasks::run), posting `answers` via `post`.
+// Cancellation stops before the next row and aborts active stream hashing, letting the current lookup finish.
 void look_up_saved_scores(const SavedScoresLookup& lookup, const LookupAnswers& answers,
                           const BackgroundTasks::Post& post, const CancelToken& cancel);
 

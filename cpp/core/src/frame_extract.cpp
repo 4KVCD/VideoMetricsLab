@@ -226,8 +226,7 @@ SeekPoint frame_start(const FrameComparison& comparison, FrameSide side, long lo
                       by_ffmpeg ? read_origin(info) : 0.0);
 }
 
-// A still's command after its input: the first frame through `filters`, as a
-// PNG on standard output.
+// Appends FFmpeg output flags to filter one frame and write a PNG to stdout.
 void add_png_output(std::vector<std::string>& command, const std::string& filters, PngEncoding png) {
     command.insert(command.end(), {"-map", "0:" + std::string(video_stream), "-an", "-sn", "-dn", "-vf", filters,
                                    "-frames:v", "1", "-f", "image2pipe", "-c:v", "png"});
@@ -241,7 +240,7 @@ void add_png_output(std::vector<std::string>& command, const std::string& filter
     command.emplace_back("pipe:1");
 }
 
-// What a still's FFmpeg wrote: its standard output, exit code and error text.
+// Captured stdout PNG bytes, exit code, and stderr from a still-extraction FFmpeg invocation.
 struct StillOutput {
     std::string png;
     int exit_code = 0;
@@ -344,7 +343,7 @@ std::vector<std::string> build_frame_command(const std::string& ffmpeg, const Fr
 std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side,
                               long long pair_frame, const CancelToken& cancel, const PreviewColorSettings& colors,
                               PngEncoding png, StillSize size) {
-    // The test video's own frame; its first where the reference's is before it (a test that starts later).
+    // Map pair_frame to this side's frame index, clamping to 0 if the test video starts later.
     const long long frame = pair_frame < 0 ? pair_frame : std::max(0LL, video_frame(comparison, side, pair_frame));
     const std::filesystem::path& path = frame_input_path(comparison, side);
     std::error_code error;
@@ -353,15 +352,13 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
     }
     cancel.throw_if_cancelled();
     const VideoInfo& info = frame_video_info(comparison, side);
-    // A raw stream, or one whose timestamps repeat, is not sought (counted_from_start), nor decoded by the
-    // app's decoder, which can't match its pictures to repeated times.
+    // Raw streams and files with repeating timestamps cannot be sought reliably or matched by the in-app decoder.
     const bool counted = counted_from_start(ffmpeg, info);
-    const bool repeats = counted && !info.is_raw_stream();  // FFmpeg's, as its scores' passes are
+    const bool repeats = counted && !info.is_raw_stream();  // Matches FFmpeg's scoring pass behavior
     const SeekTiming timing = counted ? SeekTiming{} : seek_timing_at(ffmpeg, comparison, side, frame, cancel);
     if (still_from_the_app(info) && !repeats) {
-        // By the lead alone, as before: the app's decoder's times for pictures whose packets have no
-        // presentation times are its own, not FFmpeg's (SeekTiming::first_picture).
-        SeekTiming lead_only;  // (set by name: GCC's -Wextra stops at a designated initializer that leaves some out)
+        // Use lead time only: the in-app decoder's synthetic timestamps for PTS-less packets differ from FFmpeg's.
+        SeekTiming lead_only;  // Assign field directly to satisfy GCC -Wextra on partial designated initializers
         lead_only.lead = timing.lead;
         const SeekPoint start = frame_start(comparison, side, frame, lead_only, false);
         try {

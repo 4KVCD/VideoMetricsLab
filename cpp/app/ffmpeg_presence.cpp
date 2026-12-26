@@ -351,18 +351,17 @@ void FfmpegPresence::locate() {
             return;
         }
     }
-    // Kept as the Settings tab's folder: the one place it is kept. (Kept,
-    // then checked, where a download is checked before it is kept.)
-    window_.settings.ffmpeg_dir = platform::path_text(normal_folder(directory));  // as Settings keeps a folder
+    // Save the chosen folder to Settings before re-checking (downloaded builds are verified before saving).
+    window_.settings.ffmpeg_dir = platform::path_text(normal_folder(directory));
     if (SettingsPanel* panel = window_.built_settings_panel()) {
         panel->show_ffmpeg_folder(QString::fromStdString(window_.settings.ffmpeg_dir));
     }
     window_.save_settings();
     check_in_background(window_.settings, true, [this, directory](const ToolsStatus& status, bool latest) {
         if (!latest) {
-            return;  // another folder asked for since: its check says
+            return;  // Superseded by a newer folder selection
         }
-        apply(status, false);  // the banner, and the setup's text, as they are now
+        apply(status, false);  // Refresh banner and setup dialog status
         if (status.ok()) {
             found(status, directory);
         } else {

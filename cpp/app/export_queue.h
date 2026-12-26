@@ -49,50 +49,40 @@ struct PendingBundle {
 
 class ExportQueue : public QObject {
 public:
-    // What the queue needs of the window.
+    // Callbacks and dependencies provided by MainWindow.
     struct Window {
         QObject* parent;
-        BitratePanel& bitrate;  // reads the bitrate the graphs are of
-        // The graphs' colours, asked as each export starts to be drawn: the
-        // user may have changed them.
+        BitratePanel& bitrate;  // Supplies per-file bitrate data for exported graphs
+        // Queried when each export begins rendering in case the user changed export graph colors.
         std::function<BundleStyle()> style;
-        // Writes an export off the window's thread, the indicator saying how
-        // it went (MainWindow::submit_export); `quiet`: only a failure;
-        // `note`: what it was made by, `lacking`: what it lacks
-        // (Exports::submit).
+        // Submits an export write job to the background write thread (MainWindow::submit_export);
+        // `quiet` suppresses success notices, `note` describes the export, and `lacking` lists omitted data.
         std::function<void(const QString& description, std::function<QStringList()> write, bool quiet,
                            const QString& note, const QString& lacking)>
             submit;
-        // The indicator, as an export is asked for, and while it waits (why).
+        // Updates ExportIndicator when an export is queued or waiting for bitrate data.
         std::function<void(const QString&)> show_saving;
-        // The same for one asked for before (ExportIndicator::go_on_saving).
+        // Restores the "Saving..." indicator for an already-queued export (ExportIndicator::go_on_saving).
         std::function<void()> go_on_saving;
     };
 
     explicit ExportQueue(Window window);
 
-    // Saves `bundle` when its bitrate is read, starting to read what is not.
+    // Queues `bundle` to export once its required bitrate scans finish (starting any missing scans).
     void queue(PendingBundle bundle);
-    // Runs `then` once the Bitrate tab is no longer reading any of `files`
-    // (at once where it is reading none), reading none itself: an export
-    // whose reports carry the files' bitrate statistics (results, score
-    // summary, run files), made once they are read. What the indicator says
-    // meanwhile is the caller's (Exports::when_read).
-    // Whether it waits.
+    // Runs `then` once BitratePanel finishes scanning all `files` (immediately if none are scanning,
+    // without starting new scans). Returns true if execution was deferred.
     bool when_read(std::vector<std::filesystem::path> files, std::function<void()> then);
-    // Starts the exports whose bitrate is read; with `now` (the window
-    // closing), every one, without the bitrate of a file not read. Their
-    // graphs are drawn at the turns after (drawing).
+    // Starts rendering queued exports whose bitrate data is ready; when `now` is true (window closing),
+    // starts all queued exports immediately, omitting any unread bitrates.
     void write_ready(bool now = false);
-    // Whether graphs are left to draw; the export of the last is being
-    // written by the time there are none.
+    // Returns true while any export still has graph PNGs left to render on the GUI thread.
     bool drawing() const { return !drawing_.empty(); }
-    // Whether an export the user asked for waits or is being drawn.
+    // Returns true if any user-requested export is waiting for bitrates or rendering graphs.
     bool saving() const;
 
 private:
-    // An export whose graphs are being drawn: what makes its other files,
-    // its pictures, those drawn so far, and the files without a bitrate.
+    // An export actively rendering graph PNGs on the GUI thread before handing off to FileWrites.
     struct Drawing {
         PendingBundle bundle;
         MakeFiles make;
@@ -102,31 +92,29 @@ private:
 
         bool done() const { return drawn.size() == pictures.size(); }
     };
-    // Everything of the window's that `bundle` needs taken as it is now.
+    // Snapshots current window state/styles and begins rendering `bundle`.
     void start(PendingBundle bundle);
-    // The next picture of the first export being drawn.
+    // Renders the next pending graph PNG for the front export in `drawing_`.
     void draw_one();
-    // draw_one at each turn of the event loop, while any is left.
+    // Schedules draw_one() once per event-loop turn until `drawing_` is empty.
     void take_turns();
-    // Writes the first exports, as far as all their pictures are drawn.
+    // Submits all finished exports at the front of `drawing_` to FileWrites.
     void write_drawn();
     void write(Drawing drawing);
 
     Window window_;
     std::vector<PendingBundle> pending_;
-    std::deque<Drawing> drawing_;  // in the order asked for
+    std::deque<Drawing> drawing_;  // FIFO order matching user requests
     bool turn_due_ = false;
-    // when_read's: the files, and what is run once they are read.
+    // Deferred when_read() callbacks paired with the files they are waiting on.
     std::vector<std::pair<std::vector<std::filesystem::path>, std::function<void()>>> waiting_;
-    void poll();               // while any export waits, the timer looks again
-    QTimer* timer_ = nullptr;  // looks whether their bitrate is read, while any waits
+    void poll();               // Re-checks whether pending bitrate scans have completed
+    QTimer* timer_ = nullptr;  // Polls bitrate scan readiness while exports are waiting
 };
 
-// `out`, or where it is taken, a free name beside it (unique_output_names):
-// for a .zip file the user did not name, of Settings' after-run export.
+// Returns `out`, or a numbered sibling path if `out` already exists (used for automatic after-run .zip exports).
 std::filesystem::path free_path(const std::filesystem::path& out);
-// write_loose_export, saying where its files were written if numbered: the
-// files written, as the indicator lists them.
+// Writes loose export files into `folder` and returns the written paths for ExportIndicator.
 QStringList write_loose(const std::filesystem::path& folder, const std::vector<BundleFile>& files);
 
 }  // namespace vml::app
