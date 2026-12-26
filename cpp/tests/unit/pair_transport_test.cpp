@@ -12,11 +12,54 @@
 #include <utility>
 #include <vector>
 
+#include "vml/pixel_layout.h"
+#include "vml/pass_sampling.h"
 #include "vml/gpu_decoders.h"
 #include "vml/pair_transport.h"
 
 namespace vml {
 namespace {
+
+TEST(PixelLayout, SurfaceClassDoesNotImplyDecoderEligibility) {
+    EXPECT_EQ(planar_layout("yuv420p10be")->depth, 10);
+    EXPECT_TRUE(planar_layout("yuvj422p")->jpeg_range);
+    EXPECT_EQ(prores_layout("yuv422p10le"), ProResLayout::yuv422);
+    EXPECT_TRUE(prores_4444_stream("prores", "yuva444p12le", "4444"));
+    EXPECT_TRUE(prores_4444_stream("prores", "yuv444p12le", "XQ"));
+    EXPECT_FALSE(prores_4444_stream("hevc", "yuv444p12le", "XQ"));
+    EXPECT_FALSE(prores_4444_stream("prores", "yuv444p12le", "HQ"));
+    EXPECT_FALSE(planar_layout("unknown"));
+}
+
+TEST(PassSampling, TemporalInputDoesNotForceDenseNeighbourOutputs) {
+    const PassSampling sampling({"xpsnr", "ssim", "vmaf"}, 7);
+    EXPECT_EQ(sampling.lane_step(false), 1);
+    EXPECT_EQ(sampling.lane_step(true), 7);
+    EXPECT_EQ(sampling.output_step("ssim"), 7);
+    EXPECT_EQ(sampling.output_step("xpsnr"), 1);
+    const PassSampling video({"cvvdp", "3ssim"}, 7);
+    EXPECT_TRUE(video.requires_full_input());
+    EXPECT_FALSE(video.changes_lane_step());
+    EXPECT_EQ(video.output_step("cvvdp"), 1);
+}
+
+TEST(PassRoster, RefusalsChangeBothMemoryAccountingAndTemporalRequirements) {
+    GpuPlan plan{};
+    plan.models.emplace_back("vmaf", "model");
+    plan.beside = {"psnr", "vmaf"};
+    plan.vship.emplace().keys = {"cvvdp"};
+    plan.structural.push_back({{"3ssim"}, true});
+    const PassRoster original(plan);
+    EXPECT_TRUE(original.temporal);
+    EXPECT_EQ(original.all, (std::vector<std::string>{"vmaf", "psnr", "cvvdp", "3ssim"}));
+    retain_sides(plan, false, true);
+    const PassRoster retry(plan);
+    EXPECT_FALSE(retry.temporal);
+    EXPECT_EQ(retry.sides, std::vector<std::string>{"3ssim"});
+    retain_sides(plan, false, false);
+    EXPECT_EQ(PassRoster(plan).all, (std::vector<std::string>{"vmaf", "psnr"}));
+    EXPECT_EQ(original.sides.size(), 2U);
+}
 
 using HostSide = VulkanScorer::HostSide;
 

@@ -42,6 +42,8 @@ MetricProvenance provenance_from(const nlohmann::json& text) {
 // Writes raw binary frame, time, and score arrays to `file`.
 void write_numbers(std::ofstream& file, const std::vector<int>& frame, const std::vector<double>& time,
                    const std::vector<float>& values) {
+    if (frame.size() != time.size() || frame.size() != values.size())
+        throw std::runtime_error("Mismatched worker frame, time and score lengths.");
     file.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size() * sizeof(int)));
     file.write(reinterpret_cast<const char*>(time.data()), static_cast<std::streamsize>(time.size() * sizeof(double)));
     file.write(reinterpret_cast<const char*>(values.data()),
@@ -51,12 +53,9 @@ void write_numbers(std::ofstream& file, const std::vector<int>& frame, const std
 // Reads `count` raw binary frame, time, and score entries from `file`.
 void read_numbers(std::ifstream& file, std::size_t count, std::vector<int>& frame, std::vector<double>& time,
                   std::vector<float>& values) {
-    frame.resize(count);
-    time.resize(count);
-    values.resize(count);
-    file.read(reinterpret_cast<char*>(frame.data()), static_cast<std::streamsize>(count * sizeof(int)));
-    file.read(reinterpret_cast<char*>(time.data()), static_cast<std::streamsize>(count * sizeof(double)));
-    file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(count * sizeof(float)));
+    ScorePayload::read(file, count, frame);
+    ScorePayload::read(file, count, time);
+    ScorePayload::read(file, count, values);
 }
 
 }  // namespace
@@ -97,7 +96,9 @@ DirectTaskOutput direct_output_from(const nlohmann::json& result, const std::fil
     DirectTaskOutput output;
     std::ifstream file(folder / file_name, std::ios::binary);
     ScorePayload payload(file);
+    if (!result.at("metrics").is_array()) throw std::runtime_error("Invalid worker metric list.");
     for (const auto& metric : result.at("metrics")) {
+        payload.column(metric.value("key", std::string{}));
         payload.take(ScorePayload::count(metric.at("count")), sizeof(int) + sizeof(double) + sizeof(float));
         if (metric.value("sequence", false)) {
             payload.take(1, sizeof(double));

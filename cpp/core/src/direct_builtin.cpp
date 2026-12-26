@@ -1,3 +1,4 @@
+#include "submission_fence.h"
 #include "vml/direct_builtin.h"
 
 #include <nlohmann/json.hpp>
@@ -995,35 +996,6 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
     return book.take();
 }
 
-// Only a completed fence or drain can release a directly bound pair. On an exception
-// the scorer stops the feeders before tearing down storage, never recycling a live pair.
-class PendingPair {
-public:
-    PendingPair(GpuFrameStream& source, GpuFrameStream& test) : source_(source), test_(test) {}
-    PendingPair(const PendingPair&) = delete;
-    PendingPair& operator=(const PendingPair&) = delete;
-
-    void submitted(int source, int test) {
-        completed();
-        source_slot_ = source;
-        test_slot_ = test;
-    }
-
-    void completed() {
-        if (source_slot_ >= 0) {
-            source_.release(source_slot_);
-            test_.release(test_slot_);
-            source_slot_ = -1;
-        }
-    }
-
-private:
-    GpuFrameStream& source_;
-    GpuFrameStream& test_;
-    int source_slot_ = -1;
-    int test_slot_ = -1;
-};
-
 // The streams stay open until the scorer has released both imported buffers.
 static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrameStream& b,
                                                      std::future<std::unique_ptr<StructuralGpu>>& setup,
@@ -1036,14 +1008,13 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
     // With full-rate, phase-aligned inputs both FIFO pools advance in lockstep.
     // Keep the copy path when skipping could exhaust or desynchronize the slots.
-    const bool direct = step == 1 && (skipA & 1) == (skipB & 1) && a.accepts_output_slots() && b.accepts_output_slots();
+    const bool direct = synchronized_slots(step, skipA, skipB) && a.accepts_output_slots() && b.accepts_output_slots();
     if (direct) {
         scorer = setup.get();
         scorer->bind(a, b, true);
     }
     a.start();
     b.start();
-    PendingPair pending(a, b);
     for (auto at = range.decode_start; !range.decode_end || at < *range.decode_end; at += step) {
         if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
             break;
@@ -1065,11 +1036,7 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
             logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
         }
         auto result = scorer->push_planes(left->slot, right->slot);
-        if (direct) {
-            // push_planes waited for the preceding fence. Only that pair
-            // can be returned to the decoder while this submission runs.
-            pending.submitted(left->slot, right->slot);
-        } else {
+        if (!direct) {
             a.release(left->slot);
             b.release(right->slot);
         }
@@ -1080,7 +1047,6 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     if (scorer) {
         if (auto result = scorer->drain())
             keep_structural(book, keys, completed++, *result);
-        pending.completed();
         if (completed != count)
             throw DirectRunError("Incomplete structural plane scores");
         return book.take();

@@ -147,6 +147,7 @@ add_library(vml_app STATIC
 )
 set_target_properties(vml_app PROPERTIES AUTOMOC ON)
 target_include_directories(vml_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(vml_app PRIVATE vml_decoder_contracts vml_metric_abi)
 target_link_libraries(vml_app PUBLIC vml_application Qt6::Concurrent Qt6::Network Qt6::Widgets PRIVATE vml_compile_options)
 vml_precompile_headers(vml_app ${VML_STD_PCH_HEADERS} ${VML_QT_PCH_HEADERS})
 # The display's HDR state for Video Compare (display_hdr.h): macOS asks its
@@ -246,7 +247,7 @@ elseif(APPLE)
 endif()
 
 add_executable(VideoMetricsLab WIN32 MACOSX_BUNDLE main.cpp)
-target_link_libraries(VideoMetricsLab PRIVATE vml_app vml_compile_options)
+target_link_libraries(VideoMetricsLab PRIVATE vml_app vml_metric_abi vml_compile_options)
 if(APPLE)
     # An app bundle, VideoMetricsLab.app; built for the macOS the presets set
     # (CMAKE_OSX_DEPLOYMENT_TARGET: 14.4, Qt 6.12's earliest).

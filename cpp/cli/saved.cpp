@@ -147,7 +147,7 @@ bool report_groups(OutputArguments output, const Settings& settings, std::vector
         }
         if (output.stills) {
             written = write_stills(videos, stills_ffmpeg, output.stills_from.value_or("worst"),
-                                   static_cast<std::size_t>(output.stills_count.value_or(5)), rules,
+                                   static_cast<std::size_t>(output.stills_count.value_or(default_still_count)), rules,
                                    python_path(*output.stills), reporter) &&
                       written;
         }

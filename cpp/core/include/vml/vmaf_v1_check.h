@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "vml/backend_facts.h"
 #include "vml/cancel.h"
 #include "vml/vmaf_vulkan.h"
 
@@ -22,18 +23,6 @@ inline constexpr bool speed_checked_apart = true;
 #else
 inline constexpr bool speed_checked_apart = false;
 #endif
-
-// Cached result of probing GPU VMAF v1 support.
-struct V1Probe {
-    bool available = false;
-    std::string text;
-    // True if the probe crashed, errored, or produced wrong values (vs no eligible GPU).
-    bool failed = false;
-    // True for permanent failures (missing models or wrong shader results) that should not be retried.
-    bool lasting = false;
-    // True if SpEED passed on GPU (when speed_checked_apart is true, false keeps other features on GPU).
-    bool speed = true;
-};
 
 // Runs the in-process VMAF v1 GPU self-test: verifies shared Vulkan shaders,
 // then compares all four VMAF v1 features at 8-bit and 10-bit (5-frame motion

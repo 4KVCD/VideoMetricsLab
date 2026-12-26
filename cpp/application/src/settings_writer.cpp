@@ -7,7 +7,8 @@
 
 namespace vml {
 
-SettingsWriter::SettingsWriter(Settings read, Write write) : write_(std::move(write)), written_(std::move(read)) {}
+SettingsWriter::SettingsWriter(Settings read, Write write, WriteQueue::Launch launch)
+    : write_(std::move(write)), written_(std::move(read)), writes_(launch) {}
 
 SettingsWriter::Failure SettingsWriter::save_to_profile(const Settings& before, const Settings& now,
                                                         const Keys& imported) {
@@ -30,8 +31,10 @@ void SettingsWriter::save(Settings now, const Keys& imported) {
         }
         imported_.swap(pending);
     } else {
+        Keys pending = imported_;
+        pending.insert(imported.begin(), imported.end());
         latest_ = std::move(now);
-        imported_.insert(imported.begin(), imported.end());
+        imported_.swap(pending);
     }
 }
 

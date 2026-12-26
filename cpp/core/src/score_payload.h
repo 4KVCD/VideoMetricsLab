@@ -2,6 +2,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <string>
+#include <vector>
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>
@@ -30,6 +33,35 @@ public:
         return value.get<std::size_t>();
     }
 
+    // A duplicate name would silently replace a column after validating
+    // its bytes. Exact columns must refine one of the ordinary scores.
+    void column(const std::string& key) {
+        if (key.empty() || std::ranges::find(keys_, key) != keys_.end())
+            throw std::runtime_error("Empty or duplicate worker score column.");
+        keys_.push_back(key);
+    }
+
+    void gpu(std::size_t frames, const std::vector<std::string>& keys, const std::vector<std::string>& exact) {
+        take(frames, sizeof(int));
+        for (const auto& key : keys) {
+            column(key);
+            take(frames, sizeof(float));
+        }
+        for (const auto& key : exact) {
+            if (std::ranges::count(exact, key) != 1 || std::ranges::find(keys, key) == keys.end())
+                throw std::runtime_error("Unexpected exact worker score column.");
+            take(frames, sizeof(double));
+        }
+        finish();
+    }
+
+    template<class T>
+    static void read(std::ifstream& file, std::size_t count, std::vector<T>& values) {
+        values.resize(count);
+        if (count && !file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(count * sizeof(T))))
+            throw std::runtime_error("The worker score file changed during reading.");
+    }
+
     void take(std::size_t entries, std::size_t width) {
         if (entries > remaining_ / width) {
             throw std::runtime_error("Incomplete worker score file.");
@@ -44,6 +76,7 @@ public:
     }
 
 private:
+    std::vector<std::string> keys_;
     std::uint64_t remaining_ = 0;
 };
 

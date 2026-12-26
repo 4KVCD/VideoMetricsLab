@@ -1,3 +1,4 @@
+#include "vml/weak_frames.h"
 #include "arguments.h"
 
 #include <algorithm>
@@ -1024,51 +1025,56 @@ struct CommandRow {
     // Optional post-rule finalizer (cross-option normalization/validation; may throw ArgumentError).
     void (*finish)(Arguments&) = nullptr;
 
-    // Assembles full --help output: usage, sections, exit codes, and optional examples.
-    std::string help_text() const {
-        std::string text = std::string(usage) + sections;
-        while (text.ends_with('\n')) {
-            text.pop_back();
-        }
-        return text + "\n\n" + exit_codes_help(name) + (examples ? std::string("\n") + argument_texts::examples : "");
-    }
-};
-
-// Reuse actual parser spellings and legal values, including GPU-only metrics.
-struct ComparisonHelp {
-    std::string usage{compare_usage};
-    std::string sections{compare_sections};
-
-    ComparisonHelp() {
-        const auto replace = [](std::string& text, const std::string& key, const std::string& value) {
-            if (const auto pos = text.find(key); pos != std::string::npos) {
-                text.replace(pos, key.size(), value);
+    // Only help, introspection and usage errors need rendered text. Normal
+    // invocations avoid materializing all the help or building a second parser.
+    std::string render(std::string_view input, const Parser& declared) const {
+        std::string out;
+        auto option = [&](const std::string& spelling) {
+            for (const auto& action : declared.actions) {
+                if (!action.choices.empty() && std::ranges::find(action.names, spelling) != action.names.end())
+                    return spelling + " {" + join(action.choices, ",") + "}";
             }
+            throw std::logic_error("Undeclared option in " + name + " help: " + spelling);
         };
-        replace(sections, "@step@", std::to_string(CompareArguments{}.subsample));
-        std::map<std::string_view, MetricDevice> ignored;
-        std::string devices;
-        for (const auto& action : device_options(ignored)) {
-            const std::string name = action.name();
-            const std::string option = name + " {" + join(action.choices, ",") + "}";
-            if (!devices.empty()) {
-                devices += name == "--ssim-on" ? " " : "\n                                   ";
-            }
-            devices += "[" + option + "]";
-            std::string key = name.substr(2, name.size() - 5);
-            std::ranges::replace(key, '-', '_');
-            replace(sections, "@" + key + "@", option);
+        while (!input.empty()) {
+            const auto pos = input.find('@');
+            out += input.substr(0, pos);
+            if (pos == std::string_view::npos) break;
+            input.remove_prefix(pos + 1);
+            const auto end = input.find('@');
+            if (end == std::string_view::npos) throw std::logic_error("Unclosed help placeholder");
+            const std::string field(input.substr(0, end));
+            input.remove_prefix(end + 1);
+            if (field == "step") out += std::to_string(CompareArguments{}.subsample);
+            else if (field == "keyframes") out += std::to_string(InspectArguments{}.keyframes);
+            else if (field == "stills") out += std::to_string(default_still_count);
+            else if (field == "minimum") out += std::to_string(SegmentRules{}.min_frames);
+            else if (field == "merge") out += std::to_string(SegmentRules{}.merge_frames);
+            else if (field == "devices") {
+                bool first = true;
+                for (const auto key : metrics_with_a_device()) {
+                    const auto flag_name = device_option(key);
+                    if (!first) out += flag_name == "--ssim-on" ? " " : "\n                                   ";
+                    out += "[" + option(flag_name) + "]";
+                    first = false;
+                }
+            } else out += option(field.starts_with("--") ? field : device_option(field));
         }
-        replace(usage, "@devices@", devices);
+        return out;
+    }
+
+    std::string help_text(const Parser& declared) const {
+        std::string text = render(usage, declared) + render(sections, declared);
+        while (text.ends_with('\n')) text.pop_back();
+        return text + "\n\n" + exit_codes_help(name) + (examples ? std::string("\n") + argument_texts::examples : "");
     }
 };
 
 // All subcommands in top-level `--help` order.
 const std::vector<CommandRow>& command_rows() {
     using A = Arguments;
-    static const ComparisonHelp comparison;
     static const std::vector<CommandRow> rows{
-        {"compare", Command::compare, comparison.usage.c_str(), comparison.sections.c_str(), true,
+        {"compare", Command::compare, compare_usage, compare_sections, true,
          [](A& a) { return compare_parser(a.compare); }, [](const A& a) { return &a.compare.profile; },
          [](A& a) { finish_compare(a.compare); }},
         {"devices", Command::devices, devices_usage, devices_sections, false,
@@ -1109,7 +1115,14 @@ const CommandRow* row_named(const std::string& name) {
 // Builds `row`'s complete parser with `-h`/`--help` prepended.
 Parser parser_of(const CommandRow& row, Arguments& parsed) {
     Parser parser = row.parser(parsed);
-    parser.actions.insert(parser.actions.begin(), print_text({"-h", "--help"}, row.help_text()));
+    Action help;
+    help.names = {"-h", "--help"};
+    help.nargs = Nargs::none;
+    help.take = [&row](const std::vector<std::string>&) {
+        Arguments defaults;
+        throw Printed{row.help_text(row.parser(defaults))};
+    };
+    parser.actions.insert(parser.actions.begin(), std::move(help));
     return parser;
 }
 
@@ -1135,7 +1148,7 @@ std::vector<std::string> read_command(const CommandRow& row, const std::vector<s
         }
         return extras;
     } catch (const ArgumentError& error) {
-        throw UsageError(row.usage, std::string(program) + " " + row.name + ": error: " + error.message);
+        throw UsageError(row.render(row.usage, parser), std::string(program) + " " + row.name + ": error: " + error.message);
     }
 }
 
@@ -1238,7 +1251,7 @@ CommandFacts command_facts(const std::string& command) {
     facts.arguments.assign(parser.actions.begin(), parser.actions.end());
     facts.exclusive = parser.exclusive;
     facts.one_required = parser.one_required;
-    facts.help = row->help_text();
+    facts.help = row->help_text(parser);
     return facts;
 }
 

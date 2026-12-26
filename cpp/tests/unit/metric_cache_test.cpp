@@ -200,6 +200,37 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
 // What each choice and each fact of the videos adds to the identity its comparison's folder is named by: one byte
 // changed, and every score saved that way is found no more. The requests above are older than most of these; the
 // ranges' are FrameRange.EachUnitKeepsItsSavedIdentity's. A new field adds a row, and changes no other.
+TEST(MetricCache, ExecutionOptionsNeverChangeTheRecipeOrSampleIdentity) {
+    const auto identity = [](const VmafOptions& options) {
+        const auto request = analysis_request(options, {"psnr", "xpsnr", "3ssim", "hdr_ssim", "cvvdp"},
+                                              {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
+        std::map<std::string, std::string> result;
+        result["recipe"] = request.recipe.identity().dump();
+        for (const auto& spec : request.metrics) result[spec.key] = spec.identity().dump();
+        return result;
+    };
+    const auto base = identity({});
+    VmafOptions options;
+    options.n_threads = 7;
+    options.gpu_vendor = GpuVendor::amd;
+    options.vvc_on_gpu = true;
+    options.gpu_decode = false;
+    options.ssim_step = 3;
+    options.source_lead_near = 5;
+    options.range_unit = RangeUnit::frames;
+    options.manual_test_crop = {1, 2, 3, 4};
+    EXPECT_EQ(identity(options), base);
+    options.n_subsample = 7;
+    const auto sampled = identity(options);
+    for (const auto key : {"recipe", "cvvdp", "xpsnr"}) EXPECT_EQ(base.at(key), sampled.at(key)) << key;
+    for (const auto key : {"psnr", "3ssim", "hdr_ssim"}) EXPECT_NE(base.at(key), sampled.at(key)) << key;
+    options.range_end = 8;
+    EXPECT_NE(identity(options).at("recipe"), base.at("recipe"));
+    options.range_end = 0;
+    options.crop_mode = CropMode::manual;
+    EXPECT_NE(identity(options).at("recipe"), base.at("recipe"));
+}
+
 TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     struct Row {
         const char* what;
@@ -4979,6 +5010,29 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
 // named without a GPU check (#385's review: one scoring only VMAF on the GPU
 // may never have a Vship probe answer): the GPU chosen, else every GPU listed.
 // Where a metric runs is the run's own plan's, from Settings' routes.
+TEST(MetricCache, SharedEstimatesDoNotAgeOutAnObservedSoloPass) {
+    MachineFacts machine;
+    machine.cpu = "test";
+    machine.scoring_gpu = "test";
+    const auto gpu = speed_machine(machine, Device::gpu);
+    SpeedHistory history;
+    PassState pass;
+    pass.metrics = {{"psnr", Device::gpu}};
+    history.add("psnr", {Device::gpu, 100, 0.3, gpu, true});
+    EXPECT_EQ(history.estimate(pass, 100, machine)->basis, SpeedBasis::shared);
+    history.add("psnr", {Device::gpu, 100, 0.01, gpu});
+    for (std::size_t i = 0; i < SpeedHistory::samples_kept + 1; ++i)
+        history.add("psnr", {Device::gpu, 100, 0.3, gpu, true});
+    const auto loaded = SpeedHistory::from_json(history.to_json());
+    const auto prediction = loaded.estimate(pass, 100, machine);
+    ASSERT_TRUE(prediction);
+    EXPECT_EQ(prediction->basis, SpeedBasis::solo);
+    EXPECT_DOUBLE_EQ(prediction->seconds_per_frame, 0.01);
+    EXPECT_EQ(loaded.estimate_metric("psnr", Device::cpu, 100, machine)->basis, SpeedBasis::other_device);
+    pass.metrics.push_back({"vmaf", Device::gpu});
+    EXPECT_FALSE(loaded.estimate(pass, 100, machine));
+}
+
 TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     MachineFacts pc;
     pc.cpu = "Ryzen 5 7500X3D";

@@ -210,9 +210,7 @@ bool MainWindow::being_read(const RowData& row_data) const {
     // Check active read batches directly: a row's display status can be cleared
     // (e.g. by a reference change) while its probe is still running.
     const QString path = text_of(row_data.path);
-    return !row_data.video_info && std::any_of(read_batches_.begin(), read_batches_.end(), [&path](const auto& item) {
-               return item.second.unread.contains(path);
-           });
+    return !row_data.video_info && read_batches_.pending(path);
 }
 
 int MainWindow::videos_awaited(const std::vector<int>& checked) const {

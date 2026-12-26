@@ -1,7 +1,7 @@
 // In-app decode planning (decode_plan.h), native parameter packing, and
 // swscale bit-exactness verification against the built-in scaler.
 
-#include "vml/prores_layout.h"
+#include "vml/pixel_layout.h"
 #include "vml/decode_plan.h"
 
 #include <algorithm>
@@ -34,14 +34,10 @@ namespace vml {
 using namespace frames_parts;
 
 std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_fmt) {
-    static const std::map<std::string_view, std::pair<int, ChromaLayout>> formats{
-        {"yuv420p", {8, ChromaLayout::yuv420}},      {"yuvj420p", {8, ChromaLayout::yuv420}},
-        {"yuv420p10le", {10, ChromaLayout::yuv420}}, {"yuv420p10be", {10, ChromaLayout::yuv420}},
-        {"yuv422p", {8, ChromaLayout::yuv422}},      {"yuvj422p", {8, ChromaLayout::yuv422}},
-        {"yuv422p10le", {10, ChromaLayout::yuv422}}, {"yuv444p", {8, ChromaLayout::yuv444}},
-        {"yuvj444p", {8, ChromaLayout::yuv444}},     {"yuv444p10le", {10, ChromaLayout::yuv444}}};
-    const auto found = formats.find(pix_fmt);
-    return found == formats.end() ? std::nullopt : std::optional(found->second);
+    const auto* format = planar_layout(pix_fmt);
+    // 12-bit surfaces require the additional codec/profile and shift checks below.
+    if (!format || format->depth > 10) return std::nullopt;
+    return std::pair{format->depth, format->chroma};
 }
 
 namespace {

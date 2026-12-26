@@ -46,6 +46,8 @@ struct ProfileArguments {
 };
 
 // Output and weak-segment flags shared by compare, saved, report, and diff.
+inline constexpr int default_still_count = 5;
+
 struct OutputArguments {
     std::optional<std::string> csv;  // Output directory for per-frame CSV files.
     // --frames-json: output directory for per-frame JSON files (<video>.frames.json).

@@ -1,5 +1,6 @@
 #include "window_reads.h"
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <utility>
@@ -11,6 +12,65 @@
 #include "window_helpers.h"
 
 namespace vml::app {
+
+int ReadBatches::start(const QStringList& paths, ReadAnswers answers, std::function<void()> progressed,
+                       Start launch) {
+    const int id = next_++;
+    Batch state;
+    state.unread.insert(paths.begin(), paths.end());
+    answers.probed = [this, id, progressed, then = std::move(answers.probed)](const Probed& probed) {
+        const auto batch = batches_.find(id);
+        if (batch == batches_.end() || batch->second.lane_taken) return;
+        batch->second.unread.erase(probed.path);
+        if (then) then(probed);
+        progressed();
+    };
+    answers.lane_probed = [this, id, progressed, then = std::move(answers.lane_probed)] {
+        const auto batch = batches_.find(id);
+        if (batch == batches_.end() || batch->second.lane_taken) return;
+        batch->second.lane_taken = true;
+        batch->second.unread.clear();
+        if (then) then();
+        progressed();
+    };
+    answers.rate_estimated = [this, id, then = std::move(answers.rate_estimated)](const RateEstimated& rate) {
+        if (then && batches_.contains(id)) then(rate);
+    };
+    answers.finished = [this, id, then = std::move(answers.finished)] {
+        if (batches_.erase(id) && then) then();
+    };
+    batches_.emplace(id, std::move(state));
+    try {
+        auto handle = launch(std::move(answers));
+        if (auto batch = batches_.find(id); batch != batches_.end()) batch->second.reads = std::move(handle);
+    } catch (...) {
+        batches_.erase(id);
+        throw;
+    }
+    return id;
+}
+
+bool ReadBatches::reading() const {
+    return std::ranges::any_of(batches_, [](const auto& item) { return !item.second.lane_taken; });
+}
+
+bool ReadBatches::reading(std::optional<int> id) const {
+    const auto batch = id ? batches_.find(*id) : batches_.end();
+    return batch != batches_.end() && !batch->second.lane_taken;
+}
+
+bool ReadBatches::pending(const QString& path) const {
+    return std::ranges::any_of(batches_, [&](const auto& item) { return item.second.unread.contains(path); });
+}
+
+void ReadBatches::cancel(std::optional<int> id) {
+    const auto batch = id ? batches_.find(*id) : batches_.end();
+    if (batch != batches_.end() && batch->second.reads) batch->second.reads->cancel();
+}
+
+void ReadBatches::cancel_all() {
+    for (auto& [id, batch] : batches_) if (batch.reads) batch.reads->cancel();
+}
 
 std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& reader, ReadRules rules,
                                         const BackgroundTasks::Post& post, ReadAnswers answers) {

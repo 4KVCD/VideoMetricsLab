@@ -12,9 +12,8 @@
 #include "arguments.h"
 #include "vml/device_choices.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/gpu_vmaf.h"
+#include "vml/backend_facts.h"
 #include "vml/settings.h"
-#include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
 
 namespace vml::cli {

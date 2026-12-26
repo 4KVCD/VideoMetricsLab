@@ -33,6 +33,10 @@ The C++ codebase is divided into five CMake targets:
 - OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`. `OsBranches` (`cpp/tests/unit/os_branches_test.cpp`) fails if new `#if _WIN32` / `__APPLE__` or vendor checks appear in shared code.
 - Native helper DLLs (`native/` → `resources/native/`, sharing `native/decoder_abi.h`) and bundled libraries (`resources/tools/`) are loaded lazily at runtime.
 
+### Dependencies at the engine boundary
+
+Task planning, job results and CLI descriptions exchange device capabilities through `backend_facts.h`. These records have no dependency on the libraries used for probing. Targets that directly call a scorer opt into `vml_metric_abi` privately. Only decoder consumers link the `vml_decoder_contracts` include target. The two contracts carry include directories only. Keep decoder headers, in particular splot's call table, out of the frontend public include graph.
+
 ### Key module map (`cpp/core/src` unless noted)
 
 | Concern | Main Files |
@@ -62,6 +66,14 @@ The C++ codebase is divided into five CMake targets:
 5. **Results & UI:** Each task returns a `MetricResultSet` (`results.h`) with provenance. The GUI updates live, writes cache files on a dedicated writer thread (`app/file_writes.cpp`), and refreshes graphs.
 
 Because runs snapshot row options at start, editing a row mid-run affects only the next run.
+
+### Attempt ownership
+
+1. The scheduler reserves work from requested keys. `PassSampling` keeps a full-rate input requirement distinct from each metric's exported samples. A CPU XPSNR lane needs every picture even when SSIM retains a longer interval.
+2. Before each attempt, `retain_sides` removes refused participants. `PassRoster` snapshots the remaining keys for memory accounting and decoding. A transport retry keeps the roster. Removing a side scorer starts a different attempt.
+3. A worker's frame count and column names must describe the complete binary file. `ScorePayload` validates names, exact-column membership and remaining bytes before allocating score vectors.
+4. `job_retry.cpp` retains the pass history when an attempt fails. A decoder replacement also withdraws derived results, removes the stale failure and republishes any saved result that became visible. Cancellation never schedules replacement work.
+5. `SharedDecoderSlots` records both feeders before redirecting the first one. `SubmissionFence` records an index only after successful queue submission. Recycle a direct slot on fence completion, including the last drain. A failed wait cannot authorize recycling. A copied input may be returned once both copies finish. If a feeder cannot be joined, keep its storage alive until the worker exits.
 
 ### Adding a metric
 
@@ -95,6 +107,8 @@ User data lives in `~/.videometricslab/` (or `VML_HOME`). Backward compatibility
 - **UI thread responsiveness:** Probing, scoring, file writes (single serialized writer thread), and decoding run off the UI thread and deliver events via queued signals. Blocking calls are instrumented with `platform::blocking_call` (`vml/platform/blocking_calls.h`), logging `"Blocking call on the window's thread"` if accidentally invoked on the main thread (excluding intentional shutdown waits).
 
 ---
+
+The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. `ReferenceReads` retires the previous ticket before cancellation and checks each completion against the current ticket even when the selected path has not changed. The FFmpeg playback timeline takes monotonic time as an input so pause, reverse seeks, starvation and end of input can be replayed without a timer or GPU.
 
 ## The window's interface
 
@@ -192,3 +206,7 @@ All exports follow a two-door architecture (`issue #224`) with unified confirmat
 - Use `golden.py parity A B --strict` to require the full case manifest, or repeat `--require CASE` for a selected hardware matrix. No common cases or missing required cases return 2. Unexplained route changes return 1. Inspect score comparisons separately.
 - For a structural smoke check, run the same full-rate 4K PQ comparison with `-m 3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim --frames 0-2 --no-cache`. Give each run a fresh folder with `--log-file FOLDER/route.log --frames-json FOLDER/out`. Check both with `python cpp/tests/structural_check.py A B --route "decoder writes Vulkan slots"` or `--route "mapped YUV420"`. The checker requires one complete export per folder and matching routes, frame positions and scores.
 - For RGB48 scoring throughput, append `--strict` to `vml_structural_bench` and capture stdout and stderr together. Require a successful exit. The developer check allows an absolute CPU/GPU difference of 0.00001 dB for HDR PSNR and 0.000001 for each similarity score. These thresholds do not affect application scores. Use identical lossy inputs, device, mask and batching for both builds. The first batch warms the scorer. `python cpp/tests/structural_check.py A.log B.log` compares at least 512 timed pairs and reports percentage changes. Its timer includes RGB upload and draining results. It excludes decoding and pipeline initialization. Keep launch-to-first-pair, whole-job time and GPU kernel timing separate.
+
+- For CPU-only validation, use `--cpu --strict` with one to eight workers. The checker requires identical worker counts, SIMD targets and per-batch score hashes. It reports CPU seconds and scratch storage per worker separately. Scratch is not resident memory. Use process-tree RSS and device-specific allocation counters for actual memory comparisons.
+- Run `python cpp/tests/verification_test.py` to exercise negative controls. Run `node scripts/embed_structural.cjs --check` with the pinned dependency on NODE_PATH to check both shaders without writing files.
+- ETA uses observations for the same pass and device when available. Solo history has priority over estimated shares. A shared observation cannot evict the last real measurement. Legacy three-field records do not identify inferred shares and remain readable. Never present an inferred share as measured metric throughput.

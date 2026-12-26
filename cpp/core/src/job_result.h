@@ -3,6 +3,7 @@
 
 #include <optional>
 
+#include "vml/direct_metrics.h"
 #include "vml/results.h"
 #include "vml/video.h"
 #include "vml/vmaf_job.h"

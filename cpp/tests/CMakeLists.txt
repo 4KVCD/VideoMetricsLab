@@ -100,11 +100,13 @@ add_executable(vml_tests
     unit/vmaf_vulkan_test.cpp
     unit/vship_pass_test.cpp
     unit/vship_test.cpp
+    unit/submission_fence_test.cpp
     unit/write_queue_test.cpp
     unit/reference.cpp
     unit/saved_scores.cpp
     unit/test_scopes.cpp
 )
+target_link_libraries(vml_tests PRIVATE vml_metric_abi vml_decoder_contracts)
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h, software/one_keyframe.h, amd/hevc_start.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)

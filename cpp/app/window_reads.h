@@ -58,6 +58,31 @@ struct ReadAnswers {
 std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& reader, ReadRules rules,
                                         const BackgroundTasks::Post& post, ReadAnswers answers);
 
+// UI-thread owner of all outstanding probes, including the bitrate work
+// that can outlive the visible "Reading" indicator.
+class ReadBatches {
+public:
+    using Start = std::function<std::shared_ptr<VideoReads>(ReadAnswers)>;
+    int start(const QStringList& paths, ReadAnswers answers, std::function<void()> progressed, Start launch);
+    bool empty() const { return batches_.empty(); }
+    bool reading() const;
+    bool reading(std::optional<int> id) const;
+    bool pending(const QString& path) const;
+    void cancel(std::optional<int> id);
+    void cancel_all();
+
+private:
+    friend class CantStartTest;
+    friend class WindowAskingTest;
+    struct Batch {
+        std::shared_ptr<VideoReads> reads;
+        bool lane_taken = false;
+        std::set<QString> unread;
+    };
+    std::map<int, Batch> batches_;
+    int next_ = 0;
+};
+
 // Saved-score lookup parameters for one table row: comparison identity path, primary request,
 // supplemental displayable metrics, and metrics excluded from cross-recipe reuse.
 struct SavedScoresQuery {

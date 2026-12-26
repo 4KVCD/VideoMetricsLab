@@ -295,8 +295,6 @@ private:
     QString native_problem_;
     std::vector<WantedVideo> desired_;  // source first, then selected and neighbor test videos
     PlaybackTimeline timeline_;
-    long long presented_ = -1;
-    bool buffering_ = true;
     bool pool_active_ = false;
     std::optional<Size> pool_maximum_;
     std::optional<PlaybackStatus> last_status_;

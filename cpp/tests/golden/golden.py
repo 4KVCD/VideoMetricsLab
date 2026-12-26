@@ -862,6 +862,13 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
         print("\n".join(stale))
     common = set(a["cases"]) & set(b["cases"])
     missing = sorted(set(required) - common)
+    for case in sorted(set(required) & common):
+        for run in (a, b):
+            result = run["cases"][case]
+            if result.get("exit") != 0 or not result.get("videos") or any(
+                not metrics for metrics in result["videos"].values()
+            ):
+                missing.append(f"{case} ({run['label']}: unsuccessful or empty)")
     if missing or not common:
         print("Incomplete route comparison: " + (", ".join(missing) if missing else "no common cases"))
         return 2

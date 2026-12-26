@@ -95,7 +95,7 @@ private:
 class PlaybackTest : public ::testing::Test {
 protected:
     static void tick(VideoCompareView& view) { view.tick(); }
-    static long long presented(const VideoCompareView& view) { return view.presented_; }
+    static long long presented(const VideoCompareView& view) { return view.timeline_.presented(); }
     static const PlaybackStatus& last_status(const VideoCompareView& view) { return view.last_status_.value(); }
     // FFmpeg playback's status: playing or paused on a pair.
     static const playback::Ffmpeg& ffmpeg_status(const VideoCompareView& view) {
@@ -215,6 +215,31 @@ FramePixels frame_pixels() { return std::make_shared<std::vector<unsigned char>>
 }  // namespace
 
 // A frame is shown only when the source and the test video both have it.
+TEST(PlaybackTimeline, PauseReverseResumeUnderrunAndEofWithoutSleeping) {
+    PlaybackTimeline line;
+    line.restart(100);
+    line.play(true, 100, 0);
+    EXPECT_EQ(line.due(6, 24, true), 100);
+    EXPECT_EQ(line.waiting(100, true), PlaybackTimeline::Wait::hold_audio);
+    EXPECT_FALSE(line.present(100, 100, true, 10));
+    EXPECT_TRUE(line.displayed(true, 10));
+    EXPECT_EQ(line.due(11, 24, true), 124);
+    EXPECT_EQ(line.waiting(124, true), PlaybackTimeline::Wait::underrun);
+    line.play(false, 124, 11);
+    EXPECT_EQ(line.due(50, 24, false), 100);
+    line.seek(7);
+    line.present(7, 7, false, 51);
+    EXPECT_FALSE(line.displayed(false, 51));
+    line.play(true, 7, 55);
+    EXPECT_EQ(line.due(56, 24, true), 31);
+    EXPECT_TRUE(line.present(20, 31, true, 56));
+    EXPECT_TRUE(line.displayed(true, 56));
+    EXPECT_EQ(line.due(57, 24, true), 44);
+    EXPECT_FALSE(line.ended(true, 21, 20));
+    EXPECT_FALSE(line.ended(true, {}, 21));
+    EXPECT_TRUE(line.ended(true, {}, 20));
+}
+
 TEST_F(PlaybackTest, APairIsShownOnlyAtAFrameBothVideosHave) {
     const auto view = make_view(1);
     // Each side's and frame's own, so that another's shown in its place is seen.

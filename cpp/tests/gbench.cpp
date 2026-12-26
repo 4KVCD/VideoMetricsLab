@@ -70,10 +70,11 @@ int main(int argc, char** argv) try {
     const int device = std::stoi(argv[1]), w = std::stoi(argv[2]), h = std::stoi(argv[3]), batch = std::stoi(argv[4]),
               n = std::stoi(argv[5]), mask = std::stoi(argv[6]);
     if (strict)
-        printf("scope rgb48-upload-through-drain device %d size %dx%d batch %d blocks %d mask %d mode %s\n",
+        printf("scope %s device %d size %dx%d batch %d blocks %d mask %d mode %s\n",
+               cpuOnly ? "rgb48-cpu-workers" : "rgb48-upload-through-drain",
                device, w, h, batch, n, mask, argc == 8 ? argv[7] : "default");
-    if (strict && (n == 0 || cpuOnly))
-        throw std::invalid_argument("--strict requires timed GPU batches");
+    if (strict && n == 0)
+        throw std::invalid_argument("--strict requires timed batches");
     if (w < 176 || h < 176 || w > 8192 || h > 8192 || batch < 1 || batch > 64 || n < 0 || mask < 0 || mask > 15)
         throw std::invalid_argument("invalid dimensions or mask");
     const size_t pixels = static_cast<size_t>(w) * h, size = 3 * pixels;
@@ -206,7 +207,7 @@ int main(int argc, char** argv) try {
                 const auto dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
                 if (block)
                     elapsed[k][variant] += dt;
-                if (kernels)
+                if (kernels || strict)
                     printf("CPU %d %d %d %.9f\n", block, k, variant, processTime() - cpuStart);
                 if (first) {
                     reference = ans;
@@ -247,6 +248,7 @@ int main(int argc, char** argv) try {
         for (int k = 1; k < 16; k++)
             if (cpuSeconds[k] > 0)
                 printf("mask %d clock %.9f\n", k, cpuSeconds[k]);
+        if (strict) printf("strict complete\n");
         return 0;
     }
     printf("max errors PSNR %.9g SSIM %.9g MS %.9g Three %.9g\n", errors[0], errors[1], errors[2], errors[3]);
@@ -256,6 +258,7 @@ int main(int argc, char** argv) try {
             if (errors[bit] > limits[bit])
                 throw std::runtime_error("CPU/GPU error exceeds tolerance");
     }
+    if (strict) printf("strict complete\n");
     return 0;
 } catch (const std::exception& e) {
     fprintf(stderr, "%s\n", e.what());

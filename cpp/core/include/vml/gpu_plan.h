@@ -105,6 +105,19 @@ struct GpuPlan {
     GpuMetricsReport on_gpu_metrics;
 };
 
+// Resolved once after standby refusals. All consumers of a running attempt
+// see the same participants. Never store these derived keys in the wire plan.
+struct PassRoster {
+    explicit PassRoster(const GpuPlan& plan);
+    std::vector<std::string> primary;
+    std::vector<std::string> sides;
+    std::vector<std::string> all;
+    bool temporal = false;
+};
+
+// Removing a refused lane must preserve the other lane and the primary models.
+void retain_sides(GpuPlan& plan, bool vship, bool structural);
+
 // Returns the primary metric keys in `plan.models` (excluding `beside`).
 std::vector<std::string> plan_keys(const GpuPlan& plan);
 // Returns the keys of every part of `plan.structural`.

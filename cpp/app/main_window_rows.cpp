@@ -333,70 +333,24 @@ ReadRules MainWindow::read_rules(StreamScan scan) const {
 }
 
 int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers) {
-    const int batch = next_read_batch_++;
-    // Callbacks run asynchronously on this thread, after `read_batches_[batch]` exists.
-    read_batches_[batch].unread = std::set<QString>(paths.begin(), paths.end());
-    read_batches_[batch].reads = read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(),
-                                             batch_answers(batch, std::move(answers)));
-    return batch;
+    return read_batches_.start(paths, std::move(answers), read_progress(), [&](ReadAnswers callbacks) {
+        return read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(), std::move(callbacks));
+    });
 }
 
-ReadAnswers MainWindow::batch_answers(int batch, ReadAnswers answers) {
-    // Notify waiting runs after each probe completes, deferred via singleShot so
-    // starting a run (which may open dialogs) doesn't run inside a probe callback.
-    const auto progressed = [this] {
-        if (waits_->waiting_for_reads()) {
+std::function<void()> MainWindow::read_progress() {
+    return [this] {
+        if (waits_->waiting_for_reads())
             QTimer::singleShot(0, this, [this] { reads_progressed(); });
-        }
     };
-    answers.probed = [this, batch, progressed, then = std::move(answers.probed)](const Probed& probed) {
-        if (const auto found = read_batches_.find(batch); found != read_batches_.end()) {
-            found->second.unread.erase(probed.path);
-        }
-        if (then) {
-            then(probed);
-        }
-        progressed();
-    };
-    answers.lane_probed = [this, batch, progressed, then = std::move(answers.lane_probed)] {
-        if (const auto found = read_batches_.find(batch); found != read_batches_.end()) {
-            found->second.lane_taken = true;
-            found->second.unread.clear();  // Includes any cancelled reads.
-        }
-        if (then) {
-            then();
-        }
-        progressed();
-    };
-    answers.finished = [this, batch, then = std::move(answers.finished)] {
-        read_batches_.erase(batch);
-        if (then) {
-            then();
-        }
-    };
-    return answers;
 }
 
-bool MainWindow::reading_videos() const {
-    return std::any_of(read_batches_.begin(), read_batches_.end(),
-                       [](const auto& item) { return !item.second.lane_taken; });
-}
-
-bool MainWindow::reading_videos(std::optional<int> batch) const {
-    const auto found = batch ? read_batches_.find(*batch) : read_batches_.end();
-    return found != read_batches_.end() && !found->second.lane_taken;
-}
-
-void MainWindow::cancel_read(std::optional<int> batch) {
-    if (const auto found = batch ? read_batches_.find(*batch) : read_batches_.end(); found != read_batches_.end()) {
-        found->second.reads->cancel();
-    }
-}
+bool MainWindow::reading_videos() const { return read_batches_.reading(); }
+bool MainWindow::reading_videos(std::optional<int> batch) const { return read_batches_.reading(batch); }
+void MainWindow::cancel_read(std::optional<int> batch) { read_batches_.cancel(batch); }
 
 void MainWindow::stop_background_reads() {
-    for (auto& [number, batch] : read_batches_) {
-        batch.reads->cancel();
-    }
+    read_batches_.cancel_all();
     tasks_.cancel_all();  // Cancel pending saved-score lookups.
     bars_ahead_.cancel();
 }

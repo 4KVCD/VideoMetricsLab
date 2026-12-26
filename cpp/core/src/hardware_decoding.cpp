@@ -1,4 +1,4 @@
-#include "vml/prores_layout.h"
+#include "vml/pixel_layout.h"
 #include "vml/hardware_decoding.h"
 
 #include <algorithm>
@@ -131,6 +131,7 @@ int bit_depth(const std::string& pix_fmt) {
     if (name.empty()) {
         return 8;
     }
+    if (const auto* format = planar_layout(name)) return format->depth;
     // Semi-planar and packed high-bit-depth formats (e.g. "p010" = 10 significant bits in 16-bit containers).
     constexpr std::array<std::pair<const char*, int>, 14> surfaces{
         {{"p016", 16}, {"p012", 12}, {"p010", 10}, {"p210", 10}, {"p212", 12}, {"p216", 16}, {"p410", 10},
@@ -621,8 +622,9 @@ std::optional<std::string> other_chroma_format(const VideoInfo& video) {
     if (format.starts_with("yuvj")) {
         format.erase(3, 1);
     }
-    static const std::set<std::string, std::less<>> formats{"yuv422p", "yuv422p10le", "yuv444p", "yuv444p10le"};
-    return formats.contains(format) ? std::optional(format) : std::nullopt;
+    const auto* layout = planar_layout(format);
+    if (!layout || layout->depth > 10 || layout->chroma == ChromaLayout::yuv420) return std::nullopt;
+    return format;
 }
 
 // The GPU decoder chosen for a video.

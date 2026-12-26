@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include "score_payload.h"
 #include "test_scopes.h"
 
 #include <cstddef>
@@ -18,11 +19,27 @@
 namespace vml {
 namespace {
 
+TEST(RunJson, ExactWorkerColumnsRequireOneMatchingOrdinaryColumn) {
+    const test::Folder folder;
+    const auto check = [&](std::size_t bytes, const std::vector<std::string>& keys,
+                           const std::vector<std::string>& exact) {
+        folder.write("columns.bin", std::string(bytes, 'x'));
+        std::ifstream file(folder.path() / "columns.bin", std::ios::binary);
+        ScorePayload(file).gpu(1, keys, exact);
+    };
+    EXPECT_NO_THROW(check(16, {"a"}, {"a"}));
+    EXPECT_THROW(check(15, {"a"}, {"a"}), std::runtime_error);
+    EXPECT_THROW(check(17, {"a"}, {"a"}), std::runtime_error);
+    EXPECT_THROW(check(16, {"a"}, {"b"}), std::runtime_error);
+    EXPECT_THROW(check(24, {"a"}, {"a", "a"}), std::runtime_error);
+    EXPECT_THROW(check(12, {"a", "a"}, {}), std::runtime_error);
+}
+
 TEST(RunJson, RejectsInvalidColumnSizesBeforeReadingMetrics) {
     const test::Folder folder;
     folder.write("perceptual.bin", std::string(sizeof(int) + sizeof(float) + sizeof(double), 'x'));
     for (const nlohmann::json& count : std::vector<nlohmann::json>{-1, 0.5, UINT64_MAX, 1}) {
-        const nlohmann::json column{{"count", count}, {"sequence", true}};
+        const nlohmann::json column{{"key", "cvvdp"}, {"count", count}, {"sequence", true}};
         const nlohmann::json input{{"metrics", nlohmann::json::array({column})}};
         EXPECT_THROW(direct_output_from(input, folder.path()), std::runtime_error);
     }
