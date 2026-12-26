@@ -44,10 +44,9 @@ void write_numbers(std::ofstream& file, const std::vector<int>& frame, const std
                    const std::vector<float>& values) {
     if (frame.size() != time.size() || frame.size() != values.size())
         throw std::runtime_error("Mismatched worker frame, time and score lengths.");
-    file.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size() * sizeof(int)));
-    file.write(reinterpret_cast<const char*>(time.data()), static_cast<std::streamsize>(time.size() * sizeof(double)));
-    file.write(reinterpret_cast<const char*>(values.data()),
-               static_cast<std::streamsize>(values.size() * sizeof(float)));
+    ScorePayload::write(file, frame);
+    ScorePayload::write(file, time);
+    ScorePayload::write(file, values);
 }
 
 // Reads `count` raw binary frame, time, and score entries from `file`.
@@ -81,9 +80,7 @@ nlohmann::json direct_output_json(const DirectTaskOutput& output, const std::fil
         write_numbers(file, result.frame, result.time, result.values);
         file.write(reinterpret_cast<const char*>(&result.score), sizeof result.score);
     }
-    if (!file) {
-        throw std::runtime_error("The scores could not be written.");
-    }
+    ScorePayload::close(file);
     return {{"metrics", metrics},
             {"source_crop", crop_json(output.source_crop)},
             {"distorted_crop", crop_json(output.distorted_crop)},

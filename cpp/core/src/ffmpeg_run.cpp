@@ -1,4 +1,5 @@
 #include "vml/ffmpeg_run.h"
+#include "score_payload.h"
 
 #include <nlohmann/json.hpp>
 
@@ -415,26 +416,7 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
                         decoding,         cancel,      std::nullopt,   &vship,           &structural};
     const ParsedScores scores = score_plan(run, pair.options, plan, send_child_progress, send_child_status);
     std::ofstream file(folder / scores_file, std::ios::binary);
-    file.write(reinterpret_cast<const char*>(scores.frame.data()),
-               static_cast<std::streamsize>(scores.frame.size() * sizeof(int)));
-    for (const std::string& key : scores.order) {
-        const std::vector<float>& values = scores.metrics.at(key);
-        if (values.size() != scores.frame.size()) throw std::runtime_error("Incomplete worker score column.");
-        file.write(reinterpret_cast<const char*>(values.data()),
-                   static_cast<std::streamsize>(values.size() * sizeof(float)));
-    }
-    std::vector<std::string> exact;
-    for (const auto& [key, values] : scores.exact) {
-        if (std::find(scores.order.begin(), scores.order.end(), key) != scores.order.end() &&
-            values.size() == scores.frame.size()) {
-            file.write(reinterpret_cast<const char*>(values.data()),
-                       static_cast<std::streamsize>(values.size() * sizeof(double)));
-            exact.push_back(key);
-        }
-    }
-    if (!file) {
-        throw std::runtime_error("The scores could not be written.");
-    }
+    const auto exact = ScorePayload::write_gpu(file, scores.frame, scores.order, scores.metrics, scores.exact);
     nlohmann::json result{{"frames", scores.frame.size()},
                           {"order", scores.order},
                           {"features_on_gpu", scores.features_on_gpu},

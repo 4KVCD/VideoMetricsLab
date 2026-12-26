@@ -35,6 +35,27 @@ TEST(RunJson, ExactWorkerColumnsRequireOneMatchingOrdinaryColumn) {
     EXPECT_THROW(check(12, {"a", "a"}, {}), std::runtime_error);
 }
 
+TEST(RunJson, WorkerCannotSilentlyDropExactScores) {
+    const test::Folder folder;
+    const auto path = folder.path() / "complete.bin";
+    std::ofstream file(path, std::ios::binary);
+    const std::map<std::string, std::vector<float>> scores{{"a", {1.f}}};
+    EXPECT_THROW(ScorePayload::write_gpu(file, {0}, {"a"}, scores, {{"a", {}}}), std::runtime_error);
+    EXPECT_THROW(ScorePayload::write_gpu(file, {0}, {"a"}, scores, {{"b", {1.0}}}), std::runtime_error);
+    EXPECT_EQ(file.tellp(), std::streampos(0));
+    const auto names = ScorePayload::write_gpu(file, {0}, {"a"}, scores, {{"a", {1.0000000001}}});
+    EXPECT_FALSE(file.is_open());
+    std::ifstream read(path, std::ios::binary);
+    ScorePayload(read).gpu(1, {"a"}, names);
+    std::vector<int> frames;
+    std::vector<float> rounded;
+    std::vector<double> exact;
+    ScorePayload::read(read, 1, frames);
+    ScorePayload::read(read, 1, rounded);
+    ScorePayload::read(read, 1, exact);
+    EXPECT_DOUBLE_EQ(exact.at(0), 1.0000000001);
+}
+
 TEST(RunJson, RejectsInvalidColumnSizesBeforeReadingMetrics) {
     const test::Folder folder;
     folder.write("perceptual.bin", std::string(sizeof(int) + sizeof(float) + sizeof(double), 'x'));

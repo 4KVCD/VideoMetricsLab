@@ -7,6 +7,8 @@
 #include <vector>
 #include <cstdint>
 #include <fstream>
+#include <map>
+#include <limits>
 #include <stdexcept>
 
 namespace vml {
@@ -53,6 +55,44 @@ public:
             take(frames, sizeof(double));
         }
         finish();
+    }
+
+    // Complete the binary write before returning metadata to the parent.
+    // A buffered stream may first report a full disk at close().
+    static void close(std::ofstream& file) {
+        file.close();
+        if (!file) throw std::runtime_error("The scores could not be written.");
+    }
+
+    template<class T>
+    static void write(std::ofstream& file, const std::vector<T>& values) {
+        if (values.size() > static_cast<std::size_t>((std::numeric_limits<std::streamsize>::max)()) / sizeof(T))
+            throw std::runtime_error("Worker column is too large.");
+        if (!values.empty())
+            file.write(reinterpret_cast<const char*>(values.data()),
+                       static_cast<std::streamsize>(values.size() * sizeof(T)));
+    }
+
+    static std::vector<std::string> write_gpu(
+        std::ofstream& file, const std::vector<int>& frames, const std::vector<std::string>& order,
+        const std::map<std::string, std::vector<float>>& metrics,
+        const std::map<std::string, std::vector<double>>& exact) {
+        std::vector<std::string> names;
+        for (auto it = order.begin(); it != order.end(); ++it) {
+            if (it->empty() || std::find(order.begin(), it, *it) != it ||
+                !metrics.contains(*it) || metrics.at(*it).size() != frames.size())
+                throw std::runtime_error("Invalid worker score column.");
+        }
+        for (const auto& [key, values] : exact) {
+            if (std::ranges::find(order, key) == order.end() || values.size() != frames.size())
+                throw std::runtime_error("Invalid exact worker score column.");
+            names.push_back(key);
+        }
+        write(file, frames);
+        for (const auto& key : order) write(file, metrics.at(key));
+        for (const auto& key : names) write(file, exact.at(key));
+        close(file);
+        return names;
     }
 
     template<class T>
