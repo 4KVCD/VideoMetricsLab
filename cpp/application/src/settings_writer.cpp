@@ -76,6 +76,9 @@ void SettingsWriter::write_latest() {
         failure = write_(written_, now, imported);
     } catch (const std::exception& error) {
         failure = std::string("Could not save settings: ") + error.what();
+    } catch (...) {
+        // WriteQueue cannot update this writer's state or release its waiters.
+        failure = "Could not save settings: an unknown error";
     }
     if (failure) {
         app_log::write(app_log::Level::warning, "vml.settings", *failure);

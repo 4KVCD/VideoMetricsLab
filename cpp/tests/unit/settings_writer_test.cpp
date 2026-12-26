@@ -51,6 +51,24 @@ using Writes = std::vector<std::pair<std::string, std::string>>;
 // A setting changed and changed back while the change is being written is
 // written back too: what changed is told from the last write, not from the
 // settings at the time of the save.
+TEST(SettingsWriter, UnexpectedFailureReleasesWaitersAndAllowsRecovery) {
+    bool told = false;
+    SettingsWriter writer(themed("A"), [](const Settings& from, const Settings& to,
+                                           const SettingsWriter::Keys&) -> SettingsWriter::Failure {
+        EXPECT_EQ(from.theme, "A");
+        if (to.theme == "B") throw 1;
+        return {};
+    });
+    writer.save(themed("B"));
+    writer.when_saved([&](const auto& error) { told = error.has_value(); });
+    ASSERT_TRUE(writer.wait_until_saved(std::chrono::milliseconds(80)));
+    EXPECT_TRUE(told);
+    EXPECT_TRUE(writer.failure());
+    writer.save(themed("C"));
+    ASSERT_TRUE(writer.wait_until_saved(std::chrono::milliseconds(80)));
+    EXPECT_FALSE(writer.failure());
+}
+
 TEST(SettingsWriter, RejectedSnapshotAndImportsNeverReachTheNextSave) {
     SettingsWriter::Keys seen;
     auto launch = [](std::function<void()> run) -> std::thread {

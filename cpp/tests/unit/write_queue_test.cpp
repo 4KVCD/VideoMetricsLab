@@ -20,6 +20,11 @@ TEST(WriteQueue, WorkerStartFailureRejectsOnlyTheNewSubmission) {
     EXPECT_THROW(queue.submit([] {}), std::runtime_error);
     EXPECT_TRUE(queue.idle());
 
+    for (auto priority : {TaskPool::When::first, TaskPool::When::now, TaskPool::When::later}) {
+        TaskPool empty(1, 1, reject);
+        EXPECT_THROW(empty.submit([] { FAIL() << "rejected task ran"; }, priority), std::runtime_error);
+    }
+
     int ran = 0;
     std::promise<void> started, release;
     {
