@@ -604,7 +604,7 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, Comparison
     }
     if (planner.videos.empty()) {
         if (!arguments_.batch) {
-            print_error("No test videos: the patterns find only the reference.");
+            print_error("No test videos found: the file patterns matched only the reference video.");
             return exit_usage;
         }
         comparison.error = "its rows find only the reference";
@@ -644,8 +644,8 @@ void CompareCommand::say_notes() {
         progress_->message("note: --parallel is no longer used: the CPU's metrics are calculated one video at a time");
     }
     for (const std::string& condition : saved_left_out_) {
-        progress_->message("note: --segments " + segments_source(arguments_) + ": " + condition +
-                           " is left out: its metric is not compared (-m)");
+        progress_->message("note: --segments " + segments_source(arguments_) + ": skipping " + condition +
+                           " (metric not selected with -m)");
     }
     if (saved_fallback_) {
         progress_->message(starting_condition_note(arguments_, *saved_fallback_));

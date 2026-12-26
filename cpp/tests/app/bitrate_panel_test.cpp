@@ -340,7 +340,7 @@ TEST_F(BitratePanelTest, ARangeAcrossOtherFrameRatesIsInSeconds) {
     EXPECT_EQ(cell(*panel, 0, col_average).toStdString(), "20 kb/s");  // its frames 1 and 2: 2,500 bytes in 1 s
     EXPECT_EQ(cell(*panel, 1, col_average).toStdString(), "16 kb/s");  // its frames 2 to 4: 1,500 bytes in 0.75 s
     EXPECT_EQ(panel->range_label->text().toStdString(),
-              "Statistics of 0:00:00.500 to 0:00:01.000, each video's own frames.");
+              "Statistics for 0:00:00.500 to 0:00:01.000 (matching each video's frames).");
     EXPECT_EQ(panel->chart->highlight(), (std::optional<std::pair<double, double>>{{0.5, 1.0}}));
     controls.clear_range_button->click();
     EXPECT_FALSE(controls.selected_seconds());

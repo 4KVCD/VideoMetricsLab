@@ -186,12 +186,12 @@ void ResultTabs::show_in_video_compare(const std::string& identity, int frame, c
     // Show a non-blocking status notice explaining why the frame could not be opened.
     case FrameComparePanel::OpenAt::no_pair:
         // Occurs for imported graph lines or rows that were removed from the Videos tab.
-        window_.notify_info(app::tr("Video Compare shows the videos of the Videos tab: this line's video is not one "
-                                    "of them. Add it there to see its frames."));
+        window_.notify_info(
+            app::tr("Video Compare only shows videos currently listed in the Videos tab. Add this video there to "
+                    "inspect its frames."));
         return;
     case FrameComparePanel::OpenAt::past_end:
-        window_.notify_info(app::tr("Video Compare's frames end at {last}, the end of its shortest video: frame "
-                                    "{frame} is past it.",
+        window_.notify_info(app::tr("Frame {frame} is past the end of Video Compare (last available frame: {last}).",
                                     {{"last", compare.last_frame()}, {"frame", frame}}));
         return;
     }

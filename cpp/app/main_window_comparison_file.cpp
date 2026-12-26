@@ -258,7 +258,7 @@ void MainWindow::show_metrics_of(const ComparisonList& list) {
     }
     if (!names.isEmpty()) {
         on_metrics_shown_changed(shown);
-        notify_info(app::tr("Shown, as the comparison asks for them: {metrics}", {{"metrics", names.join(", ")}}));
+        notify_info(app::tr("Showing metrics requested by the comparison file: {metrics}", {{"metrics", names.join(", ")}}));
     }
 }
 

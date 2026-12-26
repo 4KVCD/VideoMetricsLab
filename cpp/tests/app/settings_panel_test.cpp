@@ -231,7 +231,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     panel.wait_for_deletion_count();
     EXPECT_EQ(asked.kind, MessageKind::danger);
     EXPECT_TRUE(asked.headline.contains("1 saved result is deleted")) << asked.headline.toStdString();
-    EXPECT_TRUE(asked.text.contains("1 of them can't be scored again")) << asked.text.toStdString();
+    EXPECT_TRUE(asked.text.contains("1 of them cannot be recalculated")) << asked.text.toStdString();
     EXPECT_EQ(asked.default_button, 1);  // Cancel
     EXPECT_TRUE(idle.count() > 0 || idle.wait(30000));
     QCoreApplication::processEvents();

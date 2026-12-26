@@ -436,8 +436,8 @@ void FrameComparePanel::show_worst_tips() {
         segments_stepped()
             ? app::tr("Steps through the weak segments in time order, each at its worst frame by the metric "
                       "chosen above.")
-            : app::tr("Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames "
-                      "tab finds them.");
+            : app::tr("Steps through the worst frame of each dip for the selected metric, matching the Worst Frames "
+                      "tab.");
     if (worst_label->toolTip() == tip) {
         return;  // as they are: this runs at each frame shown
     }

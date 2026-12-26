@@ -352,8 +352,8 @@ void SavedAuditDialog::fill_health() {
     health_->setColumnCount(static_cast<int>(headings.size()));
     health_->setHorizontalHeaderLabels(headings);
     health_->setRowCount(static_cast<int>(audit_.health.size()));
-    const QString stale_tip = app::tr("Another file is at its path now than the one scored (replaced, or "
-                                      "written again, since).");
+    const QString stale_tip =
+        app::tr("The file at this path has changed since it was scored (replaced or overwritten).");
     const QString lost_tip = app::tr("Both files are gone: relocate them if they moved, or delete this saved result.");
     for (int row = 0; row < static_cast<int>(audit_.health.size()); ++row) {
         const HealthRow& health = audit_.health[static_cast<std::size_t>(row)];

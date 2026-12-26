@@ -664,18 +664,19 @@ TEST(Settings, ADamagedOneIsSaidAndKept) {
     for (const std::string text : {"null", R"({"theme": "light", "langu)"}) {
         std::filesystem::remove(copy);
         const Settings settings = read(text);
-        EXPECT_TRUE(settings.damaged.ends_with("kept as settings.json.unreadable")) << text << ": " << settings.damaged;
+        EXPECT_TRUE(settings.damaged.ends_with("backed up as settings.json.unreadable)"))
+            << text << ": " << settings.damaged;
         EXPECT_EQ(settings.text(), Settings().text());
         EXPECT_EQ(platform::read_file(copy), text);
     }
     for (const std::string& nothing : {std::string(), std::string(300, '\0')}) {
-        EXPECT_EQ(read(nothing).damaged, "settings.json was empty: the defaults are used");
+        EXPECT_EQ(read(nothing).damaged, "settings.json was empty: using default settings");
         EXPECT_EQ(platform::read_file(copy), R"({"theme": "light", "langu)");
     }
     EXPECT_TRUE(read(R"({"theme": "light"})").damaged.empty());
 
     // Damaged again: the first copy stays, as the defaults were in use since.
-    EXPECT_TRUE(read(R"({"theme": "da)").damaged.ends_with("stays the copy of the one damaged first"));
+    EXPECT_TRUE(read(R"({"theme": "da)").damaged.ends_with("settings.json.unreadable backup was kept)"));
     EXPECT_EQ(platform::read_file(copy), R"({"theme": "light", "langu)");
 
     {  // its copy there, but not to be read now: neither is written over

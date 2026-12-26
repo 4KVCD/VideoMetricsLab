@@ -67,7 +67,7 @@ inline constexpr std::array<Choice<CropMode>, 4> crop_mode_choices{{
 // Film-grain scoring choices (keywords match Settings::film_grain_default).
 inline constexpr std::array<Choice<bool>, 2> film_grain_choices{{
     {true, "with", N_("With film grain (what viewers see)")},
-    {false, "without", N_("Without film grain (the coded pictures only)")},
+    {false, "without", N_("Without film grain (encoded video only)")},
 }};
 // CLI option to score a video both with and without film grain.
 inline constexpr std::string_view film_grain_both_word = "both";

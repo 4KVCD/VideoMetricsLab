@@ -104,7 +104,7 @@ int settings_command(const SettingsArguments& arguments, const ChosenSettings& c
             with_thousands(imported.profiles_replaced) + " replaced, " + with_thousands(imported.profiles_skipped) +
             " skipped.\n";
     for (const std::string& name : imported.renamed) {
-        said += "Kept both: the file's profile is named " + name + " here.\n";
+        said += "Kept both: imported profile renamed to " + name + ".\n";
     }
     for (const auto& [key, folder] : imported.missing_folders) {
         said += "Not on this PC: " + key + " " + folder + ".\n";

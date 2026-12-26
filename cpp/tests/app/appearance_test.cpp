@@ -909,7 +909,7 @@ TEST_F(Appearance, DropDownsInModern) {
 TEST_F(Appearance, ADropDownTooNarrowForItsTextShowsItCutAndWholeInItsTooltip) {
     ASSERT_TRUE(theme::appearance_applied());  // run after ModernLight
     QWidget host;
-    const QString whole = QStringLiteral("Automatic (SDR or HDR, as the reference is)");
+    const QString whole = QStringLiteral("Automatic (matches reference SDR/HDR)");
     const QString own = QStringLiteral("The display the scores are for.");
     auto* combo = new QComboBox(&host);
     combo->addItem(whole);

@@ -77,10 +77,10 @@ FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos) {
     if (!control.enabled) {
         control.with = all_held ? held : std::nullopt;
     }
-    control.tooltip = control.enabled ? tr("Whether the scores are made with the film grain the video's stream asks "
-                                           "the player to add, as viewers see the video, or without it, from the "
-                                           "coded pictures.")
-                                      : why;
+    control.tooltip = control.enabled
+                          ? tr("Controls whether scores include synthesized film grain (as viewers see it) or "
+                               "evaluate the encoded frames without grain.")
+                          : why;
     return control;
 }
 
@@ -394,11 +394,11 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     }
     scale_direction_combo->addItem(app::tr(scale_both_label));
     scale_direction_combo->setToolTip(
-        app::tr("When the two resolutions differ: either evaluate quality at the resolution actually\n"
-                "delivered (source scaled to match test -- the default), or as if the test\n"
-                "video were upscaled back to the reference's native resolution for playback.\n"
-                "\"Test both (adds a row)\" doesn't change this row -- it adds a second row for the same test\n"
-                "file using the other direction, so you can run and compare both."));
+        app::tr("When the reference and test resolutions differ, choose whether to score at the test video's "
+                "delivered resolution (reference scaled down to match test — default) or upscale the test video "
+                "back to the reference's native resolution.\n\n"
+                "\"Test both (adds a row)\" leaves this row unchanged and adds a second row for the same file using "
+                "the opposite scaling direction."));
     connect(scale_direction_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::scale_direction_chosen);
     auto* scale_direction_label = new QLabel(app::tr("Resolution mismatch:"));
     scale_direction_label->setBuddy(scale_direction_combo);
@@ -903,10 +903,10 @@ void OptionsPanel::build_devices(QFormLayout* form, const std::vector<GpuVendor>
     metrics_device_combo->setEnabled(vmaf_gpu_possible_);
     metrics_device_combo->setToolTip(
         vmaf_gpu_possible_
-            ? app::tr("What calculates the metrics. With GPU, a metric the GPU cannot calculate is calculated on the "
-                      "CPU. CPU is for all of them but CVVDP, which needs a GPU. Custom lets you choose for each "
-                      "metric.")
-            : app::tr("No GPU was found: the metrics are calculated on the CPU, and CVVDP is not available."));
+            ? app::tr("Chooses where metrics run. GPU runs every supported metric on the GPU and falls back to CPU "
+                      "for unsupported formats. CPU runs all metrics on the CPU except CVVDP (which requires a GPU). "
+                      "Custom lets you pick a device for each metric individually.")
+            : app::tr("No GPU was found: metrics run on the CPU, and CVVDP is unavailable."));
     connect(metrics_device_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::choose_metrics_device);
     auto* metrics_device_label = new QLabel(app::tr("Calculate metrics on:"));
     metrics_device_label->setBuddy(metrics_device_combo);

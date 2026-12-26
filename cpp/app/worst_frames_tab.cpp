@@ -1251,11 +1251,11 @@ void WorstFramesTab::show_condition_counts() {
     }
     QStringList why;
     if (left_out && current.min_frames > 1) {
-        why << ntr("Runs shorter than {count} frame are left out.", "Runs shorter than {count} frames are left out.",
+        why << ntr("Dips shorter than {count} frame are excluded.", "Dips shorter than {count} frames are excluded.",
                    current.min_frames);
     }
     if (left_out && current.all && current.conditions.size() > 1) {
-        why << app::tr("A frame is weak only where every condition holds on it.");
+        why << app::tr("A frame is only flagged when every condition is met.");
     }
     if (!why.isEmpty()) {
         lines << why.join(QLatin1Char(' '));

@@ -57,8 +57,8 @@ QString film_grain_note(const VideoInfo& info) {
                   {{"kinds", listed}, {"why", tr_message(QString::fromStdString(grain.why_without))}});
     }
     return grain.scoring == GrainScoring::with
-               ? tr("Film grain ({kinds}): the scores are made with it, as viewers see the video", {{"kinds", listed}})
-               : tr("Film grain ({kinds}): the scores are made without it, from the coded pictures",
+               ? tr("Film grain ({kinds}): scored with synthesized grain, as viewers see it", {{"kinds", listed}})
+               : tr("Film grain ({kinds}): scored without synthesized grain (encoded video only)",
                     {{"kinds", listed}});
 }
 
@@ -77,11 +77,11 @@ QString bitrate_string(const VideoInfo& info) {
 
 QString bitrate_note(const VideoInfo& info) {
     if (info.bit_rate != 0 && info.bit_rate_whole_file) {
-        return tr("The whole file's bitrate, soundtrack included: the file does not record the video's own.");
+        return tr("Total file bitrate including audio (the container does not store a separate video bitrate).");
     }
     if (info.bit_rate != 0 && info.bit_rate_estimated) {
-        return tr("An estimate: the file's bitrate minus its audio, subtitles, attachments (fonts) and the "
-                  "container's own bytes, as the file does not record the video's own.");
+        return tr("Estimated video bitrate: total file size minus audio, subtitles, attachments (fonts), and "
+                  "container overhead, since the file does not store a separate video bitrate.");
     }
     return {};
 }
@@ -91,7 +91,7 @@ QString preset_label(const CvvdpPreset& preset) {
     return preset.builtin ? tr(name) : name;
 }
 
-QString automatic_cvvdp_label() { return tr("Automatic (SDR or HDR, as the reference is)"); }
+QString automatic_cvvdp_label() { return tr("Automatic (matches reference SDR/HDR)"); }
 
 QString display_description(const CvvdpDisplay& display) {
     // Match CvvdpDisplay::describe(): integer when whole, else exact decimal.

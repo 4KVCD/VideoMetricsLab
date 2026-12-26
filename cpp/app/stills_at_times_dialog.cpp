@@ -33,9 +33,9 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     setObjectName(QStringLiteral("stillsAtTimesDialog"));
     auto* outer = new QVBoxLayout(body());
     const FrameComparisonEntry* entry = panel_.current_entry();
-    auto* note = new QLabel(app::tr("Saves the reference's and {video}'s frame at each time, as Save stills does. "
-                                    "The times are the reference's own, as its player shows them: one per line, or "
-                                    "separated by commas.",
+    auto* note = new QLabel(app::tr("Saves matching reference and {video} still frames at each timestamp, using the "
+                                    "same format as Save stills. Enter reference timestamps (one per line or "
+                                    "comma-separated).",
                                     {{"video", entry != nullptr ? entry->label : QString()}}));
     note->setWordWrap(true);
     theme::set_role(note, "hint");
@@ -87,13 +87,13 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     size_ = new QComboBox;
     size_->setObjectName(QStringLiteral("stillsSize"));
     size_->addItem(app::tr("As compared"), static_cast<int>(StillSize::compared));
-    size_->setItemData(0, app::tr("Both frames cropped and scaled to one size, as the metrics compare them: to flip "
-                                  "between."),
-                       Qt::ToolTipRole);
-    size_->addItem(app::tr("Each video's own resolution"), static_cast<int>(StillSize::native));
-    size_->setItemData(1, app::tr("Each frame at its video's own size, its black bars cropped as compared, not "
-                                  "scaled to the other's."),
-                       Qt::ToolTipRole);
+    size_->setItemData(
+        0, app::tr("Both frames cropped and scaled to the same size used for metric scoring, ready to flip between."),
+        Qt::ToolTipRole);
+    size_->addItem(app::tr("Native resolution"), static_cast<int>(StillSize::native));
+    size_->setItemData(
+        1, app::tr("Each frame saved at its own video's native resolution (with black bars cropped, without scaling)."),
+        Qt::ToolTipRole);
     size_->setToolTip(
         app::tr("Choose whether to save frames cropped and scaled to match metric comparison, or each video at its "
                 "own native resolution."));

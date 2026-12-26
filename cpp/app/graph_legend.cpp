@@ -87,20 +87,20 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
                    draw_line(p, graph.line);
                    draw_dot(p, graph.dot, {22, 4});
                }),
-        app::tr("A dot: the worst frame of a dip, as Worst frames lists them."));
+        app::tr("Dot: the worst frame of a dip, matching the Worst Frames table."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);
                    draw_line(p, graph.line);
                }),
-        app::tr("Shaded: a weak segment, where the conditions hold."));
+        app::tr("Shaded region: a weak segment matching the active conditions."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);
                    p.fillRect(QRectF(8, 0, 16, swatch_height), colours.highlight);  // Double-shaded like the graph.
                    draw_line(p, graph.line);
                }),
-        app::tr("Shaded twice: the weak segment selected in Weak segments."));
+        app::tr("Darker shaded region: the weak segment selected in Weak Segments."));
     add(swatch(ratio, colours.background,
                [&](QPainter& p) {
                    // Selected frame dot on the vertical crosshair.
@@ -109,7 +109,7 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
                    p.setPen(QPen(colours.crosshair, 1));
                    p.drawLine(QPointF(16.5, 0), QPointF(16.5, swatch_height));
                }),
-        app::tr("A line across: the frame selected in Worst frames, or the one under the pointer."));
+        app::tr("Vertical line: the frame selected in Worst Frames or under the cursor."));
     if (graph.lower_is_better) {
         auto* note = new QLabel(
             app::tr("Lower is better for {metric}: its graph is drawn upside down, so worse is still lower.",

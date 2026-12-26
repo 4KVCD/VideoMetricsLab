@@ -1422,7 +1422,7 @@ void BitratePanel::refresh_range_label() {
     const std::optional<std::pair<double, double>> seconds = frame_controls->selected_seconds();
     range_label->setText(frames    ? app::tr("Statistics of frames {first} to {last}.",
                                              {{"first", frames->first}, {"last", frames->second}})
-                         : seconds ? app::tr("Statistics of {start} to {end}, each video's own frames.",
+                         : seconds ? app::tr("Statistics for {start} to {end} (matching each video's frames).",
                                              {{"start", FrameControls::time_text(seconds->first)},
                                               {"end", FrameControls::time_text(seconds->second)}})
                                    : QString());

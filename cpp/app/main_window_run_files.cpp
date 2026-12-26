@@ -267,13 +267,13 @@ bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& resu
         return true;
     }
     const bool run_without = effective_film_grain(result.source_info).scoring == GrainScoring::without;
-    if (!ask_to_change(app::tr("Reference scored otherwise"),
-                       run_without ? app::tr("This saved run scored the reference without its film grain, and it is "
-                                             "now scored with it. Scores made the two ways cannot be compared. Score "
-                                             "the reference as this run did?")
-                                   : app::tr("This saved run scored the reference with its film grain, and it is now "
-                                             "scored without it. Scores made the two ways cannot be compared. Score "
-                                             "the reference as this run did?"))) {
+    if (!ask_to_change(app::tr("Different film grain setting"),
+                       run_without ? app::tr("This saved run scored the reference without film grain, while the "
+                                             "current reference is scored with film grain. Scores from different grain "
+                                             "modes cannot be compared. Switch the reference to match this run?")
+                                   : app::tr("This saved run scored the reference with film grain, while the current "
+                                             "reference is scored without film grain. Scores from different grain "
+                                             "modes cannot be compared. Switch the reference to match this run?"))) {
         return false;
     }
     adopt_source_from_run(result);

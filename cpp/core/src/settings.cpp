@@ -671,15 +671,15 @@ Settings Settings::load_from(const std::filesystem::path& path, std::chrono::mil
     } catch (const std::runtime_error& error) {
         switch (keep_damaged(path, file.text, error.what())) {
         case DamagedCopy::kept:
-            settings.damaged = "settings.json was damaged: the defaults are used, and what it held is kept as "
-                               "settings.json.unreadable";
+            settings.damaged = "settings.json is corrupted: using default settings (corrupted file backed up as "
+                               "settings.json.unreadable)";
             break;
         case DamagedCopy::none_to_keep:
-            settings.damaged = "settings.json was empty: the defaults are used";
+            settings.damaged = "settings.json was empty: using default settings";
             break;
         case DamagedCopy::earlier_kept:
-            settings.damaged = "settings.json was damaged again: the defaults are used, and settings.json.unreadable "
-                               "stays the copy of the one damaged first";
+            settings.damaged = "settings.json is corrupted again: using default settings (existing "
+                               "settings.json.unreadable backup was kept)";
             break;
         case DamagedCopy::failed:
             settings.unopened = unopened_text;

@@ -843,10 +843,10 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
                 line += QStringLiteral(" \u00B7 ") + time_text(file->saved);
             } else if (versions > 1) {
                 badge = ntr("{count} saved", "{count} saved", versions);
-                tip = ntr("{count} score of this metric is saved: choose the one used in the details, opened by "
-                          "the button above.",
-                          "{count} scores of this metric are saved: choose the one used in the details, opened by "
-                          "the button above.",
+                tip = ntr("{count} saved score for this metric. Open the details panel above to choose which one is "
+                          "used.",
+                          "{count} saved scores for this metric. Open the details panel above to choose which one is "
+                          "used.",
                           versions);
             }
             QWidget* name = nullptr;

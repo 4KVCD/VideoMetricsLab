@@ -501,7 +501,7 @@ TEST(WorstFramesTab, TheGraphsLegendSaysWhatItShows) {
     const QStringList texts = legend->texts();
     ASSERT_EQ(texts.size(), 5);
     EXPECT_EQ(texts[0], "VMAF v0.6.1 of each frame of the video.");
-    EXPECT_TRUE(texts[1].startsWith("A dot"));
+    EXPECT_TRUE(texts[1].startsWith("Dot:"));
     const auto swatches_of = [](const GraphLegend& shown) {
         std::vector<QImage> swatches;
         for (const QLabel* label : shown.findChildren<QLabel*>()) {

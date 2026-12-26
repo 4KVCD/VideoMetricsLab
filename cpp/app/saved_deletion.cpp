@@ -62,10 +62,10 @@ Message saved_deletion_message(const SavedDeletion& deletion) {
                                       {"directory", text_of(deletion.folder)}}));
     text << app::tr("Their videos are scored again the next time they are compared.");
     if (deletion.without_reference > 0) {
-        text << ntr("{count} of them can't be scored again: its reference video is no longer where it was scored "
-                    "from (marked \"not found\" in the Saved Results tab).",
-                    "{count} of them can't be scored again: their reference videos are no longer where they were "
-                    "scored from (marked \"not found\" in the Saved Results tab).",
+        text << ntr("{count} of them cannot be recalculated because its reference video is missing (marked "
+                    "\"not found\" in Saved Results).",
+                    "{count} of them cannot be recalculated because their reference videos are missing (marked "
+                    "\"not found\" in Saved Results).",
                     deletion.without_reference);
     }
     if (deletion.everything) {

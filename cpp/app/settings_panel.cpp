@@ -1000,8 +1000,8 @@ void SettingsPanel::delete_weak_profile() {
 QGroupBox* SettingsPanel::build_defaults_box() {
     auto* defaults_box = new QGroupBox(app::tr("Defaults for newly added videos"));
     auto* defaults_layout = new QVBoxLayout(defaults_box);
-    auto* hint = new QLabel(app::tr("These are only a starting point -- each video's own settings are "
-                                    "edited in the Videos tab."));
+    auto* hint = new QLabel(app::tr("These are starting defaults — individual video settings are edited in the "
+                                    "Videos tab."));
     theme::style(hint, "color: {muted};");
     defaults_layout->addWidget(hint);
     default_gpu = new QCheckBox(app::tr("Use GPU decoding"));
@@ -1840,10 +1840,10 @@ void SettingsPanel::on_copy_log() {
     const QString text = QString::fromStdString(shared->first);
     QApplication::clipboard()->setText(text);
     const long long lines = text.count('\n') + 1;
-    say(shared->second ? ntr("Copied the log to the clipboard ({count} line, the middle left out -- "
-                                         "Export log saves all of it).",
-                                         "Copied the log to the clipboard ({count} lines, the middle left out -- "
-                                         "Export log saves all of it).",
+    say(shared->second ? ntr("Copied the log to the clipboard ({count} line, middle trimmed — "
+                                         "use Export log for the full file).",
+                                         "Copied the log to the clipboard ({count} lines, middle trimmed — "
+                                         "use Export log for the full file).",
                                          lines)
                                    : ntr("Copied the log to the clipboard ({count} line).",
                                          "Copied the log to the clipboard ({count} lines).", lines));

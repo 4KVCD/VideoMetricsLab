@@ -723,7 +723,7 @@ bool ComparisonPlanner::choose_metrics(TestVideo& video, const ComparisonEntry& 
     video.metrics = with_metric_inputs(entry.metrics);  // Include VMAF when VMAF YUV needs its luma score.
     leave_out_unavailable(video, entry.options);
     if (video.metrics.empty()) {
-        video.error = "none of the metrics asked for can be calculated for it";
+        video.error = "none of the requested metrics can be calculated for this video";
         video.error_code = codes::no_metric;
         return false;
     }

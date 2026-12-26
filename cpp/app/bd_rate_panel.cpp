@@ -58,8 +58,7 @@ constexpr int curve_samples = 96;
 constexpr int visible_result_rows = 20;
 
 const char* const add_videos_tooltip =
-    N_("Add videos scored in this session. Each one's sequence is its reference's file name, and its bitrate is "
-       "the video's own.");
+    N_("Add videos scored in this session. Each entry is grouped by its reference filename and uses its video bitrate.");
 // Tooltip when Add videos is disabled because no videos are scored yet.
 const char* const nothing_scored_tooltip = N_("Score videos on the Videos tab first.");
 const char* const import_tooltip =

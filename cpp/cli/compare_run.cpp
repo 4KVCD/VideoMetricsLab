@@ -242,7 +242,7 @@ private:
     // Records a GPU-to-CPU, Vship-fast-to-stock, or decoder fallback note on the
     // video and emits it to progress (structured text for JSON, human wording for stderr).
     void note_fallback(std::size_t index, const FallbackNote& fallback) {
-        constexpr std::string_view why_is_logged = "the log, -v, says why";
+        constexpr std::string_view why_is_logged = "run with -v for details";
         std::string note = fallback.text;
         if (note.find(" (") == std::string::npos) {
             note += " (" + std::string(why_is_logged) + ")";

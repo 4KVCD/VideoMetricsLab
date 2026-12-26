@@ -314,8 +314,8 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
                       " would be rewritten (--dry-run: none was).\n"
                 : with_thousands(count) + " of " + with_thousands(planned_count) + comparisons + " rewritten.\n";
     if (verified < planned_count) {
-        text += "Left as it is: a file at its new path that is not found, another file, one modified since it was "
-                "scored (the same samples, another time), or one saved before its files were recorded.\n";
+        text += "Skipped entries: files missing at the new path, replaced with a different file, modified since "
+                "scoring, or saved before file fingerprints were recorded.\n";
     }
     const bool written_since = std::any_of(plan.begin(), plan.end(), [](const PlannedRelocation& planned) {
         return planned.reference.check == RelocationCheck::written_since ||
