@@ -351,6 +351,7 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
     if (allocated && grain.export_grain) {
         d->codec_context->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
     }
+    if (allocated && d->engine == Engine::libavcodec) leave_out_unread_planes(d->codec_context, d->reads_chroma());
 #ifdef __APPLE__
     if (allocated && d->engine == Engine::videotoolbox) {
         const int made = start_videotoolbox(d);
