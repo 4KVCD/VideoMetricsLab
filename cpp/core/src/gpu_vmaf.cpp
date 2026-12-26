@@ -159,8 +159,7 @@ PairScores score_decoded(const PairRequest& request, const GpuPlan& plan) {
         case Transport::host_pairs:
         case Transport::beside_writes:
         case Transport::download:
-            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, nullptr,
-                           nullptr, plan.cpu.threads);
+            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device);
             return;
         }
     };

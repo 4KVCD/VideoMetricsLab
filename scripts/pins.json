@@ -26,7 +26,7 @@
   "libvmaf_fast_release_sha256": "9b9edafd0153c70d1ab5a4aa12d83bd0e5c0fe3cfa4bcd5c6425d2992e4f0aec",
 
   "macos_vmaf_vulkan_about": "The commit vmaf_vulkan.dylib is built from: Windows' (libvmaf-fast.json's). Moved with it once the engine has been checked on a Mac",
-  "macos_vmaf_vulkan_commit": "f23ea8823627e855b653cc86846ccf6b5101a6bf",
+  "macos_vmaf_vulkan_commit": "ecbdffb3021ec94b0edb169b4e5f62373105a29c",
 
   "macos_zimg_about": "Linked into libvmaf.dylib, with scripts/patches/zimg. Windows' libvmaf.dll has the same commit: libvmaf-fast's build_libvmaf_cuda.ps1",
   "macos_zimg_version": "3.0.6",
