@@ -35,9 +35,6 @@ namespace {
 // and settled (running at 10 ms while idle would burn 2–4% of a core).
 constexpr int busy_tick_ms_default = 10;
 constexpr int settled_tick_ms = 100;
-// Cooldown before restarting audio after playback falls behind, preventing
-// constant audio restarts on slower-than-realtime decoding.
-constexpr double audio_resume_seconds = 1.0;
 const QColor background = video_surround();  // black surround (video_surround.h)
 
 }  // namespace
@@ -580,7 +577,6 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
                 distorted_surface_->clear_frame();
                 sync_pool();
                 timeline_.clear_picture();
-                audio_resume_at_ = 0.0;  // allow audio immediately with the first frame
                 tick();
                 wake();
             }
@@ -706,8 +702,6 @@ void VideoCompareView::set_playing(bool playing) {
     sound_held_back_ = false;
     // Emit status immediately so pausing (e.g. on minimize) doesn't leave "Playing" stale.
     pool_status();
-    audio_due_ = false;
-    audio_resume_at_ = 0.0;
     if (!playing) {
         stop_audio();
     } else if (!timeline_.buffering()) {
@@ -933,8 +927,6 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame) {
     is_playing_ = realtime;
     timeline_.restart(playback_frame_at_ms(position(), series_.front().fps));
     sound_held_back_ = false;  // fresh start: audio starts with the first pair
-    audio_due_ = false;
-    audio_resume_at_ = 0.0;
     for (StreamSurface* surface : {source_surface_, distorted_surface_}) {
         if (!keep_frame) {
             surface->clear_frame();
@@ -1180,12 +1172,12 @@ void VideoCompareView::show_pair(long long frame, long long target) {
     source_surface_->set_frame(source->frames.at(frame), playback_dimensions(desired_.front().comparison, pool_maximum_));
     distorted_surface_->set_frame(distorted->frames.at(frame), playback_dimensions(*comparison_, pool_maximum_));
     (showing_source_ ? source_surface_ : distorted_surface_)->update_frame();
-    if (timeline_.displayed(wanted_playing_, clock())) audio_due_ = true;
+    const double shown_at = clock();
+    timeline_.displayed(wanted_playing_, shown_at);
     if (wanted_playing_) {
         log_playback("playing");
     }
-    if (audio_due_ && wanted_playing_ && clock() >= audio_resume_at_) {
-        audio_due_ = false;
+    if (timeline_.take_audio_restart(wanted_playing_, shown_at)) {
         start_audio(frame_);
     }
     emit position_changed(static_cast<int>(std::nearbyint(frame / fps * 1000)));
@@ -1420,7 +1412,7 @@ void VideoCompareView::start_audio(long long frame) {
 void VideoCompareView::fell_behind() {
     // Stop audio while video lags and set a cooldown before resuming.
     stop_audio("stopped: the frames fell behind the clock");
-    audio_resume_at_ = clock() + audio_resume_seconds;
+    timeline_.hold_audio(clock());
     if (!sound_held_back_ && audio_enabled_) {
         sound_held_back_ = true;
         pool_status();

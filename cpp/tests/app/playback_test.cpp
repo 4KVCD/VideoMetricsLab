@@ -215,6 +215,31 @@ FramePixels frame_pixels() { return std::make_shared<std::vector<unsigned char>>
 }  // namespace
 
 // A frame is shown only when the source and the test video both have it.
+TEST(PlaybackTimeline, AudioCooldownExtendsAndCannotLeakAcrossPauseOrSeek) {
+    PlaybackTimeline line;
+    line.restart(9);
+    line.present(9, 9, true, 1);
+    line.displayed(true, 1);
+    EXPECT_TRUE(line.take_audio_restart(true, 1));
+    EXPECT_FALSE(line.take_audio_restart(true, 1));
+    line.waiting(18, true);
+    line.hold_audio(2);
+    line.displayed(true, 2.5);
+    EXPECT_FALSE(line.take_audio_restart(true, 2.9));
+    line.hold_audio(2.8);
+    EXPECT_FALSE(line.take_audio_restart(true, 3));
+    EXPECT_TRUE(line.take_audio_restart(true, 3.9));
+    line.waiting(30, true);
+    line.displayed(true, 4);
+    line.play(false, 30, 4);
+    EXPECT_FALSE(line.take_audio_restart(true, 6));
+    line.hold_audio(7);
+    line.restart(1);
+    line.present(1, 1, true, 7);
+    line.displayed(true, 7);
+    EXPECT_TRUE(line.take_audio_restart(true, 7));
+}
+
 TEST(PlaybackTimeline, PauseReverseResumeUnderrunAndEofWithoutSleeping) {
     PlaybackTimeline line;
     line.restart(100);

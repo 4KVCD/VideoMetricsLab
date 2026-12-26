@@ -13,7 +13,17 @@ public:
     bool buffering() const { return buffering_; }
     long long presented() const { return presented_; }
     long long anchor_frame() const { return frame_; }
-    void clear_picture() { presented_ = -1; }
+    void clear_picture() {
+        presented_ = -1;
+        reset_audio();
+    }
+    // Avoid repeatedly starting sound on a decoder slower than real time.
+    void hold_audio(double now) { resume_after_ = now + 1.0; }
+    bool take_audio_restart(bool playing, double now) {
+        if (!playing || !audio_due_ || now < resume_after_) return false;
+        audio_due_ = false;
+        return true;
+    }
     void restart(long long target) {
         clear_picture();
         buffering_ = true;
@@ -24,6 +34,7 @@ public:
         start_.reset();
     }
     void play(bool playing, long long target, double now) {
+        reset_audio();
         // Resume from the paused picture even while buffering (#220).
         seek(!playing && presented_ >= 0 ? presented_ : target);
         if (playing && (!buffering_ || presented_ >= 0)) start_ = now;
@@ -72,11 +83,19 @@ public:
             start_ = now;
         }
         const bool resume = buffering_ && playing;
+        audio_due_ = audio_due_ || resume;
         buffering_ = false;
         return resume;
     }
 
 private:
+    void reset_audio() {
+        audio_due_ = false;
+        resume_after_ = 0.0;
+    }
+
+    bool audio_due_ = false;
+    double resume_after_ = 0.0;
     static constexpr int tolerance = 2;
     long long frame_ = 0;
     long long presented_ = -1;

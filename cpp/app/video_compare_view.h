@@ -281,9 +281,6 @@ private:
     std::string logged_sound_;
     // Audio suppressed while playback is falling behind real time (#204).
     bool sound_held_back_ = false;
-    // Deferred audio restart once playback keeps up past `audio_resume_at_`.
-    bool audio_due_ = false;
-    double audio_resume_at_ = 0.0;
     std::map<VideoKey, PlayedVideo> pool_;  // active FFmpeg decoders
     StoppingThreads stopping_{*this};  // retiring decoders from either path still count against limit
 #ifdef VML_NATIVE_PLAYBACK
