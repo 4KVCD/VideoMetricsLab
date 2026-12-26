@@ -79,7 +79,7 @@ void PopupPanel::open_under(QWidget* anchor, bool left_edges) {
         const QRect room = screen->availableGeometry();
         at.setX(std::clamp(at.x(), room.left(), std::max(room.left(), room.right() - width())));
         if (at.y() + height() > room.bottom()) {
-            at.setY(anchor->mapToGlobal(QPoint(0, 0)).y() - height() - 2);  // Flip above anchor.
+            at.setY(std::max(room.top(), anchor->mapToGlobal(QPoint(0, 0)).y() - height() - 2));  // Flip above anchor.
         }
     }
     move(at);

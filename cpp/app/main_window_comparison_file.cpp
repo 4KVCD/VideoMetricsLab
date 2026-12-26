@@ -41,7 +41,7 @@ QString left_out_note(const LeftOutOfList& left_out) {
             parts << why + "\n" + names_of(paths);
         }
     };
-    add(app::tr("No metrics ticked:"), left_out.without_metrics);
+    add(app::tr("No metrics checked:"), left_out.without_metrics);
     add(app::tr("Added from a video that is no longer in the list:"), left_out.without_original);
     add(app::tr("Imported from a run file, and not something the command line can compare again:"),
         left_out.read_otherwise);

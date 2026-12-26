@@ -402,8 +402,8 @@
     "Export the selected videos' {contents}...": "선택한 동영상의 {contents} 내보내기...",
     "Export for each video": "영상마다 내보내기",
     "Export to": "내보낼 위치",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "내보내기: 설정 > 저장소 > 내보내기 포함 항목에서 선택된 항목이 없습니다",
-    "Exported when ticked in Settings > Storage > Exports include.": "설정 > 저장소 > 내보내기 포함 항목에서 선택하면 내보냅니다.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "내보내기: 설정 > 저장소 > 내보내기 포함 항목에서 선택된 항목이 없습니다",
+    "Exported when checked in Settings > Storage > Exports include.": "설정 > 저장소 > 내보내기 포함 항목에서 선택하면 내보냅니다.",
     "Exports:": "내보내기:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "그래프와 약한 구간은 참조 하나의 테스트 동영상에 대해 내보냅니다: 같은 참조를 쓰는 결과를 선택하세요.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "설정 > 저장소 > 내보내기 포함 항목에서 선택한 항목 중 내보낼 수 있는 것이 없었습니다.",
@@ -622,8 +622,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n메트릭을 계산하려면 두 동영상 모두에 들어가는 범위가 필요합니다(영상 준비의 범위). 영상 비교에서는 두 동영상이 공유하는 부분을 보여줍니다.",
     "Probing...": "검사하는 중...",
     "Failed": "실패",
-    "Ticked: calculated on the next run. Untick to skip it.": "체크됨: 다음 실행에서 계산합니다. 건너뛰려면 체크를 해제하세요.",
-    "Not selected. Tick to calculate this metric.": "선택 안 됨. 이 지표를 계산하려면 체크하세요.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "체크됨: 다음 실행에서 계산합니다. 건너뛰려면 체크를 해제하세요.",
+    "Not selected. Check to calculate this metric.": "선택 안 됨. 이 지표를 계산하려면 체크하세요.",
     "Mean of calculated frame scores.": "계산한 프레임 점수의 평균입니다.",
     "No metrics selected": "선택한 지표 없음",
     "Complete": "완료",
@@ -736,7 +736,7 @@
     "{time} remaining": "{time} 남음",
     "Failed on the last run: {reason}": "지난 실행에서 실패: {reason}",
     "This metric failed on the last run.": "이 지표는 지난 실행에서 실패했습니다.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\n체크해 두면 다음 실행에서 다시 계산하고, 건너뛰려면 체크를 해제하세요.\n자세한 내용은 로그에 있습니다([설정] > [저장소] > [로그 파일]).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\n체크해 두면 다음 실행에서 다시 계산하고, 건너뛰려면 체크를 해제하세요.\n자세한 내용은 로그에 있습니다([설정] > [저장소] > [로그 파일]).",
     "Finished for the previous source; select it again to load the result.": "이전 원본으로 완료되었습니다. 결과를 불러오려면 그 원본을 다시 선택하세요.",
     "Finished with the previous settings; change them back to see the result.": "이전 설정으로 완료되었습니다. 결과를 보려면 설정을 되돌리세요.",
     "Canceled": "취소됨",
@@ -752,7 +752,7 @@
     "export {name}": "{name} 내보내기",
     "no {metric}": "{metric} 없음",
     "{axis_label} (lower is better)": "{axis_label}(낮을수록 좋음)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "표시 중인 계열에 {label} 데이터가 없습니다. 여기서 보려면 실행 전에 {label} 열 머리글을 체크하세요.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "표시 중인 계열에 {label} 데이터가 없습니다. 여기서 보려면 실행 전에 {label} 열 머리글을 체크하세요.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  프레임 {frame:>6}부터 1초   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  프레임 {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  프레임 {frame:>6}   이 실행에 없음",
@@ -1187,7 +1187,7 @@
     "Sequence": "시퀀스",
     "Sequences: {sequences}, encodes: {encodes}": "시퀀스: {sequences}, 인코딩: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "표에서 고른 시퀀스의 레이트 곡선이 여기에 그려집니다.",
-    "Tick the videos to add.": "추가할 영상을 체크하세요.",
+    "Check the videos to add.": "추가할 영상을 체크하세요.",
     "Warnings: {count}": "경고: {count}",
     "a rate not above 0, or a number not finite": "0 이하의 레이트 또는 유한하지 않은 수",
     "bitrate unknown": "비트레이트 알 수 없음",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "프레임 쌍을 PNG로...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "그래프: 항상 PNG. 각 표, 목록, 그래프의 저장 버튼은 표시된 내용을 한 번의 클릭으로 내보내기 폴더에 저장합니다.",
     "Nothing to save yet: this card shows nothing.": "아직 저장할 것이 없습니다: 이 카드에 표시된 내용이 없습니다.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "저장할 것이 없습니다: 설정 > 저장소 > 빠른 저장에서 선택된 형식이 없습니다.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "저장할 것이 없습니다: 설정 > 저장소 > 빠른 저장에서 선택된 형식이 없습니다.",
     "Quick saves:": "빠른 저장:",
     "Save {what} in the export folder.": "{what}을(를) 내보내기 폴더에 저장합니다.",
     "Save {what}, as {formats}, in the export folder.": "{what}을(를) {formats} 형식으로 내보내기 폴더에 저장합니다.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "비워 두면 = 문서",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "내보내기 패널의 '약한 구간 기준'이 고른 규칙에 따른 약한 구간(다른 것을 고르기 전까지는 사용 중인 프로필, 설정 > 약한 구간. 각 실행 후에는 항상 그 프로필), 선택한 형식으로: 비디오 하나의 것(<video>.vmaf.segments.json) 또는 모든 비디오의 것을 보고서 하나에. 계산된 지표에 조건이 없으면 '가장 나쁜 프레임' 탭의 시작 조건을 사용합니다.",
     "Ready": "준비됨",
-    "Ready: no test videos ticked.": "준비됨: 체크된 테스트 영상이 없습니다.",
+    "Ready: no test videos checked.": "준비됨: 체크된 테스트 영상이 없습니다.",
     "Ready: {videos}, {metrics}.": "준비됨: {videos}, {metrics}.",
     "Frame shown": "표시된 프레임",
     "Timeline": "타임라인",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "실행 결과 파일에서 가져온 것으로, 명령줄이 다시 비교할 수 없는 항목:",
     "GPU and CPU scores agree within a few millionths.": "GPU에서의 점수는 CPU의 점수와 수백만분의 몇 이내로 일치합니다.",
     "GPU and CPU scores are bit-identical.": "GPU에서의 점수는 CPU의 점수와 정확히 같습니다.",
-    "No metrics ticked:": "체크한 지표 없음:",
+    "No metrics checked:": "체크한 지표 없음:",
     "Not added, as their video could not be read or is listed twice:": "영상을 읽을 수 없거나 두 번 나열되어 추가되지 않음:",
     "Not opened: {file}": "열지 못함: {file}",
     "Not saved: {file}": "저장되지 않음: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "예상보다 프레임이 많음",
     "Counting the video's frames ({time} so far)": "영상의 프레임 수를 세는 중 (지금까지 {time})",
     "failed: {metrics}": "실패: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP는 GPU에서만 계산되며 {build}이(가) 사용할 수 있는 GPU를 찾지 못했습니다. Vship 버전을 GPU로 설정하면 계산할 수 있습니다."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP는 GPU에서만 계산되며 {build}이(가) 사용할 수 있는 GPU를 찾지 못했습니다. Vship 버전을 GPU로 설정하면 계산할 수 있습니다.",
+    "Same as system": "시스템과 같게",
+    "Same as system ({language})": "시스템과 같게({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,7 +1962,7 @@
     "{count} resolution test removed: it was the previous reference's.": [
       "해상도 테스트 {count}개를 제거함: 이전 기준 영상의 것이었습니다."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "계산된 항목 없음: 선택한 동영상 {count}개를 기준 영상과 비교할 수 없습니다."
     ],
     "Deleted {count} saved result.": [
@@ -1996,7 +1998,7 @@
     "{count} shown": [
       "{count}개 표시"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count}개 체크됨"
     ],
     "{shown} of {count} shown": [
@@ -2104,7 +2106,7 @@
     "{count} metric each": [
       "각각 지표 {count}개"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "테스트 영상 {count}개 체크됨"
     ],
     "Read {count} saved result into the index.": [

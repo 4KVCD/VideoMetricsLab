@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Exportar {contents} dos vídeos selecionados...",
     "Export for each video": "Exportar para cada vídeo",
     "Export to": "Exportar para",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Exportar: nada está marcado em Configurações > Armazenamento > As exportações incluem",
-    "Exported when ticked in Settings > Storage > Exports include.": "Exportado quando marcado em Configurações > Armazenamento > As exportações incluem.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Exportar: nada está marcado em Configurações > Armazenamento > As exportações incluem",
+    "Exported when checked in Settings > Storage > Exports include.": "Exportado quando marcado em Configurações > Armazenamento > As exportações incluem.",
     "Exports:": "Exportações:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Gráficos e segmentos fracos são exportados para vídeos de teste de uma referência: selecione resultados que a compartilhem.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Nada do que está marcado em Configurações > Armazenamento > As exportações incluem pôde ser exportado.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nCalcular as métricas exige um intervalo dentro dos dois vídeos (Intervalo, em Preparação do vídeo). Comparar vídeos mostra a parte que eles têm em comum.",
     "Probing...": "Analisando...",
     "Failed": "Falhou",
-    "Ticked: calculated on the next run. Untick to skip it.": "Marcada: é calculada na próxima execução. Desmarque para ignorá-la.",
-    "Not selected. Tick to calculate this metric.": "Não selecionada. Marque para calcular esta métrica.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Marcada: é calculada na próxima execução. Desmarque para ignorá-la.",
+    "Not selected. Check to calculate this metric.": "Não selecionada. Marque para calcular esta métrica.",
     "Mean of calculated frame scores.": "Média das pontuações dos quadros calculados.",
     "No metrics selected": "Nenhuma métrica selecionada",
     "Complete": "Completo",
@@ -738,7 +738,7 @@
     "{time} remaining": "faltam {time}",
     "Failed on the last run: {reason}": "Falhou na última execução: {reason}",
     "This metric failed on the last run.": "Esta métrica falhou na última execução.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nSe continuar marcada, é calculada de novo na próxima execução; desmarque para ignorá-la.\nTodos os detalhes estão no log (Configurações > Armazenamento > Arquivos de log).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nSe continuar marcada, é calculada de novo na próxima execução; desmarque para ignorá-la.\nTodos os detalhes estão no log (Configurações > Armazenamento > Arquivos de log).",
     "Finished for the previous source; select it again to load the result.": "Concluído para o original anterior; selecione-o de novo para carregar o resultado.",
     "Finished with the previous settings; change them back to see the result.": "Concluído com as configurações anteriores; volte a elas para ver o resultado.",
     "Canceled": "Cancelado",
@@ -753,7 +753,7 @@
     "export {name}": "exportar {name}",
     "no {metric}": "sem {metric}",
     "{axis_label} (lower is better)": "{axis_label} (menor é melhor)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Não há dados de {label} nas séries visíveis — marque o cabeçalho da coluna {label} antes de executar para vê-los aqui.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Não há dados de {label} nas séries visíveis — marque o cabeçalho da coluna {label} antes de executar para vê-los aqui.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  segundo a partir do quadro {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  quadro {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  quadro {frame:>6}   fora desta execução",
@@ -1187,7 +1187,7 @@
     "Sequence": "Sequência",
     "Sequences: {sequences}, encodes: {encodes}": "Sequências: {sequences}, codificações: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "As curvas de taxa de bits da sequência escolhida na tabela são desenhadas aqui.",
-    "Tick the videos to add.": "Marque os vídeos a adicionar.",
+    "Check the videos to add.": "Marque os vídeos a adicionar.",
     "Warnings: {count}": "Avisos: {count}",
     "a rate not above 0, or a number not finite": "uma taxa não maior que 0, ou um número não finito",
     "bitrate unknown": "taxa de bits desconhecida",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Par de quadros como PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Gráficos: sempre PNG. O botão de salvar de cada tabela, lista e gráfico salva o que mostra, com um clique, na pasta de exportação.",
     "Nothing to save yet: this card shows nothing.": "Ainda não há nada para salvar: este cartão não mostra nada.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Nada para salvar: nenhum formato está marcado em Configurações > Armazenamento > Salvamentos rápidos.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Nada para salvar: nenhum formato está marcado em Configurações > Armazenamento > Salvamentos rápidos.",
     "Quick saves:": "Salvamentos rápidos:",
     "Save {what} in the export folder.": "Salvar {what} na pasta de exportação.",
     "Save {what}, as {formats}, in the export folder.": "Salvar {what}, como {formats}, na pasta de exportação.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "vazio = Documentos",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Segmentos fracos pelas regras que “Segmentos fracos por” do painel Exportar escolhe (o perfil em uso, Configurações > Segmentos fracos, até que outro seja escolhido; após cada execução, sempre esse perfil), nos formatos marcados: os de um vídeo (<video>.vmaf.segments.json) ou os de todos os vídeos em um relatório. Sem condição nas métricas calculadas, é usada a condição com que a aba Piores quadros começa.",
     "Ready": "Pronto",
-    "Ready: no test videos ticked.": "Pronto: nenhum vídeo de teste marcado.",
+    "Ready: no test videos checked.": "Pronto: nenhum vídeo de teste marcado.",
     "Ready: {videos}, {metrics}.": "Pronto: {videos}, {metrics}.",
     "Frame shown": "Quadro exibido",
     "Timeline": "Linha do tempo",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Importados de um arquivo de execução, e não algo que a linha de comando possa comparar de novo:",
     "GPU and CPU scores agree within a few millionths.": "Suas pontuações na GPU coincidem com as da CPU com diferença de poucos milionésimos.",
     "GPU and CPU scores are bit-identical.": "Suas pontuações na GPU são exatamente as da CPU.",
-    "No metrics ticked:": "Nenhuma métrica marcada:",
+    "No metrics checked:": "Nenhuma métrica marcada:",
     "Not added, as their video could not be read or is listed twice:": "Não adicionados, pois o vídeo deles não pôde ser lido ou aparece duas vezes:",
     "Not opened: {file}": "Não aberto: {file}",
     "Not saved: {file}": "Não salvo: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Mais quadros do que o esperado",
     "Counting the video's frames ({time} so far)": "Contando os quadros do vídeo ({time} até agora)",
     "failed: {metrics}": "com falha: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP é calculado apenas na GPU, e não foi encontrada GPU que {build} possa usar; com a versão do Vship definida como GPU, ele pode ser calculado."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP é calculado apenas na GPU, e não foi encontrada GPU que {build} possa usar; com a versão do Vship definida como GPU, ele pode ser calculado.",
+    "Same as system": "Igual ao sistema",
+    "Same as system ({language})": "Igual ao sistema ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1978,7 +1980,7 @@
       "{count} teste de resolução removido: era da referência anterior.",
       "{count} testes de resolução removidos: eram da referência anterior."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Nada calculado: {count} vídeo marcado não pode ser comparado com a referência.",
       "Nada calculado: {count} vídeos marcados não podem ser comparados com a referência."
     ],
@@ -2026,7 +2028,7 @@
       "{count} exibida",
       "{count} exibidas"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} marcada",
       "{count} marcadas"
     ],
@@ -2170,7 +2172,7 @@
       "{count} métrica cada",
       "{count} métricas cada"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} vídeo de teste marcado",
       "{count} vídeos de teste marcados"
     ],

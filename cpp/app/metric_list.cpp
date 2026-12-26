@@ -305,7 +305,7 @@ void MetricList::refresh() {
             head += QStringLiteral(" · ") +
                     (place_ == Place::panel
                          ? app::ntr("{count} shown", "{count} shown", ticked_here)
-                         : app::ntr("{count} ticked", "{count} ticked", ticked_here));
+                         : app::ntr("{count} checked", "{count} checked", ticked_here));
         }
         fold_->setText(head);
     }

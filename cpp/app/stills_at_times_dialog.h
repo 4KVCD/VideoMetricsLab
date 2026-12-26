@@ -42,11 +42,14 @@ private:
 
     FrameComparePanel& panel_;
     QPlainTextEdit* times_ = nullptr;
+    QPushButton* load_ = nullptr;
     QComboBox* size_ = nullptr;
     QLineEdit* folder_ = nullptr;
+    QPushButton* browse_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* save_ = nullptr;
     QPushButton* close_ = nullptr;
+    QString saving_folder_;      // Snapshot of folder_ when save() started
     bool saving_ = false;
     bool started_here_ = false;  // True while tracking a save started by this dialog
     bool told_ = false;          // True once still_saved or still_failed wrote the outcome to status_

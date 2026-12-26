@@ -113,16 +113,23 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     form->addRow(QString(), hdr_check);
 
     auto* buttons = new QDialogButtonBox;
+    QPushButton* primary = nullptr;
     if (own_preset_ && !new_preset) {
         QPushButton* save = buttons->addButton(app::tr("Save preset"), QDialogButtonBox::AcceptRole);
         save->setToolTip(app::tr("Save these values (and the name above) as your preset \"{own_preset}\".",
                                  {{"own_preset", QString::fromStdString(*own_preset_)}}));
         connect(save, &QPushButton::clicked, this, [this] { finish("save"); });
+        primary = save;
     }
     QPushButton* save_new = buttons->addButton(app::tr("Save as new preset"), QDialogButtonBox::AcceptRole);
     save_new->setToolTip(app::tr("Saves these display settings as a new custom preset and makes it the default for "
                                  "newly added videos."));
     connect(save_new, &QPushButton::clicked, this, [this] { finish("save_new"); });
+    if (primary == nullptr) {
+        primary = save_new;
+    }
+    theme::set_role(primary, "primary");
+    primary->setDefault(true);
     if (!new_preset) {
         QPushButton* apply = buttons->addButton(app::tr("Apply without saving"), QDialogButtonBox::AcceptRole);
         apply->setToolTip(app::tr("Use this display for the selected videos without saving a preset."));

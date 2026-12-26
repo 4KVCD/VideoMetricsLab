@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "تصدير {contents} للفيديوهات المحددة...",
     "Export for each video": "التصدير لكل فيديو",
     "Export to": "التصدير إلى",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "تصدير: لا شيء محدد في الإعدادات > التخزين > يشمل التصدير",
-    "Exported when ticked in Settings > Storage > Exports include.": "يُصدَّر عند تحديده في الإعدادات > التخزين > يشمل التصدير.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "تصدير: لا شيء محدد في الإعدادات > التخزين > يشمل التصدير",
+    "Exported when checked in Settings > Storage > Exports include.": "يُصدَّر عند تحديده في الإعدادات > التخزين > يشمل التصدير.",
     "Exports:": "التصدير:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "تُصدَّر الرسوم البيانية والمقاطع الضعيفة لفيديوهات اختبار مرجع واحد: حدد نتائج تشترك فيه.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "لم يمكن تصدير أي شيء مما حُدِّد في الإعدادات > التخزين > يشمل التصدير.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nيتطلب حساب المقاييس نطاقًا داخل كلا الفيديوهين (النطاق، ضمن تحضير الفيديو). يعرض مقارنة الفيديو الجزء المشترك بينهما.",
     "Probing...": "جارٍ الفحص...",
     "Failed": "فشل",
-    "Ticked: calculated on the next run. Untick to skip it.": "محدد: يُحسب في التشغيل التالي. ألغِ التحديد لتخطيه.",
-    "Not selected. Tick to calculate this metric.": "غير محدد. حدّده لحساب هذا المقياس.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "محدد: يُحسب في التشغيل التالي. ألغِ التحديد لتخطيه.",
+    "Not selected. Check to calculate this metric.": "غير محدد. حدّده لحساب هذا المقياس.",
     "Mean of calculated frame scores.": "متوسط درجات الإطارات المحسوبة.",
     "No metrics selected": "لم تُحدَّد مقاييس",
     "Complete": "مكتمل",
@@ -738,7 +738,7 @@
     "{time} remaining": "متبقٍّ {time}",
     "Failed on the last run: {reason}": "فشل في آخر تشغيل: {reason}",
     "This metric failed on the last run.": "فشل هذا المقياس في آخر تشغيل.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nإذا بقي محددًا فسيُحسب من جديد في التشغيل التالي؛ ألغِ التحديد لتخطيه.\nالتفاصيل الكاملة في السجل (الإعدادات > التخزين > ملفات السجل).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nإذا بقي محددًا فسيُحسب من جديد في التشغيل التالي؛ ألغِ التحديد لتخطيه.\nالتفاصيل الكاملة في السجل (الإعدادات > التخزين > ملفات السجل).",
     "Finished for the previous source; select it again to load the result.": "اكتمل للمصدر السابق؛ اختره من جديد لتحميل النتيجة.",
     "Finished with the previous settings; change them back to see the result.": "اكتمل بالإعدادات السابقة؛ أعِدها لرؤية النتيجة.",
     "Canceled": "أُلغي",
@@ -753,7 +753,7 @@
     "export {name}": "تصدير {name}",
     "no {metric}": "بلا {metric}",
     "{axis_label} (lower is better)": "{axis_label} (الأقل أفضل)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "لا بيانات {label} بين السلاسل الظاهرة — حدّد رأس عمود {label} قبل التشغيل لرؤيتها هنا.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "لا بيانات {label} بين السلاسل الظاهرة — حدّد رأس عمود {label} قبل التشغيل لرؤيتها هنا.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  ثانية من الإطار {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  الإطار {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  الإطار {frame:>6}   ليس في هذا التشغيل",
@@ -1187,7 +1187,7 @@
     "Sequence": "التسلسل",
     "Sequences: {sequences}, encodes: {encodes}": "التسلسلات: {sequences}، الترميزات: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "تُرسم هنا منحنيات معدل البت للتسلسل المختار في الجدول.",
-    "Tick the videos to add.": "حدّد مقاطع الفيديو المراد إضافتها.",
+    "Check the videos to add.": "حدّد مقاطع الفيديو المراد إضافتها.",
     "Warnings: {count}": "التحذيرات: {count}",
     "a rate not above 0, or a number not finite": "معدل لا يزيد على 0، أو عدد غير منتهٍ",
     "bitrate unknown": "معدل البت غير معروف",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "زوج الإطارات بصيغة PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "الرسوم البيانية: دائمًا بصيغة PNG. زر الحفظ في كل جدول وقائمة ورسم يحفظ ما يعرضه بنقرة واحدة في مجلد التصدير.",
     "Nothing to save yet: this card shows nothing.": "لا شيء للحفظ بعد: هذه البطاقة لا تعرض شيئًا.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "لا شيء للحفظ: لم تُحدَّد أي صيغة في الإعدادات > التخزين > الحفظ السريع.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "لا شيء للحفظ: لم تُحدَّد أي صيغة في الإعدادات > التخزين > الحفظ السريع.",
     "Quick saves:": "الحفظ السريع:",
     "Save {what} in the export folder.": "حفظ {what} في مجلد التصدير.",
     "Save {what}, as {formats}, in the export folder.": "حفظ {what} بصيغة {formats} في مجلد التصدير.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "فارغ = المستندات",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "المقاطع الضعيفة حسب القواعد التي يختارها «المقاطع الضعيفة حسب» في لوحة التصدير (الملف الشخصي المستخدم، الإعدادات > المقاطع الضعيفة، حتى يُختار غيره؛ وبعد كل تشغيل دائمًا ذلك الملف الشخصي)، بالصيغ المحددة: مقاطع فيديو واحد (<video>.vmaf.segments.json) أو مقاطع كل مقاطع الفيديو في تقرير واحد. إن لم يكن هناك شرط على المقاييس المحسوبة، يُؤخذ الشرط الذي يبدأ منه تبويب «أسوأ الإطارات».",
     "Ready": "جاهز",
-    "Ready: no test videos ticked.": "جاهز: لا توجد فيديوهات اختبار محددة.",
+    "Ready: no test videos checked.": "جاهز: لا توجد فيديوهات اختبار محددة.",
     "Ready: {videos}, {metrics}.": "جاهز: {videos}، {metrics}.",
     "Frame shown": "الإطار المعروض",
     "Timeline": "المخطط الزمني",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "مستوردة من ملف تشغيل، وليست شيئًا يستطيع سطر الأوامر مقارنته من جديد:",
     "GPU and CPU scores agree within a few millionths.": "تتطابق درجاته على GPU مع درجات CPU في حدود بضعة أجزاء من المليون.",
     "GPU and CPU scores are bit-identical.": "درجاته على GPU هي درجات CPU تمامًا.",
-    "No metrics ticked:": "لا مقاييس محددة:",
+    "No metrics checked:": "لا مقاييس محددة:",
     "Not added, as their video could not be read or is listed twice:": "لم تُضف، لأن الفيديو الخاص بها تعذّرت قراءته أو مُدرج مرتين:",
     "Not opened: {file}": "لم يُفتح: {file}",
     "Not saved: {file}": "لم يُحفظ: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "إطارات أكثر من المتوقع",
     "Counting the video's frames ({time} so far)": "جارٍ عدّ إطارات الفيديو ({time} حتى الآن)",
     "failed: {metrics}": "فشل: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "يُحسب CVVDP على GPU فقط، ولم يُعثر على GPU يمكن لـ {build} استخدامه؛ يمكن حسابه عند ضبط إصدار Vship على GPU."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "يُحسب CVVDP على GPU فقط، ولم يُعثر على GPU يمكن لـ {build} استخدامه؛ يمكن حسابه عند ضبط إصدار Vship على GPU.",
+    "Same as system": "مثل النظام",
+    "Same as system ({language})": "مثل النظام ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2050,7 +2052,7 @@
       "أزيل {count} اختبار دقة: كانت للمرجع السابق.",
       "أزيل {count} اختبار دقة: كانت للمرجع السابق."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "لم يُحسب شيء: لا يمكن مقارنة {count} فيديو محدد بالمرجع.",
       "لم يُحسب شيء: لا يمكن مقارنة {count} فيديو محدد بالمرجع.",
       "لم يُحسب شيء: لا يمكن مقارنة {count} فيديو محدد بالمرجع.",
@@ -2146,7 +2148,7 @@
       "الظاهرة: {count}",
       "الظاهرة: {count}"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "المحددة: {count}",
       "المحددة: {count}",
       "المحددة: {count}",
@@ -2434,7 +2436,7 @@
       "{count} مقياسًا لكل فيديو",
       "{count} مقياس لكل فيديو"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} فيديو اختبار محدد",
       "{count} فيديو اختبار محدد",
       "{count} فيديوا اختبار محددان",

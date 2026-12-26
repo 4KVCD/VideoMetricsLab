@@ -776,8 +776,10 @@ void WorstFramesTab::choose_video(int index) {
         wanted_ = chosen_;
     }
     keys_ = metric_keys(*video.result);
-    // Reserve height for all metric lines so Details does not jump during hover.
-    details_->setMinimumHeight(static_cast<int>(keys_.size() + 5) * details_->fontMetrics().lineSpacing());
+    // Reserve height for metric lines so Details does not jump during hover,
+    // capped so scoring many metrics does not crush the controls above.
+    const int reserved = static_cast<int>(keys_.size() + 5) * details_->fontMetrics().lineSpacing();
+    details_->setMinimumHeight(std::min(reserved, theme::scaled(220)));
     // Pick preferred metric if present, else keep current metric, else first available.
     const std::string previous = metric_ != nullptr ? std::string(metric_->key) : std::string();
     const std::string key = has_metric(preferred_) ? preferred_

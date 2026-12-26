@@ -51,7 +51,7 @@ QString formats_text(const std::vector<std::string>& formats) {
 }
 
 QString no_format_text() {
-    return app::tr("Nothing to save: no format is ticked in Settings > Storage > Quick saves.");
+    return app::tr("Nothing to save: no format is checked in Settings > Storage > Quick saves.");
 }
 
 QString nothing_shown_text() { return app::tr("Nothing to save yet: this card shows nothing."); }

@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "ส่งออก{contents}ของวิดีโอที่เลือก...",
     "Export for each video": "ส่งออกสำหรับแต่ละวิดีโอ",
     "Export to": "ส่งออกไปยัง",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "ส่งออก: ไม่มีรายการที่ทำเครื่องหมายใน การตั้งค่า > ที่จัดเก็บ > การส่งออกรวม",
-    "Exported when ticked in Settings > Storage > Exports include.": "ส่งออกเมื่อทำเครื่องหมายใน การตั้งค่า > ที่จัดเก็บ > การส่งออกรวม",
+    "Export: nothing is checked in Settings > Storage > Exports include": "ส่งออก: ไม่มีรายการที่ทำเครื่องหมายใน การตั้งค่า > ที่จัดเก็บ > การส่งออกรวม",
+    "Exported when checked in Settings > Storage > Exports include.": "ส่งออกเมื่อทำเครื่องหมายใน การตั้งค่า > ที่จัดเก็บ > การส่งออกรวม",
     "Exports:": "การส่งออก:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "กราฟและช่วงที่อ่อนจะส่งออกสำหรับวิดีโอทดสอบของต้นฉบับอ้างอิงเดียว: เลือกผลลัพธ์ที่ใช้ต้นฉบับเดียวกัน",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "ไม่มีสิ่งที่ทำเครื่องหมายใน การตั้งค่า > ที่จัดเก็บ > การส่งออกรวม ที่ส่งออกได้",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nการคำนวณเมตริกต้องใช้ช่วงที่อยู่ภายในวิดีโอทั้งสอง (ช่วง ใต้ การเตรียมวิดีโอ) เปรียบเทียบวิดีโอ จะแสดงส่วนที่ทั้งสองมีร่วมกัน",
     "Probing...": "กำลังตรวจสอบ...",
     "Failed": "ล้มเหลว",
-    "Ticked: calculated on the next run. Untick to skip it.": "ทำเครื่องหมายแล้ว: จะคำนวณในการรันครั้งถัดไป ยกเลิกเครื่องหมายเพื่อข้าม",
-    "Not selected. Tick to calculate this metric.": "ไม่ได้ทำเครื่องหมาย ทำเครื่องหมายเพื่อคำนวณเมตริกนี้",
+    "Checked: calculated on the next run. Uncheck to skip it.": "ทำเครื่องหมายแล้ว: จะคำนวณในการรันครั้งถัดไป ยกเลิกเครื่องหมายเพื่อข้าม",
+    "Not selected. Check to calculate this metric.": "ไม่ได้ทำเครื่องหมาย ทำเครื่องหมายเพื่อคำนวณเมตริกนี้",
     "Mean of calculated frame scores.": "ค่าเฉลี่ยคะแนนของเฟรมที่คำนวณ",
     "No metrics selected": "ไม่ได้เลือกเมตริก",
     "Complete": "เสร็จสิ้น",
@@ -738,7 +738,7 @@
     "{time} remaining": "เหลือ {time}",
     "Failed on the last run: {reason}": "ล้มเหลวในการรันครั้งล่าสุด: {reason}",
     "This metric failed on the last run.": "เมตริกนี้ล้มเหลวในการรันครั้งล่าสุด",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nหากยังทำเครื่องหมายไว้ จะคำนวณอีกครั้งในการรันครั้งถัดไป ยกเลิกเครื่องหมายเพื่อข้าม\nรายละเอียดทั้งหมดอยู่ในล็อก (การตั้งค่า > ที่จัดเก็บ > ไฟล์ล็อก)",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nหากยังทำเครื่องหมายไว้ จะคำนวณอีกครั้งในการรันครั้งถัดไป ยกเลิกเครื่องหมายเพื่อข้าม\nรายละเอียดทั้งหมดอยู่ในล็อก (การตั้งค่า > ที่จัดเก็บ > ไฟล์ล็อก)",
     "Finished for the previous source; select it again to load the result.": "เสร็จแล้วสำหรับต้นฉบับก่อนหน้า เลือกต้นฉบับนั้นอีกครั้งเพื่อโหลดผลลัพธ์",
     "Finished with the previous settings; change them back to see the result.": "เสร็จแล้วด้วยการตั้งค่าก่อนหน้า ตั้งค่ากลับเพื่อดูผลลัพธ์",
     "Canceled": "ยกเลิกแล้ว",
@@ -753,7 +753,7 @@
     "export {name}": "ส่งออก {name}",
     "no {metric}": "ไม่มี {metric}",
     "{axis_label} (lower is better)": "{axis_label} (ยิ่งต่ำยิ่งดี)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "ไม่มีข้อมูล {label} ในชุดข้อมูลที่แสดง — ทำเครื่องหมายหัวคอลัมน์ {label} ก่อนรันเพื่อดูที่นี่",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "ไม่มีข้อมูล {label} ในชุดข้อมูลที่แสดง — ทำเครื่องหมายหัวคอลัมน์ {label} ก่อนรันเพื่อดูที่นี่",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  วินาทีจากเฟรม {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  เฟรม {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  เฟรม {frame:>6}   ไม่มีในการรันนี้",
@@ -1187,7 +1187,7 @@
     "Sequence": "ซีเควนซ์",
     "Sequences: {sequences}, encodes: {encodes}": "ซีเควนซ์: {sequences}, การเข้ารหัส: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "เส้นโค้งบิตเรตของซีเควนซ์ที่เลือกในตารางจะแสดงที่นี่",
-    "Tick the videos to add.": "ทำเครื่องหมายวิดีโอที่จะเพิ่ม",
+    "Check the videos to add.": "ทำเครื่องหมายวิดีโอที่จะเพิ่ม",
     "Warnings: {count}": "คำเตือน: {count}",
     "a rate not above 0, or a number not finite": "บิตเรตไม่เกิน 0 หรือตัวเลขที่ไม่ใช่ค่าจำกัด",
     "bitrate unknown": "ไม่ทราบบิตเรต",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "คู่เฟรมเป็น PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "กราฟ: เป็น PNG เสมอ ปุ่มบันทึกของแต่ละตาราง รายการ และกราฟ จะบันทึกสิ่งที่แสดงด้วยการคลิกครั้งเดียวลงในโฟลเดอร์ส่งออก",
     "Nothing to save yet: this card shows nothing.": "ยังไม่มีอะไรให้บันทึก: การ์ดนี้ยังไม่แสดงอะไร",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "ไม่มีอะไรให้บันทึก: ไม่ได้ทำเครื่องหมายรูปแบบใดใน การตั้งค่า > ที่จัดเก็บ > บันทึกด่วน",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "ไม่มีอะไรให้บันทึก: ไม่ได้ทำเครื่องหมายรูปแบบใดใน การตั้งค่า > ที่จัดเก็บ > บันทึกด่วน",
     "Quick saves:": "บันทึกด่วน:",
     "Save {what} in the export folder.": "บันทึก{what}ในโฟลเดอร์ส่งออก",
     "Save {what}, as {formats}, in the export folder.": "บันทึก{what} เป็น {formats} ในโฟลเดอร์ส่งออก",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "ว่าง = เอกสาร",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "ช่วงอ่อนตามกฎที่ “ช่วงอ่อนตาม” ในแผงส่งออกเลือก (โปรไฟล์ที่ใช้อยู่ การตั้งค่า > ช่วงอ่อน จนกว่าจะเลือกอันอื่น หลังการรันแต่ละครั้งใช้โปรไฟล์นั้นเสมอ) ในรูปแบบที่ทำเครื่องหมาย: ของวิดีโอหนึ่ง (<video>.vmaf.segments.json) หรือของทุกวิดีโอในรายงานเดียว หากไม่มีเงื่อนไขสำหรับเมตริกที่คำนวณแล้ว จะใช้เงื่อนไขเริ่มต้นของแท็บ เฟรมที่แย่ที่สุด",
     "Ready": "พร้อม",
-    "Ready: no test videos ticked.": "พร้อม: ไม่มีวิดีโอทดสอบที่ทำเครื่องหมาย",
+    "Ready: no test videos checked.": "พร้อม: ไม่มีวิดีโอทดสอบที่ทำเครื่องหมาย",
     "Ready: {videos}, {metrics}.": "พร้อม: {videos}, {metrics}",
     "Frame shown": "เฟรมที่แสดง",
     "Timeline": "ไทม์ไลน์",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "นำเข้าจากไฟล์ผลการรัน และไม่ใช่สิ่งที่บรรทัดคำสั่งเปรียบเทียบซ้ำได้:",
     "GPU and CPU scores agree within a few millionths.": "คะแนนบน GPU ตรงกับของ CPU ภายในไม่กี่ส่วนในล้าน",
     "GPU and CPU scores are bit-identical.": "คะแนนบน GPU ตรงกับของ CPU ทุกประการ",
-    "No metrics ticked:": "ไม่ได้ทำเครื่องหมายเมตริกใด:",
+    "No metrics checked:": "ไม่ได้ทำเครื่องหมายเมตริกใด:",
     "Not added, as their video could not be read or is listed twice:": "ไม่ได้เพิ่ม เพราะอ่านวิดีโอของรายการเหล่านี้ไม่ได้หรือมีซ้ำสองครั้ง:",
     "Not opened: {file}": "ไม่ได้เปิด: {file}",
     "Not saved: {file}": "ไม่ได้บันทึก: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "มีเฟรมมากกว่าที่คาดไว้",
     "Counting the video's frames ({time} so far)": "กำลังนับเฟรมของวิดีโอ (ผ่านไป {time})",
     "failed: {metrics}": "ล้มเหลว: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP คำนวณบน GPU เท่านั้น และไม่พบ GPU ที่ {build} ใช้ได้ หากตั้งเวอร์ชัน Vship เป็น GPU จะคำนวณได้"
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP คำนวณบน GPU เท่านั้น และไม่พบ GPU ที่ {build} ใช้ได้ หากตั้งเวอร์ชัน Vship เป็น GPU จะคำนวณได้",
+    "Same as system": "เหมือนระบบ",
+    "Same as system ({language})": "เหมือนระบบ ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,7 +1962,7 @@
     "{count} resolution test removed: it was the previous reference's.": [
       "นำการทดสอบความละเอียด {count} รายการออก: เป็นของต้นฉบับก่อนหน้า"
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "ไม่ได้คำนวณ: วิดีโอที่เลือก {count} รายการเปรียบเทียบกับต้นฉบับไม่ได้"
     ],
     "Deleted {count} saved result.": [
@@ -1996,7 +1998,7 @@
     "{count} shown": [
       "แสดง {count}"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "ทำเครื่องหมาย {count}"
     ],
     "{shown} of {count} shown": [
@@ -2104,7 +2106,7 @@
     "{count} metric each": [
       "ตัวชี้วัด {count} รายการต่อวิดีโอ"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "ทำเครื่องหมายวิดีโอทดสอบ {count} รายการ"
     ],
     "Read {count} saved result into the index.": [

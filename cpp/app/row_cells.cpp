@@ -280,11 +280,11 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
             look.tooltip = (reason.isEmpty()
                                 ? app::tr("This metric failed on the last run.")
                                 : app::tr("Failed on the last run: {reason}", {{"reason", tr_message(reason)}})) +
-                           app::tr("\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe "
+                           app::tr("\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe "
                                    "full details are in the log (Settings > Storage > Log files).");
         } else {
-            look.tooltip = look.ticked ? app::tr("Ticked: calculated on the next run. Untick to skip it.")
-                                       : app::tr("Not selected. Tick to calculate this metric.");
+            look.tooltip = look.ticked ? app::tr("Checked: calculated on the next run. Uncheck to skip it.")
+                                       : app::tr("Not selected. Check to calculate this metric.");
         }
         if (std::string_view(metric.key) == "cvvdp") {
             look.tooltip += cvvdp_elsewhere;

@@ -627,13 +627,26 @@ ChartColours contrast_chart_colours(const SystemColours& system) {
     return {system.window, system.window_text, system.window_text, grid, system.window_text, system.link, range};
 }
 
+#ifdef _WIN32
+QString same_as_os() { return app::tr("Same as Windows"); }
+QString same_as_os_language(const QString& language) {
+    return app::tr("Same as Windows ({language})", {{"language", language}});
+}
+#elif defined(__APPLE__)
+QString same_as_os() { return app::tr("Same as macOS"); }
+QString same_as_os_language(const QString& language) {
+    return app::tr("Same as macOS ({language})", {{"language", language}});
+}
+#else
+QString same_as_os() { return app::tr("Same as system"); }
+QString same_as_os_language(const QString& language) {
+    return app::tr("Same as system ({language})", {{"language", language}});
+}
+#endif
+
 std::vector<std::pair<QString, QString>> theme_choices() {
     return {
-#ifdef __APPLE__
-        {app::tr("Same as macOS"), ""},
-#else
-        {app::tr("Same as Windows"), ""},
-#endif
+        {same_as_os(), ""},
         {app::tr("Light"), "light"},
         {app::tr("Dark"), "dark"},
     };

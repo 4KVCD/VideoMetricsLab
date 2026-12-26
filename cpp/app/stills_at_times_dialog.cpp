@@ -49,10 +49,10 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     times_->setMinimumSize(theme::scaled(420), theme::scaled(140));
     outer->addWidget(times_, 1);
     auto* load_row = new QHBoxLayout;
-    auto* load = new QPushButton(app::tr("Load from file..."));
-    load->setObjectName(QStringLiteral("stillsLoad"));
-    load->setToolTip(app::tr("Adds the times in a text file: one per line, or separated by commas."));
-    connect(load, &QPushButton::clicked, this, [this, &host] {
+    load_ = new QPushButton(app::tr("Load from file..."));
+    load_->setObjectName(QStringLiteral("stillsLoad"));
+    load_->setToolTip(app::tr("Adds the times in a text file: one per line, or separated by commas."));
+    connect(load_, &QPushButton::clicked, this, [this, &host] {
         const QString path = host.choose_times_file();
         if (path.isEmpty()) {
             return;
@@ -79,7 +79,7 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
         const QString before = times_->toPlainText().trimmed();
         times_->setPlainText(before.isEmpty() ? text : before + QStringLiteral("\n") + text);
     });
-    load_row->addWidget(load);
+    load_row->addWidget(load_);
     load_row->addStretch(1);
     outer->addLayout(load_row);
 
@@ -100,14 +100,14 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     folder_->setObjectName(QStringLiteral("stillsFolder"));
     folder_->setAccessibleName(app::tr("Folder"));
     folder_row->addWidget(folder_, 1);
-    auto* browse = new QPushButton(app::tr("Browse..."));
-    connect(browse, &QPushButton::clicked, this, [this, &host] {
+    browse_ = new QPushButton(app::tr("Browse..."));
+    connect(browse_, &QPushButton::clicked, this, [this, &host] {
         const QString chosen = host.choose_folder();
         if (!chosen.isEmpty()) {
             folder_->setText(QDir::toNativeSeparators(chosen));
         }
     });
-    folder_row->addWidget(browse);
+    folder_row->addWidget(browse_);
     form->addRow(app::tr("Folder:"), folder_row);
     outer->addLayout(form);
 
@@ -150,7 +150,7 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
         if (started_here_) {
             told_ = true;
             status_->setText(ntr("Saved {count} file in {folder}.", "Saved {count} files in {folder}.",
-                                 files.size(), {{"folder", folder_->text()}}));
+                                 files.size(), {{"folder", saving_folder_}}));
         }
     });
     connect(&panel_, &FrameComparePanel::still_failed, this, [this](const QString& error) {
@@ -232,6 +232,7 @@ void StillsAtTimesDialog::save() {
         status_->setText(app::tr("Stills are being saved already: wait for them, then save these."));
         return;
     }
+    saving_folder_ = folder_->text();
     started_here_ = true;
     told_ = false;
     set_saving(true);
@@ -250,8 +251,10 @@ void StillsAtTimesDialog::set_saving(bool saving) {
     saving_ = saving;
     save_->setEnabled(!saving);
     times_->setReadOnly(saving);
+    load_->setEnabled(!saving);
     size_->setEnabled(!saving);
     folder_->setReadOnly(saving);
+    browse_->setEnabled(!saving);
     close_->setText(saving ? app::tr("Stop") : app::tr("Close"));
 }
 

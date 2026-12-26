@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "A kijelölt videók {contents} exportálása...",
     "Export for each video": "Exportálás minden videóhoz",
     "Export to": "Exportálás ide",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Exportálás: itt semmi sincs bejelölve: Beállítások > Tárolás > Az exportálás tartalma",
-    "Exported when ticked in Settings > Storage > Exports include.": "Exportálódik, ha be van jelölve itt: Beállítások > Tárolás > Az exportálás tartalma.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Exportálás: itt semmi sincs bejelölve: Beállítások > Tárolás > Az exportálás tartalma",
+    "Exported when checked in Settings > Storage > Exports include.": "Exportálódik, ha be van jelölve itt: Beállítások > Tárolás > Az exportálás tartalma.",
     "Exports:": "Exportálás:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "A grafikonok és a gyenge szakaszok egy referencia tesztvideóihoz exportálhatók: jelöljön ki olyan eredményeket, amelyek közösek benne.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "A(z) Beállítások > Tárolás > Az exportálás tartalma alatt bejelöltek közül semmit sem lehetett exportálni.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nA metrikák számításához mindkét videón belüli tartomány kell (Tartomány, a(z) Videó előkészítése alatt). A(z) Videó-összehasonlítás a közös részüket mutatja.",
     "Probing...": "Ellenőrzés...",
     "Failed": "Sikertelen",
-    "Ticked: calculated on the next run. Untick to skip it.": "Bejelölve: a következő futtatáskor számolódik. Törölje a jelölést a kihagyáshoz.",
-    "Not selected. Tick to calculate this metric.": "Nincs bejelölve. Jelölje be a metrika számításához.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Bejelölve: a következő futtatáskor számolódik. Törölje a jelölést a kihagyáshoz.",
+    "Not selected. Check to calculate this metric.": "Nincs bejelölve. Jelölje be a metrika számításához.",
     "Mean of calculated frame scores.": "A számított képkockák pontszámainak átlaga.",
     "No metrics selected": "Nincs kiválasztott metrika",
     "Complete": "Kész",
@@ -738,7 +738,7 @@
     "{time} remaining": "hátra: {time}",
     "Failed on the last run: {reason}": "Sikertelen a legutóbbi futtatáskor: {reason}",
     "This metric failed on the last run.": "Ez a metrika a legutóbbi futtatáskor sikertelen volt.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nHa bejelölve marad, a következő futtatáskor újra számolódik; törölje a jelölést a kihagyáshoz.\nA teljes részletek a naplóban (Beállítások > Tárolás > Naplófájlok).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nHa bejelölve marad, a következő futtatáskor újra számolódik; törölje a jelölést a kihagyáshoz.\nA teljes részletek a naplóban (Beállítások > Tárolás > Naplófájlok).",
     "Finished for the previous source; select it again to load the result.": "Kész az előző forráshoz; válassza ki újra az eredmény betöltéséhez.",
     "Finished with the previous settings; change them back to see the result.": "Kész az előző beállításokkal; állítsa vissza őket az eredmény megtekintéséhez.",
     "Canceled": "Megszakítva",
@@ -753,7 +753,7 @@
     "export {name}": "{name} exportálása",
     "no {metric}": "nincs {metric}",
     "{axis_label} (lower is better)": "{axis_label} (a kisebb a jobb)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "A látható sorozatok között nincs {label}-adat — futtatás előtt jelölje be a(z) {label} oszlop fejlécét, hogy itt lássa.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "A látható sorozatok között nincs {label}-adat — futtatás előtt jelölje be a(z) {label} oszlop fejlécét, hogy itt lássa.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  másodperc, képkockától: {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  képkocka {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  képkocka {frame:>6}   nincs ebben a futtatásban",
@@ -1187,7 +1187,7 @@
     "Sequence": "Szekvencia",
     "Sequences: {sequences}, encodes: {encodes}": "Szekvenciák: {sequences}, kódolások: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Itt jelennek meg a táblázatban kiválasztott szekvencia bitrátagörbéi.",
-    "Tick the videos to add.": "Jelölje be a hozzáadandó videókat.",
+    "Check the videos to add.": "Jelölje be a hozzáadandó videókat.",
     "Warnings: {count}": "Figyelmeztetések: {count}",
     "a rate not above 0, or a number not finite": "0-nál nem nagyobb bitráta vagy nem véges szám",
     "bitrate unknown": "ismeretlen bitráta",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Képpár PNG-ként...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Grafikonok: mindig PNG. Minden táblázat, lista és grafikon mentés gombja egy kattintással az exportmappába menti, amit mutat.",
     "Nothing to save yet: this card shows nothing.": "Még nincs mit menteni: ez a kártya nem mutat semmit.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Nincs mit menteni: a Beállítások > Tárolás > Gyors mentés alatt nincs bejelölve formátum.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Nincs mit menteni: a Beállítások > Tárolás > Gyors mentés alatt nincs bejelölve formátum.",
     "Quick saves:": "Gyors mentés:",
     "Save {what} in the export folder.": "{what} mentése az exportmappába.",
     "Save {what}, as {formats}, in the export folder.": "{what} mentése {formats} formátumban az exportmappába.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "üres = Dokumentumok",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Gyenge szakaszok az Exportálás panel „Gyenge szakaszok szerint” választása szerint (a használt profil, Beállítások > Gyenge szakaszok, amíg mást nem választ; minden futás után mindig ez a profil), a bejelölt formátumokban: egy videóé (<video>.vmaf.segments.json), vagy minden videóé egy jelentésben. Ha a kiszámolt metrikákra nincs feltétel, a Legrosszabb képkockák lap kezdő feltétele lesz használva.",
     "Ready": "Készen áll",
-    "Ready: no test videos ticked.": "Készen áll: nincs bejelölt tesztvideó.",
+    "Ready: no test videos checked.": "Készen áll: nincs bejelölt tesztvideó.",
     "Ready: {videos}, {metrics}.": "Készen áll: {videos}, {metrics}.",
     "Frame shown": "Megjelenített képkocka",
     "Timeline": "Idővonal",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Futtatási fájlból importálva, és nem olyasmi, amit a parancssor újra össze tud hasonlítani:",
     "GPU and CPU scores agree within a few millionths.": "A GPU-n kapott pontszámai néhány milliomodnyi pontossággal egyeznek a CPU-éival.",
     "GPU and CPU scores are bit-identical.": "A GPU-n kapott pontszámai pontosan a CPU-éi.",
-    "No metrics ticked:": "Nincs bejelölt metrika:",
+    "No metrics checked:": "Nincs bejelölt metrika:",
     "Not added, as their video could not be read or is listed twice:": "Nincs hozzáadva, mert a videójuk nem olvasható, vagy kétszer szerepel:",
     "Not opened: {file}": "Nincs megnyitva: {file}",
     "Not saved: {file}": "Nincs mentve: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "A vártnál több képkocka",
     "Counting the video's frames ({time} so far)": "A videó képkockáinak számlálása (eddig {time})",
     "failed: {metrics}": "sikertelen: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "A CVVDP csak GPU-n számolható, és nem található olyan GPU, amelyet a(z) {build} használhat; ha a Vship verziója GPU-ra van állítva, kiszámolható."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "A CVVDP csak GPU-n számolható, és nem található olyan GPU, amelyet a(z) {build} használhat; ha a Vship verziója GPU-ra van állítva, kiszámolható.",
+    "Same as system": "Mint a rendszer",
+    "Same as system ({language})": "Mint a rendszer ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1978,7 +1980,7 @@
       "{count} felbontásteszt eltávolítva: az előző referenciáé volt.",
       "{count} felbontásteszt eltávolítva: az előző referenciáéi voltak."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Nincs számítás: {count} bejelölt videó nem hasonlítható össze a referenciával.",
       "Nincs számítás: {count} bejelölt videó nem hasonlítható össze a referenciával."
     ],
@@ -2026,7 +2028,7 @@
       "{count} látható",
       "{count} látható"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} bejelölve",
       "{count} bejelölve"
     ],
@@ -2170,7 +2172,7 @@
       "videónként {count} metrika",
       "videónként {count} metrika"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} bejelölt tesztvideó",
       "{count} bejelölt tesztvideó"
     ],

@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Экспортировать {contents} выбранных видео...",
     "Export for each video": "Экспорт для каждого видео",
     "Export to": "Экспорт в",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Экспорт: в Настройки > Хранение > Экспорт включает ничего не отмечено",
-    "Exported when ticked in Settings > Storage > Exports include.": "Экспортируется, если отмечено в Настройки > Хранение > Экспорт включает.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Экспорт: в Настройки > Хранение > Экспорт включает ничего не отмечено",
+    "Exported when checked in Settings > Storage > Exports include.": "Экспортируется, если отмечено в Настройки > Хранение > Экспорт включает.",
     "Exports:": "Экспорт:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Графики и слабые фрагменты экспортируются для тестовых видео одного эталона: выберите результаты с общим эталоном.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Ничего из отмеченного в Настройки > Хранение > Экспорт включает не удалось экспортировать.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nДля расчёта метрик нужен диапазон внутри обоих видео (Диапазон, в разделе «Подготовка видео»). Сравнение видео показывает их общую часть.",
     "Probing...": "Анализ...",
     "Failed": "Ошибка",
-    "Ticked: calculated on the next run. Untick to skip it.": "Отмечено: вычисляется при следующем запуске. Снимите отметку, чтобы пропустить.",
-    "Not selected. Tick to calculate this metric.": "Не выбрано. Отметьте, чтобы вычислить эту метрику.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Отмечено: вычисляется при следующем запуске. Снимите отметку, чтобы пропустить.",
+    "Not selected. Check to calculate this metric.": "Не выбрано. Отметьте, чтобы вычислить эту метрику.",
     "Mean of calculated frame scores.": "Среднее вычисленных оценок кадров.",
     "No metrics selected": "Метрики не выбраны",
     "Complete": "Готово",
@@ -738,7 +738,7 @@
     "{time} remaining": "осталось {time}",
     "Failed on the last run: {reason}": "Ошибка при последнем расчёте: {reason}",
     "This metric failed on the last run.": "Эта метрика не удалась при последнем расчёте.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nЕсли оставить отметку, она будет пересчитана при следующем запуске; снимите отметку, чтобы пропустить.\nВсе подробности — в журнале (Настройки > Хранение > Файлы журнала).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nЕсли оставить отметку, она будет пересчитана при следующем запуске; снимите отметку, чтобы пропустить.\nВсе подробности — в журнале (Настройки > Хранение > Файлы журнала).",
     "Finished for the previous source; select it again to load the result.": "Готово для предыдущего исходника; выберите его снова, чтобы загрузить результат.",
     "Finished with the previous settings; change them back to see the result.": "Готово с предыдущими настройками; верните их, чтобы увидеть результат.",
     "Canceled": "Отменено",
@@ -753,7 +753,7 @@
     "export {name}": "экспортировать {name}",
     "no {metric}": "нет {metric}",
     "{axis_label} (lower is better)": "{axis_label} (меньше — лучше)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Среди видимых рядов нет данных {label} — отметьте заголовок столбца {label} перед расчётом, чтобы увидеть их здесь.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Среди видимых рядов нет данных {label} — отметьте заголовок столбца {label} перед расчётом, чтобы увидеть их здесь.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  секунда от кадра {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  кадр {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  кадр {frame:>6}   нет в этом расчёте",
@@ -1187,7 +1187,7 @@
     "Sequence": "Последовательность",
     "Sequences: {sequences}, encodes: {encodes}": "Последовательности: {sequences}, кодировки: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Здесь рисуются кривые битрейта последовательности, выбранной в таблице.",
-    "Tick the videos to add.": "Отметьте видео, которые нужно добавить.",
+    "Check the videos to add.": "Отметьте видео, которые нужно добавить.",
     "Warnings: {count}": "Предупреждения: {count}",
     "a rate not above 0, or a number not finite": "битрейт не больше 0 или не конечное число",
     "bitrate unknown": "битрейт неизвестен",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Пара кадров в PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Графики: всегда PNG. Кнопка сохранения каждой таблицы, списка и графика одним щелчком сохраняет показанное в папку экспорта.",
     "Nothing to save yet: this card shows nothing.": "Пока нечего сохранять: эта карточка ничего не показывает.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Нечего сохранять: в Настройки > Хранение > Быстрое сохранение не отмечен ни один формат.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Нечего сохранять: в Настройки > Хранение > Быстрое сохранение не отмечен ни один формат.",
     "Quick saves:": "Быстрое сохранение:",
     "Save {what} in the export folder.": "Сохранить {what} в папку экспорта.",
     "Save {what}, as {formats}, in the export folder.": "Сохранить {what} в формате {formats} в папку экспорта.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "пусто = Документы",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Слабые участки по правилам, которые выбирает «Слабые участки по» на панели «Экспорт» (используемый профиль, Настройки > Слабые участки, пока не выбран другой; после каждого запуска всегда этот профиль), в отмеченных форматах: одного видео (<video>.vmaf.segments.json) или всех видео в одном отчёте. Без условий для посчитанных метрик берётся начальное условие вкладки «Худшие кадры».",
     "Ready": "Готово к запуску",
-    "Ready: no test videos ticked.": "Готово к запуску: не отмечено ни одного тестового видео.",
+    "Ready: no test videos checked.": "Готово к запуску: не отмечено ни одного тестового видео.",
     "Ready: {videos}, {metrics}.": "Готово к запуску: {videos}, {metrics}.",
     "Frame shown": "Показанный кадр",
     "Timeline": "Шкала времени",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Импортированы из файла прогона, и командная строка не может сравнить их снова:",
     "GPU and CPU scores agree within a few millionths.": "Его оценки на GPU совпадают с оценками CPU с точностью до нескольких миллионных.",
     "GPU and CPU scores are bit-identical.": "Его оценки на GPU в точности совпадают с оценками CPU.",
-    "No metrics ticked:": "Не отмечено ни одной метрики:",
+    "No metrics checked:": "Не отмечено ни одной метрики:",
     "Not added, as their video could not be read or is listed twice:": "Не добавлены, так как их видео не удалось прочитать или оно указано дважды:",
     "Not opened: {file}": "Не открыто: {file}",
     "Not saved: {file}": "Не сохранено: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Кадров больше, чем ожидалось",
     "Counting the video's frames ({time} so far)": "Подсчёт кадров видео (пока {time})",
     "failed: {metrics}": "ошибка: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP вычисляется только на GPU, а GPU, который может использовать {build}, не найден; если выбрать GPU как версию Vship, его можно вычислить."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP вычисляется только на GPU, а GPU, который может использовать {build}, не найден; если выбрать GPU как версию Vship, его можно вычислить.",
+    "Same as system": "Как в системе",
+    "Same as system ({language})": "Как в системе ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1996,7 +1998,7 @@
       "Удалены {count} теста разрешения: они относились к прежнему эталону.",
       "Удалено {count} тестов разрешения: они относились к прежнему эталону."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Ничего не рассчитано: {count} отмеченное видео нельзя сравнить с эталоном.",
       "Ничего не рассчитано: {count} отмеченных видео нельзя сравнить с эталоном.",
       "Ничего не рассчитано: {count} отмеченных видео нельзя сравнить с эталоном."
@@ -2056,7 +2058,7 @@
       "{count} показаны",
       "{count} показано"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} отмечена",
       "{count} отмечены",
       "{count} отмечено"
@@ -2236,7 +2238,7 @@
       "по {count} метрики",
       "по {count} метрик"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "отмечено {count} тестовое видео",
       "отмечено {count} тестовых видео",
       "отмечено {count} тестовых видео"

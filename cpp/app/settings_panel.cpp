@@ -886,7 +886,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     layout->addWidget(weak_segments);
 
     // Cross-reference to Storage > Exports include for weak-segment export control.
-    auto* after_run_note = new QLabel(app::tr("Exported when ticked in Settings > Storage > Exports include."));
+    auto* after_run_note = new QLabel(app::tr("Exported when checked in Settings > Storage > Exports include."));
     theme::style(after_run_note, "color: {muted};");
     weak_segments->add_option_row(app::tr("Exports:"), after_run_note);
     return box;
@@ -1195,9 +1195,10 @@ QGroupBox* SettingsPanel::build_compare_box() {
     // Place dropdown on the left before its label so it aligns with checkboxes above.
     auto* decoded_row = new QHBoxLayout;
     decoded_row->addWidget(decoded_videos);
-    decoded_row->addWidget(new QLabel(app::tr("Number of test videos decoded simultaneously for fast switching "
-                                              "between them")));
-    decoded_row->addStretch(1);
+    auto* decoded_label = new QLabel(app::tr("Number of test videos decoded simultaneously for fast switching "
+                                             "between them"));
+    decoded_label->setWordWrap(true);
+    decoded_row->addWidget(decoded_label, 1);
     compare_layout->addLayout(decoded_row);
     return compare_box;
 }
@@ -1219,11 +1220,7 @@ QGroupBox* SettingsPanel::build_window_box() {
             windows_name = item.name;
         }
     }
-#ifdef __APPLE__
-    language->addItem(app::tr("Same as macOS ({language})", {{"language", windows_name}}), "");
-#else
-    language->addItem(app::tr("Same as Windows ({language})", {{"language", windows_name}}), "");
-#endif
+    language->addItem(theme::same_as_os_language(windows_name), "");
     for (const Language& item : languages()) {
         language->addItem(item.name, item.code);
     }
@@ -1802,12 +1799,14 @@ void SettingsPanel::show_export_colors() {
     const theme::ChartColours colours = theme::export_chart_colours(
         settings_.export_graph_theme, settings_.export_graph_background, settings_.export_graph_text);
     const auto show = [](QPushButton* button, const QString& label, const QString& chosen, const QColor& colour) {
-        QPixmap swatch(14, 14);
+        const int side = theme::scaled(14);
+        QPixmap swatch(side, side);
         swatch.fill(colour);
         QPainter painter(&swatch);
         painter.setPen(QColor(128, 128, 128));
-        painter.drawRect(0, 0, 13, 13);
+        painter.drawRect(0, 0, side - 1, side - 1);
         painter.end();
+        button->setIconSize(QSize(side, side));
         button->setIcon(QIcon(swatch));
         button->setText(chosen.isEmpty() ? label : label + QStringLiteral("  ") + chosen.toUpper());
     };

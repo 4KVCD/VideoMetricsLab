@@ -291,7 +291,7 @@ QString export_contents(const std::vector<std::string>& items) {
 QString export_action_text(ExportScope scope, const std::vector<std::string>& items) {
     const QString contents = export_contents(items);
     if (contents.isEmpty()) {
-        return app::tr("Export: nothing is ticked in Settings > Storage > Exports include");
+        return app::tr("Export: nothing is checked in Settings > Storage > Exports include");
     }
     switch (scope) {
     case ExportScope::this_video:

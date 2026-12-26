@@ -84,7 +84,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
 
 QString ready_tooltip(const RunTicks& ticks) {
     if (ticks.empty()) {
-        return app::tr("Ready: no test videos ticked.");
+        return app::tr("Ready: no test videos checked.");
     }
     const auto [fewest, most] = std::minmax_element(
         ticks.begin(), ticks.end(), [](const auto& a, const auto& b) { return a.second.size() < b.second.size(); });
@@ -95,7 +95,7 @@ QString ready_tooltip(const RunTicks& ticks) {
                             : videos == 1    ? ntr("{count} metric", "{count} metrics", low)
                                              : ntr("{count} metric each", "{count} metrics each", low);
     return app::tr("Ready: {videos}, {metrics}.",
-                   {{"videos", ntr("{count} test video ticked", "{count} test videos ticked", videos)},
+                   {{"videos", ntr("{count} test video checked", "{count} test videos checked", videos)},
                     {"metrics", metrics}});
 }
 

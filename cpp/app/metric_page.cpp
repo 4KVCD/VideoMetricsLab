@@ -59,7 +59,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     chart_->set_range_selection(true);  // Shift+drag selects a frame range.
     layout->addWidget(chart_, 1);
 
-    no_data_label_ = new QLabel(app::tr("No {label} data among the currently visible series -- tick the {label} column "
+    no_data_label_ = new QLabel(app::tr("No {label} data among the currently visible series -- check the {label} column "
                                         "header before running to see it here.",
                                         {{"label", qt_text(metric.label)}}));
     no_data_label_->setAlignment(Qt::AlignCenter);

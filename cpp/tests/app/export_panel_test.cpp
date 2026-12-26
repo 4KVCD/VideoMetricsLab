@@ -73,7 +73,7 @@ TEST(ExportPanel, ItsTicksAreSettingsExportsInclude) {
     panel.refresh();
     EXPECT_FALSE(panel.export_button()->isEnabled());
     EXPECT_EQ(panel.export_button()->toolTip().toStdString(),
-              "Export: nothing is ticked in Settings > Storage > Exports include");
+              "Export: nothing is checked in Settings > Storage > Exports include");
 }
 
 // Saved Results' selection of comparisons of different references can't be

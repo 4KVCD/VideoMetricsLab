@@ -642,8 +642,8 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
         refused_note_ = skipped.size() == 1
                             ? app::tr("Nothing calculated: {name} cannot be compared with the reference.",
                                       {{"name", name_of(skipped.front().first->path)}})
-                            : ntr("Nothing calculated: {count} ticked video cannot be compared with the reference.",
-                                  "Nothing calculated: {count} ticked videos cannot be compared with the reference.",
+                            : ntr("Nothing calculated: {count} checked video cannot be compared with the reference.",
+                                  "Nothing calculated: {count} checked videos cannot be compared with the reference.",
                                   static_cast<long long>(skipped.size()));
         refused_note_tip_ = text;
         show_status(QString());

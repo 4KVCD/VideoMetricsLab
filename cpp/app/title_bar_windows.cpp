@@ -128,14 +128,15 @@ RECT frame_margins(HWND hwnd) {
     return {client.left - outer.left, client.top - outer.top, outer.right - client.right, outer.bottom - client.bottom};
 }
 
-// Loads a 16dp window icon from QWidget::windowIcon(), falling back to the
+// Loads a scaled 16dp window icon from QWidget::windowIcon(), falling back to the
 // executable's IDI_ICON1 resource (VideoMetricsLab.rc).
 QPixmap icon_pixmap(const QWidget* window) {
     const double ratio = window->devicePixelRatioF();
-    const int size = qRound(16 * ratio);
+    const int dp = theme::scaled(16);
+    const int size = qRound(dp * ratio);
     QPixmap pixmap;
     if (!window->windowIcon().isNull()) {
-        pixmap = window->windowIcon().pixmap(QSize(16, 16), ratio);
+        pixmap = window->windowIcon().pixmap(QSize(dp, dp), ratio);
     } else if (HICON icon = static_cast<HICON>(
                    LoadImageW(GetModuleHandleW(nullptr), L"IDI_ICON1", IMAGE_ICON, size, size, LR_DEFAULTCOLOR))) {
         pixmap = QPixmap::fromImage(QImage::fromHICON(icon));
@@ -163,7 +164,8 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
     row->setSpacing(8);
 
     icon_ = new QLabel;
-    icon_->setFixedSize(16, 16);
+    const int icon_dp = theme::scaled(16);
+    icon_->setFixedSize(icon_dp, icon_dp);
     icon_->setToolTip(app::tr("Window menu (Alt+Space)"));
     icon_->setAccessibleName(icon_->toolTip());  // expose clickable icon to screen readers
     icon_->installEventFilter(this);  // click opens the Win32 system menu

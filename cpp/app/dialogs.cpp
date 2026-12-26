@@ -41,7 +41,10 @@ std::optional<FilmGrainAnswer> ask_film_grain(QWidget* parent, const QStringList
     auto* text = new QLabel(tr("These videos tell the player to add film grain. Calculate their metrics:"));
     text->setWordWrap(true);
     layout->addWidget(text);
-    layout->addWidget(new QLabel(named_videos(videos)));
+    auto* videos_label = new QLabel(named_videos(videos));
+    videos_label->setTextFormat(Qt::PlainText);
+    videos_label->setWordWrap(true);
+    layout->addWidget(videos_label);
     auto* with = new QRadioButton(tr(film_grain_choices[0].label));  // the choices: with, then without
     auto* without = new QRadioButton(tr(film_grain_choices[1].label));
     with->setChecked(true);

@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Ekspor {contents} video yang dipilih...",
     "Export for each video": "Ekspor untuk setiap video",
     "Export to": "Ekspor ke",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Ekspor: tidak ada yang dicentang di Pengaturan > Penyimpanan > Ekspor mencakup",
-    "Exported when ticked in Settings > Storage > Exports include.": "Diekspor jika dicentang di Pengaturan > Penyimpanan > Ekspor mencakup.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Ekspor: tidak ada yang dicentang di Pengaturan > Penyimpanan > Ekspor mencakup",
+    "Exported when checked in Settings > Storage > Exports include.": "Diekspor jika dicentang di Pengaturan > Penyimpanan > Ekspor mencakup.",
     "Exports:": "Ekspor:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Grafik dan segmen lemah diekspor untuk video uji dari satu referensi: pilih hasil yang memakai referensi yang sama.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Tidak ada yang dicentang di Pengaturan > Penyimpanan > Ekspor mencakup yang dapat diekspor.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nMenghitung metrik memerlukan rentang di dalam kedua video (Rentang, di bawah Persiapan video). Bandingkan video menampilkan bagian yang sama-sama dimiliki keduanya.",
     "Probing...": "Memeriksa...",
     "Failed": "Gagal",
-    "Ticked: calculated on the next run. Untick to skip it.": "Dicentang: dihitung pada proses berikutnya. Hapus centang untuk melewatinya.",
-    "Not selected. Tick to calculate this metric.": "Tidak dicentang. Centang untuk menghitung metrik ini.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Dicentang: dihitung pada proses berikutnya. Hapus centang untuk melewatinya.",
+    "Not selected. Check to calculate this metric.": "Tidak dicentang. Centang untuk menghitung metrik ini.",
     "Mean of calculated frame scores.": "Rata-rata skor bingkai yang dihitung.",
     "No metrics selected": "Tidak ada metrik yang dipilih",
     "Complete": "Selesai",
@@ -738,7 +738,7 @@
     "{time} remaining": "sisa {time}",
     "Failed on the last run: {reason}": "Gagal pada proses terakhir: {reason}",
     "This metric failed on the last run.": "Metrik ini gagal pada proses terakhir.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nJika tetap dicentang, metrik ini dihitung lagi pada proses berikutnya; hapus centang untuk melewatinya.\nDetail lengkap ada di log (Pengaturan > Penyimpanan > File log).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nJika tetap dicentang, metrik ini dihitung lagi pada proses berikutnya; hapus centang untuk melewatinya.\nDetail lengkap ada di log (Pengaturan > Penyimpanan > File log).",
     "Finished for the previous source; select it again to load the result.": "Selesai untuk sumber sebelumnya; pilih lagi untuk memuat hasilnya.",
     "Finished with the previous settings; change them back to see the result.": "Selesai dengan pengaturan sebelumnya; kembalikan untuk melihat hasilnya.",
     "Canceled": "Dibatalkan",
@@ -753,7 +753,7 @@
     "export {name}": "mengekspor {name}",
     "no {metric}": "tanpa {metric}",
     "{axis_label} (lower is better)": "{axis_label} (makin rendah makin baik)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Tidak ada data {label} di antara seri yang terlihat — centang header kolom {label} sebelum memproses untuk melihatnya di sini.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Tidak ada data {label} di antara seri yang terlihat — centang header kolom {label} sebelum memproses untuk melihatnya di sini.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  detik dari bingkai {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  bingkai {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  bingkai {frame:>6}   tidak ada di proses ini",
@@ -1187,7 +1187,7 @@
     "Sequence": "Sekuens",
     "Sequences: {sequences}, encodes: {encodes}": "Sekuens: {sequences}, enkode: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Kurva bitrate dari sekuens yang dipilih di tabel digambar di sini.",
-    "Tick the videos to add.": "Centang video yang akan ditambahkan.",
+    "Check the videos to add.": "Centang video yang akan ditambahkan.",
     "Warnings: {count}": "Peringatan: {count}",
     "a rate not above 0, or a number not finite": "bitrate tidak di atas 0, atau angka yang tidak berhingga",
     "bitrate unknown": "bitrate tidak diketahui",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Pasangan bingkai sebagai PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Grafik: selalu PNG. Tombol simpan setiap tabel, daftar, dan grafik menyimpan yang ditampilkannya, dengan satu klik, di folder ekspor.",
     "Nothing to save yet: this card shows nothing.": "Belum ada yang bisa disimpan: kartu ini tidak menampilkan apa pun.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Tidak ada yang bisa disimpan: tidak ada format yang dicentang di Pengaturan > Penyimpanan > Simpan cepat.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Tidak ada yang bisa disimpan: tidak ada format yang dicentang di Pengaturan > Penyimpanan > Simpan cepat.",
     "Quick saves:": "Simpan cepat:",
     "Save {what} in the export folder.": "Simpan {what} di folder ekspor.",
     "Save {what}, as {formats}, in the export folder.": "Simpan {what}, sebagai {formats}, di folder ekspor.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "kosong = Dokumen",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Segmen lemah menurut aturan yang dipilih “Segmen lemah menurut” di panel Ekspor (profil yang digunakan, Pengaturan > Segmen lemah, sampai yang lain dipilih; setelah setiap proses, selalu profil itu), dalam format yang dicentang: milik satu video (<video>.vmaf.segments.json), atau milik semua video dalam satu laporan. Tanpa syarat pada metrik yang dihitung, syarat awal tab Bingkai terburuk yang dipakai.",
     "Ready": "Siap",
-    "Ready: no test videos ticked.": "Siap: tidak ada video uji yang dicentang.",
+    "Ready: no test videos checked.": "Siap: tidak ada video uji yang dicentang.",
     "Ready: {videos}, {metrics}.": "Siap: {videos}, {metrics}.",
     "Frame shown": "Bingkai yang ditampilkan",
     "Timeline": "Lini masa",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Diimpor dari berkas proses, dan bukan sesuatu yang dapat dibandingkan ulang oleh baris perintah:",
     "GPU and CPU scores agree within a few millionths.": "Skornya di GPU sesuai dengan skor CPU dalam beberapa sepersejuta.",
     "GPU and CPU scores are bit-identical.": "Skornya di GPU persis sama dengan skor CPU.",
-    "No metrics ticked:": "Tidak ada metrik yang dicentang:",
+    "No metrics checked:": "Tidak ada metrik yang dicentang:",
     "Not added, as their video could not be read or is listed twice:": "Tidak ditambahkan, karena videonya tidak dapat dibaca atau tercantum dua kali:",
     "Not opened: {file}": "Tidak dibuka: {file}",
     "Not saved: {file}": "Tidak disimpan: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Bingkai lebih banyak dari perkiraan",
     "Counting the video's frames ({time} so far)": "Menghitung bingkai video (sejauh ini {time})",
     "failed: {metrics}": "gagal: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP hanya dihitung di GPU, dan tidak ditemukan GPU yang dapat digunakan {build}; dengan versi Vship disetel ke GPU, CVVDP dapat dihitung."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP hanya dihitung di GPU, dan tidak ditemukan GPU yang dapat digunakan {build}; dengan versi Vship disetel ke GPU, CVVDP dapat dihitung.",
+    "Same as system": "Sama seperti sistem",
+    "Same as system ({language})": "Sama seperti sistem ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,7 +1962,7 @@
     "{count} resolution test removed: it was the previous reference's.": [
       "{count} uji resolusi dihapus: milik referensi sebelumnya."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Tidak ada yang dihitung: {count} video yang dicentang tidak dapat dibandingkan dengan referensi."
     ],
     "Deleted {count} saved result.": [
@@ -1996,7 +1998,7 @@
     "{count} shown": [
       "{count} ditampilkan"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} dicentang"
     ],
     "{shown} of {count} shown": [
@@ -2104,7 +2106,7 @@
     "{count} metric each": [
       "masing-masing {count} metrik"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} video uji dicentang"
     ],
     "Read {count} saved result into the index.": [

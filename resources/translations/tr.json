@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Seçili videoların {contents} dışa aktar...",
     "Export for each video": "Her video için dışa aktar",
     "Export to": "Dışa aktarma yeri",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Dışa aktar: Ayarlar > Depolama > Dışa aktarma içeriği içinde hiçbir şey işaretli değil",
-    "Exported when ticked in Settings > Storage > Exports include.": "Ayarlar > Depolama > Dışa aktarma içeriği bölümünde işaretlenince dışa aktarılır.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Dışa aktar: Ayarlar > Depolama > Dışa aktarma içeriği içinde hiçbir şey işaretli değil",
+    "Exported when checked in Settings > Storage > Exports include.": "Ayarlar > Depolama > Dışa aktarma içeriği bölümünde işaretlenince dışa aktarılır.",
     "Exports:": "Dışa aktarma:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Grafikler ve zayıf bölümler tek bir referansın test videoları için dışa aktarılır: onu paylaşan sonuçları seçin.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Ayarlar > Depolama > Dışa aktarma içeriği içinde işaretlenenlerden hiçbiri dışa aktarılamadı.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nMetrikleri hesaplamak için her iki videonun içinde kalan bir aralık gerekir (Video hazırlama altında Aralık). Video karşılaştırma ikisinin ortak kısmını gösterir.",
     "Probing...": "İnceleniyor...",
     "Failed": "Başarısız",
-    "Ticked: calculated on the next run. Untick to skip it.": "İşaretli: bir sonraki çalıştırmada hesaplanır. Atlamak için işareti kaldırın.",
-    "Not selected. Tick to calculate this metric.": "Seçili değil. Bu metriği hesaplamak için işaretleyin.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "İşaretli: bir sonraki çalıştırmada hesaplanır. Atlamak için işareti kaldırın.",
+    "Not selected. Check to calculate this metric.": "Seçili değil. Bu metriği hesaplamak için işaretleyin.",
     "Mean of calculated frame scores.": "Hesaplanan kare puanlarının ortalaması.",
     "No metrics selected": "Metrik seçilmedi",
     "Complete": "Tamamlandı",
@@ -738,7 +738,7 @@
     "{time} remaining": "{time} kaldı",
     "Failed on the last run: {reason}": "Son çalıştırmada başarısız oldu: {reason}",
     "This metric failed on the last run.": "Bu metrik son çalıştırmada başarısız oldu.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nİşaretli bırakılırsa bir sonraki çalıştırmada yeniden hesaplanır; atlamak için işareti kaldırın.\nTüm ayrıntılar günlükte (Ayarlar > Depolama > Günlük dosyaları).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nİşaretli bırakılırsa bir sonraki çalıştırmada yeniden hesaplanır; atlamak için işareti kaldırın.\nTüm ayrıntılar günlükte (Ayarlar > Depolama > Günlük dosyaları).",
     "Finished for the previous source; select it again to load the result.": "Önceki kaynak için bitti; sonucu yüklemek için onu yeniden seçin.",
     "Finished with the previous settings; change them back to see the result.": "Önceki ayarlarla bitti; sonucu görmek için ayarları geri alın.",
     "Canceled": "İptal edildi",
@@ -753,7 +753,7 @@
     "export {name}": "{name} dışa aktarma",
     "no {metric}": "{metric} yok",
     "{axis_label} (lower is better)": "{axis_label} (düşük daha iyi)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Görünür seriler arasında {label} verisi yok; burada görmek için çalıştırmadan önce {label} sütun başlığını işaretleyin.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Görünür seriler arasında {label} verisi yok; burada görmek için çalıştırmadan önce {label} sütun başlığını işaretleyin.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  {frame:>6}. kareden itibaren saniye   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  kare {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  kare {frame:>6}   bu çalıştırmada yok",
@@ -1187,7 +1187,7 @@
     "Sequence": "Dizi",
     "Sequences: {sequences}, encodes: {encodes}": "Diziler: {sequences}, kodlamalar: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Tabloda seçilen dizinin bit hızı eğrileri burada çizilir.",
-    "Tick the videos to add.": "Eklenecek videoları işaretleyin.",
+    "Check the videos to add.": "Eklenecek videoları işaretleyin.",
     "Warnings: {count}": "Uyarılar: {count}",
     "a rate not above 0, or a number not finite": "0'dan büyük olmayan bir bit hızı veya sonlu olmayan bir sayı",
     "bitrate unknown": "bit hızı bilinmiyor",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Kare çifti PNG olarak...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Grafikler: her zaman PNG. Her tablonun, listenin ve grafiğin kaydet düğmesi gösterdiğini tek tıklamayla dışa aktarma klasörüne kaydeder.",
     "Nothing to save yet: this card shows nothing.": "Henüz kaydedilecek bir şey yok: bu kart hiçbir şey göstermiyor.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Kaydedilecek bir şey yok: Ayarlar > Depolama > Hızlı kayıtlar içinde hiçbir biçim işaretli değil.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Kaydedilecek bir şey yok: Ayarlar > Depolama > Hızlı kayıtlar içinde hiçbir biçim işaretli değil.",
     "Quick saves:": "Hızlı kayıtlar:",
     "Save {what} in the export folder.": "{what} dışa aktarma klasörüne kaydedilsin.",
     "Save {what}, as {formats}, in the export folder.": "{what} {formats} olarak dışa aktarma klasörüne kaydedilsin.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "boş = Belgeler",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Dışa Aktar panelindeki “Zayıf bölümler ölçütü”nün seçtiği kurallara göre zayıf bölümler (başka biri seçilene kadar kullanılan profil, Ayarlar > Zayıf bölümler; her çalıştırmadan sonra her zaman o profil), işaretli biçimlerde: bir videonunkiler (<video>.vmaf.segments.json) ya da tüm videolarınkiler tek raporda. Hesaplanan metriklerde koşul yoksa En kötü kareler sekmesinin başlangıç koşulu alınır.",
     "Ready": "Hazır",
-    "Ready: no test videos ticked.": "Hazır: işaretli test videosu yok.",
+    "Ready: no test videos checked.": "Hazır: işaretli test videosu yok.",
     "Ready: {videos}, {metrics}.": "Hazır: {videos}, {metrics}.",
     "Frame shown": "Gösterilen kare",
     "Timeline": "Zaman çizelgesi",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Bir çalıştırma dosyasından içe aktarılmış ve komut satırının yeniden karşılaştırabileceği bir şey olmayanlar:",
     "GPU and CPU scores agree within a few millionths.": "GPU'daki puanları CPU'nunkilerle milyonda birkaç içinde uyuşur.",
     "GPU and CPU scores are bit-identical.": "GPU'daki puanları tam olarak CPU'nunkilerdir.",
-    "No metrics ticked:": "İşaretli metrik yok:",
+    "No metrics checked:": "İşaretli metrik yok:",
     "Not added, as their video could not be read or is listed twice:": "Videoları okunamadığı veya iki kez listelendiği için eklenmedi:",
     "Not opened: {file}": "Açılmadı: {file}",
     "Not saved: {file}": "Kaydedilmedi: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Beklenenden fazla kare var",
     "Counting the video's frames ({time} so far)": "Videonun kareleri sayılıyor (şu ana kadar {time})",
     "failed: {metrics}": "başarısız: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP yalnızca GPU'da hesaplanır ve {build} tarafından kullanılabilecek bir GPU bulunamadı; Vship sürümü GPU olarak ayarlanırsa hesaplanabilir."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP yalnızca GPU'da hesaplanır ve {build} tarafından kullanılabilecek bir GPU bulunamadı; Vship sürümü GPU olarak ayarlanırsa hesaplanabilir.",
+    "Same as system": "Sistem ile aynı",
+    "Same as system ({language})": "Sistem ile aynı ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1978,7 +1980,7 @@
       "{count} çözünürlük testi kaldırıldı: önceki referansındı.",
       "{count} çözünürlük testi kaldırıldı: önceki referansındı."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Hiçbir şey hesaplanmadı: işaretli {count} video referansla karşılaştırılamıyor.",
       "Hiçbir şey hesaplanmadı: işaretli {count} video referansla karşılaştırılamıyor."
     ],
@@ -2026,7 +2028,7 @@
       "{count} gösteriliyor",
       "{count} gösteriliyor"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} işaretli",
       "{count} işaretli"
     ],
@@ -2170,7 +2172,7 @@
       "her birinde {count} metrik",
       "her birinde {count} metrik"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} test videosu işaretli",
       "{count} test videosu işaretli"
     ],

@@ -89,10 +89,10 @@ TEST(RunBadge, LookOfEachPhase) {
 }
 
 TEST(RunBadge, ReadyTooltipCountsTheTicks) {
-    EXPECT_EQ(ready_tooltip({}), "Ready: no test videos ticked.");
-    EXPECT_EQ(ready_tooltip({two_videos[0]}), "Ready: 1 test video ticked, 2 metrics.");
-    EXPECT_EQ(ready_tooltip(two_videos), "Ready: 2 test videos ticked, 2 metrics each.");
-    EXPECT_EQ(ready_tooltip({two_videos[0], {"c", {"vmaf"}}}), "Ready: 2 test videos ticked, 1 to 2 metrics.");
+    EXPECT_EQ(ready_tooltip({}), "Ready: no test videos checked.");
+    EXPECT_EQ(ready_tooltip({two_videos[0]}), "Ready: 1 test video checked, 2 metrics.");
+    EXPECT_EQ(ready_tooltip(two_videos), "Ready: 2 test videos checked, 2 metrics each.");
+    EXPECT_EQ(ready_tooltip({two_videos[0], {"c", {"vmaf"}}}), "Ready: 2 test videos checked, 1 to 2 metrics.");
 }
 
 }  // namespace

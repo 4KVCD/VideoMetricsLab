@@ -120,7 +120,7 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
     auto* layout = new QVBoxLayout(panel);
     auto* heading = title_label(app::tr("Add scored videos"));
     layout->addWidget(heading);
-    layout->addWidget(new QLabel(app::tr("Tick the videos to add.")));
+    layout->addWidget(new QLabel(app::tr("Check the videos to add.")));
     auto* list = new QListWidget;
     for (const QString& text : items) {
         auto* item = new QListWidgetItem(text, list);
@@ -250,7 +250,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     side.sequences->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     side.sequences->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     side.sequences->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    side.sequences->setMaximumHeight(160);
+    side.sequences->setMaximumHeight(theme::scaled(160));
     layout->addWidget(side.sequences);
     // Empty-state overlay centred inside the sequences table viewport.
     side.empty_note = new QWidget;
@@ -1051,9 +1051,8 @@ void BdRatePanel::on_show_warnings() {
         warnings_panel_->setMinimumWidth(warnings_panel_->fontMetrics().averageCharWidth() * 60);
     }
     warnings_panel_->set_text(warnings_.join(QLatin1Char('\n')));
-    warnings_panel_->open_under(warnings_button);
-    // Left-align with the warnings button so the popup stays inside the window.
-    warnings_panel_->move(warnings_button->mapToGlobal(QPoint(0, 0)).x(), warnings_panel_->y());
+    // Left-align with the warnings button while keeping the popup clamped to the screen.
+    warnings_panel_->open_under(warnings_button, true);
 }
 
 }  // namespace vml::app

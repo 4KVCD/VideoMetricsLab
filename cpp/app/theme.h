@@ -102,6 +102,10 @@ void apply_theme(const QString& theme, const QString& light_look = QStringLitera
 // (""), "light", and "dark".
 std::vector<std::pair<QString, QString>> theme_choices();
 
+// Translated platform-default labels ("Same as Windows" / "Same as macOS" / "Same as system").
+QString same_as_os();
+QString same_as_os_language(const QString& language);
+
 // Ordered list of (translated label, look ID) choices for light or dark mode.
 std::vector<std::pair<QString, QString>> look_choices(bool dark);
 

@@ -122,17 +122,7 @@ GraphLegend::GraphLegend(const LegendGraph& graph, QWidget* parent) : PopupPanel
     setMaximumWidth(fontMetrics().averageCharWidth() * 56);  // Wrap descriptions to a readable width.
 }
 
-void GraphLegend::open_under(QWidget* anchor) {
-    set_anchor(anchor);
-    adjustSize();
-    QPoint at = anchor->mapToGlobal(QPoint(anchor->width() - width(), anchor->height() + 2));
-    if (const QScreen* screen = anchor->screen()) {
-        const QRect room = screen->availableGeometry();
-        at.setX(std::clamp(at.x(), room.left(), std::max(room.left(), room.right() - width())));
-    }
-    move(at);
-    show();
-}
+void GraphLegend::open_under(QWidget* anchor) { PopupPanel::open_under(anchor); }
 
 QStringList GraphLegend::texts() const {
     QStringList texts;

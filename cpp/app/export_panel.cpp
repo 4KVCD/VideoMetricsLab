@@ -118,6 +118,7 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
     layout->addWidget(heading(app::tr("To")));
     auto* folder_row = new QHBoxLayout;
     folder_label_ = new QLabel;
+    folder_label_->setWordWrap(true);
     folder_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     folder_row->addWidget(folder_label_, 1);
     auto* change = new QPushButton(app::tr("Change..."));
@@ -198,16 +199,8 @@ void ExportPanel::show_refusals() {
 }
 
 void ExportPanel::open_under(QWidget* anchor) {
-    set_anchor(anchor);
     refresh();
-    adjustSize();
-    QPoint at = anchor->mapToGlobal(QPoint(anchor->width() - width(), anchor->height() + 2));
-    if (const QScreen* screen = anchor->screen()) {
-        const QRect room = screen->availableGeometry();
-        at.setX(std::clamp(at.x(), room.left(), std::max(room.left(), room.right() - width())));
-    }
-    move(at);
-    show();
+    PopupPanel::open_under(anchor);
 }
 
 void ExportPanel::store_choices() {

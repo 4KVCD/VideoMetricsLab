@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Експортувати {contents} вибраних відео...",
     "Export for each video": "Експорт для кожного відео",
     "Export to": "Експорт до",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Експорт: у Налаштування > Сховище > Експорт містить нічого не позначено",
-    "Exported when ticked in Settings > Storage > Exports include.": "Експортується, якщо позначено в Налаштування > Сховище > Експорт містить.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Експорт: у Налаштування > Сховище > Експорт містить нічого не позначено",
+    "Exported when checked in Settings > Storage > Exports include.": "Експортується, якщо позначено в Налаштування > Сховище > Експорт містить.",
     "Exports:": "Експорт:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Графіки та слабкі фрагменти експортуються для тестових відео одного еталона: виберіть результати зі спільним еталоном.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Нічого з позначеного в Налаштування > Сховище > Експорт містить не вдалося експортувати.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nДля розрахунку метрик потрібен діапазон усередині обох відео (Діапазон, у розділі «Підготовка відео»). Порівняння відео показує їхню спільну частину.",
     "Probing...": "Перевірка...",
     "Failed": "Помилка",
-    "Ticked: calculated on the next run. Untick to skip it.": "Позначено: обчислюється в наступному запуску. Зніміть позначку, щоб пропустити.",
-    "Not selected. Tick to calculate this metric.": "Не позначено. Позначте, щоб обчислити цю метрику.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Позначено: обчислюється в наступному запуску. Зніміть позначку, щоб пропустити.",
+    "Not selected. Check to calculate this metric.": "Не позначено. Позначте, щоб обчислити цю метрику.",
     "Mean of calculated frame scores.": "Середнє оцінок обчислених кадрів.",
     "No metrics selected": "Метрики не вибрано",
     "Complete": "Готово",
@@ -738,7 +738,7 @@
     "{time} remaining": "лишилося {time}",
     "Failed on the last run: {reason}": "Помилка в останньому запуску: {reason}",
     "This metric failed on the last run.": "Ця метрика не вдалася в останньому запуску.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nЯкщо позначку залишено, її буде обчислено знову в наступному запуску; зніміть позначку, щоб пропустити.\nПовні подробиці — у журналі (Налаштування > Сховище > Файли журналу).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nЯкщо позначку залишено, її буде обчислено знову в наступному запуску; зніміть позначку, щоб пропустити.\nПовні подробиці — у журналі (Налаштування > Сховище > Файли журналу).",
     "Finished for the previous source; select it again to load the result.": "Готово для попереднього вихідного відео; виберіть його знову, щоб завантажити результат.",
     "Finished with the previous settings; change them back to see the result.": "Готово з попередніми параметрами; поверніть їх, щоб побачити результат.",
     "Canceled": "Скасовано",
@@ -753,7 +753,7 @@
     "export {name}": "експортувати {name}",
     "no {metric}": "немає {metric}",
     "{axis_label} (lower is better)": "{axis_label} (менше — краще)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Серед видимих рядів немає даних {label} — позначте заголовок стовпця {label} перед запуском, щоб побачити їх тут.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Серед видимих рядів немає даних {label} — позначте заголовок стовпця {label} перед запуском, щоб побачити їх тут.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  секунда від кадру {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  кадр {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  кадр {frame:>6}   відсутній у цьому запуску",
@@ -1187,7 +1187,7 @@
     "Sequence": "Послідовність",
     "Sequences: {sequences}, encodes: {encodes}": "Послідовності: {sequences}, кодування: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Тут малюються криві бітрейту послідовності, вибраної в таблиці.",
-    "Tick the videos to add.": "Позначте відео, які треба додати.",
+    "Check the videos to add.": "Позначте відео, які треба додати.",
     "Warnings: {count}": "Попередження: {count}",
     "a rate not above 0, or a number not finite": "бітрейт не більше 0 або не скінченне число",
     "bitrate unknown": "бітрейт невідомий",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Пара кадрів у PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Графіки: завжди PNG. Кнопка збереження кожної таблиці, списку й графіка одним клацанням зберігає показане до папки експорту.",
     "Nothing to save yet: this card shows nothing.": "Поки нічого зберігати: ця картка нічого не показує.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Нічого зберігати: у Налаштування > Сховище > Швидке збереження не позначено жодного формату.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Нічого зберігати: у Налаштування > Сховище > Швидке збереження не позначено жодного формату.",
     "Quick saves:": "Швидке збереження:",
     "Save {what} in the export folder.": "Зберегти {what} до папки експорту.",
     "Save {what}, as {formats}, in the export folder.": "Зберегти {what} у форматі {formats} до папки експорту.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "порожньо = Документи",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Слабкі ділянки за правилами, які вибирає «Слабкі ділянки за» на панелі «Експорт» (профіль у використанні, Налаштування > Слабкі ділянки, доки не вибрано інший; після кожного запуску завжди цей профіль), у позначених форматах: одного відео (<video>.vmaf.segments.json) або всіх відео в одному звіті. Без умов для обчислених метрик береться початкова умова вкладки «Найгірші кадри».",
     "Ready": "Готово до запуску",
-    "Ready: no test videos ticked.": "Готово до запуску: не позначено жодного тестового відео.",
+    "Ready: no test videos checked.": "Готово до запуску: не позначено жодного тестового відео.",
     "Ready: {videos}, {metrics}.": "Готово до запуску: {videos}, {metrics}.",
     "Frame shown": "Показаний кадр",
     "Timeline": "Шкала часу",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Імпортовані з файлу прогону, і командний рядок не може порівняти їх знову:",
     "GPU and CPU scores agree within a few millionths.": "Його оцінки на GPU збігаються з оцінками CPU з точністю до кількох мільйонних.",
     "GPU and CPU scores are bit-identical.": "Його оцінки на GPU точно збігаються з оцінками CPU.",
-    "No metrics ticked:": "Не позначено жодної метрики:",
+    "No metrics checked:": "Не позначено жодної метрики:",
     "Not added, as their video could not be read or is listed twice:": "Не додані, бо їхнє відео не вдалося прочитати або воно вказане двічі:",
     "Not opened: {file}": "Не відкрито: {file}",
     "Not saved: {file}": "Не збережено: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Кадрів більше, ніж очікувалося",
     "Counting the video's frames ({time} so far)": "Підрахунок кадрів відео (поки {time})",
     "failed: {metrics}": "помилка: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP обчислюється лише на GPU, а GPU, який може використовувати {build}, не знайдено; якщо вибрати GPU як версію Vship, його можна обчислити."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP обчислюється лише на GPU, а GPU, який може використовувати {build}, не знайдено; якщо вибрати GPU як версію Vship, його можна обчислити.",
+    "Same as system": "Як у системі",
+    "Same as system ({language})": "Як у системі ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1996,7 +1998,7 @@
       "Вилучено {count} тести роздільності: вони належали попередньому еталону.",
       "Вилучено {count} тестів роздільності: вони належали попередньому еталону."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Нічого не обчислено: {count} позначене відео не можна порівняти з еталоном.",
       "Нічого не обчислено: {count} позначені відео не можна порівняти з еталоном.",
       "Нічого не обчислено: {count} позначених відео не можна порівняти з еталоном."
@@ -2056,7 +2058,7 @@
       "показано {count}",
       "показано {count}"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "позначено {count}",
       "позначено {count}",
       "позначено {count}"
@@ -2236,7 +2238,7 @@
       "по {count} метрики",
       "по {count} метрик"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "позначено {count} тестове відео",
       "позначено {count} тестові відео",
       "позначено {count} тестових відео"

@@ -336,7 +336,7 @@ TEST_F(GraphPanelTest, TheStatisticsMenuOffersTheVideosExports) {
     rig.host.items.clear();
     QStringList disabled;
     EXPECT_EQ(stats_menu(panel, "a", &disabled),
-              QStringList{"Export: nothing is ticked in Settings > Storage > Exports include"} + statistics);
+              QStringList{"Export: nothing is checked in Settings > Storage > Exports include"} + statistics);
     EXPECT_EQ(disabled.size(), 1);
 }
 

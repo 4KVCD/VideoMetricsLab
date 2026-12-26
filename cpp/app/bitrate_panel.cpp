@@ -80,7 +80,8 @@ std::span<const QColor> frame_type_colors() {
 QString frame_types_legend_text() {
     const std::span<const QColor> colors = frame_type_colors();
     return QStringLiteral("<b style='color:%1'>I</b> <b style='color:%2'>P</b> <b style='color:%3'>B</b>")
-        .arg(colors[frame_type_i].name(), colors[frame_type_p].name(), colors[frame_type_b].name());
+        .arg(theme::readable(colors[frame_type_i]).name(), theme::readable(colors[frame_type_p]).name(),
+             theme::readable(colors[frame_type_b]).name());
 }
 
 // Frame-type suffix appended to hover readout lines.
@@ -333,7 +334,7 @@ void BitratePanel::add_table(QBoxLayout* root) {
             header->setSectionResizeMode(column, QHeaderView::ResizeToContents);
         }
     }
-    table->setMaximumHeight(230);
+    table->setMaximumHeight(theme::scaled(230));
     connect(table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) { on_table_item_changed(item); });
     root->addWidget(table);
 }
@@ -485,7 +486,7 @@ void BitratePanel::add_status_row(QVBoxLayout* root) {
     progress = new QProgressBar;
     progress->setRange(0, 100);
     progress->setValue(0);
-    progress->setMaximumWidth(220);
+    progress->setMaximumWidth(theme::scaled(220));
     // Hide when idle while retaining layout space so the chart doesn't jump.
     QSizePolicy keep_room = progress->sizePolicy();
     keep_room.setRetainSizeWhenHidden(true);
@@ -497,6 +498,14 @@ void BitratePanel::add_status_row(QVBoxLayout* root) {
 }
 
 BitratePanel::~BitratePanel() = default;  // tasks_ goes first: a scan's calls are dropped, and it is cancelled
+
+void BitratePanel::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) &&
+        frame_types_legend != nullptr) {
+        frame_types_legend->setText(frame_types_legend_text());
+    }
+}
 
 // ------------------------------------------------------------- for the window
 

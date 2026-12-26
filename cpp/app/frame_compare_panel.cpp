@@ -297,7 +297,7 @@ void FrameView::paintEvent(QPaintEvent* /*event*/) {
             painter.drawImage(QRectF(place.x, place.y, place.width, place.height), image_);
         }
     }
-    painter.setPen(QColor("#444"));
+    painter.setPen(palette().color(QPalette::Mid));
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
@@ -539,7 +539,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     // do not push the window past its 1280 px default width; popups still open full width.
     for (QComboBox* combo : {color_mode_combo, source_resolution_combo}) {
         const int full = combo->sizeHint().width();
-        combo->setMinimumWidth(std::min(full, 170));
+        combo->setMinimumWidth(std::min(full, theme::scaled(170)));
         combo->view()->setMinimumWidth(full);
     }
     color_row->addWidget(color_status_label, 1);
@@ -637,7 +637,8 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
         }
     });
     timestamp_edit = new QLineEdit("0:00:00.000");
-    timestamp_edit->setMaximumWidth(120);
+    timestamp_edit->setMaximumWidth(timestamp_edit->fontMetrics().horizontalAdvance(QStringLiteral("0:00:00.000")) +
+                                    theme::scaled(24));
     timestamp_edit->setToolTip(app::tr("Enter seconds, M:SS, or H:MM:SS.sss"));
     connect(timestamp_edit, &QLineEdit::editingFinished, this, [this] { on_timestamp_committed(); });
     next_frame_button = new QPushButton(app::tr("+ Frame"));

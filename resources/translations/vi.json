@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Xuất {contents} của các video đã chọn...",
     "Export for each video": "Xuất cho từng video",
     "Export to": "Xuất đến",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Xuất: không có mục nào được đánh dấu trong Cài đặt > Lưu trữ > Nội dung xuất",
-    "Exported when ticked in Settings > Storage > Exports include.": "Được xuất khi đánh dấu trong Cài đặt > Lưu trữ > Nội dung xuất.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Xuất: không có mục nào được đánh dấu trong Cài đặt > Lưu trữ > Nội dung xuất",
+    "Exported when checked in Settings > Storage > Exports include.": "Được xuất khi đánh dấu trong Cài đặt > Lưu trữ > Nội dung xuất.",
     "Exports:": "Xuất:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Biểu đồ và đoạn yếu được xuất cho các video thử nghiệm của một video tham chiếu: hãy chọn các kết quả dùng chung nó.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Không có mục nào được đánh dấu trong Cài đặt > Lưu trữ > Nội dung xuất có thể xuất.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nTính chỉ số cần một khoảng nằm trong cả hai video (Khoảng, trong Chuẩn bị video). So sánh video hiển thị phần chung của hai video.",
     "Probing...": "Đang kiểm tra...",
     "Failed": "Lỗi",
-    "Ticked: calculated on the next run. Untick to skip it.": "Đã đánh dấu: được tính ở lần chạy tới. Bỏ đánh dấu để bỏ qua.",
-    "Not selected. Tick to calculate this metric.": "Chưa đánh dấu. Đánh dấu để tính chỉ số này.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Đã đánh dấu: được tính ở lần chạy tới. Bỏ đánh dấu để bỏ qua.",
+    "Not selected. Check to calculate this metric.": "Chưa đánh dấu. Đánh dấu để tính chỉ số này.",
     "Mean of calculated frame scores.": "Trung bình điểm của các khung hình đã tính.",
     "No metrics selected": "Chưa chọn chỉ số",
     "Complete": "Hoàn tất",
@@ -738,7 +738,7 @@
     "{time} remaining": "còn {time}",
     "Failed on the last run: {reason}": "Lỗi ở lần chạy trước: {reason}",
     "This metric failed on the last run.": "Chỉ số này bị lỗi ở lần chạy trước.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nNếu vẫn đánh dấu, nó sẽ được tính lại ở lần chạy tới; bỏ đánh dấu để bỏ qua.\nChi tiết đầy đủ trong nhật ký (Cài đặt > Lưu trữ > Tệp nhật ký).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nNếu vẫn đánh dấu, nó sẽ được tính lại ở lần chạy tới; bỏ đánh dấu để bỏ qua.\nChi tiết đầy đủ trong nhật ký (Cài đặt > Lưu trữ > Tệp nhật ký).",
     "Finished for the previous source; select it again to load the result.": "Đã xong cho nguồn trước; chọn lại nguồn đó để tải kết quả.",
     "Finished with the previous settings; change them back to see the result.": "Đã xong với thiết lập trước; đặt lại thiết lập đó để xem kết quả.",
     "Canceled": "Đã hủy",
@@ -753,7 +753,7 @@
     "export {name}": "xuất {name}",
     "no {metric}": "không có {metric}",
     "{axis_label} (lower is better)": "{axis_label} (càng thấp càng tốt)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Không có dữ liệu {label} trong các chuỗi đang hiển thị — đánh dấu tiêu đề cột {label} trước khi chạy để thấy nó ở đây.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Không có dữ liệu {label} trong các chuỗi đang hiển thị — đánh dấu tiêu đề cột {label} trước khi chạy để thấy nó ở đây.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  giây từ khung {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  khung {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  khung {frame:>6}   không có trong lần chạy này",
@@ -1187,7 +1187,7 @@
     "Sequence": "Chuỗi",
     "Sequences: {sequences}, encodes: {encodes}": "Chuỗi: {sequences}, bản mã hóa: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Đường cong bitrate của chuỗi được chọn trong bảng được vẽ ở đây.",
-    "Tick the videos to add.": "Đánh dấu các video cần thêm.",
+    "Check the videos to add.": "Đánh dấu các video cần thêm.",
     "Warnings: {count}": "Cảnh báo: {count}",
     "a rate not above 0, or a number not finite": "bitrate không lớn hơn 0, hoặc số không hữu hạn",
     "bitrate unknown": "không rõ bitrate",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Cặp khung hình dạng PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Biểu đồ: luôn là PNG. Nút lưu của mỗi bảng, danh sách và biểu đồ lưu những gì nó hiển thị, chỉ với một lần nhấp, vào thư mục xuất.",
     "Nothing to save yet: this card shows nothing.": "Chưa có gì để lưu: thẻ này chưa hiển thị gì.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Không có gì để lưu: không có định dạng nào được đánh dấu trong Cài đặt > Lưu trữ > Lưu nhanh.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Không có gì để lưu: không có định dạng nào được đánh dấu trong Cài đặt > Lưu trữ > Lưu nhanh.",
     "Quick saves:": "Lưu nhanh:",
     "Save {what} in the export folder.": "Lưu {what} vào thư mục xuất.",
     "Save {what}, as {formats}, in the export folder.": "Lưu {what}, dạng {formats}, vào thư mục xuất.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "trống = Tài liệu",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Đoạn yếu theo các quy tắc mà “Đoạn yếu theo” trong bảng Xuất chọn (hồ sơ đang dùng, Cài đặt > Đoạn yếu, cho đến khi chọn hồ sơ khác; sau mỗi lần chạy, luôn là hồ sơ đó), theo các định dạng được đánh dấu: của một video (<video>.vmaf.segments.json), hoặc của mọi video trong một báo cáo. Khi không có điều kiện trên các chỉ số đã tính, điều kiện khởi đầu của thẻ Khung tệ nhất được dùng.",
     "Ready": "Sẵn sàng",
-    "Ready: no test videos ticked.": "Sẵn sàng: chưa đánh dấu video thử nào.",
+    "Ready: no test videos checked.": "Sẵn sàng: chưa đánh dấu video thử nào.",
     "Ready: {videos}, {metrics}.": "Sẵn sàng: {videos}, {metrics}.",
     "Frame shown": "Khung hình đang hiện",
     "Timeline": "Dòng thời gian",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Được nhập từ tệp kết quả chạy, và không phải thứ dòng lệnh có thể so sánh lại:",
     "GPU and CPU scores agree within a few millionths.": "Điểm của nó trên GPU khớp với điểm của CPU trong phạm vi vài phần triệu.",
     "GPU and CPU scores are bit-identical.": "Điểm của nó trên GPU đúng bằng điểm của CPU.",
-    "No metrics ticked:": "Không có chỉ số nào được đánh dấu:",
+    "No metrics checked:": "Không có chỉ số nào được đánh dấu:",
     "Not added, as their video could not be read or is listed twice:": "Không được thêm, vì không đọc được video của chúng hoặc video bị liệt kê hai lần:",
     "Not opened: {file}": "Chưa mở: {file}",
     "Not saved: {file}": "Chưa lưu: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Nhiều khung hình hơn dự kiến",
     "Counting the video's frames ({time} so far)": "Đang đếm khung hình của video (đến nay {time})",
     "failed: {metrics}": "thất bại: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP chỉ được tính trên GPU và không tìm thấy GPU mà {build} dùng được; khi đặt phiên bản Vship thành GPU thì có thể tính."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP chỉ được tính trên GPU và không tìm thấy GPU mà {build} dùng được; khi đặt phiên bản Vship thành GPU thì có thể tính.",
+    "Same as system": "Giống hệ thống",
+    "Same as system ({language})": "Giống hệ thống ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,7 +1962,7 @@
     "{count} resolution test removed: it was the previous reference's.": [
       "Đã gỡ {count} bài thử độ phân giải: thuộc về video gốc trước đó."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Chưa tính gì: {count} video đã chọn không thể so sánh với video gốc."
     ],
     "Deleted {count} saved result.": [
@@ -1996,7 +1998,7 @@
     "{count} shown": [
       "Đang hiện {count}"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "Đã đánh dấu {count}"
     ],
     "{shown} of {count} shown": [
@@ -2104,7 +2106,7 @@
     "{count} metric each": [
       "mỗi video {count} chỉ số"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} video thử được đánh dấu"
     ],
     "Read {count} saved result into the index.": [

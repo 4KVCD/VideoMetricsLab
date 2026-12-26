@@ -146,11 +146,7 @@ QGroupBox* SettingsPanel::build_look_box() {
     grid->addWidget(row_name(app::tr("Theme")), 1, 0);
     grid->addLayout(segments(this, "themeModes", theme_buttons,
                              {
-#ifdef __APPLE__
-                                 {app::tr("Same as macOS"), "", QString()},
-#else
-                                 {app::tr("Same as Windows"), "", QString()},
-#endif
+                                 {theme::same_as_os(), "", QString()},
                                  {app::tr("Light"), "light", QString()},
                                  {app::tr("Dark"), "dark", QString()},
                              },
@@ -186,11 +182,7 @@ QWidget* SettingsPanel::build_accent_row() {
     accent_row->setContentsMargins(0, 0, 0, 0);
     accent_row->setSpacing(10);
     accent_buttons = new QButtonGroup(this);
-#ifdef __APPLE__
-    system_accent = new QRadioButton(app::tr("Same as macOS"));
-#else
-    system_accent = new QRadioButton(app::tr("Same as Windows"));
-#endif
+    system_accent = new QRadioButton(theme::same_as_os());
     system_accent->setObjectName("systemAccent");
     accent_buttons->addButton(system_accent);
     accent_row->addWidget(system_accent);
@@ -428,20 +420,19 @@ void SettingsPanel::name_system_accent() {
         system_accent->setText(app::tr("Theme default"));
         system_accent->setToolTip(theme::look_accent_tip(look));
     } else {
-#ifdef __APPLE__
-        system_accent->setText(app::tr("Same as macOS"));
-#else
-        system_accent->setText(app::tr("Same as Windows"));
-#endif
+        system_accent->setText(theme::same_as_os());
         system_accent->setToolTip(QString());
     }
 }
 
 void SettingsPanel::refresh_theme() {
-    // Update labels only (no palette/style writes) to avoid re-entering PaletteChange (issue #312).
+    // Update labels and swatches only (no palette/style writes) to avoid re-entering PaletteChange (issue #312).
     name_system_accent();
     if (accent_value.isEmpty()) {
         set_accent(QString());  // Refresh displayed hex for the active system/theme accent
+    }
+    if (export_background_button != nullptr && export_text_button != nullptr) {
+        show_export_colors();
     }
 }
 

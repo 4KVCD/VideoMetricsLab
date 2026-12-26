@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "{contents} van de geselecteerde video's exporteren...",
     "Export for each video": "Exporteren voor elke video",
     "Export to": "Exporteren naar",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Exporteren: niets aangevinkt bij Instellingen > Opslag > Exports bevatten",
-    "Exported when ticked in Settings > Storage > Exports include.": "Geëxporteerd als het is aangevinkt bij Instellingen > Opslag > Exports bevatten.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Exporteren: niets aangevinkt bij Instellingen > Opslag > Exports bevatten",
+    "Exported when checked in Settings > Storage > Exports include.": "Geëxporteerd als het is aangevinkt bij Instellingen > Opslag > Exports bevatten.",
     "Exports:": "Exports:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Grafieken en zwakke segmenten worden geëxporteerd voor testvideo's van één referentie: selecteer resultaten die die delen.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Niets van wat bij Instellingen > Opslag > Exports bevatten is aangevinkt, kon worden geëxporteerd.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVoor het berekenen van de metrieken is een bereik binnen beide video's nodig (Bereik, onder Videovoorbereiding). Video vergelijken toont het deel dat ze gemeen hebben.",
     "Probing...": "Controleren...",
     "Failed": "Mislukt",
-    "Ticked: calculated on the next run. Untick to skip it.": "Aangevinkt: wordt bij de volgende run berekend. Vink uit om over te slaan.",
-    "Not selected. Tick to calculate this metric.": "Niet aangevinkt. Vink aan om deze metriek te berekenen.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Aangevinkt: wordt bij de volgende run berekend. Vink uit om over te slaan.",
+    "Not selected. Check to calculate this metric.": "Niet aangevinkt. Vink aan om deze metriek te berekenen.",
     "Mean of calculated frame scores.": "Gemiddelde van de scores van de berekende frames.",
     "No metrics selected": "Geen metrieken geselecteerd",
     "Complete": "Voltooid",
@@ -738,7 +738,7 @@
     "{time} remaining": "nog {time}",
     "Failed on the last run: {reason}": "Mislukt in de laatste run: {reason}",
     "This metric failed on the last run.": "Deze metriek is mislukt in de laatste run.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nAls hij aangevinkt blijft, wordt hij bij de volgende run opnieuw berekend; vink uit om over te slaan.\nAlle details staan in het logboek (Instellingen > Opslag > Logbestanden).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nAls hij aangevinkt blijft, wordt hij bij de volgende run opnieuw berekend; vink uit om over te slaan.\nAlle details staan in het logboek (Instellingen > Opslag > Logbestanden).",
     "Finished for the previous source; select it again to load the result.": "Voltooid voor de vorige bron; kies die opnieuw om het resultaat te laden.",
     "Finished with the previous settings; change them back to see the result.": "Voltooid met eerdere instellingen; zet ze terug om het resultaat te zien.",
     "Canceled": "Geannuleerd",
@@ -753,7 +753,7 @@
     "export {name}": "{name} exporteren",
     "no {metric}": "geen {metric}",
     "{axis_label} (lower is better)": "{axis_label} (lager is beter)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Geen {label}-gegevens bij de zichtbare reeksen — vink de kolomkop {label} aan vóór de run om ze hier te zien.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Geen {label}-gegevens bij de zichtbare reeksen — vink de kolomkop {label} aan vóór de run om ze hier te zien.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  seconde vanaf frame {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  frame {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  frame {frame:>6}   niet in deze run",
@@ -1187,7 +1187,7 @@
     "Sequence": "Sequentie",
     "Sequences: {sequences}, encodes: {encodes}": "Sequenties: {sequences}, encodes: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Hier worden de bitratecurves van de in de tabel gekozen sequentie getekend.",
-    "Tick the videos to add.": "Vink de toe te voegen video's aan.",
+    "Check the videos to add.": "Vink de toe te voegen video's aan.",
     "Warnings: {count}": "Waarschuwingen: {count}",
     "a rate not above 0, or a number not finite": "een bitrate niet boven 0, of een niet-eindig getal",
     "bitrate unknown": "bitrate onbekend",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Beeldpaar als PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Grafieken: altijd PNG. De opslagknop van elke tabel, lijst en grafiek slaat met één klik op wat die toont, in de exportmap.",
     "Nothing to save yet: this card shows nothing.": "Nog niets op te slaan: deze kaart toont niets.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Niets op te slaan: er is geen formaat aangevinkt bij Instellingen > Opslag > Snel opslaan.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Niets op te slaan: er is geen formaat aangevinkt bij Instellingen > Opslag > Snel opslaan.",
     "Quick saves:": "Snel opslaan:",
     "Save {what} in the export folder.": "{what} opslaan in de exportmap.",
     "Save {what}, as {formats}, in the export folder.": "{what} opslaan als {formats} in de exportmap.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "leeg = Documenten",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Zwakke segmenten volgens de regels die 'Zwakke segmenten volgens' in het exportpaneel kiest (het gebruikte profiel, Instellingen > Zwakke segmenten, tot een ander wordt gekozen; na elke run altijd dat profiel), in de aangevinkte formaten: die van één video (<video>.vmaf.segments.json) of die van alle video's in één rapport. Zonder voorwaarde op de berekende metrieken wordt die genomen waarmee het tabblad Slechtste frames begint.",
     "Ready": "Gereed",
-    "Ready: no test videos ticked.": "Gereed: geen testvideo's aangevinkt.",
+    "Ready: no test videos checked.": "Gereed: geen testvideo's aangevinkt.",
     "Ready: {videos}, {metrics}.": "Gereed: {videos}, {metrics}.",
     "Frame shown": "Getoond frame",
     "Timeline": "Tijdlijn",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Geïmporteerd uit een runbestand, en niet iets wat de opdrachtregel opnieuw kan vergelijken:",
     "GPU and CPU scores agree within a few millionths.": "De scores op de GPU komen tot op enkele miljoensten overeen met die van de CPU.",
     "GPU and CPU scores are bit-identical.": "De scores op de GPU zijn precies die van de CPU.",
-    "No metrics ticked:": "Geen metrieken aangevinkt:",
+    "No metrics checked:": "Geen metrieken aangevinkt:",
     "Not added, as their video could not be read or is listed twice:": "Niet toegevoegd, omdat hun video niet kon worden gelezen of twee keer in de lijst staat:",
     "Not opened: {file}": "Niet geopend: {file}",
     "Not saved: {file}": "Niet opgeslagen: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Meer beelden dan verwacht",
     "Counting the video's frames ({time} so far)": "De beelden van de video worden geteld (tot nu toe {time})",
     "failed: {metrics}": "mislukt: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP wordt alleen op de GPU berekend en er is geen GPU gevonden die {build} kan gebruiken; met GPU als Vship-versie kan het worden berekend."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP wordt alleen op de GPU berekend en er is geen GPU gevonden die {build} kan gebruiken; met GPU als Vship-versie kan het worden berekend.",
+    "Same as system": "Zelfde als systeem",
+    "Same as system ({language})": "Zelfde als systeem ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1978,7 +1980,7 @@
       "{count} resolutietest verwijderd: die hoorde bij de vorige referentie.",
       "{count} resolutietests verwijderd: die hoorden bij de vorige referentie."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Niets berekend: {count} aangevinkte video kan niet met de referentie worden vergeleken.",
       "Niets berekend: {count} aangevinkte video's kunnen niet met de referentie worden vergeleken."
     ],
@@ -2026,7 +2028,7 @@
       "{count} getoond",
       "{count} getoond"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} aangevinkt",
       "{count} aangevinkt"
     ],
@@ -2170,7 +2172,7 @@
       "elk {count} metriek",
       "elk {count} metrieken"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} testvideo aangevinkt",
       "{count} testvideo's aangevinkt"
     ],

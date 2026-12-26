@@ -225,7 +225,11 @@ void SavedScoresPanel::show_under(QWidget* anchor) {
                                               table_->verticalHeader()->length() + 2 * table_->frameWidth()));
     adjustSize();
     QPoint place = anchor->mapToGlobal(anchor->rect().bottomLeft());
-    if (const QScreen* screen = QGuiApplication::screenAt(place); screen != nullptr) {
+    const QScreen* screen = QGuiApplication::screenAt(place);
+    if (screen == nullptr) {
+        screen = anchor_screen;
+    }
+    if (screen != nullptr) {
         const QRect room = screen->availableGeometry();
         place.setX(std::clamp(place.x(), room.left(), std::max(room.left(), room.right() - width())));
         place.setY(std::clamp(place.y(), room.top(), std::max(room.top(), room.bottom() - height())));

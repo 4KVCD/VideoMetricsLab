@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Exportovat {contents} vybraných videí...",
     "Export for each video": "Export pro každé video",
     "Export to": "Exportovat do",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Export: v Nastavení > Úložiště > Export zahrnuje není nic zaškrtnuto",
-    "Exported when ticked in Settings > Storage > Exports include.": "Exportuje se, je-li zaškrtnuto v Nastavení > Úložiště > Export zahrnuje.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Export: v Nastavení > Úložiště > Export zahrnuje není nic zaškrtnuto",
+    "Exported when checked in Settings > Storage > Exports include.": "Exportuje se, je-li zaškrtnuto v Nastavení > Úložiště > Export zahrnuje.",
     "Exports:": "Export:",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Grafy a slabé úseky se exportují pro testovaná videa jedné reference: vyberte výsledky, které ji sdílejí.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Nic z toho, co je zaškrtnuto v Nastavení > Úložiště > Export zahrnuje, nešlo exportovat.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVýpočet metrik potřebuje rozsah uvnitř obou videí (Rozsah, v části Příprava videa). Porovnání videa ukazuje část, kterou mají společnou.",
     "Probing...": "Kontrola...",
     "Failed": "Selhalo",
-    "Ticked: calculated on the next run. Untick to skip it.": "Zaškrtnuto: spočítá se při příštím běhu. Zrušte zaškrtnutí pro přeskočení.",
-    "Not selected. Tick to calculate this metric.": "Nezaškrtnuto. Zaškrtněte pro výpočet této metriky.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Zaškrtnuto: spočítá se při příštím běhu. Zrušte zaškrtnutí pro přeskočení.",
+    "Not selected. Check to calculate this metric.": "Nezaškrtnuto. Zaškrtněte pro výpočet této metriky.",
     "Mean of calculated frame scores.": "Průměr skóre spočítaných snímků.",
     "No metrics selected": "Nevybrány žádné metriky",
     "Complete": "Hotovo",
@@ -738,7 +738,7 @@
     "{time} remaining": "zbývá {time}",
     "Failed on the last run: {reason}": "Selhalo při posledním běhu: {reason}",
     "This metric failed on the last run.": "Tato metrika při posledním běhu selhala.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nPokud zůstane zaškrtnutá, spočítá se znovu při příštím běhu; zrušte zaškrtnutí pro přeskočení.\nÚplné podrobnosti jsou v protokolu (Nastavení > Úložiště > Soubory protokolu).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nPokud zůstane zaškrtnutá, spočítá se znovu při příštím běhu; zrušte zaškrtnutí pro přeskočení.\nÚplné podrobnosti jsou v protokolu (Nastavení > Úložiště > Soubory protokolu).",
     "Finished for the previous source; select it again to load the result.": "Hotovo pro předchozí zdroj; zvolte jej znovu pro načtení výsledku.",
     "Finished with the previous settings; change them back to see the result.": "Hotovo s předchozím nastavením; obnovte jej a uvidíte výsledek.",
     "Canceled": "Zrušeno",
@@ -753,7 +753,7 @@
     "export {name}": "exportovat {name}",
     "no {metric}": "bez {metric}",
     "{axis_label} (lower is better)": "{axis_label} (nižší je lepší)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Mezi viditelnými řadami nejsou data {label} — před během zaškrtněte záhlaví sloupce {label}, abyste je zde viděli.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Mezi viditelnými řadami nejsou data {label} — před během zaškrtněte záhlaví sloupce {label}, abyste je zde viděli.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  sekunda od snímku {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  snímek {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  snímek {frame:>6}   v tomto běhu není",
@@ -1187,7 +1187,7 @@
     "Sequence": "Sekvence",
     "Sequences: {sequences}, encodes: {encodes}": "Sekvence: {sequences}, kódování: {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Zde se kreslí křivky bitrate sekvence vybrané v tabulce.",
-    "Tick the videos to add.": "Zaškrtněte videa, která chcete přidat.",
+    "Check the videos to add.": "Zaškrtněte videa, která chcete přidat.",
     "Warnings: {count}": "Varování: {count}",
     "a rate not above 0, or a number not finite": "bitrate nejvýše 0 nebo číslo, které není konečné",
     "bitrate unknown": "neznámý bitrate",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Dvojice snímků jako PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Grafy: vždy PNG. Tlačítko uložení každé tabulky, seznamu a grafu uloží jedním kliknutím to, co zobrazuje, do složky exportu.",
     "Nothing to save yet: this card shows nothing.": "Zatím není co uložit: tato karta nic nezobrazuje.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Není co uložit: v Nastavení > Úložiště > Rychlé uložení není zaškrtnut žádný formát.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Není co uložit: v Nastavení > Úložiště > Rychlé uložení není zaškrtnut žádný formát.",
     "Quick saves:": "Rychlé uložení:",
     "Save {what} in the export folder.": "Uložit {what} do složky exportu.",
     "Save {what}, as {formats}, in the export folder.": "Uložit {what} jako {formats} do složky exportu.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "prázdné = Dokumenty",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Slabé úseky podle pravidel, která vybere „Slabé úseky podle“ v panelu Export (používaný profil, Nastavení > Slabé úseky, dokud nevyberete jiný; po každém běhu vždy tento profil), ve zaškrtnutých formátech: jednoho videa (<video>.vmaf.segments.json) nebo všech videí v jedné zprávě. Bez podmínky na vyhodnocených metrikách se použije podmínka, kterou začíná karta Nejhorší snímky.",
     "Ready": "Připraveno",
-    "Ready: no test videos ticked.": "Připraveno: nejsou zaškrtnuta žádná testovací videa.",
+    "Ready: no test videos checked.": "Připraveno: nejsou zaškrtnuta žádná testovací videa.",
     "Ready: {videos}, {metrics}.": "Připraveno: {videos}, {metrics}.",
     "Frame shown": "Zobrazený snímek",
     "Timeline": "Časová osa",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Importováno ze souboru běhu, a ne něco, co může příkazový řádek znovu porovnat:",
     "GPU and CPU scores agree within a few millionths.": "Jeho skóre na GPU se shodují se skóre z CPU s přesností na několik miliontin.",
     "GPU and CPU scores are bit-identical.": "Jeho skóre na GPU jsou přesně skóre z CPU.",
-    "No metrics ticked:": "Nezaškrtnuty žádné metriky:",
+    "No metrics checked:": "Nezaškrtnuty žádné metriky:",
     "Not added, as their video could not be read or is listed twice:": "Nepřidáno, protože jejich video nelze přečíst nebo je uvedeno dvakrát:",
     "Not opened: {file}": "Neotevřeno: {file}",
     "Not saved: {file}": "Neuloženo: {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Více snímků, než se čekalo",
     "Counting the video's frames ({time} so far)": "Počítají se snímky videa (zatím {time})",
     "failed: {metrics}": "selhalo: {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP se počítá jen na GPU a nebylo nalezeno žádné GPU, které může {build} použít; s verzí Vship nastavenou na GPU ho lze spočítat."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP se počítá jen na GPU a nebylo nalezeno žádné GPU, které může {build} použít; s verzí Vship nastavenou na GPU ho lze spočítat.",
+    "Same as system": "Stejně jako systém",
+    "Same as system ({language})": "Stejně jako systém ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1996,7 +1998,7 @@
       "Odebrány {count} testy rozlišení: patřily předchozí referenci.",
       "Odebráno {count} testů rozlišení: patřily předchozí referenci."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Nic nespočítáno: {count} zaškrtnuté video nelze porovnat s referencí.",
       "Nic nespočítáno: {count} zaškrtnutá videa nelze porovnat s referencí.",
       "Nic nespočítáno: {count} zaškrtnutých videí nelze porovnat s referencí."
@@ -2056,7 +2058,7 @@
       "{count} zobrazeny",
       "{count} zobrazeno"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} zaškrtnuta",
       "{count} zaškrtnuty",
       "{count} zaškrtnuto"
@@ -2236,7 +2238,7 @@
       "{count} metriky u každého",
       "{count} metrik u každého"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} zaškrtnuté testovací video",
       "{count} zaškrtnutá testovací videa",
       "{count} zaškrtnutých testovacích videí"

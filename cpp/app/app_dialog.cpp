@@ -231,18 +231,18 @@ AppDialog* make_message(QWidget* parent, const Message& message, MessageAnswer& 
     auto* dialog = new AppDialog(parent, message.title);
     dialog->layout()->setSizeConstraint(QLayout::SetFixedSize);  // Fit content without manual resizing
     auto* layout = new QVBoxLayout(dialog->body());
-    layout->setContentsMargins(20, 18, 20, 16);
-    layout->setSpacing(14);
+    layout->setContentsMargins(theme::scaled(20), theme::scaled(18), theme::scaled(20), theme::scaled(16));
+    layout->setSpacing(theme::scaled(14));
 
     auto* row = new QHBoxLayout;
-    row->setSpacing(14);
+    row->setSpacing(theme::scaled(14));
     auto* icon = new QLabel;
-    const int size = 32;
+    const int size = theme::scaled(32);
     icon->setPixmap(message_icon(message.kind, size, dialog->devicePixelRatioF()));
     icon->setFixedSize(size, size);
     row->addWidget(icon, 0, Qt::AlignTop);
     auto* texts = new QVBoxLayout;
-    texts->setSpacing(6);
+    texts->setSpacing(theme::scaled(6));
     if (!message.headline.isEmpty()) {
         auto* headline = new QLabel(message.headline);
         headline->setObjectName("messageHeadline");
@@ -261,7 +261,7 @@ AppDialog* make_message(QWidget* parent, const Message& message, MessageAnswer& 
     text->setObjectName("messageText");
     text->setWordWrap(true);
     text->setMinimumWidth(theme::scaled(420));
-    text->setMaximumWidth(560);
+    text->setMaximumWidth(theme::scaled(560));
     text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     text->setOpenExternalLinks(true);
     texts->addWidget(text);

@@ -407,8 +407,8 @@
     "Export the selected videos' {contents}...": "Exporter {contents} des vidéos sélectionnées...",
     "Export for each video": "Exporter pour chaque vidéo",
     "Export to": "Exporter vers",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "Exporter : rien n'est coché dans Paramètres > Stockage > Les exportations incluent",
-    "Exported when ticked in Settings > Storage > Exports include.": "Exporté si coché dans Paramètres > Stockage > Les exportations incluent.",
+    "Export: nothing is checked in Settings > Storage > Exports include": "Exporter : rien n'est coché dans Paramètres > Stockage > Les exportations incluent",
+    "Exported when checked in Settings > Storage > Exports include.": "Exporté si coché dans Paramètres > Stockage > Les exportations incluent.",
     "Exports:": "Exportations :",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "Les graphiques et les segments faibles s'exportent pour les vidéos de test d'une même référence : sélectionnez des résultats qui la partagent.",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "Rien de ce qui est coché dans Paramètres > Stockage > Les exportations incluent n'a pu être exporté.",
@@ -624,8 +624,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nLe calcul des métriques demande une plage comprise dans les deux vidéos (Plage, sous Préparation de la vidéo). Comparaison vidéo montre la partie qu'elles ont en commun.",
     "Probing...": "Analyse...",
     "Failed": "Échec",
-    "Ticked: calculated on the next run. Untick to skip it.": "Cochée : calculée à la prochaine exécution. Décochez pour l'ignorer.",
-    "Not selected. Tick to calculate this metric.": "Non sélectionnée. Cochez pour calculer cette métrique.",
+    "Checked: calculated on the next run. Uncheck to skip it.": "Cochée : calculée à la prochaine exécution. Décochez pour l'ignorer.",
+    "Not selected. Check to calculate this metric.": "Non sélectionnée. Cochez pour calculer cette métrique.",
     "Mean of calculated frame scores.": "Moyenne des scores des images calculées.",
     "No metrics selected": "Aucune métrique sélectionnée",
     "Complete": "Terminé",
@@ -738,7 +738,7 @@
     "{time} remaining": "reste {time}",
     "Failed on the last run: {reason}": "Échec lors de la dernière exécution : {reason}",
     "This metric failed on the last run.": "Cette métrique a échoué lors de la dernière exécution.",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nLaissée cochée, elle est recalculée à la prochaine exécution ; décochez-la pour l'ignorer.\nTous les détails sont dans le journal (Paramètres > Stockage > Fichiers journaux).",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\nLaissée cochée, elle est recalculée à la prochaine exécution ; décochez-la pour l'ignorer.\nTous les détails sont dans le journal (Paramètres > Stockage > Fichiers journaux).",
     "Finished for the previous source; select it again to load the result.": "Terminé pour la source précédente ; sélectionnez-la à nouveau pour charger le résultat.",
     "Finished with the previous settings; change them back to see the result.": "Terminé avec les paramètres précédents ; rétablissez-les pour voir le résultat.",
     "Canceled": "Annulé",
@@ -753,7 +753,7 @@
     "export {name}": "exporter {name}",
     "no {metric}": "pas de {metric}",
     "{axis_label} (lower is better)": "{axis_label} (plus bas = mieux)",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "Aucune donnée {label} dans les séries visibles : cochez l'en-tête de la colonne {label} avant l'exécution pour la voir ici.",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "Aucune donnée {label} dans les séries visibles : cochez l'en-tête de la colonne {label} avant l'exécution pour la voir ici.",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  seconde depuis l'image {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  image {frame:>6}   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  image {frame:>6}   absente de cette exécution",
@@ -1187,7 +1187,7 @@
     "Sequence": "Séquence",
     "Sequences: {sequences}, encodes: {encodes}": "Séquences : {sequences}, encodages : {encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "Les courbes de débit de la séquence choisie dans le tableau sont tracées ici.",
-    "Tick the videos to add.": "Cochez les vidéos à ajouter.",
+    "Check the videos to add.": "Cochez les vidéos à ajouter.",
     "Warnings: {count}": "Avertissements : {count}",
     "a rate not above 0, or a number not finite": "un débit non supérieur à 0, ou un nombre non fini",
     "bitrate unknown": "débit inconnu",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "Paire d'images en PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "Graphiques : toujours en PNG. Le bouton d'enregistrement de chaque tableau, liste et graphique enregistre ce qu'il affiche, en un clic, dans le dossier d'exportation.",
     "Nothing to save yet: this card shows nothing.": "Rien à enregistrer pour l'instant : cette carte n'affiche rien.",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "Rien à enregistrer : aucun format n'est coché dans Paramètres > Stockage > Enregistrements rapides.",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "Rien à enregistrer : aucun format n'est coché dans Paramètres > Stockage > Enregistrements rapides.",
     "Quick saves:": "Enregistrements rapides :",
     "Save {what} in the export folder.": "Enregistrer {what} dans le dossier d'exportation.",
     "Save {what}, as {formats}, in the export folder.": "Enregistrer {what}, en {formats}, dans le dossier d'exportation.",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "vide = Documents",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "Segments faibles selon les règles que choisit « Segments faibles selon » du panneau Exporter (le profil utilisé, Paramètres > Segments faibles, jusqu'à ce qu'un autre soit choisi ; après chaque exécution, toujours ce profil), dans les formats cochés : ceux d'une vidéo (<video>.vmaf.segments.json), ou ceux de toutes les vidéos dans un rapport. Sans condition sur les métriques calculées, celle par laquelle commence l'onglet Pires images est prise.",
     "Ready": "Prêt",
-    "Ready: no test videos ticked.": "Prêt : aucune vidéo de test cochée.",
+    "Ready: no test videos checked.": "Prêt : aucune vidéo de test cochée.",
     "Ready: {videos}, {metrics}.": "Prêt : {videos}, {metrics}.",
     "Frame shown": "Image affichée",
     "Timeline": "Chronologie",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "Importées d'un fichier d'exécution, et non quelque chose que la ligne de commande peut comparer à nouveau :",
     "GPU and CPU scores agree within a few millionths.": "Ses scores sur le GPU concordent avec ceux du CPU à quelques millionièmes près.",
     "GPU and CPU scores are bit-identical.": "Ses scores sur le GPU sont exactement ceux du CPU.",
-    "No metrics ticked:": "Aucune métrique cochée :",
+    "No metrics checked:": "Aucune métrique cochée :",
     "Not added, as their video could not be read or is listed twice:": "Non ajoutées, car leur vidéo n'a pas pu être lue ou figure deux fois :",
     "Not opened: {file}": "Non ouvert : {file}",
     "Not saved: {file}": "Non enregistré : {file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "Plus d'images que prévu",
     "Counting the video's frames ({time} so far)": "Comptage des images de la vidéo ({time} jusqu'ici)",
     "failed: {metrics}": "échec : {metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP n'est calculé que sur le GPU, et aucun GPU utilisable par {build} n'a été trouvé ; avec la version de Vship réglée sur GPU, il peut être calculé."
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP n'est calculé que sur le GPU, et aucun GPU utilisable par {build} n'a été trouvé ; avec la version de Vship réglée sur GPU, il peut être calculé.",
+    "Same as system": "Comme le système",
+    "Same as system ({language})": "Comme le système ({language})"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1978,7 +1980,7 @@
       "{count} test de résolution retiré : il était celui de la référence précédente.",
       "{count} tests de résolution retirés : ils étaient ceux de la référence précédente."
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "Rien de calculé : {count} vidéo cochée ne peut pas être comparée à la référence.",
       "Rien de calculé : {count} vidéos cochées ne peuvent pas être comparées à la référence."
     ],
@@ -2026,7 +2028,7 @@
       "{count} affichée",
       "{count} affichées"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "{count} cochée",
       "{count} cochées"
     ],
@@ -2170,7 +2172,7 @@
       "{count} métrique chacune",
       "{count} métriques chacune"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "{count} vidéo de test cochée",
       "{count} vidéos de test cochées"
     ],

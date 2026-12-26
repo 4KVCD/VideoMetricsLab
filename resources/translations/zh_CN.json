@@ -402,8 +402,8 @@
     "Export the selected videos' {contents}...": "导出所选视频的{contents}...",
     "Export for each video": "为每个视频导出",
     "Export to": "导出到",
-    "Export: nothing is ticked in Settings > Storage > Exports include": "导出：“设置 > 存储 > 导出内容”中未勾选任何内容",
-    "Exported when ticked in Settings > Storage > Exports include.": "在“设置 > 存储 > 导出内容”中勾选后导出。",
+    "Export: nothing is checked in Settings > Storage > Exports include": "导出：“设置 > 存储 > 导出内容”中未勾选任何内容",
+    "Exported when checked in Settings > Storage > Exports include.": "在“设置 > 存储 > 导出内容”中勾选后导出。",
     "Exports:": "导出：",
     "Graphs and weak segments are exported for test videos of one reference: select results that share it.": "图表和弱片段按同一参考的测试视频导出：请选择使用同一参考的结果。",
     "Nothing that Settings > Storage > Exports include ticks could be exported.": "“设置 > 存储 > 导出内容”中勾选的内容都无法导出。",
@@ -622,8 +622,8 @@
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n计算指标需要一个两段视频都包含的范围（视频准备 中的 范围）。视频对比 会显示两者共有的部分。",
     "Probing...": "正在探测...",
     "Failed": "失败",
-    "Ticked: calculated on the next run. Untick to skip it.": "已勾选：下次运行时计算。取消勾选可跳过。",
-    "Not selected. Tick to calculate this metric.": "未选择。勾选以计算此指标。",
+    "Checked: calculated on the next run. Uncheck to skip it.": "已勾选：下次运行时计算。取消勾选可跳过。",
+    "Not selected. Check to calculate this metric.": "未选择。勾选以计算此指标。",
     "Mean of calculated frame scores.": "已计算帧分数的平均值。",
     "No metrics selected": "未选择指标",
     "Complete": "已完成",
@@ -736,7 +736,7 @@
     "{time} remaining": "剩余 {time}",
     "Failed on the last run: {reason}": "上次运行失败：{reason}",
     "This metric failed on the last run.": "此指标在上次运行时失败。",
-    "\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\n保持勾选则下次运行时重新计算；取消勾选可跳过。\n完整详情见日志（设置 > 存储 > 日志文件）。",
+    "\n\nLeft checked, it is calculated again on the next run; uncheck to skip it.\nThe full details are in the log (Settings > Storage > Log files).": "\n\n保持勾选则下次运行时重新计算；取消勾选可跳过。\n完整详情见日志（设置 > 存储 > 日志文件）。",
     "Finished for the previous source; select it again to load the result.": "已为之前的源视频完成；重新选择该源视频即可加载结果。",
     "Finished with the previous settings; change them back to see the result.": "已使用之前的设置完成；改回这些设置即可查看结果。",
     "Canceled": "已取消",
@@ -752,7 +752,7 @@
     "export {name}": "导出 {name}",
     "no {metric}": "无 {metric}",
     "{axis_label} (lower is better)": "{axis_label}（越低越好）",
-    "No {label} data among the currently visible series -- tick the {label} column header before running to see it here.": "当前可见的系列中没有 {label} 数据——运行前勾选 {label} 列标题即可在此看到。",
+    "No {label} data among the currently visible series -- check the {label} column header before running to see it here.": "当前可见的系列中没有 {label} 数据——运行前勾选 {label} 列标题即可在此看到。",
     "{series}  second from frame {frame:>6}   t={time}   ": "{series}  从第 {frame:>6} 帧起的一秒   t={time}   ",
     "{series}  frame {frame:>6}   t={time}   ": "{series}  第 {frame:>6} 帧   t={time}   ",
     "{series}  frame {frame:>6}   not in this run": "{series}  第 {frame:>6} 帧   不在此次运行中",
@@ -1187,7 +1187,7 @@
     "Sequence": "序列",
     "Sequences: {sequences}, encodes: {encodes}": "序列：{sequences}，编码：{encodes}",
     "The rate curves of the sequence chosen in the table are drawn here.": "表格中所选序列的码率曲线绘制在此处。",
-    "Tick the videos to add.": "勾选要添加的视频。",
+    "Check the videos to add.": "勾选要添加的视频。",
     "Warnings: {count}": "警告：{count}",
     "a rate not above 0, or a number not finite": "码率不大于 0，或数值不是有限数",
     "bitrate unknown": "码率未知",
@@ -1421,7 +1421,7 @@
     "Frame pair as PNG...": "帧对导出为 PNG...",
     "Graphs always save as PNG. Save buttons on tables, lists, and graphs write directly to the export folder with one click.": "图表：始终为 PNG。每个表格、列表和图表的保存按钮一键将其显示内容保存到导出文件夹。",
     "Nothing to save yet: this card shows nothing.": "尚无可保存的内容：此卡片未显示任何内容。",
-    "Nothing to save: no format is ticked in Settings > Storage > Quick saves.": "无可保存的内容：“设置 > 存储 > 快速保存”中未勾选任何格式。",
+    "Nothing to save: no format is checked in Settings > Storage > Quick saves.": "无可保存的内容：“设置 > 存储 > 快速保存”中未勾选任何格式。",
     "Quick saves:": "快速保存：",
     "Save {what} in the export folder.": "将{what}保存到导出文件夹。",
     "Save {what}, as {formats}, in the export folder.": "将{what}以 {formats} 格式保存到导出文件夹。",
@@ -1454,7 +1454,7 @@
     "blank = Documents": "留空 = 文档",
     "Weak segments using the profile selected in the Export panel (or the active profile from Settings > Weak segments for automatic exports) in the checked formats. If the profile has no rules for the scored metrics, the Worst Frames default condition is used.": "按导出面板“弱片段依据”所选规则得出的弱片段（在选择其他之前为使用中的配置文件，设置 > 弱片段；每次运行后始终为该配置文件），按勾选的格式：单个视频的（<video>.vmaf.segments.json），或所有视频合为一份报告。已计算的指标没有条件时，采用“最差帧”标签页的起始条件。",
     "Ready": "就绪",
-    "Ready: no test videos ticked.": "就绪：未勾选测试视频。",
+    "Ready: no test videos checked.": "就绪：未勾选测试视频。",
     "Ready: {videos}, {metrics}.": "就绪：{videos}，{metrics}。",
     "Frame shown": "显示的帧",
     "Timeline": "时间轴",
@@ -1541,7 +1541,7 @@
     "Imported from a run file, and not something the command line can compare again:": "从运行结果文件导入，命令行无法再次比较：",
     "GPU and CPU scores agree within a few millionths.": "其在 GPU 上的分数与 CPU 的相差不超过百万分之几。",
     "GPU and CPU scores are bit-identical.": "其在 GPU 上的分数与 CPU 的完全相同。",
-    "No metrics ticked:": "未勾选任何指标：",
+    "No metrics checked:": "未勾选任何指标：",
     "Not added, as their video could not be read or is listed twice:": "未添加，因为其视频无法读取或被列出两次：",
     "Not opened: {file}": "未打开：{file}",
     "Not saved: {file}": "未保存：{file}",
@@ -1903,7 +1903,9 @@
     "More frames than expected": "帧数多于预期",
     "Counting the video's frames ({time} so far)": "正在统计视频的帧数（已用 {time}）",
     "failed: {metrics}": "失败：{metrics}",
-    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP 只在 GPU 上计算,且未找到 {build} 可用的 GPU;将 Vship 版本设为 GPU 后即可计算。"
+    "CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with Vship version set to GPU it can be calculated.": "CVVDP 只在 GPU 上计算,且未找到 {build} 可用的 GPU;将 Vship 版本设为 GPU 后即可计算。",
+    "Same as system": "跟随系统",
+    "Same as system ({language})": "跟随系统（{language}）"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,7 +1962,7 @@
     "{count} resolution test removed: it was the previous reference's.": [
       "已移除 {count} 个分辨率测试：它们属于之前的参考视频。"
     ],
-    "Nothing calculated: {count} ticked video cannot be compared with the reference.": [
+    "Nothing calculated: {count} checked video cannot be compared with the reference.": [
       "未计算任何内容：{count} 个已勾选的视频无法与参考视频比较。"
     ],
     "Deleted {count} saved result.": [
@@ -1996,7 +1998,7 @@
     "{count} shown": [
       "已显示 {count} 个"
     ],
-    "{count} ticked": [
+    "{count} checked": [
       "已勾选 {count} 个"
     ],
     "{shown} of {count} shown": [
@@ -2104,7 +2106,7 @@
     "{count} metric each": [
       "每个 {count} 个指标"
     ],
-    "{count} test video ticked": [
+    "{count} test video checked": [
       "已勾选 {count} 个测试视频"
     ],
     "Read {count} saved result into the index.": [

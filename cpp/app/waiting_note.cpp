@@ -32,7 +32,9 @@ WaitingNote::WaitingNote(QWidget* parent) : QWidget(parent), label_(new QLabel),
     turn_->setInterval(80);
     connect(turn_, &QTimer::timeout, this, [this] {
         angle_ = (angle_ + 30) % 360;
-        update(QRect(0, 0, theme::scaled(10) + theme::scaled(ring) + 2, height()));
+        const int span = theme::scaled(10) + theme::scaled(ring) + 2;
+        const int x = layoutDirection() == Qt::RightToLeft ? width() - span : 0;
+        update(QRect(x, 0, span, height()));
     });
     apply_colours();
     hide();
@@ -87,7 +89,9 @@ void WaitingNote::paintEvent(QPaintEvent* /*event*/) {
     // Border-colored track ring with a rotating 90-degree accent arc.
     const qreal size = theme::scaled(ring);
     const qreal line = std::max(2.0, size / 7.0);
-    const QRectF box(theme::scaled(10) + line / 2, (height() - size) / 2 + line / 2, size - line, size - line);
+    const qreal x = layoutDirection() == Qt::RightToLeft ? width() - theme::scaled(10) - size + line / 2
+                                                         : theme::scaled(10) + line / 2;
+    const QRectF box(x, (height() - size) / 2 + line / 2, size - line, size - line);
     painter.setBrush(Qt::NoBrush);
     painter.setPen(QPen(theme::modern_colour("border_strong", theme::is_dark()), line));
     painter.drawEllipse(box);
