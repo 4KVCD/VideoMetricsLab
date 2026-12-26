@@ -98,8 +98,8 @@ struct TransportFacts {
     bool decoders_apart = false;        // both hand over, but on separate libraries (e.g., MF + AMF)
     bool as_planes_both = false;        // both decoders lend host planes in place
     bool gives_textures_both = false;   // both decoders expose D3D11 shared textures
-    std::string test_decoder;           // opened test backend name
-    std::string reference_decoder;      // opened reference backend name
+    std::string test_decoder{};         // opened test backend name
+    std::string reference_decoder{};    // opened reference backend name
 };
 
 // Extracts TransportFacts from opened streams (caller fills beside_takes_decoded afterward).

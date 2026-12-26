@@ -30,8 +30,7 @@ StructuralBeside::StructuralBeside(StructuralWork& work, const PairRequest& pair
       bit_depth_(pair.bit_depth),
       step_(std::max(1, pair.n_subsample)),
       fps_(pair.source.fps),
-      range_(pair.range),
-      in_memory_(in_memory) {
+      range_(pair.range) {
     try {
         open(pair, source, test, in_memory);
     } catch (const std::exception& error) {

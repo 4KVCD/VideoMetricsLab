@@ -83,7 +83,6 @@ private:
     int step_ = 1;
     double fps_ = 24.0;
     FrameRange range_{};
-    bool in_memory_ = false;
     bool active_ = false;
     bool finished_ = false;
     StructuralOptions config_{};

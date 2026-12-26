@@ -77,7 +77,7 @@ struct MetricTask {
 struct GpuAnswers {
     std::optional<EnginePlace> engine;
     bool vship = true;
-    std::optional<GpuVmafBackend> vmaf;
+    std::optional<GpuVmafBackend> vmaf{};
     bool vship_beside = false;
     bool shares_when_serial = false;
 };

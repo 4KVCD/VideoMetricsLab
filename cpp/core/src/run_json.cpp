@@ -15,9 +15,6 @@ namespace vml {
 
 namespace {
 
-// Legacy default IPC score filename kept for compatibility.
-constexpr const char* perceptual_scores_file = "perceptual.bin";
-
 nlohmann::json provenance_json(const MetricProvenance& provenance) {
     return {{"implementation", provenance.implementation},
             {"implementation_version", provenance.implementation_version},
