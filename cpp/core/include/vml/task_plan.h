@@ -45,8 +45,12 @@ struct MetricTask {
     std::vector<std::string> stands_by_for{};
     int memory_beside_mb = 0;  // GPU VRAM required for these metrics inside VMAF's pass
     bool stands_by() const { return !stands_by_for.empty(); }
-    // True if this task's decode pass can host side scorers (Vship, Vulkan engine, or structural).
+    // True if this task's decode pass can host Vship and structural metrics, which read the pictures as decoded.
     bool hosts_side_scorers = false;
+    // True if this GPU VMAF pass can score the Vulkan engine lane's metrics too. They read the pictures VMAF reads, so
+    // any video both can score will do: 12-bit, scaled, or decoded by FFmpeg as well.
+    bool hosts_engine_lane = false;
+    bool hosts_others() const { return hosts_side_scorers || hosts_engine_lane; }
     // True if this CPU task computes a heavy metric with a GPU route; scheduled
     // at most one at a time per video (Scheduler::take_next()).
     bool heavy_cpu = false;
@@ -120,7 +124,7 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
                                           double fps = 0, bool deep = true);
 
 // Moves Vship, Vulkan engine, and structural metrics into a shared host pass
-// (`gpu_vmaf` or `engine_lane`) when `hosts_side_scorers` is true, leaving the original
+// (`gpu_vmaf` or `engine_lane`) as its `hosts_side_scorers` and `hosts_engine_lane` allow, leaving the original
 // tasks on standby in case VRAM limits eject them or runtime fallback is needed.
 std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
                                          int height, bool deep = true, bool share_engine = false,
