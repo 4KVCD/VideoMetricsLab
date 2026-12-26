@@ -132,6 +132,9 @@ public:
 
     // True if slot_planes() can lend host planes directly without copying.
     bool gives_planes() const;
+    // True if the downloads raise 10-bit samples to 12 bits (DecodePlan::raised_to_12), reading back what they wrote:
+    // give them ordinary memory, not a GPU's upload memory, which is slow to read.
+    bool raises_to_12() const;
 
     // Returns direct pointers and strides to the cropped host planes in `slot`
     // (valid until release(slot)).

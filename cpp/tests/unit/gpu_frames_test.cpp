@@ -349,6 +349,39 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderLendsThePicturesItWouldOnlyCopy) {
     EXPECT_FALSE(can_lend_planes(eight, software_decoder));
 }
 
+// In a 12-bit comparison the 12-bit video is lent as it is. The other's 10-bit pictures reach a scorer only through
+// the downloads, which raise them: lent or handed over, they would be scored four times too dark.
+TEST(GpuFrames, PicturesToBeRaisedToTwelveBitsAreNeitherLentNorHandedOver) {
+    VideoInfo info;
+    info.path = "encode.mkv";
+    info.format_name = "matroska,webm";
+    info.codec_name = "hevc";
+    info.width = 1920;
+    info.height = 1080;
+    const auto planned = [&info](const char* pix_fmt, std::string_view decoder, bool luma_only = false,
+                                 std::pair<int, int> size = {1920, 1080}) {
+        info.pix_fmt = pix_fmt;
+        return plan_at_depth(info, std::nullopt, size, 12, luma_only, "bicubic", decoder);
+    };
+    const DecodePlan twelve = planned("yuv420p12le", software_decoder);
+    EXPECT_FALSE(twelve.raised_to_12);
+    EXPECT_TRUE(can_lend_planes(twelve, software_decoder));
+    for (const char* pix_fmt : {"yuv420p", "yuv420p10le"}) {
+        const DecodePlan raised = planned(pix_fmt, nvidia_decoder);
+        EXPECT_TRUE(raised.raised_to_12) << pix_fmt;
+        EXPECT_EQ(raised.frame_bytes(), twelve.frame_bytes()) << pix_fmt;
+        EXPECT_FALSE(can_hand_over(raised, nvidia_decoder)) << pix_fmt;
+        EXPECT_FALSE(can_lend_planes(raised, software_decoder)) << pix_fmt;
+    }
+    EXPECT_FALSE(planned("yuv420p10le", apple_decoder).raised_to_12);  // VideoToolbox gives 12 bits itself
+    // FFmpeg converts these straight to 12 bits, which rounds differently.
+    EXPECT_THROW(planned("yuv420p10le", nvidia_decoder, true, {1280, 720}), GpuDecodeUnavailableError);
+    EXPECT_THROW(planned("yuv422p10le", nvidia_decoder), GpuDecodeUnavailableError);
+    EXPECT_NO_THROW(planned("yuv422p10le", nvidia_decoder, true));
+    info.color_range = "pc";
+    EXPECT_THROW(planned("yuv420p", nvidia_decoder, true), GpuDecodeUnavailableError);
+}
+
 // AMD's decoders (AMF, and Windows' own) decode on the adapter D3D11VA does
 // (the GPU chosen where it is an AMD one): given none, they would open the
 // first AMD GPU DirectX lists, which on a PC with two may be the one the

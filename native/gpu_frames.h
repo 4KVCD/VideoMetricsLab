@@ -249,7 +249,9 @@ inline int plane_widen(const Params &p, bool chroma) {
 
 // Returns `PlaneRounding` matching `p.rounding` for a plane of an `oh = luma_rows` output frame.
 inline PlaneRounding plane_rounding(const Params &p, int luma_rows, bool chroma) {
-    return plane_rounding(p.rounding, luma_rows, chroma);
+    PlaneRounding rounding = plane_rounding(p.rounding, luma_rows, chroma);
+    if (p.bit_depth == 12) rounding.wide_depth = 12;
+    return rounding;
 }
 
 // Returns the x86 SIMD row cutoff for GPU scalers (0 when C rounding is requested).

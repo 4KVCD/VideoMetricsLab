@@ -209,6 +209,23 @@ TEST(PlanarPictures, AWidenedPictureIsTheSameAtTenBits) {
     }
 }
 
+// Scaled, an even 12-bit picture stays as it is, up to the brightest sample, in the columns done eight at a time and
+// in those left over (70 columns).
+TEST(PlanarPictures, ATwelveBitPictureIsScaledAtItsOwnDepth) {
+    for (const std::uint16_t sample : std::initializer_list<std::uint16_t>{0, 1000, 4095}) {
+        EqualSized<std::uint16_t> picture(true);
+        for (std::vector<std::uint16_t>& plane : picture.planes) {
+            std::ranges::fill(plane, sample);
+        }
+        Params p = whole(12, 1);
+        p.shift = 4;
+        const std::vector<std::uint8_t> out = handed_back(p, picture.crop(p, CHROMA_444), CHROMA_444);
+        std::vector<std::uint16_t> samples(out.size() / 2);
+        std::memcpy(samples.data(), out.data(), out.size());
+        EXPECT_EQ(samples, std::vector<std::uint16_t>(70 * 38 * 3, sample)) << sample;
+    }
+}
+
 // Intel's packed pictures (YUY2, Y210, AYUV, Y410) and VideoToolbox's of two planes (NV16, P210, NV24, P410; 4:4:4's
 // chroma rows twice as long) as the planar ones their samples are from: whole and cropped, the luma alone, 4:2:0 and
 // their own chroma, as they are and scaled; 8 bits widened or not, 10 bits in either alignment. And their own U and V

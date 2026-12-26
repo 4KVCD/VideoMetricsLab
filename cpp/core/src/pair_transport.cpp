@@ -140,7 +140,9 @@ TransportChoice vulkan_transport(const StreamFacts& facts, const StreamChoice& s
     //   vvdec-vulkan, HDR VMAF, and full-frame Vship downloads so each frame downloads once).
     // - beside_writes: side metrics write frames directly into engine memory.
     // - download: decoder downloads straight into engine memory.
-    const bool planes = facts.hdr_beside || (opened.as_planes_both ? !facts.beside : facts.vship_beside);
+    // Pictures raised to 12 bits are read back once downloaded, so they stay out of the engine's memory until then.
+    const bool raised_alone = facts.raises_to_12 && !facts.beside;
+    const bool planes = facts.hdr_beside || raised_alone || (opened.as_planes_both ? !facts.beside : facts.vship_beside);
     choice.fallback = vvdec.any() || planes ? Transport::host_pairs
                       : facts.beside        ? Transport::beside_writes
                                             : Transport::download;
@@ -214,6 +216,7 @@ StreamFacts stream_facts_for(PairEngine engine, const GpuPlan& plan, const PassR
     return {.engine = engine,
             .beside = requirements.has_beside,
             .hdr_beside = engine == PairEngine::vulkan && requirements.has_hdr_beside,
+            .raises_to_12 = std::ranges::any_of(plans, &DecodePlan::raised_to_12),
             .may_hand_over_beside = requirements.may_hand_over,
             .vship_beside = engine == PairEngine::vulkan && requirements.has_attached_side,
             .test_vvdec = vvdec_chosen(plans[0], want_vvdec),

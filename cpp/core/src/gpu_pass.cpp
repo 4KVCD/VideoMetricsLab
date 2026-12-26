@@ -529,12 +529,15 @@ bool decoded_in_app(const VideoInfo& source, const VideoInfo& distorted, const s
         source.full_range() != distorted.full_range()) {  // Same check as require_same_range().
         return false;
     }
-    const auto decodes_here = [&ffmpeg](const DecodePlan& plan) {
+    const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
+    const auto decodes_here = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
+                                  const std::string& decoder) {
+        const DecodePlan plan = plan_at_depth(info, crop, size, depth, true, scale_algorithm, decoder);
         return !plan.scaled() || !scaling_refusal(plan, ffmpeg);
     };
     try {
-        return decodes_here(plan_decode(source, source_crop, 6, true, size, scale_algorithm)) &&
-               decodes_here(plan_decode(distorted, distorted_crop, 6, true, size, scale_algorithm));
+        return decodes_here(source, source_crop, decoders->first) &&
+               decodes_here(distorted, distorted_crop, decoders->second);
     } catch (const GpuDecodeUnavailableError&) {
         return false;
     }

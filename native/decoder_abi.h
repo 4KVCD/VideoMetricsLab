@@ -42,11 +42,11 @@ struct StreamFormat {
 struct Params {
     int device;          // GPU index: CUDA ordinal (NVIDIA), DXGI adapter index (AMD; -1 = first AMD GPU), or Vulkan ordinal.
     int codec;           // `Codec` enum value.
-    int bit_depth;       // Expected stream bit depth (8 or 10).
+    int bit_depth;       // Expected stream bit depth (8 or 10; 12 with `shift` 4, software and VideoToolbox only).
     int width, height;   // Expected displayed dimensions.
     int crop_x, crop_y;  // Even crop origin.
     int crop_w, crop_h;  // Cropped output dimensions (before scaling).
-    int shift;           // Right shift for 16-bit samples: 0 (high bits / P016) or 6 (low 10 bits / yuv420p10le).
+    int shift;           // Right shift for 16-bit samples: 0 (high bits / P016) or 6 (low 10 bits / yuv420p10le); 4 = low 12 bits.
     int luma_only;       // Non-zero to produce only the Y plane.
     int pool;            // Number of decoded frame slots buffered ahead.
     const unsigned char *extradata;  // Optional codec config (AV1 sequence header OBUs, FFV1 extradata).

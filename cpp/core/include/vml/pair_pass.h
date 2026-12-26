@@ -55,6 +55,16 @@ void require_same_range(const VideoInfo& source, const VideoInfo& distorted);
 // luma to match FFmpeg). Throws GpuDecodeUnavailableError if input > bit_depth.
 void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth);
 
+// Makes `plan`, of an 8- or 10-bit video decoded at 10 bits, one for a 12-bit comparison
+// (DecodePlan::raised_to_12). Throws GpuDecodeUnavailableError where FFmpeg's conversion
+// differs: a scaled or full-range video, or one whose 4:2:2 or 4:4:4 color is scored.
+void raise_to_12(DecodePlan& plan, const VideoInfo& info);
+
+// Builds the DecodePlan of one video of a comparison at `size` and `bit_depth` by `decoder`, without asking the
+// decoder. Throws GpuDecodeUnavailableError where FFmpeg must decode or convert the video.
+DecodePlan plan_at_depth(const VideoInfo& info, const std::optional<CropBox>& crop, std::pair<int, int> size,
+                         int bit_depth, bool luma_only, const std::string& scale_algorithm, std::string_view decoder);
+
 // Builds DecodePlans for {distorted, source} at `size` and `bit_depth` (low-bit
 // aligned 10-bit). Throws GpuDecodeUnavailableError if a decoder refuses its plan.
 std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& distorted,

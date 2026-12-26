@@ -26,6 +26,7 @@
 #include "vml/number_format.h"
 #include "vml/option_values.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
 #include "vml/model_select.h"
 #include "vml/direct_metrics.h"
@@ -270,8 +271,10 @@ TEST(Decisions, ProRes4444UsesOnlyTheMatchingVideoToolboxProfileAndKeepsTwelveBi
     const auto decoder = pick_decode(mac, GpuVendor::automatic, video);
     EXPECT_EQ(decoder, "videotoolbox");
     EXPECT_EQ(ffmpeg_hwaccel(decoder, video), decoder);
-    EXPECT_FALSE(app_decoders(video, video, {decoder, std::nullopt}));
-    EXPECT_FALSE(app_decoders(video, video, {std::nullopt, decoder}));
+    // Beside VideoToolbox the software decoder takes the other 12-bit video.
+    const std::string apple(apple_decoder), software(software_decoder);
+    EXPECT_EQ(app_decoders(video, video, {decoder, std::nullopt}), (std::pair{apple, software}));
+    EXPECT_EQ(app_decoders(video, video, {std::nullopt, decoder}), (std::pair{software, apple}));
     EXPECT_EQ(hw_native_format(video.pix_fmt), "p416le");
     EXPECT_EQ(hw_native_format("yuva444p12le"), "ayuv64le");
     EXPECT_EQ(analysis_pix_fmt({video.pix_fmt, "yuv420p"}), "yuv420p12le");

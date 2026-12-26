@@ -207,6 +207,7 @@ inline int simd_rows(int luma_rows, bool chroma) { return chroma ? (luma_rows - 
 struct PlaneRounding {
     int simd_rows = 0;
     bool arm64 = false;
+    int wide_depth = 10;  // Bits per sample of 16-bit output: 10, or 12 for 12-bit video kept as it is.
 };
 
 // FFmpeg vertical-pass rounding variant, probed at runtime by `decode_plan.cpp`'s scale check.
@@ -315,9 +316,9 @@ inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t
 // Horizontal filter pass over one input row into swscale's 15-bit intermediate format.
 // `Taps` > 0 specializes common tap counts for better codegen; `Taps == 0` uses `fh.taps`.
 template <int Taps>
-inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit, int16_t *out) {
+inline void row_pass(const int16_t *line, const Filter &fh, int ow, int depth, int16_t *out) {
     const int taps = Taps ? Taps : fh.taps;
-    const int shift = ten_bit ? 9 : 7;
+    const int shift = depth - 1;
     if (fh.keeps_size) {  // Identity filter (single weight 1 << 14): shift directly.
         for (int i = 0; i < ow; i++) out[i] = static_cast<int16_t>(line[i] << (14 - shift));
         return;
@@ -335,10 +336,10 @@ inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit
     }
 }
 
-// Stores clamped output sample `value` shifted left by `out_shift` as 16-bit (`ten_bit`) or 8-bit.
-inline void put_sample(uint8_t *out, int x, int value, bool ten_bit, int out_shift) {
+// Stores clamped output sample `value` shifted left by `out_shift` as 16-bit (`wide`) or 8-bit.
+inline void put_sample(uint8_t *out, int x, int value, bool wide, int out_shift) {
     const unsigned sample = static_cast<unsigned>(value) << out_shift;
-    if (ten_bit) {
+    if (wide) {
         reinterpret_cast<uint16_t *>(out)[x] = static_cast<uint16_t>(sample);
     } else {
         out[x] = static_cast<uint8_t>(sample);
@@ -346,18 +347,18 @@ inline void put_sample(uint8_t *out, int x, int value, bool ten_bit, int out_shi
 }
 
 // Vertical filter pass for one output row, reproducing swscale's exact rounding for C, x86 8-bit SIMD (`simd`),
-// and arm64 10-bit NEON tail (`neon_tail`). Outer loop over taps keeps inner row loops auto-vectorizable.
-inline void column_pass(const int16_t *const *rows, const int16_t *weight, int taps, int ow, bool ten_bit, bool simd,
+// and the arm64 NEON tail above 8 bits (`neon_tail`). Outer loop over taps keeps inner row loops auto-vectorizable.
+inline void column_pass(const int16_t *const *rows, const int16_t *weight, int taps, int ow, int depth, bool simd,
                         bool neon_tail, int out_shift, uint8_t *out, ScaleScratch &scratch) {
+    const bool wide = depth > 8;
+    const int most = (1 << depth) - 1;
     if (taps == 1) {
         const int16_t *row = rows[0];
-        for (int x = 0; x < ow; x++) {
-            const int value = ten_bit ? std::clamp((row[x] + 16) >> 5, 0, 1023) : std::clamp((row[x] + 64) >> 7, 0, 255);
-            put_sample(out, x, value, ten_bit, out_shift);
-        }
+        const int down = 15 - depth, half = 1 << (down - 1);
+        for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp((row[x] + half) >> down, 0, most), wide, out_shift);
         return;
     }
-    if (simd && !ten_bit) {
+    if (simd && !wide) {
         int16_t *sums = scratch.short_sums.data();
         std::fill(sums, sums + ow, static_cast<int16_t>((((taps - 1) << 3) + 64) >> 4));
         for (int k = 0; k < taps; k++) {
@@ -368,23 +369,20 @@ inline void column_pass(const int16_t *const *rows, const int16_t *weight, int t
         for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 3, 0, 255), false, out_shift);
         return;
     }
+    const int down = 27 - depth, half = 1 << (down - 1);
     int32_t *sums = scratch.sums.data();
-    std::fill(sums, sums + ow, ten_bit ? 1 << 16 : 64 << 12);
+    std::fill(sums, sums + ow, half);
     for (int k = 0; k < taps; k++) {
         const int16_t *row = rows[k];
         const int w = weight[k];
         for (int x = 0; x < ow; x++) sums[x] += row[x] * w;
     }
-    if (ten_bit) {
-        const int tail = neon_tail ? ow - ow % 8 : ow;
-        for (int x = 0; x < tail; x++) put_sample(out, x, std::clamp(sums[x] >> 17, 0, 1023), true, out_shift);
-        for (int x = tail; x < ow; x++) {  // 64-bit accumulator required because uint16 intermediate * weight can overflow int32.
-            int64_t sum = 1 << 16;
-            for (int k = 0; k < taps; k++) sum += static_cast<int64_t>(static_cast<uint16_t>(rows[k][x])) * weight[k];
-            put_sample(out, x, static_cast<int>(std::clamp<int64_t>(sum >> 17, 0, 1023)), true, out_shift);
-        }
-    } else {
-        for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 19, 0, 255), false, out_shift);
+    const int tail = wide && neon_tail ? ow - ow % 8 : ow;
+    for (int x = 0; x < tail; x++) put_sample(out, x, std::clamp(sums[x] >> down, 0, most), wide, out_shift);
+    for (int x = tail; x < ow; x++) {  // 64-bit accumulator required because uint16 intermediate * weight can overflow int32.
+        int64_t sum = half;
+        for (int k = 0; k < taps; k++) sum += static_cast<int64_t>(static_cast<uint16_t>(rows[k][x])) * weight[k];
+        put_sample(out, x, static_cast<int>(std::clamp<int64_t>(sum >> down, 0, most)), wide, out_shift);
     }
 }
 
@@ -394,7 +392,7 @@ inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wid
                        int h, const Filter &fh, const Filter &fv, PlaneRounding rounding, uint8_t *out, int ow,
                        int first, int last, int out_shift, ScaleScratch &scratch) {
     if (first >= last) return;
-    const bool ten_bit = in_wide || widen != WIDEN_NONE;
+    const int depth = in_wide || widen != WIDEN_NONE ? rounding.wide_depth : 8;
     const auto input_row = [&fv, h](int y, int k) { return std::min(fv.starts[y] + k, h - 1); };
     int top = h, bottom = 0;  // Input row range `[top, bottom)` needed for output rows `[first, last)`.
     for (int y = first; y < last; y++) {
@@ -410,18 +408,18 @@ inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wid
         read_line(in + y * pitch, step, in_wide, in_shift, widen, w, fh.taps, scratch.line.data());
         int16_t *row = scratch.rows.data() + static_cast<size_t>(y - top) * ow;
         switch (fh.taps) {  // Specialize common 4-tap and 8-tap cases (upscaling and 2x downscaling).
-        case 4: row_pass<4>(scratch.line.data(), fh, ow, ten_bit, row); break;
-        case 8: row_pass<8>(scratch.line.data(), fh, ow, ten_bit, row); break;
-        default: row_pass<0>(scratch.line.data(), fh, ow, ten_bit, row); break;
+        case 4: row_pass<4>(scratch.line.data(), fh, ow, depth, row); break;
+        case 8: row_pass<8>(scratch.line.data(), fh, ow, depth, row); break;
+        default: row_pass<0>(scratch.line.data(), fh, ow, depth, row); break;
         }
     }
-    const size_t out_pitch = static_cast<size_t>(ow) * (ten_bit ? 2 : 1);
+    const size_t out_pitch = static_cast<size_t>(ow) * (depth > 8 ? 2 : 1);
     for (int y = first; y < last; y++) {
         for (int k = 0; k < fv.taps; k++) {
             scratch.taps[k] = scratch.rows.data() + static_cast<size_t>(input_row(y, k) - top) * ow;
         }
         const bool simd = y < rounding.simd_rows;
-        column_pass(scratch.taps.data(), fv.weights.data() + static_cast<size_t>(y) * fv.taps, fv.taps, ow, ten_bit,
+        column_pass(scratch.taps.data(), fv.weights.data() + static_cast<size_t>(y) * fv.taps, fv.taps, ow, depth,
                     simd && !rounding.arm64, simd && rounding.arm64, out_shift, out + y * out_pitch, scratch);
     }
 }

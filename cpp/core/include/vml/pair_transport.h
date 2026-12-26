@@ -44,6 +44,7 @@ struct StreamFacts {
     PairEngine engine = PairEngine::vulkan;
     bool beside = false;                // GpuPlan::beside non-empty
     bool hdr_beside = false;            // HDR VMAF included in `beside`
+    bool raises_to_12 = false;          // DecodePlan::raised_to_12 of either video
     bool may_hand_over_beside = false;  // pass_may_hand_over_beside()
     bool vship_beside = false;          // VshipBeside sharing this pass
     bool test_vvdec = false;            // vvdec_chosen() for test video
