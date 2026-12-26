@@ -18,6 +18,17 @@ permissions:
   contents: read
 
 jobs:
+  structural-shaders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify portable and subgroup shader binaries
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shader" --ignore-scripts --no-audit --no-fund @webgpu/glslang@0.0.15
+          NODE_PATH="$RUNNER_TEMP/shader/node_modules" node scripts/embed_structural.cjs --check
+      - name: Test benchmark and parity verdicts
+        run: python3 cpp/tests/verification_test.py
+
   build-and-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
