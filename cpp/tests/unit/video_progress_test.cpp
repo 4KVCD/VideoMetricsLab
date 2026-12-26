@@ -222,6 +222,31 @@ TEST(VideoProgress, ARecordOfABusyPcIsCorrectedByTheSpeedNow) {
     EXPECT_LT(state.seconds_left.value_or(99.0), 23.0);
 }
 
+TEST(VideoProgress, LateHistoryCalibratesCpuAndGpuIndependently) {
+    bool available = false;
+    VideoProgress progress([&](const PassState&, long long) {
+        return available ? std::optional(0.02) : std::nullopt;
+    }, full_hd, 1000);
+    VideoState state;
+    for (const auto device : {Device::cpu, Device::gpu}) {
+        const int id = device == Device::cpu ? 1 : 3;
+        state.passes.push_back({.id = id, .queue = device});
+        state.passes.back().phase = PassPhase::playing;
+        state.passes.push_back({.id = id + 1, .queue = device});
+        state.passes.back().wait = PassWait{{id}};
+    }
+    for (int second = 0; second <= 4; ++second) {
+        state.passes[0].frames = 100 * second;
+        state.passes[2].frames = 25 * second;
+        progress.work_out(state, second);
+    }
+    EXPECT_FALSE(state.seconds_left);
+    available = true;
+    progress.work_out(state, 4.0);
+    // CPU has 600 + 1000 frames at 100 fps. GPU has 900 + 1000 at 25 fps.
+    EXPECT_DOUBLE_EQ(state.seconds_left.value(), 76.0);
+}
+
 // A metric never timed here is taken to be as much faster than on a typical PC as those beside it were: on a PC twice as
 // fast as the table's, VMAF's pass leaves SSIMULACRA2's its true share of the percent.
 TEST(VideoProgress, AMetricNeverTimedHereCountsByHowFastThisPcIs) {

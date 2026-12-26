@@ -35,11 +35,6 @@ void add_once(std::vector<std::string>& list, const std::string& text) {
     }
 }
 
-bool is_plane(const std::string& key) {
-    const MetricDefinition* metric = find_metric(key);
-    return metric != nullptr && metric->is_plane();
-}
-
 // Classifies whether the video at `path` is missing, changed (stale), or matches `recorded`.
 AuditFile file_state(const std::filesystem::path& path, const cache_parts::SavedVideo& recorded) {
     std::error_code error;
@@ -108,16 +103,16 @@ AuditEstimate estimate(const std::vector<std::string>& keys, const AuditOptions&
                        long long frames) {
     AuditEstimate estimate;
     for (const std::string& key : keys) {
-        if (is_plane(key)) {
+        if (is_plane_metric(key)) {
             continue;  // plane metrics are computed alongside their parent metric
         }
         const Device on = options.device_of ? options.device_of(key) : Device::gpu;
-        const std::optional<double> each =
+        const auto each =
             options.speeds != nullptr && frames > 0
-                ? options.speeds->seconds_per_frame(key, on, pixels, options.machine)
+                ? options.speeds->estimate_metric(key, on, pixels, options.machine)
                 : std::nullopt;
         if (each) {
-            estimate.seconds = estimate.seconds.value_or(0.0) + *each * static_cast<double>(frames);
+            estimate.seconds = estimate.seconds.value_or(0.0) + each->seconds_per_frame * static_cast<double>(frames);
         } else {
             estimate.unknown.push_back(key);
         }
@@ -240,7 +235,7 @@ void add_saved_scores(ComparisonResult& result, const SavedComparison& compariso
 std::vector<CardScore> card_scores(const ComparisonResult& result) {
     std::vector<CardScore> scores;
     for (const std::string& key : in_metric_order(result.metric_results.keys())) {
-        if (is_plane(key)) {
+        if (is_plane_metric(key)) {
             continue;
         }
         CardScore score{key, std::nullopt, std::nullopt};

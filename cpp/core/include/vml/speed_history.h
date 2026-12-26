@@ -51,25 +51,15 @@ public:
     // Appends a sample for `key`, retaining measured samples ahead of inferred shares beyond `samples_kept`.
     void add(const std::string& key, SpeedSample sample);
     // Records per-metric and whole-pass samples from every completed pass in
-    // `facts` on `machine` (skipping passes without frame/timing data or unknown hardware).
-    void add_run(const RunFacts& facts, const MachineFacts& machine);
+    // this run. Returns false when there was no usable timing on a known machine.
+    bool add_run(const RunFacts& facts, const MachineFacts& machine);
 
     // Prefer the exact combination over standalone observations. Never sum
     // solo costs to predict the cost of a shared decode.
     std::optional<SpeedEstimate> estimate(const PassState& pass, long long pixels,
                                           const MachineFacts& machine) const;
+    // Offline reports may also use inferred shares or the same machine's other device.
     std::optional<SpeedEstimate> estimate_metric(const std::string& key, Device on, long long pixels,
-                                                 const MachineFacts& machine) const;
-
-    // Estimates seconds/frame for `key` at `pixels` on `machine` using the median
-    // of samples at the nearest pixel count (scaled linearly by pixel ratio),
-    // falling back to the other device on the same machine if `on` has no samples.
-    // Returns nullopt if no samples exist on `machine`.
-    std::optional<double> seconds_per_frame(const std::string& key, Device on, long long pixels,
-                                            const MachineFacts& machine) const;
-    // Estimates seconds/frame for an entire multi-metric pass matching `pass`'s
-    // metrics and device placements (excluding startup overhead).
-    std::optional<double> pass_seconds_per_frame(const PassState& pass, long long pixels,
                                                  const MachineFacts& machine) const;
     bool empty() const { return samples_.empty() && passes_.empty(); }
 
@@ -81,7 +71,6 @@ private:
     // Keyed by (metric or pass signature, device, machine), ordered oldest-first.
     using Samples = std::map<std::tuple<std::string, Device, std::string>, std::vector<SpeedSample>>;
 
-    void add_whole(const PassTiming& pass, long long pixels, const MachineFacts& machine);
     static void add_to(Samples& samples, const std::string& key, SpeedSample sample);
     static nlohmann::json json_of(const Samples& samples, bool metric = false);
     static void read_into(Samples& samples, const nlohmann::json& data, bool metric = false);

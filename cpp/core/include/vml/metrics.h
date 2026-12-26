@@ -143,6 +143,11 @@ std::vector<std::string> in_metric_order(const std::vector<std::string>& keys);
 // Looks up a metric by key, returning nullptr if unknown.
 const MetricDefinition* find_metric(std::string_view key);
 
+inline bool is_plane_metric(std::string_view key) {
+    const auto* metric = find_metric(key);
+    return metric && metric->is_plane();
+}
+
 // Looks up a metric by key, throwing std::out_of_range if unknown.
 const MetricDefinition& metric_definition(std::string_view key);
 

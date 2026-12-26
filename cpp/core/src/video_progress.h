@@ -64,19 +64,14 @@ private:
     double fps_to_show(const PassState& pass) const;
     // Whole-attempt average seconds/frame (used to scale other passes without transient stalls).
     std::optional<double> average_pace(const PassState& pass) const;
-    std::optional<double> recorded_pace(const PassState& pass) const;
-    // True if every currently playing pass has a measured or recorded pace.
-    bool speeds_known(const VideoState& state) const;
-    // Ratio of current observed pace to recorded pace for `queue` (1.0 if none comparable).
-    double against_recorded(const VideoState& state, Device queue) const;
-    // Ratio of this machine's timed pace to typical-PC pace for `queue` (1.0 if none timed).
-    double against_typical(const VideoState& state, Device queue) const;
-    // Total frames expected for `pass`, or nullopt if unknown.
-    std::optional<long long> length_of(const VideoState& state, const PassState& pass) const;
-    // Remaining time for `pass`, or nullopt if its length is unknown.
-    std::optional<Rest> rest_of(const VideoState& state, const PassState& pass) const;
-    // Critical-path remaining time across all passes, or nullopt if any pass length is unknown.
-    std::optional<Rest> longest_chain(const VideoState& state) const;
+    struct Forecast {
+        double frames = 0;
+        bool predict = false;
+        std::optional<double> history;
+        Rest left, chain;
+    };
+    std::optional<Rest> remaining(const VideoState& state, bool& playing_timed) const;
+    static Rest longest_chain(const std::vector<PassState>& passes, std::vector<Forecast>& work);
 
     RecordedSpeed recorded_;
     long long pixels_;

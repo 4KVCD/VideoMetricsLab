@@ -373,12 +373,17 @@ MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffm
     for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
         names.push_back(adapter.name);
     }
-    machine.scoring_gpu = scoring_gpu(chosen_gpu(), names);
-    if (machine.scoring_gpu.empty() && names.empty() && !chosen_gpu()) {
+    const auto chosen = chosen_gpu();
+    machine.scoring_gpu = scoring_gpu(chosen, names);
+    if (!chosen && names.empty()) {
         machine.scoring_gpu = !machine.vship_gpu.empty() ? machine.vship_gpu
                               : machine.gpus.size() == 1 ? machine.gpus.front().name
                                                          : std::string();
     }
+    // Apple Silicon has one integrated GPU named for the chip. Structural-only
+    // runs need no Vship probe, and POSIX supplies no DXGI adapter names.
+    if (machine.scoring_gpu.empty() && platform::has_video_toolbox && machine.cpu.starts_with("Apple M"))
+        machine.scoring_gpu = machine.cpu;
     return machine;
 }
 

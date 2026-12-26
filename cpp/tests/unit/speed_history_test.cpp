@@ -61,7 +61,7 @@ TEST(MetricCache, MixedPassKeepsDevicePlacementAndUnmarkedSamplesCannotOverrideS
     EXPECT_EQ(loaded.estimate_metric("psnr", Device::cpu, 100, pc)->basis, SpeedBasis::shared);
     loaded.add("psnr", {Device::cpu, 100, 0.002, speed_machine(pc, Device::cpu)});
     const auto restored = SpeedHistory::from_json(loaded.to_json());
-    EXPECT_DOUBLE_EQ(*restored.seconds_per_frame("psnr", Device::cpu, 100, pc), 0.002);
+    EXPECT_DOUBLE_EQ(restored.estimate_metric("psnr", Device::cpu, 100, pc).value().seconds_per_frame, 0.002);
 }
 
 TEST(MetricCache, SharedEstimatesDoNotAgeOutAnObservedSoloPass) {
@@ -114,22 +114,27 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     SpeedHistory speeds;
     speeds.add_run(facts, pc);
     constexpr long long hd = 1920LL * 1080;
-    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("vmaf", Device::gpu, hd, pc), 10.0 / 250 / 2);
-    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("psnr_yuv", Device::cpu, hd, pc), 10.0 / 250 / 2);  // no CPU sample
-    EXPECT_FALSE(speeds.seconds_per_frame("psnr_yuv_y", Device::gpu, hd, pc));
+    EXPECT_DOUBLE_EQ(speeds.estimate_metric("vmaf", Device::gpu, hd, pc).value().seconds_per_frame, 10.0 / 250 / 2);
+    EXPECT_DOUBLE_EQ(speeds.estimate_metric("psnr_yuv", Device::cpu, hd, pc).value().seconds_per_frame, 10.0 / 250 / 2);  // no CPU sample
+    EXPECT_FALSE(speeds.estimate_metric("psnr_yuv_y", Device::gpu, hd, pc));
     // The whole pass, by its metrics and their places, at the speed it had once it ran
     PassState pass;
     pass.metrics = {{"psnr_yuv"}, {"vmaf", Device::gpu}, {"psnr_yuv_y"}};
-    EXPECT_FALSE(speeds.pass_seconds_per_frame(pass, hd, pc));
+    EXPECT_FALSE(speeds.estimate(pass, hd, pc));
+    PassState all_gpu = pass;
+    for (auto& metric : all_gpu.metrics) metric.place = Device::gpu;
+    const auto recorded = speeds.estimate(all_gpu, hd, pc);
+    ASSERT_TRUE(recorded);
+    EXPECT_EQ(recorded->basis, SpeedBasis::pass);
     facts.passes[0].gpu_keys = {"vmaf"};
     speeds.add_run(facts, pc);
-    EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, hd, pc), 1.0 / 25.0);
-    EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, 4 * hd, pc), 4.0 / 25.0);
+    EXPECT_DOUBLE_EQ(speeds.estimate(pass, hd, pc)->seconds_per_frame, 1.0 / 25.0);
+    EXPECT_DOUBLE_EQ(speeds.estimate(pass, 4 * hd, pc)->seconds_per_frame, 4.0 / 25.0);
     EXPECT_EQ(SpeedHistory::from_json(speeds.to_json()).to_json(), speeds.to_json());
     auto reloaded = SpeedHistory::from_json(speeds.to_json());
     reloaded.add("vmaf", SpeedSample{Device::gpu, hd, 0.008, speed_machine(pc, Device::gpu)});
-    EXPECT_DOUBLE_EQ(*reloaded.seconds_per_frame("vmaf", Device::gpu, hd, pc), 0.008);
-    EXPECT_FALSE(speeds.seconds_per_frame("ssim", Device::gpu, hd, pc));
+    EXPECT_DOUBLE_EQ(reloaded.estimate_metric("vmaf", Device::gpu, hd, pc).value().seconds_per_frame, 0.008);
+    EXPECT_FALSE(speeds.estimate_metric("ssim", Device::gpu, hd, pc));
     MachineFacts new_cpu = pc;
     new_cpu.cpu = "Ryzen 9 9950X3D";
     MachineFacts new_gpu = pc;
@@ -137,7 +142,7 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     MachineFacts no_gpu = pc;
     no_gpu.scoring_gpu.clear();
     for (const MachineFacts* other : {&new_cpu, &new_gpu, &no_gpu}) {
-        EXPECT_FALSE(speeds.seconds_per_frame("vmaf", Device::gpu, hd, *other))
+        EXPECT_FALSE(speeds.estimate_metric("vmaf", Device::gpu, hd, *other))
             << other->cpu << " " << other->scoring_gpu;
     }
     SpeedHistory unnamed;
@@ -171,20 +176,20 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     sized.add("cvvdp", SpeedSample{Device::gpu, 4 * hd, 1.0, gpu});
     sized.add("cvvdp", SpeedSample{Device::cpu, hd, 9.0, cpu});
     sized.add("cvvdp", SpeedSample{Device::gpu, hd, 0.001, speed_machine(new_gpu, Device::gpu)});  // the 5090's, apart
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, hd, pc), 0.02);
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, hd / 2, pc), 0.01);  // 1080p's, halved
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, 3 * hd, pc), 0.75);  // 4K's, at 3/4 of its pixels
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::cpu, hd, pc), 9.0);
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, hd, new_gpu), 0.001);
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::cpu, hd, new_gpu), 9.0);  // the same CPU's
-    EXPECT_FALSE(sized.seconds_per_frame("cvvdp", Device::cpu, hd, new_cpu));
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, hd, pc).value().seconds_per_frame, 0.02);
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, hd / 2, pc).value().seconds_per_frame, 0.01);  // 1080p's, halved
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, 3 * hd, pc).value().seconds_per_frame, 0.75);  // 4K's, at 3/4 of its pixels
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::cpu, hd, pc).value().seconds_per_frame, 9.0);
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, hd, new_gpu).value().seconds_per_frame, 0.001);
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::cpu, hd, new_gpu).value().seconds_per_frame, 9.0);  // the same CPU's
+    EXPECT_FALSE(sized.estimate_metric("cvvdp", Device::cpu, hd, new_cpu));
     for (int i = 0; i < 60; ++i) {
         sized.add("cvvdp", SpeedSample{Device::cpu, hd, 1.0 + i, cpu});
     }
     const SpeedHistory read = SpeedHistory::from_json(nlohmann::json::parse(sized.to_json().dump()));
     EXPECT_EQ(read.to_json(), sized.to_json());
     EXPECT_EQ(read.to_json()["samples"]["cvvdp"]["cpu"].size(), SpeedHistory::samples_kept);
-    EXPECT_DOUBLE_EQ(*read.seconds_per_frame("cvvdp", Device::cpu, hd, pc),
+    EXPECT_DOUBLE_EQ(read.estimate_metric("cvvdp", Device::cpu, hd, pc).value().seconds_per_frame,
                      35.5);  // the median of the newest 50: 11 to 60
 
     const test::Folder folder;
@@ -220,6 +225,11 @@ TEST(MetricCache, ASpeedHistoryThatCannotBeReadIsNotWrittenOver) {
                                std::nullopt, {}}};
     const test::Folder folder;
     const std::filesystem::path file = folder / "speeds.json";
+    // An unnamed GPU must never create a CPU pass. Identify it before
+    // exercising the independent file-lock, future-format and creation cases.
+    EXPECT_FALSE(record_run_speeds(facts, pc, file));
+    EXPECT_FALSE(std::filesystem::exists(file));
+    pc.scoring_gpu = "GPU";
     const std::string kept = R"({"format":2,"samples":{},"kept":true})";
     touch(file, kept);
     {

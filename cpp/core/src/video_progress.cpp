@@ -89,25 +89,6 @@ double VideoProgress::fps_to_show(const PassState& pass) const {
     return 0.0;
 }
 
-std::optional<long long> VideoProgress::length_of(const VideoState& state, const PassState& pass) const {
-    if (pass.past_length) {
-        return std::nullopt;
-    }
-    if (pass.length) {
-        return pass.length;
-    }
-    if (length_ > 0) {
-        return length_;
-    }
-    // Fall back to the exact frame count of any already-finished pass.
-    for (const PassState& other : state.passes) {
-        if (other.phase == PassPhase::ended && other.length == other.frames && other.frames > 0) {
-            return other.frames;
-        }
-    }
-    return std::nullopt;
-}
-
 std::optional<double> VideoProgress::average_pace(const PassState& pass) const {
     const auto found = played_.find(pass.id);
     if (found == played_.end() || found->second.counts.empty()) {
@@ -120,97 +101,114 @@ std::optional<double> VideoProgress::average_pace(const PassState& pass) const {
                : std::optional((last.at - first.at) / static_cast<double>(last.frames - first.frames));
 }
 
-std::optional<double> VideoProgress::recorded_pace(const PassState& pass) const {
-    return recorded_ ? recorded_(pass, pixels_) : std::nullopt;
-}
-
-double VideoProgress::against_recorded(const VideoState& state, Device queue) const {
-    double now = 0.0;
-    double recorded = 0.0;
-    for (const PassState& pass : state.passes) {
-        const std::optional<double> own = average_pace(pass);
-        const std::optional<double> before = recorded_pace(pass);
-        if (own && before && pass.queue == queue) {
-            now += *own;
-            recorded += *before;
-        }
-    }
-    return recorded > 0 ? now / recorded : 1.0;
-}
-
-double VideoProgress::against_typical(const VideoState& state, Device queue) const {
-    double here = 0.0;
-    double typical = 0.0;
-    for (const PassState& pass : state.passes) {
-        const std::optional<double> own = average_pace(pass);
-        const std::optional<double> seconds = own ? own : recorded_pace(pass);
-        if (seconds && pass.queue == queue) {
-            here += *seconds;
-            typical += typical_seconds_per_frame(pass, pixels_);
-        }
-    }
-    return typical > 0 ? here / typical : 1.0;
-}
-
-std::optional<VideoProgress::Rest> VideoProgress::rest_of(const VideoState& state, const PassState& pass) const {
-    if (pass.phase == PassPhase::ended || pass.phase == PassPhase::finishing) {
-        return Rest{};
-    }
-    const std::optional<long long> length = length_of(state, pass);
-    if (!length) {
-        return std::nullopt;
-    }
-    const auto frames = static_cast<double>(std::max(0LL, *length - pass.frames));
-    std::optional<double> timed = own_pace(pass);
-    if (!timed) {
-        timed = recorded_pace(pass);
-        if (timed) {
-            *timed *= against_recorded(state, pass.queue);
-        }
-    }
-    if (timed) {
-        return Rest{frames * *timed, frames * *timed};
-    }
-    return Rest{frames * typical_seconds_per_frame(pass, pixels_) * against_typical(state, pass.queue), 0.0};
-}
-
-std::optional<VideoProgress::Rest> VideoProgress::longest_chain(const VideoState& state) const {
-    // Propagate remaining time along pass wait chains (Bellman-Ford relaxation over passes
-    // since a pass may wait on another that appears later in state.passes).
-    std::vector<Rest> own;
-    for (const PassState& pass : state.passes) {
-        const std::optional<Rest> rest = rest_of(state, pass);
-        if (!rest) {
-            return std::nullopt;
-        }
-        own.push_back(*rest);
-    }
-    std::vector<Rest> until_end = own;
-    for (std::size_t round = 0; round < state.passes.size(); ++round) {
-        for (std::size_t index = 0; index < state.passes.size(); ++index) {
-            Rest before;
-            for (const int id : state.passes[index].wait ? state.passes[index].wait->passes : std::vector<int>()) {
-                const auto other = std::find_if(state.passes.begin(), state.passes.end(),
-                                                [id](const PassState& pass) { return pass.id == id; });
-                if (other != state.passes.end()) {
-                    const Rest& held = until_end[static_cast<std::size_t>(other - state.passes.begin())];
-                    before = {std::max(before.seconds, held.seconds), std::max(before.timed, held.timed)};
-                }
+std::optional<VideoProgress::Rest> VideoProgress::remaining(const VideoState& state, bool& playing_timed) const {
+    const auto& passes = state.passes;
+    auto length = length_;
+    if (length <= 0) {
+        // A completed pass can establish the frame count for the remaining passes.
+        for (const auto& pass : passes) {
+            if (pass.phase == PassPhase::ended && pass.length == pass.frames && pass.frames > 0) {
+                length = pass.frames;
+                break;
             }
-            until_end[index] = {own[index].seconds + before.seconds, own[index].timed + before.timed};
         }
+    }
+
+    struct Ratio {
+        double now = 0, baseline = 0;
+        double value() const { return baseline > 0 ? now / baseline : 1.0; }
+    };
+    struct Queue {
+        bool needs_history = false, needs_typical = false;
+        Ratio recorded, typical;
+    } cpu, gpu;
+    const auto queue = [&](const PassState& pass) -> Queue& { return pass.queue == Device::gpu ? gpu : cpu; };
+
+    // History can arrive asynchronously. Look up each missing pace only once per update.
+    std::vector<Forecast> work(passes.size());
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        const auto& pass = passes[i];
+        if (pass.phase == PassPhase::ended || pass.phase == PassPhase::finishing) continue;
+        if (pass.past_length || (!pass.length && length <= 0)) return {};
+        auto& item = work[i];
+        item.frames = static_cast<double>(std::max(0LL, pass.length.value_or(length) - pass.frames));
+        if (const auto pace = own_pace(pass)) {
+            item.left.seconds = item.left.timed = item.frames * *pace;
+            continue;
+        }
+        item.predict = true;
+        if (recorded_) item.history = recorded_(pass, pixels_);
+        if (item.history) {
+            queue(pass).needs_history = true;
+        } else {
+            queue(pass).needs_typical = true;
+            if (pass.phase == PassPhase::playing) playing_timed = false;
+        }
+    }
+
+    // Calibrate each queue from whole attempts, including completed passes.
+    // A rolling pace carried over from a retry never calibrates other passes.
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        const auto& pass = passes[i];
+        auto& q = queue(pass);
+        if (!q.needs_history && !q.needs_typical) continue;
+        const auto average = average_pace(pass);
+        const auto& item = work[i];
+        auto prior = item.history;
+        if (!item.predict && recorded_ && (average ? q.needs_history : q.needs_typical))
+            prior = recorded_(pass, pixels_);
+        if (average && prior) {
+            q.recorded.now += *average;
+            q.recorded.baseline += *prior;
+        }
+        const auto here = average ? average : prior;
+        if (q.needs_typical && here) {
+            q.typical.now += *here;
+            q.typical.baseline += typical_seconds_per_frame(pass, pixels_);
+        }
+    }
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        auto& item = work[i];
+        const auto& pass = passes[i];
+        const auto& q = queue(pass);
+        if (item.history) {
+            item.left.seconds = item.left.timed = item.frames * (*item.history * q.recorded.value());
+        } else if (item.predict) {
+            item.left.seconds = item.frames * typical_seconds_per_frame(pass, pixels_) * q.typical.value();
+        }
+        item.chain = item.left;
+    }
+
+    return longest_chain(passes, work);
+}
+
+VideoProgress::Rest VideoProgress::longest_chain(const std::vector<PassState>& passes, std::vector<Forecast>& work) {
+    // Dependencies can point forward. Stop once both independent maxima settle.
+    for (std::size_t round = 0; round < passes.size(); ++round) {
+        bool changed = false;
+        for (std::size_t i = 0; i < passes.size(); ++i) {
+            if (!passes[i].wait) continue;
+            Rest before;
+            for (const int id : passes[i].wait->passes) {
+                const auto other = std::ranges::find(passes, id, &PassState::id);
+                if (other == passes.end()) continue;
+                const auto& held = work[static_cast<std::size_t>(other - passes.begin())].chain;
+                before.seconds = std::max(before.seconds, held.seconds);
+                before.timed = std::max(before.timed, held.timed);
+            }
+            auto& item = work[i];
+            const Rest next{item.left.seconds + before.seconds, item.left.timed + before.timed};
+            if (next.seconds != item.chain.seconds || next.timed != item.chain.timed) changed = true;
+            item.chain = next;
+        }
+        if (!changed) break;
     }
     Rest longest;
-    for (const Rest& rest : until_end) {
-        longest = {std::max(longest.seconds, rest.seconds), std::max(longest.timed, rest.timed)};
+    for (const auto& item : work) {
+        longest.seconds = std::max(longest.seconds, item.chain.seconds);
+        longest.timed = std::max(longest.timed, item.chain.timed);
     }
     return longest;
-}
-
-bool VideoProgress::speeds_known(const VideoState& state) const {
-    return std::all_of(state.passes.begin(), state.passes.end(), [this](const PassState& pass) {
-        return pass.phase != PassPhase::playing || own_pace(pass) || recorded_pace(pass);
-    });
 }
 
 void VideoProgress::work_out(VideoState& state, double now) {
@@ -226,10 +224,11 @@ void VideoProgress::work_out(VideoState& state, double now) {
             pass.fps = fps_to_show(pass);  // An ended pass keeps its timing's (StateWriter::timed).
         }
     }
-    const std::optional<Rest> rest = longest_chain(state);
+    bool playing_timed = true;
+    const auto rest = remaining(state, playing_timed);
     if (rest && scored_) {
         percent_ = percent_.value_or(0.0);
-        if (worked_ > shown_at_.worked && (rest->timed >= rest->seconds || speeds_known(state))) {
+        if (worked_ > shown_at_.worked && (rest->timed >= rest->seconds || playing_timed)) {
             const auto from = [this, &rest](const Mark& mark) {
                 const double since = worked_ - mark.worked;
                 return mark.percent + (100.0 - mark.percent) * since / (since + rest->seconds);
