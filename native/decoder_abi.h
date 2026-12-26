@@ -92,6 +92,8 @@ using KeyframeSink = void (*)(void *context, long long at_us, const unsigned cha
                               int height, int bit_depth);
 using PacketSink = int (*)(void *context, const PacketFacts *packets, int count);
 
+struct AVPacket;  // FFmpeg's (`nvf_push_packet`).
+
 // Exported C ABI declarations shared with `DecoderLibrary` (`gpu_frames_parts.h`) for compile-time signature checking.
 // Output string buffers are truncated to fit `size` bytes (null-terminated).
 extern "C" {
@@ -163,6 +165,8 @@ int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot);
 int nvf_libraries_error(char *out, int size);
 int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *error, int error_size);
 int nvf_slot_planes(void *decoder, int slot, const void **planes, long long *pitches);
+// As `nvf_push`, but takes a reference to a packet read with the same libavcodec instead of copying its data.
+int nvf_push_packet(void *decoder, const AVPacket *packet, long long pts);
 int nvf_keyframe_luma(const char *path, long long start_us, StopCall stop, LumaTarget target, void *context,
                       char *error, int error_size);
 int nvf_sampled_keyframes(const char *path, const long long *times_us, int count, StopCall stop, KeyframeSink sink,

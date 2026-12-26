@@ -1,10 +1,13 @@
 // Read elementary streams and supported container packets on the existing
-// feeder thread without a child process or framecrc pipe.
+// feeder thread (ProRes: on a thread of its own, ahead of the feeder) without
+// a child process or framecrc pipe.
 #include "packet_reader.h"
 
+#include <array>
 #include <memory>
 
 #include "ffprobe_parts.h"
+#include "read_ahead.h"
 #include "vml/annex_b.h"
 
 #ifdef _MSC_VER
@@ -50,6 +53,10 @@ class RawPackets final : public PacketSource {
 public:
     explicit RawPackets(const VideoInfo& info) : leading_(info.codec_name), rate_(frame_rate(info)) {}
     ~RawPackets() override {
+        read_ahead_.reset();
+        for (AVPacket*& packet : ahead_) {
+            api_.free_packet(&packet);
+        }
         api_.free_packet(&packet_);
         api_.close(&input_);
     }
@@ -160,7 +167,7 @@ public:
             stream_ = stream.index;
             clock_ = Rational{stream.time_base.num, stream.time_base.den};
             if (intra) {
-                return prime(seek);
+                return prime(seek) && (codec != AV_CODEC_ID_PRORES || reads_ahead());
             }
             const std::vector<unsigned char> config(p.extradata, p.extradata + p.extradata_size);
             length_bytes_ = static_cast<unsigned>(nal_length_size(info.codec_name, config));
@@ -224,7 +231,7 @@ public:
                 return false;
             }
         }
-        if (read_packet() < 0 || packet_->pts == AV_NOPTS_VALUE || !(packet_->flags & AV_PKT_FLAG_KEY) ||
+        if (read_packet(*packet_) < 0 || packet_->pts == AV_NOPTS_VALUE || !(packet_->flags & AV_PKT_FLAG_KEY) ||
             (packet_->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT)) || packet_->side_data_elems) {
             return false;
         }
@@ -236,14 +243,28 @@ public:
         return packet_->pts >= 0 && (input_->start_time == AV_NOPTS_VALUE || input_->start_time >= 0);
     }
 
-    int read_packet() {
+    // Reads the video's next packet into `packet`, whatever that held.
+    int read_packet(AVPacket& packet) {
         for (;;) {
-            const int result = api_.read(input_, packet_);
-            if (result < 0 || !clock_ || packet_->stream_index == stream_) {
+            api_.unref(&packet);
+            const int result = api_.read(input_, &packet);
+            if (result < 0 || !clock_ || packet.stream_index == stream_) {
                 return result;
             }
-            api_.unref(packet_);
         }
+    }
+
+    // ProRes packets are megabytes each, and FFmpeg decodes one within the call that hands it over: without a thread
+    // of its own the reading would add to the time of every picture.
+    bool reads_ahead() {
+        for (AVPacket*& packet : ahead_) {
+            packet = api_.packet();
+            if (!packet) {
+                return false;
+            }
+        }
+        read_ahead_ = std::make_unique<ReadAhead<AVPacket*>>(ahead_, [this](AVPacket*& packet) { return read_packet(*packet); });
+        return true;
     }
 
     void unpack() {
@@ -294,8 +315,7 @@ public:
         for (int i = 0; i < 3; ++i) {
             cancel.throw_if_cancelled();
             if (i) {
-                api_.unref(packet_);
-                const int status = read_packet();
+                const int status = read_packet(*packet_);
                 if (status == AVERROR_EOF) {
                     break;
                 }
@@ -337,7 +357,18 @@ public:
     }
 
     void start() override {}  // Already primed by open().
-    void close() override { closed_ = true; }
+    void close() override {
+        closed_ = true;
+        if (read_ahead_) {
+            read_ahead_->cancel();
+        }
+    }
+    void finish() override {
+        closed_ = true;  // Interrupts the read.
+        if (read_ahead_) {
+            read_ahead_->join();
+        }
+    }
     std::optional<Rational> wait_time_base(const CancelToken&) override {
         return clock_.value_or(Rational{rate_.denominator, rate_.numerator});
     }
@@ -348,17 +379,18 @@ public:
         }
         return {packet_->data, static_cast<std::size_t>(packet_->size)};
     }
+    // H.264 and HEVC packets are rewritten and get the parameter sets in front.
+    const AVPacket* packet() const override { return clock_ && !length_bytes_ ? packet_ : nullptr; }
 
     bool next(std::vector<std::uint8_t>& data, long long& pts, int& flags) override {
         while (!closed_) {
             if (!first_) {
-                api_.unref(packet_);
                 if (length_bytes_ == 4 && !initial_.empty()) {
                     std::vector<unsigned char>().swap(initial_);
                 } else {
                     initial_.clear();
                 }
-                const int result = read_packet();
+                const int result = read_ahead_ ? read_ahead_->take(packet_) : read_packet(*packet_);
                 if (closed_ || result == AVERROR_EOF) {
                     return false;
                 }
@@ -406,6 +438,9 @@ private:
     std::atomic<bool> closed_{false};
     AVFormatContext* input_ = nullptr;
     AVPacket* packet_ = api_.packet();
+    // Two are enough: reading a packet takes less time than decoding it. ProRes only; else unused.
+    std::array<AVPacket*, 2> ahead_{};
+    std::unique_ptr<ReadAhead<AVPacket*>> read_ahead_;
     bool first_ = true;
     long long number_ = 0;
 };

@@ -51,6 +51,8 @@ std::vector<std::string> packet_reader_command(const std::string& ffmpeg, const 
 
 }  // namespace vml
 
+struct AVPacket;
+
 namespace vml::frames_parts {
 
 // Packet flags (matching AV_PKT_FLAG_KEY / DISCARD) plus an internal flag for
@@ -79,9 +81,14 @@ public:
     virtual bool next(std::vector<std::uint8_t>& data, long long& pts, int& flags) = 0;
     // A direct reader can lend its packet until the next read.
     virtual std::span<const std::uint8_t> payload(const std::vector<std::uint8_t>& data) const { return data; }
+    // The packet itself, where payload() is just its data, so that a decoder can take a reference to it instead of a
+    // copy; nullptr otherwise.
+    virtual const AVPacket* packet() const { return nullptr; }
     // Stops reading; safe to call from another thread or more than once.
     // Subsequent next() calls return false without error.
     virtual void close() = 0;
+    // The last call of the thread that calls next(): ends what still reads for it, waiting for a read under way.
+    virtual void finish() {}
     // Waits up to 60 s for the stream's packet time base; returns nullopt if unknown.
     // Throws Cancelled if cancelled while waiting.
     virtual std::optional<Rational> wait_time_base(const CancelToken& cancel) = 0;
