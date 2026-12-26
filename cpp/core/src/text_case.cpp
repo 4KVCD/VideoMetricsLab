@@ -8,20 +8,28 @@ namespace vml {
 
 namespace {
 
-struct Folding {
-    char32_t from;
+// Code points first, first + step, ... last, which fold to code points at the same distance: `to` for `first`.
+struct FoldingRange {
+    char32_t first;
+    char32_t last;
+    char32_t step;
     char32_t to;
 };
 
-constexpr Folding foldings[] = {
+constexpr FoldingRange foldings[] = {
 #include "case_folding.inc"
 };
 
-static_assert(std::ranges::is_sorted(foldings, {}, &Folding::from));
+static_assert(std::ranges::adjacent_find(foldings, [](const FoldingRange& range, const FoldingRange& next) {
+                  return range.last >= next.first;
+              }) == std::end(foldings), "the ranges are not sorted, or two overlap");
 
 char32_t folded(char32_t code_point) {
-    const auto found = std::ranges::lower_bound(foldings, code_point, {}, &Folding::from);
-    return found != std::end(foldings) && found->from == code_point ? found->to : code_point;
+    const auto range = std::ranges::lower_bound(foldings, code_point, {}, &FoldingRange::last);
+    if (range == std::end(foldings) || code_point < range->first || (code_point - range->first) % range->step != 0) {
+        return code_point;
+    }
+    return range->to + (code_point - range->first);
 }
 
 // Decoded UTF-8 code point and its byte length; nullopt on invalid sequences
