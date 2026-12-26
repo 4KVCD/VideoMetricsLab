@@ -1019,27 +1019,19 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
         if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
             break;
         skipA = skipB = step - 1;
-        auto left = a.next(cancel);
-        if (!left)
-            break;
-        auto right = b.next(cancel);
-        if (!right) {
-            a.release(left->slot);
-            break;
-        }
-        if (!count) {
-            logger.mark("Structural first decoded pair ready");
-            if (!direct) {
-                scorer = setup.get();
-                scorer->bind(a, b);
+        std::optional<StructuralScores> result;
+        const bool paired = submit_next_pair(a, b, cancel, direct, [&](int left, int right) {
+            if (!count) {
+                logger.mark("Structural first decoded pair ready");
+                if (!direct) {
+                    scorer = setup.get();
+                    scorer->bind(a, b);
+                }
+                logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
             }
-            logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
-        }
-        auto result = scorer->push_planes(left->slot, right->slot);
-        if (!direct) {
-            a.release(left->slot);
-            b.release(right->slot);
-        }
+            result = scorer->push_planes(left, right);
+        });
+        if (!paired) break;
         ++count;
         if (result)
             keep_structural(book, keys, completed++, *result);

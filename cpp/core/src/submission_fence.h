@@ -71,6 +71,26 @@ private:
     bool bound_ = false;
 };
 
+// A successful direct submission transfers both slots to the fence. An
+// unmatched picture has never been submitted and can be returned immediately.
+// If submission throws, teardown stops both feeders before freeing imports.
+template<class Stream, class Cancel, class Submit>
+bool submit_next_pair(Stream& a, Stream& b, const Cancel& cancel, bool direct, Submit submit) {
+    const auto left = a.next(cancel);
+    if (!left) return false;
+    const auto right = b.next(cancel);
+    if (!right) {
+        a.release(left->slot);
+        return false;
+    }
+    submit(left->slot, right->slot);
+    if (!direct) {
+        a.release(left->slot);
+        b.release(right->slot);
+    }
+    return true;
+}
+
 // Shared buffers alternate by parity. Copying is required for skipped
 // pictures or independently phased starts, even on a shareable device.
 inline bool synchronized_slots(int step, long long source, long long test) {

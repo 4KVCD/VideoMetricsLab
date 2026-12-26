@@ -61,6 +61,42 @@ TEST(SubmissionFence, PartialBindingAndCancellationKeepBothImportsAlive) {
     EXPECT_EQ(a.releases + b.releases, 0);
 }
 
+TEST(SubmissionFence, ShorterStreamReturnsOnlyUnsubmittedSlotsUntilDrain) {
+    struct Stream {
+        struct Frame { int slot; };
+        int length;
+        int index = 0;
+        std::vector<int> released{};
+        std::optional<Frame> next(bool) {
+            if (index == length) return {};
+            return Frame{index++};
+        }
+        void release(int slot) { released.push_back(slot); }
+    };
+    for (bool left_short : {false, true}) {
+        Stream a{left_short ? 1 : 2}, b{left_short ? 2 : 1};
+        SubmissionFence pending;
+        const auto submit = [&](int left, int right) {
+            EXPECT_EQ(left, right);
+            pending.submit(static_cast<unsigned>(left), [] {});
+        };
+        EXPECT_TRUE(submit_next_pair(a, b, false, true, submit));
+        EXPECT_FALSE(submit_next_pair(a, b, false, true, submit));
+        EXPECT_TRUE(b.released.empty());
+        EXPECT_EQ(a.released, left_short ? std::vector<int>{} : std::vector<int>{1});
+        pending.complete([] {}, [&](unsigned slot) {
+            a.release(static_cast<int>(slot));
+            b.release(static_cast<int>(slot));
+        });
+        EXPECT_EQ(a.released.size(), left_short ? 1U : 2U);
+        EXPECT_EQ(b.released, std::vector<int>{0});
+    }
+    Stream a{1}, b{1};
+    EXPECT_TRUE(submit_next_pair(a, b, false, false, [](int, int) {}));
+    EXPECT_EQ(a.released, std::vector<int>{0});
+    EXPECT_EQ(b.released, std::vector<int>{0});
+}
+
 TEST(SubmissionFence, IndependentSkipsCannotBindAlternatingSlots) {
     EXPECT_TRUE(synchronized_slots(1, 3, 1));
     EXPECT_FALSE(synchronized_slots(1, 3, 2));
