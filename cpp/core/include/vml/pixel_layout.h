@@ -50,8 +50,27 @@ constexpr bool prores_4444_format(std::string_view pixel) {
     return layout == ProResLayout::yuv444 || layout == ProResLayout::yuva444;
 }
 
+// The profile and decoded chroma must agree. Keep native MOV tags and
+// hardware eligibility together, including the alpha-bearing 4444 case.
+constexpr unsigned prores_tag(std::string_view profile, ChromaLayout chroma) {
+    struct Profile { std::string_view name; ChromaLayout layout; std::string_view tag; };
+    constexpr Profile profiles[] = {
+        {"Proxy", ChromaLayout::yuv422, "apco"}, {"LT", ChromaLayout::yuv422, "apcs"},
+        {"Standard", ChromaLayout::yuv422, "apcn"}, {"HQ", ChromaLayout::yuv422, "apch"},
+        {"4444", ChromaLayout::yuv444, "ap4h"}, {"XQ", ChromaLayout::yuv444, "ap4x"},
+    };
+    for (const auto& entry : profiles) {
+        if (entry.layout != chroma || entry.name != profile) continue;
+        unsigned tag = 0;
+        for (auto it = entry.tag.rbegin(); it != entry.tag.rend(); ++it)
+            tag = (tag << 8) | static_cast<unsigned char>(*it);
+        return tag;
+    }
+    return 0;
+}
+
 constexpr bool prores_4444_stream(std::string_view codec, std::string_view pixel, std::string_view profile) {
-    return codec == "prores" && prores_4444_format(pixel) && (profile == "4444" || profile == "XQ");
+    return codec == "prores" && prores_4444_format(pixel) && prores_tag(profile, ChromaLayout::yuv444) != 0;
 }
 
 }  // namespace vml

@@ -28,6 +28,12 @@ TEST(PixelLayout, SurfaceClassDoesNotImplyDecoderEligibility) {
     EXPECT_TRUE(prores_4444_stream("prores", "yuv444p12le", "XQ"));
     EXPECT_FALSE(prores_4444_stream("hevc", "yuv444p12le", "XQ"));
     EXPECT_FALSE(prores_4444_stream("prores", "yuv444p12le", "HQ"));
+    EXPECT_EQ(prores_tag("4444", ChromaLayout::yuv444), 0x68347061U);
+    EXPECT_EQ(prores_tag("XQ", ChromaLayout::yuv444), 0x78347061U);
+    EXPECT_EQ(prores_tag("HQ", ChromaLayout::yuv422), 0x68637061U);
+    EXPECT_EQ(prores_tag("HQ", ChromaLayout::yuv444), 0U);
+    EXPECT_EQ(prores_tag("4444", ChromaLayout::yuv422), 0U);
+    EXPECT_EQ(prores_tag("unknown", ChromaLayout::yuv444), 0U);
     EXPECT_FALSE(planar_layout("unknown"));
 }
 

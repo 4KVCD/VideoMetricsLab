@@ -55,6 +55,5 @@ Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg);
 NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
                            const std::vector<unsigned char>& extradata, bool handover = false);
 std::optional<StreamFormat> stream_format(const DecodePlan& plan);
-unsigned prores_tag(std::string_view profile);
 
 }  // namespace vml::frames_parts

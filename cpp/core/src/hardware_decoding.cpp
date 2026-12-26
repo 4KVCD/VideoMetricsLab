@@ -14,7 +14,6 @@
 #include <system_error>
 #include <utility>
 
-#include "decode_plan_parts.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
@@ -121,7 +120,7 @@ bool is_prores_4444(const VideoInfo& video) {
 // Even-sized 10-bit 4:2:2 with a known profile tag (VideoToolbox or FFmpeg Vulkan).
 bool is_prores_422(const VideoInfo& video) {
     return ascii_lower(video.codec_name) == "prores" && prores_layout(ascii_lower(video.pix_fmt)) == ProResLayout::yuv422 &&
-           !is_odd_size(video.width, video.height) && frames_parts::prores_tag(video.profile) != 0;
+           !is_odd_size(video.width, video.height) && prores_tag(video.profile, ChromaLayout::yuv422) != 0;
 }
 
 }  // namespace

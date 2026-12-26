@@ -275,19 +275,6 @@ Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg) {
     return ffmpeg_column_rounding(ffmpeg, scaler).value_or(ROUNDING_X86);
 }
 
-unsigned prores_tag(std::string_view profile) {
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 4> tags{
-        {{"Proxy", "apco"}, {"LT", "apcs"}, {"Standard", "apcn"}, {"HQ", "apch"}}};
-    const auto found = std::find_if(tags.begin(), tags.end(), [&](const auto& tag) { return tag.first == profile; });
-    unsigned value = 0;
-    if (found != tags.end()) {
-        for (int letter = 3; letter >= 0; --letter) {
-            value = value << 8 | static_cast<unsigned char>(found->second[static_cast<std::size_t>(letter)]);
-        }
-    }
-    return value;
-}
-
 int native_chroma(ChromaLayout chroma) {
     return static_cast<int>(chroma == ChromaLayout::yuv444   ? CHROMA_444
                             : chroma == ChromaLayout::yuv422 ? CHROMA_422
@@ -298,11 +285,7 @@ std::optional<StreamFormat> stream_format(const DecodePlan& plan) {
     if (plan.chroma == ChromaLayout::yuv420) {
         return std::nullopt;
     }
-    unsigned tag = prores_tag(plan.profile);
-    if (plan.codec == "prores" && plan.bit_depth == 12) {
-        // Little-endian MOV FourCC (ap4h or ap4x) for libavcodec.
-        tag = plan.profile == "XQ" ? 0x78347061U : 0x68347061U;
-    }
+    const unsigned tag = plan.codec == "prores" ? prores_tag(plan.profile, plan.chroma) : 0;
     return StreamFormat{native_chroma(plan.chroma), native_chroma(plan.out_chroma), tag};
 }
 
