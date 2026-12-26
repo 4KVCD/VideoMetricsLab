@@ -100,6 +100,7 @@ add_executable(vml_tests
     unit/vmaf_vulkan_test.cpp
     unit/vship_pass_test.cpp
     unit/vship_test.cpp
+    unit/submission_fence_test.cpp
     unit/write_queue_test.cpp
     unit/reference.cpp
     unit/saved_scores.cpp

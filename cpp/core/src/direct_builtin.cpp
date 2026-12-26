@@ -1,3 +1,4 @@
+#include "submission_fence.h"
 #include "vml/direct_builtin.h"
 
 #include <nlohmann/json.hpp>
@@ -1007,14 +1008,13 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
     // With full-rate, phase-aligned inputs both FIFO pools advance in lockstep.
     // Keep the copy path when skipping could exhaust or desynchronize the slots.
-    const bool direct = step == 1 && (skipA & 1) == (skipB & 1) && a.accepts_output_slots() && b.accepts_output_slots();
+    const bool direct = synchronized_slots(step, skipA, skipB) && a.accepts_output_slots() && b.accepts_output_slots();
     if (direct) {
         scorer = setup.get();
         scorer->bind(a, b, true);
     }
     a.start();
     b.start();
-    int held = -1;
     for (auto at = range.decode_start; !range.decode_end || at < *range.decode_end; at += step) {
         if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
             break;
@@ -1036,15 +1036,7 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
             logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
         }
         auto result = scorer->push_planes(left->slot, right->slot);
-        if (direct) {
-            // push_planes waited for the preceding fence. Only that pair
-            // can be returned to the decoder while this submission runs.
-            if (held >= 0) {
-                a.release(held);
-                b.release(held);
-            }
-            held = left->slot;
-        } else {
+        if (!direct) {
             a.release(left->slot);
             b.release(right->slot);
         }
@@ -1055,10 +1047,6 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     if (scorer) {
         if (auto result = scorer->drain())
             keep_structural(book, keys, completed++, *result);
-        if (held >= 0) {
-            a.release(held);
-            b.release(held);
-        }
         if (completed != count)
             throw DirectRunError("Incomplete structural plane scores");
         return book.take();

@@ -1,3 +1,4 @@
+#include "submission_fence.h"
 #include "vml/structural_gpu.h"
 
 #include <string_view>
@@ -227,20 +228,21 @@ struct StructuralGpu::State {
     StructuralInput first, second;
     GpuFrameStream *source_stream = nullptr, *test_stream = nullptr;
     bool external = false;
-    bool shared_slots = false;
+    SharedDecoderSlots<GpuFrameStream> shared_slots;
     std::future<void> recording;
     Buffer uploads, alternate, partial_alt, partial_dev;
     bool stage_partials = false;
     std::array<VkCommandBuffer, 2> transfers{};
     bool overlap = false, wide = false;
     std::array<VkCommandBuffer, 2> commands{};
-    U slot = 0, pending_slot = 0;
+    U slot = 0;
+    SubmissionFence pending;
     bool baseline = false;
     bool recycle = false;
     bool wave = false, fused = false, packed = false;
     // 3-SSIM's ops 3 and 5 read the lumas from the input themselves, without op 0 and its y[] copy.
     bool direct = false;
-    bool pending = false, pipeline = false, concurrent = false;
+    bool pipeline = false, concurrent = false;
     std::array<Buffer, 5> buffers{};
     std::string name;
     StructuralOptions options{};
@@ -796,7 +798,7 @@ struct StructuralGpu::State {
     std::optional<StructuralScores> push_planes(int a, int b) {
         if (recording.valid())
             recording.get();
-        if (shared_slots) {
+        if (shared_slots.bound()) {
             if (a != b || a < 0 || a > 1 || (pending && static_cast<U>(a) != slot))
                 throw std::runtime_error("Unexpected shared decoder slot order");
             slot = static_cast<U>(a);
@@ -886,21 +888,16 @@ struct StructuralGpu::State {
             submit.pCommandBuffers = &transfers[slot];
             check(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         }
-        const bool hadPending = pending;
-        const U prevSlot = pending_slot;
-        if (hadPending) {
-            check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-            pending = false;
-        }
+        const auto previous = complete_submission();
         submit.pCommandBuffers = &commands[slot];
-        check(ResetFences(device, 1, &fence));
-        check(QueueSubmit(queue, 1, &submit, fence));
-        pending = true;
-        pending_slot = slot;
+        pending.submit(slot, [&] {
+            check(ResetFences(device, 1, &fence));
+            check(QueueSubmit(queue, 1, &submit, fence));
+        });
         if (!pipeline)
             return drain();
         slot ^= 1;
-        return hadPending ? std::optional<StructuralScores>(reduce_partials(prevSlot)) : std::nullopt;
+        return previous ? std::optional<StructuralScores>(reduce_partials(*previous)) : std::nullopt;
     }
     StructuralScores reduce_partials(U resultSlot) {
         const float* base = static_cast<const float*>(resultSlot && partial_alt.mapped ? partial_alt.mapped
@@ -990,12 +987,19 @@ struct StructuralGpu::State {
         }
         return result;
     }
+    std::optional<unsigned> complete_submission() {
+        return pending.complete(
+            [&] { check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX)); },
+            [&](unsigned completed) {
+                // Shared inputs were checked for equal indices at submission.
+                // Independent copy inputs were already released by the caller.
+                shared_slots.completed(completed);
+            });
+    }
+
     std::optional<StructuralScores> drain() {
-        if (!pending)
-            return std::nullopt;
-        check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-        pending = false;
-        return reduce_partials(pending_slot);
+        const auto done = complete_submission();
+        return done ? std::optional<StructuralScores>(reduce_partials(*done)) : std::nullopt;
     }
 };
 StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, StructuralOptions options,
@@ -1031,15 +1035,8 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     }
 }
 StructuralGpu::~StructuralGpu() {
-    if (state_->shared_slots) {
-        // Early EOF and cancellation can leave CUDA writing a later picture.
-        // Join before unimporting. If a feeder was detached, keep its backing
-        // allocations alive for the remainder of the isolated worker process.
-        const bool a = state_->source_stream->stop_feeder();
-        const bool b = state_->test_stream->stop_feeder();
-        if (!a || !b)
-            (void)state_.release();
-    }
+    // A timed-out decoder can still be writing to this worker's storage.
+    if (!state_->shared_slots.stop()) (void)state_.release();
 }
 const std::string& StructuralGpu::name() const { return state_->name; }
 std::optional<StructuralScores> StructuralGpu::push(const void* source, const void* test) {
@@ -1064,9 +1061,7 @@ void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b, bool share_slots)
         auto& back = state_->alternate;
         // If either bind fails neither feeder has started. Discard both
         // decoders instead of retrying with partially redirected outputs.
-        state_->shared_slots = true;
-        a.set_output_slots(front.address, back.address, offset);
-        b.set_output_slots(front.address + offset, back.address + offset, front.size - offset);
+        state_->shared_slots.bind(a, b, front.address, back.address, offset, front.size);
         state_->name += " (decoder writes Vulkan slots)";
     }
 }
