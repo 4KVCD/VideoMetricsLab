@@ -5,6 +5,7 @@
 #include "result_tabs.h"
 #include "remembered_videos.h"
 
+#include <exception>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFileInfo>
@@ -44,14 +45,20 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     waits_->drop();
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
-    reference_reads_.replace(
-        path,
-        [&](ReadAnswers answers) { return start_read({text_of(path)}, StreamScan::every_codec, std::move(answers)); },
-        [this](std::optional<int> batch) { cancel_read(batch); },
-        {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
-         .lane_probed = [this] { on_source_lane_probed(); },
-         .rate_estimated = [this](const RateEstimated& rate) { on_rate_estimated(rate); }},
-        [this] { on_lane_probed(); });
+    try {
+        reference_reads_.replace(
+            path,
+            [&](ReadAnswers answers) { return start_read({text_of(path)}, StreamScan::every_codec, std::move(answers)); },
+            [this](std::optional<int> batch) { cancel_read(batch); },
+            {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
+             .lane_probed = [this] { on_source_lane_probed(); },
+             .rate_estimated = [this](const RateEstimated& rate) { on_rate_estimated(rate); }},
+            [this] { on_lane_probed(); });
+    } catch (const std::exception& error) {
+        // No worker will send the normal failure or lane completion.
+        end_reading();
+        on_source_probed(path, Probed{text_of(path), {}, QString::fromUtf8(error.what())});
+    }
 }
 
 void MainWindow::stop_reading_reference() {
@@ -88,7 +95,7 @@ bool MainWindow::on_source_path_entered(bool asked) {
         source_edit_->setText(shown);
         return true;
     }
-    if (reading_reference() && same_path(path_of(text), reference_reads_.current()->path)) {
+    if (reading_reference() && same_path(path_of(text), reference_reads_.pending_path())) {
         return true;  // Already probing (editingFinished fires on both Enter and focus-out).
     }
     const std::filesystem::path path = path_of(text);

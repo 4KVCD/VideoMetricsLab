@@ -302,10 +302,7 @@ private:
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
     bool reading_reference() const { return reference_reads_.reading(); }
-    bool awaiting_reference() const {
-        const auto& current = reference_reads_.current();
-        return current && reading_videos(current->batch);
-    }
+    bool awaiting_reference() const { return reference_reads_.awaiting(read_batches_); }
     void on_source_probed(const std::filesystem::path& path, const Probed& probed);
     void forget_recalculations_unless(const std::filesystem::path& reference);
     enum class ReferenceFrom { its_read, run_file, start_over };

@@ -345,6 +345,30 @@ TEST(ReadBatches, RefusedBatchRollsBackAndFinishedCallbacksAreRetired) {
     EXPECT_EQ(progressed, 0);
 }
 
+TEST(ReferenceReads, SynchronousCompletionRetiresTicketsAndRejectedLaunchCannotPublish) {
+    ReferenceReads reads;
+    int callbacks = 0;
+    const auto unexpected = [&](auto) { ++callbacks; };
+    const ReadAnswers handlers{.probed = unexpected, .rate_estimated = unexpected};
+    ReadAnswers late;
+    reads.replace("video", [&](ReadAnswers a) {
+        late = a;
+        a.finished();
+        return 11;
+    }, unexpected, handlers, {});
+    late.probed({});
+    late.rate_estimated({});
+    EXPECT_FALSE(reads.reading());
+    EXPECT_THROW(reads.replace("video", [&](ReadAnswers a) -> int {
+        late = std::move(a);
+        throw std::runtime_error("no worker");
+    }, unexpected, handlers, {}), std::runtime_error);
+    late.probed({});
+    late.rate_estimated({});
+    EXPECT_FALSE(reads.reading());
+    EXPECT_EQ(callbacks, 0);
+}
+
 TEST(ReferenceReads, LateResultsCannotClaimAReselectedPath) {
     ReferenceReads reads;
     ReadAnswers old, current;

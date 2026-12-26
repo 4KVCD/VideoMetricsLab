@@ -11,12 +11,12 @@ namespace vml::app {
 
 // Only the current request may change the window, even when the same file is selected twice.
 class ReferenceReads {
-public:
     struct Read {
         std::filesystem::path path;
         std::optional<int> batch{};
         bool read = false;
         bool lane_done = false;
+        bool finished = false;
     };
     using Ticket = std::shared_ptr<Read>;
 
@@ -26,6 +26,7 @@ public:
     }
     Ticket retire() { return std::exchange(current_, {}); }
     bool owns(const Ticket& ticket) const { return ticket && ticket == current_; }
+public:
     // Invalidate before invoking cancellation. A synchronous completion from
     // the cancelled reader must not be able to publish its old reference.
     template<class Cancel>
@@ -43,22 +44,29 @@ public:
                 .probed = [this, ticket, publish = std::move(handlers.probed)](const Probed& result) {
                     if (!owns(ticket) || ticket->read) return;
                     ticket->read = true;
-                    publish(result);
+                    if (publish) publish(result);
                 },
                 .lane_probed = [this, ticket, finish = std::move(handlers.lane_probed),
                                 stale = std::move(retired_lane)] {
-                    if (ticket->lane_done) return;
+                    if (ticket->lane_done || ticket->finished) return;
                     ticket->lane_done = true;
                     ticket->read = true;
-                    if (owns(ticket)) finish();
-                    else stale();
+                    if (owns(ticket)) {
+                        if (finish) finish();
+                    } else if (stale) {
+                        stale();
+                    }
                 },
                 .rate_estimated = [this, ticket, update = std::move(handlers.rate_estimated)](const RateEstimated& rate) {
                     if (owns(ticket) && update) update(rate);
                 },
-                .finished = std::move(handlers.finished)});
+                .finished = [this, ticket, done = std::move(handlers.finished)] {
+                    if (std::exchange(ticket->finished, true)) return;
+                    if (owns(ticket)) retire();
+                    if (done) done();
+                }});
             if (owns(ticket)) ticket->batch = batch;
-            else stop(batch);  // A synchronous handler reselected the source.
+            else if (!ticket->finished) stop(batch);  // A synchronous handler reselected the source.
         } catch (...) {
             if (owns(ticket)) retire();
             throw;
@@ -66,7 +74,8 @@ public:
     }
 
     bool reading() const { return current_ && !current_->read; }
-    const Ticket& current() const { return current_; }
+    const std::filesystem::path& pending_path() const { return current_->path; }  // Only while reading().
+    bool awaiting(const ReadBatches& batches) const { return current_ && batches.reading(current_->batch); }
 
 private:
     Ticket current_;

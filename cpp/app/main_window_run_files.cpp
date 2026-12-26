@@ -168,7 +168,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     const bool same_reference =
         !reading_reference() && rows_.reference() && same_file(rows_.reference()->path, result.source) &&
         film_grain_route_identity(*rows_.reference()) == film_grain_route_identity(result.source_info);
-    const std::filesystem::path chosen = reading_reference()  ? reference_reads_.current()->path
+    const std::filesystem::path chosen = reading_reference()  ? reference_reads_.pending_path()
                                          : rows_.reference() ? rows_.reference()->path
                                                              : std::filesystem::path();
     if (!chosen.empty() && !same_file(chosen, result.source)) {

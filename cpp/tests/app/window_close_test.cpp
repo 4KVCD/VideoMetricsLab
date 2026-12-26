@@ -124,9 +124,10 @@ protected:
         window_->settings_.remember_videos = true;
     }
     static void store_with_reference_read(const char* path) {
-        window_->reference_reads_.begin(path);
+        const auto stop = [](std::optional<int>) {};
+        window_->reference_reads_.replace(path, [](ReadAnswers) { return 1; }, stop, {}, {});
         window_->remembered_->store();
-        window_->reference_reads_.retire();
+        window_->reference_reads_.cancel(stop);
     }
     static void close_while_looked_for() {
         window_->remembered_->restoring_ = true;  // as restore leaves it until its thread answers
