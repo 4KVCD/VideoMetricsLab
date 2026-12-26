@@ -22,6 +22,7 @@
 #include "vml/model_select.h"
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
+#include "vml/settings.h"
 
 namespace vml::cli {
 
@@ -1027,15 +1028,26 @@ struct CommandRow {
 
     // Only help, introspection and usage errors need rendered text. Normal
     // invocations avoid materializing all the help or building a second parser.
-    std::string render(std::string_view input, const Parser& declared) const {
+    std::string render(std::string_view input, const Parser& declared, const Arguments& defaults) const {
         std::string out;
-        auto option = [&](const std::string& spelling) {
+        auto lookup = [&](const std::string& spelling) -> const Action& {
             for (const auto& action : declared.actions) {
-                if (!action.choices.empty() && std::ranges::find(action.names, spelling) != action.names.end())
-                    return spelling + " {" + join(action.choices, ",") + "}";
+                if (!action.positional && !action.hidden &&
+                    std::ranges::find(action.names, spelling) != action.names.end()) return action;
             }
             throw std::logic_error("Undeclared option in " + name + " help: " + spelling);
         };
+        auto option = [&](const std::string& spelling) {
+            const auto& action = lookup(spelling);
+            if (action.choices.empty()) throw std::logic_error("Missing choices for " + spelling);
+            return spelling + " {" + join(action.choices, ",") + "}";
+        };
+        // Read the factory values once, and only when rendering a settings default.
+        auto factory = []() -> const Settings& {
+            static const Settings settings = Settings::defaults();
+            return settings;
+        };
+        auto toggle = [](bool enabled) { return enabled ? "on" : "off"; };
         while (!input.empty()) {
             const auto pos = input.find('@');
             out += input.substr(0, pos);
@@ -1045,8 +1057,36 @@ struct CommandRow {
             if (end == std::string_view::npos) throw std::logic_error("Unclosed help placeholder");
             const std::string field(input.substr(0, end));
             input.remove_prefix(end + 1);
-            if (field == "step") out += std::to_string(CompareArguments{}.subsample);
-            else if (field == "keyframes") out += std::to_string(InspectArguments{}.keyframes);
+            if (field.starts_with("names:")) {
+                // Start with the documented spelling, even for an alias such as --color.
+                const auto first = field.substr(6);
+                out += first;
+                for (const auto& alias : lookup(first).names) if (alias != first) out += ", " + alias;
+            } else if (field.starts_with("choices:")) out += "{" + join(lookup(field.substr(8)).choices, ",") + "}";
+            else if (field.starts_with("use:")) out += lookup(field.substr(4)).names.front();
+            else if (field == "step") out += std::to_string(defaults.compare.subsample);
+            else if (field == "keyframes") out += std::to_string(defaults.inspect.keyframes);
+            else if (field == "crop") {
+                const auto mode = command == Command::align ? defaults.align.black_bars :
+                                  command == Command::stills ? defaults.stills.black_bars : defaults.compare.black_bars;
+                out += crop_mode_text(mode);
+            } else if (field == "model") out += defaults.compare.model;
+            else if (field == "model-v1") out += defaults.compare.model_v1;
+            else if (field == "model-hdr") out += defaults.compare.model_hdr;
+            else if (field == "scaler") out += defaults.compare.scaler;
+            else if (field == "scale-to") out += defaults.compare.scale_to;
+            else if (field == "pass") out += defaults.compare.vship_one_pass ? "one" : "each";
+            else if (field == "fill") out += toggle(defaults.compare.cvvdp_fill);
+            else if (field == "bitrate") out += toggle(defaults.compare.bitrate_stats);
+            else if (field == "alignment") out += toggle(factory().align_by_content);
+            else if (field == "whole") out += toggle(factory().align_whole_video);
+            else if (field == "remux") out += toggle(factory().recognise_test_remuxes);
+            else if (field == "align-stills") out += toggle(defaults.stills.align);
+            else if (field == "size") out += defaults.stills.size;
+            else if (field == "from") out += default_stills_from;
+            else if (field == "audit") out += default_audit_report;
+            else if (field == "by") out += defaults.target.by;
+            else if (field == "stat") out += defaults.target.stat;
             else if (field == "stills") out += std::to_string(default_still_count);
             else if (field == "minimum") out += std::to_string(SegmentRules{}.min_frames);
             else if (field == "merge") out += std::to_string(SegmentRules{}.merge_frames);
@@ -1063,8 +1103,8 @@ struct CommandRow {
         return out;
     }
 
-    std::string help_text(const Parser& declared) const {
-        std::string text = render(usage, declared) + render(sections, declared);
+    std::string help_text(const Parser& declared, const Arguments& defaults) const {
+        std::string text = render(usage, declared, defaults) + render(sections, declared, defaults);
         while (text.ends_with('\n')) text.pop_back();
         return text + "\n\n" + exit_codes_help(name) + (examples ? std::string("\n") + argument_texts::examples : "");
     }
@@ -1120,7 +1160,7 @@ Parser parser_of(const CommandRow& row, Arguments& parsed) {
     help.nargs = Nargs::none;
     help.take = [&row](const std::vector<std::string>&) {
         Arguments defaults;
-        throw Printed{row.help_text(row.parser(defaults))};
+        throw Printed{row.help_text(parser_of(row, defaults), defaults)};
     };
     parser.actions.insert(parser.actions.begin(), std::move(help));
     return parser;
@@ -1148,7 +1188,7 @@ std::vector<std::string> read_command(const CommandRow& row, const std::vector<s
         }
         return extras;
     } catch (const ArgumentError& error) {
-        throw UsageError(row.render(row.usage, parser), std::string(program) + " " + row.name + ": error: " + error.message);
+        throw UsageError(row.render(row.usage, parser, parsed), std::string(program) + " " + row.name + ": error: " + error.message);
     }
 }
 
@@ -1251,7 +1291,7 @@ CommandFacts command_facts(const std::string& command) {
     facts.arguments.assign(parser.actions.begin(), parser.actions.end());
     facts.exclusive = parser.exclusive;
     facts.one_required = parser.one_required;
-    facts.help = row->help_text(parser);
+    facts.help = row->help_text(parser, parsed);
     return facts;
 }
 

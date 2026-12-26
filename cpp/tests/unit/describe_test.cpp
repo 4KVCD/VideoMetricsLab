@@ -125,6 +125,22 @@ TEST(Describe, EachCommandsHelpListsWhatItsParserReads) {
 
 // The codes: docs/RESULTS_JSON.md's table, row for row and cell for cell,
 // then every other code in codes.h and core's, none twice.
+TEST(Describe, HelpRendersParserDefaultsAndAliases) {
+    const Arguments defaults;
+    const auto compare = command_facts("compare").help;
+    EXPECT_NE(compare.find("resampling filter (default: " + defaults.compare.scaler + ")"), std::string::npos);
+    EXPECT_NE(compare.find("--source-offset, --source-lead OFFSET"), std::string::npos);
+    EXPECT_NE(compare.find("--color, --colour {"), std::string::npos);
+    const auto target = command_facts("target").help;
+    EXPECT_NE(target.find(defaults.target.by + " (default)"), std::string::npos);
+    EXPECT_NE(target.find(defaults.target.stat + " (default)"), std::string::npos);
+    for (const auto& name : command_names()) {
+        const auto help = command_facts(name).help;
+        EXPECT_EQ(help.find("@names:"), std::string::npos) << name;
+        EXPECT_EQ(help.find("@use:"), std::string::npos) << name;
+    }
+}
+
 TEST(Describe, CodesAreTheResultsFilesAndEveryOne) {
     const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
     const std::vector<std::vector<std::string>> rows =

@@ -146,7 +146,7 @@ bool report_groups(OutputArguments output, const Settings& settings, std::vector
                 write_segment_files(videos, rules, python_path(*output.segments_dir), reporter) && written;
         }
         if (output.stills) {
-            written = write_stills(videos, stills_ffmpeg, output.stills_from.value_or("worst"),
+            written = write_stills(videos, stills_ffmpeg, output.stills_from.value_or(default_stills_from),
                                    static_cast<std::size_t>(output.stills_count.value_or(default_still_count)), rules,
                                    python_path(*output.stills), reporter) &&
                       written;
@@ -445,7 +445,7 @@ std::string table_text(const std::vector<std::vector<std::string>>& rows) {
 
 // Implements `saved audit`: generates the Health Report and/or Report Card matching the GUI's Saved Results > Reports.
 int audit(const SavedArguments& arguments, const Settings& settings, const std::vector<SavedComparison>& all) {
-    const std::string chosen = arguments.report.value_or("both");
+    const std::string chosen = arguments.report.value_or(default_audit_report);
     const AuditReport report = chosen == "health" ? AuditReport::health
                                : chosen == "card" ? AuditReport::card
                                                   : AuditReport::both;

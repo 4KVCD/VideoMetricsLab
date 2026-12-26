@@ -47,6 +47,8 @@ struct ProfileArguments {
 
 // Output and weak-segment flags shared by compare, saved, report, and diff.
 inline constexpr int default_still_count = 5;
+inline constexpr const char* default_stills_from = "worst";
+inline constexpr const char* default_audit_report = "both";
 
 struct OutputArguments {
     std::optional<std::string> csv;  // Output directory for per-frame CSV files.

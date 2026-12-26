@@ -258,7 +258,7 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, con
         }
     }
     if (arguments.stills) {
-        written = write_stills(videos, stills_ffmpeg, arguments.stills_from.value_or("worst"),
+        written = write_stills(videos, stills_ffmpeg, arguments.stills_from.value_or(default_stills_from),
                                static_cast<std::size_t>(arguments.stills_count.value_or(default_still_count)), rules,
                                python_path(*arguments.stills), reporter) &&
                   written;
