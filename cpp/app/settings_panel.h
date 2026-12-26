@@ -6,7 +6,6 @@
 #include <QString>
 #include <QWidget>
 
-#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -20,6 +19,7 @@
 
 #include "dialogs.h"
 #include "export_indicator.h"
+#include "saved_period.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/settings.h"
@@ -409,10 +409,8 @@ private:
     void fill_cvvdp_default_combo();
     std::string started_language_;  // Language at startup (changing away requires restart)
     QString restart_said_;          // Last restart-needed message emitted, or empty
-    // Inclusive-start, exclusive-end timestamp bounds for DeleteScope (nullopt = unbounded).
-    std::pair<std::optional<std::chrono::system_clock::time_point>,
-              std::optional<std::chrono::system_clock::time_point>>
-    deletion_range() const;
+    // The saved results the Delete row's choice covers.
+    SavedPeriod deletion_period() const;
     DeleteScope deletion_scope() const;
     QLabel* delete_days_label_ = nullptr;
     QLabel* delete_to_label_ = nullptr;

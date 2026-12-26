@@ -45,9 +45,11 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <initializer_list>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -1007,25 +1009,14 @@ void SettingsPanel::rename_weak_profile() {
         return;
     }
     const auto others = [this, current] {
-        std::vector<SegmentProfile> others;
-        for (const SegmentProfile& profile : segment_profiles(settings_)) {
-            if (profile.name != current) {
-                others.push_back(profile);
-            }
-        }
-        return others;
+        std::vector<SegmentProfile> profiles = segment_profiles(settings_);
+        std::erase_if(profiles, [&current](const SegmentProfile& profile) { return profile.name == current; });
+        return profiles;
     };
     weak_profile_name->ask(
         text_of(current), [others](const QString& name) { return profile_name_problem(others(), name); },
         [this, current](const QString& name) {
-            std::vector<SegmentProfile> profiles = segment_profiles(settings_);
-            for (SegmentProfile& profile : profiles) {
-                if (profile.name == current) {
-                    profile.name = name.toStdString();
-                }
-            }
-            store_segment_profiles(settings_, profiles);
-            settings_.weak_segment_profile = name.toStdString();
+            rename_segment_profile(settings_, current, name.toStdString());
             fill_weak_profiles();
             on_edited();
         });
@@ -1044,14 +1035,11 @@ void SettingsPanel::on_weak_profile_delete_clicked() {
 }
 
 void SettingsPanel::delete_weak_profile() {
-    std::vector<SegmentProfile> profiles = segment_profiles(settings_);
     const std::string current = segment_profile_in_use(settings_).name;
     if (current.empty()) {
         return;
     }
-    std::erase_if(profiles, [&current](const SegmentProfile& profile) { return profile.name == current; });
-    store_segment_profiles(settings_, profiles);
-    settings_.weak_segment_profile.clear();
+    delete_segment_profile(settings_, current);
     fill_weak_profiles();
     on_edited();
 }
@@ -1433,21 +1421,16 @@ SettingsPanel::DeleteScope SettingsPanel::deletion_scope() const {
     return delete_scope->currentData().value<DeleteScope>();
 }
 
-std::pair<std::optional<std::chrono::system_clock::time_point>, std::optional<std::chrono::system_clock::time_point>>
-SettingsPanel::deletion_range() const {
-    const auto at = [](const QDate& date) {  // Local midnight at start of `date`
-        return std::chrono::system_clock::time_point(
-            std::chrono::milliseconds(date.startOfDay().toMSecsSinceEpoch()));
-    };
-    if (deletion_scope() == DeleteScope::older) {
-        return {std::nullopt, std::chrono::system_clock::now() - std::chrono::days(delete_days->value())};
+SavedPeriod SettingsPanel::deletion_period() const {
+    switch (deletion_scope()) {
+        case DeleteScope::older:
+            return SavedPeriod::older_than(delete_days->value(), std::chrono::system_clock::now());
+        case DeleteScope::between:
+            return SavedPeriod::between(delete_from->date(), delete_to->date());
+        case DeleteScope::all:
+            break;
     }
-    if (deletion_scope() == DeleteScope::between) {
-        const QDate from = std::min(delete_from->date(), delete_to->date());
-        const QDate to = std::max(delete_from->date(), delete_to->date());
-        return {at(from), at(to.addDays(1))};  // Exclusive upper bound covers all of `to`
-    }
-    return {std::nullopt, std::nullopt};
+    return {};
 }
 
 void SettingsPanel::show_delete_scope() {
@@ -1504,11 +1487,11 @@ void SettingsPanel::show_delete_preview() {
         return;
     }
     const CacheSummary summary = counting_->result();
-    const auto [from, to] = deletion_range();
+    const SavedPeriod period = deletion_period();
     int count = 0;
     std::uintmax_t bytes = 0;
     for (const CacheSummary::Comparison& saved : summary.saved) {
-        if ((!from || saved.saved >= *from) && (!to || saved.saved < *to)) {
+        if (period.holds(saved.saved)) {
             ++count;
             bytes += saved.bytes;
         }
@@ -1554,13 +1537,9 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
     show_delete_preview();
     const std::filesystem::path directory = deletion_folder_;
     const bool everything = deletion_scope() == DeleteScope::all;
-    const auto [from, to] = deletion_range();
     std::vector<SavedComparison> chosen;
-    for (const SavedComparison& saved : listed) {
-        if ((!from || saved.saved >= *from) && (!to || saved.saved < *to)) {
-            chosen.push_back(saved);
-        }
-    }
+    std::ranges::copy_if(listed, std::back_inserter(chosen),
+                         [period = deletion_period()](const SavedComparison& saved) { return period.holds(saved.saved); });
     if (chosen.empty() && !(everything && counting_->isFinished() && counting_->future().resultCount() > 0 &&
                             counting_->result().bytes > 0)) {
         delete_preview->setText(app::tr("No saved results in that range: nothing deleted."));

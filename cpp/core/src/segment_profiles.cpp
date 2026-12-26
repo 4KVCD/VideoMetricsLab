@@ -113,6 +113,33 @@ void store_segment_profile(Settings& settings, const std::string& name, const Se
     store_segment_profiles(settings, profiles);
 }
 
+void rename_segment_profile(Settings& settings, const std::string& from, const std::string& to) {
+    const bool in_use = segment_profile_in_use(settings).name == from;
+    std::vector<SegmentProfile> profiles = segment_profiles(settings);
+    const auto renamed = std::ranges::find(profiles, from, &SegmentProfile::name);
+    if (from.empty() || renamed == profiles.end()) {
+        return;
+    }
+    renamed->name = to;
+    store_segment_profiles(settings, profiles);
+    if (in_use) {
+        settings.weak_segment_profile = to;
+    }
+}
+
+void delete_segment_profile(Settings& settings, const std::string& name) {
+    if (name.empty()) {
+        return;
+    }
+    const bool in_use = segment_profile_in_use(settings).name == name;
+    std::vector<SegmentProfile> profiles = segment_profiles(settings);
+    std::erase_if(profiles, [&name](const SegmentProfile& profile) { return profile.name == name; });
+    store_segment_profiles(settings, profiles);
+    if (in_use) {
+        settings.weak_segment_profile.clear();
+    }
+}
+
 bool segment_profile_name_free(const std::vector<SegmentProfile>& profiles, std::string_view name) {
     return !python_strip(name).empty() && name.find(',') == std::string_view::npos &&
            !same_name(name, default_name) &&

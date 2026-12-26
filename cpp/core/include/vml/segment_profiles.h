@@ -36,6 +36,11 @@ void store_segment_profiles(Settings& settings, const std::vector<SegmentProfile
 // Updates or appends profile `name` ("" for Default) with `rules` in `settings`.
 void store_segment_profile(Settings& settings, const std::string& name, const SegmentRules& rules);
 
+// Renames profile `from`, or deletes profile `name`, neither of them Default. One in use stays so under its new
+// name; Default is used in place of one deleted.
+void rename_segment_profile(Settings& settings, const std::string& from, const std::string& to);
+void delete_segment_profile(Settings& settings, const std::string& name);
+
 // True if `name` is valid and unused among `profiles`: non-blank, contains no
 // comma (CLI `--segments profile:NAME,...` delimits on commas), and does not
 // collide with "Default" or an existing profile (case-insensitive). Existing

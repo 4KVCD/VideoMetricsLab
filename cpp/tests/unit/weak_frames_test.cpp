@@ -564,5 +564,24 @@ TEST(WeakFrames, StartingConditionIsTakenWhereNoConditionIsOnAMetricScored) {
     EXPECT_EQ(taken({}, {"no_such_metric"}), "none");
 }
 
+// The profile in use is followed through a rename and a delete; another one's rename or delete leaves it in use.
+TEST(SegmentProfiles, RenameAndDeleteKeepTrackOfTheProfileInUse) {
+    Settings settings;
+    store_segment_profile(settings, "Film", SegmentRules{{*parse_weak_condition("vmaf<70")}});
+    store_segment_profile(settings, "Anime", SegmentRules{{*parse_weak_condition("vmaf<80")}});
+    settings.weak_segment_profile = "Film";
+    rename_segment_profile(settings, "Film", "Cinema");
+    EXPECT_EQ(segment_profile_in_use(settings).name, "Cinema");
+    EXPECT_EQ(condition_texts(segment_profile_in_use(settings).rules.conditions), std::vector<std::string>{"vmaf<70"});
+    rename_segment_profile(settings, "Anime", "Cartoon");
+    EXPECT_EQ(segment_profile_in_use(settings).name, "Cinema");
+    delete_segment_profile(settings, "Cartoon");
+    EXPECT_EQ(segment_profile_in_use(settings).name, "Cinema");
+    delete_segment_profile(settings, "");  // Default stays
+    delete_segment_profile(settings, "Cinema");
+    EXPECT_EQ(segment_profile_in_use(settings).name, "");
+    EXPECT_EQ(segment_profiles(settings).size(), 1U);
+}
+
 }  // namespace
 }  // namespace vml

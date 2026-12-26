@@ -110,6 +110,7 @@ add_library(vml_app STATIC
     segment_rules_editor.cpp
     self_test.cpp
     series_colors.cpp
+    saved_period.cpp
     settings_panel.cpp
     settings_panel_transfer.cpp
     shortcuts.cpp
