@@ -26,7 +26,7 @@ public:
 
     // `read`: initial settings loaded from disk. `write`: persistence callback
     // (defaults to save_to_profile; overridable in tests).
-    explicit SettingsWriter(Settings read, Write write = save_to_profile);
+    explicit SettingsWriter(Settings read, Write write = save_to_profile, WriteQueue::Launch launch = nullptr);
 
     // Queues a save of changes since the last successful write plus `imported`
     // keys. Thread-safe. Failed writes are logged and retried on the next save

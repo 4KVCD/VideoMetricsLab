@@ -21,7 +21,9 @@ public:
     // on success). Must not throw.
     using Done = std::function<void(const std::string& error)>;
 
+    using Launch = std::thread (*)(std::function<void()>);
     WriteQueue() = default;
+    explicit WriteQueue(Launch launch) : launch_(launch) {}
     WriteQueue(const WriteQueue&) = delete;
     WriteQueue& operator=(const WriteQueue&) = delete;
     // Drains all pending writes so no results are lost on shutdown.
@@ -46,6 +48,7 @@ private:
     std::deque<std::pair<std::function<void()>, Done>> writes_;
     int pending_ = 0;       // Queued writes not yet started.
     bool writing_ = false;  // Worker thread is active.
+    Launch launch_ = nullptr;
     std::thread thread_;
 };
 
