@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Сброшено, так как относилось к прежнему эталону. Задайте снова, если это нужно для нового эталона:",
     "\n\nAdd them again to test the new source.": "\n\nДобавьте их снова, чтобы проверить новый исходник.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nДля расчёта метрик нужен диапазон внутри обоих видео (Диапазон, в разделе «Подготовка видео»). Сравнение видео показывает их общую часть.",
-    "Ready.": "Готово.",
     "Probing...": "Анализ...",
     "Failed": "Ошибка",
     "Ticked: calculated on the next run. Untick to skip it.": "Отмечено: вычисляется при следующем запуске. Снимите отметку, чтобы пропустить.",

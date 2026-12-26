@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Gewist, omdat ze voor de vorige referentie golden. Stel ze opnieuw in als de nieuwe referentie ze nodig heeft:",
     "\n\nAdd them again to test the new source.": "\n\nVoeg ze opnieuw toe om de nieuwe bron te testen.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVoor het berekenen van de metrieken is een bereik binnen beide video's nodig (Bereik, onder Videovoorbereiding). Video vergelijken toont het deel dat ze gemeen hebben.",
-    "Ready.": "Gereed.",
     "Probing...": "Controleren...",
     "Failed": "Mislukt",
     "Ticked: calculated on the next run. Untick to skip it.": "Aangevinkt: wordt bij de volgende run berekend. Vink uit om over te slaan.",

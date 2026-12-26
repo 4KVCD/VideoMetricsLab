@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Törölve, mert az előző referenciához tartoztak. Adja meg őket újra, ha az új referenciához szükség van rájuk:",
     "\n\nAdd them again to test the new source.": "\n\nAdja hozzá őket újra az új forrás teszteléséhez.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nA metrikák számításához mindkét videón belüli tartomány kell (Tartomány, a(z) Videó előkészítése alatt). A(z) Videó-összehasonlítás a közös részüket mutatja.",
-    "Ready.": "Kész.",
     "Probing...": "Ellenőrzés...",
     "Failed": "Sikertelen",
     "Ticked: calculated on the next run. Untick to skip it.": "Bejelölve: a következő futtatáskor számolódik. Törölje a jelölést a kihagyáshoz.",

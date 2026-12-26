@@ -142,7 +142,7 @@ Never use a `QDialog` or ad-hoc popup for anchored panels. Non-user-triggered no
 
 Modal dialogs are a last resort. Follow these rules:
 
-- **Status line & indicator:** One global status line sits at the bottom of the window. Ongoing states go on the left (`show_status`); action outcomes go on the right via `ExportIndicator` (`MainWindow::notify_done` / `notify_failed`). Successes fade (keeping layout space via `retainSizeWhenHidden`); failures and restart prompts stay until clicked. Never open a dialog just to say an action succeeded.
+- **Status line & indicator:** One global status bar sits at the bottom of the window. Ongoing states go on the left (`show_status`), shown on the Videos tab only and empty when nothing is going on; action outcomes go on the right via `ExportIndicator` (`MainWindow::notify_done` / `notify_failed`). Successes fade (keeping layout space via `retainSizeWhenHidden`); failures and restart prompts stay until clicked. Never open a dialog just to say an action succeeded.
 - **Restart-required settings (e.g., Language):** Prompt immediately with **Restart now** / **Later** (or show a persistent indicator note during an active run).
 - **Disable impossible actions:** Disable unavailable buttons with an explanatory tooltip rather than letting users click into an error dialog.
 - **Inline callouts (`Callout`, `app/callout.h`):** When a click cannot proceed (e.g., missing reference, no checked videos, no metrics), show a non-blocking callout pointing at the button with a direct fix action. `Callout::Sign::information` is for a one-time hint (more metrics under **Add/remove metrics**).

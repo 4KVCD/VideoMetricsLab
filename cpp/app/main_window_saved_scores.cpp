@@ -174,7 +174,7 @@ void MainWindow::show_stream_status(const QString& text) {
 
 void MainWindow::end_stream_status() {
     if (!stream_status_.isEmpty() && status_label_->full_text() == stream_status_ && !run_active_) {
-        show_status(app::tr("Ready."));
+        show_status(QString());
     }
     stream_status_.clear();
 }

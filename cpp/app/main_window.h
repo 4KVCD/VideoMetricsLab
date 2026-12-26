@@ -241,6 +241,8 @@ private:
     // True if background tasks, file writes, or cancelled GPU child processes are still winding down.
     bool working() const;
     void show_status(const QString& text);
+    // Shows the status line on the Videos tab, and on any tab while the window waits to close.
+    void place_status_line();
     // Transient/persistent status notifications in the tab-bar ExportIndicator.
     void notify_done(const QString& text);
     void notify_when_saved(const QString& text);
@@ -313,7 +315,7 @@ private:
     void check_rows_against_new_source(const std::filesystem::path& path);
     void invalidate_completed_results(const std::vector<int>& rows);
     void show_reading(const QString& text);
-    void show_ready();
+    void end_reading();
     std::vector<QString> remove_rows_owned_by_the_previous_source();
     void say_what_the_previous_source_took(const std::vector<QString>& dropped);
 

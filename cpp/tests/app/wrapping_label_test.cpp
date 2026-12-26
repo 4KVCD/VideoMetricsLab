@@ -88,7 +88,7 @@ TEST(FlowLayout, ASeparatorIsDrawnOnlyBetweenGroupsOnOneLine) {
         group->setFixedSize(100, 20);
     }
     for (QWidget* separator : {line, other_line}) {
-        separator->setFixedSize(2, 20);
+        separator->setFixedSize(13, 20);  // its margins included, wider than the gap: it needs room of its own
     }
     row->addWidget(first);
     row->add_separator(line);

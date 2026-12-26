@@ -620,7 +620,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "이전 기준 영상에 맞춘 것이어서 지웠습니다. 새 기준 영상에 필요하면 다시 설정하세요:",
     "\n\nAdd them again to test the new source.": "\n\n새 원본을 테스트하려면 다시 추가하세요.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n메트릭을 계산하려면 두 동영상 모두에 들어가는 범위가 필요합니다(영상 준비의 범위). 영상 비교에서는 두 동영상이 공유하는 부분을 보여줍니다.",
-    "Ready.": "준비됨.",
     "Probing...": "검사하는 중...",
     "Failed": "실패",
     "Ticked: calculated on the next run. Untick to skip it.": "체크됨: 다음 실행에서 계산합니다. 건너뛰려면 체크를 해제하세요.",

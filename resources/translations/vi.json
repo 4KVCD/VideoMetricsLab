@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Đã xóa vì thuộc về video gốc trước đó. Hãy đặt lại nếu video gốc mới cần:",
     "\n\nAdd them again to test the new source.": "\n\nThêm lại để thử nguồn mới.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nTính chỉ số cần một khoảng nằm trong cả hai video (Khoảng, trong Chuẩn bị video). So sánh video hiển thị phần chung của hai video.",
-    "Ready.": "Sẵn sàng.",
     "Probing...": "Đang kiểm tra...",
     "Failed": "Lỗi",
     "Ticked: calculated on the next run. Untick to skip it.": "Đã đánh dấu: được tính ở lần chạy tới. Bỏ đánh dấu để bỏ qua.",

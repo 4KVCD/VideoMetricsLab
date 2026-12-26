@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Önceki referans için oldukları için temizlendi. Yeni referans için gerekiyorsa yeniden ayarlayın:",
     "\n\nAdd them again to test the new source.": "\n\nYeni kaynağı test etmek için bunları yeniden ekleyin.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nMetrikleri hesaplamak için her iki videonun içinde kalan bir aralık gerekir (Video hazırlama altında Aralık). Video karşılaştırma ikisinin ortak kısmını gösterir.",
-    "Ready.": "Hazır.",
     "Probing...": "İnceleniyor...",
     "Failed": "Başarısız",
     "Ticked: calculated on the next run. Untick to skip it.": "İşaretli: bir sonraki çalıştırmada hesaplanır. Atlamak için işareti kaldırın.",

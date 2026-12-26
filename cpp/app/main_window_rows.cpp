@@ -462,7 +462,7 @@ void MainWindow::on_lane_probed() {
     add_listed_variants();
     detect_bars_ahead();
     if (!run_active_) {
-        show_ready();
+        end_reading();
     }
     on_table_selection_changed();
     // Defer prompting so a modal dialog's event loop cannot re-enter this slot.

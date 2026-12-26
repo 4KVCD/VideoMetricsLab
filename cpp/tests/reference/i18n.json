@@ -785,7 +785,6 @@
   "native fallback: Vship produced no scores.",
   "retry: Vship produced no scores.",
   "Vship produced no scores.\n\nVship produced no scores.\n  \nNot a message the window knows.",
-  "Ready.",
   "",
   "Not a message the window knows."
  ],
@@ -972,7 +971,6 @@
     "nativer Ersatz: Vship hat keine Werte geliefert",
     "neuer Versuch: Vship hat keine Werte geliefert",
     "Vship hat keine Werte geliefert.\n\nVship hat keine Werte geliefert.\n  \nNot a message the window knows.",
-    "Bereit.",
     "",
     "Not a message the window knows."
    ]
@@ -1159,7 +1157,6 @@
     "родной запасной вариант: Vship не выдал оценок",
     "повтор: Vship не выдал оценок",
     "Vship не выдал оценок.\n\nVship не выдал оценок.\n  \nNot a message the window knows.",
-    "Готово.",
     "",
     "Not a message the window knows."
    ]
@@ -1346,7 +1343,6 @@
     "بديل أصلي: لم يُنتج Vship أي درجات",
     "إعادة محاولة: لم يُنتج Vship أي درجات",
     "لم يُنتج Vship أي درجات.\n\nلم يُنتج Vship أي درجات.\n  \nNot a message the window knows.",
-    "جاهز.",
     "",
     "Not a message the window knows."
    ]
@@ -1533,7 +1529,6 @@
     "ネイティブの代替手段：Vship がスコアを出力しませんでした",
     "再試行：Vship がスコアを出力しませんでした",
     "Vship がスコアを出力しませんでした。\n\nVship がスコアを出力しませんでした。\n  \nNot a message the window knows.",
-    "準備完了。",
     "",
     "Not a message the window knows."
    ]
@@ -1720,7 +1715,6 @@
     "原生备用：Vship 没有产生分数",
     "重试：Vship 没有产生分数",
     "Vship 没有产生分数。\n\nVship 没有产生分数。\n  \nNot a message the window knows.",
-    "就绪。",
     "",
     "Not a message the window knows."
    ]
@@ -1907,7 +1901,6 @@
     "ทางสำรองแบบดั้งเดิม: Vship ไม่ได้ให้คะแนนใด ๆ",
     "กำลังลองใหม่: Vship ไม่ได้ให้คะแนนใด ๆ",
     "Vship ไม่ได้ให้คะแนนใด ๆ\n\nVship ไม่ได้ให้คะแนนใด ๆ\n  \nNot a message the window knows.",
-    "พร้อม",
     "",
     "Not a message the window knows."
    ]

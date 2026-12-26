@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Wyczyszczono, ponieważ dotyczyło poprzedniego wzorca. Ustaw ponownie, jeśli nowy wzorzec tego wymaga:",
     "\n\nAdd them again to test the new source.": "\n\nDodaj je ponownie, aby przetestować nowe źródło.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nObliczenie metryk wymaga zakresu mieszczącego się w obu wideo (Zakres, w sekcji Przygotowanie wideo). Porównanie wideo pokazuje część wspólną.",
-    "Ready.": "Gotowe.",
     "Probing...": "Badanie...",
     "Failed": "Błąd",
     "Ticked: calculated on the next run. Untick to skip it.": "Zaznaczone: liczone przy następnym uruchomieniu. Odznacz, aby pominąć.",

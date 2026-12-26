@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "مُسحت لأنها كانت للمرجع السابق. اضبطها من جديد إذا كان المرجع الجديد يحتاج إليها:",
     "\n\nAdd them again to test the new source.": "\n\nأضفها من جديد لاختبار المصدر الجديد.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nيتطلب حساب المقاييس نطاقًا داخل كلا الفيديوهين (النطاق، ضمن تحضير الفيديو). يعرض مقارنة الفيديو الجزء المشترك بينهما.",
-    "Ready.": "جاهز.",
     "Probing...": "جارٍ الفحص...",
     "Failed": "فشل",
     "Ticked: calculated on the next run. Untick to skip it.": "محدد: يُحسب في التشغيل التالي. ألغِ التحديد لتخطيه.",

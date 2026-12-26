@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "ล้างแล้วเพราะเป็นค่าสำหรับต้นฉบับก่อนหน้า ตั้งค่าใหม่หากต้นฉบับใหม่ต้องใช้:",
     "\n\nAdd them again to test the new source.": "\n\nเพิ่มอีกครั้งเพื่อทดสอบต้นฉบับใหม่",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nการคำนวณเมตริกต้องใช้ช่วงที่อยู่ภายในวิดีโอทั้งสอง (ช่วง ใต้ การเตรียมวิดีโอ) เปรียบเทียบวิดีโอ จะแสดงส่วนที่ทั้งสองมีร่วมกัน",
-    "Ready.": "พร้อม",
     "Probing...": "กำลังตรวจสอบ...",
     "Failed": "ล้มเหลว",
     "Ticked: calculated on the next run. Untick to skip it.": "ทำเครื่องหมายแล้ว: จะคำนวณในการรันครั้งถัดไป ยกเลิกเครื่องหมายเพื่อข้าม",

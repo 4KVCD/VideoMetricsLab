@@ -224,7 +224,7 @@ void MainWindow::set_reference(const std::optional<VideoInfo>& reference, Refere
         rows_.set_reference(*reference);
     } else {
         rows_.clear_reference();
-        show_ready();
+        end_reading();
     }
     reference_frame_rate_asked_ = false;
     source_edit_->setText(shown_source_path());
@@ -358,11 +358,10 @@ void MainWindow::show_reading(const QString& text) {
     show_status(text);
 }
 
-void MainWindow::show_ready() {
+void MainWindow::end_reading() {
     // Only overwrite our own "Reading..." message; leave other status messages intact.
-    const QString text = status_label_->full_text();
-    if (text.isEmpty() || text == reading_text_) {
-        show_status(app::tr("Ready."));
+    if (status_label_->full_text() == reading_text_) {
+        show_status(QString());
     }
 }
 
@@ -375,7 +374,7 @@ void MainWindow::on_source_lane_probed(const std::shared_ptr<ReferenceRead>& rea
     remembered_->changed();  // Persist now that probing finished.
     add_listed_variants();
     if (!run_active_) {
-        show_ready();
+        end_reading();
     }
     on_table_selection_changed();
     // Defer modal frame-rate prompts out of the signal handler.

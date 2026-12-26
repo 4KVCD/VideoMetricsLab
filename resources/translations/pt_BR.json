@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Limpos, pois eram para a referência anterior. Defina-os de novo se a nova referência precisar deles:",
     "\n\nAdd them again to test the new source.": "\n\nAdicione-os de novo para testar o novo original.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nCalcular as métricas exige um intervalo dentro dos dois vídeos (Intervalo, em Preparação do vídeo). Comparar vídeos mostra a parte que eles têm em comum.",
-    "Ready.": "Pronto.",
     "Probing...": "Analisando...",
     "Failed": "Falhou",
     "Ticked: calculated on the next run. Untick to skip it.": "Marcada: é calculada na próxima execução. Desmarque para ignorá-la.",

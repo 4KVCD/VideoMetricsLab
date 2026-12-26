@@ -200,7 +200,8 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
                     save_settings();
                     when_settings_saved([this](const SettingsWriter::Failure& failure) {
                         if (failure) {
-                            show_status(tr_message(QString::fromStdString(*failure)));  // Still applied for this session.
+                            // Still applied for this session.
+                            notify_failed(tr_message(QString::fromStdString(*failure)), {}, note_from::settings_save);
                         }
                     });
                 },
@@ -504,6 +505,7 @@ bool MainWindow::hold_close(QCloseEvent* event) {
                                      : app::tr("Sending the run's notification; the window will close on its own.");
         status_->hold(message);
         show_status(message);
+        place_status_line();
         QTimer::singleShot(200, this, [this] { close_when_idle(); });
         event->ignore();
         return true;
@@ -594,6 +596,8 @@ void MainWindow::offer_restart(const QString& what) {
 void MainWindow::show_status(const QString& text) {
     status_label_->set_text(text);  // Sets tooltip automatically when elided.
 }
+
+void MainWindow::place_status_line() { status_label_->setVisible(shown_tab_ == tab_videos || closing_); }
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
 
@@ -862,8 +866,8 @@ void MainWindow::build_tab_corner() {
 }
 
 void MainWindow::build_status_row(QVBoxLayout* root) {
-    // Single status bar below the tabs (visible from every tab): elided status
-    // text on the left, ExportIndicator on the right.
+    // Single status bar below the tabs: elided status text on the left (place_status_line),
+    // ExportIndicator on the right, visible from every tab.
     auto* status_row = new QHBoxLayout;
     // Align status text horizontally with the running-video lines above it.
     const int edge = style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
@@ -871,6 +875,9 @@ void MainWindow::build_status_row(QVBoxLayout* root) {
     status_row->setContentsMargins(from_right ? 0 : edge, 0, from_right ? edge : 0, 0);
     status_label_ = new ElidedLabel;
     status_label_->setObjectName("statusLine");
+    QSizePolicy keeps_place = status_label_->sizePolicy();
+    keeps_place.setRetainSizeWhenHidden(true);  // The indicator stays at the right on every tab.
+    status_label_->setSizePolicy(keeps_place);
     status_row->addWidget(status_label_, 1);
     status_row->addWidget(export_indicator_);
     root->addLayout(status_row);

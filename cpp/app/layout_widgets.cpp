@@ -39,6 +39,17 @@ void ScrollingPage::show_focus(QWidget* /*old*/, QWidget* now) {
     }
 }
 
+namespace {
+
+// A separator's size, shown or hidden (a hidden widget's layout item says it is empty). It is one pixel wide within
+// its style sheet's margins, and only its least size, not its hint, counts those.
+QSize separator_size(const QLayoutItem* item) {
+    const QWidget* line = item->widget();
+    return line->sizeHint().expandedTo(line->minimumSizeHint()).boundedTo(line->maximumSize()).expandedTo(line->minimumSize());
+}
+
+}  // namespace
+
 FlowLayout::~FlowLayout() {
     while (QLayoutItem* item = takeAt(0)) {
         delete item;
@@ -60,6 +71,8 @@ void FlowLayout::add_separator(QWidget* separator) {
     separators_.append(items_.back());
 }
 
+void FlowLayout::keep_with_next() { kept_with_next_.append(items_.back()); }
+
 void FlowLayout::addItem(QLayoutItem* item) {
     items_.append(item);
     invalidate();
@@ -75,6 +88,7 @@ QLayoutItem* FlowLayout::takeAt(int index) {
     }
     QLayoutItem* item = items_.takeAt(index);
     separators_.removeAll(item);
+    kept_with_next_.removeAll(item);
     if (item == end_) {
         end_ = nullptr;
     }
@@ -119,9 +133,9 @@ QSize FlowLayout::sizeHint() const {
     int width = 0;
     int height = 0;
     for (const QLayoutItem* item : items_) {
-        const bool is_separator = separators_.contains(item) && item->widget() != nullptr;  // Count even if hidden.
+        const bool is_separator = separators_.contains(item);  // Count even if hidden.
         if (!item->isEmpty() || is_separator) {
-            const QSize hint = is_separator ? item->widget()->sizeHint() : item->sizeHint();
+            const QSize hint = is_separator ? separator_size(item) : item->sizeHint();
             width += (width > 0 ? gap() : 0) + hint.width();
             height = std::max(height, hint.height());
         }
@@ -176,26 +190,30 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
             item->widget()->hide();
         }
     };
-    for (QLayoutItem* item : items_) {
+    const auto width_of = [&area](const QLayoutItem* item) {
+        return std::max(item->minimumSize().width(), std::min(item->sizeHint().width(), area.width()));
+    };
+    for (qsizetype index = 0; index < items_.size(); ++index) {
+        QLayoutItem* item = items_.at(index);
         const bool is_separator = separators_.contains(item);
         if ((item->isEmpty() && !is_separator) || item == end_) {
             continue;
         }
-        const QSize hint = is_separator && item->widget() != nullptr ? item->widget()->sizeHint() : item->sizeHint();
-        const int least = is_separator && item->widget() != nullptr ? item->widget()->minimumSizeHint().width()
-                                                                    : item->minimumSize().width();
-        const int width = std::max(least, std::min(hint.width(), area.width()));
         if (is_separator) {
             drop(separator);                            // Collapse consecutive separators.
             separator = line.empty() ? nullptr : item;  // Never start a line with a separator.
-            separator_width = width;
+            separator_width = separator_size(item).width();
             if (separator == nullptr) {
                 drop(item);
             }
             continue;
         }
+        const int width = width_of(item);
         const int with_separator = separator != nullptr ? separator_width + space : 0;
-        if (!line.empty() && x + with_separator + space + width > area.width()) {
+        const int with_next = kept_with_next_.contains(item) && index + 1 < items_.size()
+                                  ? space + width_of(items_.at(index + 1))
+                                  : 0;
+        if (!line.empty() && x + with_separator + space + width + with_next > area.width()) {
             drop(separator);
             separator = nullptr;
             end_line();
@@ -210,7 +228,7 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
         }
         x += (line.empty() ? 0 : space) + width;
         line.emplace_back(item, width);
-        line_height = std::max(line_height, hint.height());
+        line_height = std::max(line_height, item->sizeHint().height());
     }
     drop(separator);  // Never end a line with a separator.
     // Place the trailing `end_` group at the right edge of the last line (shrinking

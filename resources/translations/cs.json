@@ -622,7 +622,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Vymazáno, protože platilo pro předchozí referenci. Nastavte znovu, pokud to nová reference potřebuje:",
     "\n\nAdd them again to test the new source.": "\n\nPřidejte je znovu pro otestování nového zdroje.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVýpočet metrik potřebuje rozsah uvnitř obou videí (Rozsah, v části Příprava videa). Porovnání videa ukazuje část, kterou mají společnou.",
-    "Ready.": "Připraveno.",
     "Probing...": "Kontrola...",
     "Failed": "Selhalo",
     "Ticked: calculated on the next run. Untick to skip it.": "Zaškrtnuto: spočítá se při příštím běhu. Zrušte zaškrtnutí pro přeskočení.",

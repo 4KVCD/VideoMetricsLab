@@ -620,7 +620,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "前の参照用のものだったため、クリアしました。新しい参照で必要な場合は設定し直してください:",
     "\n\nAdd them again to test the new source.": "\n\n新しいソースをテストするには、もう一度追加してください。",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nメトリクスの計算には、両方の動画に収まる範囲が必要です（動画の準備 の 範囲）。動画比較 では両方に共通する部分が表示されます。",
-    "Ready.": "準備完了。",
     "Probing...": "調査中...",
     "Failed": "失敗",
     "Ticked: calculated on the next run. Untick to skip it.": "チェックあり：次回の実行で計算します。スキップするにはチェックを外します。",

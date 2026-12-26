@@ -34,6 +34,9 @@ public:
 
     // Adds a child layout whose items stay together on one line.
     void addLayout(QLayout* layout);
+    // Keeps the item added last on one line with the item added next: where the two do
+    // not both fit beside what comes before them, the first of them starts a new line.
+    void keep_with_next();
     // Adds a separator widget that is automatically hidden at line breaks.
     void add_separator(QWidget* separator);
     // Adds a trailing group anchored to the right end of the final line (wrapping
@@ -59,6 +62,7 @@ private:
 
     QList<QLayoutItem*> items_;
     QList<const QLayoutItem*> separators_;
+    QList<const QLayoutItem*> kept_with_next_;
     QLayoutItem* end_ = nullptr;
 };
 

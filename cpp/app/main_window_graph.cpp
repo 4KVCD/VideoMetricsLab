@@ -18,6 +18,7 @@ void MainWindow::on_tab_changed(int index) {
     // child window leaves the area beneath it stale in Qt's backing store, so
     // the previous tab would briefly flash through before the next paint (KI-24).
     const int left = std::exchange(shown_tab_, index);
+    place_status_line();
     if (left == tab_frame_compare && index != tab_frame_compare) {
         if (QWidget* page = tabs_->currentWidget()) {
             page->repaint();

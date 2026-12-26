@@ -29,6 +29,7 @@
 #include "formatting.h"
 #include "frame_controls.h"
 #include "i18n.h"
+#include "label_widgets.h"
 #include "layout_widgets.h"
 #include "theme.h"
 #include "window_helpers.h"
@@ -187,20 +188,22 @@ OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* p
     auto* metric_column = new QVBoxLayout(metric_box);
     // Zero margins so card tops align with the neighboring QGroupBoxes.
     metric_column->setContentsMargins(QMargins());
-    const auto add_card = [&metric_column, &forms](const QString& title) {
+    const auto add_card = [&metric_column, &forms](const QString& title, bool takes_spare_height) {
         QBoxLayout* card_layout = nullptr;
-        metric_column->addWidget(theme::container("card", false, &card_layout));
+        metric_column->addWidget(theme::container("card", false, &card_layout), takes_spare_height ? 1 : 0);
         auto* heading = new QLabel(title);
         theme::set_role(heading, "title");
         card_layout->addWidget(heading);
         auto* form = new QFormLayout;
         card_layout->addLayout(form);
+        if (takes_spare_height) {
+            card_layout->addStretch(1);  // The rows stay together at the top.
+        }
         forms.push_back(form);
         return form;
     };
-    QFormLayout* vmaf_form = add_card(QStringLiteral("VMAF"));
-    QFormLayout* cvvdp_form = add_card(QStringLiteral("CVVDP"));
-    metric_column->addStretch(1);
+    QFormLayout* vmaf_form = add_card(QStringLiteral("VMAF"), false);
+    QFormLayout* cvvdp_form = add_card(QStringLiteral("CVVDP"), true);  // Ends level with the boxes beside it.
     columns->addWidget(metric_box, 1);
     build_metric_settings(vmaf_form);
     build_cvvdp(cvvdp_form);
@@ -276,13 +279,16 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_last_spin->setKeyboardTracking(false);
     connect(range_first_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_start); });
     connect(range_last_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_end); });
-    // Wrap the "to <end>" pair onto a second line on narrow windows.
+    // On a narrow window the end goes below the start, "to" staying beside the start, so that the two boxes line up.
     auto* range_row = new FlowLayout;
     range_row->addWidget(range_unit_combo);
-    range_row->addWidget(range_start_edit);
-    range_row->addWidget(range_first_spin);
+    auto* range_start = new QHBoxLayout;
+    range_start->addWidget(range_start_edit);
+    range_start->addWidget(range_first_spin);
+    range_start->addWidget(new QLabel(app::tr("to")));
+    range_row->addLayout(range_start);
+    range_row->keep_with_next();
     auto* range_end = new QHBoxLayout;
-    range_end->addWidget(new QLabel(app::tr("to")));
     range_end->addWidget(range_end_edit);
     range_end->addWidget(range_last_spin);
     range_row->addLayout(range_end);
@@ -291,8 +297,10 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
                                     "(leave end at 00:00:00.000 to score through the end). In Frames mode, enter "
                                     "inclusive 0-based frame numbers matching Video Compare."));
     form->addRow(range_label, range_row);
-    range_frames_note = new QLabel(app::tr("CVVDP scores whole seconds: its range is rounded to the nearest second."));
-    range_frames_note->setWordWrap(true);
+    // A WrappingLabel, as every wrapped text in these forms: a QFormLayout can give a plain one too few lines when
+    // its text changes and the form's own size does not (Qt then skips the second pass that counts the lines).
+    range_frames_note = new WrappingLabel;
+    range_frames_note->setText(app::tr("CVVDP scores whole seconds: its range is rounded to the nearest second."));
     theme::style(range_frames_note, "color: {muted};");
     form->addRow(QString(), range_frames_note);
     // Per-side lead inputs: exact frame count or approximate timestamp (for content alignment).
@@ -445,9 +453,8 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
                 "New videos use the default preset from Settings; saving a custom preset updates that default."));
     connect(cvvdp_preset_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::cvvdp_preset_chosen);
     form->addRow(app::tr("CVVDP display:"), cvvdp_preset_combo);
-    cvvdp_display_label = new QLabel;
+    cvvdp_display_label = new WrappingLabel;  // As range_frames_note.
     theme::style(cvvdp_display_label, "color: {muted};");
-    cvvdp_display_label->setWordWrap(true);
     form->addRow(QString(), cvvdp_display_label);
 
     auto* buttons = new QHBoxLayout;
@@ -884,7 +891,10 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
     if (automatic && !mixed_display && match) {
         description = preset_label(*match) + ": " + description;
     }
-    cvvdp_display_label->setText(description);
+    if (cvvdp_display_label->text() != description) {
+        cvvdp_display_label->clear_text();  // As high as this text, not as the longest before it.
+        cvvdp_display_label->set_text(description);
+    }
     const QSignalBlocker blocked(cvvdp_resize_check);
     cvvdp_resize_check->setTristate(mixed_resize);
     cvvdp_resize_check->setCheckState(mixed_resize                 ? Qt::PartiallyChecked

@@ -30,6 +30,7 @@ class QTimeEdit;
 namespace vml::app {
 
 class ClickTwice;
+class WrappingLabel;
 
 // Selected row descriptor passed to film_grain_control().
 struct FilmGrainVideo {
@@ -102,7 +103,7 @@ public:
     QComboBox* model_hdr_combo = nullptr;
     QSpinBox* subsample_spin = nullptr;
     QComboBox* cvvdp_preset_combo = nullptr;
-    QLabel* cvvdp_display_label = nullptr;
+    WrappingLabel* cvvdp_display_label = nullptr;
     QPushButton* cvvdp_add_button = nullptr;
     QPushButton* cvvdp_edit_button = nullptr;
     QPushButton* cvvdp_delete_button = nullptr;

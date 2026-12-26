@@ -620,7 +620,6 @@
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "已清除，因为它们是针对之前的参考视频的。如果新的参考视频需要，请重新设置：",
     "\n\nAdd them again to test the new source.": "\n\n如需测试新的源视频，请重新添加。",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n计算指标需要一个两段视频都包含的范围（视频准备 中的 范围）。视频对比 会显示两者共有的部分。",
-    "Ready.": "就绪。",
     "Probing...": "正在探测...",
     "Failed": "失败",
     "Ticked: calculated on the next run. Untick to skip it.": "已勾选：下次运行时计算。取消勾选可跳过。",

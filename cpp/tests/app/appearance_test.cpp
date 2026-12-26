@@ -17,6 +17,7 @@
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
 #include <QAccessible>
+#include <QCheckBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
@@ -45,6 +46,7 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextDocument>
+#include <QTimeEdit>
 #include <QToolTip>
 #include <QWidget>
 #include <QWindow>
@@ -59,13 +61,16 @@
 #include "keyboard.h"
 #include "export_indicator.h"
 #include "label_widgets.h"
+#include "layout_widgets.h"
 #include "main_window.h"
+#include "options_panel.h"
 #include "table_widgets.h"
 #include "test_window.h"
 #include "quick_save.h"
 #include "app_dialog.h"
 #include "formatting.h"
 #include "theme.h"
+#include "vml/cvvdp.h"
 
 namespace vml::app {
 namespace {
@@ -681,6 +686,16 @@ TEST_F(Appearance, ALongStatusLineNeverWidensTheWindow) {
     status->clear_text();
 }
 
+// What a run or a read is doing is said under the Videos tab, not under the others (the badge at the top says it there).
+TEST_F(Appearance, TheStatusLineIsOnTheVideosTabOnly) {
+    auto* status = window_->findChild<ElidedLabel*>("statusLine");
+    auto* tabs = window_->findChild<QTabWidget*>();
+    for (const int index : {1, 0}) {
+        tabs->setCurrentIndex(index);
+        EXPECT_EQ(status->isVisibleTo(window_), index == 0) << tabs->tabText(index).toStdString();
+    }
+}
+
 // No tab has a divider to drag (the Videos tab had two, Worst Frames one):
 // each pane keeps its place and room, and none can be dragged shut.
 TEST_F(Appearance, NoTabHasADividerToDrag) {
@@ -1080,6 +1095,48 @@ TEST(ModernLooks, TheSystemsAccentIsLeftToQt) {
     EXPECT_FALSE(QApplication::palette().isBrushSet(QPalette::Active, QPalette::Accent));
     EXPECT_FALSE(QApplication::palette().isBrushSet(QPalette::Active, QPalette::Highlight));
     EXPECT_EQ(theme::accent_shown(), QApplication::palette().color(QPalette::Accent));
+}
+
+// The Options panel at the widths a window has: no text is cut off, the three columns end level, and a range that
+// wraps has its two times below each other.
+TEST_F(Appearance, TheOptionsPanelFitsAtEveryWidth) {
+    theme::apply_theme("light", "light", "dark");
+    theme::apply_appearance(accent);
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* panel = new OptionsPanel({GpuVendor::nvidia});
+    layout->addWidget(new QWidget, 1);
+    layout->addWidget(panel);
+    ScrollingPage scrolled(page);
+    panel->show_options(VmafOptions{}, {VmafOptions{}});
+    // Its longest and its shortest description: a form is laid out anew for each.
+    const std::vector<CvvdpPreset> presets = cvvdp_presets("");
+    panel->show_cvvdp({presets.front().settings}, presets.front().name, "", true);
+    scrolled.resize(1000, 900);
+    scrolled.show();
+    for (const int width : {1000, 1240, 1720}) {
+        scrolled.resize(width, 900);
+        QApplication::processEvents();
+        panel->show_cvvdp({presets.back().settings}, presets.back().name, "", false);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        for (const QLabel* label : panel->findChildren<QLabel*>()) {
+            if (label->isVisibleTo(panel) && label->wordWrap() && !label->text().isEmpty()) {
+                EXPECT_GE(label->height(), label->heightForWidth(label->width()))
+                    << "cut off at a width of " << width << ": " << label->text().toStdString();
+            }
+        }
+        const auto bottom = [&](QWidget* box) { return box->mapTo(panel, box->rect().bottomLeft()).y(); };
+        const int level = bottom(panel->crop_combo->parentWidget());
+        EXPECT_EQ(bottom(panel->gpu_checkbox->parentWidget()), level) << "at a width of " << width;
+        EXPECT_EQ(bottom(panel->cvvdp_preset_combo->parentWidget()), level) << "at a width of " << width;
+        if (panel->range_start_edit->y() != panel->range_end_edit->y()) {
+            EXPECT_EQ(panel->range_start_edit->x(), panel->range_end_edit->x()) << "at a width of " << width;
+        }
+        if (const QString folder = qEnvironmentVariable("VML_UI_SNAPSHOTS"); !folder.isEmpty()) {
+            panel->grab().save(QDir(folder).filePath(QStringLiteral("options-%1.png").arg(width)));
+        }
+    }
 }
 
 }  // namespace
