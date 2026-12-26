@@ -133,6 +133,11 @@ struct GpuFrameStream::State {
     // Captures the decoder handle locally so close() can clear `handle` if it has to detach this thread.
     void feed() {
         void* const decoder_handle = handle;
+        // After the handlers below, which abort the decoder: a read that hangs then holds up this thread alone.
+        const struct Finishing {
+            PacketSource& source;
+            ~Finishing() { source.finish(); }
+        } finishing{*reader};
         try {
             std::vector<std::uint8_t> data;
             long long pts = 0;
@@ -148,8 +153,7 @@ struct GpuFrameStream::State {
                     }
                     checks.fed(pts, (flags & discard_flag) != 0, leading_may_drop && pts < *first_pts);
                 }
-                const auto bytes = reader->payload(data);
-                if (library->push(decoder_handle, bytes.data(), static_cast<int>(bytes.size()), pts) != 0) {
+                if (push(decoder_handle, reader->payload(data), pts) != 0) {
                     return;  // Decoder error or close: reported by next().
                 }
             }
@@ -159,6 +163,12 @@ struct GpuFrameStream::State {
         } catch (...) {
             stop_feeding(decoder_handle, "feeding the decoder failed");
         }
+    }
+
+    int push(void* decoder_handle, std::span<const std::uint8_t> bytes, long long pts) const {
+        const AVPacket* packet = library->push_packet != nullptr ? reader->packet() : nullptr;
+        return packet != nullptr ? library->push_packet(decoder_handle, packet, pts)
+                                 : library->push(decoder_handle, bytes.data(), static_cast<int>(bytes.size()), pts);
     }
 
     // Records a feeding error for next() (unless already closing) and aborts the decoder.

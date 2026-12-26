@@ -78,6 +78,7 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
                      && bind(c, a.av_packet_alloc, "av_packet_alloc", missing)
                      && bind(c, a.av_packet_free, "av_packet_free", missing)
                      && bind(c, a.av_new_packet, "av_new_packet", missing)
+                     && bind(c, a.av_packet_ref, "av_packet_ref", missing)
                      && bind(c, a.av_packet_unref, "av_packet_unref", missing);
         if (!bound) {
             problems = "FFmpeg's libraries have no " + missing;
@@ -412,14 +413,25 @@ NVF_API void *nvf_open_videotoolbox_stream(const Params *params, const StreamFor
 }
 #endif
 
-NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
-    Decoder *d = static_cast<Decoder *>(handle);
+// Returns 0 if the decoder can take a packet of `size` bytes, else the status `nvf_push` returns.
+static int refuses_packet(Decoder *d, int size) {
     if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
     if (size <= 0) {
         // Reject empty packets because libavcodec treats them as EOF flush signals.
         d->fail("the video has an empty packet");
         return NVF_ERROR;
     }
+    return 0;
+}
+
+static int push_status(Decoder *d) {
+    std::lock_guard<std::mutex> guard(d->mutex);
+    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+}
+
+NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    if (const int refused = refuses_packet(d, size)) return refused;
     if (d->engine == Engine::dav1d) {
         push_dav1d(d, data, size, pts);
     } else if (d->engine == Engine::splot) {
@@ -442,8 +454,28 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         send_packet(d, d->packet);
         g_av.av_packet_unref(d->packet);
     }
-    std::lock_guard<std::mutex> guard(d->mutex);
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return push_status(d);
+}
+
+NVF_API int nvf_push_packet(void *handle, const AVPacket *packet, long long pts) {
+    Decoder *d = static_cast<Decoder *>(handle);
+    if (d->engine == Engine::vulkan || d->engine == Engine::dav1d || d->engine == Engine::splot) {
+        return nvf_push(handle, packet->data, packet->size, pts);  // Need spare room behind the data, or are not FFmpeg's.
+    }
+    if (const int refused = refuses_packet(d, packet->size)) return refused;
+    if (g_av.av_packet_ref(d->packet, packet) < 0) {
+        d->fail("out of memory");
+        return NVF_ERROR;
+    }
+    // What nvf_push gives: data and a time. With the container's flags libavcodec would drop the pictures an edit list
+    // hides, which the app expects and leaves out itself.
+    d->packet->flags = 0;
+    d->packet->pts = pts;
+    d->packet->dts = AV_NOPTS_VALUE;
+    d->packet->duration = 0;
+    send_packet(d, d->packet);
+    g_av.av_packet_unref(d->packet);
+    return push_status(d);
 }
 
 NVF_API int nvf_finish(void *handle) {

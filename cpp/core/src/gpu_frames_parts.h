@@ -109,6 +109,7 @@ struct DecoderLibrary {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
+            push_packet = library.function<decltype(push_packet)>("nvf_push_packet");
             open_stream = library.function<decltype(open_stream)>(
                 backend == apple_decoder    ? "nvf_open_videotoolbox_stream"
                 : backend == vulkan_decoder ? "nvf_open_vulkan_stream"
@@ -166,6 +167,7 @@ struct DecoderLibrary {
     decltype(&::nvf_set_libraries) set_libraries = nullptr;
     decltype(&::nvf_libraries_error) libraries_error = nullptr;
     decltype(&::nvf_slot_planes) slot_planes = nullptr;
+    decltype(&::nvf_push_packet) push_packet = nullptr;
     decltype(&::nvf_open_stream) open_stream = nullptr;
     // Optional libavformat-backed keyframe preview and packet listing hooks (software decoder library).
     decltype(&::nvf_set_demuxer) set_demuxer = nullptr;

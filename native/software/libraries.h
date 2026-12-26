@@ -53,6 +53,7 @@ struct Ffmpeg {
     decltype(&::av_packet_alloc) av_packet_alloc;
     decltype(&::av_packet_free) av_packet_free;
     decltype(&::av_new_packet) av_new_packet;
+    decltype(&::av_packet_ref) av_packet_ref;
     decltype(&::av_packet_unref) av_packet_unref;
     // Optional hwaccel entry points (VideoToolbox / Vulkan); absent in CPU-only builds.
     decltype(&::av_hwdevice_ctx_create) av_hwdevice_ctx_create;
