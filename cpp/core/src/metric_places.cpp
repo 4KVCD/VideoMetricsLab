@@ -106,6 +106,10 @@ bool structural_can_share(const std::vector<std::string>& keys, const VideoInfo&
            !counts_as_scaled(source, size, options.crop_mode) && !counts_as_scaled(test, size, options.crop_mode);
 }
 
+bool decodes_on_vvdec_vulkan(const VideoInfo& video, const VmafOptions& options) {
+    return ascii_lower(video.codec_name) == "vvc" && vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
+}
+
 bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                  const DecodingCapabilities& capabilities) {
     if (options.resample_test) {
@@ -114,10 +118,8 @@ bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const
     const Size size = analysis_dimensions(source, test, options);
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, test.pix_fmt}));
     for (const VideoInfo* video : {&source, &test}) {
-        const bool on_vvdec_vulkan = ascii_lower(video->codec_name) == "vvc" &&
-                                     vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
         const bool scaled = counts_as_scaled(*video, size, options.crop_mode);
-        if (on_vvdec_vulkan || vship_parts::vmaf_form_refusal(*video, scaled, depth)) {
+        if (decodes_on_vvdec_vulkan(*video, options) || vship_parts::vmaf_form_refusal(*video, scaled, depth)) {
             return false;
         }
     }

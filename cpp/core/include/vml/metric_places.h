@@ -31,6 +31,9 @@ bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_su
 bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                    const DecodingCapabilities& capabilities);
 
+// True if `video` is a VVC that the GPU VVC decoder (vvdec-vulkan) decodes for this comparison.
+bool decodes_on_vvdec_vulkan(const VideoInfo& video, const VmafOptions& options);
+
 // Returns true if Vship metrics can share GPU VMAF's decoded frames bit-for-bit
 // (non-resolution test, compatible format, and decoder supports feeds_two_libraries).
 bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,

@@ -617,7 +617,10 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
         return inputs.options.n_subsample > 1 && contains(task.metric_keys, "xpsnr");
     };
     if (!gpu.metric_keys.empty()) {
-        gpu.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || !engines.metric_keys.empty() || structural_fits);
+        gpu.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || structural_fits);
+        gpu.hosts_engine_lane = !engines.metric_keys.empty() && inputs.share_decode && !inputs.options.resample_test &&
+                                !decodes_on_vvdec_vulkan(inputs.source, inputs.options) &&
+                                !decodes_on_vvdec_vulkan(inputs.test, inputs.options);
     } else if (!engines.metric_keys.empty()) {
         engines.hosts_side_scorers =
             inputs.share_side_scorers && !scores_every_frame(engines) && (vship_fits || structural_fits);
@@ -680,7 +683,7 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
 std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool can_share, bool cvvdp_joins, int width,
                                          int height, bool deep, bool share_engine, int bit_depth,
                                          bool share_structural) {
-    const auto host = std::ranges::find_if(tasks, [](const MetricTask& task) { return task.hosts_side_scorers; });
+    const auto host = std::ranges::find_if(tasks, &MetricTask::hosts_others);
     if ((!can_share && !share_engine && !share_structural) || host == tasks.end() ||
         host->gpu_cost.weight >= gpu_runs_alone_weight) {
         return tasks;
@@ -697,7 +700,7 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
                });
     };
     // Only Vship-fast: a pass loads no other Vship.
-    if (can_share && (host->kind == TaskKind::gpu_vmaf || host->reserves_gpu())) {
+    if (can_share && host->hosts_side_scorers && (host->kind == TaskKind::gpu_vmaf || host->reserves_gpu())) {
         for (MetricTask& vship : tasks) {
             if (vship.kind != TaskKind::vship_gpu || vship.vship_build != VshipBuild::fast || !task_shares(vship) ||
                 (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
@@ -715,7 +718,7 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
     }
     // The side scorer can also feed a Vulkan metric lane from the same pictures (including 12-bit).
     // Keep its original task for a low-memory hand-off at dispatch.
-    if (share_engine && host->kind == TaskKind::gpu_vmaf) {
+    if (share_engine && host->hosts_engine_lane) {
         const auto lane = std::ranges::find_if(tasks, &MetricTask::engine_lane);
         if (lane != tasks.end()) {
             lane->memory_beside_mb = lane->gpu_cost.memory_mb - base_mb;
@@ -729,7 +732,7 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
         }
     }
     // Structural metrics (3-SSIM, HDR PU21) share decoded frames whenever their sharing policy allows.
-    if (share_structural) {
+    if (share_structural && host->hosts_side_scorers) {
         const auto is_structural_task = [&task_shares](const MetricTask& task) {
             return task.kind == TaskKind::direct_builtin && task_shares(task) &&
                    std::ranges::all_of(task.metric_keys, [](const std::string& key) {

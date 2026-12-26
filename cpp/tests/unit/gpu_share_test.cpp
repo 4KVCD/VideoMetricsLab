@@ -324,6 +324,7 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
 TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     MetricTask primary{TaskKind::gpu_vmaf, {"vmaf"}};
     primary.hosts_side_scorers = true;
+    primary.hosts_engine_lane = true;
     MetricTask engine{TaskKind::ffmpeg, {"ms_ssim", "cambi"}};
     engine.engine_lane = true;
     engine.gpu_planned = engine.metric_keys;
@@ -359,6 +360,14 @@ TEST(GpuShare, VulkanLaneStaysAvailableWhenJoiningAnEligibleVshipPass) {
     EXPECT_TRUE(shared12[0].structural_beside.empty());
     EXPECT_EQ(shared12[0].gpu_planned, engine.metric_keys);
     EXPECT_TRUE(shared12[2].stands_by());
+    // Pictures that Vship cannot take as decoded (12-bit, scaled): the engine lane alone joins VMAF.
+    auto lane_only = initial;
+    lane_only[0].hosts_side_scorers = false;
+    const auto lane_joined = merge_shared_passes(lane_only, true, true, 1920, 1080, true, true);
+    EXPECT_EQ(lane_joined[0].gpu_planned, engine.metric_keys);
+    EXPECT_TRUE(lane_joined[0].vship_beside.empty());
+    EXPECT_FALSE(lane_joined[1].stands_by());
+    EXPECT_TRUE(lane_joined[2].stands_by());
     // Without VMAF, an engine_lane hosts Vship and structural metrics in one decode pass.
     MetricTask psnr_host{TaskKind::ffmpeg, {"psnr"}};
     psnr_host.engine_lane = true;

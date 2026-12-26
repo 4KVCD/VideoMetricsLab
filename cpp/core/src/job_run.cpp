@@ -787,7 +787,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         leave_to_vships_passes(task, output ? &*output : nullptr,
                                error ? "VMAF failed: " + failure_of(error).first : std::string(), Restart::error);
     }
-    if (plan_[task].hosts_side_scorers) {
+    if (plan_[task].hosts_others()) {
         queue_vships_passes();
     }
     // Use exact compared_frame_count for non-direct results (last progress tick may lag final frame).

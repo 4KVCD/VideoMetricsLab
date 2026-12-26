@@ -9,7 +9,7 @@ namespace vml::job_parts {
 
 std::optional<std::size_t> next_standby_to_drop(const std::vector<MetricTask>& plan, std::size_t host_task,
                                                 int room_mb) {
-    if (!plan[host_task].hosts_side_scorers || plan[host_task].gpu_cost.memory_mb <= room_mb) {
+    if (!plan[host_task].hosts_others() || plan[host_task].gpu_cost.memory_mb <= room_mb) {
         return std::nullopt;
     }
     const auto beside_mb = [](const MetricTask& other) {

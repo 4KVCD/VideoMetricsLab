@@ -1888,6 +1888,36 @@ TEST(JobRunner, WithFramesSkippedOnlyXpsnrsPassHostsNoOtherMetrics) {
     EXPECT_TRUE(hosts({"psnr", "ssimulacra2", "3ssim"}, 3));
 }
 
+// PSNR reads the pictures VMAF reads, so GPU VMAF's pass takes it along where Vship could not read them, as with 12-bit
+// video. Not where the GPU VVC decoder decodes: its pictures reach VMAF alone.
+TEST(JobRunner, GpuVmafsPassTakesPsnrAlongForVideoVshipCannotRead) {
+    const VideoInfo test = full_hd("encode.mkv", "yuv420p10le");
+    const VideoInfo deep = full_hd("reference.mov", "yuv422p12le");
+    VideoInfo vvc = full_hd("reference.vvc", "yuv420p10le");
+    vvc.codec_name = "vvc";
+    const std::vector<std::string> keys{"vmaf", "psnr"};
+    const MetricBackends backends;
+    const MetricResultSet saved;
+    VmafOptions options;
+    options.vvc_on_gpu = true;
+    GpuVmafBackend verified{GpuApi::vulkan, 0, "Vulkan"};
+    verified.verified_12_bit = true;
+    const auto takes_psnr = [&](const VideoInfo& source) {
+        const std::vector<MetricTask> tasks = plan_tasks({.source = source,
+                                                          .test = test,
+                                                          .options = options,
+                                                          .metric_keys = keys,
+                                                          .metric_backends = backends,
+                                                          .saved = saved,
+                                                          .share_decode = true,
+                                                          .gpu = {.engine = EnginePlace{true, 0}, .vmaf = verified},
+                                                          .share_side_scorers = false});
+        return std::ranges::any_of(tasks, &MetricTask::hosts_engine_lane);
+    };
+    EXPECT_TRUE(takes_psnr(deep));
+    EXPECT_FALSE(takes_psnr(vvc));
+}
+
 // 3-SSIM reads both videos as decoded, so PSNR's pass, which has one bit depth for both, hosts it only where the videos
 // have the same. The planner must know: 3-SSIM would otherwise start only after PSNR's pass has turned it down.
 TEST(JobRunner, OnlyVideosThatSuitItShareAPassWithThreeSsim) {
