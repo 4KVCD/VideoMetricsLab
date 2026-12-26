@@ -26,7 +26,7 @@ class GpuAttempt {
 public:
     // Opens both frame pipes and starts initializing the scorer on a worker
     // thread so FFmpeg processes can launch in parallel. Throws platform::PipeError.
-    GpuAttempt(const GpuPlan& plan, int n_subsample);
+    GpuAttempt(const GpuPlan& plan, const PassRoster& roster, int n_subsample);
     ~GpuAttempt();
     GpuAttempt(const GpuAttempt&) = delete;
     GpuAttempt& operator=(const GpuAttempt&) = delete;
@@ -51,8 +51,8 @@ public:
     bool closed_pipe_of(std::size_t output) const;
 
 private:
-    void start_scorer(const GpuPlan& plan, int n_subsample);
-    void feed(const GpuPlan& plan, int n_subsample);
+    void start_scorer(const GpuPlan& plan, const std::vector<std::string>& primary, int n_subsample);
+    void feed(const GpuPlan& plan, const std::vector<std::string>& primary, int n_subsample);
     void feed_pairs();
     void stop();
 

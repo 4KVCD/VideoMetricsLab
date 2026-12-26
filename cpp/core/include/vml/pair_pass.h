@@ -26,6 +26,7 @@ class PairScorer;       // pair_scorer.h
 // Non-owning input bundle for an in-app decoded scoring pass (all referenced
 // objects must outlive the pass).
 struct PairRequest {
+    const PassRoster& roster;
     const VideoInfo& source;
     const VideoInfo& distorted;
     const std::optional<CropBox>& source_crop;

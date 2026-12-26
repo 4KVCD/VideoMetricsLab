@@ -460,7 +460,7 @@ TEST(PairTransport, PassRequirementsKeepDecodeAndTransportInSync) {
     vmaf_with_psnr.beside = {"psnr"};
 
     // Structural HDR (chroma) beside Vulkan VMAF + PSNR: needs 4:2:0 chroma AND host_pairs on Intel/Apple.
-    const PassRequirements hdr_struct = pass_requirements(vmaf_with_psnr, false, true, false);
+    const PassRequirements hdr_struct = pass_requirements(vmaf_with_psnr, PassRoster(vmaf_with_psnr), false, true, false);
     EXPECT_TRUE(hdr_struct.needs_420_chroma);
     EXPECT_TRUE(hdr_struct.has_attached_side);
     EXPECT_FALSE(hdr_struct.has_vship);
@@ -475,7 +475,7 @@ TEST(PairTransport, PassRequirementsKeepDecodeAndTransportInSync) {
     GpuPlan vmaf_only;
     vmaf_only.backend = PlanRoute::vulkan;
     vmaf_only.models = {{"vmaf", "vmaf_v0.6.1"}};
-    const PassRequirements vship_only = pass_requirements(vmaf_only, true, false, true);
+    const PassRequirements vship_only = pass_requirements(vmaf_only, PassRoster(vmaf_only), true, false, true);
     EXPECT_FALSE(vship_only.needs_420_chroma);
     EXPECT_TRUE(vship_only.has_vship);
     EXPECT_TRUE(vship_only.has_attached_side);
@@ -487,7 +487,7 @@ TEST(PairTransport, PassRequirementsKeepDecodeAndTransportInSync) {
     hdr_plan.backend = PlanRoute::hdr;
     hdr_plan.models = {{"vmaf_hdr", "model"}};
     hdr_plan.beside = {"psnr"};
-    const PassRequirements hdr_req = pass_requirements(hdr_plan, false, false, true);
+    const PassRequirements hdr_req = pass_requirements(hdr_plan, PassRoster(hdr_plan), false, false, true);
     EXPECT_TRUE(hdr_req.needs_420_chroma);
     EXPECT_FALSE(hdr_req.may_hand_over);
 }

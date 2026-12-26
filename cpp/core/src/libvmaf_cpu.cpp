@@ -892,7 +892,7 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
 }
 
 PairScores score_decoded_cpu(const PairRequest& request, const GpuPlan& plan) {
-    const std::vector<std::string> metrics = plan_keys(plan);
+    const auto& metrics = request.roster.primary;
     const PassRequirements req = pass_requirements(request, plan);
     std::vector<DecodePlan> plans = pair_plans(request, !req.needs_420_chroma);
     // Use vvdec-vulkan for VVC when requested; enable handover when Vship shares this pass.

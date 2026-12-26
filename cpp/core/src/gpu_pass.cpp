@@ -124,7 +124,7 @@ GpuPlan reporting_gpu_metrics(const GpuPlan& plan, const StatusCallback& on_stat
 
 // Scores `planned` by piping two FFmpeg decode processes into GpuAttempt, walking the
 // hardware-decoding fallback ladder on decode failure.
-ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
+ParsedScores execute_gpu_run(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
                              const ProgressCallback& on_progress, const StatusCallback& on_status) {
     const RunEnvironment& environment = run.environment;
     const VideoInfo& source = run.source;
@@ -157,7 +157,7 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
         }
         same_again = false;
         // Each attempt needs a fresh scorer and pipes.
-        GpuAttempt attempt(plan, options.n_subsample);
+        GpuAttempt attempt(plan, roster, options.n_subsample);
         const auto abandon = [&attempt] {
             try {
                 attempt.finish(false);
@@ -241,7 +241,7 @@ std::function<void()> on_vvdec_opening(const StatusCallback& on_status) {
 }
 
 // Scores `planned` by decoding both videos in-process via the pass matching pass_kind(plan).
-ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
+ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
                                 const std::pair<std::string, std::string>& decoders,
                                 const ProgressCallback& on_progress, const StatusCallback& on_status) {
     const VideoInfo& source = run.source;
@@ -254,7 +254,8 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
         on_status(decoding_status("Running " + doing(plan), run.decoding));
     }
     const bool want_vvdec = vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
-    PairRequest request{.source = source,
+    PairRequest request{.roster = roster,
+                        .source = source,
                         .distorted = distorted,
                         .source_crop = run.source_crop,
                         .distorted_crop = run.distorted_crop,
@@ -321,7 +322,7 @@ ParsedScores score_plan_unwatched(const PassRoster& roster, const RunFrames& run
     if (decoders && (plan.backend != PlanRoute::cuda || std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end() ||
                      (libvmaf_cuda_takes(decoders->first) && libvmaf_cuda_takes(decoders->second)))) {
         try {
-            return score_decoded_here(run, options, plan, *decoders, on_progress, on_status);
+            return score_decoded_here(roster, run, options, plan, *decoders, on_progress, on_status);
         } catch (const SeekRefused& error) {
             // Nothing scored yet; retry from frame 0 with range seeking disabled.
             turn_off_range_seek(error.what());
@@ -370,7 +371,7 @@ ParsedScores score_plan_unwatched(const PassRoster& roster, const RunFrames& run
     if (!plan.structural.empty()) {
         run.structural->refuse("FFmpeg decodes the videos of the pass");
     }
-    return execute_gpu_run(run, options, plan, on_progress, on_status);
+    return execute_gpu_run(roster, run, options, plan, on_progress, on_status);
 }
 
 // Metrics that may run on the Vulkan GPU alongside CPU metrics (CIEDE2000, CAMBI, MS-SSIM, VMAF YUV U/V).
@@ -855,7 +856,8 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
         if (ends_the_run(error)) {
             throw;
         }
-        if (retry_alone_on_gpu(run.cancel, plan_keys(plan), on_status)) {
+        const auto failed = plan_keys(plan);
+        if (retry_alone_on_gpu(run.cancel, failed, on_status)) {
             // Retry alone on GPU before falling back to CPU, whose scores may differ slightly.
             logger.warning(std::string("VMAF on the GPU failed beside other GPU tasks; running it again alone: ") +
                            error.what());
@@ -867,8 +869,8 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
             on_status({.text = std::string(vmaf_gpu_failed) + " (" + error.what() + "); calculating it on the CPU…",
                        .kind = StatusKind::gpu_vmaf_failed,
                        .restart = Restart::gpu_error,
-                       .to_cpu = plan_keys(plan),
-                       .backup = BackupUsed{Backup::cpu_after_gpu_error, plan_keys(plan),
+                       .to_cpu = failed,
+                       .backup = BackupUsed{Backup::cpu_after_gpu_error, failed,
                                             std::string(without_full_stop(error.what()))}});
         }
         return std::nullopt;

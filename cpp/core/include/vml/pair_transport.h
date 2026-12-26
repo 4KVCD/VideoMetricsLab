@@ -29,7 +29,8 @@ struct PassRequirements {
 };
 
 // Computes PassRequirements for `plan` plus attached side-scorer flags.
-PassRequirements pass_requirements(const GpuPlan& plan, bool has_vship, bool has_structural,
+PassRequirements pass_requirements(const GpuPlan& plan, const PassRoster& roster, bool has_vship,
+                                   bool has_structural,
                                    bool structural_luma_only);
 
 // Primary GPU VMAF scorer family for a pass.

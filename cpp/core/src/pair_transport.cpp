@@ -178,7 +178,8 @@ TransportChoice v1_transport(const StreamFacts& facts, const StreamChoice& strea
 
 }  // namespace
 
-PassRequirements pass_requirements(const GpuPlan& plan, bool has_vship, bool has_structural,
+PassRequirements pass_requirements(const GpuPlan& plan, const PassRoster& roster, bool has_vship,
+                                   bool has_structural,
                                    bool structural_luma_only) {
     const PassKind kind = pass_kind(plan);
     const bool has_hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
@@ -190,7 +191,7 @@ PassRequirements pass_requirements(const GpuPlan& plan, bool has_vship, bool has
         needs_420_chroma = true;
         break;
     case PassKind::cpu:
-        needs_420_chroma = cpu_metrics_read_chroma(plan_keys(plan)) || structural_chroma;
+        needs_420_chroma = cpu_metrics_read_chroma(roster.primary) || structural_chroma;
         break;
     case PassKind::vulkan:
     case PassKind::cuda:

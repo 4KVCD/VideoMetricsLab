@@ -51,7 +51,7 @@ struct GpuAttempt::State {
     bool gpu_vmaf = true;  // a GPU VMAF pass, not the CPU metrics' alone (backend "cpu")
 };
 
-GpuAttempt::GpuAttempt(const GpuPlan& plan, int n_subsample) : state_(std::make_unique<State>()) {
+GpuAttempt::GpuAttempt(const GpuPlan& plan, const PassRoster& roster, int n_subsample) : state_(std::make_unique<State>()) {
     State& s = *state_;
     s.gpu_vmaf = plan.backend != PlanRoute::cpu;
     // Every scorer takes whole packed frames of the plan's size (checked
@@ -64,14 +64,17 @@ GpuAttempt::GpuAttempt(const GpuPlan& plan, int n_subsample) : state_(std::make_
     s.started = s.starting.get_future().share();
     // Construct the scorer on the feeder thread so GPU init (~0.1 s) overlaps
     // with FFmpeg process startup and initial frame decoding.
-    s.feeder = std::thread([this, plan, n_subsample] { feed(plan, n_subsample); });
+    s.feeder = std::thread([this, plan, n_subsample,
+                            primary = s.gpu_vmaf ? std::vector<std::string>{} : roster.primary] {
+        feed(plan, primary, n_subsample);
+    });
 }
 
-void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
+void GpuAttempt::start_scorer(const GpuPlan& plan, const std::vector<std::string>& primary, int n_subsample) {
     State& s = *state_;
     switch (pass_kind(plan)) {
     case PassKind::cpu: {
-        auto cpu = std::make_unique<CpuScorer>(plan.width, plan.height, plan.bit_depth, plan_keys(plan), n_subsample,
+        auto cpu = std::make_unique<CpuScorer>(plan.width, plan.height, plan.bit_depth, primary, n_subsample,
                                                plan.cpu, plan.models);
         if (plan.on_gpu_metrics) {
             plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
@@ -144,10 +147,10 @@ void GpuAttempt::feed_pairs() {
     }
 }
 
-void GpuAttempt::feed(const GpuPlan& plan, int n_subsample) {
+void GpuAttempt::feed(const GpuPlan& plan, const std::vector<std::string>& primary, int n_subsample) {
     State& s = *state_;
     try {
-        start_scorer(plan, n_subsample);
+        start_scorer(plan, primary, n_subsample);
     } catch (...) {
         // Propagate startup errors directly via wait_started() and close pipes to stop FFmpeg.
         s.starting.set_exception(std::current_exception());

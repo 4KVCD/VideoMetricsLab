@@ -1,3 +1,4 @@
+#include "vml/pass_sampling.h"
 #include "vml/beside_scorer.h"
 
 #include <algorithm>
@@ -66,11 +67,11 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
     if (!cpu_metrics.empty()) {
         // No VMAF models here (VMAF is the primary pass). Disable shared GPU memory
         // when HDR VMAF is also beside, since HDR may fall back to host frames.
-        const bool full_rate = n_subsample > 1 && std::ranges::find(cpu_metrics, "xpsnr") != cpu_metrics.end();
-        if (full_rate) {
+        const PassSampling sampling(cpu_metrics, n_subsample);
+        if (sampling.changes_lane_step()) {
             primary_step_ = static_cast<unsigned>(n_subsample);
         }
-        const int step = full_rate ? 1 : n_subsample;
+        const int step = sampling.lane_step(false);
         cpu_.emplace(plan.width, plan.height, plan.bit_depth, cpu_metrics, step, plan.cpu,
                      std::vector<std::pair<std::string, std::string>>{}, hdr ? nullptr : shared);
     }

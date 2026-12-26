@@ -119,9 +119,8 @@ void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
 
 // Formats the startup log line for an in-app CPU plan (library build, thread count,
 // and any metrics eligible for GPU offload).
-std::string cpu_run_text(const GpuPlan& plan) {
+std::string cpu_run_text(const GpuPlan& plan, const std::vector<std::string>& keys) {
     const std::string library = cpu_library_build() + ", " + std::to_string(plan.cpu.threads) + " threads";
-    const std::vector<std::string> keys = plan_keys(plan);
     const std::vector<std::string> maybe_gpu =
         may_run_on_gpu(keys, plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
     if (maybe_gpu.empty()) {
@@ -137,8 +136,8 @@ std::string cpu_run_text(const GpuPlan& plan) {
 std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                             const ProgressCallback& on_progress, const StatusCallback& on_status,
                                             std::string* failure = nullptr) {
-    logger.info(cpu_run_text(plan));
     const std::vector<std::string> keys = plan_keys(plan);
+    logger.info(cpu_run_text(plan, keys));
     const bool left_to_ffmpeg =
         options.switches.on("xpsnr") && std::find(keys.begin(), keys.end(), "xpsnr") == keys.end();
     const bool beside = left_to_ffmpeg && ffmpeg_scores_xpsnr(plan.bit_depth);
