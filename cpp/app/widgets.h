@@ -80,18 +80,19 @@ private:
     bool playing_ = false;
 };
 
-// Event filter that disables mouse-wheel value changes and wheel-focus on
-// spin boxes and combo boxes inside `page` (the Settings tab) so scrolling the
-// page does not accidentally alter settings. Open dropdown lists still scroll.
-class WheelPastValueBoxes : public QObject {
+// Keeps combo boxes and spin boxes from being changed unnoticed, everywhere in
+// the app (install once, before any widget exists):
+// - the wheel or a two-finger scroll over one scrolls the page around it, never
+//   its value, focused or not (an open drop-down list still scrolls);
+// - a click anywhere else takes the keyboard focus off it, so that the arrow and
+//   letter keys no longer change it. Qt alone leaves the focus there when what
+//   was clicked takes none, as a page's empty area.
+class ValueBoxGuard : public QObject {
 public:
-    explicit WheelPastValueBoxes(QWidget* page);
+    explicit ValueBoxGuard(QObject* parent);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
-
-private:
-    QWidget* page_;
 };
 
 // Draws a 16dp circled "i" icon in `colour` at `ratio` (avoids missing U+24D8 glyphs).

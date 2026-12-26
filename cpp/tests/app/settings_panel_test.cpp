@@ -1,5 +1,6 @@
 // The Settings tab while metrics are calculated: it stays open, with only
 // what a running calculation uses locked, and a note saying so.
+#include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QAccessible>
 #include <QApplication>
@@ -1185,51 +1186,68 @@ TEST(SegmentRulesEditor, KeepsAValuesOwnDecimals) {
               (std::vector<std::string>{"vmaf<80.125", "ssim<0.987654", "vmaf<90"}));
 }
 
-// The wheel over a spin box or a combo box of the Settings tab scrolls the
-// tab: their values stay as they were, and the focus stays where it was. A
-// box elsewhere keeps the wheel.
-TEST(SettingsPanel, TheWheelScrollsPastValueBoxes) {
-    auto* window = new QWidget;
-    auto* window_layout = new QVBoxLayout(window);
-    auto* elsewhere = new QSpinBox;  // not the page's
-    elsewhere->setValue(5);
+// The wheel over a spin box or a combo box scrolls the page: its value stays
+// as it was, even with the focus on it, and it does not take the focus. A click
+// beside a box takes the focus off it, so that the keys no longer change it.
+TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
+    const ValueBoxGuard guard(nullptr);  // as main makes it: before any widget
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    auto* typed = new QLineEdit;  // where the focus is
+    auto* typed = new QLineEdit;
     auto* spin = new QSpinBox;
     spin->setValue(5);
     auto* combo = new QComboBox;
     combo->addItems({"first", "second", "third"});
-    layout->addWidget(typed);
-    layout->addWidget(spin);
-    layout->addWidget(combo);
-    new WheelPastValueBoxes(page);  // as SettingsPanel makes it: once its boxes exist, before it is shown
-    window_layout->addWidget(elsewhere);
-    window_layout->addWidget(page);
-    window_layout->addSpacing(2000);
-    ScrollingPage scrolling(window);
+    for (QWidget* widget : {static_cast<QWidget*>(typed), static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
+        layout->addWidget(widget);
+    }
+    layout->addSpacing(2000);
+    ScrollingPage scrolling(page);
     scrolling.resize(300, 200);
     scrolling.show();
     scrolling.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&scrolling));
-    typed->setFocus();
     QScrollBar* bar = scrolling.verticalScrollBar();
     ASSERT_GT(bar->maximum(), 0);
+    // As the system sends them, to the window: Qt passes a wheel event the app makes itself to no parent.
+    const auto in_window = [&](const QWidget* widget, const QPoint& at) { return widget->mapTo(&scrolling, at); };
     for (QWidget* box : {static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
-        bar->setValue(0);
-        // As the system sends it: Qt passes a wheel event the app makes
-        // itself to no parent.
-        QTest::wheelEvent(scrolling.windowHandle(), box->mapTo(&scrolling, box->rect().center()), QPoint(0, -120));
-        EXPECT_GT(bar->value(), 0);
-        EXPECT_TRUE(typed->hasFocus());
+        for (QWidget* focused : {static_cast<QWidget*>(typed), box}) {
+            bar->setValue(0);
+            focused->setFocus();
+            QTest::wheelEvent(scrolling.windowHandle(), in_window(box, box->rect().center()), QPoint(0, -120));
+            EXPECT_GT(bar->value(), 0);
+            EXPECT_TRUE(focused->hasFocus());
+        }
     }
     EXPECT_EQ(spin->value(), 5);
     EXPECT_EQ(combo->currentIndex(), 0);
+
     bar->setValue(0);
-    QTest::wheelEvent(scrolling.windowHandle(), elsewhere->mapTo(&scrolling, elsewhere->rect().center()),
-                      QPoint(0, -120));
-    EXPECT_EQ(elsewhere->value(), 4);
-    EXPECT_EQ(bar->value(), 0);
+    const auto click_below = [&](const QWidget* box) {
+        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {},
+                          in_window(box, QPoint(box->width() / 2, box->height() + 60)));
+        QCoreApplication::processEvents();
+    };
+    for (QWidget* box : {static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
+        box->setFocus();
+        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {}, in_window(box, QPoint(10, box->height() / 2)));
+        QCoreApplication::processEvents();
+        combo->hidePopup();
+        EXPECT_TRUE(box->hasFocus());  // a click on the box itself
+        click_below(combo);
+        EXPECT_FALSE(box->hasFocus());
+    }
+    // The click that closes an open list: only the list is told of it.
+    combo->setFocus();
+    combo->showPopup();
+    QWidget* list = combo->view()->window();
+    ASSERT_TRUE(list->isVisible());
+    QTest::mouseClick(list, Qt::LeftButton, {}, QPoint(list->width() / 2, list->height() + 40));
+    combo->hidePopup();
+    QCoreApplication::processEvents();
+    EXPECT_NE(scrolling.focusWidget(), combo);
+    EXPECT_EQ(combo->currentIndex(), 0);
     // Closed before it goes: Qt's offscreen window, destroyed right after a
     // wheel event, never returned.
     scrolling.hide();

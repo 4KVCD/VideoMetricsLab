@@ -237,7 +237,6 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     fit_open_page(sections->currentIndex());
     connect(sections, &QTabWidget::currentChanged, this, fit_open_page);
     layout->addWidget(sections, 1);
-    new WheelPastValueBoxes(this);  // Prevent mouse wheel from accidentally changing spin/combo boxes while scrolling
     // Tool status and saved-result counts are populated lazily in refresh_status().
 }
 

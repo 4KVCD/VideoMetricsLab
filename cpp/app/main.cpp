@@ -221,6 +221,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setApplicationName("VideoMetricsLab");
     new app::WrapLongToolTips(&app);  // Install before any widget so long tooltips wrap automatically.
+    new app::ValueBoxGuard(&app);     // Before any widget too: no box is changed by scrolling past it.
 #ifndef _WIN32
     // Qt calls setlocale(LC_ALL, "") on Linux/macOS. Reset LC_NUMERIC to "C" so
     // C/C++ parsing/formatting (strtod, printf) always uses '.' instead of ',' in

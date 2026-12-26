@@ -17,6 +17,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QAccessibleWidget>
@@ -30,6 +31,7 @@
 #include <QStyle>
 #include <QStandardItemModel>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 
 #include <algorithm>
@@ -259,10 +261,6 @@ bool is_value_box(const QObject* object) {
     return qobject_cast<const QAbstractSpinBox*>(object) != nullptr || qobject_cast<const QComboBox*>(object) != nullptr;
 }
 
-}  // namespace
-
-namespace {
-
 // Downgrades Qt::WheelFocus to Qt::StrongFocus so wheel-scrolling over a box
 // does not focus it (Qt grants wheel focus before event filters run).
 void no_wheel_focus(QWidget* widget) {
@@ -272,27 +270,57 @@ void no_wheel_focus(QWidget* widget) {
     }
 }
 
-}  // namespace
-
-WheelPastValueBoxes::WheelPastValueBoxes(QWidget* page) : QObject(page), page_(page) {
-    for (QWidget* widget : page->findChildren<QWidget*>()) {
-        no_wheel_focus(widget);
-    }
-    QCoreApplication::instance()->installEventFilter(this);
+// The window `pressed` is in; for a combo box's open list, a window of its own, the combo box's.
+const QWidget* window_of(const QWidget* pressed) {
+    const QWidget* window = pressed->window();
+    const auto* combo = qobject_cast<const QComboBox*>(window->parentWidget());
+    return combo != nullptr ? combo->window() : window;
 }
 
-bool WheelPastValueBoxes::eventFilter(QObject* watched, QEvent* event) {
-    // Only check ancestry for spin/combo boxes to keep the filter cheap.
-    if (event->type() == QEvent::Wheel && is_value_box(watched) &&
-        page_->isAncestorOf(static_cast<QWidget*>(watched))) {
-        event->ignore();
-        return true;
+// Takes the focus off the window's value box when the mouse is pressed on `pressed` at `at` (global), away from the box.
+void leave_value_box(const QWidget& pressed, const QPoint& at) {
+    const auto holds = [&at](const QWidget* widget) { return widget->rect().contains(widget->mapFromGlobal(at)); };
+    const QWidget* window = window_of(&pressed);
+    QWidget* box = window->focusWidget();
+    const bool in_its_list = window != pressed.window() && holds(pressed.window());
+    if (!is_value_box(box) || holds(box) || in_its_list) {
+        return;
     }
-    if (event->type() == QEvent::Polish) {  // catch boxes added dynamically before first show
-        auto* widget = static_cast<QWidget*>(watched);
-        if (page_->isAncestorOf(widget)) {
-            no_wheel_focus(widget);
+    // Once this press has been handled: a click that closes the box's list goes to the list alone (always on a Mac),
+    // which then gives the focus back to the box, and what was clicked may take the focus itself.
+    QTimer::singleShot(0, box, [box] {
+        if (box->window()->focusWidget() == box) {
+            box->clearFocus();
         }
+    });
+}
+
+}  // namespace
+
+ValueBoxGuard::ValueBoxGuard(QObject* parent) : QObject(parent) { QCoreApplication::instance()->installEventFilter(this); }
+
+bool ValueBoxGuard::eventFilter(QObject* watched, QEvent* event) {
+    // Every event in the app passes here: the type, the cheapest test, first.
+    switch (event->type()) {
+    case QEvent::Wheel:
+        if (is_value_box(watched)) {
+            event->ignore();  // Passed on to the page around it.
+            return true;
+        }
+        break;
+    case QEvent::Polish:  // Before a widget is first shown.
+        if (watched->isWidgetType()) {
+            no_wheel_focus(static_cast<QWidget*>(watched));
+        }
+        break;
+    case QEvent::MouseButtonPress:
+        if (watched->isWidgetType()) {
+            leave_value_box(*static_cast<QWidget*>(watched),
+                            static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
+        }
+        break;
+    default:
+        break;
     }
     return false;
 }
