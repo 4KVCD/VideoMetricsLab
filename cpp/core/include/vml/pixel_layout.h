@@ -12,6 +12,10 @@ struct PixelLayout {
     ChromaLayout chroma;
     bool alpha = false;
     bool jpeg_range = false;
+
+    constexpr bool prores_surface() const {
+        return (chroma == ChromaLayout::yuv422 && depth == 10) || (chroma == ChromaLayout::yuv444 && depth == 12);
+    }
 };
 
 inline constexpr PixelLayout planar_formats[] = {
@@ -36,22 +40,6 @@ constexpr const PixelLayout* planar_layout(std::string_view name) {
     return nullptr;
 }
 
-enum class ProResLayout { other, yuv422, yuv444, yuva444 };
-
-constexpr ProResLayout prores_layout(std::string_view pixel) {
-    const auto* format = planar_layout(pixel);
-    if (!format) return ProResLayout::other;
-    if (format->chroma == ChromaLayout::yuv422 && format->depth == 10) return ProResLayout::yuv422;
-    if (format->chroma == ChromaLayout::yuv444 && format->depth == 12)
-        return format->alpha ? ProResLayout::yuva444 : ProResLayout::yuv444;
-    return ProResLayout::other;
-}
-
-constexpr bool prores_4444_format(std::string_view pixel) {
-    const auto layout = prores_layout(pixel);
-    return layout == ProResLayout::yuv444 || layout == ProResLayout::yuva444;
-}
-
 // The profile and decoded chroma must agree. Keep native MOV tags and
 // hardware eligibility together, including the alpha-bearing 4444 case.
 constexpr unsigned prores_tag(std::string_view profile, ChromaLayout chroma) {
@@ -71,8 +59,9 @@ constexpr unsigned prores_tag(std::string_view profile, ChromaLayout chroma) {
     return 0;
 }
 
-constexpr bool prores_4444_stream(std::string_view codec, std::string_view pixel, std::string_view profile) {
-    return codec == "prores" && prores_4444_format(pixel) && prores_tag(profile, ChromaLayout::yuv444) != 0;
+constexpr bool matches_prores_profile(const PixelLayout& format, std::string_view profile, bool interlaced) {
+    return format.prores_surface() && (format.chroma == ChromaLayout::yuv422 || !interlaced) &&
+           prores_tag(profile, format.chroma) != 0;
 }
 
 }  // namespace vml

@@ -21,10 +21,6 @@ namespace vml {
 inline constexpr int widen_shift = 1;
 inline constexpr int widen_repeat = 2;
 
-// Returns {bit_depth, ChromaLayout} for supported in-app pixel formats
-// (8-bit and 10-bit 4:2:0, 4:2:2, and 4:4:4), or std::nullopt.
-std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_fmt);
-
 // Complete parameters for decoding a single video in-app: codec, bit depth,
 // chroma layout, crop rectangle (rounded to match FFmpeg), scaling, and film grain.
 struct DecodePlan {

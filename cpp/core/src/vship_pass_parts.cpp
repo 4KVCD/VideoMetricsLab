@@ -10,7 +10,7 @@
 #include "vml/app_log.h"
 #include "vml/build_info.h"
 #include "vml/colour.h"
-#include "vml/decode_plan.h"
+#include "vml/pixel_layout.h"
 #include "vml/geometry.h"
 #include "vml/score_identity.h"
 #include "vml/vship_run.h"
@@ -113,14 +113,14 @@ std::array<VideoPlan, 2> plan_videos(const DirectMetricRequest& request, const P
 }
 
 std::optional<std::string> vmaf_form_refusal(const VideoInfo& video, bool scaled, int bit_depth) {
-    const std::optional<std::pair<int, ChromaLayout>> format = decoded_format(video.pix_fmt);
-    if (!format || (format->first != 8 && format->first != 10)) {
+    const auto* format = planar_layout(video.pix_fmt);
+    if (!format || (format->depth != 8 && format->depth != 10)) {
         return "its pictures are " + video.pix_fmt;
     }
-    if (scaled && format->second != ChromaLayout::yuv420) {
+    if (scaled && format->chroma != ChromaLayout::yuv420) {
         return "a " + video.pix_fmt + " video is scaled";
     }
-    const bool eight_bits = format->first == 8;
+    const bool eight_bits = format->depth == 8;
     if (eight_bits && bit_depth > 8 && (scaled || video.full_range())) {
         return std::string(scaled ? "an 8-bit video that is scaled" : "a full-range 8-bit video") + " is compared at " +
                std::to_string(bit_depth) + " bits";

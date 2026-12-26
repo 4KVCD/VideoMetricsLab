@@ -111,16 +111,12 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     return decodes(capabilities, candidate, codec) ? candidate : std::nullopt;
 }
 
-// Both the in-app decoder and the FFmpeg fallback read a 16-bit VideoToolbox surface.
-bool is_prores_4444(const VideoInfo& video) {
-    return prores_4444_stream(ascii_lower(video.codec_name), ascii_lower(video.pix_fmt), video.profile) &&
-           !is_odd_size(video.width, video.height) && !video.marked_interlaced();
-}
-
-// Even-sized 10-bit 4:2:2 with a known profile tag (VideoToolbox or FFmpeg Vulkan).
-bool is_prores_422(const VideoInfo& video) {
-    return ascii_lower(video.codec_name) == "prores" && prores_layout(ascii_lower(video.pix_fmt)) == ProResLayout::yuv422 &&
-           !is_odd_size(video.width, video.height) && prores_tag(video.profile, ChromaLayout::yuv422) != 0;
+// Both backends require an even-sized tagged stream. Only 4444 needs progressive pictures.
+std::optional<ChromaLayout> prores_chroma(const VideoInfo& video) {
+    if (ascii_lower(video.codec_name) != "prores" || is_odd_size(video.width, video.height)) return {};
+    const auto* format = planar_layout(ascii_lower(video.pix_fmt));
+    if (!format || !matches_prores_profile(*format, video.profile, video.marked_interlaced())) return {};
+    return format->chroma;
 }
 
 }  // namespace
@@ -166,10 +162,11 @@ std::string analysis_pix_fmt(const std::vector<std::string>& pix_fmts) {
 }
 
 std::string hw_native_format(const std::string& pix_fmt) {
-    const auto layout = prores_layout(ascii_lower(pix_fmt));
-    if (layout == ProResLayout::yuva444) return "ayuv64le";
-    if (layout == ProResLayout::yuv444) return "p416le";
-    return bit_depth(pix_fmt) > 8 ? "p010le" : "nv12";
+    const auto* format = planar_layout(ascii_lower(pix_fmt));
+    if (format && format->prores_surface() && format->chroma == ChromaLayout::yuv444)
+        return format->alpha ? "ayuv64le" : "p416le";
+    const int depth = format ? format->depth : bit_depth(pix_fmt);
+    return depth > 8 ? "p010le" : "nv12";
 }
 
 namespace {
@@ -630,12 +627,9 @@ struct ChosenDecoder {
 // A new rule goes here alone: pick_decode() and software_decoding_rule() both ask this.
 //
 // ProRes, 4:2:2 and 4:4:4 go by what the GPU's decoder was asked (DecodingCapabilities), in pick_decode().
-std::optional<std::string> video_refusal(const VideoInfo& video,
+std::optional<std::string> video_refusal(const VideoInfo& video, const std::optional<std::string>& other_chroma,
                                          const std::optional<ChosenDecoder>& chosen = std::nullopt) {
-    if (is_prores_422(video) || is_prores_4444(video)) {
-        return std::nullopt;
-    }
-    if (other_chroma_format(video) && !is_odd_size(video.width, video.height)) {
+    if (other_chroma && !is_odd_size(video.width, video.height)) {
         return video.marked_interlaced() ? std::optional("it is interlaced " + video.pix_fmt) : std::nullopt;
     }
     if (!downloads_from_gpu(video.pix_fmt, video.width, video.height)) {
@@ -694,7 +688,8 @@ std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabil
 
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                        const VideoInfo& video, MacGpuDecoding mac) {
-    if (is_prores_4444(video)) {
+    const auto prores = prores_chroma(video);
+    if (prores == ChromaLayout::yuv444) {
         const bool supported = video.profile == "4444" ? capabilities.videotoolbox_prores_4444
                                                         : capabilities.videotoolbox_prores_xq;
         if (supported && mac == MacGpuDecoding::on && vendor != GpuVendor::none &&
@@ -703,7 +698,7 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
         }
         return std::nullopt;
     }
-    if (is_prores_422(video)) {
+    if (prores == ChromaLayout::yuv422) {
         if (mac == MacGpuDecoding::off || vendor == GpuVendor::none) {  // MacGpuDecoding::off means FFmpeg decodes it.
             return std::nullopt;
         }
@@ -717,7 +712,7 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
     const std::optional<std::string> hwaccel =
         format ? pick_other_chroma(capabilities, vendor, video, *format, mac)
                : pick_hwaccel(capabilities, vendor, video.codec_name, mac);
-    if (!hwaccel || video_refusal(video, ChosenDecoder{*hwaccel, capabilities.nvidia_decodes_10bit_h264 == true}) ||
+    if (!hwaccel || video_refusal(video, format, ChosenDecoder{*hwaccel, capabilities.nvidia_decodes_10bit_h264 == true}) ||
         apps_amd_decoders_add_av1_grain(video, *hwaccel)) {
         return std::nullopt;
     }
@@ -736,7 +731,8 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     if (info.scaled_to) {
         return what_changes(info);
     }
-    return video_refusal(info);
+    if (prores_chroma(info)) return std::nullopt;
+    return video_refusal(info, other_chroma_format(info));
 }
 
 std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode) {
@@ -757,7 +753,7 @@ SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>&
         if (std::optional<std::string> rule = software_decoding_rule(video, gpu_decode)) {
             return *rule;
         }
-        if (is_prores_422(video) && vulkan_prores_turned_off()) {
+        if (prores_chroma(video) == ChromaLayout::yuv422 && vulkan_prores_turned_off()) {
             return "the GPU's ProRes decoder failed in this run";
         }
         if (gpu_decoding_failure) {
@@ -782,7 +778,7 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
 }
 
 std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwaccel, const VideoInfo& video) {
-    if (hwaccel == "videotoolbox" && is_prores_4444(video)) {
+    if (hwaccel == "videotoolbox" && prores_chroma(video) == ChromaLayout::yuv444) {
         return hwaccel;
     }
     return downloads_from_gpu(video.pix_fmt, video.width, video.height) ? hwaccel : std::nullopt;

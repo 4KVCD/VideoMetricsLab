@@ -816,6 +816,23 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     EXPECT_TRUE(plan_decode(hevc, std::nullopt).untimed);
 }
 
+TEST(GpuFrames, TwelveBitInputsRequireAnEligibleCodecAndLayout) {
+    VideoInfo info;
+    info.width = 1920;
+    info.height = 1080;
+    info.profile = "4444";
+    for (const char* codec : {"dnxhd", "hevc"}) {
+        info.codec_name = codec;
+        info.pix_fmt = "yuv444p12le";
+        EXPECT_EQ(plan_decode(info, std::nullopt, 4, true).bit_depth, 12) << codec;
+        info.pix_fmt = "yuva444p12le";
+        EXPECT_THROW(plan_decode(info, std::nullopt, 4, true), GpuDecodeUnavailableError) << codec;
+    }
+    info.codec_name = "h264";
+    info.pix_fmt = "yuv444p12le";
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4, true), GpuDecodeUnavailableError);
+}
+
 // ProRes's 10-bit 4:2:2 is decoded here, by the software decoder or Apple's: handed back 4:2:0, or as it is for Vship. Its
 // 12-bit 4:4:4 needs a matching output mode. Odd 4:2:2 crops still need FFmpeg.
 TEST(GpuFrames, ProResIsDecodedHere) {
@@ -841,7 +858,12 @@ TEST(GpuFrames, ProResIsDecodedHere) {
     EXPECT_THROW(plan_decode(info, CropBox{0, 141, 1920, 798}), GpuDecodeUnavailableError);
     info.pix_fmt = "yuv444p12le";
     EXPECT_THROW(plan_decode(info, std::nullopt), GpuDecodeUnavailableError);
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4), GpuDecodeUnavailableError);
     info.profile = "4444";
+    EXPECT_THROW(plan_decode(info, std::nullopt, 6), GpuDecodeUnavailableError);
+    info.field_order = "tt";
+    EXPECT_THROW(plan_decode(info, std::nullopt, 4), GpuDecodeUnavailableError);
+    info.field_order.clear();
     const DecodePlan twelve = plan_decode(info, std::nullopt, 4, true);
     EXPECT_EQ(twelve.bit_depth, 12);
     EXPECT_EQ(twelve.frame_bytes(), luma);

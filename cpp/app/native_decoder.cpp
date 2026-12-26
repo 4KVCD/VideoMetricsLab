@@ -77,7 +77,8 @@ bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pic
 bool supported_prores(AVPixelFormat format) {
     // Playback checks the decoded layout. Stream and device eligibility are checked separately.
     const char* pixel = av_get_pix_fmt_name(format);
-    return pixel && prores_layout(pixel) != ProResLayout::other;
+    const auto* layout = pixel ? planar_layout(pixel) : nullptr;
+    return layout && layout->prores_surface();
 }
 
 #ifdef _WIN32

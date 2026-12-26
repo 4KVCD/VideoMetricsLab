@@ -33,27 +33,14 @@ namespace vml {
 
 using namespace frames_parts;
 
-std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_fmt) {
-    const auto* format = planar_layout(pix_fmt);
-    // 12-bit surfaces require the additional codec/profile and shift checks below.
-    if (!format || format->depth > 10) return std::nullopt;
-    return std::pair{format->depth, format->chroma};
-}
-
-// The depth and chroma layout of 12-bit video that is decoded here, or std::nullopt.
-static std::optional<std::pair<int, ChromaLayout>> decoded_12_bit_format(const VideoInfo& info, std::string_view codec,
-                                                                         std::string_view pix_fmt) {
-    const auto* format = planar_layout(pix_fmt);
-    if (!format || format->depth != 12) {
-        return std::nullopt;
-    }
-    const bool decoded_here = codec == "prores"
-                                  ? prores_4444_stream(codec, pix_fmt, info.profile) && !info.marked_interlaced()
-                                  : (codec == "dnxhd" || codec == "hevc") && !format->alpha;
-    return decoded_here ? std::optional(std::pair{format->depth, format->chroma}) : std::nullopt;
-}
-
 namespace {
+
+// A 12-bit input needs a matching output mode. Lower-depth partners are widened separately.
+bool decodes_twelve_bits(const VideoInfo& info, std::string_view codec, const PixelLayout& format) {
+    if (format.depth != 12) return false;
+    if (codec == "prores") return matches_prores_profile(format, info.profile, info.marked_interlaced());
+    return (codec == "dnxhd" || codec == "hevc") && !format.alpha;
+}
 
 // Chroma plane dimensions for a given luma width/height and chroma layout.
 int chroma_rows_of(int rows, ChromaLayout chroma) { return chroma == ChromaLayout::yuv420 ? (rows + 1) / 2 : rows; }
@@ -341,13 +328,8 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
             throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
         }
     }
-    const std::string pixel = ascii_lower(info.pix_fmt);
-    auto format = decoded_format(pixel);
-    // Only a 12-bit comparison requests shift 4. Other callers (previews and alignment) stay on FFmpeg.
-    if (shift == 4 && !format) {
-        format = decoded_12_bit_format(info, codec, pixel);
-    }
-    if (!format) {
+    const auto* format = planar_layout(ascii_lower(info.pix_fmt));
+    if (!format || (format->depth > 10 && (shift != 4 || !decodes_twelve_bits(info, codec, *format)))) {
         throw GpuDecodeUnavailableError((info.pix_fmt.empty() ? "this pixel format" : info.pix_fmt) +
                                         " is decoded by FFmpeg");
     }
@@ -365,7 +347,8 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     DecodePlan plan;
     plan.codec = codec;
     plan.profile = info.profile;
-    std::tie(plan.bit_depth, plan.chroma) = *format;
+    plan.bit_depth = format->depth;
+    plan.chroma = format->chroma;
     if (keep_chroma) {
         plan.out_chroma = plan.chroma;
     }

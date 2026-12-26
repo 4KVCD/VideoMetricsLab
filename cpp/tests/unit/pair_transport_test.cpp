@@ -23,11 +23,11 @@ namespace {
 TEST(PixelLayout, SurfaceClassDoesNotImplyDecoderEligibility) {
     EXPECT_EQ(planar_layout("yuv420p10be")->depth, 10);
     EXPECT_TRUE(planar_layout("yuvj422p")->jpeg_range);
-    EXPECT_EQ(prores_layout("yuv422p10le"), ProResLayout::yuv422);
-    EXPECT_TRUE(prores_4444_stream("prores", "yuva444p12le", "4444"));
-    EXPECT_TRUE(prores_4444_stream("prores", "yuv444p12le", "XQ"));
-    EXPECT_FALSE(prores_4444_stream("hevc", "yuv444p12le", "XQ"));
-    EXPECT_FALSE(prores_4444_stream("prores", "yuv444p12le", "HQ"));
+    EXPECT_TRUE(matches_prores_profile(*planar_layout("yuv422p10le"), "HQ", true));
+    EXPECT_TRUE(matches_prores_profile(*planar_layout("yuva444p12le"), "4444", false));
+    EXPECT_TRUE(matches_prores_profile(*planar_layout("yuv444p12le"), "XQ", false));
+    EXPECT_FALSE(matches_prores_profile(*planar_layout("yuv444p10le"), "4444", false));
+    EXPECT_FALSE(matches_prores_profile(*planar_layout("yuv444p12le"), "HQ", false));
     EXPECT_EQ(prores_tag("4444", ChromaLayout::yuv444), 0x68347061U);
     EXPECT_EQ(prores_tag("XQ", ChromaLayout::yuv444), 0x78347061U);
     EXPECT_EQ(prores_tag("HQ", ChromaLayout::yuv422), 0x68637061U);
