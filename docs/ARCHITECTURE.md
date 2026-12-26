@@ -33,6 +33,10 @@ The C++ codebase is divided into five CMake targets:
 - OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`. `OsBranches` (`cpp/tests/unit/os_branches_test.cpp`) fails if new `#if _WIN32` / `__APPLE__` or vendor checks appear in shared code.
 - Native helper DLLs (`native/` → `resources/native/`, sharing `native/decoder_abi.h`) and bundled libraries (`resources/tools/`) are loaded lazily at runtime.
 
+### Dependencies at the engine boundary
+
+Task planning, job results and CLI descriptions exchange device capabilities through `backend_facts.h`. These records have no dependency on the libraries used for probing. Targets that directly call a scorer opt into `vml_metric_abi` privately. Only decoder consumers link the `vml_decoder_contracts` include target. The two contracts carry include directories only. Keep decoder headers, in particular splot's call table, out of the frontend public include graph.
+
 ### Key module map (`cpp/core/src` unless noted)
 
 | Concern | Main Files |

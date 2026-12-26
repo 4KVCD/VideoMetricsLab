@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-#include "grain_decoding.h"
+struct GrainDecoding;
 #include "vml/video.h"
 
 namespace vml {

@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "av2/display_order.h"
+#include "display_order.h"
 #include "ffmpeg_api.h"
 
 #include "vml/dav1d_library.h"

@@ -320,17 +320,19 @@ add_dependencies(vml_core vml_build_commit)
 target_include_directories(vml_core PRIVATE ../../native/scale)
 # The film grain rule the scoring decoder and Video Compare's decode by
 # (native/grain/grain_decoding.h, plain C++).
-target_include_directories(vml_core PUBLIC ../../native/grain)
-# splot's structures as the app mirrors them (native/av2/splot_api.h), for
-# decoding AV2 videos (splot_library.h); public with that header.
-target_include_directories(vml_core PUBLIC ../../native)
+add_library(vml_decoder_contracts INTERFACE)
+target_include_directories(vml_decoder_contracts INTERFACE decoder ../../native/grain ../../native/av2)
+target_include_directories(vml_core PRIVATE ../../native)
+target_link_libraries(vml_core PRIVATE vml_decoder_contracts)
 set_property(SOURCE src/raw_packets.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
              "${CMAKE_CURRENT_SOURCE_DIR}/../../native/ffmpeg/include")
 set_property(SOURCE src/raw_packets.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
 vml_precompile_headers(vml_core ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)
 # libvmaf-fast's public headers, at the commit of the library the app ships
 # (third_party/README.md). SYSTEM: their warnings are not ours to fix.
-target_include_directories(vml_core SYSTEM PUBLIC ../third_party/libvmaf-fast/include)
+add_library(vml_metric_abi INTERFACE)
+target_include_directories(vml_metric_abi SYSTEM INTERFACE ../third_party/libvmaf-fast/include)
+target_link_libraries(vml_core PRIVATE vml_metric_abi)
 target_link_libraries(vml_core PUBLIC vml_platform nlohmann_json PRIVATE vml_compile_options vml_miniz vml_sqlite)
 if(APPLE)
     # Which codecs the Mac's GPU decodes, and VideoToolbox's set-up ahead of

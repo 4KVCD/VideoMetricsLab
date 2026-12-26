@@ -11,7 +11,7 @@
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/gpu_share.h"
-#include "vml/gpu_vmaf.h"
+#include "vml/backend_facts.h"
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/results.h"

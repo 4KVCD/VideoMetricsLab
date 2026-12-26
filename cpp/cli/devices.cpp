@@ -16,6 +16,8 @@
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
 #include "vml/isolated.h"
+#include "vml/gpu_vmaf_backend.h"
+#include "vml/vmaf_v1_check.h"
 #include "vml/libvmaf.h"
 #include "vml/metric_places.h"
 #include "vml/metrics.h"

@@ -2,6 +2,7 @@
 // backend once per process, hands bundled FFmpeg/dav1d/splot DLLs to the
 // software/Apple backend, and closes decoder handles with a timeout.
 
+#include "grain_decoding.h"
 #include "vml/decoder_choice.h"
 
 #include <algorithm>

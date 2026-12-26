@@ -9,7 +9,6 @@
 #include <string_view>
 #include <vector>
 
-#include "grain_decoding.h"
 #include "vml/cancel.h"
 #include "vml/video.h"
 
@@ -18,11 +17,11 @@ namespace vml {
 // Bitmask flags for film grain types signaled in a bitstream (shared with
 // VideoInfo::film_grain and native Params::film_grain_kinds).
 enum FilmGrainKind : unsigned {
-    film_grain_h274 = GRAIN_H274,                  // H.274 frequency filtering model (model 0)
-    film_grain_h274_model_1 = GRAIN_H274_MODEL_1,  // H.274 auto-regressive model (model 1)
-    film_grain_afgs1 = GRAIN_AFGS1,                // AOM AFGS1 in T.35 SEI
-    film_grain_av1 = GRAIN_AV1,                    // AV1 sequence-header film grain
-    film_grain_av2 = GRAIN_AV2,                    // AV2 film grain (detected by av2_probe.h)
+    film_grain_h274 = 1,                  // H.274 frequency filtering model (model 0)
+    film_grain_h274_model_1 = 2,  // H.274 auto-regressive model (model 1)
+    film_grain_afgs1 = 4,                // AOM AFGS1 in T.35 SEI
+    film_grain_av1 = 8,                    // AV1 sequence-header film grain
+    film_grain_av2 = 16,                    // AV2 film grain (detected by av2_probe.h)
 };
 
 // Converts between FilmGrainKind bitmasks and serialized names ("h274",

@@ -33,6 +33,7 @@ add_library(vml_cli STATIC
     weak_report.cpp
 )
 target_include_directories(vml_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(vml_cli PRIVATE vml_metric_abi)
 target_link_libraries(vml_cli PUBLIC vml_application PRIVATE vml_compile_options)
 vml_precompile_headers(vml_cli ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)
 

@@ -1,3 +1,4 @@
+#include "grain_decoding.h"
 #include "vml/film_grain_scoring.h"
 
 #include "vml/app_decoders.h"
@@ -8,6 +9,11 @@
 #include "vml/score_identity.h"
 
 namespace vml {
+
+// The public stream flags must match the independently built decoder ABI.
+static_assert(unsigned(film_grain_h274) == GRAIN_H274 && unsigned(film_grain_h274_model_1) == GRAIN_H274_MODEL_1 &&
+              unsigned(film_grain_afgs1) == GRAIN_AFGS1 && unsigned(film_grain_av1) == GRAIN_AV1 &&
+              unsigned(film_grain_av2) == GRAIN_AV2);
 
 FilmGrainScoring effective_film_grain(const VideoInfo& info) {
     FilmGrainScoring result;

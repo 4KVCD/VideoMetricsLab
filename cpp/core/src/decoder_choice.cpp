@@ -1,3 +1,4 @@
+#include "grain_decoding.h"
 #include "vml/decoder_choice.h"
 
 #include <algorithm>
