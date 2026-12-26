@@ -209,6 +209,9 @@ int main(int argc, char** argv) try {
                     elapsed[k][variant] += dt;
                 if (kernels || strict)
                     printf("CPU %d %d %d %.9f\n", block, k, variant, processTime() - cpuStart);
+                if (strict)
+                    printf("scores %d %d %d %llx\n", block, k, variant,
+                           static_cast<unsigned long long>(digest(ans)));
                 if (first) {
                     reference = ans;
                     first = false;

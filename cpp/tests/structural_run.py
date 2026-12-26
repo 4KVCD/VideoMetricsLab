@@ -1,0 +1,200 @@
+"""Measure one Windows structural comparison or compare two complete runs.
+
+Uses the CLI's MSVC steady-clock marker (QPC) and Python perf_counter_ns (QPC).
+Resource data is sampled, including descendants. It is never a kernel timer.
+"""
+
+import argparse
+import ctypes as ct
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+
+from structural_check import production
+
+
+class CounterValue(ct.Union):
+    _fields_ = [("large", ct.c_int64), ("real", ct.c_double)]
+
+
+class CounterItem(ct.Structure):
+    _fields_ = [("name", ct.c_wchar_p), ("status", ct.c_uint32), ("value", CounterValue)]
+
+
+class VideoMemory:
+    """Windows per-process dedicated GPU allocation across adapters, in bytes."""
+
+    def __init__(self):
+        self.api = ct.WinDLL("pdh")
+        self.query, self.counter = ct.c_void_p(), ct.c_void_p()
+        if self.api.PdhOpenQueryW(None, None, ct.byref(self.query)):
+            raise OSError("Cannot open PDH query")
+        path = r"\GPU Process Memory(*)\Dedicated Usage"
+        if self.api.PdhAddEnglishCounterW(self.query, path, None, ct.byref(self.counter)):
+            self.close()
+            raise OSError("Dedicated GPU memory counter unavailable")
+
+    def sample(self, pids):
+        if self.api.PdhCollectQueryData(self.query):
+            return None
+        size, count = ct.c_uint32(), ct.c_uint32()
+        args = self.counter, 0x400, ct.byref(size), ct.byref(count)  # PDH_FMT_LARGE
+        self.api.PdhGetFormattedCounterArrayW(*args, None)
+        if not size.value:
+            return None
+        buffer = ct.create_string_buffer(size.value)
+        if self.api.PdhGetFormattedCounterArrayW(*args, buffer):
+            return None  # An instance appeared while allocating. Retry at the next sample.
+        items = ct.cast(buffer, ct.POINTER(CounterItem))
+        values = []
+        for index in range(count.value):
+            item = items[index]
+            match = re.match(r"pid_(\d+)_", item.name or "", re.I)
+            if match and int(match[1]) in pids and item.status in (0, 1):
+                values.append(item.value.large)
+        return sum(values) if values else None
+
+    def close(self):
+        self.api.PdhCloseQuery(self.query)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def observe(root, scope, done, gpu, cpu, rss, dedicated):
+    import psutil
+
+    while not done.is_set():
+        total, pids = 0, set()
+        try:
+            processes = [root, *root.children(recursive=True)]
+        except psutil.NoSuchProcess:
+            break
+        for process in processes:
+            try:
+                with process.oneshot():
+                    times = process.cpu_times()
+                    cpu[process.pid, process.create_time()] = times.user + times.system
+                    total += process.memory_info().rss
+                    pids.add(process.pid)
+            except psutil.NoSuchProcess:
+                continue
+        rss.append(total)
+        value = gpu.sample(pids)
+        if value is not None:
+            dedicated.append(value)
+        done.wait(scope["period_ms"] / 1000)
+
+
+def capture(args):
+    if os.name != "nt" or "QueryPerformanceCounter" not in time.get_clock_info("perf_counter").implementation:
+        raise ValueError("This collector requires Windows QPC and an MSVC build")
+    import psutil  # Import before the launch timestamp.
+
+    folder = args.folder.resolve()
+    inputs = [args.reference.resolve(), args.test.resolve()]
+    options = ["-m", "3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim", "--frames", f"0-{args.frames - 1}",
+               "--threads", "4", "--gpu", args.gpu, "--no-cache", "--no-settings",
+               "--black-bars", "none", "--bitrate-stats", "off"]
+    command = [args.exe.resolve(), "compare", *inputs, *options, "--log-file", folder / "route.log",
+               "--frames-json", folder / "out"]
+    scope = {"inputs": [digest(p) for p in inputs], "options": options, "period_ms": 50,
+             "host": os.environ["COMPUTERNAME"], "clock": "QPC", "frames": args.frames, "route": args.route}
+    folder.mkdir(parents=True, exist_ok=False)
+    gpu = VideoMemory()
+    cpu, rss, dedicated = {}, [], []
+    try:
+        with (folder / "console.log").open("wb") as log:
+            env = dict(os.environ, VML_HOME=str(folder / "home"))
+            start = time.perf_counter_ns()
+            with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env) as proc:
+                done = Event()
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    observer = pool.submit(observe, psutil.Process(proc.pid), scope, done, gpu, cpu, rss, dedicated)
+                    try:
+                        code = proc.wait()
+                        end = time.perf_counter_ns()
+                    finally:
+                        done.set()
+                    observer.result()
+    finally:
+        gpu.close()
+    if code:
+        raise ValueError(f"CLI failed with exit {code}, see {folder / 'console.log'}")
+    production(folder, args.route, args.frames)
+    record = dict(scope=scope, exe=digest(args.exe), start=start, end=end, cpu=sum(cpu.values()),
+                  rss=max(rss, default=None), dedicated=max(dedicated, default=None),
+                  samples=len(rss), gpu_samples=len(dedicated))
+    (folder / "measurement.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    print(f"Verified {args.frames} rows, {len(rss)} process and {len(dedicated)} GPU samples")
+
+
+def measurements(folder):
+    data = json.loads((folder / "measurement.json").read_text(encoding="utf-8"))
+    scope = data["scope"]
+    if scope["frames"] < 512 or scope["clock"] != "QPC":
+        raise ValueError("Need at least 512 production pairs measured with QPC")
+    rows = production(folder, scope["route"], scope["frames"])
+    log = (folder / "route.log").read_text(encoding="utf-8")
+    markers = re.findall(r"Structural first decoded pair ready, steady ns (\d+)", log)
+    if len(markers) != 1 or not data["start"] < int(markers[0]) < data["end"]:
+        raise ValueError("Missing, repeated or out-of-window first-pair marker")
+    if data["samples"] < 2 or data["gpu_samples"] < 2:
+        raise ValueError("Insufficient resource samples")
+    elapsed = (data["end"] - data["start"]) / 1e9
+    values = {"launch to first pair ms": (int(markers[0]) - data["start"]) / 1e6,
+              "whole job s": elapsed, "whole job FPS": scope["frames"] / elapsed,
+              "sampled CPU s": data["cpu"], "sampled peak summed RSS MiB": data["rss"] / 2**20,
+              "sampled peak dedicated GPU MiB": data["dedicated"] / 2**20}
+    if not all(math.isfinite(x) and x >= 0 for x in values.values()) or not data["rss"]:
+        raise ValueError("Invalid resource data")
+    return scope, rows, values
+
+
+def compare(before, after):
+    left, right = measurements(before), measurements(after)
+    if left[:2] != right[:2]:
+        raise ValueError("Production settings, host, inputs, route or scores differ")
+    print("Variable: CLI build. Whole process tree, sampled resources; excludes system services.")
+    for key, value in left[2].items():
+        new = right[2][key]
+        change = f"{(new / value - 1) * 100:+.2f}%" if value else "zero baseline"
+        print(f"{key}: {value:.3f} -> {new:.3f} ({change})")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    run = actions.add_parser("capture")
+    for name in ("folder", "exe", "reference", "test"):
+        run.add_argument(name, type=Path)
+    run.add_argument("--gpu", required=True)
+    run.add_argument("--route", required=True, choices=["decoder writes Vulkan slots", "mapped YUV420",
+                                                       "GPU-resident YUV420"])
+    run.add_argument("--frames", type=int, default=512)
+    report = actions.add_parser("compare")
+    report.add_argument("before", type=Path)
+    report.add_argument("after", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.action == "compare":
+            compare(args.before, args.after)
+        elif args.frames < 3:
+            parser.error("Smoke checks require at least three frames")
+        else:
+            capture(args)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

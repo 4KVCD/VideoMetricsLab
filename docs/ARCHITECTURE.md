@@ -204,7 +204,17 @@ All exports follow a two-door architecture (`issue #224`) with unified confirmat
 ### Checking scoring changes
 
 - Use `golden.py parity A B --strict` to require the full case manifest, or repeat `--require CASE` for a selected hardware matrix. No common cases or missing required cases return 2. Unexplained route changes return 1. Inspect score comparisons separately.
-- For a structural smoke check, run the same full-rate 4K PQ comparison with `-m 3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim --frames 0-2 --no-cache`. Give each run a fresh folder with `--log-file FOLDER/route.log --frames-json FOLDER/out`. Check both with `python cpp/tests/structural_check.py A B --route "decoder writes Vulkan slots"` or `--route "mapped YUV420"`. The checker requires one complete export per folder and matching routes, frame positions and scores.
+- For a structural smoke check, run the same full-rate 4K PQ comparison with `-m 3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim --frames 0-2 --no-cache`. Give each run a fresh folder with `--log-file FOLDER/route.log --frames-json FOLDER/out`. Check both with `python cpp/tests/structural_check.py A B --frames 3 --route "decoder writes Vulkan slots"` or `--route "mapped YUV420"`. The checker requires one complete export per folder and matching routes, frame positions and scores.
+- For Windows production measurements use MSVC builds, Python 3.11+ and psutil. Run
+  `python cpp/tests/structural_run.py capture A CLI REF TEST --gpu nvidia --route "decoder writes Vulkan slots"`
+  and repeat with a fresh directory B and the other CLI build. Use `--gpu intel --route "mapped YUV420"` for a mapped comparison.
+  Run `python cpp/tests/structural_run.py compare A B`. Only change the CLI build within a pair. A smoke check
+  (`--frames 3`) verifies routing but cannot produce a performance comparison. Use at least 512 frames per build.
+  Launch to first pair uses the CLI's QPC marker. Whole-job FPS includes launch, decode and export. Input hashing
+  warms the filesystem before launch. The collector samples the process tree about every 50 ms plus query overhead.
+  CPU totals may miss short processes and final work, summed RSS may count shared pages twice and dedicated GPU
+  bytes include all adapters for those processes. Peaks can be missed. Compare repeated alternating pairs with equal
+  warm-up and background load. These are monitored application runs, separate from steady-state scoring.
 - For RGB48 scoring throughput, append `--strict` to `vml_structural_bench` and capture stdout and stderr together. Require a successful exit. The developer check allows an absolute CPU/GPU difference of 0.00001 dB for HDR PSNR and 0.000001 for each similarity score. These thresholds do not affect application scores. Use identical lossy inputs, device, mask and batching for both builds. The first batch warms the scorer. `python cpp/tests/structural_check.py A.log B.log` compares at least 512 timed pairs and reports percentage changes. Its timer includes RGB upload and draining results. It excludes decoding and pipeline initialization. Keep launch-to-first-pair, whole-job time and GPU kernel timing separate.
 
 - For CPU-only validation, use `--cpu --strict` with one to eight workers. The checker requires identical worker counts, SIMD targets and per-batch score hashes. It reports CPU seconds and scratch storage per worker separately. Scratch is not resident memory. Use process-tree RSS and device-specific allocation counters for actual memory comparisons.

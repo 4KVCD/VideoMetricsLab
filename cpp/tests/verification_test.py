@@ -1,13 +1,16 @@
 """Offline regression checks for the release verdicts. No videos or hardware needed."""
 import contextlib
 import io
+import json
 import re
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from structural_check import benchmark
+from structural_check import benchmark, production
+from structural_run import compare, measurements
 
 parity = runpy.run_path(str(Path(__file__).parent / "golden/golden.py"))["compare_parity"]
 
@@ -28,6 +31,7 @@ def log(cpu=False):
         else:
             for v in variants:
                 rows.append(f"block {block} mask 1 variant {v} 1.000 s")
+                rows.append(f"scores {block} 1 {v} ff")
                 rows.append(f"CPU {block} 1 {v} 0.125")
     rows.extend(f"mask 1 variant {v} 16.000 FPS" for v in variants)
     if not cpu:
@@ -74,10 +78,55 @@ class Verdicts(unittest.TestCase):
     def test_bad_runs(self):
         for before, after in [("blocks 32", "blocks 31"), ("input 2 ", "input 1 "),
                               ("CPU 1 1 6", "CPU 2 1 6"), ("strict complete", ""),
+                              ("16.000 FPS", "999 FPS"), ("scores 2 ", "scores 1 "),
                               ("16.000 FPS", "0 FPS"), ("PSNR 0", "PSNR nan"),
                               ("PSNR 0", "PSNR 0.001"), ("block 1 mask", "block 2 mask")]:
             with self.subTest(before=before), self.assertRaises(ValueError):
                 parse(log().replace(before, after))
+
+    def test_production_requires_complete_gpu_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            (folder / "out").mkdir()
+            data = dict(reference="a", test="b", fps=24, columns=["index", "3ssim", "hdr_psnr",
+                                                                  "hdr_ssim", "hdr_ms_ssim"],
+                        rows=[[i, .9, 48, .9, .9] for i in range(3)])
+            (folder / "out/test.frames.json").write_text(json.dumps(data), encoding="utf8")
+            route = "mapped YUV420"
+            log = f"Structural Vulkan scoring on Apple ({route})\nCommand line finished: exit code 0"
+            path = folder / "route.log"
+            path.write_text(log, encoding="utf8")
+            production(folder, route, 3)
+            with self.assertRaises(ValueError):
+                production(folder, route, 4)
+            path.write_text(log.replace("Command", "Structural Vulkan failed, retrying on CPU\nCommand"), encoding="utf8")
+            with self.assertRaises(ValueError):
+                production(folder, route, 3)
+
+    def test_whole_job_and_first_pair_have_independent_clocks(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            log = folder / "route.log"
+            log.write_text("Structural first decoded pair ready, steady ns 1200000000", encoding="utf8")
+            record = folder / "measurement.json"
+            scope = dict(frames=512, clock="QPC", route="mapped YUV420")
+            data = dict(scope=scope, start=10**9, end=3 * 10**9, cpu=3, rss=2**20,
+                        dedicated=2**21, samples=20, gpu_samples=19)
+            with patch("structural_run.production", return_value={}):
+                record.write_text(json.dumps(data), encoding="utf8")
+                _, _, values = measurements(folder)
+                self.assertEqual(values["launch to first pair ms"], 200)
+                self.assertEqual(values["whole job FPS"], 256)
+                self.assertEqual(values["sampled peak dedicated GPU MiB"], 2)
+                for invalid in (dict(gpu_samples=1), dict(start=1300000000), dict(cpu=-1),
+                                dict(scope=dict(scope, frames=511))):
+                    record.write_text(json.dumps(data | invalid), encoding="utf8")
+                    with self.assertRaises(ValueError):
+                        measurements(folder)
+                with patch("structural_run.measurements", side_effect=[
+                    (scope, {}, values), (dict(scope, host="different"), {}, values)
+                ]), self.assertRaises(ValueError):
+                    compare(folder, folder)
 
     def test_required_cases(self):
         good = {"exit": 0, "videos": {"test": {"vmaf": {"on": "gpu"}}}}
@@ -88,6 +137,7 @@ class Verdicts(unittest.TestCase):
             (({"a": good, "b": good}, {"a": good}), (), 0),
             (({"a": good, "b": good}, {"a": good}), ("b",), 2),
             (({}, {}), (), 2),
+            (({"a": {"exit": 2, "videos": {}}},) * 2, (), 2),
             (({"a": {"exit": 2, "videos": {}}},) * 2, ("a",), 2),
         ]:
             facts = Mock(side_effect=[{"cases": case, "label": "test"} for case in cases])

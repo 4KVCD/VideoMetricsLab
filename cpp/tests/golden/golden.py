@@ -862,7 +862,7 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
         print("\n".join(stale))
     common = set(a["cases"]) & set(b["cases"])
     missing = sorted(set(required) - common)
-    for case in sorted(set(required) & common):
+    for case in sorted(common):
         for run in (a, b):
             result = run["cases"][case]
             if result.get("exit") != 0 or not result.get("videos") or any(

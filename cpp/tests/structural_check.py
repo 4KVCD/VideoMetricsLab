@@ -30,14 +30,22 @@ def checked_blocks(log: str, keys: set[str], blocks: int, cpu: bool):
             cpu_time[f"mask {mask} variant {variant}", int(index)] = float(clock)
         if len(clocks) != len(cpu_time):
             raise ValueError("duplicate CPU observations")
+        results = re.findall(r"^scores (\d+) (\d+) (\d+) ([0-9a-f]+)$", log, re.M)
+        for index, mask, variant, digest in results:
+            hashes[f"mask {mask} variant {variant}", int(index)] = digest
+        if len(results) != len(hashes):
+            raise ValueError("duplicate GPU score hashes")
     expected = {(key, i) for key in keys for i in range(blocks + 1)}
     if len(rows) != len(expected) or samples.keys() != expected or cpu_time.keys() != expected:
         raise ValueError("missing or duplicated benchmark observations")
+    if hashes.keys() != expected:
+        raise ValueError("missing score hashes")
     if not all(math.isfinite(t) and t > 0 for t in samples.values()) or not all(
         math.isfinite(t) and t >= 0 for t in cpu_time.values()
     ):
         raise ValueError("invalid elapsed time")
-    return hashes, scratch, {key: sum(cpu_time[key, i] for i in range(1, blocks + 1)) for key in keys}
+    elapsed = {key: math.fsum(samples[key, i] for i in range(1, blocks + 1)) for key in keys}
+    return hashes, scratch, elapsed, {key: sum(cpu_time[key, i] for i in range(1, blocks + 1)) for key in keys}
 
 
 def benchmark(path: Path):
@@ -62,6 +70,8 @@ def benchmark(path: Path):
         raise ValueError("inconsistent benchmark mode")
     keys = {f"mask {k} variant {v}" for k in ([mask] if mask else [1, 2, 4, 8, 7, 15])
             for v in modes[mode] if v != 1 or k & 1}
+    if blocks > len(log.splitlines()):
+        raise ValueError("impossible batch count")
     inputs = re.findall(r"^input (\d+) ([0-9a-f]+)$", log, re.M)
     if len(inputs) != blocks + 1 or any(int(index) != i for i, (index, _) in enumerate(inputs)):
         raise ValueError(f"{path}: missing or repeated input batches")
@@ -85,12 +95,21 @@ def benchmark(path: Path):
         value > 0 and math.isfinite(value) for value in fps.values()
     ):
         raise ValueError(f"{path}: incomplete rates")
-    hashes, scratch, seconds = checked_blocks(log, keys, blocks, cpu)
+    hashes, scratch, elapsed, seconds = checked_blocks(log, keys, blocks, cpu)
+    # Each elapsed block is printed to nanoseconds and the total rate to .001 FPS.
+    for key, total in elapsed.items():
+        error = 0.5e-9 * blocks
+        pairs = batch * blocks
+        if not pairs / (total + error) - .0005 <= fps[key] <= pairs / (total - error) + .0005:
+            raise ValueError(f"{path}: rate contradicts timed blocks for {key}")
+        fps[key] = pairs / total
     return (scope, inputs, routes, hashes), fps, seconds, scratch
 
 
-def production(folder: Path, route: str) -> dict:
+def production(folder: Path, route: str, frames: int) -> dict:
     log = (folder / "route.log").read_text(encoding="utf-8")
+    if re.search(r"Structural (?:Vulkan failed|CPU )|retrying on CPU|falling back to CPU", log, re.I):
+        raise ValueError(f"{folder}: fallback during structural scoring")
     actual = [line for line in log.splitlines() if "Structural Vulkan scoring on " in line]
     if len(actual) != 1 or route not in actual[0] or "Command line finished: exit code 0" not in log:
         raise ValueError(f"{folder}: missing successful {route} route")
@@ -102,7 +121,7 @@ def production(folder: Path, route: str) -> dict:
     columns = [data["columns"].index(key) for key in ("3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim")]
     if [row[0] for row in data["rows"]] != list(range(len(data["rows"]))):
         raise ValueError(f"{folder}: expected full-rate frames starting at zero")
-    if len(data["rows"]) < 3 or any(
+    if frames < 3 or len(data["rows"]) != frames or any(
         row[column] is None or not math.isfinite(row[column]) for row in data["rows"] for column in columns
     ):
         raise ValueError(f"{folder}: missing structural scores")
@@ -117,11 +136,14 @@ def main() -> None:
     parser.add_argument("after", type=Path)
     parser.add_argument("--route", choices=["decoder writes Vulkan slots", "mapped YUV420", "GPU-resident YUV420"],
                         help="check two CLI output folders instead of comparing benchmark logs")
+    parser.add_argument("--frames", type=int, help="expected full-rate production rows, starting at zero")
     args = parser.parse_args()
+    if bool(args.route) != (args.frames is not None):
+        parser.error("production checks require both --route and --frames")
     try:
         if args.route:
-            first = production(args.before, args.route)
-            if first != production(args.after, args.route):
+            first = production(args.before, args.route, args.frames)
+            if first != production(args.after, args.route, args.frames):
                 parser.error("production inputs, scores or frame positions differ")
             print(f"{len(first['rows'])} rows identical on {args.route}")
             return
