@@ -93,8 +93,11 @@ struct DecoderLibrary {
         if (backend == nvidia_decoder) {
             supports_or_unknown = library.function<decltype(supports_or_unknown)>("nvf_supports_or_unknown");
         }
-        open_keeping_chroma =
-            optional_function<decltype(open_keeping_chroma)>(library, "nvf_open_keeping_chroma");
+        if (backend != apple_decoder && backend != vulkan_decoder) {
+            // The Apple and Vulkan decoders share the software decoder's library, whose function opens the latter.
+            open_keeping_chroma =
+                optional_function<decltype(open_keeping_chroma)>(library, "nvf_open_keeping_chroma");
+        }
         copy_own_planes = optional_function<decltype(copy_own_planes)>(library, "nvf_copy_own_planes");
         download_own_chroma = optional_function<decltype(download_own_chroma)>(library, "nvf_download_own_chroma");
         // Optional async-copy timeline semaphore (AMD) and in-place texture access (Media Foundation).

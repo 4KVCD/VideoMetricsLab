@@ -302,7 +302,7 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 
 // Shared opener for software, VideoToolbox, and Vulkan decoders.
 static void *open_decoder(const Params *params, const StreamFormat &format, Engine engine, char *error,
-                          int error_size) {
+                          int error_size, bool keeps_own_chroma = false) {
     // Validate the extra 12-bit output mode here only. Other backends
     // keep their existing 8/10-bit ABI and scaler constraints.
     Params checked = *params;
@@ -333,6 +333,7 @@ static void *open_decoder(const Params *params, const StreamFormat &format, Engi
         return nullptr;
     }
     Decoder *d = allocate_decoder(*params, format, engine);
+    d->keeps_own_chroma = keeps_own_chroma;
     const GrainDecoding grain = grain_decoding(params->codec == CODEC_VVC, params->film_grain);
     const bool dav_or_splot = d->engine == Engine::dav1d || d->engine == Engine::splot;
     const bool opened = prepare_scaling(d, why) && (dav_or_splot ? open_dav_or_splot(d, grain.apply_grain, why)
@@ -363,18 +364,24 @@ static bool takes_layout(Engine engine, int codec, int bit_depth, int chroma) {
 
 // Validates `format` against `takes_layout` and delegates to `open_decoder`.
 static void *open_stream_decoder(const Params *params, const StreamFormat *format, Engine engine, char *error,
-                                 int error_size) {
+                                 int error_size, bool keeps_own_chroma = false) {
     const bool known = takes_layout(engine, params->codec, params->bit_depth, format->chroma);
     const bool asked = format->out_chroma == CHROMA_420 || format->out_chroma == format->chroma;
     if (!known || !asked) {
         copy_text(error, error_size, "this chroma format is not decoded here");
         return nullptr;
     }
-    return open_decoder(params, *format, engine, error, error_size);
+    return open_decoder(params, *format, engine, error, error_size, keeps_own_chroma);
 }
 
 NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
     return open_stream_decoder(params, format, software_engine(params->codec), error, error_size);
+}
+
+// Like `nvf_open_stream`, but decodes chroma even when `luma_only` is set, for `nvf_download_own_chroma`.
+NVF_API void *nvf_open_keeping_chroma(const Params *params, const StreamFormat *format, char *error,
+                                      int error_size) {
+    return open_stream_decoder(params, format, software_engine(params->codec), error, error_size, true);
 }
 
 #ifdef _WIN32

@@ -63,6 +63,7 @@ struct Decoder : FrameQueue {
 #endif
     Params params{};
     StreamFormat format{};                 // Defaults to 4:2:0 unless opened via `nvf_open_stream`.
+    bool keeps_own_chroma = false;         // Opened via `nvf_open_keeping_chroma`: chroma is read despite `luma_only`.
     long long displayed = 0;               // Total frames queued for `nvf_pop` (checked by `error_reported`).
     Engine engine = Engine::libavcodec;
     std::vector<unsigned char> extradata;  // AV1 sequence header prepended before the first packet.
@@ -91,6 +92,7 @@ struct Decoder : FrameQueue {
 
     // True when chroma must be downsampled to 4:2:0 (skipped when `luma_only` is set).
     bool makes_chroma() const { return format.chroma != format.out_chroma && !params.luma_only; }
+    bool reads_chroma() const { return !params.luma_only || keeps_own_chroma; }
 };
 
 // Blocks until a free slot is available and returns its index, or -1 if decoding stopped.

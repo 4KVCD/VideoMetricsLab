@@ -280,6 +280,7 @@ bool new_decoder(KeyframeDecode &k, const AVCodec *codec, const AVStream *stream
     }
     k.decoder->opaque = &k.errors;  // Route decoder log errors to `k.errors` (`count_errors`).
     k.decoder->pkt_timebase = stream->time_base;
+    leave_out_unread_planes(k.decoder, false);  // Previews and sampled keyframes are luma alone.
     return true;
 }
 

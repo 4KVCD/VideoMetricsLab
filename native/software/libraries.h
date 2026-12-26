@@ -247,4 +247,13 @@ Demuxer g_demux{};
 bool g_demux_set = false, g_demux_ready = false;
 std::string g_demux_error = "the demuxer was not loaded";
 
+// Before `context` opens on the CPU: tells it to leave out planes that nothing will read, with the same pictures
+// otherwise. ProRes skips its transparency and, for luma alone, all of its chroma (4K 4:2:2 decodes 1.8x as fast);
+// DNxHD skips its chroma's inverse transform. FFmpeg's other decoders do neither in the bundled build (CONFIG_GRAY).
+void leave_out_unread_planes(AVCodecContext *context, bool reads_chroma) {
+    const bool prores = context->codec_id == AV_CODEC_ID_PRORES;
+    if (prores) context->skip_alpha = 1;
+    if (!reads_chroma && (prores || context->codec_id == AV_CODEC_ID_DNXHD)) context->flags |= AV_CODEC_FLAG_GRAY;
+}
+
 }  // namespace
