@@ -180,8 +180,8 @@ void SettingsPanel::import_file(bool profiles_only) {
         confirm.headline = app::tr("Replace these settings with the file's?");
         confirm.text =
             (*incoming.kind == SettingsExport::complete
-                 ? app::tr("A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.")
-                 : app::tr("A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they "
+                 ? app::tr("A full export: its folders, FFmpeg's folder, GPU and window replace this PC's too.")
+                 : app::tr("A portable export: this PC's folders, FFmpeg's folder, GPU and window stay as they "
                            "are.")) +
             QStringLiteral("\n\n") +
             app::tr("Its weak segment profiles are added to these. Notification keys, webhooks and tokens stay "

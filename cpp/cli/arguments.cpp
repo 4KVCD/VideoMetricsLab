@@ -299,7 +299,7 @@ long long lead_frames(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,12})\s*)");
     std::smatch parts;
     if (!std::regex_match(text, parts, form)) {
-        throw ArgumentError{"invalid lead: " + python_string_repr(text) +
+        throw ArgumentError{"invalid start offset: " + python_string_repr(text) +
                             " (the frames passed over at the video's start, from 0)"};
     }
     return std::stoll(parts[1].str());
@@ -315,7 +315,7 @@ void lead_value(const std::string& text, std::optional<long long>& frames, std::
     }
     const std::optional<long long> ms = time_ms(text, true);
     if (!ms || *ms <= 0) {
-        throw ArgumentError{"invalid lead: " + python_string_repr(text) +
+        throw ArgumentError{"invalid start offset: " + python_string_repr(text) +
                             " (frames, a whole number; or a time above 0, as 8:00 or 480.0)"};
     }
     near = static_cast<double>(*ms) / 1000.0;

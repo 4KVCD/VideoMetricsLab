@@ -300,7 +300,7 @@ void VideoColors::forget_pick(const std::filesystem::path& path) {
 }
 
 void VideoColors::fill_menu(QMenu& menu, const std::filesystem::path& path, QWidget* parent) {
-    menu.setToolTipsVisible(true);  // Show tooltip explaining "Back to its own"
+    menu.setToolTipsVisible(true);  // Show tooltip explaining "Reset to default"
     const VideoLook look = look_for(path);
     const qreal ratio = parent != nullptr ? parent->devicePixelRatioF() : 1.0;
     QAction* color = menu.addAction(QIcon(look_swatch({.color = look.color, .dash = LineDash::solid}, 12, ratio)),

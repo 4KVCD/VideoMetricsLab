@@ -92,7 +92,7 @@ public:
     void forget_pick(const std::filesystem::path& path);
     bool picked(const std::filesystem::path& path) const { return picked_.contains(path_key(path)); }
 
-    // Populates or displays the swatch context menu (Color..., line styles, Back to its own).
+    // Populates or displays the swatch context menu (Color..., line styles, Reset to default).
     void fill_menu(QMenu& menu, const std::filesystem::path& path, QWidget* parent);
     void choose(const std::filesystem::path& path, QWidget* parent);
 

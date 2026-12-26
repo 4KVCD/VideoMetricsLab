@@ -199,7 +199,7 @@ While checking, **Media info** shows *checking alignment...*. Possible outcomes:
 | **Drift or no match** | *(error message)* | Frames were dropped/added mid-video, or content doesn't match. Excluded from scoring with the reason shown. |
 | **Uncertain** | *(prompt on run)* | Only one end matched from frame 0. Clicking **Calculate metrics** offers **Score the common length anyway**. |
 
-Alignment results are cached (~3 KB per pair) and shared with the CLI. For codecs that cannot seek cleanly by frame number (VP9, MPEG-2, VC-1, AV1, or grain-synthesized video), alignment decodes from the start—controlled by **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on by default). You can disable auto-alignment entirely under **Settings > Storage > Reading videos > Align test videos to the reference by content**. Raw streams with a known frame rate can be aligned by content. VML reads them from the beginning and matches pictures by frame number.
+Alignment results are cached (~3 KB per pair) and shared with the CLI. For codecs that cannot seek cleanly by frame number (VP9, MPEG-2, VC-1, AV1, or grain-synthesized video), alignment decodes from the start—controlled by **Settings > Storage > Extra video scans > Allow full-file decode for alignment** (on by default). You can disable auto-alignment entirely under **Settings > Storage > Extra video scans > Align test videos to the reference by content**. Raw streams with a known frame rate can be aligned by content. VML reads them from the beginning and matches pictures by frame number.
 
 ### Manual Start offset (frame or time offset)
 
@@ -216,7 +216,7 @@ Even when two videos have the same duration, a few dropped or duplicated frames 
 
 - If fewer frames were compared than expected for the video's duration, the app checks container frame counts (present in MP4 and mkvmerge MKVs; absent in FFmpeg/HandBrake MKVs).
 - **Confirmed mismatch or unreadable frames:** A **⚠** appears next to the video name with both counts in the tooltip. If undecodable frames caused a mismatch in a container with stored counts, the run is rejected before saving.
-- **Unknown container count:** The **⚠** warns that the video *may* be out of sync. Enable **Settings > Storage > Reading videos > Confirm "may be out of sync" warnings by counting frames** (or CLI `--frame-counts on`) and recalculate to scan the full stream and confirm. Off by default because scanning a feature film over a network share can take several minutes.
+- **Unknown container count:** The **⚠** warns that the video *may* be out of sync. Enable **Settings > Storage > Extra video scans > Confirm "may be out of sync" warnings by counting frames** (or CLI `--frame-counts on`) and recalculate to scan the full stream and confirm. Off by default because scanning a feature film over a network share can take several minutes.
 
 ---
 
@@ -229,7 +229,7 @@ The **Metric Graphs** tab plots per-frame scores for every scored video in the *
 - **Difference mode:** When exactly two videos are visible, enable **Difference** to plot `first − second` frame by frame in a dedicated lower band. Right-click the graph to export **Difference as CSV...** (`<first>_minus_<second>.csv`).
 - **Range highlighting:** Enter start/end values in **Highlight range from frame / to frame** or **from time / to time**, or hold **Shift** and drag across the graph. The shaded region updates the statistics table and exported PNG to cover only those frames (CVVDP's whole-video column shows `—`; its graph stats cover whole seconds). CSV exports always include every frame. Click **Clear range** to reset.
 - **Navigation & Video Compare:** Use **Go to frame** or **Go to time** to jump directly to a point. Right-click anywhere on the graph and choose **Show frame N in Video Compare** to inspect that exact frame visually.
-- **Custom line colors & styles:** Click any video's color swatch in the table (or in Bitrate Viewer) to assign a custom color or dash style (solid, dashed, dotted, dash-dot, long dash), or reset with **Back to its own**. Choices are remembered per file on this PC.
+- **Custom line colors & styles:** Click any video's color swatch in the table (or in Bitrate Viewer) to assign a custom color or dash style (solid, dashed, dotted, dash-dot, long dash), or reset with **Reset to default**. Choices are remembered per file on this PC.
 - **Saving:** Click **Save statistics** or **Save graph** at the top right of each card for one-click export, or use the arrow / right-click menu for Save dialogs (**Statistics as JSON/CSV...**, **Graph as PNG...**, which lets you set a custom chart title).
 
 ---
@@ -328,7 +328,7 @@ VideoMetricsLab provides two saving workflows, with non-intrusive status confirm
    - **Graphs:** Per-video metric and bitrate PNGs plus combined `All test videos - <metric>.png` graphs.
    - **Worst frames:** Top dips per metric (`<video> - worst frames.json` / `.csv`).
    - **Weak segments:** Per-video or combined weak-segment reports using the selected profile/preset.
-   - **Format & packaging:** Choose **JSON**, **CSV**, or both, packaged as a **`.zip` file** or **Loose files**.
+   - **Format & packaging:** Choose **JSON**, **CSV**, or both, packaged as a **ZIP archive** or **Individual files**.
 3. **Auto-export after each run:** Enable **Settings > Storage > After each run > Export for each video** to automatically save everything ticked in **Exports include** next to each test video or in your Export folder as each video finishes.
 
 ### The Saved Results tab
@@ -337,10 +337,10 @@ Every completed comparison is cached automatically under **Settings > Saved Resu
 
 - **Browse & filter:** Lists saved comparisons newest first with test video, reference, date, metrics, and disk size. Use **Filter** to narrow by filename or folder. Drag column dividers to resize or right-click column headers to show/hide columns (**Reset column widths** restores defaults). Missing references appear in italics as `*name* (not found)`.
 - **Open & export:** Double-click a row (or click **Open in Metric Graphs**) to plot saved scores without reloading the videos. Use **Save results** or right-click to export JSON/CSV results, per-frame scores, Graphs as ZIP, weak segments, or `.metrics.json` run files.
-- **Score cards & multiple scores:** The left **Saved scores** column shows large score cards (3 per row) with CPU/GPU tags. Click the circled **i** button for full statistics and provenance columns (configured in **Settings > Saved Results**). When a metric has multiple saved scores (e.g., different CVVDP displays or CPU vs. GPU), **Settings > Saved Results > Use** controls which one is active (default: **the one the Videos tab would use**), or you can pick one manually. Out-of-date scores are marked and excluded from exports.
+- **Score cards & multiple scores:** The left **Saved scores** column shows large score cards (3 per row) with CPU/GPU tags. Click the circled **i** button for full statistics and provenance columns (configured in **Settings > Saved Results**). When a metric has multiple saved scores (e.g., different CVVDP displays or CPU vs. GPU), **Settings > Saved Results > Use** controls which one is active (default: **Match Videos tab settings**), or you can pick one manually. Out-of-date scores are marked and excluded from exports.
 - **Reports (Health Report & Report Card):** Click **Reports...** to scan all listed comparisons in the background without modifying anything:
   - **Health Report:** Shows format version, older/out-of-date metrics that would recalculate, file status (**Here**, **Stale**, **Gone**, **Lost**), duplicates, build/engine versions, partial ranges, and estimated **Time to rescore** (based on this PC's measured `speeds.json` history—never guessed for untimed metrics).
-  - **Report Card:** Summarizes scores, VMAF worst 1%, weak segments, range, missing metrics against **Wanted metrics**, and estimated **Time to fill**.
+  - **Report Card:** Summarizes scores, VMAF worst 1%, weak segments, range, missing metrics against **Expected metrics**, and estimated **Time to fill**.
   - Export either or both reports as JSON (`saved-audit-1`) or CSV.
 - **Deleting & rebuilding:** Use **Delete...** (in Saved Results or **Settings > Saved Results**, supporting all results, older than *N* days, or a date range). Before deleting, the dialog warns how many comparisons have missing references and cannot be recalculated. Active run entries are locked from deletion. If an older app version modified the cache folder, run **Settings > Saved Results > Rebuild index**.
 
@@ -349,7 +349,7 @@ Every completed comparison is cached automatically under **Settings > Saved Resu
 Saved scores follow files by content rather than filename or folder:
 
 - **Moves, renames, and copies:** Recognized via file size, sampled bytes across the file, and modification time (within 2 seconds to accommodate FAT/exFAT/zip timestamps). Note that FAT drives shift timestamps during daylight saving changes, which triggers recalculation. **Relocate files...** verifies files at their new path using the same check before rewriting stored paths.
-- **Remux recognition (opt-in):** Enable **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (CLI `--test-remuxes on`) to keep saved scores when a raw stream or video is remuxed into another container (MKV ↔ MP4, adding audio, editing title tags) without re-encoding or changing color tags. This hashes the full coded video stream once in the background after saving (pauses during active runs; ~45 s for a 4 GB file over a network share).
+- **Remux recognition (opt-in):** Enable **Settings > Storage > Extra video scans > Recognize scored test videos even after they're remuxed** (CLI `--test-remuxes on`) to keep saved scores when a raw stream or video is remuxed into another container (MKV ↔ MP4, adding audio, editing title tags) without re-encoding or changing color tags. This hashes the full coded video stream once in the background after saving (pauses during active runs; ~45 s for a 4 GB file over a network share).
 - **Profile folder:** Settings and default cache live in `~/.videometricslab/` (override with `VML_HOME`). If `settings.json` becomes corrupted, the app preserves it as `settings.json.unreadable` and resets to defaults. Right-click **Recalculate selected metrics** clears matching cached entries before running.
 
 > **Privacy note:** Exported result files may contain absolute file paths, filenames, and your CPU/GPU hardware details. Review them before sharing publicly.
@@ -364,10 +364,10 @@ Saved scores follow files by content rather than filename or folder:
 
 - **Window state:** **Remember last window position** and **Remember last window size** (both on by default); **Remember last open reference and test videos** (off by default); **Synchronize metric focus across tabs** (on by default, keeping Metric Graphs, Worst Frames, and Video Compare on the same active metric).
 - **Video names:** Controls how long filenames are shortened in Metric Graphs, Video Compare, and Worst Frames:
-  - **What tells them apart (default):** Trims common prefixes/suffixes at word boundaries (e.g., `…CRF 20`, `…CRF 22`).
+  - **Unique part only (default):** Trims common prefixes/suffixes at word boundaries (e.g., `…CRF 20`, `…CRF 22`).
   - **First and last characters:** Keeps the start and end with `…` in the middle.
   - **Whole names:** Always displays full filenames (tooltips, exports, and Video Compare's dropdown always show full names).
-- **Import / Export settings:** Under **Settings > General > Settings file**, export your configuration as **Scrubbed** (omits machine-specific paths, FFmpeg location, chosen GPU, window geometry, and last open videos) or **Complete** (keeps those for machines sharing storage). Neither format ever exports notification keys, webhooks, tokens, or active notification services. Both include custom keyboard/mouse shortcuts and weak segment profiles (importing prompts to **Replace**, **Keep both**, or **Skip** conflicting profile names, then restarts the app).
+- **Import / Export settings:** Under **Settings > General > Settings file**, export your configuration as **Portable** (omits machine-specific paths, FFmpeg location, chosen GPU, window geometry, and last open videos) or **Full** (keeps those for machines sharing storage). Neither format ever exports notification keys, webhooks, tokens, or active notification services. Both include custom keyboard/mouse shortcuts and weak segment profiles (importing prompts to **Replace**, **Keep both**, or **Skip** conflicting profile names, then restarts the app).
 
 ### Appearance, Themes & Title Bar
 
@@ -375,7 +375,7 @@ Saved scores follow files by content rather than filename or folder:
 - **Built-in looks:** Pick separate looks for Light and Dark modes (switched automatically when set to **Same as Windows**):
   - *Light looks:* **Light** (default VML Modern), **Dim** (lower glare), **Paper** (warm unbleached tone), **Desert** (warm cream with burnt-orange accent).
   - *Dark looks:* **Dark** (default VML Modern), **Mocha** (dark chocolate & amber), **Joker** (plum purple & vivid green), **Nitrate** (sepia film noir & gold), **Phosphor** (high-contrast noir & bright cream).
-- **Readout:** Configure Metric Graphs' floating hover panel (**Every metric** or **Chosen metric**, corner placement, optional **Move out of the way while the pointer is over it**, and text color). Exported PNGs never include the readout.
+- **Readout:** Configure Metric Graphs' floating hover panel (**Every metric** or **Chosen metric**, corner placement, optional **Move away from mouse cursor**, and text color). Exported PNGs never include the readout.
 - **Graph palette & Exported graphs:** Choose **Standard** (10 colors) or **Color-blind safe** (Okabe–Ito 7 colors) palettes and line width (**Thin**, **Medium**, **Thick**). **Settings > Storage > Exported graphs** sets Light, Dark, window-matched, or custom background/text colors for all exported PNGs.
 - **Title bar controls (Windows):** Custom themed title bar with three quick buttons (placed at the right of the tab bar on macOS and in Windows Contrast themes):
   - **Progress:** Shows **Ready**, active run progress bar, **Paused**, **Finished**, **Finished · N failed**, or **Canceled**. Hover for per-video details; click to jump to **Videos**.

@@ -47,7 +47,7 @@ Release binaries are currently unsigned (Windows) and unnotarized (macOS), so th
 ## Saved results do not reappear
 
 - Check **Settings > Saved Results > Folder** and verify the original file paths and calculation settings match.
-- Moving, renaming, or copying a file preserves saved scores only if the file's size, sampled bytes, and modification time match (within 2 seconds). Remuxed files require **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** to have been enabled when originally saved.
+- Moving, renaming, or copying a file preserves saved scores only if the file's size, sampled bytes, and modification time match (within 2 seconds). Remuxed files require **Settings > Storage > Extra video scans > Recognize scored test videos even after they're remuxed** to have been enabled when originally saved.
 - Different metric selections load as partial results—run **Calculate metrics** to fill only the missing metrics.
 - **Do not delete the cache** to troubleshoot a cache miss. Back up `~/.videometricslab/` first, or test loading an exported `.metrics.json` run file.
 
@@ -64,7 +64,7 @@ If an encode was cropped to the active picture size but shifted by a few rows or
 Frames are paired strictly by frame index (`N` vs. `N`). If an encode dropped or duplicated frames (common when re-encoding a Blu-ray remux with timing gaps using CFR instead of VFR), all subsequent frames compare against the wrong reference frame.
 
 - Hover the **⚠** icon next to the video name to see the stored frame counts.
-- If the container doesn't store frame counts (common with FFmpeg/HandBrake MKVs), enable **Settings > Storage > Reading videos > Confirm "may be out of sync" warnings by counting frames** (or CLI `--frame-counts on`) and recalculate to verify.
+- If the container doesn't store frame counts (common with FFmpeg/HandBrake MKVs), enable **Settings > Storage > Extra video scans > Confirm "may be out of sync" warnings by counting frames** (or CLI `--frame-counts on`) and recalculate to verify.
 
 ## GPU metrics falling back to CPU or stock Vship
 
