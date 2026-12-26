@@ -38,9 +38,12 @@ double median(std::vector<double> values) {
 // closest resolution (by pixel-count ratio) and scaling linearly with pixel count.
 double scaled_to(const std::vector<SpeedSample>& samples, long long pixels) {
     // Compare resolutions in log space so 1080p is equidistant from 4K and 540p.
+    // Prefer real measurements, falling back to equal shares only when necessary.
+    const bool measured = std::ranges::any_of(samples, [](const auto& sample) { return !sample.inferred; });
     long long nearest = 0;
     double distance = std::numeric_limits<double>::infinity();
     for (const SpeedSample& sample : samples) {
+        if (measured && sample.inferred) continue;
         const double apart = std::abs(std::log(static_cast<double>(sample.pixels) / static_cast<double>(pixels)));
         if (apart < distance) {
             distance = apart;
@@ -49,7 +52,7 @@ double scaled_to(const std::vector<SpeedSample>& samples, long long pixels) {
     }
     std::vector<double> at_nearest;
     for (const SpeedSample& sample : samples) {
-        if (sample.pixels == nearest) {
+        if (sample.pixels == nearest && (!measured || !sample.inferred)) {
             at_nearest.push_back(sample.seconds_per_frame);
         }
     }
@@ -88,10 +91,13 @@ void SpeedHistory::add(const std::string& key, SpeedSample sample) { add_to(samp
 
 void SpeedHistory::add_to(Samples& samples, const std::string& key, SpeedSample sample) {
     std::vector<SpeedSample>& kept = samples[{key, sample.on, sample.machine}];
-    kept.push_back(std::move(sample));
-    if (kept.size() > samples_kept) {
-        kept.erase(kept.begin(), kept.end() - static_cast<std::ptrdiff_t>(samples_kept));
+    if (kept.size() == samples_kept) {
+        // A burst of shared jobs must never evict the only measured solo cost.
+        const auto inferred = std::ranges::find(kept, true, &SpeedSample::inferred);
+        if (inferred == kept.end() && sample.inferred) return;
+        kept.erase(inferred == kept.end() ? kept.begin() : inferred);
     }
+    kept.push_back(std::move(sample));
 }
 
 void SpeedHistory::add_whole(const PassTiming& pass, long long pixels, const MachineFacts& machine) {
@@ -130,7 +136,7 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
         }
         const double each = seconds / static_cast<double>(pass.frames) / static_cast<double>(keys.size());
         for (const std::string& key : keys) {
-            add(key, SpeedSample{pass.on, pixels, each, made_on});
+            add(key, SpeedSample{pass.on, pixels, each, made_on, keys.size() > 1});
         }
     }
 }
@@ -138,6 +144,12 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
 std::optional<double> SpeedHistory::seconds_per_frame(const std::string& key, Device on, long long pixels,
                                                       const MachineFacts& machine) const {
     // Use only this machine's samples: prefer the requested device, fall back to the other.
+    const auto cost = estimate_metric(key, on, pixels, machine);
+    return cost ? std::optional(cost->seconds_per_frame) : std::nullopt;
+}
+
+std::optional<SpeedEstimate> SpeedHistory::estimate_metric(const std::string& key, Device on, long long pixels,
+                                                           const MachineFacts& machine) const {
     const Device other = on == Device::gpu ? Device::cpu : Device::gpu;
     const std::string here = speed_machine(machine, on);
     const std::string there = speed_machine(machine, other);
@@ -148,7 +160,10 @@ std::optional<double> SpeedHistory::seconds_per_frame(const std::string& key, De
     if (found == samples_.end() || found->second.empty() || pixels <= 0) {
         return std::nullopt;
     }
-    return scaled_to(found->second, pixels);
+    const auto basis = std::get<1>(found->first) != on ? SpeedBasis::other_device
+                       : std::ranges::all_of(found->second, &SpeedSample::inferred) ? SpeedBasis::shared
+                                                                                   : SpeedBasis::solo;
+    return SpeedEstimate{scaled_to(found->second, pixels), basis};
 }
 
 std::optional<double> SpeedHistory::pass_seconds_per_frame(const PassState& pass, long long pixels,
@@ -165,6 +180,14 @@ std::optional<double> SpeedHistory::pass_seconds_per_frame(const PassState& pass
     return scaled_to(found->second, pixels);
 }
 
+std::optional<SpeedEstimate> SpeedHistory::estimate(const PassState& pass, long long pixels,
+                                                    const MachineFacts& machine) const {
+    if (auto cost = pass_seconds_per_frame(pass, pixels, machine)) return SpeedEstimate{*cost, SpeedBasis::pass};
+    if (pass.metrics.size() != 1) return {};
+    const auto& only = pass.metrics.front();
+    return estimate_metric(only.key, only.place, pixels, machine);
+}
+
 nlohmann::json SpeedHistory::to_json() const {
     return {{"format", speeds_format}, {"samples", json_of(samples_)}, {"passes", json_of(passes_)}};
 }
@@ -179,6 +202,9 @@ nlohmann::json SpeedHistory::json_of(const Samples& from) {
         }
         for (const SpeedSample& sample : kept) {
             list.push_back({sample.pixels, sample.seconds_per_frame, sample.machine});
+            if (sample.inferred) {
+                list.back().push_back("shared");
+            }
         }
     }
     return samples;
@@ -210,12 +236,14 @@ void SpeedHistory::read_into(Samples& samples, const nlohmann::json& data) {
                 continue;
             }
             for (const nlohmann::json& item : list) {
-                if (item.is_array() && item.size() == 3 && item[0].is_number_integer() && item[1].is_number() &&
+                if (item.is_array() && (item.size() == 3 || (item.size() == 4 && item[3] == "shared")) &&
+                    item[0].is_number_integer() && item[1].is_number() &&
                     item[2].is_string() && item[0].get<long long>() > 0 && item[1].get<double>() > 0 &&
                     !item[2].get<std::string>().empty()) {
                     add_to(
                         samples, key,
-                        SpeedSample{*on, item[0].get<long long>(), item[1].get<double>(), item[2].get<std::string>()});
+                        SpeedSample{*on, item[0].get<long long>(), item[1].get<double>(), item[2].get<std::string>(),
+                                    item.size() == 4});
                 }
             }
         }

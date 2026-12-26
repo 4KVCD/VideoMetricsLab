@@ -335,6 +335,7 @@ Json pass_json(const PassTiming& pass) {
                 {"setup_seconds", pass.setup_seconds ? Json(*pass.setup_seconds) : Json(nullptr)},
                 {"frames", pass.frames},
                 {"fps", pass.fps > 0 ? Json(pass.fps) : Json(nullptr)},
+                {"fps_basis", pass.fps <= 0 ? "unavailable" : pass.whole_pass_fps ? "whole_pass" : "after_first_report"},
                 {"end", pass.end}};
 }
 

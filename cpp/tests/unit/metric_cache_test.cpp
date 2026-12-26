@@ -4967,6 +4967,29 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
 // named without a GPU check (#385's review: one scoring only VMAF on the GPU
 // may never have a Vship probe answer): the GPU chosen, else every GPU listed.
 // Where a metric runs is the run's own plan's, from Settings' routes.
+TEST(MetricCache, SharedEstimatesDoNotAgeOutAnObservedSoloPass) {
+    MachineFacts machine;
+    machine.cpu = "test";
+    machine.scoring_gpu = "test";
+    const auto gpu = speed_machine(machine, Device::gpu);
+    SpeedHistory history;
+    PassState pass;
+    pass.metrics = {{"psnr", Device::gpu}};
+    history.add("psnr", {Device::gpu, 100, 0.3, gpu, true});
+    EXPECT_EQ(history.estimate(pass, 100, machine)->basis, SpeedBasis::shared);
+    history.add("psnr", {Device::gpu, 100, 0.01, gpu});
+    for (std::size_t i = 0; i < SpeedHistory::samples_kept + 1; ++i)
+        history.add("psnr", {Device::gpu, 100, 0.3, gpu, true});
+    const auto loaded = SpeedHistory::from_json(history.to_json());
+    const auto prediction = loaded.estimate(pass, 100, machine);
+    ASSERT_TRUE(prediction);
+    EXPECT_EQ(prediction->basis, SpeedBasis::solo);
+    EXPECT_DOUBLE_EQ(prediction->seconds_per_frame, 0.01);
+    EXPECT_EQ(loaded.estimate_metric("psnr", Device::cpu, 100, machine)->basis, SpeedBasis::other_device);
+    pass.metrics.push_back({"vmaf", Device::gpu});
+    EXPECT_FALSE(loaded.estimate(pass, 100, machine));
+}
+
 TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     MachineFacts pc;
     pc.cpu = "Ryzen 5 7500X3D";
@@ -5006,6 +5029,9 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, hd, pc), 1.0 / 25.0);
     EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, 4 * hd, pc), 4.0 / 25.0);
     EXPECT_EQ(SpeedHistory::from_json(speeds.to_json()).to_json(), speeds.to_json());
+    auto reloaded = SpeedHistory::from_json(speeds.to_json());
+    reloaded.add("vmaf", SpeedSample{Device::gpu, hd, 0.008, speed_machine(pc, Device::gpu)});
+    EXPECT_DOUBLE_EQ(*reloaded.seconds_per_frame("vmaf", Device::gpu, hd, pc), 0.008);
     EXPECT_FALSE(speeds.seconds_per_frame("ssim", Device::gpu, hd, pc));
     MachineFacts new_cpu = pc;
     new_cpu.cpu = "Ryzen 9 9950X3D";

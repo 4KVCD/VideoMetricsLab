@@ -328,7 +328,11 @@ public:
     }
     std::optional<double> of(const PassState& pass, long long pixels) const {
         const std::lock_guard lock(mutex_);
-        return history_.pass_seconds_per_frame(pass, pixels, machine_);
+        const auto cost = history_.estimate(pass, pixels, machine_);
+        // Shared estimates and opposite-device samples are available for
+        // offline gap reports. Live ETA already has calibrated typical speeds.
+        if (!cost || cost->basis == SpeedBasis::shared || cost->basis == SpeedBasis::other_device) return {};
+        return cost->seconds_per_frame;
     }
 
 private:

@@ -30,21 +30,36 @@ struct SpeedSample {
     long long pixels = 0;           // reference width * height
     double seconds_per_frame = 0;   // active pass seconds (excluding pauses) / frames / metric count
     std::string machine{};          // speed_machine() identifier for `on`
+    bool inferred = false;          // equal share of a multi-metric pass, for ETA only
 };
 
 // Returns the hardware key for `on`: "cpu:<CPU>" or "gpu:<CPU> + <GPU>", or
 // empty if the hardware model is unknown (unknown machines are not stored or estimated).
 std::string speed_machine(const MachineFacts& machine, Device on);
 
+enum class SpeedBasis { pass, solo, shared, other_device };
+
+struct SpeedEstimate {
+    double seconds_per_frame;
+    SpeedBasis basis;
+};
+
 class SpeedHistory {
 public:
     static constexpr std::size_t samples_kept = 50;  // rolling cap per (key, device, machine)
 
-    // Appends a sample for `key`, evicting the oldest beyond `samples_kept`.
+    // Appends a sample for `key`, retaining measured samples ahead of inferred shares beyond `samples_kept`.
     void add(const std::string& key, SpeedSample sample);
     // Records per-metric and whole-pass samples from every completed pass in
     // `facts` on `machine` (skipping passes without frame/timing data or unknown hardware).
     void add_run(const RunFacts& facts, const MachineFacts& machine);
+
+    // Prefer the exact combination over standalone observations. Never sum
+    // solo costs to predict the cost of a shared decode.
+    std::optional<SpeedEstimate> estimate(const PassState& pass, long long pixels,
+                                          const MachineFacts& machine) const;
+    std::optional<SpeedEstimate> estimate_metric(const std::string& key, Device on, long long pixels,
+                                                 const MachineFacts& machine) const;
 
     // Estimates seconds/frame for `key` at `pixels` on `machine` using the median
     // of samples at the nearest pixel count (scaled linearly by pixel ratio),

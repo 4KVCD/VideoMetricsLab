@@ -27,7 +27,7 @@ double PassClock::fps_so_far(double now, double paused, long long frames_now) co
     return open_ ? fps_of(std::max(0LL, frames_now - frames_before_), now, paused) : 0.0;
 }
 
-double PassClock::fps_of(long long frames, double now, double paused) const {
+double PassClock::fps_of(long long frames, double now, double paused, bool* whole_pass) const {
     if (!first_report_) {
         return 0.0;
     }
@@ -40,6 +40,9 @@ double PassClock::fps_of(long long frames, double now, double paused) const {
     const long long after_first = frames - before_first;
     if (after_first > 0 && scoring >= shortest_timed_seconds) {
         return static_cast<double>(after_first) / scoring;
+    }
+    if (whole_pass) {
+        *whole_pass = true;
     }
     const double whole = now - began_ - (paused - paused_before_);
     return whole > 0 ? static_cast<double>(frames) / whole : 0.0;
@@ -61,7 +64,7 @@ std::optional<PassTiming> PassClock::close(double now, double paused, long long 
     } else if (pass.frames == 0) {
         pass.setup_seconds = pass.seconds;  // no frames were scored before closing
     }
-    pass.fps = fps_of(pass.frames, now, paused);
+    pass.fps = fps_of(pass.frames, now, paused, &pass.whole_pass_fps);
     return pass;
 }
 
