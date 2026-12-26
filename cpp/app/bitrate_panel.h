@@ -15,12 +15,12 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "background_tasks.h"
+#include "bitrate_queue.h"
 #include "export_indicator.h"
 #include "label_widgets.h"
 #include "quick_save.h"
@@ -186,8 +186,6 @@ private:
     void on_calculate_or_stop();
     void on_analyze_checked();
     void queue_keys(const std::vector<QString>& keys, const QString& failed = {});
-    bool to_be_read(const QString& key) const { return scan_ && scan_->unread.contains(key); }
-    bool stopping() const { return scan_ && scan_->stopping; }
     void start_pending(const QString& failed = {});
     void on_file_started(const QString& path);
     void on_progress(const QString& path, long long done, long long total);
@@ -248,16 +246,8 @@ private:
     Host& host_;
     Files entries_;                            // Keyed by normalized full path, in insertion order
     std::map<QString, BitrateEntry> set_aside_; // Stashed entries from follow_videos() for fast re-add
-    std::vector<QString> pending_;             // Queued path keys
-    std::vector<QString> frame_rates_wanted_;  // Raw streams awaiting user frame-rate input
+    BitrateQueue queue_;
     TaskPool& pool_;
-    struct Scan {
-        CancelToken cancel;
-        std::set<QString> unread;  // Keys still pending in this scan
-        bool stopping = false;
-        QString failed{};          // Last failed file across chained scans
-    };
-    std::optional<Scan> scan_;
     bool populating_ = false;
     bool view_ticked_when_pressed_ = false;  // Tracks re-clicks on active view radio to reset zoom
     int next_series_ = 0;

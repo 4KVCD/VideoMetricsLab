@@ -63,10 +63,11 @@ protected:
     }
     // A scan of every file listed, none of them read yet; and its end.
     static void start_scan(BitratePanel& panel) {
-        panel.scan_.emplace();
+        std::vector<QString> keys;
         for (const auto& [key, listed] : panel.entries_) {
-            panel.scan_->unread.insert(key);
+            keys.push_back(key);
         }
+        panel.queue_.started(keys, {}, {});
     }
     static void end_scan(BitratePanel& panel) { panel.on_scan_finished(); }
     static void started(BitratePanel& panel, const std::filesystem::path& path) {

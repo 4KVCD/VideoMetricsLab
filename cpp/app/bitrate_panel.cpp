@@ -25,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <set>
 #include <span>
 
 #include "chart.h"
@@ -519,7 +520,7 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             // Encoded again under the same name: what was read is of another video.
             if (analyze && entry->data && file_identity(path) != entry->read_as) {
                 forget_what_was_read(*entry);
-                if (!to_be_read(key)) {
+                if (!queue_.to_be_read(key)) {
                     entry->state = BitrateState::ready;
                 }
                 changed_rows.push_back(row_for_key(key));
@@ -611,7 +612,7 @@ void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& liste
             ++item;
             continue;
         }
-        std::erase(pending_, item->first);
+        queue_.drop(item->first);
         if (item->second.data && !everything) {
             BitrateEntry& entry = item->second;
             entry.state = BitrateState::complete;
@@ -633,16 +634,13 @@ void BitratePanel::show_files_left() {
 }
 
 void BitratePanel::cancel() {
-    for (const QString& key : pending_) {
+    for (const QString& key : queue_.stop()) {
         if (BitrateEntry* entry = listed(key)) {
             entry->state = BitrateState::stopped;
         }
     }
-    pending_.clear();
-    if (scan_) {
-        scan_->stopping = true;
+    if (queue_.reading()) {
         status_label->setText(app::tr("Stopping bitrate analysis\xE2\x80\xA6"));
-        scan_->cancel.cancel();
     }
     refresh_table_values();
     update_buttons();
@@ -689,14 +687,14 @@ void BitratePanel::on_remove_selected() {
         if (*row >= 0 && *row < static_cast<int>(entries_.size())) {
             const QString key = entries_[static_cast<std::size_t>(*row)].first;
             entries_.erase(entries_.begin() + *row);
-            std::erase(pending_, key);
+            queue_.drop(key);
         }
     }
     show_files_left();
 }
 
 void BitratePanel::on_calculate_or_stop() {
-    if (scan_) {
+    if (queue_.reading()) {
         cancel();
     } else {
         on_analyze_checked();
@@ -705,7 +703,7 @@ void BitratePanel::on_calculate_or_stop() {
 
 void BitratePanel::on_analyze_checked() {
     // The ticked files, asking first whether to read again those read.
-    if (scan_) {
+    if (queue_.reading()) {
         return;
     }
     std::vector<QString> keys;
@@ -735,17 +733,14 @@ void BitratePanel::on_analyze_checked() {
 
 void BitratePanel::queue_keys(const std::vector<QString>& keys, const QString& failed) {
     // Queues files, and starts reading if nothing is being read.
-    if (stopping()) {
+    if (queue_.stopping()) {
         return;
     }
     std::vector<int> queued_rows;
     for (const QString& key : keys) {
-        if (BitrateEntry* entry = listed(key); entry != nullptr && !to_be_read(key)) {
+        if (BitrateEntry* entry = listed(key); entry != nullptr && queue_.add(key)) {
             entry->state = BitrateState::queued;
             queued_rows.push_back(row_for_key(key));
-            if (std::find(pending_.begin(), pending_.end(), key) == pending_.end()) {
-                pending_.push_back(key);
-            }
         }
     }
     refresh_table_rows(queued_rows);  // their status
@@ -754,32 +749,30 @@ void BitratePanel::queue_keys(const std::vector<QString>& keys, const QString& f
 
 void BitratePanel::start_pending(const QString& failed) {
     // One scan at a time, of every file queued so far.
-    if (scan_) {
+    if (queue_.reading()) {
         return;
     }
+    const std::vector<QString> keys = queue_.take_waiting();  // all of them listed: one removed is dropped
     std::vector<BitrateJob> jobs;
-    std::set<QString> unread;
-    for (const QString& key : pending_) {
+    for (const QString& key : keys) {
         if (const BitrateEntry* entry = listed(key)) {
             jobs.emplace_back(entry->path, entry->info);
-            unread.insert(key);
         }
     }
-    pending_.clear();
     if (jobs.empty()) {
         update_buttons();
         return;
     }
     // `this` is only handed to the calls posted, which run on the window's
     // thread while the panel is there (tasks_).
-    const CancelToken cancel = tasks_.run(
+    CancelToken cancel = tasks_.run(
         pool_, TaskPool::When::later,
         [this, ffprobe = host_.ffprobe(), jobs = std::move(jobs), store = host_.store_folder()](
             const BackgroundTasks::Post& post, const CancelToken& cancel) {
             scan(ffprobe, jobs, store, this, post, cancel);
         },
         [this] { on_scan_finished(); });
-    scan_ = Scan{.cancel = cancel, .unread = std::move(unread), .failed = failed};
+    queue_.started(keys, std::move(cancel), failed);
     update_buttons();
     progress->setValue(0);
     progress->setVisible(true);
@@ -801,7 +794,7 @@ int BitratePanel::row_for_key(const QString& key) const {
 }
 
 void BitratePanel::on_file_started(const QString& path) {
-    if (stopping()) {
+    if (queue_.stopping()) {
         return;
     }
     if (BitrateEntry* entry = listed(key_of_text(path))) {
@@ -814,7 +807,7 @@ void BitratePanel::on_file_started(const QString& path) {
 }
 
 void BitratePanel::on_progress(const QString& path, long long done, long long total) {
-    if (stopping()) {
+    if (queue_.stopping()) {
         return;
     }
     progress->setValue(static_cast<int>(
@@ -832,9 +825,7 @@ void BitratePanel::on_progress(const QString& path, long long done, long long to
 
 void BitratePanel::on_analyzed(const BitrateAnalyzed& analyzed) {
     const QString key = key_of_text(analyzed.path);
-    if (scan_) {
-        scan_->unread.erase(key);
-    }
+    queue_.read(key);
     BitrateEntry* entry = listed(key);
     if (entry == nullptr) {
         return;  // removed while it was read
@@ -853,10 +844,7 @@ void BitratePanel::on_analyzed(const BitrateAnalyzed& analyzed) {
 
 void BitratePanel::on_failed(const QString& path, const QString& error) {
     const QString key = key_of_text(path);
-    if (scan_) {
-        scan_->unread.erase(key);
-        scan_->failed = key;
-    }
+    queue_.failed(key);
     if (BitrateEntry* entry = listed(key)) {
         show_failed(*entry, error);
     }
@@ -872,20 +860,19 @@ void BitratePanel::show_failed(BitrateEntry& entry, const QString& error) {
 }
 
 void BitratePanel::on_frame_rate_wanted(const BitrateAnalyzed& wanted) {
-    // Not read yet: it stays in the scan's unread, for Stop to say so.
     const QString key = key_of_text(wanted.path);
     if (BitrateEntry* entry = listed(key)) {
         entry->info = wanted.info;
         entry->state = BitrateState::queued;
         refresh_table_values();
-        frame_rates_wanted_.push_back(key);
+        queue_.wants_frame_rate(key);
     }
 }
 
 void BitratePanel::ask_frame_rates(QString failed) {
     // Prompt after the scan finishes so modal dialogs don't nest inside scan callbacks.
     // Re-lookup each entry after every prompt in case the list changed meanwhile.
-    const std::vector<QString> keys = std::exchange(frame_rates_wanted_, {});
+    const std::vector<QString> keys = queue_.take_frame_rates_wanted();
     std::vector<QString> answered;
     std::optional<double> for_the_others;
     for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -917,26 +904,24 @@ void BitratePanel::ask_frame_rates(QString failed) {
 
 void BitratePanel::on_scan_finished() {
     // Cleans up after a scan, and starts the next if files were queued.
-    const Scan ended = std::move(*scan_);
-    scan_.reset();
-    if (ended.stopping) {
+    const BitrateQueue::Ended ended = queue_.finish();
+    if (ended.stopped) {
         for (const QString& key : ended.unread) {
             if (BitrateEntry* entry = listed(key)) {
                 entry->state = BitrateState::stopped;
             }
         }
         refresh_table_values();
-        frame_rates_wanted_.clear();
-    } else if (!frame_rates_wanted_.empty()) {
+    } else if (queue_.frame_rates_wanted()) {
         QTimer::singleShot(0, this, [this, failed = ended.failed] { ask_frame_rates(failed); });
     }
-    if (!pending_.empty()) {
+    if (queue_.waiting()) {
         start_pending(ended.failed);
     } else {
         const BitrateEntry* failed = listed(ended.failed);
         status_label->setText(
             entries_.empty() ? empty_status()  // emptied while it read
-            : ended.stopping ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
+            : ended.stopped ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
             // Why a file failed stays on show: "complete" would be said over it.
             : failed != nullptr && failed->state == BitrateState::failed
                 ? failure_text(*failed)
@@ -1056,13 +1041,13 @@ void BitratePanel::on_video_looks_changed() {
 }
 
 void BitratePanel::update_buttons() {
-    const bool running = scan_.has_value();
-    analyze_button->setText(stopping() ? app::tr("Stopping\xE2\x80\xA6")
+    const bool running = queue_.reading();
+    analyze_button->setText(queue_.stopping() ? app::tr("Stopping\xE2\x80\xA6")
                             : running ? app::tr("Stop")
                                       : app::tr("Calculate bitrate"));
     analyze_button->setToolTip(running ? app::tr("Stop bitrate analysis and keep completed bitrate data.")
                                        : app::tr(calculate_tooltip));
-    analyze_button->setEnabled((running || !entries_.empty()) && !stopping());
+    analyze_button->setEnabled((running || !entries_.empty()) && !queue_.stopping());
     remove_button->setEnabled(!entries_.empty());
     graph_save->refresh();
 }
