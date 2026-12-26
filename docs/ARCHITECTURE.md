@@ -63,6 +63,10 @@ The C++ codebase is divided into five CMake targets:
 
 Because runs snapshot row options at start, editing a row mid-run affects only the next run.
 
+### Attempt ownership
+
+1. The scheduler reserves work from requested keys. `PassSampling` keeps a full-rate input requirement distinct from each metric's exported samples. A CPU XPSNR lane needs every picture even when SSIM retains a longer interval.
+
 ### Adding a metric
 
 See [ADDING_A_METRIC.md](ADDING_A_METRIC.md) for the step-by-step checklist. Core principles:

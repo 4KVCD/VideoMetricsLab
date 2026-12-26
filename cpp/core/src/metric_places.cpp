@@ -1,3 +1,4 @@
+#include "vml/pass_sampling.h"
 #include "vml/metric_places.h"
 
 #include <algorithm>
@@ -45,7 +46,7 @@ bool is_cpu_metric(std::string_view key) {
 }
 
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample) {
-    return n_subsample > 1 && std::ranges::find(keys, "xpsnr") != keys.end();
+    return PassSampling(keys, n_subsample).requires_full_input();
 }
 
 namespace run_parts {

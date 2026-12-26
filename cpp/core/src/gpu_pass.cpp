@@ -307,7 +307,7 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
 // Runs `plan` using in-process decoders when available, falling back to CPU or FFmpeg pipes on error.
 // GPU decoder failures throw GpuDecodingWrong so the whole task restarts on CPU.
 // Wrapped by score_plan() for memory monitoring.
-ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
+ParsedScores score_plan_unwatched(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                   const ProgressCallback& on_progress, const StatusCallback& on_status) {
     std::optional<std::pair<std::string, std::string>> decoders =
         app_decoders(run.source, run.distorted, run.decoding);
@@ -316,7 +316,7 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
         refuse_app_decoding(run.source.path, run.distorted.path, on_status);
         decoders.reset();
     }
-    const std::vector<std::string> keys = plan_keys(plan);
+    const auto& keys = roster.primary;
     if (decoders && (plan.backend != PlanRoute::cuda || std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end() ||
                      (libvmaf_cuda_takes(decoders->first) && libvmaf_cuda_takes(decoders->second)))) {
         try {
@@ -324,17 +324,17 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
         } catch (const SeekRefused& error) {
             // Nothing scored yet; retry from frame 0 with range seeking disabled.
             turn_off_range_seek(error.what());
-            return score_plan_unwatched(run, options, plan, on_progress, on_status);
+            return score_plan_unwatched(roster, run, options, plan, on_progress, on_status);
         } catch (const GpuDecodeUnavailableError& error) {
             if (decodes_with_vulkan(error.backend())) {
                 // Disable this Vulkan decoder for the run and retry with in-process CPU decoding.
                 turn_off_vulkan_decoder(error.backend(), error.what(), on_status);
-                return score_plan_unwatched(run, options, plan, on_progress, on_status);
+                return score_plan_unwatched(roster, run, options, plan, on_progress, on_status);
             }
             if (const std::optional<HardwareDecoding> other =
                     other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, false)) {
                 logger.info(doing(plan) + ": decoded on the CPU by the app instead (" + error.what() + ")");
-                return score_plan_unwatched(run.with_decoding(*other), options, plan, on_progress, on_status);
+                return score_plan_unwatched(roster, run.with_decoding(*other), options, plan, on_progress, on_status);
             }
             // Fall back to FFmpeg decoding.
             logger.info(doing(plan) + ": the videos are decoded by FFmpeg (" + error.what() + ")");
@@ -342,7 +342,7 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
             if (decodes_with_vulkan(error.backend())) {
                 // Failed mid-stream; retry from frame 0 with the in-process CPU decoder rather than slower FFmpeg.
                 fall_back_to_the_cpu(error, "the pass " + doing(plan), logger, on_status);
-                return score_plan_unwatched(run, options, plan, on_progress, on_status);
+                return score_plan_unwatched(roster, run, options, plan, on_progress, on_status);
             }
             if (error.gpu_decoder()) {
                 // Restart the entire task on CPU (including black-bar detection that may have used this decoder).
@@ -353,7 +353,7 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
                 other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, false);
             if (other && error.kind() != DecodeFailure::timestamps_repeat) {
                 say_decoded_on_the_cpu(error, "the pass " + doing(plan), logger, on_status);
-                return score_plan_unwatched(run.with_decoding(*other), options, plan, on_progress, on_status);
+                return score_plan_unwatched(roster, run.with_decoding(*other), options, plan, on_progress, on_status);
             }
             // Fall back to FFmpeg; if timestamps repeat, remember so later passes also use FFmpeg.
             const std::pair videos(run.source.path, run.distorted.path);
@@ -372,30 +372,14 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
     return execute_gpu_run(run, options, plan, on_progress, on_status);
 }
 
-// All metric keys scored by this pass, including `beside`, `vship`, and `structural` metrics.
-std::vector<std::string> pass_keys(const GpuPlan& plan) {
-    std::vector<std::string> keys = plan_keys(plan);
-    for (const std::string& key : plan.beside) {
-        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
-            keys.push_back(key);
-        }
-    }
-    if (plan.vship) {
-        keys.insert(keys.end(), plan.vship->keys.begin(), plan.vship->keys.end());
-    }
-    append(keys, structural_keys(plan));
-    return keys;
-}
-
 // Metrics that may run on the Vulkan GPU alongside CPU metrics (CIEDE2000, CAMBI, MS-SSIM, VMAF YUV U/V).
 std::vector<std::string> extra_gpu_metrics(const GpuPlan& plan) {
-    return may_run_on_gpu(pass_keys(plan), plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
+    return may_run_on_gpu(PassRoster(plan).all, plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
 }
 
 // Whether to split the pass when the PC's memory runs short. Metrics on the CPU take the PC's memory for their
 // frames and threads, and Vship's are first taken out by score_on_gpu(): both always split.
-bool split_frees_ram(const GpuPlan& plan, double fps) {
-    const std::vector<std::string> keys = pass_keys(plan);
+bool split_frees_ram(const GpuPlan& plan, const std::vector<std::string>& keys, double fps) {
     const std::vector<std::string> cpu_route_on_gpu =
         plan.cpu.gpu ? gpu_metrics_of(keys, cambi_options(plan.cpu.cambi, plan.width, plan.height, plan.bit_depth),
                                       plan.cpu.kept_on_cpu)
@@ -485,12 +469,13 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
 // Runs score_plan_unwatched() under MemoryWatch.
 ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                         const ProgressCallback& on_progress, const StatusCallback& on_status) {
+    const PassRoster roster(plan);
     return score_watched(
-        run, pass_keys(plan), pass_gpu_memory(plan), on_progress, on_status,
+        run, roster.all, pass_gpu_memory(plan), on_progress, on_status,
         [&](const RunFrames& watched, const ProgressCallback& progress) {
-            return score_plan_unwatched(watched, options, plan, progress, on_status);
+            return score_plan_unwatched(roster, watched, options, plan, progress, on_status);
         },
-        split_frees_ram(plan, run.distorted.fps));
+        split_frees_ram(plan, roster.all, run.distorted.fps));
 }
 
 }  // namespace run_parts
@@ -764,21 +749,13 @@ template <typename RunPass>
 ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan, const std::string& primary_label,
                                       const std::string& retry_label, const StatusCallback& on_status,
                                       RunPass&& run_pass) {
-    GpuPlan alone = plan;
-    alone.vship.reset();
-    alone.structural.clear();
-    const bool has_vship = plan.vship && run.vship != nullptr && !run.vship->refused();
-    const bool has_structural =
-        !plan.structural.empty() && run.structural != nullptr && !run.structural->refused();
-    if (!has_vship && !has_structural) {
-        return run_pass(alone);
+    if (!plan.vship && plan.structural.empty()) {
+        return run_pass(plan);
     }
     GpuPlan active = plan;
-    if (!has_vship) {
-        active.vship.reset();
-    }
-    if (!has_structural) {
-        active.structural.clear();
+    retain_sides(active, run.vship && !run.vship->refused(), run.structural && !run.structural->refused());
+    if (!active.vship && active.structural.empty()) {
+        return run_pass(active);
     }
     try {
         return run_pass(active);
@@ -787,12 +764,7 @@ ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan,
         if (run.cancel.cancelled() || (ends_the_run(error) && !memory)) {
             throw;
         }
-        std::vector<std::string> side_keys;
-        if (active.vship) {
-            side_keys.insert(side_keys.end(), active.vship->keys.begin(), active.vship->keys.end());
-        }
-        append(side_keys, structural_keys(active));
-        const std::string sides = metric_labels(side_keys, " and ");
+        const std::string sides = metric_labels(PassRoster(active).sides, " and ");
         const std::string failed = primary_label + " with " + sides + " beside it failed (" +
                                    std::string(without_full_stop(error.what())) + ")";
         logger.warning(failed + "; the pass is made again without " + sides);
@@ -807,7 +779,8 @@ ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan,
                        .restart = memory ? Restart::low_memory : Restart::gpu_error});
         }
     }
-    return run_pass(alone);
+    retain_sides(active, false, false);
+    return run_pass(active);
 }
 
 }  // namespace

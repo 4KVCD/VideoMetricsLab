@@ -1,3 +1,4 @@
+#include "vml/pass_sampling.h"
 #include "job_run.h"
 
 #include <algorithm>
@@ -119,7 +120,7 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
         job.gpu_answers.vship_beside && (parallel || job.gpu_answers.shares_when_serial);
     // With frames skipped, XPSNR and the lane's other metrics with it score more frames than VMAF's pass does.
     const bool share_engine =
-        job.share_decode && (job.options.n_subsample == 1 || !contains(job.metric_keys, "xpsnr"));
+        job.share_decode && !PassSampling(job.metric_keys, job.options.n_subsample).changes_lane_step();
     std::vector<MetricTask> tasks =
         merge_shared_passes(arrange_gpu_tasks(job.tasks, gpu_metrics_together, width, height, job.source_info.fps, deep),
                          can_share_vship, cvvdp_joins, width, height, deep, share_engine, depth, share_structural);
@@ -366,12 +367,9 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
                 options.set_metric_enabled(key, true);  // Enable implicitly planned plane metrics.
             }
         }
-        if (contains(plan_[task].metric_keys, "xpsnr")) {
-            options.ssim_step = options.n_subsample;
-        }
-        if (!plan_[task].on_gpu() && contains(plan_[task].metric_keys, "xpsnr")) {
-            options.n_subsample = 1;
-        }
+        const PassSampling sampling(plan_[task].metric_keys, options.n_subsample);
+        if (sampling.xpsnr) options.ssim_step = sampling.output_step("ssim");
+        options.n_subsample = sampling.lane_step(plan_[task].on_gpu());
         options.vship_beside = plan_[task].vship_beside;
         options.cvvdp_beside = job_.cvvdp;
         options.structural_beside = plan_[task].structural_beside;

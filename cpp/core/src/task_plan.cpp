@@ -1,3 +1,4 @@
+#include "vml/pass_sampling.h"
 #include "vml/task_plan.h"
 
 #include <algorithm>
@@ -551,7 +552,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     if (gpu.metric_keys.empty() && !vmaf_fell_back && contains(ffmpeg.metric_keys, "vmaf_hdr") &&
         (cpu_models.empty() || routes.vmaf_features_on_vulkan(ffmpeg.metric_keys)) &&
         !engines.metric_keys.empty() && inputs.share_decode &&
-        (inputs.options.n_subsample == 1 || !contains(engines.metric_keys, "xpsnr"))) {
+        !PassSampling(engines.metric_keys, inputs.options.n_subsample).changes_lane_step()) {
         std::vector<std::string> merged;
         for (const std::string& key : keys) {
             if (contains(ffmpeg.metric_keys, key) || contains(engines.metric_keys, key)) {
@@ -614,7 +615,7 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     // XPSNR scores every frame, and with it its whole pass: one that skips frames for the others hosts none of them.
     // GPU VMAF's pass skips frames for each metric by itself.
     const auto scores_every_frame = [&inputs](const MetricTask& task) {
-        return inputs.options.n_subsample > 1 && contains(task.metric_keys, "xpsnr");
+        return PassSampling(task.metric_keys, inputs.options.n_subsample).changes_lane_step();
     };
     if (!gpu.metric_keys.empty()) {
         gpu.hosts_side_scorers = inputs.share_side_scorers && (vship_fits || !engines.metric_keys.empty() || structural_fits);

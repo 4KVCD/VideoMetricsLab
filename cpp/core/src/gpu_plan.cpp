@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <string>
 
+#include "vml/metrics.h"
 #include "vml/append.h"
 #include "vml/chroma_vmaf.h"
 
@@ -111,6 +112,22 @@ std::vector<std::string> structural_keys(const GpuPlan& plan) {
         append(keys, part.keys);
     }
     return keys;
+}
+
+void retain_sides(GpuPlan& plan, bool vship, bool structural) {
+    if (!vship) plan.vship.reset();
+    if (!structural) plan.structural.clear();
+}
+
+PassRoster::PassRoster(const GpuPlan& plan) : primary(plan_keys(plan)), all(primary) {
+    if (plan.vship) sides = plan.vship->keys;
+    append(sides, structural_keys(plan));
+    for (const auto* group : {&plan.beside, &std::as_const(sides)}) {
+        for (const auto& key : *group) {
+            if (std::ranges::find(all, key) == all.end()) all.push_back(key);
+        }
+    }
+    temporal = std::ranges::any_of(all, needs_every_frame);
 }
 
 nlohmann::json plan_json(const GpuPlan& plan) {
