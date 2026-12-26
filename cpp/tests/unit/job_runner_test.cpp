@@ -508,8 +508,11 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
             append(withdrawn, scores.keys());
             EXPECT_EQ(scores.frame("vmaf")->frame, (std::vector<int>{0, 1}));
         };
+        std::atomic<bool> restored = false;
         std::promise<void> vmaf_shown;
-        events.result_updated = [&vmaf_shown, shown = false](std::size_t, const ComparisonResult&) mutable {
+        events.result_updated = [&vmaf_shown, &restored, shown = false](std::size_t, const ComparisonResult& result) mutable {
+            const auto* score = result.metric_results.frame("vmaf");
+            if (score && score->frame == std::vector<int>{5, 6}) restored = true;
             if (!std::exchange(shown, true)) {
                 vmaf_shown.set_value();
             }
@@ -554,6 +557,7 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
             false, gpu_pass_capacity, cancel);
         const bool again = which != Case::checked && which != Case::cancelled;
         EXPECT_EQ(vmaf_runs, again ? 2 : 1);
+        EXPECT_EQ(restored.load(), which == Case::saved_before);
         EXPECT_EQ(withdrawn, which == Case::checked ? std::vector<std::string>{} : std::vector<std::string>{"vmaf"});
         EXPECT_EQ(reported.cancelled, which == Case::cancelled ? 1 : 0);
         EXPECT_EQ(reported.finished.size(), which == Case::cancelled ? 0u : 1u);

@@ -67,6 +67,7 @@ Because runs snapshot row options at start, editing a row mid-run affects only t
 
 1. The scheduler reserves work from requested keys. `PassSampling` keeps a full-rate input requirement distinct from each metric's exported samples. A CPU XPSNR lane needs every picture even when SSIM retains a longer interval.
 2. Before each attempt, `retain_sides` removes refused participants. `PassRoster` snapshots the remaining keys for memory accounting and decoding. A transport retry keeps the roster. Removing a side scorer starts a different attempt.
+3. A worker's frame count and column names must describe the complete binary file. `ScorePayload` validates names, exact-column membership and remaining bytes before allocating score vectors.
 
 ### Adding a metric
 
