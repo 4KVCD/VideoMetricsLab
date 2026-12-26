@@ -41,29 +41,22 @@ void MainWindow::on_browse_source() {
 void MainWindow::choose_source(const std::filesystem::path& path) {
     // Probes `path` asynchronously as the new reference (cancelling any prior probe).
     drop_opening_list_unless(path);
-    stop_reading_reference();
+    waits_->drop();
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
-    const auto read = std::make_shared<ReferenceRead>(ReferenceRead{.path = path});
-    reference_read_ = read;
-    read->batch =
-        start_read({text_of(path)}, StreamScan::every_codec,
-                   {.probed = [this, read](const Probed& probed) { on_source_probed(read, probed); },
-                    .lane_probed = [this, read] { on_source_lane_probed(read); },
-                    .rate_estimated =
-                        [this, read](const RateEstimated& estimated) {
-                            if (read == reference_read_) {
-                                on_rate_estimated(estimated);
-                            }
-                        }});
+    reference_reads_.replace(
+        path,
+        [&](ReadAnswers answers) { return start_read({text_of(path)}, StreamScan::every_codec, std::move(answers)); },
+        [this](std::optional<int> batch) { cancel_read(batch); },
+        {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
+         .lane_probed = [this] { on_source_lane_probed(); },
+         .rate_estimated = [this](const RateEstimated& rate) { on_rate_estimated(rate); }},
+        [this] { on_lane_probed(); });
 }
 
 void MainWindow::stop_reading_reference() {
     waits_->drop();
-    if (reference_read_) {
-        cancel_read(reference_read_->batch);  // Also cancels any trailing bitrate estimation.
-        reference_read_.reset();
-    }
+    reference_reads_.cancel([this](std::optional<int> batch) { cancel_read(batch); });
 }
 
 void MainWindow::drop_opening_list_unless(const std::filesystem::path& reference) {
@@ -95,7 +88,7 @@ bool MainWindow::on_source_path_entered(bool asked) {
         source_edit_->setText(shown);
         return true;
     }
-    if (reading_reference() && same_path(path_of(text), reference_read_->path)) {
+    if (reading_reference() && same_path(path_of(text), reference_reads_.current()->path)) {
         return true;  // Already probing (editingFinished fires on both Enter and focus-out).
     }
     const std::filesystem::path path = path_of(text);
@@ -176,11 +169,7 @@ void MainWindow::remember_video_dir(const QString& kind, const std::filesystem::
     }
 }
 
-void MainWindow::on_source_probed(const std::shared_ptr<ReferenceRead>& read, const Probed& probed) {
-    if (read != reference_read_) {
-        return;
-    }
-    read->read = true;
+void MainWindow::on_source_probed(const std::filesystem::path& path, const Probed& probed) {
     if (!probed.info) {
         source_edit_->setText(shown_source_path());
         show_source_label();
@@ -192,7 +181,7 @@ void MainWindow::on_source_probed(const std::shared_ptr<ReferenceRead>& read, co
     }
     // Apply comparison-list or Settings film-grain preference if the reference has selectable grain.
     VideoInfo reference = *probed.info;
-    const std::optional<bool> held = opening_list_ && same_path(read->path, opening_list_->list.reference)
+    const std::optional<bool> held = opening_list_ && same_path(path, opening_list_->list.reference)
                                          ? opening_list_->list.reference_film_grain
                                          : std::nullopt;
     const std::optional<bool> with = film_grain_choice_on_read(held, std::nullopt, settings_.film_grain_default);
@@ -365,12 +354,7 @@ void MainWindow::end_reading() {
     }
 }
 
-void MainWindow::on_source_lane_probed(const std::shared_ptr<ReferenceRead>& read) {
-    if (read != reference_read_) {
-        on_lane_probed();  // Superseded probe may still be the last active read batch.
-        return;
-    }
-    read->read = true;
+void MainWindow::on_source_lane_probed() {
     remembered_->changed();  // Persist now that probing finished.
     add_listed_variants();
     if (!run_active_) {

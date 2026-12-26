@@ -172,7 +172,7 @@ protected:
             window_->run_->cancel();
         }
         EXPECT_TRUE(QTest::qWaitFor([] { return window_->run_ == nullptr; }));  // its end told, its threads joined
-        window_->read_batches_.clear();
+        window_->read_batches_.batches_.clear();
         window_->remove_all_rows();
         window_->rows_.clear_reference();
         // What else the window keeps for the next test: a path typed, which its click would read, and a lookup of
@@ -250,7 +250,7 @@ protected:
     // it: start_fake_read), asking for PSNR
     // alone (no GPU check to wait for).
     static int add_unread_row(const char* path, int batch) {
-        window_->read_batches_[batch].unread.insert(QString::fromUtf8(path));
+        if (batch >= 0) window_->read_batches_.batches_.at(batch).unread.insert(QString::fromUtf8(path));
         const int row = window_->add_table_row(path);
         window_->set_row_status(row, RowState::reading);
         RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
@@ -268,10 +268,15 @@ protected:
     // A read of videos under way, as start_read lists one: its answers are
     // the test's to give, through what the window makes of them.
     static ReadAnswers start_fake_read(int& batch) {
-        batch = window_->next_read_batch_++;
-        window_->read_batches_[batch].reads = test_session().videos().read({}, ReadRules{});
-        return window_->batch_answers(batch, {.probed = [](const Probed& probed) { window_->on_probed(probed); },
-                                              .lane_probed = [] { window_->on_lane_probed(); }});
+        ReadAnswers callbacks;
+        batch = window_->read_batches_.start({},
+            {.probed = [](const Probed& probed) { window_->on_probed(probed); },
+             .lane_probed = [] { window_->on_lane_probed(); }},
+            window_->read_progress(), [&](ReadAnswers answers) {
+                callbacks = std::move(answers);
+                return test_session().videos().read({}, ReadRules{});
+            });
+        return callbacks;
     }
     // The reference read again: every unscored row's state is reset, the
     // rows still being read included.
@@ -330,7 +335,6 @@ protected:
         window_->rows_.set_reference(reference);
         window_->settings_.align_by_content = true;
         const int row = add_unread_row(path, -1);
-        window_->read_batches_.erase(-1);
         RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
         RowAlignment alignment;
         alignment.state = state;
@@ -408,7 +412,6 @@ protected:
     // A test video of the reference's length, read, asking for PSNR alone.
     static int add_psnr_row(const char* path) {
         const int row = add_unread_row(path, -1);
-        window_->read_batches_.erase(-1);
         VideoInfo info = *window_->rows_.reference();
         info.path = path;
         window_->set_row_info(row, info);

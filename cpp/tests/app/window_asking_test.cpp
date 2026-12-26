@@ -71,7 +71,7 @@ protected:
         EXPECT_TRUE(run_ends_once_cancelled());
         window_->fake_run_ = FakeRun::none;
         window_->settings_.film_grain_default = "ask";
-        window_->read_batches_.clear();
+        window_->read_batches_.batches_.clear();
         window_->remove_all_rows();
         window_->set_reference(std::nullopt, MainWindow::ReferenceFrom::start_over);
         window_->dialogs_ = dialogs_;
@@ -160,17 +160,23 @@ protected:
         reference_read(start_reading_reference(path), path);
     }
     // A reference's read, its answers the test's: begun (which one it is), and ended.
-    static std::shared_ptr<MainWindow::ReferenceRead> start_reading_reference(const std::filesystem::path& path) {
-        window_->reference_read_ = std::make_shared<MainWindow::ReferenceRead>(MainWindow::ReferenceRead{.path = path});
-        window_->show_reading("Reading reference video...");
-        return window_->reference_read_;
-    }
-    static void end_other_reads() { window_->read_batches_.clear(); }
+    static void end_other_reads() { window_->read_batches_.batches_.clear(); }
     static QString status() { return window_->status_label_->full_text(); }
-    static void reference_read(const std::shared_ptr<MainWindow::ReferenceRead>& reading,
-                               const std::filesystem::path& path) {
-        window_->on_source_probed(reading, Probed{QString::fromStdString(path.string()), video(path), {}});
-        window_->on_source_lane_probed(reading);
+    static ReadAnswers start_reading_reference(const std::filesystem::path& path) {
+        ReadAnswers callbacks;
+        window_->reference_reads_.replace(path, [&](ReadAnswers answers) {
+            callbacks = std::move(answers);
+            return 0;
+        }, [](std::optional<int>) {},
+        {.probed = [path](const Probed& probed) { window_->on_source_probed(path, probed); },
+         .lane_probed = [] { window_->on_source_lane_probed(); }},
+        [] { window_->on_lane_probed(); });
+        window_->show_reading("Reading reference video...");
+        return callbacks;
+    }
+    static void reference_read(const ReadAnswers& reading, const std::filesystem::path& path) {
+        reading.probed(Probed{QString::fromStdString(path.string()), video(path), {}});
+        reading.lane_probed();
         settle();
     }
     static void start_run() {
@@ -323,6 +329,49 @@ protected:
 // Video Compare lists the table's videos, in its order, whoever adds, moves or
 // removes them: a comparison file's variants, added once its videos are read,
 // stayed missing while the tab was open.
+TEST(ReadBatches, RefusedBatchRollsBackAndFinishedCallbacksAreRetired) {
+    ReadBatches batches;
+    ReadAnswers stale;
+    auto launch = [&](ReadAnswers callbacks) -> std::shared_ptr<VideoReads> {
+        stale = std::move(callbacks);
+        throw std::runtime_error("no worker");
+    };
+    int progressed = 0;
+    EXPECT_THROW(batches.start({"video"}, {}, [&] { ++progressed; }, launch), std::runtime_error);
+    EXPECT_TRUE(batches.empty());
+    EXPECT_FALSE(batches.pending("video"));
+    stale.lane_probed();
+    stale.finished();
+    EXPECT_EQ(progressed, 0);
+}
+
+TEST(ReferenceReads, LateResultsCannotClaimAReselectedPath) {
+    ReferenceReads reads;
+    ReadAnswers old, current;
+    int pictures = 0, rates = 0, retired = 0, finished = 0;
+    const ReadAnswers handlers{.probed = [&](const Probed&) { ++pictures; },
+                               .lane_probed = [&] { ++finished; },
+                               .rate_estimated = [&](const RateEstimated&) { ++rates; }};
+    const auto stop = [&](std::optional<int> batch) {
+        EXPECT_EQ(batch, 7);
+        old.probed({});
+        old.lane_probed();
+    };
+    reads.replace("a", [&](ReadAnswers a) { old = std::move(a); return 7; }, stop, handlers, [&] { ++retired; });
+    reads.replace("a", [&](ReadAnswers a) { current = std::move(a); return 8; }, stop, handlers, [&] { ++retired; });
+    old.rate_estimated({});
+    EXPECT_TRUE(reads.reading());
+    current.probed({});
+    current.lane_probed();
+    current.rate_estimated({});
+    current.lane_probed();
+    EXPECT_EQ(pictures, 1);
+    EXPECT_EQ(rates, 1);
+    EXPECT_EQ(retired, 1);
+    EXPECT_EQ(finished, 1);
+    EXPECT_FALSE(reads.reading());
+}
+
 TEST_F(WindowAskingTest, VideoCompareFollowsTheListHoweverItChanges) {
     add_row("C:/clips/a.mkv");
     score_on_another_display(0);

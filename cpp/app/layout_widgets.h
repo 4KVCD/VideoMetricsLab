@@ -17,6 +17,7 @@ class ScrollingPage : public QScrollArea {
 
 public:
     explicit ScrollingPage(QWidget* page);
+    ~ScrollingPage() override;
 
 private:
     void show_focus(QWidget* old, QWidget* now);

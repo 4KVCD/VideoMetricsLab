@@ -223,7 +223,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .rows = rows_,
         .reference_text =
             [this] {
-                return reading_reference() ? platform::path_text(reference_read_->path)
+                return reading_reference() ? platform::path_text(reference_reads_.current()->path)
                                            : shown_source_path().toStdString();
             },
         .reference_reading = [this] { return reading_reference(); },

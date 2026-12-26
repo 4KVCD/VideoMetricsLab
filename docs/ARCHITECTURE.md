@@ -104,6 +104,8 @@ User data lives in `~/.videometricslab/` (or `VML_HOME`). Backward compatibility
 
 ---
 
+The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. `ReferenceReads` retires the previous ticket before cancellation and checks each completion against the current ticket even when the selected path has not changed. The FFmpeg playback timeline takes monotonic time as an input so pause, reverse seeks, starvation and end of input can be replayed without a timer or GPU.
+
 ## The window's interface
 
 The desktop UI uses **VML Modern** (`app/theme.h`, `theme.cpp`, `theme_colours.cpp`, `style_sheet.cpp`, `modern_style.cpp`), built on Qt Fusion with a theme-generated palette and application stylesheet. (Legacy VML Classic was retired in #249.)

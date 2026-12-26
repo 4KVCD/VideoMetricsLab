@@ -3,6 +3,8 @@
 // and result tabs (ResultTabs). Implementation is split across main_window*.cpp.
 #pragma once
 
+#include "reference_reads.h"
+
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
@@ -299,15 +301,12 @@ private:
     bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
-    // Tracks the active asynchronous probe of the selected reference video.
-    struct ReferenceRead {
-        std::filesystem::path path;
-        std::optional<int> batch = std::nullopt;
-        bool read = false;  // True once probe details arrived (bitrate estimation may still run).
-    };
-    bool reading_reference() const { return reference_read_ && !reference_read_->read; }
-    bool awaiting_reference() const { return reference_read_ && reading_videos(reference_read_->batch); }
-    void on_source_probed(const std::shared_ptr<ReferenceRead>& read, const Probed& probed);
+    bool reading_reference() const { return reference_reads_.reading(); }
+    bool awaiting_reference() const {
+        const auto& current = reference_reads_.current();
+        return current && reading_videos(current->batch);
+    }
+    void on_source_probed(const std::filesystem::path& path, const Probed& probed);
     void forget_recalculations_unless(const std::filesystem::path& reference);
     enum class ReferenceFrom { its_read, run_file, start_over };
     // Single entry point for changing the active reference (cancels any prior probe and updates rows).
@@ -339,7 +338,7 @@ private:
     ReadRules read_rules(StreamScan scan) const;
     void start_media_probe(const std::vector<std::filesystem::path>& paths);
     int start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers);
-    ReadAnswers batch_answers(int batch, ReadAnswers answers);
+    std::function<void()> read_progress();
     bool reading_videos() const;
     bool reading_videos(std::optional<int> batch) const;
     void cancel_read(std::optional<int> batch);
@@ -348,7 +347,7 @@ private:
     void on_lane_probed();
     void detect_bars_ahead();
     void on_rate_estimated(const RateEstimated& estimated);
-    void on_source_lane_probed(const std::shared_ptr<ReferenceRead>& read);
+    void on_source_lane_probed();
     void set_row_bitrate(int row, const VideoInfo& info);
     void ask_new_frame_rates();
     // Refreshes the duration-mismatch/alignment footer note and row marks (`whole = false` updates progress text only).
@@ -583,15 +582,9 @@ private:
     RowsModel rows_;
     std::unique_ptr<RememberedVideos> remembered_;
     // Active video probe batches; once `lane_taken` is true, only non-blocking bitrate sampling remains.
-    struct ReadBatch {
-        std::shared_ptr<VideoReads> reads;
-        bool lane_taken = false;
-        std::set<QString> unread;
-    };
-    std::map<int, ReadBatch> read_batches_;
-    int next_read_batch_ = 0;
+    ReadBatches read_batches_;
     std::vector<std::filesystem::path> probed_lookups_;
-    std::shared_ptr<ReferenceRead> reference_read_;
+    ReferenceReads reference_reads_;
     // Deferred comparison-list state waiting for probes to finish before adding variants (add_listed_variants).
     struct OpeningList {
         ComparisonList list;
