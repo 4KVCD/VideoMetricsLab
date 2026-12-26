@@ -23,6 +23,29 @@ namespace vml {
 
 using namespace ffprobe_parts;
 
+namespace {
+
+// The count written as text under `key`, if it is a number above 0.
+std::optional<long long> count_in(const Json& holder, const char* key) {
+    const Json* value = member(holder, key);
+    const std::optional<long long> count = value != nullptr && value->is_string()
+                                               ? python_int(value->get_ref<const std::string&>())
+                                               : std::nullopt;
+    return count && *count > 0 ? count : std::nullopt;
+}
+
+// The count a muxer wrote into the stream's tags (mkvmerge).
+std::optional<long long> tagged_count(const Json& stream) {
+    const Json* tags = member(stream, "tags");
+    if (tags == nullptr) {
+        return std::nullopt;
+    }
+    const std::optional<long long> count = count_in(*tags, "NUMBER_OF_FRAMES");
+    return count ? count : count_in(*tags, "NUMBER_OF_FRAMES-eng");
+}
+
+}  // namespace
+
 std::optional<long long> stated_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
                                             const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
@@ -34,25 +57,9 @@ std::optional<long long> stated_frame_count(const std::filesystem::path& path, c
     if (streams == nullptr || streams->empty()) {
         return std::nullopt;
     }
-    const auto count_in = [](const Json& holder, const char* key) -> std::optional<long long> {
-        const Json* value = member(holder, key);
-        return value != nullptr && value->is_string() ? python_int(value->get_ref<const std::string&>())
-                                                      : std::optional<long long>();
-    };
     const Json& stream = streams->at(0);
-    if (const std::optional<long long> count = count_in(stream, "nb_frames"); count && *count > 0) {
-        return count;
-    }
-    const Json* tags = member(stream, "tags");
-    if (tags == nullptr) {
-        return std::nullopt;
-    }
-    for (const char* key : {"NUMBER_OF_FRAMES", "NUMBER_OF_FRAMES-eng"}) {
-        if (const std::optional<long long> count = count_in(*tags, key); count && *count > 0) {
-            return count;
-        }
-    }
-    return std::nullopt;
+    const std::optional<long long> count = count_in(stream, "nb_frames");
+    return count ? count : tagged_count(stream);
 }
 
 long long count_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
@@ -211,40 +218,23 @@ std::optional<long long> trusted_frame_count_in(std::string_view probe_json) {
     if (streams == nullptr || streams->empty()) {
         return std::nullopt;
     }
-    const auto count_in = [](const Json& holder, const char* key) -> std::optional<long long> {
-        const Json* value = member(holder, key);
-        return value != nullptr && value->is_string() ? python_int(value->get_ref<const std::string&>())
-                                                      : std::optional<long long>();
-    };
     const Json& stream = streams->at(0);
     const Json* format = member(probe, "format");
     // Trust nb_frames only for MP4/MOV (AVI counts null VFR gap frames); for
     // other containers, fall back to NUMBER_OF_FRAMES unless Lavf-written (stale copy risk).
     const bool mp4 = format != nullptr && string_member(*format, "format_name").find("mov") != std::string::npos;
-    std::optional<long long> stated = mp4 ? count_in(stream, "nb_frames") : std::nullopt;
-    if (!stated || *stated <= 0) {
-        stated.reset();
-        // FFmpeg copies a stream's tags into what it writes as they were
-        const Json* format_tags = format != nullptr ? member(*format, "tags") : nullptr;
-        if (format_tags != nullptr) {
-            for (const char* key : {"encoder", "ENCODER"}) {
-                const Json* encoder = member(*format_tags, key);
-                if (encoder != nullptr && encoder->is_string() &&
-                    encoder->get_ref<const std::string&>().starts_with("Lavf")) {
-                    return std::nullopt;
-                }
-            }
-        }
-        if (const Json* tags = member(stream, "tags")) {
-            for (const char* key : {"NUMBER_OF_FRAMES", "NUMBER_OF_FRAMES-eng"}) {
-                if (const std::optional<long long> count = count_in(*tags, key); count && *count > 0) {
-                    stated = count;
-                    break;
-                }
+    if (const std::optional<long long> stated = mp4 ? count_in(stream, "nb_frames") : std::nullopt) {
+        return stated;
+    }
+    // FFmpeg copies a stream's tags into what it writes as they were
+    if (const Json* format_tags = format != nullptr ? member(*format, "tags") : nullptr) {
+        for (const char* key : {"encoder", "ENCODER"}) {
+            if (string_member(*format_tags, key).starts_with("Lavf")) {
+                return std::nullopt;
             }
         }
     }
-    return stated;
+    return tagged_count(stream);
 }
 
 std::optional<long long> trusted_frame_count(const std::filesystem::path& path, const std::string& ffprobe,

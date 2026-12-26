@@ -584,15 +584,6 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
             continue;
         }
         const QString name = QFileInfo(*videos_->text(row, col_path)).completeBaseName();
-        const auto row_area = [this, video = std::weak_ptr<RowData>(row_data)] {
-            const std::shared_ptr<RowData> held = video.lock();
-            const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
-            if (!at) {
-                return QRect();
-            }
-            const QRect cell = videos_->cell_rect(*at, col_check);
-            return QRect(0, cell.top(), videos_->table().viewport()->width(), cell.height());
-        };
         const std::optional<ComparedRange> anyway =
             common_length_range(alignment->found->alignment, *rows_.reference(), *row_data->video_info);
         std::optional<Callout::Action> action;
@@ -613,7 +604,7 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
             text += " " + app::tr("Uncheck it to calculate the others.");
         }
         call_out(run_button_, app::tr("{name} may not line up with the reference", {{"name", name}}), text,
-                 std::move(action), {{videos_->table().viewport(), row_area}});
+                 std::move(action), {outlined_row(row_data)});
         return true;
     }
     return false;

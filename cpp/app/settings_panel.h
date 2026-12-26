@@ -371,6 +371,12 @@ private:
     void apply_global_changes(const Settings& before);
     // Opens a folder picker for `edit` (`programs` preserves symlink paths for FFmpeg).
     void pick_directory(const QString& title, QLineEdit* edit, bool programs = false);
+    // A folder's text field `edit` with its Browse button, which asks `question`.
+    struct FolderRow {
+        QHBoxLayout* row;
+        QPushButton* browse;
+    };
+    FolderRow folder_row(QLineEdit* edit, const QString& if_blank, const QString& question, bool programs = false);
     void show_export_colors();
     void choose_export_color(QPushButton* button, const QString& title);
     void choose_custom_accent();

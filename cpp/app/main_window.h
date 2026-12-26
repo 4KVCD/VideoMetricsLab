@@ -519,6 +519,8 @@ private:
     void call_for_checks();
     void check_all_rows();
     void call_for_metrics(int row);
+    // Outlines the row of `video` in a callout, wherever it has moved to; nothing once it is gone.
+    Callout::Outlined outlined_row(const std::shared_ptr<RowData>& video);
     std::optional<std::vector<VmafJob>> plan_jobs(const std::vector<int>& rows,
                                                   std::vector<std::shared_ptr<RowData>>& job_rows);
     std::variant<VmafJob, QString> job_for(const RowData& row_data) const;

@@ -353,23 +353,25 @@ void MainWindow::check_all_rows() {
     }
 }
 
+Callout::Outlined MainWindow::outlined_row(const std::shared_ptr<RowData>& video) {
+    QWidget* const viewport = videos_->table().viewport();
+    return {viewport, [this, viewport, row = std::weak_ptr<RowData>(video)] {
+                const std::shared_ptr<RowData> held = row.lock();
+                const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
+                if (!at) {
+                    return QRect();
+                }
+                const QRect cell = videos_->cell_rect(*at, col_check);
+                return QRect(0, cell.top(), viewport->width(), cell.height());
+            }};
+}
+
 void MainWindow::call_for_metrics(int row) {
-    // Show a callout naming the row without metrics and outlining its current rect.
-    const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
     const QString name = QFileInfo(*videos_->text(row, col_path)).completeBaseName();
-    const auto row_area = [this, video = std::weak_ptr<RowData>(row_data)] {
-        const std::shared_ptr<RowData> held = video.lock();
-        const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
-        if (!at) {
-            return QRect();
-        }
-        const QRect cell = videos_->cell_rect(*at, col_check);
-        return QRect(0, cell.top(), videos_->table().viewport()->width(), cell.height());
-    };
     call_out(run_button_, app::tr("{name} has no metrics chosen", {{"name", name}}),
              app::tr("Choose its metrics, or uncheck it to calculate the others."),
              Callout::Action{app::tr("Add/remove metrics"), [this] { metrics_button_->click(); }},
-             {{videos_->table().viewport(), row_area}});
+             {outlined_row(rows_[static_cast<std::size_t>(row)])});
 }
 
 // Notify the user when all checked rows are already scored and add them to the graph.

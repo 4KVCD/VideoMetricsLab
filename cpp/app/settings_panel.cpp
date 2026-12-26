@@ -167,6 +167,13 @@ bool same_folder(const std::string& one, const std::string& other) {
     return one == other || typed_folder(QString::fromStdString(one)) == typed_folder(QString::fromStdString(other));
 }
 
+// Shows `folder` in the system's file manager, made first if it is not there yet.
+void open_folder(const std::filesystem::path& folder) {
+    std::error_code ignored;
+    std::filesystem::create_directories(folder, ignored);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(app::text_of(folder)));
+}
+
 }  // namespace
 
 SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const Dialogs& dialogs, Host& host,
@@ -249,20 +256,12 @@ QGroupBox* SettingsPanel::build_ffmpeg_box() {
     auto* tools_box = new QGroupBox("FFmpeg");
     auto* tools_form = new QFormLayout(tools_box);
     ffmpeg_edit = new QLineEdit(text_of(settings_.ffmpeg_dir));
-    ffmpeg_edit->setPlaceholderText(app::tr("blank = search PATH"));
-    connect(ffmpeg_edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-    auto* browse_ffmpeg = new QPushButton(app::tr("Browse"));
-    connect(browse_ffmpeg, &QPushButton::clicked, this,
-            [this] {
-                pick_directory(app::with_program_names(app::tr("Select the folder containing ffmpeg.exe")), ffmpeg_edit,
-                               true);
-            });
-    auto* ffmpeg_row = new QHBoxLayout;
-    ffmpeg_row->addWidget(ffmpeg_edit, 1);
-    ffmpeg_row->addWidget(browse_ffmpeg);
-    tools_form->addRow(app::tr("FFmpeg folder:"), ffmpeg_row);
     ffmpeg_edit->setObjectName("ffmpegFolder");
-    run_locked_.insert(run_locked_.end(), {ffmpeg_edit, browse_ffmpeg});
+    const FolderRow ffmpeg =
+        folder_row(ffmpeg_edit, app::tr("blank = search PATH"),
+                   app::with_program_names(app::tr("Select the folder containing ffmpeg.exe")), true);
+    tools_form->addRow(app::tr("FFmpeg folder:"), ffmpeg.row);
+    run_locked_.insert(run_locked_.end(), {ffmpeg_edit, ffmpeg.browse});
     ffmpeg_status = new QLabel;
     tools_form->addRow("", ffmpeg_status);
     return tools_box;
@@ -272,15 +271,9 @@ QGroupBox* SettingsPanel::build_storage_box() {
     auto* storage_box = new QGroupBox(app::tr("Storage"));
     auto* storage_form = new QFormLayout(storage_box);
     export_edit = new QLineEdit(export_folder_in_use(settings_.export_dir));  // Resolved active export folder
-    export_edit->setPlaceholderText(app::tr("blank = Documents"));
-    connect(export_edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-    auto* browse_export = new QPushButton(app::tr("Browse"));
-    connect(browse_export, &QPushButton::clicked, this,
-            [this] { pick_directory(app::tr("Where should exports be written?"), export_edit); });
-    auto* export_row = new QHBoxLayout;
-    export_row->addWidget(export_edit, 1);
-    export_row->addWidget(browse_export);
-    storage_form->addRow(app::tr("Export folder:"), export_row);
+    const FolderRow exports =
+        folder_row(export_edit, app::tr("blank = Documents"), app::tr("Where should exports be written?"));
+    storage_form->addRow(app::tr("Export folder:"), exports.row);
 
     // Color theme and optional background/text overrides for exported PNG graphs.
     const QString colors_tip =
@@ -325,12 +318,7 @@ QGroupBox* SettingsPanel::build_storage_box() {
         app::tr("Records setup details, run steps, and full error messages for each session. "
                 "Include these files when reporting a bug."));
     auto* open_logs = new QPushButton(app::tr("Open"));
-    connect(open_logs, &QPushButton::clicked, this, [] {
-        const std::filesystem::path folder = app_log::log_dir();
-        std::error_code ignored;
-        std::filesystem::create_directories(folder, ignored);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(text_of(folder)));
-    });
+    connect(open_logs, &QPushButton::clicked, this, [] { open_folder(app_log::log_dir()); });
     export_log_button = new QPushButton(app::tr("Export log"));
     export_log_button->setToolTip(
         app::tr("Saves all log files into a single ZIP archive for bug reports."));
@@ -560,25 +548,14 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     auto* saved_box = new QGroupBox(app::tr("Saved results"));
     auto* saved_form = new QFormLayout(saved_box);
     cache_edit = new QLineEdit(text_of(settings_.cache_dir));
-    cache_edit->setPlaceholderText(app::tr("blank = shared user-profile folder"));
-    connect(cache_edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-    auto* browse_cache = new QPushButton(app::tr("Browse"));
-    connect(browse_cache, &QPushButton::clicked, this,
-            [this] { pick_directory(app::tr("Where should saved results be kept?"), cache_edit); });
-    auto* open_cache = new QPushButton(app::tr("Open"));
-    connect(open_cache, &QPushButton::clicked, this, [this] {
-        const std::filesystem::path folder = cache_folder();
-        std::error_code ignored;
-        std::filesystem::create_directories(folder, ignored);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(text_of(folder)));
-    });
-    auto* cache_row = new QHBoxLayout;
-    cache_row->addWidget(cache_edit, 1);
-    cache_row->addWidget(browse_cache);
-    cache_row->addWidget(open_cache);
-    saved_form->addRow(app::tr("Folder:"), cache_row);
     cache_edit->setObjectName("savedResultsFolder");
-    run_locked_.insert(run_locked_.end(), {cache_edit, browse_cache});
+    const FolderRow cache = folder_row(cache_edit, app::tr("blank = shared user-profile folder"),
+                                       app::tr("Where should saved results be kept?"));
+    auto* open_cache = new QPushButton(app::tr("Open"));
+    connect(open_cache, &QPushButton::clicked, this, [this] { open_folder(cache_folder()); });
+    cache.row->addWidget(open_cache);
+    saved_form->addRow(app::tr("Folder:"), cache.row);
+    run_locked_.insert(run_locked_.end(), {cache_edit, cache.browse});
 
     cache_summary = new QLabel;
     cache_summary->setObjectName("savedResultsSummary");
@@ -1812,6 +1789,19 @@ void SettingsPanel::choose_export_color(QPushButton* button, const QString& titl
         (background ? settings_.export_graph_background : settings_.export_graph_text) =
             choice.outcome == ColorChoice::Outcome::reset ? std::string() : choice.color.name().toStdString();
     });
+}
+
+SettingsPanel::FolderRow SettingsPanel::folder_row(QLineEdit* edit, const QString& if_blank, const QString& question,
+                                                   bool programs) {
+    edit->setPlaceholderText(if_blank);
+    connect(edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
+    auto* browse = new QPushButton(app::tr("Browse"));
+    connect(browse, &QPushButton::clicked, this,
+            [this, question, edit, programs] { pick_directory(question, edit, programs); });
+    auto* row = new QHBoxLayout;
+    row->addWidget(edit, 1);
+    row->addWidget(browse);
+    return {row, browse};
 }
 
 void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit, bool programs) {
