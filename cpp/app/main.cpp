@@ -40,10 +40,10 @@
 #include "self_test.h"
 #include "theme.h"
 #include "widgets.h"
+#include "vml/backend_probes.h"
 #include "vml/app_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_share.h"
-#include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"  // the GPU probes' cancel
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/console.h"
@@ -52,7 +52,6 @@
 #include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
-#include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
 #include "vml/vship_run.h"
 

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "vml/app_log.h"
+#include "vml/backend_probes.h"
 #include "vml/colour.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
@@ -254,6 +255,12 @@ HdrModelTarget hdr_model_target(const std::filesystem::path& file) {
     } catch (const LibvmafError& error) {
         throw LibvmafError(platform::path_text(file.filename()) + ": " + error.what());
     }
+}
+
+std::optional<std::string> hdr_colour_error(const VideoInfo& source, const VideoInfo& test) {
+    const auto colours = hdr_colours(source, test);
+    if (const auto* reason = std::get_if<std::string>(&colours)) return *reason;
+    return std::nullopt;
 }
 
 std::variant<HdrColours, std::string> hdr_colours(VideoInfo source, VideoInfo distorted) {

@@ -11,19 +11,18 @@
 #include <tuple>
 
 #include "app_dialog.h"
+#include "vml/backend_probes.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
-#include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
-#include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
 #ifdef VML_NATIVE_PLAYBACK
 #include "ffmpeg_api.h"

@@ -51,7 +51,9 @@ class Verdicts(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         include = [root / layer / "include" for layer in ("core", "application", "platform")]
         for entry in ("app/main_window.h", "cli/main.cpp", "core/include/vml/task_plan.h",
-                      "core/include/vml/job_runner.h"):
+                      "core/include/vml/job_runner.h", "core/include/vml/backend_probes.h",
+                      "app/main.cpp", "app/self_test.cpp", "cli/devices.cpp",
+                      "application/src/metric_availability.cpp"):
             pending = [(root / entry, entry)]
             seen = set()
             while pending:

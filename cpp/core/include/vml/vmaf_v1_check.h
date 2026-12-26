@@ -5,8 +5,7 @@
 #include <string>
 #include <utility>
 
-#include "vml/backend_facts.h"
-#include "vml/cancel.h"
+#include "vml/backend_probes.h"
 #include "vml/vmaf_vulkan.h"
 
 namespace vml {
@@ -30,8 +29,6 @@ inline constexpr bool speed_checked_apart = false;
 // for SpEED when `speed_checked_apart` is true).
 V1Probe probe_v1();
 
-// Cached probe_v1() result, executed in an isolated child process when configured.
-V1Probe v1_available(const CancelToken& cancel);
 // True if v1_available() can return immediately from cache without blocking.
 bool v1_probe_ready();
 // Clears a transient failed V1Probe so the next call re-probes.

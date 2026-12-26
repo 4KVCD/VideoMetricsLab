@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "vml/backend_probes.h"
 #include "vml/platform/library.h"
 
 namespace vml {
@@ -137,9 +138,6 @@ std::filesystem::path libvmaf_folder();
 // Lazily loads and validates the bundled libvmaf-fast singleton (verifies ABI
 // compatibility with the headers). Throws LibvmafError on failure.
 const Libvmaf& libvmaf();
-
-// Returns the bundled libvmaf-fast release tag (e.g. "v1.5"), or "unknown".
-std::string libvmaf_fast_version();
 
 // Non-owning {feature_name, per_frame_values} pair for score prediction.
 using FeatureValues = std::pair<std::string, std::span<const double>>;

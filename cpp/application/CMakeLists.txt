@@ -21,6 +21,5 @@ add_library(vml_application STATIC
     src/write_queue.cpp
 )
 target_include_directories(vml_application PUBLIC include)
-target_link_libraries(vml_application PRIVATE vml_metric_abi)
 target_link_libraries(vml_application PUBLIC vml_core PRIVATE vml_compile_options)
 vml_precompile_headers(vml_application ${VML_STD_PCH_HEADERS} <nlohmann/json.hpp>)

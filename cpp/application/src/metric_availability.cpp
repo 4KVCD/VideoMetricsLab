@@ -1,9 +1,7 @@
+#include "vml/backend_probes.h"
 #include "vml/metric_availability.h"
 
-#include <variant>
-
 #include "vml/ffmpeg_run.h"
-#include "vml/vmaf_hdr.h"
 #include "vml/vship_run.h"
 
 namespace vml {
@@ -23,8 +21,7 @@ std::optional<MetricUnavailable> metric_unavailable(std::string_view key, const 
         // Check PQ colour tags before resolution-test rejection so SDR
         // resolution tests report the colour mismatch consistently.
         if (source != nullptr && test != nullptr) {
-            const std::variant<HdrColours, std::string> colours = hdr_colours(*source, *test);
-            if (const std::string* refusal = std::get_if<std::string>(&colours)) {
+            if (const auto refusal = hdr_colour_error(*source, *test)) {
                 return MetricUnavailable{Why::not_pq, *refusal};
             }
         }

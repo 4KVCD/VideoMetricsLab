@@ -9,8 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "vml/backend_facts.h"
-#include "vml/cancel.h"
+#include "vml/backend_probes.h"
 #include "vml/gpu_plan.h"
 
 namespace vml {
@@ -20,9 +19,6 @@ namespace vml {
 GpuModels gpu_models(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model,
                      bool compute_vmaf_v1 = false, const std::string& model_v1 = "");
 
-// Probes and caches the GPU VMAF backend (isolated child process when configured).
-// Cancelled probes throw Cancelled without caching.
-GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel, bool check_12_bit = false);
 // Returns true if a non-stale cached backend result is already available.
 bool gpu_vmaf_probe_ready();
 
