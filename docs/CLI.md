@@ -128,7 +128,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--gpu-decode auto\|nvidia\|intel\|amd` | Enable GPU decoding with automatic or specific vendor selection (macOS uses VideoToolbox). |
 | `--gpu NAME` | Select GPU by full or partial name (`"rtx 5090"`, `radeon`, `#2` for duplicates) or `auto` (prefers discrete). |
 | `--vvc-decoder gpu\|cpu` | Decode VVC on GPU (experimental) or CPU (VVdeC, default). |
-| `--threads N` | Thread count for libvmaf (default: automatic). |
+| `--threads N` | CPU threads for each metric calculated on the CPU (default: automatic). Decoding is not affected. |
 
 ### Outputs, batching & exports
 

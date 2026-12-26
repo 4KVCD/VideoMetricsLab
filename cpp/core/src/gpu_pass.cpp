@@ -274,7 +274,8 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     }
     std::optional<StructuralWork> structural;
     if (plan.structural) {
-        request.structural = &structural.emplace(StructuralWork{plan.structural->keys, plan.structural->on_gpu, {}});
+        request.structural = &structural.emplace(
+            StructuralWork{plan.structural->keys, plan.structural->on_gpu, plan.asked_threads, {}});
     }
     const PairScores scored = [&] {
         switch (pass_kind(plan)) {
@@ -611,6 +612,7 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     plan.width = width;
     plan.height = height;
     plan.bit_depth = depth;
+    plan.asked_threads = options.n_threads;
     plan.backend = PlanRoute::cpu;
     plan.cpu.threads = options.n_threads > 0 ? options.n_threads
                                              : automatic_cpu_threads(plan_keys(plan), environment.cores,

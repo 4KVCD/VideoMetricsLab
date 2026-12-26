@@ -265,15 +265,13 @@ TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
 #endif
 }
 
-// A model choice is open while a video shown asks for its VMAF, and the
-// threads while one asks for a metric of libvmaf's.
+// A model choice is open while a video shown asks for its VMAF.
 TEST(OptionsPanel, TheModelsFollowTheirVmafs) {
     OptionsPanel panel({});
     panel.show_options(VmafOptions{}, {VmafOptions{}});
     EXPECT_TRUE(panel.model_combo->isEnabled());
     EXPECT_FALSE(panel.model_v1_combo->isEnabled());
     EXPECT_FALSE(panel.model_hdr_combo->isEnabled());
-    EXPECT_TRUE(panel.threads_spin->isEnabled());
 
     VmafOptions v1;
     v1.set_metric_enabled("vmaf", false);
@@ -291,7 +289,6 @@ TEST(OptionsPanel, TheModelsFollowTheirVmafs) {
     cambi.set_metric_enabled("cambi", true);
     panel.show_options(cambi, {cambi});
     EXPECT_FALSE(panel.model_combo->isEnabled());
-    EXPECT_FALSE(panel.threads_spin->isEnabled());
 }
 
 // Delete preset is clicked twice (click_twice.h): the first arms it, its line

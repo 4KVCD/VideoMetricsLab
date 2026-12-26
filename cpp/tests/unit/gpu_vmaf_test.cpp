@@ -275,6 +275,7 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
     plan.width = 3840;
     plan.height = 1604;
     plan.bit_depth = 10;
+    plan.asked_threads = 6;
     plan.device = -1;
     plan.backend = PlanRoute::cuda;
     plan.beside = {"psnr", "vmaf_hdr"};
@@ -292,6 +293,7 @@ TEST(GpuVmaf, APlanIsReadAsItWasWritten) {
                              VMAF_COLOR_MATRIX_BT709}},
                 .model_file = "C:/\xC3\x84 models/hdr.json",  // UTF-8
                 .threads = 12,
+                .asked_threads = 6,
                 .gpu = 1,
                 .speed_on_cpu = true};
     plan.speed_on_cpu = true;

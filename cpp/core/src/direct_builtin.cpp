@@ -280,6 +280,15 @@ private:
 
 // ----------------------------------------------------------------- Public API
 
+namespace {
+
+// The CPU threads to score with: those the user set, else all `cores`.
+unsigned cpu_threads(const VmafOptions& options, unsigned cores) {
+    return options.n_threads > 0 ? std::min(static_cast<unsigned>(options.n_threads), cores) : cores;
+}
+
+}  // namespace
+
 InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
                               std::optional<unsigned long long> free_memory, std::size_t pairs) {
     const std::size_t task_cores = std::max(1u, cores);
@@ -1080,6 +1089,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     const bool structural_only =
         std::ranges::all_of(keys, [](const auto& k) { return scorer_of(k) == MetricScorer::structural; });
     const bool use_vulkan = options.on_gpu[RouteChoice::structural] && structural_only;
+    const unsigned threads = cpu_threads(options, platform::logical_cores());
     const bool borrow = structural_only && !use_vulkan;
     const auto* progress_text = use_vulkan ? "Calculating perceptual metrics on the GPU as frames are extracted"
                                            : "Calculating perceptual metrics on the CPU as frames are extracted";
@@ -1131,7 +1141,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                 use_vulkan ? std::size_t{1}
                            : std::min<std::size_t>(
                                  static_cast<std::size_t>(total_units / step),
-                                 in_app_schedule(width, height, keys, platform::logical_cores(), free_memory).workers);
+                                 in_app_schedule(width, height, keys, threads, free_memory).workers);
             const bool two_slots = use_vulkan && step == 1 && *first == nvidia_decoder && *second == nvidia_decoder &&
                                    range.leads.shift() % 2 == 0;
             const auto open = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
@@ -1214,7 +1224,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
         }
         const InAppSchedule schedule =
             use_vulkan ? InAppSchedule{1, 1}
-                       : in_app_schedule(width, height, keys, platform::logical_cores(), free_memory,
+                       : in_app_schedule(width, height, keys, threads, free_memory,
                                          static_cast<std::size_t>(std::max<long long>(1, total_units / step)));
         if (!use_vulkan)
             logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +

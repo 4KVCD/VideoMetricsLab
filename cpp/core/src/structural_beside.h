@@ -27,6 +27,7 @@ namespace vml {
 struct StructuralWork {
     std::vector<std::string> keys;
     bool on_gpu = false;
+    int asked_threads = 0;  // CPU threads (0 = automatic)
     DirectTaskOutput output;
 
     bool luma_only() const { return keys.size() == 1 && keys.front() == "3ssim"; }

@@ -77,6 +77,9 @@ MultiScorer::MultiScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream* s
         v1_ = std::make_unique<V1Scorer>(width, height, bit_depth, platform::path_from_text(file),
                                          V1ScorerOptions{.n_subsample = n_subsample,
                                                          .device = vulkan ? device : std::nullopt,
+                                                         .threads = plan.asked_threads > 0
+                                                                        ? std::optional(plan.asked_threads)
+                                                                        : std::nullopt,
                                                          .shared = shared,
                                                          .shared_reference = shared_reference,
                                                          .gpu_speed = !plan.speed_on_cpu,

@@ -101,7 +101,7 @@ struct VmafOptions {
     // User's model selection used to compute `model`.
     std::string model_choice = std::string(auto_model_choice);
     std::string custom_model_path;
-    int n_threads = 0;                        // 0 = auto (all cores; automatic_cpu_threads)
+    int n_threads = 0;                        // each CPU metric pass's threads, 0 = automatic
     int n_subsample = 1;
     int ssim_step = 1;  // Internal: retain the requested interval when XPSNR forces a full-rate pass.
     std::string scale_algorithm = std::string(default_scaler);

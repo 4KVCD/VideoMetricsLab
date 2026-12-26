@@ -38,6 +38,7 @@ void visit_plan(Visit& field, Plan& plan) {
     field("width", plan.width);
     field("height", plan.height);
     field("bit_depth", plan.bit_depth);
+    field("asked_threads", plan.asked_threads);
     field("device", plan.device);
     field("backend", plan.backend);
     field("beside", plan.beside);
@@ -60,6 +61,7 @@ void visit_plan(Visit& field, Plan& plan) {
         [](const nlohmann::json& j) { return HdrColours{colour_from(j.at(0)), colour_from(j.at(1))}; });
     field("hdr_model_file", plan.hdr.model_file);
     field("hdr_threads", plan.hdr.threads);
+    field("hdr_asked_threads", plan.hdr.asked_threads);
     field.custom("hdr_gpu", plan.hdr.gpu, gpu_json, gpu_from);
     field("speed_on_cpu", plan.speed_on_cpu);
     field("hdr_speed_on_cpu", plan.hdr.speed_on_cpu);

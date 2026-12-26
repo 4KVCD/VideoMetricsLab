@@ -90,7 +90,9 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
         logger.info(metric_labels(work_.keys, ", ") + " beside pass on the GPU: " + gpu_->name());
     } else {
         const std::size_t cores = platform::logical_cores();
-        std::size_t workers = std::clamp<std::size_t>(cores > 2u ? cores - 2u : 2u, 2u, 16u);
+        std::size_t workers = work_.asked_threads > 0
+                                  ? std::min<std::size_t>(static_cast<std::size_t>(work_.asked_threads), cores)
+                                  : std::clamp<std::size_t>(cores > 2u ? cores - 2u : 2u, 2u, 16u);
         // Cap ring RAM at ~1 GB (full worker overlap at 4K, bounded at 8K).
         constexpr std::size_t ring_budget_bytes = 1024u * 1024u * 1024u;
         const std::size_t pair_bytes = std::max<std::size_t>(1u, frame_bytes_ * 2u);

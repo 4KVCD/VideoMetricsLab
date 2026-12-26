@@ -311,11 +311,11 @@ bool picture_matches(const VmafPicture& picture, const VmafPictureConvertTarget&
            (target.h == 0 || picture.h[0] == target.h);
 }
 
-int hdr_conversion_threads(unsigned cores, bool features_on_gpu) {
-    if (features_on_gpu) {  // CPU is dedicated solely to conversion.
-        return std::clamp(static_cast<int>(cores * 2 / 3), 1, 16);
-    }
-    return std::clamp(static_cast<int>(cores / 3), 1, 12);
+int hdr_conversion_threads(unsigned cores, bool features_on_gpu, int asked) {
+    // With the features on the GPU, the CPU is dedicated solely to conversion.
+    const int automatic = features_on_gpu ? std::clamp(static_cast<int>(cores * 2 / 3), 1, 16)
+                                          : std::clamp(static_cast<int>(cores / 3), 1, 12);
+    return asked > 0 ? std::min(automatic, asked) : automatic;
 }
 
 // ---------------------------------------------------------------- HdrScorer
@@ -350,6 +350,7 @@ struct HdrScorer::State {
     std::filesystem::path model_file;
     int n_subsample = 1;
     int threads = 1;
+    int asked_threads = 0;  // HdrPart::asked_threads
     std::optional<int> device;  // Target GPU index (-1 = auto), or nullopt for CPU
     bool gpu_speed = true;      // Whether SpEED also runs on GPU
     // Staging buffer for downloaded decoder frames (first pair for self-test, or all pairs if no handover).
@@ -437,6 +438,7 @@ HdrScorer::HdrScorer(int width, int height, int bit_depth, const HdrPart& how, i
     s.step = static_cast<unsigned>(std::max(1, n_subsample));
     s.n_subsample = n_subsample;
     s.threads = std::max(1, how.threads);
+    s.asked_threads = how.asked_threads;
     s.device = how.gpu;
     s.gpu_speed = !how.speed_on_cpu;
     std::string why;
@@ -507,7 +509,7 @@ void HdrScorer::State::start_cpu_features() {
 }
 
 void HdrScorer::State::start_converters() {
-    const int count = hdr_conversion_threads(std::thread::hardware_concurrency(), gpu != nullptr);
+    const int count = hdr_conversion_threads(std::thread::hardware_concurrency(), gpu != nullptr, asked_threads);
     for (int i = 0; i < count; ++i) {
         converters.push_back(std::make_unique<Converter>(library));
     }

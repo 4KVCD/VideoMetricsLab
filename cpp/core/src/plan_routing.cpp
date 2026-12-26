@@ -265,6 +265,7 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     plan.width = run.width;
     plan.height = run.height;
     plan.bit_depth = run.depth;
+    plan.asked_threads = options.n_threads;
     if (run.depth == 12) {
         plan.cpu.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(run.environment.cores);
     }
@@ -595,6 +596,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
     plan.width = run.width;
     plan.height = run.height;
     plan.bit_depth = run.depth;
+    plan.asked_threads = plan.hdr.asked_threads = options.n_threads;
     plan.hdr.colours = std::get<HdrColours>(colours);
     // Default CPU libvmaf threads to cores/2 alongside conversion threads (on Core Ultra 9 285K
     // at 4K, 12 threads matched 24 threads' speed — 8.5 s vs 9.0 s — using 3.2 GB less RAM).
@@ -640,8 +642,8 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
 
 // Logs HDR VMAF backend, feature threads, and conversion thread count.
 void log_hdr_vmaf(const GpuPlan& plan) {
-    const std::string converters =
-        std::to_string(hdr_conversion_threads(std::thread::hardware_concurrency(), plan.hdr.gpu.has_value()));
+    const std::string converters = std::to_string(hdr_conversion_threads(
+        std::thread::hardware_concurrency(), plan.hdr.gpu.has_value(), plan.hdr.asked_threads));
     if (plan.hdr.gpu) {
         logger.info("HDR VMAF in the app: its features on the GPU where the engine takes them, its pictures "
                     "converted on the GPU where it can, else on " + converters + " CPU threads; " +

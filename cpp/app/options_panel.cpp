@@ -570,10 +570,10 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     threads_spin->setSpecialValueText(app::tr("Auto"));
     threads_spin->setKeyboardTracking(false);
     connect(threads_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_threads); });
-    form->addRow(app::tr("libvmaf threads:"), threads_spin);
+    form->addRow(app::tr("CPU threads:"), threads_spin);
     threads_spin->setToolTip(
-        app::tr("Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every "
-                "core."));
+        app::tr("How many CPU threads calculate each metric that runs on the CPU. Video decoding is not affected, and "
+                "the scores do not change.\n\nAuto picks a suitable number for each metric."));
 }
 
 void OptionsPanel::build_manual_crop(QFormLayout* form) {
@@ -718,7 +718,6 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         return item.switches.on("vmaf") || item.switches.on("vmaf_neg") || item.switches.on("vmaf_v1") ||
                item.switches.on("vmaf_hdr") || item.switches.on("psnr") || item.switches.on("ssim");
     });
-    threads_spin->setEnabled(uses_libvmaf);
     // Keep subsample enabled whenever > 1 so users can reset it to 1 (required for CVVDP).
     subsample_spin->setEnabled(uses_libvmaf || any([](const VmafOptions& item) { return item.n_subsample > 1; }));
 }

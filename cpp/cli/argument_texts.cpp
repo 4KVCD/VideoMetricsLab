@@ -462,7 +462,8 @@ options:
                         separately
   --subsample N         score every N-th frame (default: 1; CVVDP and XPSNR
                         always score every frame)
-  --threads N           libvmaf CPU thread count (default: automatic)
+  --threads N           CPU threads for each metric calculated on the CPU
+                        (default: automatic)
   --vmaf-on {gpu,cpu}   compute device for VMAF v0.6.1, VMAF NEG, and VMAF v1
                         (default: app setting)
   --structural-on {gpu,cpu}

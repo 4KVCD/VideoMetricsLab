@@ -49,6 +49,7 @@ struct HdrPart {
     HdrColours colours{};
     std::string model_file{};  // UTF-8 path to the HDR model file
     int threads = 0;           // libvmaf thread count for CPU feature fallback (>= 1)
+    int asked_threads = 0;     // VmafOptions::n_threads: no more converting threads than this (0 = automatic)
     // Vulkan GPU ordinal (-1 = auto) for GPU features/conversion; nullopt forces CPU.
     std::optional<int> gpu{};
     bool speed_on_cpu = false;  // run SpEED on CPU even when other features use GPU
@@ -70,8 +71,8 @@ std::array<VmafPictureConvertTarget, 2> hdr_targets(unsigned source_width, unsig
 bool picture_matches(const VmafPicture& picture, const VmafPictureConvertTarget& target);
 
 // Chooses CPU conversion thread count for `cores` logical cores: 1/3 (1..12)
-// when features run on CPU, or 2/3 (1..16) when features run on GPU.
-int hdr_conversion_threads(unsigned cores, bool features_on_gpu);
+// when features run on CPU, or 2/3 (1..16) when features run on GPU; never more than `asked` unless that is 0.
+int hdr_conversion_threads(unsigned cores, bool features_on_gpu, int asked);
 
 // PairScorer for HDR VMAF. Uses Vulkan GPU conversion + features when available
 // (verifying frame 0 and a full-ramp luma check bit-exact against zimg, falling

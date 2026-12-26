@@ -82,6 +82,9 @@ struct GpuPlan {
     int width = 0;     // comparison frame dimensions and bit depth
     int height = 0;
     int bit_depth = 8;
+    // VmafOptions::n_threads, for the scorers that choose their own number of CPU threads when it is 0 (VMAF v1's CPU
+    // features, structural metrics). `cpu.threads` and `hdr.threads` are already chosen by the plan.
+    int asked_threads = 0;
     // Vulkan device index (-1 = auto, used for VMAF v1 without Vulkan VMAF v0.6.1).
     int device = 0;
     PlanRoute backend = PlanRoute::vulkan;

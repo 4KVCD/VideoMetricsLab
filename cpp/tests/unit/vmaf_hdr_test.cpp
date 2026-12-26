@@ -107,12 +107,14 @@ TEST(HdrVmaf, APictureAlreadyInTheModelsFormIsTakenAsItIs) {
     picture.color.matrix = VMAF_COLOR_MATRIX_BT2020_NCL;
     EXPECT_FALSE(picture_matches(picture, target));
 
-    EXPECT_EQ(hdr_conversion_threads(2, false), 1);
-    EXPECT_EQ(hdr_conversion_threads(24, false), 8);
-    EXPECT_EQ(hdr_conversion_threads(64, false), 12);
-    EXPECT_EQ(hdr_conversion_threads(1, true), 1);
-    EXPECT_EQ(hdr_conversion_threads(12, true), 8);
-    EXPECT_EQ(hdr_conversion_threads(64, true), 16);
+    EXPECT_EQ(hdr_conversion_threads(2, false, 0), 1);
+    EXPECT_EQ(hdr_conversion_threads(24, false, 0), 8);
+    EXPECT_EQ(hdr_conversion_threads(64, false, 0), 12);
+    EXPECT_EQ(hdr_conversion_threads(1, true, 0), 1);
+    EXPECT_EQ(hdr_conversion_threads(12, true, 0), 8);
+    EXPECT_EQ(hdr_conversion_threads(64, true, 0), 16);
+    EXPECT_EQ(hdr_conversion_threads(64, true, 4), 4);  // the CPU threads setting is a limit, not a number to reach
+    EXPECT_EQ(hdr_conversion_threads(12, true, 24), 8);
 }
 
 // PQ (SMPTE ST 2084): a signal's light, 1 for 10,000 cd/m2, and back.
