@@ -73,7 +73,8 @@ nlohmann::json ComparisonRecipe::identity() const {
         identity["monochrome_h264"] = true;
     }
     if (leads.any() && !resample_test) {
-        // Omit when zero so existing comparisons without leads keep their identity.
+        // Omit when zero; keep legacy key name "lead_frames" in the cache identity hash
+        // so existing saved scores with start offsets remain valid (read_lead_frames reads both).
         identity["lead_frames"] = {{"source", leads.source}, {"distorted", leads.test}};
     }
     if (test_raw) {

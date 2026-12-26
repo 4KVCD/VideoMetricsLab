@@ -18,7 +18,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--duration SECONDS | --range START-END |
                                    --frames FIRST-LAST] [--align {on,off}]
                                    [--align-whole-video {on,off}]
-                                   [--source-lead LEAD] [--test-lead LEAD]
+                                   [--source-offset OFFSET] [--test-offset OFFSET]
                                    [--color {pq-bt2020,hlg-bt2020,bt709}]
                                    [--film-grain {with,without,both}]
                                    [--fps RATE]
@@ -118,7 +118,7 @@ options:
 
 const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
                                  [--align-whole-video {on,off}]
-                                 [--source-lead LEAD | --test-lead LEAD]
+                                 [--source-offset OFFSET | --test-offset OFFSET]
                                  [--json FILE] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER] [--no-save | --no-cache]
@@ -145,10 +145,12 @@ options:
                         seek cleanly by frame number (non-H.264/HEVC/VVC or
                         non-MKV/MP4); off: reject those pairs (default: app
                         setting, on)
-  --source-lead LEAD    approximate start of TEST inside REFERENCE (time like
+  --source-offset, --source-lead OFFSET
+                        approximate start of TEST inside REFERENCE (time like
                         8:00 or 480.0, or frame number); searches +/-30 s around
                         that point
-  --test-lead LEAD      same as --source-lead, when REFERENCE starts later in
+  --test-offset, --test-lead OFFSET
+                        same as --source-offset, when REFERENCE starts later in
                         TEST
   --json FILE           also write JSON to FILE (- prints JSON to stdout)
   -q, --quiet           suppress progress output
@@ -163,7 +165,7 @@ options:
 const char* const stills_usage = R"(usage: VideoMetricsLab-cli stills [-h] [--at TIMES] [--at-file FILE] --out
                                   FOLDER [--align {on,off}]
                                   [--align-whole-video {on,off}]
-                                  [--source-lead FRAMES] [--test-lead FRAMES]
+                                  [--source-offset FRAMES] [--test-offset FRAMES]
                                   [--size {compared,native}]
                                   [--black-bars {auto,source,none}] [-q]
                                   [--settings FILE | --no-settings]
@@ -193,9 +195,11 @@ options:
   --align-whole-video {on,off}
                         on: allow decoding from frame 0 for non-seekable codecs;
                         off: reject those pairs (default: app setting, on)
-  --source-lead FRAMES  skip the first FRAMES of REFERENCE before pairing
+  --source-offset, --source-lead FRAMES
+                        skip the first FRAMES of REFERENCE before pairing
                         (disables auto-alignment)
-  --test-lead FRAMES    skip the first FRAMES of TEST before pairing (disables
+  --test-offset, --test-lead FRAMES
+                        skip the first FRAMES of TEST before pairing (disables
                         auto-alignment)
   --size {compared,native}
                         compared (default): crop and scale both to one size;
@@ -420,11 +424,13 @@ options:
                         on: allow decoding from frame 0 for non-seekable codecs
                         during alignment; off: reject those pairs (default: app
                         setting, on)
-  --source-lead LEAD    reference offset: an integer skips LEAD frames (disables
-                        auto-align); a timestamp (8:00, 480.0) searches +/-30 s
-                        around that point. Frame numbers stay on REFERENCE's
-                        timeline
-  --test-lead LEAD      same as --source-lead for TEST videos
+  --source-offset, --source-lead OFFSET
+                        reference start offset: an integer skips OFFSET frames
+                        (disables auto-align); a timestamp (8:00, 480.0)
+                        searches +/-30 s around that point. Frame numbers stay
+                        on REFERENCE's timeline
+  --test-offset, --test-lead OFFSET
+                        same as --source-offset for TEST videos
   --color, --colour {pq-bt2020,hlg-bt2020,bt709}
                         color space for untagged inputs (e.g., .y4m/.yuv):
                         pq-bt2020 (HDR10), hlg-bt2020, or bt709 (SDR). Tagged

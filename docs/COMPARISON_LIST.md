@@ -57,8 +57,8 @@ Every field is written explicitly (including defaults) so future default changes
 | `subsample` | Every *N*-th frame. |
 | `scaler`, `scale_to` | Resampling algorithm and target (`"test"` or `"reference"`). |
 | `range` | `{start, end, unit}` (`seconds`, `frames`, or `milliseconds`; `end: 0` means end of video). |
-| `lead_frames` | Optional `{source, test}` exact frame leads; range stays in reference frame numbers. |
-| `lead_seconds` | Optional `{source}` or `{test}` approximate time lead (seconds) for ±30 s content alignment at runtime (mutually exclusive with `lead_frames`, custom `range`, and `resolution_test`). |
+| `start_offset_frames` | Optional `{source, test}` exact frame start offsets; range stays in reference frame numbers. Legacy `lead_frames` is also accepted on read. |
+| `start_offset_seconds` | Optional `{source}` or `{test}` approximate time offset (seconds) for ±30 s content alignment at runtime (mutually exclusive with `start_offset_frames`, custom `range`, and `resolution_test`). Legacy `lead_seconds` is also accepted on read. |
 | `black_bars`, `source_crop`, `test_crop` | Black-bar mode (`auto`, `source`, `none`, `manual`) and `top:bottom:left:right` crops. |
 | `resolution_test` | `{width, scaler}` for a resolution test. |
 | `cvvdp` | `{"automatic": true, "fill": ...}` or `{"preset": NAME, "settings": {...}}`. |

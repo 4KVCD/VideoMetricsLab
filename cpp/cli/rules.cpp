@@ -85,17 +85,17 @@ std::vector<ArgumentRule> compare_rules() {
     };
     add_segment_rules(rules, true, true);
     add_stills_rules(rules);
-    constexpr std::string_view another_lead =
-        "A lead given as a time cannot go with another lead: it says where the "
-        "test video starts, and lining them up finds both leads.";
-    rules.push_back(lead_as_time({"--source-lead"}, {"--test-lead"}, another_lead));
-    rules.push_back(lead_as_time({"--test-lead"}, {"--source-lead"}, another_lead));
-    rules.push_back(lead_as_time({"--source-lead", "--test-lead"}, {"--duration", "--range", "--frames"},
-                                 "A lead given as a time cannot go with a range: it says where the test video starts, "
-                                 "and lining them up sets the range. Give the lead in frames to score a range of your "
-                                 "own."));
-    rules.push_back(not_with_options({"--source-lead", "--test-lead"}, {"--resolution-test"},
-                                     "--source-lead and --test-lead cannot be given with --resolution-test: a "
+    constexpr std::string_view another_offset =
+        "A start offset given as a time cannot go with another start offset: it says where the "
+        "test video starts, and lining them up finds both offsets.";
+    rules.push_back(lead_as_time({"--source-offset"}, {"--test-offset"}, another_offset));
+    rules.push_back(lead_as_time({"--test-offset"}, {"--source-offset"}, another_offset));
+    rules.push_back(lead_as_time({"--source-offset", "--test-offset"}, {"--duration", "--range", "--frames"},
+                                 "A start offset given as a time cannot go with a range: it says where the test video "
+                                 "starts, and lining them up sets the range. Give the offset in frames to score a "
+                                 "range of your own."));
+    rules.push_back(not_with_options({"--source-offset", "--test-offset"}, {"--resolution-test"},
+                                     "--source-offset and --test-offset cannot be given with --resolution-test: a "
                                      "resolution test has one video, the reference."));
     rules.push_back(not_with_options({"--black-bars"}, {"--source-crop", "--test-crop"},
                                      "--black-bars cannot be given with --source-crop or --test-crop: the crops given "
@@ -104,8 +104,8 @@ std::vector<ArgumentRule> compare_rules() {
 }
 
 std::vector<ArgumentRule> align_rules() {
-    return {not_with_options({"--source-lead"}, {"--test-lead"},
-                             "--source-lead and --test-lead cannot both be given: each says where the other video "
+    return {not_with_options({"--source-offset"}, {"--test-offset"},
+                             "--source-offset and --test-offset cannot both be given: each says where the other video "
                              "starts.")};
 }
 

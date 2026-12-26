@@ -47,8 +47,8 @@ nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInf
                          {"black_bars", choice_of(crop_mode_choices, black_bars)->word},
                          {"common_range_frames",
                           found.common ? Json::array({found.common->start, found.common->end}) : Json(nullptr)},
-                         {"lead_frames", found.common ? Json{{"source", found.leads.source}, {"test", found.leads.test}}
-                                                      : Json(nullptr)},
+                         {"start_offset_frames", found.common ? Json{{"source", found.leads.source}, {"test", found.leads.test}}
+                                                              : Json(nullptr)},
                          {"alignment", alignment}});
     return document;
 }
@@ -60,9 +60,9 @@ std::string range_options(const PairAlignment& found) {
     std::string options =
         "--frames " + std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1);
     if (found.leads.source > 0) {
-        options += " --source-lead " + std::to_string(found.leads.source);
+        options += " --source-offset " + std::to_string(found.leads.source);
     } else if (found.leads.test > 0) {
-        options += " --test-lead " + std::to_string(found.leads.test);
+        options += " --test-offset " + std::to_string(found.leads.test);
     }
     return options;
 }
@@ -78,9 +78,9 @@ std::string unchecked_options(PairAlignment& found) {
     if (part_left_out) {
         options = range_options(found) + " scores only the part that lines up";
     } else if (found.leads.source > 0) {
-        options = "--source-lead " + std::to_string(found.leads.source) + " scores them at this offset";
+        options = "--source-offset " + std::to_string(found.leads.source) + " scores them at this offset";
     } else if (found.leads.test > 0) {
-        options = "--test-lead " + std::to_string(found.leads.test) + " scores them at this offset";
+        options = "--test-offset " + std::to_string(found.leads.test) + " scores them at this offset";
     }
     if (!options.empty()) {
         found.common.reset();
@@ -91,10 +91,10 @@ std::string unchecked_options(PairAlignment& found) {
 
 std::string lead_hint(const Alignment& found) {
     if (found.found_at.size() > 1) {
-        return " On the command line: compare with --source-lead " + std::to_string(found.found_at.front()) + " or " +
+        return " On the command line: compare with --source-offset " + std::to_string(found.found_at.front()) + " or " +
                std::to_string(found.found_at.back()) + ".";
     }
-    return found.not_ruled_out != Alignment::NotRuledOut::no ? " On the command line: --source-lead 8:00, say." : "";
+    return found.not_ruled_out != Alignment::NotRuledOut::no ? " On the command line: --source-offset 8:00, say." : "";
 }
 
 std::string alignment_text(const PairAlignment& found, const std::optional<std::string>& unchecked) {

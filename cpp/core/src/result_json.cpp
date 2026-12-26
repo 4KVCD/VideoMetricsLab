@@ -209,14 +209,24 @@ ScaleDirection scale_direction_from(const std::string& value) {
 }
 
 void read_lead_frames(const nlohmann::json& parent, ComparisonResult& result) {
-    if (!parent.is_object() || !parent.contains("lead_frames")) {
-        return;  // no lead offsets recorded
+    if (!parent.is_object()) {
+        return;
     }
-    const nlohmann::json& leads = parent.at("lead_frames");
-    const auto lead = [&leads](const char* side) {
+    const bool has_new = parent.contains("start_offset_frames");
+    const bool has_old = parent.contains("lead_frames");
+    if (has_new && has_old) {
+        throw std::invalid_argument("start_offset_frames and legacy lead_frames cannot both be given");
+    }
+    // Accept both `start_offset_frames` and legacy `lead_frames`.
+    const char* key = has_new ? "start_offset_frames" : has_old ? "lead_frames" : nullptr;
+    if (key == nullptr) {
+        return;  // no start offsets recorded
+    }
+    const nlohmann::json& leads = parent.at(key);
+    const auto lead = [&leads, key](const char* side) {
         const auto found = leads.find(side);  // returns end() if `leads` is not an object
         if (found == leads.end() || !found->is_number_integer()) {
-            throw std::invalid_argument("lead_frames is not two whole numbers of frames");
+            throw std::invalid_argument(std::string(key) + " is not two whole numbers of frames");
         }
         return found->get<long long>();
     };

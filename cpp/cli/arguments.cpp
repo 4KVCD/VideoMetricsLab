@@ -693,9 +693,10 @@ Parser compare_parser(CompareArguments& parsed) {
                    parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);
                }),
         // Exact frame offset or approximate time for content-alignment search (lead_value).
-        option({"--source-lead"},
+        // `--source-lead` / `--test-lead` are legacy aliases kept for backwards compatibility.
+        option({"--source-offset", "--source-lead"},
                [&parsed](const std::string& value) { lead_value(value, parsed.source_lead, parsed.source_lead_near); }),
-        option({"--test-lead"},
+        option({"--test-offset", "--test-lead"},
                [&parsed](const std::string& value) { lead_value(value, parsed.test_lead, parsed.test_lead_near); }),
         option({"--test-crop"},
                [&parsed](const std::string& value) {
@@ -782,7 +783,7 @@ Parser compare_parser(CompareArguments& parsed) {
     // `--list` supplies all measurement options, so reject conflicting CLI overrides.
     for (const char* name :
          {"-m", "--model", "--model-v1", "--model-hdr", "--black-bars", "--source-crop", "--test-crop", "--scale-to",
-          "--scaler", "--resolution-test", "--duration", "--range", "--frames", "--source-lead", "--test-lead",
+          "--scaler", "--resolution-test", "--duration", "--range", "--frames", "--source-offset", "--test-offset",
           "--film-grain", "--cvvdp-display", "--cvvdp-fill", "--subsample", "--batch", "--save-list"}) {
         parser.exclusive.emplace_back("--list", name);
     }
@@ -931,9 +932,9 @@ Parser align_parser(AlignArguments& parsed) {
         positional_text("TEST", parsed.test),
         black_bars_option(parsed.black_bars),
         on_off({"--align-whole-video"}, parsed.whole_video),
-        option({"--source-lead"},
+        option({"--source-offset", "--source-lead"},
                [&parsed](const std::string& value) { lead_value(value, parsed.source_lead, parsed.source_lead_near); }),
-        option({"--test-lead"},
+        option({"--test-offset", "--test-lead"},
                [&parsed](const std::string& value) { lead_value(value, parsed.test_lead, parsed.test_lead_near); }),
         text({"--json"}, parsed.json_path),
         flag({"-q", "--quiet"}, parsed.quiet),
@@ -952,8 +953,8 @@ Parser stills_parser(StillsArguments& parsed) {
         required(text({"--out"}, parsed.out)),
         on_off({"--align"}, parsed.align, {{"auto", true}}),
         on_off({"--align-whole-video"}, parsed.whole_video),
-        typed({"--source-lead"}, lead_frames, parsed.source_lead),
-        typed({"--test-lead"}, lead_frames, parsed.test_lead),
+        typed({"--source-offset", "--source-lead"}, lead_frames, parsed.source_lead),
+        typed({"--test-offset", "--test-lead"}, lead_frames, parsed.test_lead),
         words({"--size"}, {"compared", "native"}, parsed.size),
         black_bars_option(parsed.black_bars),
         flag({"-q", "--quiet"}, parsed.quiet),

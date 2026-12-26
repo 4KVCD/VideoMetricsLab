@@ -181,8 +181,8 @@
           "description": "Scores of a part of the test video (whole_file false): the bits per second of that part's video packets, which BD-rate rates them by; 0 where read and the part has no packets to rate it by; null where not read. Absent otherwise.",
           "type": ["integer", "null"]
         },
-        "lead_frames": {
-          "description": "Each video's lead, where either has one (content alignment's offset, compare --source-lead or --test-lead): the scores' frames stay the reference's, its frame N compared with the test video's N - source + test, from frame source on. Absent otherwise.",
+        "start_offset_frames": {
+          "description": "Each video's start offset when non-zero (from content alignment, --source-offset, or --test-offset): frame numbers stay on the reference timeline, comparing reference N with test N - source + test from frame source onward. Absent otherwise.",
           "type": "object",
           "required": ["source", "test"],
           "properties": {

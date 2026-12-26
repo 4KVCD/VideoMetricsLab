@@ -13,7 +13,7 @@
     "test",
     "black_bars",
     "common_range_frames",
-    "lead_frames",
+    "start_offset_frames",
     "alignment"
   ],
   "properties": {
@@ -42,8 +42,8 @@
         "none"
       ]
     },
-    "lead_frames": {
-      "description": "Lined up (from the start or at an offset): each video's lead compare --align on passes over (--source-lead, --test-lead), the range counted after it. Null otherwise.",
+    "start_offset_frames": {
+      "description": "Lined up (from the start or at an offset): each video's start offset compare --align on skips (--source-offset, --test-offset), with the range counted after it. Null otherwise.",
       "type": ["object", "null"],
       "required": ["source", "test"],
       "properties": {
@@ -52,7 +52,7 @@
       }
     },
     "common_range_frames": {
-      "description": "Lined up from the start or at an offset: the frames compare --align on compares, [first, end), counted after lead_frames. Null otherwise.",
+      "description": "Lined up from the start or at an offset: the frames compare --align on compares, [first, end), counted after start_offset_frames. Null otherwise.",
       "type": [
         "array",
         "null"

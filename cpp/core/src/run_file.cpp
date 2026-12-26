@@ -263,8 +263,8 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
                               {"distorted", bitrate_stats_json(result.distorted_bitrate)}};
     }
     if (result.leads.any()) {
-        // Omit lead_frames when zero (preserves legacy format).
-        payload["lead_frames"] = {{"source", result.leads.source}, {"distorted", result.leads.test}};
+        // Omit start_offset_frames when zero (preserves legacy format).
+        payload["start_offset_frames"] = {{"source", result.leads.source}, {"distorted", result.leads.test}};
     }
     payload["metric_results"] = std::move(metrics);
     // Build stamp of the app that wrote this run file.

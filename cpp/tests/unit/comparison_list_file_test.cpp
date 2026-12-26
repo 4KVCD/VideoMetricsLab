@@ -175,18 +175,26 @@ TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
     asked.options.test_lead_near = 40.0;
     list.entries.push_back(asked);
     const nlohmann::json good = nlohmann::json::parse(comparison_list_json(list).dump());
-    EXPECT_EQ(good["entries"][0]["lead_seconds"], (nlohmann::json{{"test", 40.0}}));
-    EXPECT_FALSE(good["entries"][0].contains("lead_frames"));
+    EXPECT_EQ(good["entries"][0]["start_offset_seconds"], (nlohmann::json{{"test", 40.0}}));
+    EXPECT_FALSE(good["entries"][0].contains("start_offset_frames"));
     const ComparisonList read = round_trip(list, run);
     ASSERT_EQ(read.entries.size(), 1U);
     EXPECT_EQ(read.entries[0].options.test_lead_near, 40.0);
     EXPECT_EQ(read.entries[0].options.source_lead_near, 0.0);
+    // Legacy `lead_seconds` is still accepted on read.
+    nlohmann::json legacy = good;
+    legacy["entries"][0]["lead_seconds"] = legacy["entries"][0].at("start_offset_seconds");
+    legacy["entries"][0].erase("start_offset_seconds");
+    const ComparisonList read_legacy = comparison_list_from(legacy, folder, run, {});
+    ASSERT_EQ(read_legacy.entries.size(), 1U);
+    EXPECT_EQ(read_legacy.entries[0].options.test_lead_near, 40.0);
 
     // Lined up (the window's row once its frames are found, with the range lining up set): the frames, as before
     ComparisonEntry found = asked;
     found.options.leads.test = 960;
     found.options.set_compared_range(ComparedRange{0, 1200, RangeUnit::frames});
     list.entries = {found};
+    EXPECT_FALSE(comparison_list_json(list)["entries"][0].contains("start_offset_seconds"));
     EXPECT_FALSE(comparison_list_json(list)["entries"][0].contains("lead_seconds"));
 
     const auto refused = [&run](const nlohmann::json& json) {

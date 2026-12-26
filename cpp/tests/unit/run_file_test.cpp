@@ -157,11 +157,16 @@ TEST(RunFile, ADamagedLeadIsRefusedNotReadAsNone) {
     result.leads.source = 36;
     const nlohmann::json saved = nlohmann::json::parse(run_file_text(result, ""));
     EXPECT_EQ(run_from_json(saved).first.leads.source, 36);
+    // Legacy `lead_frames` is still accepted when reading older run files.
+    nlohmann::json legacy = saved;
+    legacy["lead_frames"] = legacy.at("start_offset_frames");
+    legacy.erase("start_offset_frames");
+    EXPECT_EQ(run_from_json(legacy).first.leads.source, 36);
     for (const nlohmann::json& damaged :
          {nlohmann::json("36"), nlohmann::json(), nlohmann::json::object(),
           nlohmann::json{{"source", "36"}, {"distorted", 0}}, nlohmann::json{{"source", 36}}}) {
         nlohmann::json file = saved;
-        file["lead_frames"] = damaged;
+        file["start_offset_frames"] = damaged;
         EXPECT_THROW(run_from_json(file), RunFileError) << damaged.dump();
     }
 }

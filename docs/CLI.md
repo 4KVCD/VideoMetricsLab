@@ -107,7 +107,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--frames START-END` | Score a specific 0-based reference frame range (e.g., `0-999`). |
 | `--align on\|off` | For same-CFR videos of different lengths, `--align on` finds the common span before scoring. An explicit range stays on the reference timeline and must fit inside that span. Without the flag, whole-video jobs follow Settings and explicit ranges use the supplied offsets. Legacy `auto` is accepted as `on`. |
 | `--align-whole-video on\|off` | Allow alignment to decode non-seekable codecs (VP9, MPEG-2, VC-1, AV1, grain-synthesized) from frame 0. Default: matches Settings (on). |
-| `--source-lead LEAD`, `--test-lead LEAD` | Skip frames at the start of the reference or test video. An integer skips exact frames (disables auto-align); a timestamp (`8:00`, `480.5`) searches ±30 s around that point. Cannot combine a time lead with another lead, a range, or `--resolution-test`. |
+| `--source-offset OFFSET`, `--test-offset OFFSET` *(aliases: `--source-lead`, `--test-lead`)* | Skip frames at the start of the reference or test video. An integer skips exact frames (disables auto-align); a timestamp (`8:00`, `480.5`) searches ±30 s around that point. Cannot combine a time offset with another offset, a range, or `--resolution-test`. |
 | `--color pq-bt2020\|hlg-bt2020\|bt709` | Override color tags for untagged inputs (e.g., `.y4m`/`.yuv`). Tagged videos keep their own. Scores with forced color are not cached. |
 | `--film-grain with\|without\|both` | Score with or without stream film grain synthesis. `both` runs both variants (`[with film grain]` / `[without film grain]`). |
 | `--fps RATE` | Frame rate (`24000/1001`, `23.976`, `60`) for raw streams without header rates and raw `.yuv` files. |
@@ -303,7 +303,7 @@ Checks whether a test video aligns with a reference by content (same engine as `
 .\VideoMetricsLab-cli.exe align reference.mkv encode.mkv --json - -q
 ```
 
-Supports `--black-bars`, `--align-whole-video`, `--source-lead TIME`, `--test-lead TIME`, `--json FILE` (`align-1`), `--no-cache`, `--no-save`, and `--cache-dir`.
+Supports `--black-bars`, `--align-whole-video`, `--source-offset TIME`, `--test-offset TIME` (legacy aliases `--source-lead`, `--test-lead`), `--json FILE` (`align-1`), `--no-cache`, `--no-save`, and `--cache-dir`.
 
 ---
 
@@ -318,7 +318,7 @@ Extracts matching PNG frame pairs at specific reference timestamps without runni
 
 - `--at TIMES` (repeatable, comma-separated `seconds`, `M:SS`, or `H:MM:SS.sss`) or `--at-file FILE`.
 - `--size compared` (default: cropped and scaled as compared) or `native` (cropped only, each video at its own resolution).
-- Auto-aligns differing durations by default; override with `--align off`, `--align-whole-video`, `--source-lead`, `--test-lead`, and `--black-bars`. Raw `.yuv` files are not supported by `stills` yet.
+- Auto-aligns differing durations by default; override with `--align off`, `--align-whole-video`, `--source-offset`, `--test-offset` (legacy aliases `--source-lead`, `--test-lead`), and `--black-bars`. Raw `.yuv` files are not supported by `stills` yet.
 
 ---
 

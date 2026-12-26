@@ -141,8 +141,34 @@
             }
           }
         },
+        "start_offset_frames": {
+          "description": "Optional: frames skipped at the start of each video before pairing, from 0. Omitted when zero. Legacy alias 'lead_frames' is also accepted on input.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "integer"
+            },
+            "test": {
+              "type": "integer"
+            }
+          }
+        },
+        "start_offset_seconds": {
+          "description": "Optional: approximate start offset for one video in seconds (> 0) for content alignment at runtime. Not combinable with start_offset_frames, a range, or resolution_test. Legacy alias 'lead_seconds' is also accepted on input.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "number"
+            },
+            "test": {
+              "type": "number"
+            }
+          }
+        },
         "lead_frames": {
-          "description": "Optional: the frames passed over at the start of each video before the two are paired, from 0. Left out: no lead.",
+          "description": "Legacy alias for start_offset_frames (accepted on input for backwards compatibility).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -155,7 +181,7 @@
           }
         },
         "lead_seconds": {
-          "description": "Optional: one video's lead given as a time, in seconds above 0, lined up by content around it when the list runs. Not with lead_frames, a range or resolution_test.",
+          "description": "Legacy alias for start_offset_seconds (accepted on input for backwards compatibility).",
           "type": "object",
           "additionalProperties": false,
           "properties": {

@@ -129,7 +129,7 @@ Documents how statistics are computed: `median`, `stdev` (population), `worst_pe
 | `vmaf_model` | Recorded VMAF model name. |
 | `reference_crop`, `test_crop` | Active crop rectangles (`x`, `y`, `width`, `height`), or `null` for full frame. |
 | `metrics` | Per-metric score and statistics objects (below). |
-| `lead_frames` | Present when a frame lead is active: `source` and `test` skipped frames. Frame indices stay on the reference timeline (`ref[N]` vs `test[N - source + test]`). |
+| `start_offset_frames` | Present when a start offset is active: `source` and `test` skipped frames. Frame indices stay on the reference timeline (`ref[N]` vs `test[N - source + test]`). |
 | `whole_file`, `scored_bit_rate` | `whole_file` indicates whether the entire test video was scored. When `false`, `scored_bit_rate` gives the packet bitrate (bps) of the scored portion for BD-rate. |
 | `resolution_test` | For resolution tests: `{label, width, scaler}`; else `null`. |
 | `variant_of` | Path of the primary entry when this row is a secondary variant (film grain twin, opposite scale direction, extra CVVDP display); else `null`. |

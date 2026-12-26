@@ -88,14 +88,14 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
     const ComparedRange range = options.compared_range();
     json["range"] = {{"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (options.pair_leads().any()) {
-        // Omit when zero to keep non-lead lists compact and backward-compatible.
-        json["lead_frames"] = {{"source", options.leads.source}, {"test", options.leads.test}};
+        // Omit when zero to keep non-offset lists compact and backward-compatible.
+        json["start_offset_frames"] = {{"source", options.leads.source}, {"test", options.leads.test}};
     } else if ((options.source_lead_near > 0 || options.test_lead_near > 0) && !options.resample_test &&
                options.compared_range().whole()) {
-        // Store an unresolved time-based lead only when exact frame leads have
+        // Store an unresolved time-based offset only when exact frame offsets have
         // not yet been resolved by alignment.
-        json["lead_seconds"] = options.source_lead_near > 0 ? Json{{"source", options.source_lead_near}}
-                                                            : Json{{"test", options.test_lead_near}};
+        json["start_offset_seconds"] = options.source_lead_near > 0 ? Json{{"source", options.source_lead_near}}
+                                                                    : Json{{"test", options.test_lead_near}};
     }
     json["black_bars"] = word_of(crop_mode_choices, options.crop_mode);
     json["source_crop"] = crop_edges_text(options.manual_source_crop);
@@ -281,7 +281,8 @@ private:
         }
         keys_known(json,
                    {"id", "video", "other_direction", "film_grain_twin_of", "cvvdp_display_of", "metrics", "model",
-                    "model_v1", "model_hdr", "subsample", "scaler", "scale_to", "range", "lead_frames", "lead_seconds",
+                    "model_v1", "model_hdr", "subsample", "scaler", "scale_to", "range", "start_offset_frames",
+                    "start_offset_seconds", "lead_frames", "lead_seconds",
                     "black_bars", "source_crop", "test_crop", "resolution_test", "cvvdp", "film_grain"},
                    where);
         const long long id = number(json, "id", where);
@@ -380,17 +381,25 @@ private:
             value_of(scale_direction_choices, text(json, "scale_to", where), where + ": scale_to");
         read_range(json, options, where);
         options.leads = {};
-        if (const auto leads = json.find("lead_frames"); leads != json.end()) {
+        // Accept both `start_offset_frames` and legacy `lead_frames`.
+        const auto frames_new = json.find("start_offset_frames");
+        const auto frames_old = json.find("lead_frames");
+        if (frames_new != json.end() && frames_old != json.end()) {
+            refuse(where + ": \"start_offset_frames\" and legacy \"lead_frames\" cannot both be given");
+        }
+        const auto leads = frames_new != json.end() ? frames_new : frames_old;
+        const std::string frames_key = frames_new != json.end() ? "start_offset_frames" : "lead_frames";
+        if (leads != json.end()) {
             if (!leads->is_object()) {
-                refuse(where + ": \"lead_frames\" must be an object");
+                refuse(where + ": \"" + frames_key + "\" must be an object");
             }
-            keys_known(*leads, {"source", "test"}, where + ": lead_frames");
+            keys_known(*leads, {"source", "test"}, where + ": " + frames_key);
             for (auto [key, lead] : {std::pair{"source", &options.leads.source},
                                      std::pair{"test", &options.leads.test}}) {
                 if (leads->contains(key)) {
                     *lead = number(*leads, key, where);
                     if (*lead < 0) {
-                        refuse(where + ": \"lead_frames\" are frames from 0");
+                        refuse(where + ": \"" + frames_key + "\" are frames from 0");
                     }
                 }
             }
@@ -422,30 +431,37 @@ private:
         options = options_for_metrics(std::move(options), entry.metrics);
     }
 
-    // Parses an approximate time-based lead (`lead_seconds`), enforcing the
-    // same mutual-exclusion rules as the CLI (no `lead_frames`, no custom range).
+    // Parses an approximate time-based offset (`start_offset_seconds` or legacy `lead_seconds`),
+    // enforcing the same mutual-exclusion rules as the CLI (no frame offsets, no custom range).
     static void read_lead_time(const nlohmann::json& json, VmafOptions& options, const std::string& where) {
         options.source_lead_near = 0.0;
         options.test_lead_near = 0.0;
-        const auto leads = json.find("lead_seconds");
+        const auto seconds_new = json.find("start_offset_seconds");
+        const auto seconds_old = json.find("lead_seconds");
+        if (seconds_new != json.end() && seconds_old != json.end()) {
+            refuse(where + ": \"start_offset_seconds\" and legacy \"lead_seconds\" cannot both be given");
+        }
+        const auto leads = seconds_new != json.end() ? seconds_new : seconds_old;
         if (leads == json.end()) {
             return;
         }
+        const std::string key_name = seconds_new != json.end() ? "start_offset_seconds" : "lead_seconds";
         if (!leads->is_object() || leads->size() != 1) {
-            refuse(where + ": \"lead_seconds\" must be an object with one lead, \"source\" or \"test\"");
+            refuse(where + ": \"" + key_name + "\" must be an object with one offset, \"source\" or \"test\"");
         }
-        keys_known(*leads, {"source", "test"}, where + ": lead_seconds");
+        keys_known(*leads, {"source", "test"}, where + ": " + key_name);
         const auto lead = leads->begin();  // Named variable avoids a GCC 13 dangling-reference warning on value().
         const nlohmann::json& seconds = lead.value();
         if (!seconds.is_number() || !(seconds.get<double>() > 0) || !std::isfinite(seconds.get<double>())) {
-            refuse(where + ": \"lead_seconds\" is a time above 0, in seconds");
+            refuse(where + ": \"" + key_name + "\" is a time above 0, in seconds");
         }
-        if (json.contains("lead_frames")) {
+        if (json.contains("start_offset_frames") || json.contains("lead_frames")) {
             refuse(where +
-                   ": a lead given as a time cannot go with \"lead_frames\": lining them up finds both leads");
+                   ": a start offset given as a time cannot go with \"start_offset_frames\": lining them up finds both "
+                   "offsets");
         }
         if (!options.compared_range().whole()) {
-            refuse(where + ": a lead given as a time cannot go with a range: lining them up sets the range");
+            refuse(where + ": a start offset given as a time cannot go with a range: lining them up sets the range");
         }
         (lead.key() == "source" ? options.source_lead_near : options.test_lead_near) =
             seconds.get<double>();

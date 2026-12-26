@@ -390,8 +390,8 @@ void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult
             entry["scored_bit_rate"] = result->scored_bit_rate ? Json(*result->scored_bit_rate) : Json(nullptr);
         }
         if (result->leads.any()) {
-            // Omit lead_frames when zero. Frame N in scores compares reference N with test (N - source + test).
-            entry["lead_frames"] = Json{{"source", result->leads.source}, {"test", result->leads.test}};
+            // Omit start_offset_frames when zero. Frame N in scores compares reference N with test (N - source + test).
+            entry["start_offset_frames"] = Json{{"source", result->leads.source}, {"test", result->leads.test}};
         }
         entry["resolution_test"] = result->resample_target ? Json{{"label", result->resample_target->label},
                                                                    {"width", result->resample_target->width},
