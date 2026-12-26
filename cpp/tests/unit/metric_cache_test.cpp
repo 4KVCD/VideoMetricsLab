@@ -200,6 +200,37 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
 // What each choice and each fact of the videos adds to the identity its comparison's folder is named by: one byte
 // changed, and every score saved that way is found no more. The requests above are older than most of these; the
 // ranges' are FrameRange.EachUnitKeepsItsSavedIdentity's. A new field adds a row, and changes no other.
+TEST(MetricCache, ExecutionOptionsNeverChangeTheRecipeOrSampleIdentity) {
+    const auto identity = [](const VmafOptions& options) {
+        const auto request = analysis_request(options, {"psnr", "xpsnr", "3ssim", "hdr_ssim", "cvvdp"},
+                                              {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
+        std::map<std::string, std::string> result;
+        result["recipe"] = request.recipe.identity().dump();
+        for (const auto& spec : request.metrics) result[spec.key] = spec.identity().dump();
+        return result;
+    };
+    const auto base = identity({});
+    VmafOptions options;
+    options.n_threads = 7;
+    options.gpu_vendor = GpuVendor::amd;
+    options.vvc_on_gpu = true;
+    options.gpu_decode = false;
+    options.ssim_step = 3;
+    options.source_lead_near = 5;
+    options.range_unit = RangeUnit::frames;
+    options.manual_test_crop = {1, 2, 3, 4};
+    EXPECT_EQ(identity(options), base);
+    options.n_subsample = 7;
+    const auto sampled = identity(options);
+    for (const auto key : {"recipe", "cvvdp", "xpsnr"}) EXPECT_EQ(base.at(key), sampled.at(key)) << key;
+    for (const auto key : {"psnr", "3ssim", "hdr_ssim"}) EXPECT_NE(base.at(key), sampled.at(key)) << key;
+    options.range_end = 8;
+    EXPECT_NE(identity(options).at("recipe"), base.at("recipe"));
+    options.range_end = 0;
+    options.crop_mode = CropMode::manual;
+    EXPECT_NE(identity(options).at("recipe"), base.at("recipe"));
+}
+
 TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     struct Row {
         const char* what;
@@ -272,6 +303,18 @@ TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     const auto identity_of = [](const VmafOptions& options, const VideoInfo& source, const VideoInfo& test) {
         return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, source, test).recipe.identity();
     };
+    const auto specs = [&](const VmafOptions& options) {
+        const auto request = analysis_request(options, {"psnr", "xpsnr"}, {}, CvvdpSettings{}, video, video);
+        return std::pair{request.metrics.at(0).identity(), request.metrics.at(1).identity()};
+    };
+    VmafOptions execution;
+    execution.n_threads = 4;
+    execution.gpu_decode = false;
+    EXPECT_EQ(specs(execution), specs({}));
+    execution.n_subsample = 7;
+    EXPECT_NE(specs(execution).first, specs({}).first);
+    EXPECT_EQ(specs(execution).second, specs({}).second);
+
     const nlohmann::json unchosen = identity_of({}, video, video);  // the requests above hold it to the byte
     for (const Row& row : rows) {
         VmafOptions options;
