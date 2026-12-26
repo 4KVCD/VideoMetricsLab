@@ -1,6 +1,7 @@
 // GPU and in-app scoring passes (ffmpeg_run.h): score conversion, decode-and-score execution,
 // CPU-metric planning, isolated child processes, and GPU-to-CPU fallback.
 
+#include "score_payload.h"
 #include "vml/ffmpeg_run.h"
 
 #include <nlohmann/json.hpp>
@@ -617,25 +618,16 @@ namespace {
 
 ParsedScores read_scores(const nlohmann::json& result, const std::filesystem::path& folder, double fps) {
     ParsedScores scores;
-    const auto count = result.at("frames").get<std::size_t>();
+    const auto count = ScorePayload::count(result.at("frames"));
     scores.order = result.at("order").get<std::vector<std::string>>();
     scores.features_on_gpu = result.value("features_on_gpu", std::vector<std::string>{});
     std::ifstream file(folder / scores_file, std::ios::binary);
-    scores.frame.resize(count);
-    file.read(reinterpret_cast<char*>(scores.frame.data()), static_cast<std::streamsize>(count * sizeof(int)));
-    for (const std::string& key : scores.order) {
-        std::vector<float>& values = scores.metrics[key];
-        values.resize(count);
-        file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(count * sizeof(float)));
-    }
-    for (const std::string& key : result.value("exact", std::vector<std::string>{})) {
-        std::vector<double>& values = scores.exact[key];
-        values.resize(count);
-        file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(count * sizeof(double)));
-    }
-    if (!file) {
-        throw std::runtime_error("The scores could not be read back from the process that made them.");
-    }
+    const auto exact_keys = result.value("exact", std::vector<std::string>{});
+    ScorePayload payload(file);
+    payload.gpu(count, scores.order, exact_keys);
+    ScorePayload::read(file, count, scores.frame);
+    for (const auto& key : scores.order) ScorePayload::read(file, count, scores.metrics[key]);
+    for (const auto& key : exact_keys) ScorePayload::read(file, count, scores.exact[key]);
     scores.time = times_of(scores.frame, fps);
     return scores;
 }

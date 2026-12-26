@@ -419,6 +419,7 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
                static_cast<std::streamsize>(scores.frame.size() * sizeof(int)));
     for (const std::string& key : scores.order) {
         const std::vector<float>& values = scores.metrics.at(key);
+        if (values.size() != scores.frame.size()) throw std::runtime_error("Incomplete worker score column.");
         file.write(reinterpret_cast<const char*>(values.data()),
                    static_cast<std::streamsize>(values.size() * sizeof(float)));
     }
