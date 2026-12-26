@@ -25,6 +25,8 @@ parser.add_argument('--frames', type=int, default=36)
 parser.add_argument('--bits', type=int, default=12)
 parser.add_argument('--ffmpeg', default='ffmpeg')
 parser.add_argument('--json')
+parser.add_argument('--size', help='WIDTHxHEIGHT to scale both videos to')
+parser.add_argument('--cpu-scores', action='store_true', help='vv_create flag bit 5: as the CPU code')
 arguments = parser.parse_args()
 os.environ['VMAF_FAST_DIST'] = arguments.tools
 sys.path.insert(0, str(Path(arguments.lvfast) / 'fast' / 'python'))
@@ -38,6 +40,9 @@ VERSIONS = {'default': 0, 'AVX2': 16 | 32, 'C': 63}
 DEBUG = [f'integer_adm_{part}_scale{scale}' for scale in range(4) for part in ('num', 'den')]
 FEATURES = {'vmaf': ['VMAF_integer_feature_adm2_score', *DEBUG],
             'neg': ['integer_adm2_egl_1', *(name + '_egl_1' for name in DEBUG)]}
+if arguments.cpu_scores:
+    create = vulkan._load().vv_create
+    vulkan._load().vv_create = lambda *given: create(*given[:-1], given[-1] | 1 << 5)
 GPU_COLUMN = {'vmaf': vulkan._ADM2, 'neg': vulkan._ADM2_NEG}
 
 
@@ -45,13 +50,19 @@ def decode(path):
     size = subprocess.run([str(Path(arguments.ffmpeg).with_name('ffprobe')) if os.sep in arguments.ffmpeg else 'ffprobe',
                            '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of',
                            'csv=p=0', path], capture_output=True, text=True, check=True).stdout.split()[0].split(',')
-    width, height = int(size[0]), int(size[1])
+    width, height = map(int, arguments.size.split('x')) if arguments.size else (int(size[0]), int(size[1]))
+    scale = ['-vf', f'scale={width}:{height}:flags=bicubic'] if arguments.size else []
     pixel_format = 'yuv420p' if arguments.bits == 8 else f'yuv420p{arguments.bits}le'
-    data = subprocess.run([arguments.ffmpeg, '-v', 'error', '-i', path, '-map', '0:v:0', '-fps_mode', 'passthrough',
-                           '-frames:v', str(arguments.frames), '-pix_fmt', pixel_format, '-f', 'rawvideo', '-'],
-                          capture_output=True, check=True).stdout
-    frame = width * height * 3 // 2 * (1 if arguments.bits == 8 else 2)
-    return [bytearray(data[at:at + frame]) for at in range(0, len(data) - frame + 1, frame)], width, height
+    frame = (width * height + 2 * ((width + 1) // 2) * ((height + 1) // 2)) * (1 if arguments.bits == 8 else 2)
+    ffmpeg = subprocess.Popen([arguments.ffmpeg, '-v', 'error', '-i', path, '-map', '0:v:0', '-fps_mode', 'passthrough',
+                               *scale, '-frames:v', str(arguments.frames), '-pix_fmt', pixel_format, '-f', 'rawvideo', '-'],
+                              stdout=subprocess.PIPE)
+    frames = []
+    while len(data := ffmpeg.stdout.read(frame)) == frame:
+        frames.append(bytearray(data))
+    if ffmpeg.wait() or data:
+        sys.exit(f'{path} was not decoded')
+    return frames, width, height
 
 
 def picture(lib, frame, width, height):
