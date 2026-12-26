@@ -6,6 +6,7 @@ What changed and why? Link relevant issues.
 
 - [ ] Added a regression test for each bug fix (when feasible); one bug fix per commit
 - [ ] Release and Debug unit tests pass (or failures/skips explained below)
+- [ ] `scripts\check_clang.ps1` passes for C++ changes (finds the Mac build's warnings on Windows)
 - [ ] Persistence and cache compatibility considered
 - [ ] Documentation updated for behavior changes
 - [ ] No private media, secrets, user settings, or result caches included

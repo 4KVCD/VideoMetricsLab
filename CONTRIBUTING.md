@@ -39,7 +39,7 @@ ctest --preset windows-debug
 ```
 
 - **Fast unit tests (≤100 ms each):** Tests run offscreen with isolated settings and caches. Hardware- or FFmpeg-dependent tests skip automatically when unavailable. Do not mock out real FFmpeg encodes just to turn CI green.
-- **Clang warning parity:** macOS treats Clang warnings as errors (catching issues MSVC ignores, such as missing struct initializers). On Windows, run `scripts\check_clang.ps1` to verify with `clang-cl`.
+- **Clang warning parity:** macOS treats Clang warnings as errors (catching issues MSVC ignores, such as missing struct initializers). On Windows, run `scripts\check_clang.ps1` before opening a pull request to verify with `clang-cl`. It cannot see Mac-only code or differences in the Mac's standard library (such as `std::to_string` of a file time's count); those show when the release branch is built on a Mac.
 - **Scripts & translations (from repo root):**
 
 ```powershell
