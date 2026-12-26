@@ -821,7 +821,7 @@ def where_matches(where: str, label: str) -> bool:
 
 
 def compare_parity(first: Path, second: Path, first_label: str | None, label: str | None,
-                   exceptions_file: Path) -> int:
+                   exceptions_file: Path, required: tuple[str, ...] = ()) -> int:
     """Holds the second run's routes to the first's: each difference is a
     gap unless the exceptions file explains it for the second run's label."""
     # The first run's label only names it in what is printed.
@@ -860,6 +860,11 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
     if stale:
         print(f"{len(stale)} exceptions for {b['label']} explain nothing now (remove them):")
         print("\n".join(stale))
+    common = set(a["cases"]) & set(b["cases"])
+    missing = sorted(set(required) - common)
+    if missing or not common:
+        print("Incomplete route comparison: " + (", ".join(missing) if missing else "no common cases"))
+        return 2
     return 1 if unexplained else 0
 
 
@@ -905,6 +910,9 @@ def main() -> int:
     parity.add_argument("first", type=Path, help="A: a run's folder or facts file (Windows, NVIDIA)")
     parity.add_argument("second", type=Path, help="B: a run's folder or facts file")
     parity.add_argument("--label", help=f"B's label: {label_help} (a facts file carries its own)")
+    parity.add_argument("--strict", action="store_true", help="require every case in cases.json on both sides")
+    parity.add_argument("--require", action="append", default=[], metavar="CASE",
+                        help="require this case on both sides (repeatable)")
     parity.add_argument("--first-label", help="A's name in what is printed")
     parity.add_argument("--exceptions", type=Path, default=HERE / "parity_exceptions.json",
                         help="the differences explained (default: parity_exceptions.json beside this script)")
@@ -917,7 +925,10 @@ def main() -> int:
         args.out.write_text(json.dumps(run_facts(args.run, args.label), separators=(",", ":")), encoding="utf-8")
         return 0
     if args.command == "parity":
-        return compare_parity(args.first, args.second, args.first_label, args.label, args.exceptions)
+        required = list(args.require)
+        if args.strict:
+            required.extend(case["name"] for case in load_cases())
+        return compare_parity(args.first, args.second, args.first_label, args.label, args.exceptions, tuple(required))
     return compare_runs(args.first, args.second, args.digits)
 
 

@@ -101,7 +101,7 @@ protected:
     static const playback::Ffmpeg& ffmpeg_status(const VideoCompareView& view) {
         return std::get<playback::Ffmpeg>(last_status(view));
     }
-    static void set_clock_frame(VideoCompareView& view, long long frame) { view.clock_frame_ = frame; }
+    static void set_clock_frame(VideoCompareView& view, long long frame) { view.timeline_.seek(frame); }
     // "s:": the source's; "d:0": the first test video's.
     static FakeDecoder& decoder(VideoCompareView& view, const std::string& side) {
         const VideoKey key = side == "s:" ? view.desired_.front().key : VideoKey(std::stoi(side.substr(2)));

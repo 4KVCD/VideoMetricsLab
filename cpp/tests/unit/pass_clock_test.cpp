@@ -26,6 +26,7 @@ TEST(PassClock, AReportedPassIsTimedFromItsFirstReport) {
     EXPECT_DOUBLE_EQ(pass->paused_seconds, 1.0);
     EXPECT_EQ(pass->setup_seconds, 2.0);
     EXPECT_EQ(pass->frames, 48);
+    EXPECT_FALSE(pass->whole_pass_fps);
     EXPECT_DOUBLE_EQ(pass->fps, 24.0 / 3.0);  // 24 frames after the report, over 4 s less 1 s paused
     EXPECT_FALSE(clock.close(17.0, 2.0, 48));  // closed: nothing more
 }
@@ -54,6 +55,7 @@ TEST(PassClock, UnreportedAndShortPassesAreTimedWhole) {
     clock.first_report(8.0, 0.0, 120);
     pass = clock.close(8.05, 0.0, 130);  // 0.05 s after its first report
     EXPECT_EQ(pass->frames, 30);
+    EXPECT_TRUE(pass->whole_pass_fps);
     EXPECT_DOUBLE_EQ(pass->fps, 30.0 / (8.05 - 5.0));
     clock.first_report(9.0, 0.0, 140);  // no pass open: nothing
     EXPECT_FALSE(clock.close(10.0, 0.0, 140));

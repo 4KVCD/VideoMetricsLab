@@ -20,11 +20,21 @@ void WriteQueue::submit(std::function<void()> write, Done done) {
     if (writing_) {
         return;  // Existing worker thread will drain this item.
     }
-    writing_ = true;
-    if (thread_.joinable()) {
-        thread_.join();  // Join the previous worker that already drained and exited.
+    try {
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+        auto drain = [this] { write_all(); };
+        thread_ = launch_ ? launch_(drain) : std::thread(drain);
+        writing_ = true;
+    } catch (...) {
+        // Return captures to the caller's stack for destruction after unlocking.
+        write.swap(writes_.back().first);
+        done.swap(writes_.back().second);
+        writes_.pop_back();
+        --pending_;
+        throw;
     }
-    thread_ = std::thread([this] { write_all(); });
 }
 
 bool WriteQueue::wait_until_idle(std::chrono::milliseconds timeout) {

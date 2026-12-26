@@ -9,8 +9,8 @@
 
 namespace vml {
 
-TaskPool::TaskPool(std::size_t threads, std::size_t most_later)
-    : most_threads_(std::max<std::size_t>(threads, 1)), most_later_(std::max<std::size_t>(most_later, 1)) {}
+TaskPool::TaskPool(std::size_t threads, std::size_t most_later, Launch launch)
+    : launch_(launch), most_threads_(std::max<std::size_t>(threads, 1)), most_later_(std::max<std::size_t>(most_later, 1)) {}
 
 TaskPool::~TaskPool() {
     {
@@ -50,7 +50,25 @@ void TaskPool::submit(std::function<void()> task, When when) {
         }
         // Spawn a new worker only if idle threads cannot cover startable tasks.
         if (waiting_ < startable() && threads_.size() < most_threads_) {
-            threads_.emplace_back([this] { work(); });
+            try {
+                if (launch_) {
+                    // Allocate before starting the worker. A joinable temporary must never be discarded.
+                    threads_.reserve(threads_.size() + 1);
+                    threads_.push_back(launch_([this] { work(); }));
+                } else {
+                    threads_.emplace_back([this] { work(); });
+                }
+            } catch (...) {
+                if (when == When::first) {
+                    task.swap(now_.front());
+                    now_.pop_front();
+                } else {
+                    auto& queue = when == When::now ? now_ : later_;
+                    task.swap(queue.back());
+                    queue.pop_back();
+                }
+                throw;
+            }
             return;
         }
     }

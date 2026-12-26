@@ -132,8 +132,8 @@ private:
     void forget_task(std::size_t task);
     // Withdraws `own` scores (plus any derived metrics from `before`) and notifies listeners (mutex_ held).
     void withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before);
-    // Collects all scores currently produced by `task` or its passes (mutex_ held).
-    MetricResultSet scores_of(std::size_t task) const;
+    // Reset an unfinished pass or replace a distrusted task under mutex_.
+    void reset_attempt(std::size_t task, Restart reason);
     // Moves uncomputed co-scheduled Vship metrics from `task` to their standby passes (mutex_ held).
     void leave_to_vships_passes(std::size_t task, ComparisonResult* output, const std::string& why, Restart restart);
     // Splits largest co-scheduled Vship metrics to standby passes until `task` fits in `room_mb` (mutex_ held).

@@ -1,4 +1,6 @@
 #include "vml/structural_gpu.h"
+
+#include <string_view>
 #include "structural_tables.h"
 #include "vml/gpu_frames.h"
 #include "vml/platform/this_process.h"
@@ -22,6 +24,31 @@
 namespace vml {
 namespace {
 using U = std::uint32_t;
+struct UploadPolicy {
+    bool pipeline, concurrent, overlap, wide, staged;
+};
+
+// Device identity is immutable. The display name later includes memory and transport details.
+constexpr UploadPolicy upload_policy(std::string_view adapter, bool discrete, U width, U height, U threads,
+                                     StructuralUpload mode, bool yuv) {
+    const bool automatic = mode == StructuralUpload::automatic;
+    const bool rtx3070 = adapter == "NVIDIA GeForce RTX 3070";
+    const bool extra = mode == StructuralUpload::overlap || mode == StructuralUpload::wide;
+    const bool wide = mode == StructuralUpload::wide;
+    const bool pipeline = mode == StructuralUpload::pipeline ||
+                          (automatic && rtx3070 && width == 3840 && height == 2160);
+    const bool staged = mode == StructuralUpload::staged || (pipeline && !yuv) || (extra && rtx3070);
+    const bool parallel = mode == StructuralUpload::concurrent ||
+                          (automatic && discrete && adapter == "NVIDIA GeForce RTX 5090" &&
+                           std::uint64_t(width) * height >= 3840ull * 2160 && threads >= 8);
+    return {pipeline || yuv || extra, extra ? wide || !staged : parallel && !yuv, yuv || extra, wide, staged};
+}
+
+static_assert(upload_policy("NVIDIA GeForce RTX 3070", true, 3840, 2160, 8, StructuralUpload::automatic, false).staged);
+static_assert(upload_policy("NVIDIA GeForce RTX 5090", true, 3840, 2160, 8, StructuralUpload::automatic, false).concurrent);
+static_assert(!upload_policy("Apple M1 Pro", false, 3840, 2160, 8, StructuralUpload::automatic, true).staged);
+static_assert(upload_policy("unknown", false, 1920, 1080, 4, StructuralUpload::staged, false).staged);
+
 constexpr U waveCode[] = {
 #include "structural_wave.inc"
 };
@@ -389,7 +416,8 @@ struct StructuralGpu::State {
         physical = devices[static_cast<U>(index)];
         VkPhysicalDeviceProperties props{};
         GetPhysicalDeviceProperties(physical, &props);
-        name = props.deviceName;
+        const std::string_view adapter = props.deviceName;
+        name = adapter;
         // Enable subgroup shuffles on any Vulkan 1.1+ adapter with 32-wide
         // compute subgroups; fused pyramid and packed/local-Sobel paths have
         // no subgroup dependency and apply to all adapters.
@@ -406,29 +434,16 @@ struct StructuralGpu::State {
         }
         fused = !baseline;
         packed = !baseline;
-        // Measured per adapter. The same copy strategy can regress on a slower link.
-        concurrent = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && name == "NVIDIA GeForce RTX 5090" &&
-                     uint64_t(w) * h >= 3840ull * 2160 && std::thread::hardware_concurrency() >= 8;
-        if (upload != StructuralUpload::automatic)
-            concurrent = upload == StructuralUpload::concurrent;
-        // Cap staging at two UHD pairs. Keep the direct path for smaller
-        // pictures, larger allocations and unmeasured adapters.
-        pipeline =
-            upload == StructuralUpload::pipeline ||
-            (upload == StructuralUpload::automatic && name == "NVIDIA GeForce RTX 3070" && w == 3840 && h == 2160);
+        const auto policy = upload_policy(adapter, props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
+                                          w, h, std::thread::hardware_concurrency(), upload, first.depth != 0);
+        pipeline = policy.pipeline;
+        concurrent = policy.concurrent;
+        overlap = policy.overlap;
+        wide = policy.wide;
+        const bool staged = policy.staged;
         if (first.depth) {
             external = first.resident && second.resident;
-            pipeline = overlap = true;
-            concurrent = false;
             name += external ? " (GPU-resident YUV420)" : " (mapped YUV420)";
-        }
-        const bool extra = upload == StructuralUpload::overlap || upload == StructuralUpload::wide;
-        const bool staged = upload == StructuralUpload::staged || (pipeline && !first.depth) ||
-                            (extra && name == "NVIDIA GeForce RTX 3070");
-        if (extra) {
-            pipeline = overlap = true;
-            wide = upload == StructuralUpload::wide;
-            concurrent = wide || !staged;
         }
         if (!w || !h || static_cast<VkDeviceSize>(w) * h * 12 + 8 > props.limits.maxStorageBufferRange ||
             props.limits.maxComputeWorkGroupInvocations < 256 || props.limits.maxPerStageDescriptorStorageBuffers < 5 ||

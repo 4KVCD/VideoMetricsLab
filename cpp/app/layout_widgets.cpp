@@ -29,6 +29,11 @@ ScrollingPage::ScrollingPage(QWidget* page) {
     connect(qApp, &QApplication::focusChanged, this, &ScrollingPage::show_focus);
 }
 
+ScrollingPage::~ScrollingPage() {
+    // Destroying a focused child can emit focusChanged after this derived class has gone.
+    disconnect(qApp, &QApplication::focusChanged, this, &ScrollingPage::show_focus);
+}
+
 void ScrollingPage::show_focus(QWidget* /*old*/, QWidget* now) {
     // Scroll newly focused child widgets into view (including focus arriving from the tab bar).
     // Uses zero extra margin so clicks near viewport edges do not cause jumps.

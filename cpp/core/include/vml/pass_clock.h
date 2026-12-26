@@ -35,7 +35,7 @@ public:
 
 private:
     // FPS over the pass's `frames`, setup excluded; 0 before the first progress callback.
-    double fps_of(long long frames, double now, double paused) const;
+    double fps_of(long long frames, double now, double paused, bool* whole = nullptr) const;
 
     bool open_ = false;
     std::vector<std::string> keys_;

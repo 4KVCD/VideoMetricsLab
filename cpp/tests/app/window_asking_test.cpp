@@ -161,9 +161,9 @@ protected:
     }
     // A reference's read, its answers the test's: begun (which one it is), and ended.
     static std::shared_ptr<MainWindow::ReferenceRead> start_reading_reference(const std::filesystem::path& path) {
-        window_->reference_read_ = std::make_shared<MainWindow::ReferenceRead>(MainWindow::ReferenceRead{.path = path});
+        window_->reference_reads_.begin(path);
         window_->show_reading("Reading reference video...");
-        return window_->reference_read_;
+        return window_->reference_reads_.current();
     }
     static void end_other_reads() { window_->read_batches_.clear(); }
     static QString status() { return window_->status_label_->full_text(); }

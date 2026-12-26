@@ -668,11 +668,9 @@ void VideoCompareView::set_position(int position_ms) {
             take_due_frames(target, target);
             const auto contains = [target](const PlayedVideo* video) { return video->frames.contains(target); };
             // On rewind a neighbor already beyond this frame cannot catch up.
-            const bool can_switch = target >= presented_ || std::ranges::all_of(pool_, [target](const auto& entry) {
-                return entry.second.frames.contains(target);
-            });
+            const bool can_switch = timeline_.can_rewind(target, presented_, pool_);
             if (can_switch && std::ranges::all_of(shown_videos(), contains)) {
-                clock_frame_ = target;
+                timeline_.seek(target);
                 show_pair(target, target);
                 return;
             }
@@ -713,7 +711,7 @@ void VideoCompareView::set_playing(bool playing) {
         }
         return;
     }
-    clock_frame_ = !playing && presented_ >= 0 ? presented_ : target_frame();
+    timeline_.seek(!playing && presented_ >= 0 ? presented_ : target_frame());
     wanted_playing_ = is_playing_ = playing;
     log_playback(playing ? (buffering_ && presented_ < 0 ? "playing, waiting for the first pair" : "playing") : "paused");
     sound_held_back_ = false;
@@ -724,7 +722,7 @@ void VideoCompareView::set_playing(bool playing) {
     // Start the playback clock from the currently presented frame even if
     // `buffering_` was set when paused, so Play resumes immediately instead of
     // stalling until a seek (#220). If nothing is presented yet, show_pair() starts it.
-    clock_started_ = playing && (!buffering_ || presented_ >= 0) ? std::optional(clock()) : std::nullopt;
+    timeline_.anchor(timeline_.anchor_frame(), playing && (!buffering_ || presented_ >= 0) ? std::optional(clock()) : std::nullopt);
     if (!playing) {
         stop_audio();
     } else if (!buffering_) {
@@ -948,8 +946,7 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame) {
     pool_active_ = true;
     wanted_playing_ = realtime;
     is_playing_ = realtime;
-    clock_frame_ = playback_frame_at_ms(position(), series_.front().fps);
-    clock_started_.reset();
+    timeline_.anchor(playback_frame_at_ms(position(), series_.front().fps), std::nullopt);
     buffering_ = true;
     sound_held_back_ = false;  // fresh start: audio starts with the first pair
     audio_due_ = false;
@@ -1084,10 +1081,8 @@ void VideoCompareView::retire(const PlayedVideo& video) {
 
 long long VideoCompareView::target_frame() const {
     // Frame index due now according to the monotonic playback clock.
-    if (!clock_started_ || !wanted_playing_) {
-        return clock_frame_;
-    }
-    return clock_frame_ + static_cast<long long>((clock() - *clock_started_) * series_.front().fps);
+    return wanted_playing_ && timeline_.started() ? timeline_.due(clock(), series_.front().fps)
+                                                  : timeline_.anchor_frame();
 }
 
 void VideoCompareView::tick() {
@@ -1135,7 +1130,7 @@ void VideoCompareView::tick() {
 long long VideoCompareView::paired_target(long long target) const {
     long long paired = target;
     for (const PlayedVideo* video : shown_videos()) {
-        const long long taken = video == nullptr || video->frames.empty() ? clock_frame_ : video->frames.rbegin()->first;
+        const long long taken = video == nullptr || video->frames.empty() ? timeline_.anchor_frame() : video->frames.rbegin()->first;
         paired = std::min(paired, video == nullptr ? taken : video->decoder->latest_frame_number().value_or(taken));
     }
     return paired;
@@ -1185,7 +1180,7 @@ void VideoCompareView::wait_for_pair(long long target) {
     }
     if (wanted_playing_ && target - std::max(0LL, presented_) > 2) {
         // Distinguish mid-playback underrun from initial start/seek buffering.
-        if (presented_ >= 0 && clock_started_) {
+        if (presented_ >= 0 && timeline_.started()) {
             fell_behind();
         } else {
             stop_audio();
@@ -1209,8 +1204,7 @@ void VideoCompareView::show_pair(long long frame, long long target) {
     const double fps = series_.front().fps;
     if (wanted_playing_ && target - frame > 2) {
         // Re-anchor the clock when decoding lags >2 frames behind real time.
-        clock_frame_ = frame;
-        clock_started_ = clock();
+        timeline_.anchor(frame, clock());
         fell_behind();
         buffering_ = true;
     }
@@ -1218,9 +1212,8 @@ void VideoCompareView::show_pair(long long frame, long long target) {
     source_surface_->set_frame(source->frames.at(frame), playback_dimensions(desired_.front().comparison, pool_maximum_));
     distorted_surface_->set_frame(distorted->frames.at(frame), playback_dimensions(*comparison_, pool_maximum_));
     (showing_source_ ? source_surface_ : distorted_surface_)->update_frame();
-    if (!clock_started_ && wanted_playing_) {
-        clock_frame_ = frame;
-        clock_started_ = clock();
+    if (!timeline_.started() && wanted_playing_) {
+        timeline_.anchor(frame, clock());
     }
     if (buffering_ && wanted_playing_) {
         audio_due_ = true;

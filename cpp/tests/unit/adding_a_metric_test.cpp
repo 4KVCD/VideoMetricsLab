@@ -224,6 +224,10 @@ bool names(const std::string& text, const std::string& word) {
 
 TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
     const std::string guide = user_guide();
+    const std::string help_text = cli::command_facts("compare").help;
+    const auto body = help_text.find("\n\n");
+    ASSERT_NE(body, std::string::npos);
+    const std::string details = help_text.substr(body);
     ASSERT_FALSE(guide.empty());
     for (const MetricDefinition& entry : metrics()) {
         ASSERT_NE(find_metric(scored_by(entry.key)), nullptr) << entry.key << "'s .plane_of is no metric";
@@ -237,7 +241,7 @@ TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
         expect_made(metric);
         if (!entry.is_plane()) {
             EXPECT_TRUE(names(guide, metric.key)) << metric.key << " is not in docs/USER_GUIDE.md's list of -m keys";
-            for (const char* const help : {cli::argument_texts::compare_sections, cli::argument_texts::target_sections,
+            for (const char* const help : {details.c_str(), cli::argument_texts::target_sections,
                                            cli::argument_texts::bdrate_sections}) {
                 EXPECT_TRUE(names(help, metric.key)) << metric.key << " is not in a --help (cli/argument_texts.cpp)";
             }
@@ -254,7 +258,7 @@ TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
         for (const MetricDevice device : devices_of_metric(key)) {
             option += device != MetricDevice::gpu ? "," + std::string(metric_device_word(device)) : "";
         }
-        EXPECT_NE(std::string(cli::argument_texts::compare_sections).find(option + "}"), std::string::npos)
+        EXPECT_NE(details.find(option + "}"), std::string::npos)
             << option << "} is not in compare's --help (cli/argument_texts.cpp)";
     }
 }

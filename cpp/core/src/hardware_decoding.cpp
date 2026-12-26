@@ -1,3 +1,4 @@
+#include "vml/prores_layout.h"
 #include "vml/hardware_decoding.h"
 
 #include <algorithm>
@@ -112,19 +113,14 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
 }
 
 // Both the in-app decoder and the FFmpeg fallback read a 16-bit VideoToolbox surface.
-bool prores_4444_format(const std::string& format) {
-    return format == "yuv444p12le" || format == "yuva444p12le";
-}
-
 bool is_prores_4444(const VideoInfo& video) {
-    return ascii_lower(video.codec_name) == "prores" && prores_4444_format(ascii_lower(video.pix_fmt)) &&
-           !is_odd_size(video.width, video.height) && !video.marked_interlaced() &&
-           (video.profile == "4444" || video.profile == "XQ");
+    return prores_4444_stream(ascii_lower(video.codec_name), ascii_lower(video.pix_fmt), video.profile) &&
+           !is_odd_size(video.width, video.height) && !video.marked_interlaced();
 }
 
 // Even-sized 10-bit 4:2:2 with a known profile tag (VideoToolbox or FFmpeg Vulkan).
 bool is_prores_422(const VideoInfo& video) {
-    return ascii_lower(video.codec_name) == "prores" && ascii_lower(video.pix_fmt) == "yuv422p10le" &&
+    return ascii_lower(video.codec_name) == "prores" && prores_layout(ascii_lower(video.pix_fmt)) == ProResLayout::yuv422 &&
            !is_odd_size(video.width, video.height) && frames_parts::prores_tag(video.profile) != 0;
 }
 
@@ -170,9 +166,9 @@ std::string analysis_pix_fmt(const std::vector<std::string>& pix_fmts) {
 }
 
 std::string hw_native_format(const std::string& pix_fmt) {
-    if (prores_4444_format(ascii_lower(pix_fmt))) {
-        return ascii_lower(pix_fmt) == "yuva444p12le" ? "ayuv64le" : "p416le";
-    }
+    const auto layout = prores_layout(ascii_lower(pix_fmt));
+    if (layout == ProResLayout::yuva444) return "ayuv64le";
+    if (layout == ProResLayout::yuv444) return "p416le";
     return bit_depth(pix_fmt) > 8 ? "p010le" : "nv12";
 }
 

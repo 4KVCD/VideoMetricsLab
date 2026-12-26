@@ -1,6 +1,7 @@
 // GPU and in-app scoring passes (ffmpeg_run.h): score conversion, decode-and-score execution,
 // CPU-metric planning, isolated child processes, and GPU-to-CPU fallback.
 
+#include "score_payload.h"
 #include "vml/ffmpeg_run.h"
 
 #include <nlohmann/json.hpp>
@@ -372,7 +373,16 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
     return execute_gpu_run(run, options, plan, on_progress, on_status);
 }
 
-// All metric keys scored by this pass, including `beside`, `vship`, and `structural` metrics.
+// Optional scorers attached to this attempt.
+std::vector<std::string> side_keys(const GpuPlan& plan) {
+    std::vector<std::string> keys;
+    if (plan.vship) {
+        keys = plan.vship->keys;
+    }
+    append(keys, structural_keys(plan));
+    return keys;
+}
+
 std::vector<std::string> pass_keys(const GpuPlan& plan) {
     std::vector<std::string> keys = plan_keys(plan);
     for (const std::string& key : plan.beside) {
@@ -380,10 +390,7 @@ std::vector<std::string> pass_keys(const GpuPlan& plan) {
             keys.push_back(key);
         }
     }
-    if (plan.vship) {
-        keys.insert(keys.end(), plan.vship->keys.begin(), plan.vship->keys.end());
-    }
-    append(keys, structural_keys(plan));
+    append(keys, side_keys(plan));
     return keys;
 }
 
@@ -632,10 +639,20 @@ namespace {
 
 ParsedScores read_scores(const nlohmann::json& result, const std::filesystem::path& folder, double fps) {
     ParsedScores scores;
-    const auto count = result.at("frames").get<std::size_t>();
+    const auto count = ScorePayload::count(result.at("frames"));
     scores.order = result.at("order").get<std::vector<std::string>>();
     scores.features_on_gpu = result.value("features_on_gpu", std::vector<std::string>{});
     std::ifstream file(folder / scores_file, std::ios::binary);
+    const auto exact_keys = result.value("exact", std::vector<std::string>{});
+    ScorePayload payload(file);
+    payload.take(count, sizeof(int));
+    for (std::size_t i = 0; i < scores.order.size(); ++i) {
+        payload.take(count, sizeof(float));
+    }
+    for (std::size_t i = 0; i < exact_keys.size(); ++i) {
+        payload.take(count, sizeof(double));
+    }
+    payload.finish();
     scores.frame.resize(count);
     file.read(reinterpret_cast<char*>(scores.frame.data()), static_cast<std::streamsize>(count * sizeof(int)));
     for (const std::string& key : scores.order) {
@@ -643,7 +660,7 @@ ParsedScores read_scores(const nlohmann::json& result, const std::filesystem::pa
         values.resize(count);
         file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(count * sizeof(float)));
     }
-    for (const std::string& key : result.value("exact", std::vector<std::string>{})) {
+    for (const std::string& key : exact_keys) {
         std::vector<double>& values = scores.exact[key];
         values.resize(count);
         file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(count * sizeof(double)));
@@ -764,21 +781,18 @@ template <typename RunPass>
 ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan, const std::string& primary_label,
                                       const std::string& retry_label, const StatusCallback& on_status,
                                       RunPass&& run_pass) {
-    GpuPlan alone = plan;
-    alone.vship.reset();
-    alone.structural.clear();
-    const bool has_vship = plan.vship && run.vship != nullptr && !run.vship->refused();
-    const bool has_structural =
-        !plan.structural.empty() && run.structural != nullptr && !run.structural->refused();
-    if (!has_vship && !has_structural) {
-        return run_pass(alone);
+    if (!plan.vship && plan.structural.empty()) {
+        return run_pass(plan);
     }
     GpuPlan active = plan;
-    if (!has_vship) {
+    if (!run.vship || run.vship->refused()) {
         active.vship.reset();
     }
-    if (!has_structural) {
+    if (!run.structural || run.structural->refused()) {
         active.structural.clear();
+    }
+    if (!active.vship && active.structural.empty()) {
+        return run_pass(active);
     }
     try {
         return run_pass(active);
@@ -787,12 +801,7 @@ ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan,
         if (run.cancel.cancelled() || (ends_the_run(error) && !memory)) {
             throw;
         }
-        std::vector<std::string> side_keys;
-        if (active.vship) {
-            side_keys.insert(side_keys.end(), active.vship->keys.begin(), active.vship->keys.end());
-        }
-        append(side_keys, structural_keys(active));
-        const std::string sides = metric_labels(side_keys, " and ");
+        const std::string sides = metric_labels(side_keys(active), " and ");
         const std::string failed = primary_label + " with " + sides + " beside it failed (" +
                                    std::string(without_full_stop(error.what())) + ")";
         logger.warning(failed + "; the pass is made again without " + sides);
@@ -807,7 +816,9 @@ ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan,
                        .restart = memory ? Restart::low_memory : Restart::gpu_error});
         }
     }
-    return run_pass(alone);
+    active.vship.reset();
+    active.structural.clear();
+    return run_pass(active);
 }
 
 }  // namespace

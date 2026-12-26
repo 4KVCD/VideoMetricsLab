@@ -30,6 +30,7 @@ struct SpeedSample {
     long long pixels = 0;           // reference width * height
     double seconds_per_frame = 0;   // active pass seconds (excluding pauses) / frames / metric count
     std::string machine{};          // speed_machine() identifier for `on`
+    bool inferred = false;          // equal share of a multi-metric pass, for ETA only
 };
 
 // Returns the hardware key for `on`: "cpu:<CPU>" or "gpu:<CPU> + <GPU>", or

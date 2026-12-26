@@ -186,3 +186,9 @@ All exports follow a two-door architecture (`issue #224`) with unified confirmat
 - Choose hardware vs. software decoding per video independently.
 - Measure CPU, RAM, GPU, and I/O separately before optimizing.
 - No optimization may alter metric scores.
+
+### Checking scoring changes
+
+- Use `golden.py parity A B --strict` to require the full case manifest, or repeat `--require CASE` for a selected hardware matrix. No common cases or missing required cases return 2. Unexplained route changes return 1. Inspect score comparisons separately.
+- For a structural smoke check, run the same full-rate 4K PQ comparison with `-m 3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim --frames 0-2 --no-cache`. Give each run a fresh folder with `--log-file FOLDER/route.log --frames-json FOLDER/out`. Check both with `python cpp/tests/structural_check.py A B --route "decoder writes Vulkan slots"` or `--route "mapped YUV420"`. The checker requires one complete export per folder and matching routes, frame positions and scores.
+- For RGB48 scoring throughput, append `--strict` to `vml_structural_bench` and capture stdout and stderr together. Require a successful exit. The developer check allows an absolute CPU/GPU difference of 0.00001 dB for HDR PSNR and 0.000001 for each similarity score. These thresholds do not affect application scores. Use identical lossy inputs, device, mask and batching for both builds. The first batch warms the scorer. `python cpp/tests/structural_check.py A.log B.log` compares at least 512 timed pairs and reports percentage changes. Its timer includes RGB upload and draining results. It excludes decoding and pipeline initialization. Keep launch-to-first-pair, whole-job time and GPU kernel timing separate.

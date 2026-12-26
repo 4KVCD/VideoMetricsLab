@@ -322,7 +322,7 @@ target_include_directories(vml_core PRIVATE ../../native/scale)
 target_include_directories(vml_core PUBLIC ../../native/grain)
 # splot's structures as the app mirrors them (native/av2/splot_api.h), for
 # decoding AV2 videos (splot_library.h); public with that header.
-target_include_directories(vml_core PUBLIC ../../native)
+target_include_directories(vml_core PRIVATE ../../native PUBLIC ../../native/av2)
 set_property(SOURCE src/raw_packets.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
              "${CMAKE_CURRENT_SOURCE_DIR}/../../native/ffmpeg/include")
 set_property(SOURCE src/raw_packets.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)

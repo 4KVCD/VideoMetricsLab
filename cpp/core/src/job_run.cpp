@@ -440,23 +440,34 @@ void JobRun::report_pass(std::size_t task, const ComparisonResult& output) {
 
 void JobRun::drop_pass_scores(std::size_t task) {
     const std::lock_guard lock(mutex_);
-    const std::optional<ComparisonResult> before = merged();
-    MetricResultSet own = scores_of(task);
-    tasks_[task].result.reset();
-    begin_anew(task);
-    tasks_[task].on_cpu = false;
-    tell_state(
-        [&](StateWriter& video) { video.starts_afresh(task, Restart::none, false); });  // Next status explains why.
-    send_state();
-    withdraw(std::move(own), before);
+    reset_attempt(task, Restart::none);
 }
 
-MetricResultSet JobRun::scores_of(std::size_t task) const {
+// Both kinds withdraw the same provisional set, including derived metrics.
+// Only a decoder change discards the entire task and removes its failure.
+void JobRun::reset_attempt(std::size_t task, Restart reason) {
+    auto& state = tasks_[task];
+    const bool replacing = reason == Restart::other_decoder;
+    const auto before = state.result ? merged() : std::nullopt;
     MetricResultSet own;
-    if (tasks_[task].result) {
-        own.add_all(tasks_[task].result->metric_results);
+    if (state.result) {
+        own.add_all(state.result->metric_results);
     }
-    return own;
+    if (replacing) {
+        TaskState fresh;
+        fresh.timings = std::move(state.timings);
+        state = std::move(fresh);
+        std::erase(failed_, task);
+    } else {
+        state.result.reset();
+        begin_anew(task);
+        state.on_cpu = false;
+    }
+    tell_state([&](StateWriter& video) { video.starts_afresh(task, reason, replacing); });
+    if (!replacing) {
+        send_state();
+    }
+    withdraw(std::move(own), before);
 }
 
 void JobRun::withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before) {
@@ -501,16 +512,7 @@ std::vector<std::size_t> JobRun::made_from_wrong_pictures(std::optional<std::siz
     return wrong;
 }
 
-void JobRun::forget_task(std::size_t task) {
-    const std::optional<ComparisonResult> before = merged();
-    MetricResultSet own = scores_of(task);
-    TaskState fresh;
-    fresh.timings = std::move(tasks_[task].timings);
-    tasks_[task] = std::move(fresh);
-    std::erase(failed_, task);
-    tell_state([&](StateWriter& video) { video.starts_afresh(task, Restart::other_decoder, true); });
-    withdraw(std::move(own), before);
-}
+void JobRun::forget_task(std::size_t task) { reset_attempt(task, Restart::other_decoder); }
 
 bool JobRun::make_wrong_tasks_again(std::size_t ended) {
     if (!gpu_decoding_distrusted() || cancel_.cancelled()) {

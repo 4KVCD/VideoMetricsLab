@@ -17,10 +17,21 @@ SettingsWriter::Failure SettingsWriter::save_to_profile(const Settings& before, 
 void SettingsWriter::save(Settings now, const Keys& imported) {
     const std::lock_guard lock(mutex_);
     const bool queued = latest_.has_value();
-    latest_ = std::move(now);
-    imported_.insert(imported.begin(), imported.end());
     if (!queued) {
-        writes_.submit([this] { write_latest(); });
+        // The worker must take mutex_ before consuming the new snapshot.
+        // Prepare the potentially throwing copies before publishing any work.
+        Keys pending = imported;
+        latest_ = std::move(now);
+        try {
+            writes_.submit([this] { write_latest(); });
+        } catch (...) {
+            latest_.reset();
+            throw;
+        }
+        imported_.swap(pending);
+    } else {
+        latest_ = std::move(now);
+        imported_.insert(imported.begin(), imported.end());
     }
 }
 

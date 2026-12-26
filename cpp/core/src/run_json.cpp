@@ -1,3 +1,4 @@
+#include "score_payload.h"
 #include "vml/run_json.h"
 
 #include "ipc_json.h"
@@ -95,6 +96,14 @@ DirectTaskOutput direct_output_from(const nlohmann::json& result, const std::fil
                                             std::string_view file_name) {
     DirectTaskOutput output;
     std::ifstream file(folder / file_name, std::ios::binary);
+    ScorePayload payload(file);
+    for (const auto& metric : result.at("metrics")) {
+        payload.take(ScorePayload::count(metric.at("count")), sizeof(int) + sizeof(double) + sizeof(float));
+        if (metric.value("sequence", false)) {
+            payload.take(1, sizeof(double));
+        }
+    }
+    payload.finish();
     for (const nlohmann::json& metric : result.at("metrics")) {
         const auto count = metric.at("count").get<std::size_t>();
         if (metric.value("sequence", false)) {

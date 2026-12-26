@@ -3,6 +3,8 @@
 // and result tabs (ResultTabs). Implementation is split across main_window*.cpp.
 #pragma once
 
+#include "reference_reads.h"
+
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
@@ -299,14 +301,12 @@ private:
     bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
-    // Tracks the active asynchronous probe of the selected reference video.
-    struct ReferenceRead {
-        std::filesystem::path path;
-        std::optional<int> batch = std::nullopt;
-        bool read = false;  // True once probe details arrived (bitrate estimation may still run).
-    };
-    bool reading_reference() const { return reference_read_ && !reference_read_->read; }
-    bool awaiting_reference() const { return reference_read_ && reading_videos(reference_read_->batch); }
+    using ReferenceRead = ReferenceReads::Read;
+    bool reading_reference() const { return reference_reads_.reading(); }
+    bool awaiting_reference() const {
+        const auto& current = reference_reads_.current();
+        return current && reading_videos(current->batch);
+    }
     void on_source_probed(const std::shared_ptr<ReferenceRead>& read, const Probed& probed);
     void forget_recalculations_unless(const std::filesystem::path& reference);
     enum class ReferenceFrom { its_read, run_file, start_over };
@@ -591,7 +591,7 @@ private:
     std::map<int, ReadBatch> read_batches_;
     int next_read_batch_ = 0;
     std::vector<std::filesystem::path> probed_lookups_;
-    std::shared_ptr<ReferenceRead> reference_read_;
+    ReferenceReads reference_reads_;
     // Deferred comparison-list state waiting for probes to finish before adding variants (add_listed_variants).
     struct OpeningList {
         ComparisonList list;

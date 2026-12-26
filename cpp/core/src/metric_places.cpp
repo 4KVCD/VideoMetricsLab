@@ -45,7 +45,7 @@ bool is_cpu_metric(std::string_view key) {
 }
 
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample) {
-    return n_subsample > 1 && std::ranges::find(keys, "xpsnr") != keys.end();
+    return n_subsample > 1 && std::ranges::any_of(keys, needs_every_frame);
 }
 
 namespace run_parts {

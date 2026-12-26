@@ -24,7 +24,8 @@ public:
 
     // Spawns up to `threads` workers lazily. At most `most_later` threads run
     // `later` tasks concurrently, reserving the rest for urgent `now` work.
-    explicit TaskPool(std::size_t threads, std::size_t most_later = SIZE_MAX);
+    using Launch = std::thread (*)(std::function<void()>);
+    explicit TaskPool(std::size_t threads, std::size_t most_later = SIZE_MAX, Launch launch = nullptr);
     TaskPool(const TaskPool&) = delete;
     TaskPool& operator=(const TaskPool&) = delete;
     // Drains all queued tasks before joining workers.
@@ -39,6 +40,7 @@ private:
     // Number of queued tasks eligible to start immediately. Caller holds mutex_.
     std::size_t startable() const;
 
+    Launch launch_;
     const std::size_t most_threads_;
     const std::size_t most_later_;
     std::size_t later_running_ = 0;

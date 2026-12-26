@@ -995,6 +995,35 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
     return book.take();
 }
 
+// Only a completed fence or drain can release a directly bound pair. On an exception
+// the scorer stops the feeders before tearing down storage, never recycling a live pair.
+class PendingPair {
+public:
+    PendingPair(GpuFrameStream& source, GpuFrameStream& test) : source_(source), test_(test) {}
+    PendingPair(const PendingPair&) = delete;
+    PendingPair& operator=(const PendingPair&) = delete;
+
+    void submitted(int source, int test) {
+        completed();
+        source_slot_ = source;
+        test_slot_ = test;
+    }
+
+    void completed() {
+        if (source_slot_ >= 0) {
+            source_.release(source_slot_);
+            test_.release(test_slot_);
+            source_slot_ = -1;
+        }
+    }
+
+private:
+    GpuFrameStream& source_;
+    GpuFrameStream& test_;
+    int source_slot_ = -1;
+    int test_slot_ = -1;
+};
+
 // The streams stay open until the scorer has released both imported buffers.
 static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrameStream& b,
                                                      std::future<std::unique_ptr<StructuralGpu>>& setup,
@@ -1014,7 +1043,7 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     }
     a.start();
     b.start();
-    int held = -1;
+    PendingPair pending(a, b);
     for (auto at = range.decode_start; !range.decode_end || at < *range.decode_end; at += step) {
         if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
             break;
@@ -1039,11 +1068,7 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
         if (direct) {
             // push_planes waited for the preceding fence. Only that pair
             // can be returned to the decoder while this submission runs.
-            if (held >= 0) {
-                a.release(held);
-                b.release(held);
-            }
-            held = left->slot;
+            pending.submitted(left->slot, right->slot);
         } else {
             a.release(left->slot);
             b.release(right->slot);
@@ -1055,10 +1080,7 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
     if (scorer) {
         if (auto result = scorer->drain())
             keep_structural(book, keys, completed++, *result);
-        if (held >= 0) {
-            a.release(held);
-            b.release(held);
-        }
+        pending.completed();
         if (completed != count)
             throw DirectRunError("Incomplete structural plane scores");
         return book.take();

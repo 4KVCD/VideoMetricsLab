@@ -1,3 +1,4 @@
+#include "vml/prores_layout.h"
 #include "native_decoder.h"
 
 #ifdef _WIN32
@@ -73,8 +74,9 @@ bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pic
 }
 
 bool supported_prores(AVPixelFormat format) {
-    return format == AV_PIX_FMT_YUV422P10LE || format == AV_PIX_FMT_YUV444P12LE ||
-           format == AV_PIX_FMT_YUVA444P12LE;
+    // Playback checks the decoded layout. Stream and device eligibility are checked separately.
+    const char* pixel = av_get_pix_fmt_name(format);
+    return pixel && prores_layout(pixel) != ProResLayout::other;
 }
 
 #ifdef _WIN32

@@ -7,9 +7,39 @@
 #include <vector>
 
 #include "vml/write_queue.h"
+#include "vml/task_pool.h"
+#include <future>
+#include <utility>
 
 namespace vml {
 namespace {
+
+TEST(WriteQueue, WorkerStartFailureRejectsOnlyTheNewSubmission) {
+    const auto reject = [](std::function<void()>) -> std::thread { throw std::runtime_error("no worker"); };
+    WriteQueue queue(reject);
+    EXPECT_THROW(queue.submit([] {}), std::runtime_error);
+    EXPECT_TRUE(queue.idle());
+
+    int ran = 0;
+    std::promise<void> started, release;
+    {
+        TaskPool pool(2, 1, [](std::function<void()> work) {
+            static thread_local bool first;
+            if (std::exchange(first, !first)) {
+                throw std::runtime_error("no worker");
+            }
+            return std::thread(std::move(work));
+        });
+        pool.submit([&] {
+            started.set_value();
+            release.get_future().wait();
+        }, TaskPool::When::now);
+        started.get_future().wait();
+        EXPECT_THROW(pool.submit([&] { ++ran; }, TaskPool::When::first), std::runtime_error);
+        release.set_value();
+    }
+    EXPECT_EQ(ran, 0);
+}
 
 // The writes run in the order they were queued, each followed by its own
 // `done`; a failing write's error goes to its own `done` and stops nothing

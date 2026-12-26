@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_scopes.h"
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -15,6 +17,16 @@
 
 namespace vml {
 namespace {
+
+TEST(RunJson, RejectsInvalidColumnSizesBeforeReadingMetrics) {
+    const test::Folder folder;
+    folder.write("perceptual.bin", std::string(sizeof(int) + sizeof(float) + sizeof(double), 'x'));
+    for (const nlohmann::json& count : std::vector<nlohmann::json>{-1, 0.5, UINT64_MAX, 1}) {
+        const nlohmann::json column{{"count", count}, {"sequence", true}};
+        const nlohmann::json input{{"metrics", nlohmann::json::array({column})}};
+        EXPECT_THROW(direct_output_from(input, folder.path()), std::runtime_error);
+    }
+}
 
 // The fields of each, all named: one added does not compile until it is named here too. Give it a value of its own in
 // the test below, and have run_json.cpp send it, or name it among those the pass does not need.

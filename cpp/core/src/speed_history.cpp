@@ -38,9 +38,12 @@ double median(std::vector<double> values) {
 // closest resolution (by pixel-count ratio) and scaling linearly with pixel count.
 double scaled_to(const std::vector<SpeedSample>& samples, long long pixels) {
     // Compare resolutions in log space so 1080p is equidistant from 4K and 540p.
+    // Prefer real measurements, falling back to equal shares only when necessary.
+    const bool measured = std::ranges::any_of(samples, [](const auto& sample) { return !sample.inferred; });
     long long nearest = 0;
     double distance = std::numeric_limits<double>::infinity();
     for (const SpeedSample& sample : samples) {
+        if (measured && sample.inferred) continue;
         const double apart = std::abs(std::log(static_cast<double>(sample.pixels) / static_cast<double>(pixels)));
         if (apart < distance) {
             distance = apart;
@@ -49,7 +52,7 @@ double scaled_to(const std::vector<SpeedSample>& samples, long long pixels) {
     }
     std::vector<double> at_nearest;
     for (const SpeedSample& sample : samples) {
-        if (sample.pixels == nearest) {
+        if (sample.pixels == nearest && (!measured || !sample.inferred)) {
             at_nearest.push_back(sample.seconds_per_frame);
         }
     }
@@ -130,7 +133,7 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
         }
         const double each = seconds / static_cast<double>(pass.frames) / static_cast<double>(keys.size());
         for (const std::string& key : keys) {
-            add(key, SpeedSample{pass.on, pixels, each, made_on});
+            add(key, SpeedSample{pass.on, pixels, each, made_on, keys.size() > 1});
         }
     }
 }
@@ -179,6 +182,9 @@ nlohmann::json SpeedHistory::json_of(const Samples& from) {
         }
         for (const SpeedSample& sample : kept) {
             list.push_back({sample.pixels, sample.seconds_per_frame, sample.machine});
+            if (sample.inferred) {
+                list.back().push_back("shared");
+            }
         }
     }
     return samples;
@@ -210,12 +216,14 @@ void SpeedHistory::read_into(Samples& samples, const nlohmann::json& data) {
                 continue;
             }
             for (const nlohmann::json& item : list) {
-                if (item.is_array() && item.size() == 3 && item[0].is_number_integer() && item[1].is_number() &&
+                if (item.is_array() && (item.size() == 3 || (item.size() == 4 && item[3] == "shared")) &&
+                    item[0].is_number_integer() && item[1].is_number() &&
                     item[2].is_string() && item[0].get<long long>() > 0 && item[1].get<double>() > 0 &&
                     !item[2].get<std::string>().empty()) {
                     add_to(
                         samples, key,
-                        SpeedSample{*on, item[0].get<long long>(), item[1].get<double>(), item[2].get<std::string>()});
+                        SpeedSample{*on, item[0].get<long long>(), item[1].get<double>(), item[2].get<std::string>(),
+                                    item.size() == 4});
                 }
             }
         }

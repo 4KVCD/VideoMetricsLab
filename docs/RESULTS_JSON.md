@@ -158,7 +158,8 @@ Documents how statistics are computed: `median`, `stdev` (population), `worst_pe
 - **`black_bars`:** `mode` (`auto`, `source`, `none`, `manual`), plus `source` and `test` objects (`compared`, `detected`, `adjusted`, `found_utc`, `found_before_run`, `detection_seconds`, `previews_decoded`, `previews_judged`, `too_few_judged`, `median_bars`, `shape_changes`, `bars_cut_before_rounding`).
 - **`metric_status`:** Per requested metric: `status` (`calculated`, `saved`, `failed`, `cancelled`, `not run`, `not applicable`), plus `why` and code when not scored.
 - **`decode_plan`:** Per pass: `metrics` and `decoders` (`source`, `test`: `cuda`, `d3d11va`, `videotoolbox`, `vulkan`, `vvdec`, or `software`, plus `source_why`/`test_why` when software).
-- **`timings`:** `started_utc`, `seconds`, `paused_seconds`, and `passes` (`task`, `metrics`, `together`, `on`, `seconds`, `paused_seconds`, `setup_seconds`, `frames`, `fps`, `end`).
+- **`timings`:** `started_utc`, `seconds`, `paused_seconds`, and `passes` (`task`, `metrics`, `together`, `on`, `seconds`, `paused_seconds`, `setup_seconds`, `frames`, `fps`, `fps_basis`, `end`).
+  `fps_basis` is `after_first_report` when at least 100 ms of active time and additional frames were observed after the first progress report. Short passes use `whole_pass`, including setup. A missing rate is `unavailable`. Neither rate isolates GPU kernel time. Older runs omit this field.
 
 ---
 

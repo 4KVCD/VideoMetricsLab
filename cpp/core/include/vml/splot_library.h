@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-#include "av2/splot_api.h"
+#include "splot_api.h"
 #include "vml/platform/library.h"
 
 namespace vml {

@@ -1034,11 +1034,41 @@ struct CommandRow {
     }
 };
 
+// Reuse actual parser spellings and legal values, including GPU-only metrics.
+struct ComparisonHelp {
+    std::string usage{compare_usage};
+    std::string sections{compare_sections};
+
+    ComparisonHelp() {
+        const auto replace = [](std::string& text, const std::string& key, const std::string& value) {
+            if (const auto pos = text.find(key); pos != std::string::npos) {
+                text.replace(pos, key.size(), value);
+            }
+        };
+        replace(sections, "@step@", std::to_string(CompareArguments{}.subsample));
+        std::map<std::string_view, MetricDevice> ignored;
+        std::string devices;
+        for (const auto& action : device_options(ignored)) {
+            const std::string name = action.name();
+            const std::string option = name + " {" + join(action.choices, ",") + "}";
+            if (!devices.empty()) {
+                devices += name == "--ssim-on" ? " " : "\n                                   ";
+            }
+            devices += "[" + option + "]";
+            std::string key = name.substr(2, name.size() - 5);
+            std::ranges::replace(key, '-', '_');
+            replace(sections, "@" + key + "@", option);
+        }
+        replace(usage, "@devices@", devices);
+    }
+};
+
 // All subcommands in top-level `--help` order.
 const std::vector<CommandRow>& command_rows() {
     using A = Arguments;
+    static const ComparisonHelp comparison;
     static const std::vector<CommandRow> rows{
-        {"compare", Command::compare, compare_usage, compare_sections, true,
+        {"compare", Command::compare, comparison.usage.c_str(), comparison.sections.c_str(), true,
          [](A& a) { return compare_parser(a.compare); }, [](const A& a) { return &a.compare.profile; },
          [](A& a) { finish_compare(a.compare); }},
         {"devices", Command::devices, devices_usage, devices_sections, false,

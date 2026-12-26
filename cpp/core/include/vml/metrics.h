@@ -149,6 +149,9 @@ const MetricDefinition& metric_definition(std::string_view key);
 // Returns MetricDefinition::scorer for `key`, or std::nullopt if unknown.
 std::optional<MetricScorer> scorer_of(std::string_view key);
 
+// Temporal metrics must see every frame even when their neighbours are sampled.
+constexpr bool needs_every_frame(std::string_view key) { return key == "cvvdp" || key == "xpsnr"; }
+
 // True if `key` may share another pass's decoded frames at `bit_depth`.
 bool can_share_decode(std::string_view key, int bit_depth);
 

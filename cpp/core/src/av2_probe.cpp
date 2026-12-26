@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "av2/splot_api.h"
+#include "splot_api.h"
 #include "vml/av2_stream.h"
 #include "vml/colour.h"
 #include "vml/ffprobe.h"

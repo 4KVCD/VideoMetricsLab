@@ -55,6 +55,9 @@ int main(int argc, char** argv) try {
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
     prepare_process_environment();
+    const bool strict = argc > 1 && std::string(argv[argc - 1]) == "--strict";
+    if (strict)
+        --argc;
     const bool upload = argc == 8 && std::string(argv[7]) == "--upload";
     const bool pipeline = argc == 8 && std::string(argv[7]) == "--pipeline";
     const bool selected = argc == 8 && std::string(argv[7]) == "--selected";
@@ -63,9 +66,14 @@ int main(int argc, char** argv) try {
     const bool kernels = argc == 8 && std::string(argv[7]) == "--kernels";
     if (!kernels && !cpuOnly && argc != 7 && !upload && !pipeline && !selected && !overlap)
         throw std::invalid_argument(
-            "device width height pairs_per_batch timed_batches mask (0 for all) [--upload|--pipeline|--selected|--overlap|--kernels|--cpu (device = worker count)]");
+            "device width height pairs_per_batch timed_batches mask (0 for all) [--upload|--pipeline|--selected|--overlap|--kernels|--cpu (device = worker count)] [--strict]");
     const int device = std::stoi(argv[1]), w = std::stoi(argv[2]), h = std::stoi(argv[3]), batch = std::stoi(argv[4]),
               n = std::stoi(argv[5]), mask = std::stoi(argv[6]);
+    if (strict)
+        printf("scope rgb48-upload-through-drain device %d size %dx%d batch %d blocks %d mask %d mode %s\n",
+               device, w, h, batch, n, mask, argc == 8 ? argv[7] : "default");
+    if (strict && (n == 0 || cpuOnly))
+        throw std::invalid_argument("--strict requires timed GPU batches");
     if (w < 176 || h < 176 || w > 8192 || h > 8192 || batch < 1 || batch > 64 || n < 0 || mask < 0 || mask > 15)
         throw std::invalid_argument("invalid dimensions or mask");
     const size_t pixels = static_cast<size_t>(w) * h, size = 3 * pixels;
@@ -86,7 +94,7 @@ int main(int argc, char** argv) try {
                 throw std::runtime_error("short input");
             pos += count;
         }
-        if (cpuOnly)
+        if (cpuOnly || strict)
             printf("input %d %llx\n", block, static_cast<unsigned long long>(digest(rgb)));
         const std::vector<int> masks = mask ? std::vector<int>{mask} : std::vector<int>{1, 2, 4, 8, 7, 15};
         for (int k : masks) {
@@ -219,8 +227,14 @@ int main(int argc, char** argv) try {
                 if (!cpuOnly && (k == 15 || mask)) {
                     const auto a = rgb.data() + 2 * size * i;
                     const auto cpu = values(structural_scores(o, a, a + size, w, h, s));
-                    for (int bit = 0; bit < 4; bit++)
-                        errors[bit] = std::max(errors[bit], std::abs(cpu[bit] - ans[i][bit]));
+                    for (int bit = 0; bit < 4; ++bit) {
+                        if (!(k & (1 << bit)) || cpu[bit] == ans[i][bit])
+                            continue;  // Includes matching infinities for perfect pairs.
+                        const double delta = std::abs(cpu[bit] - ans[i][bit]);
+                        if (!std::isfinite(delta))
+                            throw std::runtime_error("Non-finite score discrepancy");
+                        errors[bit] = std::max(errors[bit], delta);
+                    }
                 }
             }
         }
@@ -236,6 +250,12 @@ int main(int argc, char** argv) try {
         return 0;
     }
     printf("max errors PSNR %.9g SSIM %.9g MS %.9g Three %.9g\n", errors[0], errors[1], errors[2], errors[3]);
+    if (strict) {
+        constexpr Values limits{1e-5, 1e-6, 1e-6, 1e-6};
+        for (size_t bit = 0; bit < limits.size(); ++bit)
+            if (errors[bit] > limits[bit])
+                throw std::runtime_error("CPU/GPU error exceeds tolerance");
+    }
     return 0;
 } catch (const std::exception& e) {
     fprintf(stderr, "%s\n", e.what());

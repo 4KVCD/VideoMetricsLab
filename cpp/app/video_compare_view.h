@@ -7,6 +7,8 @@
 // ffplay for source audio.
 #pragma once
 
+#include "playback_timeline.h"
+
 #include <QFutureWatcher>
 #include <QImage>
 #include <QPointF>
@@ -292,8 +294,7 @@ private:
     // Error string explaining fallback from native playback to FFmpeg (empty if none).
     QString native_problem_;
     std::vector<WantedVideo> desired_;  // source first, then selected and neighbor test videos
-    long long clock_frame_ = 0;
-    std::optional<double> clock_started_;
+    PlaybackTimeline timeline_;
     long long presented_ = -1;
     bool buffering_ = true;
     bool pool_active_ = false;

@@ -116,13 +116,11 @@ MetricBackends metric_backends_of(const DeviceChoices& devices) {
 
 FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample) {
     const bool subsampled = n_subsample > 1;
-    if (!metric_definition(key).ffmpeg_binding) {
-        // CVVDP always runs on every frame (full coverage).
-        return key == "cvvdp" ? FrameCoverage{"full", 1}
-                              : FrameCoverage{subsampled ? "sampled" : "full", n_subsample};
-    }
-    if (key == "xpsnr") {
+    if (needs_every_frame(key)) {
         return FrameCoverage{"full", 1};
+    }
+    if (!metric_definition(key).ffmpeg_binding) {
+        return FrameCoverage{subsampled ? "sampled" : "full", n_subsample};
     }
     const bool libvmaf_requested = std::any_of(metric_keys.begin(), metric_keys.end(), [](const std::string& asked) {
         return metric_definition(asked).ffmpeg_binding.has_value() && asked != "xpsnr";

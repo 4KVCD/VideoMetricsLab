@@ -1,6 +1,7 @@
 // In-app decode planning (decode_plan.h), native parameter packing, and
 // swscale bit-exactness verification against the built-in scaler.
 
+#include "vml/prores_layout.h"
 #include "vml/decode_plan.h"
 
 #include <algorithm>
@@ -352,8 +353,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     auto format = decoded_format(pixel);
     // Only the 12-bit VideoToolbox consumer requests shift 4. Other
     // callers (previews, alignment and software decoding) stay on FFmpeg.
-    if (shift == 4 && codec == "prores" && (pixel == "yuv444p12le" || pixel == "yuva444p12le") &&
-        (info.profile == "4444" || info.profile == "XQ") && !info.marked_interlaced()) {
+    if (shift == 4 && prores_4444_stream(codec, pixel, info.profile) && !info.marked_interlaced()) {
         format = std::pair{12, ChromaLayout::yuv444};
     }
     if (!format) {

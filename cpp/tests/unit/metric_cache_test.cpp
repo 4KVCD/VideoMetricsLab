@@ -272,6 +272,18 @@ TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     const auto identity_of = [](const VmafOptions& options, const VideoInfo& source, const VideoInfo& test) {
         return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, source, test).recipe.identity();
     };
+    const auto specs = [&](const VmafOptions& options) {
+        const auto request = analysis_request(options, {"psnr", "xpsnr"}, {}, CvvdpSettings{}, video, video);
+        return std::pair{request.metrics.at(0).identity(), request.metrics.at(1).identity()};
+    };
+    VmafOptions execution;
+    execution.n_threads = 4;
+    execution.gpu_decode = false;
+    EXPECT_EQ(specs(execution), specs({}));
+    execution.n_subsample = 7;
+    EXPECT_NE(specs(execution).first, specs({}).first);
+    EXPECT_EQ(specs(execution).second, specs({}).second);
+
     const nlohmann::json unchosen = identity_of({}, video, video);  // the requests above hold it to the byte
     for (const Row& row : rows) {
         VmafOptions options;
@@ -5006,6 +5018,9 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, hd, pc), 1.0 / 25.0);
     EXPECT_DOUBLE_EQ(*speeds.pass_seconds_per_frame(pass, 4 * hd, pc), 4.0 / 25.0);
     EXPECT_EQ(SpeedHistory::from_json(speeds.to_json()).to_json(), speeds.to_json());
+    auto reloaded = SpeedHistory::from_json(speeds.to_json());
+    reloaded.add("vmaf", SpeedSample{Device::gpu, hd, 0.008, speed_machine(pc, Device::gpu)});
+    EXPECT_DOUBLE_EQ(*reloaded.seconds_per_frame("vmaf", Device::gpu, hd, pc), 0.008);
     EXPECT_FALSE(speeds.seconds_per_frame("ssim", Device::gpu, hd, pc));
     MachineFacts new_cpu = pc;
     new_cpu.cpu = "Ryzen 9 9950X3D";
