@@ -90,7 +90,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--model-hdr MODEL` | HDR VMAF model: `auto` or a bundled name (`hdr_vmaf_3d0h`, `hdr_vmaf_5d0h`, `hdr_vmaf_1d5h_2160`, `hdr_vmaf_3d0h_2160`, or `hdr_vmaf_hfr_*` HFR variants). |
 | `--cvvdp-display PRESET` | CVVDP display preset name. Repeat to score multiple displays (each listed in JSON `cvvdp_displays`). Default: Automatic (HDR 30-inch monitor for HDR references, SDR 30-inch office monitor otherwise) unless Settings specifies a preset. |
 | `--cvvdp-fill` | Scale compared frames to fill the CVVDP display (aspect preserved). Saved separately from default unscaled scores. |
-| `--subsample N` | Score every *N*-th frame (applies to libvmaf-backed metrics; CVVDP and XPSNR always score every frame). |
+| `--subsample N` | Score every *N*-th frame (applies to every metric except XPSNR, which always scores every frame, and CVVDP, which needs every frame). |
 
 ### Geometry, ranges & alignment
 

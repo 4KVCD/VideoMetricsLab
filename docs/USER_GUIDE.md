@@ -127,7 +127,7 @@ In **Add/remove metrics > Specialized**, enable **Y, U and V of the YUV metrics*
 - **PSNR YUV avg. dB vs. PSNR YUV:** `PSNR YUV avg. dB` averages dB across planes and frames (JVET CTC style). `PSNR YUV` averages squared error (MSE) across planes and frames before taking the logarithm (MSU VQMT style), so it scores slightly lower when a few frames or one plane are much worse. Running both together costs no extra time. Note that VVenC/VTM's built-in YUV-PSNR uses sample-count weighting and will not match either 6:1:1 formula.
 - **Chroma subsampling for YUV metrics:** Non-4:2:0 videos are converted to 4:2:0 for the libvmaf-based YUV metrics. Enabling any chroma-reading metric (`PSNR YUV`, `SSIM YUV`, `MS-SSIM YUV`, `PSNR-HVS-M`, `CIEDE2000`, `VMAF YUV`) passes full YUV frames instead of luma-only, using slightly more memory and bandwidth.
 - **CAMBI:** Scores the test video alone (no reference). Scored at the test video's own bit depth and resolution, and on the PQ curve for HDR10.
-- **Subsampling:** Frame subsampling applies to libvmaf-backed metrics. XPSNR and CVVDP always score every frame; do not treat subsampled and full-frame scores as identical coverage.
+- **Subsampling:** **Frame subsample** (Video preparation) applies to every metric except XPSNR, which always scores every frame, and CVVDP, which needs every frame and is not available above 1; do not treat subsampled and full-frame scores as identical coverage.
 - **Unsupported dimensions or bit depths:** If a metric cannot score a pair (for example, MS-SSIM on video smaller than 176×176), only that metric fails with a reason; all other metrics complete normally.
 
 ### Interpreting scores

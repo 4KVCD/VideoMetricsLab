@@ -55,7 +55,7 @@ std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_
     switch (unavailable->why) {
     case MetricUnavailable::Why::needs_every_frame:
         return app::tr("CVVDP judges each frame together with the frames before it, so it needs every frame: it is "
-                       "not available while libvmaf frame subsample is above 1.");
+                       "not available while the frame subsample is above 1.");
     case MetricUnavailable::Why::no_gpu:
         if (row_data.options.vship_build != VshipBuild::fast && vship_available(VshipBuild::fast)) {
             return app::tr("CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with "

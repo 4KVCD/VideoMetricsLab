@@ -303,6 +303,16 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_frames_note->setText(app::tr("CVVDP scores whole seconds: its range is rounded to the nearest second."));
     theme::style(range_frames_note, "color: {muted};");
     form->addRow(QString(), range_frames_note);
+    // Which of the range's frames are scored: it holds for every metric, so it is not in a metric's card.
+    subsample_spin = new QSpinBox;
+    subsample_spin->setRange(subsample_range.min, subsample_range.max);
+    subsample_spin->setValue(subsample_range.start);
+    subsample_spin->setKeyboardTracking(false);  // Commit on Enter/focus-out, not per keystroke.
+    connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_subsample); });
+    form->addRow(app::tr("Frame subsample:"), subsample_spin);
+    subsample_spin->setToolTip(
+        app::tr("1 scores every frame, 5 every fifth. Applies to every metric except XPSNR, which always scores every "
+                "frame, and CVVDP, which needs every frame and is not available above 1."));
     // Per-side lead inputs: exact frame count or approximate timestamp (for content alignment).
     source_lead_spin = new QLineEdit;
     test_lead_spin = new QLineEdit;
@@ -433,16 +443,6 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
         app::tr("Netflix bundled model used for HDR VMAF (PQ/HDR10 videos only). Auto selects the 1080p (3H) or 4K "
                 "(1.5H) model based on the compared frame size."));
     form->addRow(app::tr("HDR VMAF model:"), model_hdr_combo);
-
-    subsample_spin = new QSpinBox;
-    subsample_spin->setRange(subsample_range.min, subsample_range.max);
-    subsample_spin->setValue(subsample_range.start);
-    subsample_spin->setKeyboardTracking(false);  // Commit on Enter/focus-out, not per keystroke.
-    connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_subsample); });
-    form->addRow(app::tr("libvmaf frame subsample:"), subsample_spin);
-    subsample_spin->setToolTip(
-        app::tr("1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain "
-                "values at libvmaf's sampled frames."));
 }
 
 void OptionsPanel::build_cvvdp(QFormLayout* form) {
@@ -721,12 +721,6 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
     model_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf"); }));
     model_v1_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_v1"); }));
     model_hdr_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_hdr"); }));
-    const bool uses_libvmaf = any([](const VmafOptions& item) {
-        return item.switches.on("vmaf") || item.switches.on("vmaf_neg") || item.switches.on("vmaf_v1") ||
-               item.switches.on("vmaf_hdr") || item.switches.on("psnr") || item.switches.on("ssim");
-    });
-    // Keep subsample enabled whenever > 1 so users can reset it to 1 (required for CVVDP).
-    subsample_spin->setEnabled(uses_libvmaf || any([](const VmafOptions& item) { return item.n_subsample > 1; }));
 }
 
 namespace {
