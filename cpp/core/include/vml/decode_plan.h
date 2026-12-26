@@ -2,6 +2,7 @@
 // film grain handling, and conditions requiring FFmpeg fallback.
 #pragma once
 
+#include "vml/pixel_layout.h"
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -19,9 +20,6 @@ namespace vml {
 // or bit-replication into the low 2 bits for full-range luma.
 inline constexpr int widen_shift = 1;
 inline constexpr int widen_repeat = 2;
-
-// Chroma subsampling layout: 4:2:0 (half W & H), 4:2:2 (half W), or 4:4:4 (full).
-enum class ChromaLayout { yuv420, yuv422, yuv444 };
 
 // Returns {bit_depth, ChromaLayout} for supported in-app pixel formats
 // (8-bit and 10-bit 4:2:0, 4:2:2, and 4:4:4), or std::nullopt.

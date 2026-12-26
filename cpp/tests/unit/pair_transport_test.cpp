@@ -12,11 +12,23 @@
 #include <utility>
 #include <vector>
 
+#include "vml/pixel_layout.h"
 #include "vml/gpu_decoders.h"
 #include "vml/pair_transport.h"
 
 namespace vml {
 namespace {
+
+TEST(PixelLayout, SurfaceClassDoesNotImplyDecoderEligibility) {
+    EXPECT_EQ(planar_layout("yuv420p10be")->depth, 10);
+    EXPECT_TRUE(planar_layout("yuvj422p")->jpeg_range);
+    EXPECT_EQ(prores_layout("yuv422p10le"), ProResLayout::yuv422);
+    EXPECT_TRUE(prores_4444_stream("prores", "yuva444p12le", "4444"));
+    EXPECT_TRUE(prores_4444_stream("prores", "yuv444p12le", "XQ"));
+    EXPECT_FALSE(prores_4444_stream("hevc", "yuv444p12le", "XQ"));
+    EXPECT_FALSE(prores_4444_stream("prores", "yuv444p12le", "HQ"));
+    EXPECT_FALSE(planar_layout("unknown"));
+}
 
 using HostSide = VulkanScorer::HostSide;
 
