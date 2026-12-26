@@ -138,6 +138,9 @@ inline int vulkan_context_flags(bool shared, bool split) {
 inline constexpr int vulkan_no_vmaf_features_flags = 7 << 16;
 // Chroma-only flag (for VMAF YUV U/V without allocating or reading luma).
 inline constexpr int vulkan_chroma_only_flag = 1 << 4;
+// Motion as libvmaf's CPU code calculates it (the blur of two frames' difference) rather than as its CUDA code (the
+// difference of two rounded blurs): what 12-bit scores are made with.
+inline constexpr int vulkan_cpu_motion_flag = 1 << 5;
 
 // Throws VmafVulkanError with the engine's error message if `error < 0`.
 void check_vulkan(const VulkanEngine& engine, int error, const std::string& what);
@@ -285,6 +288,7 @@ public:
 
 private:
     void check(int error, const std::string& what) const;
+    void start_cpu_adm(int width, int height, int bit_depth, int n_subsample, int threads_limit);
     // Releases shared slot imports before destroying the Vulkan context.
     void release();
 
@@ -293,8 +297,8 @@ private:
     unsigned step_ = 1;
     unsigned count_ = 0;
     VulkanContext* context_ = nullptr;
-    std::optional<LibvmafHandles> cpu_features_;
-    bool cpu_adm_ = false;
+    // ADM of 12-bit video on a Radeon, by libvmaf on the CPU, and the feature each of its scores stands for.
+    std::optional<LibvmafHandles> cpu_adm_;
     std::vector<std::pair<std::string, std::size_t>> cpu_columns_;
     std::ptrdiff_t luma_stride_ = 0;
     std::size_t luma_bytes_ = 0;
