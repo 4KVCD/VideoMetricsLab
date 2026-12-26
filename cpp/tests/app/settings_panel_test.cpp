@@ -22,6 +22,8 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <QTest>
@@ -1198,6 +1200,9 @@ TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
     spin->setValue(5);
     auto* combo = new QComboBox;
     combo->addItems({"first", "second", "third"});
+    // The app's style: the Mac's own closes a list only after a delay.
+    const std::unique_ptr<QStyle> fusion(QStyleFactory::create(QStringLiteral("Fusion")));
+    combo->setStyle(fusion.get());
     for (QWidget* widget : {static_cast<QWidget*>(typed), static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
         layout->addWidget(widget);
     }
@@ -1220,6 +1225,18 @@ TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
             EXPECT_TRUE(focused->hasFocus());
         }
     }
+    // Two fingers on a trackpad: Qt gives a whole gesture to what it began over, wherever the pointer goes.
+    const auto scroll = [&](const QPoint& at, int delta, Qt::ScrollPhase phase) {
+        QTest::wheelEvent(scrolling.windowHandle(), at, QPoint(0, delta), QPoint(0, delta), Qt::NoModifier, phase);
+    };
+    for (const QWidget* box : {static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
+        bar->setValue(0);
+        const QPoint beside = in_window(combo, QPoint(combo->width() / 2, combo->height() + 60));
+        scroll(in_window(box, box->rect().center()), 0, Qt::ScrollBegin);
+        scroll(beside, -120, Qt::ScrollUpdate);
+        scroll(beside, 0, Qt::ScrollEnd);
+        EXPECT_GT(bar->value(), 0);
+    }
     EXPECT_EQ(spin->value(), 5);
     EXPECT_EQ(combo->currentIndex(), 0);
 
@@ -1234,9 +1251,9 @@ TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
         QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {}, in_window(box, QPoint(10, box->height() / 2)));
         QCoreApplication::processEvents();
         combo->hidePopup();
-        EXPECT_TRUE(box->hasFocus());  // a click on the box itself
+        EXPECT_EQ(scrolling.focusWidget(), box);  // a click on the box itself
         click_below(combo);
-        EXPECT_FALSE(box->hasFocus());
+        EXPECT_NE(scrolling.focusWidget(), box);
     }
     // The click that closes an open list: only the list is told of it.
     combo->setFocus();
