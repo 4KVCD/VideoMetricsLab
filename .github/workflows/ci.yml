@@ -25,7 +25,7 @@ jobs:
       - name: Verify portable and subgroup shader binaries
         run: |
           npm install --prefix "$RUNNER_TEMP/shader" --ignore-scripts --no-audit --no-fund @webgpu/glslang@0.0.15
-          NODE_PATH="$RUNNER_TEMP/shader/node_modules" node scripts/embed_structural.cjs --check
+          NODE_PATH="$RUNNER_TEMP/shader/node_modules" node scripts/check_structural_shaders.cjs
       - name: Test benchmark and parity verdicts
         run: python3 cpp/tests/verification_test.py
 
