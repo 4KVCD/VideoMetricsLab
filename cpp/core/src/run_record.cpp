@@ -287,6 +287,9 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     }
     Json calculated_on = Json::object();
     for (const GpuRoute& route : gpu_routes) {
+        if (settings.metric_backends.contains(std::string(route.name))) {
+            continue;  // SSIMULACRA2 and Butteraugli: under "perceptual"
+        }
         calculated_on[std::string(route.name)] = options.on_gpu[route.choice] ? "gpu" : "cpu";
     }
     calculated_on["perceptual"] = std::move(perceptual);

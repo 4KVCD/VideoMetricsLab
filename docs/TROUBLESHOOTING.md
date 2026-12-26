@@ -69,7 +69,7 @@ Frames are paired strictly by frame index (`N` vs. `N`). If an encode dropped or
 ## GPU metrics falling back to CPU or stock Vship
 
 - Hover the test video name in the **Videos** tab under **Backup method used** (or check CLI `notes` / **Settings > Copy log**) to see why a fallback occurred.
-- Update your GPU driver and re-run. If a Vulkan driver is unstable for SSIMULACRA2/Butteraugli/CVVDP, switch **Vship compute** to **Vship CUDA** (NVIDIA) or **Vship HIP** (AMD).
+- Update your GPU driver and re-run. If a Vulkan driver is unstable for SSIMULACRA2/Butteraugli/CVVDP, switch **Vship version** to **Vship CUDA** (NVIDIA) or **Vship HIP** (AMD).
 - Avoid running GPU scoring while another program heavily saturates the GPU—saturated hardware decoders can output silent corruption on some drivers.
 
 ## Slow or incorrect playback in Video Compare

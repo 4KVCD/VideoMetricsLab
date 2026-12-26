@@ -70,8 +70,8 @@ void MainWindow::apply_metric_visibility() {
     show_metric_route_rows();
 }
 
-// Syncs the Options panel's GPU/CPU route rows (CAMBI, CIEDE2000, MS-SSIM) to
-// visible metrics. Guarded because the table is built before options_panel_.
+// Syncs the Options panel's list of GPU/CPU choices to the visible metrics.
+// Guarded because the table is built before options_panel_.
 void MainWindow::show_metric_route_rows() {
     if (options_panel_) {
         options_panel_->show_metric_route_rows([this](std::string_view key) { return metrics_.metric_shown(key); });

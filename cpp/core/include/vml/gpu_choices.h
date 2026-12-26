@@ -10,7 +10,9 @@
 namespace vml {
 
 // Which GPU/CPU choice a metric follows (MetricDefinition::route_choice).
-enum class RouteChoice { vmaf, cambi, ciede2000, ms_ssim, structural, psnr, ssim, xpsnr, psnr_hvs };
+enum class RouteChoice {
+    vmaf, cambi, ciede2000, ms_ssim, structural, psnr, ssim, xpsnr, psnr_hvs, ssimulacra2, butteraugli
+};
 
 struct GpuRoute {
     RouteChoice choice;
@@ -31,6 +33,8 @@ inline constexpr std::array gpu_routes{
     GpuRoute{RouteChoice::ssim, "ssim", true},
     GpuRoute{RouteChoice::xpsnr, "xpsnr", true},
     GpuRoute{RouteChoice::psnr_hvs, "psnr_hvs", true},
+    GpuRoute{RouteChoice::ssimulacra2, "ssimulacra2", false},
+    GpuRoute{RouteChoice::butteraugli, "butteraugli", false},
 };
 
 static_assert(

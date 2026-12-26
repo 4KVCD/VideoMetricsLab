@@ -59,7 +59,7 @@ std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_
     case MetricUnavailable::Why::no_gpu:
         if (row_data.options.vship_build != VshipBuild::fast && vship_available(VshipBuild::fast)) {
             return app::tr("CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with "
-                           "Vship compute set to GPU it can be calculated.",
+                           "Vship version set to GPU it can be calculated.",
                            {{"build", vship_short_name(row_data.options.vship_build)}});
         }
         return app::tr("CVVDP is calculated on the GPU only, and no GPU that Vship can use was found.");
@@ -112,6 +112,7 @@ namespace {
 // metric request specs, non-blocking GPU availability for the row's Vship build,
 // and both videos' color tags.
 struct SavedScoreRule {
+    MetricBackends backends;
     std::vector<MetricRequestSpec> specs;
     std::function<bool(const std::string&)> gpu_can_score;
     std::vector<ColourTags> infos;
@@ -119,7 +120,9 @@ struct SavedScoreRule {
 
 SavedScoreRule saved_score_rule(const RowData& row_data, const ComparisonResult& result,
                                 const std::optional<VideoInfo>& source, const std::vector<std::string>& requested) {
-    SavedScoreRule rule{analysis_request(row_data.options, requested, automatic_metric_backends, row_data.cvvdp,
+    const MetricBackends backends = metric_backends_of(row_data.options.on_gpu);
+    SavedScoreRule rule{backends,
+                        analysis_request(row_data.options, requested, backends, row_data.cvvdp,
                                          result.source_info, result.distorted_info)
                             .metrics,
                         [build = row_data.options.vship_build](const std::string&) { return vship_available(build); },
@@ -148,7 +151,7 @@ std::vector<std::string> RowMetrics::reusable_metric_keys(const RowData& row_dat
     }
     const ComparisonResult& result = row_data.completed_run->result;
     const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
-    return reusable_keys(result, rule.specs, automatic_metric_backends, rule.gpu_can_score, rule.infos);
+    return reusable_keys(result, rule.specs, rule.backends, rule.gpu_can_score, rule.infos);
 }
 
 MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
@@ -159,7 +162,7 @@ MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
     const ComparisonResult& result = row_data.completed_run->result;
     const std::vector<std::string> requested = requested_metrics(row_data);
     const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
-    return kept_scores(result, rule.specs, requested, automatic_metric_backends, rule.gpu_can_score, rule.infos);
+    return kept_scores(result, rule.specs, requested, rule.backends, rule.gpu_can_score, rule.infos);
 }
 
 bool RowMetrics::has_requested_results(const RowData& row_data) const {
@@ -174,13 +177,11 @@ bool RowMetrics::has_requested_results(const RowData& row_data) const {
 }
 
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance) {
-    // Matches metric_cache.h's made_as_chosen(): perceptual metrics expect GPU when the
-    // row's Vship build has one available; all other metrics always match.
-    const auto choice = automatic_metric_backends.find(key);
+    // Matches metric_cache.h's made_as_chosen(): SSIMULACRA2 and Butteraugli expect the row's chosen device (the
+    // GPU only when the row's Vship build has one available); all other metrics always match.
     const VshipBuild build = row_data.options.vship_build;
-    return made_as_chosen(key,
-                          choice == automatic_metric_backends.end() ? std::nullopt : std::optional(choice->second),
-                          provenance, [build](const std::string&) { return vship_available(build); });
+    return made_as_chosen(key, chosen_backend(key, row_data.options.on_gpu), provenance,
+                          [build](const std::string&) { return vship_available(build); });
 }
 
 std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance) {
@@ -194,8 +195,11 @@ std::optional<VshipBuild> other_vship_build(const RowData& row_data, const Metri
     return made && (*made == VshipBuild::stock) != in_use_is_stock ? made : std::nullopt;
 }
 
-QString other_scale_note() {
-    // Shown for CPU-computed SSIMULACRA2/Butteraugli scores when a GPU is available.
+QString other_scale_note(const MetricProvenance& provenance) {
+    if (!made_on_cpu(provenance)) {
+        return app::tr("\n\nCalculated on the GPU, which gives different numbers from the CPU, so the next run "
+                       "calculates it again on this PC's CPU.");
+    }
     return app::tr("\n\nCalculated on the CPU, which gives different numbers from the GPU, so the next run calculates "
                    "it again on this PC's GPU.");
 }

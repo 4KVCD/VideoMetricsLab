@@ -62,7 +62,6 @@ public:
           displays_(displays),
           asked_(std::move(asked)),
           metrics_named_(metrics_named),
-          backends_(metric_backends(arguments)),
           // Cache keys identify files, not `--colour` overrides, so disable cache reads with --colour.
           use_saved_(saved.read && !arguments.colour),
           save_(saved.save),
@@ -145,7 +144,6 @@ private:
     // True when metrics were explicitly requested (`-m` or `--list`), turning
     // unavailable metrics into failures rather than notes.
     const bool metrics_named_;
-    const MetricBackends backends_;
     const bool use_saved_;
     const bool save_;  // True unless --no-save or --no-cache.
     const std::filesystem::path cache_folder_;

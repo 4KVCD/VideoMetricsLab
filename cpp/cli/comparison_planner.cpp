@@ -95,7 +95,9 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
         metrics += (metrics.empty() ? "" : " and ") + std::string(metric_definition(key).label);
     }
     const auto [count, unit] = rough_time(run.scoring_seconds);
-    return metrics + " on the CPU (no GPU found for " + (run.keys.size() == 1 ? "it" : "them") + ") for " +
+    const std::string why =
+        run.no_gpu ? std::string(" (no GPU found for ") + (run.keys.size() == 1 ? "it" : "them") + ")" : "";
+    return metrics + " on the CPU" + why + " for " +
            format_hms(run.video_seconds) +
            " of video: about " + std::to_string(count) + " " + std::string(unit) + (count == 1 ? "" : "s") +
            " of scoring on a 24-core CPU. Not recommended for over 10 minutes; --range scores a part.";
@@ -105,13 +107,13 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
 // (when `use_saved` is true). When `save` is true, updates file-location records for older cache entries.
 // If every requested metric is already cached, populates `video.result` directly and queues nothing.
 // `setup` comes from `pair_setup` (pair_job.h).
-void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const MetricBackends& backends,
-           const CvvdpSettings& cvvdp, bool use_saved, bool save, const std::filesystem::path& cache_folder,
+void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const CvvdpSettings& cvvdp, bool use_saved,
+           bool save, const std::filesystem::path& cache_folder,
            StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
     // Build the same request key the GUI uses so CLI and GUI share cached scores.
-    const auto on_vship = [&backends](const std::string& key) {
-        const auto chosen = backends.find(key);
-        return is_vship_metric(key) && (chosen == backends.end() || chosen->second == Device::gpu);
+    const MetricBackends backends = metric_backends_of(video.options.on_gpu);
+    const auto on_vship = [&video](const std::string& key) {
+        return is_vship_metric(key) && chosen_backend(key, video.options.on_gpu) != Device::cpu;
     };
     if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
         std::ranges::any_of(video.metrics, on_vship)) {
@@ -170,8 +172,11 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Met
     }
     std::vector<std::string> calculated = video.metrics;
     std::erase_if(calculated, [&kept](const std::string& key) { return kept.has(key); });
-    if (const std::optional<LongCpuRun> run = long_cpu_run(calculated, source, *video.info, setup.options);
-        run && !detect_vship_device(setup.options.vship_build, gpu_probes_token()).first.has_value()) {
+    const auto gpu_can_score = [](VshipBuild build) {
+        return detect_vship_device(build, gpu_probes_token()).first.has_value();
+    };
+    if (const std::optional<LongCpuRun> run =
+            long_cpu_run(calculated, source, *video.info, setup.options, gpu_can_score)) {
         video.note(codes::long_cpu_run, long_cpu_run_note(*run));
     }
     if (kept.empty()) {
@@ -420,7 +425,6 @@ ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) 
     entry.path = path;
     entry.options = row_options(arguments_, settings_, asked_);
     entry.metrics = asked_;
-    entry.backends = backends_;
     if (displays_.empty()) {
         // Automatic display selection defers until the reference has any borrowed colour tags applied.
         entry.cvvdp_automatic = true;
@@ -882,7 +886,7 @@ void ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& aske
         video.display = display.first;
     }
     const std::size_t queued = jobs.size();
-    queue(video, video.source, std::move(setup), entry.backends, display.second, reads_saved(video), save_,
+    queue(video, video.source, std::move(setup), display.second, reads_saved(video), save_,
           cache_folder_, stream_reads_, jobs);
     if (jobs.size() > queued) {
         job_videos_.emplace_back(videos.size() - 1, std::nullopt);
@@ -918,7 +922,7 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const s
             with_queued_part(entry.options, parent->second.asked, parent->second.queued), other.metrics);
         PairSetup setup = pair_setup(other.source, *other.info, other.options, other.metrics, ffmpeg);
         setup.share_decode = false;  // CVVDP runs alone here, so there is no other metric to share decode with.
-        queue(other, other.source, std::move(setup), entry.backends, entry.cvvdp, reads_saved(other), save_,
+        queue(other, other.source, std::move(setup), entry.cvvdp, reads_saved(other), save_,
               cache_folder_, stream_reads_, jobs);
     } catch (const std::exception& error) {
         refuse(other, entry, error.what());

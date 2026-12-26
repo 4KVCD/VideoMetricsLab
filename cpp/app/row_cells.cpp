@@ -251,7 +251,7 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
         look.tooltip = definition.kind == MetricKind::sequence
                            ? metrics.cvvdp_note(row_data) + build_note
                            : app::tr("Mean of calculated frame scores.") + identical_frames_note(*run, metric.column) +
-                                 (other_scale ? other_scale_note() : build_note);
+                                 (other_scale ? other_scale_note(*provenance) : build_note);
         look.foreground = cleared();
     } else if (const std::optional<QString> unavailable = metrics.metric_unavailable_reason(row_data, metric.key)) {
         // Unavailable: show "n/a" without a checkbox; preserve the row's stored tick state.

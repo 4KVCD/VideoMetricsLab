@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "vml/analysis_request.h"
 #include "vml/crop_detect.h"
 #include "vml/geometry.h"
 #include "vml/metrics.h"
@@ -54,7 +55,8 @@ double cpu_seconds_per_megapixel(bool butteraugli) { return (butteraugli ? 0.34 
 }  // namespace
 
 std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, const VideoInfo& source,
-                                       const VideoInfo& test, const VmafOptions& options) {
+                                       const VideoInfo& test, const VmafOptions& options,
+                                       const std::function<bool(VshipBuild)>& gpu_can_score) {
     LongCpuRun run;
     for (const char* key : {"ssimulacra2", "butteraugli"}) {
         if (std::find(keys.begin(), keys.end(), key) != keys.end()) {
@@ -70,6 +72,19 @@ std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, con
     const double seconds = source.fps > 0 ? frames / source.fps : std::min(test.duration, source.duration);
     if (seconds <= long_cpu_run_seconds) {
         return std::nullopt;
+    }
+    const auto gpu_chosen = [&options](const std::string& key) {
+        return chosen_backend(key, options.on_gpu) == Device::gpu;
+    };
+    if (std::any_of(run.keys.begin(), run.keys.end(), gpu_chosen)) {
+        if (gpu_can_score(options.vship_build)) {
+            std::erase_if(run.keys, gpu_chosen);
+            if (run.keys.empty()) {
+                return std::nullopt;
+            }
+        } else {
+            run.no_gpu = true;
+        }
     }
     const double megapixels = static_cast<double>(test.width) * test.height / 1e6;
     run.video_seconds = seconds;

@@ -30,6 +30,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--ms-ssim-on {gpu,cpu}] [--structural-on {gpu,cpu}]
                                    [--psnr-on {gpu,cpu}] [--ssim-on {gpu,cpu}]
                                    [--xpsnr-on {gpu,cpu}] [--psnr-hvs-on {gpu,cpu}]
+                                   [--ssimulacra2-on {gpu,cpu}]
+                                   [--butteraugli-on {gpu,cpu}]
                                    [--vship {vship-fast,vship,vship-hip,vship-cuda}]
                                    [--vship-pass {one,each}] [--cpu]
                                    [--more-gpu-at-once {on,off}]
@@ -469,6 +471,10 @@ options:
   --structural-on {gpu,cpu}
                         compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR
                         MS-SSIM, not moved by --vmaf-on (default: app setting)
+  --ssimulacra2-on {gpu,cpu}, --butteraugli-on {gpu,cpu}
+                        compute device for SSIMULACRA2 and Butteraugli, not
+                        moved by --vmaf-on (default: app setting). The two
+                        devices' scores differ slightly and are saved apart
   --cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}, --ms-ssim-on {gpu,cpu}
                         compute device for CAMBI, CIEDE2000, and MS-SSIM (and
                         MS-SSIM YUV), independent of VMAF (default: --vmaf-on /

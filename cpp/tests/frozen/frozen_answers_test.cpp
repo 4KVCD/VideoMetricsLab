@@ -95,7 +95,9 @@ std::string gpu_switch(const std::string& key) {
                                        std::pair{"PSNR's", RouteChoice::psnr},
                                        std::pair{"SSIM's", RouteChoice::ssim},
                                        std::pair{"XPSNR's", RouteChoice::xpsnr},
-                                       std::pair{"PSNR-HVS-M's", RouteChoice::psnr_hvs}}) {
+                                       std::pair{"PSNR-HVS-M's", RouteChoice::psnr_hvs},
+                                       std::pair{"SSIMULACRA2's", RouteChoice::ssimulacra2},
+                                       std::pair{"Butteraugli's", RouteChoice::butteraugli}}) {
         VmafOptions options;
         options.on_gpu[choice] = false;
         if (!options.on_gpu_chosen(key)) {

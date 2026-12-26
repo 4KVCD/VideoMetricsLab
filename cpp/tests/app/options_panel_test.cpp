@@ -224,9 +224,54 @@ TEST(OptionsPanel, ManualCropsAreShownAndReadBack) {
     EXPECT_FALSE(panel.manual_crop_box->isVisibleTo(&panel));
 }
 
-// CAMBI, CIEDE2000 and MS-SSIM each have a GPU/CPU row of their own, apart
-// from VMAF's, shown while the metric is listed (MS-SSIM's for MS-SSIM YUV
-// too), and at CPU without a GPU.
+// GPU or CPU sets every metric's choice, each edited for its videos; Custom lists them, and stays.
+TEST(OptionsPanel, OneChoiceSetsEveryMetricsDevice) {
+    OptionsPanel panel({GpuVendor::nvidia});
+    const auto custom = [&panel] {
+        EXPECT_EQ(panel.route_list->isVisibleTo(&panel), panel.metrics_device_combo->currentIndex() == 2);
+        return panel.metrics_device_combo->currentIndex() == 2;
+    };
+    VmafOptions mixed;
+    mixed.on_gpu[RouteChoice::cambi] = false;
+    panel.show_options(VmafOptions{}, {VmafOptions{}, mixed});
+    EXPECT_TRUE(custom());  // two videos that differ
+    panel.show_metric_route_rows([](std::string_view key) { return key != "cambi"; });
+    EXPECT_FALSE(custom());  // only in a metric that is not in the table
+    std::vector<PanelField> edited;
+    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited.push_back(field); });
+    panel.metrics_device_combo->setCurrentIndex(1);  // CPU
+    EXPECT_EQ(edited.size(), gpu_routes.size());
+    for (const GpuRoute& route : gpu_routes) {
+        EXPECT_FALSE(panel.read_options().on_gpu[route.choice]) << route.name;
+    }
+    panel.show_options(VmafOptions{}, {VmafOptions{}});
+    EXPECT_EQ(panel.metrics_device_combo->currentIndex(), 0);
+    panel.metrics_device_combo->setCurrentIndex(2);  // Custom
+    EXPECT_EQ(edited.size(), gpu_routes.size()) << "nothing was changed yet";
+    panel.show_options(VmafOptions{}, {VmafOptions{}});
+    EXPECT_TRUE(custom());
+}
+
+// Every metric but CVVDP that is in the table is named in the list, beside its choice.
+TEST(OptionsPanel, TheListNamesEveryMetricInTheTable) {
+    OptionsPanel panel({GpuVendor::nvidia});
+    QStringList named;
+    for (const QLabel* label : panel.route_list->findChildren<QLabel*>()) {
+        named += label->text().split(", ");
+    }
+    QStringList expected;
+    for (const MetricDefinition& metric : metrics()) {
+        if (!metric.is_plane() && metric.key != "cvvdp") {
+            expected.append(QString::fromUtf8(metric.short_label.data(), static_cast<qsizetype>(metric.short_label.size())));
+        }
+    }
+    named.sort();
+    expected.sort();
+    EXPECT_EQ(named, expected) << named.join(" | ").toStdString();
+}
+
+// Each choice has a row of its own, shown while a metric that follows it is
+// listed (MS-SSIM's for MS-SSIM YUV too), and is the CPU without a GPU.
 TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
     OptionsPanel panel({GpuVendor::nvidia});
     VmafOptions mixed;
@@ -260,8 +305,9 @@ TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
 #ifndef __APPLE__  // a Mac always has its GPU
     OptionsPanel no_gpu({});
     no_gpu.show_options(VmafOptions{}, {VmafOptions{}});
-    EXPECT_FALSE(no_gpu.route_combos[RouteChoice::cambi]->isEnabled());
-    EXPECT_EQ(no_gpu.route_combos[RouteChoice::cambi]->currentIndex(), 1);
+    EXPECT_FALSE(no_gpu.metrics_device_combo->isEnabled());
+    EXPECT_EQ(no_gpu.metrics_device_combo->currentIndex(), 1);
+    EXPECT_FALSE(no_gpu.read_options().on_gpu[RouteChoice::cambi]);
 #endif
 }
 

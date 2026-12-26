@@ -12,6 +12,8 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
@@ -554,7 +556,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
         "If GPU fails, it falls back to Stock Vship Vulkan, then CPU (CVVDP requires a GPU)."));
     connect(vship_build_combo, &QComboBox::currentIndexChanged, this,
             [this] { emit field_edited(PanelField::vship_build); });
-    form->addRow(app::tr("Vship compute:"), vship_build_combo);
+    form->addRow(app::tr("Vship version:"), vship_build_combo);
     form->setRowVisible(vship_build_combo, vship_build_bundled(VshipBuild::stock));
     QStringList names;
     for (const GpuVendor vendor : gpu_vendors) {
@@ -662,7 +664,11 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         vendor == gpu_vendor_entries.end() ? 0 : static_cast<int>(vendor - gpu_vendor_entries.begin()));
     gpu_vendor_combo->setEnabled(options.gpu_decode);
 
-    show_routes(options.on_gpu);
+    std::vector<GpuChoices> on_gpu{options.on_gpu};
+    for (const VmafOptions& item : selected) {
+        on_gpu.push_back(item.on_gpu);
+    }
+    show_routes(on_gpu);
     show_vship_choice(*vship_build_combo, options.vship_build);
 
     crop_combo->setCurrentIndex(std::max(0, crop_combo->findData(static_cast<int>(options.crop_mode))));
@@ -749,72 +755,193 @@ QString engine_tooltip(const QString& agreement) {
            " " + agreement + " " + app::tr("Saved scores are reused across both.");
 }
 
-struct RouteTexts {
-    QString label;
-    QString tooltip;
-};
+// The tooltip of SSIMULACRA2's and Butteraugli's choice.
+QString vship_tooltip() {
+    return app::tr("With GPU, Vship calculates it on the GPU, and VideoMetricsLab on the CPU where there is no GPU Vship "
+                   "can use or it fails. With CPU, VideoMetricsLab calculates it on the CPU, which is much slower.\n\n"
+                   "The two give slightly different scores, saved apart: switching shows those saved, or calculates "
+                   "them on the next run.");
+}
 
-// The label and the tooltip of a GPU/CPU choice.
-RouteTexts route_texts(RouteChoice choice) {
+// The tooltip of a GPU/CPU choice.
+QString route_tooltip(RouteChoice choice) {
     const QString exactly = app::tr("GPU and CPU scores are bit-identical.");
     const QString millionths = app::tr("GPU and CPU scores agree within a few millionths.");
     switch (choice) {
-    case RouteChoice::vmaf: return {app::tr("VMAF compute:"), vmaf_tooltip()};
-    case RouteChoice::cambi: return {app::tr("CAMBI compute:"), engine_tooltip(exactly)};
-    case RouteChoice::ciede2000: return {app::tr("CIEDE2000 compute:"), engine_tooltip(millionths)};
+    case RouteChoice::vmaf: return vmaf_tooltip();
+    case RouteChoice::ciede2000:
     case RouteChoice::ms_ssim:
-        return {app::tr("MS-SSIM compute:"),
-                engine_tooltip(app::tr("GPU and CPU scores agree within a few millionths. Also applies to MS-SSIM YUV."))};
+    case RouteChoice::ssim:
+    case RouteChoice::psnr_hvs: return engine_tooltip(millionths);
+    case RouteChoice::cambi:
+    case RouteChoice::psnr:
+    case RouteChoice::xpsnr: return engine_tooltip(exactly);
     case RouteChoice::structural:
-        return {QStringLiteral("3-SSIM / HDR compute:"),
-                QStringLiteral("3-SSIM / HDR PSNR / HDR SSIM / HDR MS-SSIM\nGPU (Vulkan) / CPU (SIMD)")};
-    case RouteChoice::psnr: return {QStringLiteral("PSNR compute:"), engine_tooltip(exactly)};
-    case RouteChoice::ssim: return {QStringLiteral("SSIM compute:"), engine_tooltip(millionths)};
-    case RouteChoice::xpsnr: return {QStringLiteral("XPSNR compute:"), engine_tooltip(exactly)};
-    case RouteChoice::psnr_hvs: return {QStringLiteral("PSNR-HVS-M compute:"), engine_tooltip(millionths)};
+        return app::tr("With GPU, they are calculated on the GPU with Vulkan, and on the CPU where the GPU cannot "
+                       "calculate them or its calculation fails. Their scores on the GPU agree with the CPU's to "
+                       "within a ten-thousandth.") +
+               " " + app::tr("Saved scores are reused across both.");
+    case RouteChoice::ssimulacra2:
+    case RouteChoice::butteraugli: return vship_tooltip();
     }
     return {};
 }
+
+// The entries of metrics_device_combo and of each choice's box.
+enum DeviceEntry { gpu_entry, cpu_entry, custom_entry };
+
+DeviceEntry entry_of(bool gpu) { return gpu ? gpu_entry : cpu_entry; }
+
+// A list as high as its rows, up to `most` pixels; it scrolls beyond that.
+class ShortList : public QScrollArea {
+public:
+    ShortList(QWidget* rows, int most) : most_(most) {
+        setFrameShape(QFrame::NoFrame);
+        setWidgetResizable(true);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setFocusPolicy(Qt::NoFocus);
+        setWidget(rows);
+        rows->setAutoFillBackground(false);  // The card's background shows through.
+        viewport()->setAutoFillBackground(false);
+        rows->installEventFilter(this);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QScrollArea::resizeEvent(event);
+        fit();
+    }
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == widget() && event->type() == QEvent::LayoutRequest) {
+            fit();  // A row was shown, hidden or renamed.
+        }
+        return QScrollArea::eventFilter(watched, event);
+    }
+
+private:
+    void fit() {
+        // The rows' height at the whole width: the scroll bar, once it shows, makes them only higher.
+        const int rows = std::max(widget()->layout()->totalHeightForWidth(width()), widget()->minimumSizeHint().height());
+        setVerticalScrollBarPolicy(rows > most_ ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+        setFixedHeight(std::min(rows, most_));
+    }
+
+    int most_;
+};
 
 }  // namespace
 
 void OptionsPanel::build_routes(QFormLayout* form) {
     performance_form_ = form;
-    for (const GpuRoute& route : gpu_routes) {
-        const auto [label, tooltip] = route_texts(route.choice);
+    metrics_device_combo = new QComboBox;
+    metrics_device_combo->addItems({app::tr("GPU (recommended)"), QStringLiteral("CPU"), app::tr("Custom")});
+    metrics_device_combo->setEnabled(vmaf_gpu_possible_);
+    metrics_device_combo->setToolTip(
+        vmaf_gpu_possible_
+            ? app::tr("What calculates the metrics. With GPU, a metric the GPU cannot calculate is calculated on the "
+                      "CPU. CPU is for all of them but CVVDP, which needs a GPU. Custom lets you choose for each "
+                      "metric.")
+            : app::tr("No GPU was found: the metrics are calculated on the CPU, and CVVDP is not available."));
+    connect(metrics_device_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::choose_metrics_device);
+    form->addRow(app::tr("Calculate metrics on:"), metrics_device_combo);
+
+    auto* rows = new QWidget;
+    auto* grid = new QGridLayout(rows);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setColumnStretch(0, 1);
+    for (const MetricDefinition& metric : metrics()) {  // The choices in the table's order of their metrics.
+        const RouteChoice choice = metric.route_choice;
+        if (route_combos[choice] != nullptr) {
+            continue;
+        }
         auto* combo = new QComboBox;
         combo->addItems({"GPU", "CPU"});
-        if (vmaf_gpu_possible_) {
-            combo->setToolTip(tooltip);
-        } else {  // No GPU detected: lock to CPU.
-            combo->setEnabled(false);
-            combo->setToolTip(route.choice == RouteChoice::vmaf
-                                  ? app::tr("No GPU was found: VMAF v0.6.1 and VMAF NEG are calculated on the CPU.")
-                                  : app::tr("No GPU was found: it is calculated on the CPU."));
-        }
+        combo->setToolTip(route_tooltip(choice));
         connect(combo, &QComboBox::currentIndexChanged, this,
-                [this, field = route_field(route.choice)] { emit field_edited(field); });
-        form->addRow(label, combo);
-        route_combos[route.choice] = combo;
+                [this, choice](int index) { on_route_chosen(choice, index == gpu_entry); });
+        auto* label = new QLabel;
+        label->setWordWrap(true);
+        label->setBuddy(combo);
+        const int row = grid->rowCount();
+        grid->addWidget(label, row, 0);
+        grid->addWidget(combo, row, 1);
+        route_combos[choice] = combo;
+        route_labels_[choice] = label;
+    }
+    constexpr double rows_shown = 6.5;  // Half a row more shows that there are more.
+    const int row_height = metrics_device_combo->sizeHint().height() + grid->spacing();
+    route_list = new ShortList(rows, static_cast<int>(rows_shown * row_height));
+    form->addRow(route_list);
+    show_metric_route_rows([](std::string_view) { return true; });
+    show_routes({GpuChoices{}});
+}
+
+void OptionsPanel::show_routes(const std::vector<GpuChoices>& on_gpu) {
+    route_choices_ = on_gpu;
+    for (const GpuRoute& route : gpu_routes) {
+        const QSignalBlocker blocked(route_combos[route.choice]);
+        route_combos[route.choice]->setCurrentIndex(entry_of(vmaf_gpu_possible_ && on_gpu.front()[route.choice]));
+    }
+    show_metrics_device();
+}
+
+void OptionsPanel::show_metrics_device() {
+    // GPU or CPU where every metric in the table goes there, in every video selected.
+    std::set<bool> devices;
+    for (const GpuRoute& route : gpu_routes) {
+        for (const GpuChoices& choices : route_choices_) {
+            if (route_listed_[route.choice]) {
+                devices.insert(choices[route.choice]);
+            }
+        }
+    }
+    const bool custom = vmaf_gpu_possible_ && (custom_chosen_ || devices.size() > 1);
+    const bool gpu = vmaf_gpu_possible_ && !devices.contains(false);
+    const QSignalBlocker blocked(metrics_device_combo);
+    metrics_device_combo->setCurrentIndex(custom ? custom_entry : entry_of(gpu));
+    performance_form_->setRowVisible(route_list, custom);
+}
+
+void OptionsPanel::choose_metrics_device(int index) {
+    custom_chosen_ = index == custom_entry;
+    if (custom_chosen_) {
+        show_metrics_device();  // The choices stay as they are, now listed.
+        return;
+    }
+    GpuChoices all;
+    for (const GpuRoute& route : gpu_routes) {
+        all[route.choice] = index == gpu_entry;
+    }
+    show_routes({all});
+    for (const GpuRoute& route : gpu_routes) {
+        emit field_edited(route_field(route.choice));
     }
 }
 
-void OptionsPanel::show_routes(const GpuChoices& on_gpu) {
-    for (const GpuRoute& route : gpu_routes) {
-        route_combos[route.choice]->setCurrentIndex(on_gpu[route.choice] && vmaf_gpu_possible_ ? 0 : 1);
+void OptionsPanel::on_route_chosen(RouteChoice choice, bool gpu) {
+    for (GpuChoices& choices : route_choices_) {
+        choices[choice] = gpu;
     }
+    custom_chosen_ = true;  // The list stays open, also once all its choices are the same.
+    emit field_edited(route_field(choice));
 }
 
 void OptionsPanel::show_metric_route_rows(const std::function<bool(std::string_view)>& listed) {
     for (const GpuRoute& route : gpu_routes) {
-        if (route.choice == RouteChoice::vmaf) {
-            continue;
+        QStringList names;
+        for (const MetricDefinition& metric : metrics()) {
+            // CVVDP has no choice: it needs a GPU.
+            if (metric.route_choice == route.choice && metric.scorer != MetricScorer::vship_only && !metric.is_plane() &&
+                listed(metric.key)) {
+                names.append(qt_text(metric.short_label));
+            }
         }
-        const bool followed = std::ranges::any_of(metrics(), [&](const MetricDefinition& metric) {
-            return metric.route_choice == route.choice && !metric.is_plane() && listed(metric.key);
-        });
-        performance_form_->setRowVisible(route_combos[route.choice], followed);
+        route_listed_[route.choice] = !names.isEmpty();
+        route_labels_[route.choice]->setText(names.join(", "));
+        route_labels_[route.choice]->setVisible(!names.isEmpty());
+        route_combos[route.choice]->setVisible(!names.isEmpty());
     }
+    show_metrics_device();
 }
 
 void OptionsPanel::on_cvvdp_delete_clicked() {

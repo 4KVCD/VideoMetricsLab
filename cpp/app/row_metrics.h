@@ -67,8 +67,9 @@ bool row_metric_enabled(const RowData& row_data, int column);
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance);
 // Returns the Vship build that produced `provenance` if it differs from the row's active build.
 std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance);
-// Tooltip note explaining why a CPU perceptual score is tagged "(CPU)" when GPU is available.
-QString other_scale_note();
+// Tooltip note explaining why an SSIMULACRA2 or Butteraugli score is tagged "(CPU)" or "(GPU)": it was made on the
+// device that is not the one chosen now.
+QString other_scale_note(const MetricProvenance& provenance);
 // Returns the cached aggregate score for `column` on `run`, computing it on first access.
 std::optional<double> score_of(CompletedRun& run, int column);
 // Returns a tooltip note if any frames scored +infinity (identical frames), cached per run.

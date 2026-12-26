@@ -3,7 +3,7 @@
     "butteraugli": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "VMAF's",
+      "GPU switch": "Butteraugli's",
       "GPU weight and MB at 4K": [
         150,
         3250
@@ -927,7 +927,7 @@
     "ssimulacra2": {
       "CPU cost": 0,
       "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU switch": "VMAF's",
+      "GPU switch": "SSIMULACRA2's",
       "GPU weight and MB at 4K": [
         70,
         2400

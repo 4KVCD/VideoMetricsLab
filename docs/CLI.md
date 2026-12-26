@@ -121,6 +121,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--vmaf-on gpu\|cpu` | Compute device for VMAF v0.6.1, VMAF NEG, and VMAF v1. |
 | `--cambi-on`, `--ciede2000-on`, `--ms-ssim-on gpu\|cpu` | Independent compute device for CAMBI, CIEDE2000, and MS-SSIM (including MS-SSIM YUV). |
 | `--structural-on gpu\|cpu` | Compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR MS-SSIM together. Not moved by `--vmaf-on`; `--cpu` overrules it. |
+| `--ssimulacra2-on`, `--butteraugli-on gpu\|cpu` | Compute device for SSIMULACRA2 and Butteraugli. Not moved by `--vmaf-on`; `--cpu` overrules it. The GPU's and the CPU's scores differ slightly and are saved apart. |
 | `--vship vship-fast\|vship\|vship-hip\|vship-cuda` | Vship backend for SSIMULACRA2, Butteraugli, and CVVDP (`vship-fast` is default; stock Vship backends share scores cached separately from `vship-fast`). |
 | `--vship-pass one\|each` | Run Vship metrics in `one` combined pass or `each` in its own pass (default: `each`). |
 | `--more-gpu-at-once on\|off` | Double GPU concurrency budget (beneficial only on high-end GPUs with ample VRAM; ignored on integrated GPUs). |

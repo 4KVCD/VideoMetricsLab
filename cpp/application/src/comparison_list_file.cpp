@@ -143,7 +143,7 @@ LeftOutOfList prepare_list_for_saving(ComparisonList& list) {
     LeftOutOfList left_out = place_variants_after_entries(list);
     while (!list.entries.empty()) {
         const ComparisonList read = comparison_list_from(nlohmann::json::parse(comparison_list_json(list).dump()),
-                                                         list.reference.parent_path(), VmafOptions{}, {});
+                                                         list.reference.parent_path(), VmafOptions{});
         if (read.entries.size() != list.entries.size()) {
             throw std::logic_error("a comparison list read back with another number of entries");
         }
@@ -212,8 +212,8 @@ namespace {
 // variant paths from previously read parent entries.
 class ListReader {
 public:
-    ListReader(const std::filesystem::path& folder, const VmafOptions& run_options, const MetricBackends& backends)
-        : folder_(folder), run_options_(run_options), backends_(backends) {}
+    ListReader(const std::filesystem::path& folder, const VmafOptions& run_options)
+        : folder_(folder), run_options_(run_options) {}
 
     ComparisonList read(const nlohmann::json& json) {
         if (!json.is_object()) {
@@ -291,7 +291,6 @@ private:
         }
         ComparisonEntry entry;
         entry.options = run_options_;
-        entry.backends = backends_;
         read_measure(json, entry, where);
         const std::filesystem::path video = path_in(folder_, text(json, "video", where));
         entry.path = video;
@@ -521,7 +520,6 @@ private:
 
     const std::filesystem::path folder_;
     const VmafOptions& run_options_;
-    const MetricBackends& backends_;
     std::filesystem::path reference_;
     std::map<long long, std::size_t> ids_;  // Entry id -> index in `before`.
 };
@@ -529,9 +527,9 @@ private:
 }  // namespace
 
 ComparisonList comparison_list_from(const nlohmann::json& json, const std::filesystem::path& folder,
-                                    const VmafOptions& run_options, const MetricBackends& backends) {
+                                    const VmafOptions& run_options) {
     try {
-        return ListReader(folder, run_options, backends).read(json);
+        return ListReader(folder, run_options).read(json);
     } catch (const nlohmann::json::exception& error) {
         throw ComparisonListError(std::string("a value of the wrong kind: ") + error.what());
     }
@@ -546,8 +544,7 @@ void write_comparison_list(const std::filesystem::path& file, const ComparisonLi
     }
 }
 
-ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options,
-                                    const MetricBackends& backends) {
+ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options) {
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         throw ComparisonListError("it could not be opened");
@@ -560,7 +557,7 @@ ComparisonList read_comparison_list(const std::filesystem::path& file, const Vma
     }
     std::error_code error;
     const std::filesystem::path absolute = std::filesystem::absolute(file, error);
-    return comparison_list_from(json, (error ? file : absolute).parent_path(), run_options, backends);
+    return comparison_list_from(json, (error ? file : absolute).parent_path(), run_options);
 }
 
 }  // namespace vml

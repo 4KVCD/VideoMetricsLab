@@ -1134,7 +1134,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         vship_build_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         vship_build_default->setToolTip(app::tr(
             "Default GPU backend for SSIMULACRA2, Butteraugli, and CVVDP on newly added videos (and on the CLI "
-            "without --vship). Per-video overrides are in Options > Metrics > Vship compute."));
+            "without --vship). Per-video overrides are in Options > Performance > Vship version."));
         bind(vship_build_default, &Settings::default_vship_build);
         build_row->addWidget(vship_build_default);
         build_row->addStretch(1);

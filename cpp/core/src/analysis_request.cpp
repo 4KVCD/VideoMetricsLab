@@ -96,6 +96,24 @@ const MetricRequestSpec* AnalysisRequest::metric(const std::string& key) const {
     return found == metrics.end() ? nullptr : &*found;
 }
 
+std::optional<Device> chosen_backend(std::string_view key, const GpuChoices& on_gpu) {
+    const MetricDefinition* const metric = find_metric(key);
+    if (metric == nullptr || metric->scorer != MetricScorer::vship_or_cpu) {
+        return std::nullopt;
+    }
+    return on_gpu[metric->route_choice] ? Device::gpu : Device::cpu;
+}
+
+MetricBackends metric_backends_of(const GpuChoices& on_gpu) {
+    MetricBackends backends;
+    for (const MetricDefinition& metric : metrics()) {
+        if (const std::optional<Device> device = chosen_backend(metric.key, on_gpu)) {
+            backends.emplace(metric.key, *device);
+        }
+    }
+    return backends;
+}
+
 FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample) {
     const bool subsampled = n_subsample > 1;
     if (!metric_definition(key).ffmpeg_binding) {

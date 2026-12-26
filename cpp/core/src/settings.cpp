@@ -93,6 +93,8 @@ constexpr KeyedField saved_fields[] = {
     {"default_ssim_on_gpu", RouteChoice::ssim},
     {"default_xpsnr_on_gpu", RouteChoice::xpsnr},
     {"default_psnr_hvs_on_gpu", RouteChoice::psnr_hvs},
+    {"default_ssimulacra2_on_gpu", RouteChoice::ssimulacra2},
+    {"default_butteraugli_on_gpu", RouteChoice::butteraugli},
     {"default_vship_build", &Settings::default_vship_build},
     {"film_grain_default", &Settings::film_grain_default},
     {"graph_metric", &Settings::graph_metric},

@@ -23,10 +23,10 @@ struct ComparisonListError : std::runtime_error {
 nlohmann::ordered_json comparison_list_json(const ComparisonList& list);
 
 // Parses `json` into a ComparisonList, resolving relative paths against
-// `folder` and applying local `run_options` and `backends` as defaults. Throws
+// `folder` and applying local `run_options` as defaults. Throws
 // ComparisonListError on invalid or unsupported input.
 ComparisonList comparison_list_from(const nlohmann::json& json, const std::filesystem::path& folder,
-                                    const VmafOptions& run_options, const MetricBackends& backends);
+                                    const VmafOptions& run_options);
 
 // Converts all paths in `list` (reference, entries, media paths, and variant
 // links) to absolute paths via platform::absolute_path.
@@ -41,7 +41,6 @@ LeftOutOfList prepare_list_for_saving(ComparisonList& list);
 // Writes `list` atomically (write_file_whole) or reads it via
 // comparison_list_from. Both throw ComparisonListError on failure.
 void write_comparison_list(const std::filesystem::path& file, const ComparisonList& list);
-ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options,
-                                    const MetricBackends& backends);
+ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options);
 
 }  // namespace vml

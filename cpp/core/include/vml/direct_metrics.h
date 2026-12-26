@@ -3,6 +3,7 @@
 // 3-SSIM, HDR PU21) across GPU and CPU backends.
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -90,12 +91,14 @@ struct LongCpuRun {
     std::vector<std::string> keys;  // subset of {"ssimulacra2", "butteraugli"}
     double video_seconds = 0;
     double scoring_seconds = 0;
+    bool no_gpu = false;  // the GPU was chosen for one of them, and there is none
 };
 
-// Returns a LongCpuRun estimate if `keys` includes SSIMULACRA2/Butteraugli over
-// more than `long_cpu_run_seconds` of video, or std::nullopt.
+// Returns a LongCpuRun estimate if `keys` includes SSIMULACRA2/Butteraugli to be calculated on the CPU (chosen, or
+// `gpu_can_score` says no; asked only when it matters) over more than `long_cpu_run_seconds` of video, or std::nullopt.
 std::optional<LongCpuRun> long_cpu_run(const std::vector<std::string>& keys, const VideoInfo& source,
-                                       const VideoInfo& test, const VmafOptions& options);
+                                       const VideoInfo& test, const VmafOptions& options,
+                                       const std::function<bool(VshipBuild)>& gpu_can_score);
 
 // Rounds `seconds` to a coarse human-readable {count, unit} ("day", "hour", or "minute").
 std::pair<long long, std::string_view> rough_time(double seconds);

@@ -42,7 +42,7 @@ ComparisonEntry entry_for(const VideoInfo& info, const VmafOptions& run) {
 }
 
 ComparisonList round_trip(const ComparisonList& list, const VmafOptions& run) {
-    return comparison_list_from(nlohmann::json::parse(comparison_list_json(list).dump()), folder, run, {});
+    return comparison_list_from(nlohmann::json::parse(comparison_list_json(list).dump()), folder, run);
 }
 
 // Every kind of entry a planner makes comes back as it was: a video, its
@@ -105,7 +105,7 @@ TEST(ComparisonListFile, RunsWhereTheReaderRuns) {
     json["entries"][0]["video"] = "a.mkv";
     VmafOptions reader;
     reader.n_threads = 12;
-    const ComparisonList read = comparison_list_from(json, folder, reader, {});
+    const ComparisonList read = comparison_list_from(json, folder, reader);
     EXPECT_EQ(read.entries.at(0).options.n_threads, 12);
     EXPECT_EQ(read.entries.at(0).path, folder / "a.mkv");
 }
@@ -117,7 +117,7 @@ TEST(ComparisonListFile, RefusesWhatItCannotCompare) {
     ComparisonList list{folder / "ref.mkv", std::nullopt, false, {entry_for(test, run)}};
     const nlohmann::json good = nlohmann::json::parse(comparison_list_json(list).dump());
     const auto refused = [&run](const nlohmann::json& json) {
-        EXPECT_THROW(comparison_list_from(json, folder, run, {}), ComparisonListError) << json.dump();
+        EXPECT_THROW(comparison_list_from(json, folder, run), ComparisonListError) << json.dump();
     };
     nlohmann::json json = good;
     json["format"] = "comparison-list-2";  // a later version's
@@ -185,7 +185,7 @@ TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
     nlohmann::json legacy = good;
     legacy["entries"][0]["lead_seconds"] = legacy["entries"][0].at("start_offset_seconds");
     legacy["entries"][0].erase("start_offset_seconds");
-    const ComparisonList read_legacy = comparison_list_from(legacy, folder, run, {});
+    const ComparisonList read_legacy = comparison_list_from(legacy, folder, run);
     ASSERT_EQ(read_legacy.entries.size(), 1U);
     EXPECT_EQ(read_legacy.entries[0].options.test_lead_near, 40.0);
 
@@ -198,7 +198,7 @@ TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
     EXPECT_FALSE(comparison_list_json(list)["entries"][0].contains("lead_seconds"));
 
     const auto refused = [&run](const nlohmann::json& json) {
-        EXPECT_THROW(comparison_list_from(json, folder, run, {}), ComparisonListError) << json.dump();
+        EXPECT_THROW(comparison_list_from(json, folder, run), ComparisonListError) << json.dump();
     };
     nlohmann::json json = good;
     json["entries"][0]["lead_seconds"] = {{"source", 40.0}, {"test", 40.0}};
@@ -229,9 +229,9 @@ TEST(ComparisonListFile, AResolutionTestWithALeadIsRefused) {
     list.entries.push_back(resolution_test_entry(entry_for(reference, run), reference, 1280, "bicubic").entry);
     nlohmann::json json = nlohmann::json::parse(comparison_list_json(list).dump());
     json["entries"][0]["lead_frames"] = {{"source", 0}, {"test", 0}};
-    EXPECT_NO_THROW(comparison_list_from(json, folder, run, {})) << json.dump();
+    EXPECT_NO_THROW(comparison_list_from(json, folder, run)) << json.dump();
     json["entries"][0]["lead_frames"] = {{"test", 24}};
-    EXPECT_THROW(comparison_list_from(json, folder, run, {}), ComparisonListError) << json.dump();
+    EXPECT_THROW(comparison_list_from(json, folder, run), ComparisonListError) << json.dump();
 }
 
 }  // namespace

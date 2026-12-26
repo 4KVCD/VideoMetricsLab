@@ -65,7 +65,7 @@ void MainWindow::on_table_selection_changed() {
         options_panel_->target_label->setText(
             app::tr("Select one or more videos in the table to view or edit their settings."));
         syncing_panel_ = true;
-        options_panel_->show_routes(default_options_.on_gpu);
+        options_panel_->show_routes({default_options_.on_gpu});
         syncing_panel_ = false;
         return;
     }
@@ -343,7 +343,6 @@ ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
     entry.media_path = row_data.media_path;
     entry.options = row_data.options;
     entry.metrics = selected_metrics(row_data);
-    entry.backends = automatic_metric_backends;
     entry.cvvdp = row_data.cvvdp;
     entry.cvvdp_preset = row_data.cvvdp_preset;
     entry.cvvdp_automatic = row_data.cvvdp_automatic;

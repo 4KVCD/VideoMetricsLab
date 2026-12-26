@@ -138,16 +138,6 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     return options_for_metrics(std::move(options), metric_keys);
 }
 
-MetricBackends metric_backends(const CompareArguments& arguments) {
-    MetricBackends backends = automatic_metric_backends;
-    if (arguments.cpu) {
-        for (auto& [key, device] : backends) {
-            device = Device::cpu;
-        }
-    }
-    return backends;
-}
-
 namespace {
 
 // Builds a CvvdpDisplayChoice from `preset` with `--cvvdp-fill` applied.

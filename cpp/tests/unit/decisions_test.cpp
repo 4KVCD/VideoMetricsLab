@@ -1180,20 +1180,31 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
     video.fps = 24;
     video.duration = 3600;
     VmafOptions options;
-    EXPECT_FALSE(long_cpu_run({"vmaf", "psnr"}, video, video, options));
-    const std::optional<LongCpuRun> both = long_cpu_run({"butteraugli", "vmaf", "ssimulacra2"}, video, video, options);
+    const auto no_gpu = [](VshipBuild) { return false; };
+    EXPECT_FALSE(long_cpu_run({"vmaf", "psnr"}, video, video, options, no_gpu));
+    const std::optional<LongCpuRun> both = long_cpu_run({"butteraugli", "vmaf", "ssimulacra2"}, video, video, options, no_gpu);
     ASSERT_TRUE(both);
     EXPECT_EQ(both->keys, (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
     EXPECT_DOUBLE_EQ(both->video_seconds, 3600);
     EXPECT_NEAR(both->scoring_seconds, 3600 * 24 * 0.34, 30);  // a 4K pair: 0.34 s, within 0.1 %
-    const std::optional<LongCpuRun> one = long_cpu_run({"ssimulacra2"}, video, video, options);
+    const std::optional<LongCpuRun> one = long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu);
     ASSERT_TRUE(one);
     EXPECT_NEAR(one->scoring_seconds, 3600 * 24 * 0.17, 15);
+    // With a GPU, only what was put on the CPU counts.
+    EXPECT_TRUE(one->no_gpu);
+    const auto a_gpu = [](VshipBuild) { return true; };
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2", "butteraugli"}, video, video, options, a_gpu));
+    VmafOptions chosen = options;
+    chosen.on_gpu[RouteChoice::ssimulacra2] = false;
+    const std::optional<LongCpuRun> put = long_cpu_run({"ssimulacra2", "butteraugli"}, video, video, chosen, a_gpu);
+    ASSERT_TRUE(put);
+    EXPECT_EQ(put->keys, std::vector<std::string>{"ssimulacra2"});
+    EXPECT_FALSE(put->no_gpu);
     options.set_time_range(0, 600'000);  // 10 minutes: not long
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, video, options));
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu));
     options.set_time_range(1'800'000, 0);  // the last 30 minutes
-    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, options));
-    EXPECT_NEAR(long_cpu_run({"ssimulacra2"}, video, video, options)->video_seconds, 1800, 1e-9);
+    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu));
+    EXPECT_NEAR(long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu)->video_seconds, 1800, 1e-9);
 
     // A sample of 30 minutes from a film's minute 20 on: its own length, whole and over a range of the film's
     // frames past the sample's length. A resolution test of the film has no lead.
@@ -1201,19 +1212,19 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
     sample.duration = 1800;
     VmafOptions led;
     led.leads.source = 1200 * 24;
-    const std::optional<LongCpuRun> whole = long_cpu_run({"ssimulacra2"}, video, sample, led);
+    const std::optional<LongCpuRun> whole = long_cpu_run({"ssimulacra2"}, video, sample, led, no_gpu);
     ASSERT_TRUE(whole);
     EXPECT_DOUBLE_EQ(whole->video_seconds, 1800);
     led.set_compared_range({2000 * 24, 2700 * 24, RangeUnit::frames});
-    const std::optional<LongCpuRun> part = long_cpu_run({"ssimulacra2"}, video, sample, led);
+    const std::optional<LongCpuRun> part = long_cpu_run({"ssimulacra2"}, video, sample, led, no_gpu);
     ASSERT_TRUE(part);
     EXPECT_DOUBLE_EQ(part->video_seconds, 700);
     led.set_compared_range({2000 * 24, 2600 * 24, RangeUnit::frames});
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, sample, led));  // 10 minutes
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, sample, led, no_gpu));  // 10 minutes
     led.set_compared_range({});
     led.resample_test = ResampleTarget{1280, "720p"};
-    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, led));
-    EXPECT_DOUBLE_EQ(long_cpu_run({"ssimulacra2"}, video, video, led)->video_seconds, 3600);
+    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, led, no_gpu));
+    EXPECT_DOUBLE_EQ(long_cpu_run({"ssimulacra2"}, video, video, led, no_gpu)->video_seconds, 3600);
 
     EXPECT_EQ(rough_time(3 * 86400.0), (std::pair<long long, std::string_view>{3, "day"}));
     EXPECT_EQ(rough_time(5.5 * 3600), (std::pair<long long, std::string_view>{6, "hour"}));  // halves to even

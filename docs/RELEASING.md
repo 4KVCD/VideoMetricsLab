@@ -29,7 +29,7 @@ End-to-end validation and publishing steps for a VideoMetricsLab release.
    - Test all 23 metrics, including 3-SSIM and the three PU21 metrics on PQ inputs, plus SSIMULACRA2 and Butteraugli on both Vship-fast GPU and CPU engines.
    - After updating `Vship-fast`, verify SSIMULACRA2, Butteraugli, and CVVDP against the previous build and `libjxl` on both NVIDIA and Intel GPUs.
    - Verify saved-result round-trip, backend-specific cache reuse, still comparison, and independent Bitrate Viewer runs.
-   - On NVIDIA, compare a 30-minute 4K run with **VMAF compute** on GPU vs. CPU: all non-VMAF metrics must be identical, and VMAF/NEG within 0.002 per frame.
+   - On NVIDIA, compare a 30-minute 4K run with **Calculate metrics on** set to GPU vs. CPU: all non-VMAF metrics must be identical, and VMAF/NEG within 0.002 per frame.
 8. **Test Video Compare playback (all GPU vendors):** Verify H.264, HEVC, AV1, VP9, VVC (H.274 and AFGS1 film grain), ProRes, raw `.266`, native HDR and SDR tone-mapping, audio sync, seeking, encode switching, and hold-to-compare (`S`).
 9. **Test clean-machine portability:** Extract the Windows zip on a machine without Visual Studio installed. Verify it launches, passes `--self-test`, detects external FFmpeg, and prompts cleanly when FFmpeg is absent.
 

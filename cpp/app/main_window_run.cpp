@@ -424,7 +424,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     }
     const VideoInfo& info = *row_data.video_info;
     const std::vector<std::string> metric_keys = metrics_.requested_metrics(row_data);
-    const MetricBackends& backends = automatic_metric_backends;
+    const MetricBackends backends = metric_backends_of(row_data.options.on_gpu);
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Snapshot VVC GPU setting at run start.
     try {
@@ -656,11 +656,11 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
 bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     // Run any needed GPU probes off the UI thread before starting (including
     // retrying stale VMAF GPU failures so we don't stay stuck on CPU).
-    const MetricBackends& backends = automatic_metric_backends;
     GpuChecks checks;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        add(checks, gpu_checks_for(row_data.options, metrics_.requested_metrics(row_data), backends));
+        add(checks, gpu_checks_for(row_data.options, metrics_.requested_metrics(row_data),
+                                   metric_backends_of(row_data.options.on_gpu)));
     }
     if (gpu_checks_ready(checks)) {
         if (checks.gpu_kind) {
@@ -677,6 +677,7 @@ bool MainWindow::confirm_long_cpu_metrics(const std::vector<std::shared_ptr<RowD
     // Warn before running CPU SSIMULACRA2 or Butteraugli on videos longer than
     // 10 minutes (only for metrics that will actually be calculated).
     QStringList lines;
+    bool no_gpu = false;
     for (const std::shared_ptr<RowData>& row_data : job_rows) {
         if (!row_data->video_info) {
             continue;
@@ -686,10 +687,11 @@ bool MainWindow::confirm_long_cpu_metrics(const std::vector<std::shared_ptr<RowD
             return contains(reusable, key);
         });
         const std::optional<LongCpuRun> run =
-            long_cpu_run(calculated, *rows_.reference(), *row_data->video_info, row_data->options);
-        if (!run || vship_available(row_data->options.vship_build)) {
+            long_cpu_run(calculated, *rows_.reference(), *row_data->video_info, row_data->options, vship_available);
+        if (!run) {
             continue;  // Short video or GPU-accelerated.
         }
+        no_gpu = no_gpu || run->no_gpu;
         QStringList cpu_metrics;
         for (const std::string& key : run->keys) {
             cpu_metrics.append(qt_text(metric_definition(key).label));
@@ -710,10 +712,10 @@ bool MainWindow::confirm_long_cpu_metrics(const std::vector<std::shared_ptr<RowD
         app::tr("Calculating SSIMULACRA2 or Butteraugli on the CPU is not recommended for videos longer than 10 "
                 "minutes:\n\n") +
             lines.join("\n") +
-            app::tr("\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for "
-                    "both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the "
-                    "estimates above assume a CPU like the one used to measure them). Set a range to score only a "
-                    "part of the videos.\n\nCalculate anyway?");
+            (no_gpu ? "\n\n" + app::tr("No supported GPU was found, so they are calculated on the CPU.") : QString()) +
+            app::tr("\n\nAbout 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so "
+                    "a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set "
+                    "a range to score only a part of the videos.\n\nCalculate anyway?");
     message.buttons = {{app::tr("Yes"), MessageButton::Role::plain}, {app::tr("No"), MessageButton::Role::primary}};
     message.default_button = 1;  // Default to No so Enter doesn't accidentally start hours of work.
     message.escape_button = 1;

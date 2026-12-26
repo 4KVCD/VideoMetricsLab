@@ -98,7 +98,7 @@ void expect_asked_for(const Metric& metric) {
         EXPECT_EQ(metric.entry.ffmpeg_binding->bool_option, "compute_" + metric.key)
             << metric.key << "'s .ffmpeg_binding in its entry";
     }
-    expect(metric, automatic_metric_backends.contains(metric.key), metric.entry.scorer == vship_or_cpu,
+    expect(metric, automatic_metric_backends.contains(metric.key), chosen_backend(metric.key, {}).has_value(),
            "entry in automatic_metric_backends (vml/analysis_request.h)");
     if (metric.entry.scorer == vship_only) {
         const std::string id = analysis_request(VmafOptions{}, {metric.key}, {}, {}, {}, {})
@@ -141,7 +141,8 @@ void expect_scored(const Metric& metric) {
            "measured GPU time and memory in metric_costs (core/src/gpu_share.cpp)");
     expect(metric, has(gpu_metrics_of({metric.key}, {}), metric.key), metric.engine,
            "place in gpu_metrics_of (core/src/gpu_cpu_metrics.cpp, whose GpuMetricsScorer starts and reads it)");
-    expect(metric, metric.entry.route_choice != RouteChoice::vmaf, metric.engine || metric.entry.scorer == structural,
+    expect(metric, metric.entry.route_choice != RouteChoice::vmaf,
+           metric.engine || metric.entry.scorer == structural || metric.entry.scorer == vship_or_cpu,
            "GPU/CPU choice of its own (.route_choice in its entry, gpu_routes in vml/gpu_choices.h)");
 }
 

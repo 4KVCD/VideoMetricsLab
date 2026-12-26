@@ -59,7 +59,8 @@ std::optional<RouteChoice> route_of(PanelField field);
 // True for pair-specific geometry/timing fields (crop, range, leads) that must
 // not be copied into default_options_ for future rows (#22).
 bool describes_one_pair(PanelField field);
-// True for execution-only fields (GPU/threads/routes) that don't affect scores.
+// True for execution-only fields that don't affect scores: GPU decoding, threads, and the GPU/CPU choices but
+// SSIMULACRA2's and Butteraugli's.
 bool execution_only(PanelField field);
 // Returns the subset of metrics invalidated by `field`, or nullopt if all metrics are affected.
 std::optional<std::vector<std::string>> decided_metrics(PanelField field);

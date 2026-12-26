@@ -695,7 +695,8 @@ std::string lookup_token(const std::filesystem::path& source, const std::filesys
     }
     return sha256_hex(nlohmann::json{{"recipe", recipe_hash(source, distorted, request.recipe)},
                                      {"test_rate", rate_text(request.recipe.test_rate)},
-                                     {"metrics", metrics}}
+                                     {"metrics", metrics},
+                                     {"backends", request.metric_backends}}
                           .dump());
 }
 

@@ -84,6 +84,12 @@ struct MetricRequestSpec {
 inline const MetricBackends automatic_metric_backends{{"butteraugli", Device::gpu},
                                                               {"ssimulacra2", Device::gpu}};
 
+// The device chosen for a metric whose CPU and GPU scores differ (SSIMULACRA2, Butteraugli); std::nullopt for any
+// other metric, whose saved scores count whichever device made them.
+std::optional<Device> chosen_backend(std::string_view key, const GpuChoices& on_gpu);
+// chosen_backend() of every metric that has one.
+MetricBackends metric_backends_of(const GpuChoices& on_gpu);
+
 // Complete cache-lookup and scoring request for one video pair.
 struct AnalysisRequest {
     ComparisonRecipe recipe;

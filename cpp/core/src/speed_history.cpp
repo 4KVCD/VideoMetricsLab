@@ -271,7 +271,7 @@ bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const
 Device metric_device(const Settings& settings, std::string_view key) {
     VmafOptions options;
     settings.take_default_routes(options);
-    const GpuChecks checks = gpu_checks_for(options, {std::string(key)}, automatic_metric_backends);
+    const GpuChecks checks = gpu_checks_for(options, {std::string(key)}, metric_backends_of(options.on_gpu));
     return checks.vmaf || checks.v1 || checks.structural || !checks.vship.empty() ? Device::gpu : Device::cpu;
 }
 

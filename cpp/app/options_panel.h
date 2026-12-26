@@ -51,7 +51,7 @@ class OptionsPanel : public QGroupBox {
     Q_OBJECT
 
 public:
-    // `gpu_vendors`: detected GPUs (if empty on non-macOS, VMAF compute is locked to CPU).
+    // `gpu_vendors`: detected GPUs (if empty on non-macOS, the metrics are locked to the CPU).
     explicit OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* parent = nullptr);
 
     // Populate controls from `options` (first selected row) and `selected` (all
@@ -64,9 +64,10 @@ public:
     // Commit any pending text in spin, time, and lead editors (needed when a run
     // starts via F5 or auto-resume without moving focus).
     void commit_typed_values();
-    // Show the metrics' GPU/CPU choices (forced to CPU without a GPU).
-    void show_routes(const GpuChoices& on_gpu);
-    // Show the row of each choice but VMAF's only while a metric that follows it is visible in the table.
+    // Show the metrics' GPU/CPU choices: the first of `on_gpu` in the list, and Custom above it if the others differ
+    // (CPU without a GPU).
+    void show_routes(const std::vector<GpuChoices>& on_gpu);
+    // List each choice that a metric visible in the table follows, named after those metrics.
     void show_metric_route_rows(const std::function<bool(std::string_view)>& listed);
     // Display selected rows' CVVDP preset ("Automatic", named preset, "Custom", or
     // "Mixed"), summary line, and tri-state resize checkbox.
@@ -112,6 +113,8 @@ public:
     QCheckBox* cvvdp_resize_check = nullptr;
     QCheckBox* gpu_checkbox = nullptr;
     QComboBox* gpu_vendor_combo = nullptr;
+    QComboBox* metrics_device_combo = nullptr;  // GPU, CPU, or Custom: each choice on its own in route_list.
+    QWidget* route_list = nullptr;
     PerRoute<QComboBox*> route_combos;
     QComboBox* vship_build_combo = nullptr;
     QSpinBox* threads_spin = nullptr;
@@ -139,6 +142,9 @@ private:
     void build_cvvdp(QFormLayout* form);
     void build_performance(QFormLayout* form, const std::vector<GpuVendor>& gpu_vendors);
     void build_routes(QFormLayout* form);
+    void show_metrics_device();
+    void choose_metrics_device(int index);
+    void on_route_chosen(RouteChoice choice, bool gpu);
     void on_cvvdp_delete_clicked();
 
     ClickTwice* cvvdp_delete_guard_ = nullptr;
@@ -146,6 +152,10 @@ private:
 
     const bool vmaf_gpu_possible_;
     QFormLayout* performance_form_ = nullptr;
+    PerRoute<QLabel*> route_labels_;        // The metrics each choice is for.
+    PerRoute<bool> route_listed_;           // Whether a metric in the table follows it.
+    std::vector<GpuChoices> route_choices_;  // The selected videos'.
+    bool custom_chosen_ = false;  // Custom stays, whatever the choices are, until GPU or CPU is chosen.
 };
 
 }  // namespace vml::app

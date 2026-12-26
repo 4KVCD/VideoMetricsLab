@@ -108,11 +108,28 @@ bool describes_one_pair(PanelField field) {
            field == PanelField::source_lead_frames || field == PanelField::test_lead_frames;
 }
 
+namespace {
+
+// The metric whose scores a GPU/CPU choice changes (its two devices' scores differ), or nullptr.
+const MetricDefinition* scored_apart_by(RouteChoice choice) {
+    const auto found = std::ranges::find_if(metrics(), [choice](const MetricDefinition& metric) {
+        return metric.scorer == MetricScorer::vship_or_cpu && metric.route_choice == choice;
+    });
+    return found == metrics().end() ? nullptr : &*found;
+}
+
+}  // namespace
+
 bool execution_only(PanelField field) {
-    return field == PanelField::gpu || field == PanelField::n_threads || route_of(field).has_value();
+    const std::optional<RouteChoice> route = route_of(field);
+    return field == PanelField::gpu || field == PanelField::n_threads || (route && scored_apart_by(*route) == nullptr);
 }
 
 std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
+    if (const std::optional<RouteChoice> route = route_of(field)) {
+        const MetricDefinition* const metric = scored_apart_by(*route);
+        return metric != nullptr ? std::vector<std::string>{std::string(metric->key)} : std::vector<std::string>();
+    }
     switch (field) {
     case PanelField::model:
         return std::vector<std::string>{"vmaf"};

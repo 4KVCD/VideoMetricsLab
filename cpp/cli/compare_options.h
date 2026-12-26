@@ -26,10 +26,6 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
 VmafOptions row_options(const CompareArguments& arguments, const Settings& settings,
                         const std::vector<std::string>& metric_keys);
 
-// Selects GPU vs CPU backends for SSIMULACRA2 and Butteraugli (GPU with CPU
-// fallback by default, matching the GUI; forced CPU when `--cpu` is set).
-MetricBackends metric_backends(const CompareArguments& arguments);
-
 // Resolves film-grain synthesis choice from `--film-grain` or `settings`
 // (std::nullopt if the setting is "ask", which defaults to keeping film grain).
 std::optional<bool> film_grain_choice(const CompareArguments& arguments, const Settings& settings);
