@@ -1,4 +1,5 @@
 #include "vml/comparison_run.h"
+#include "run_saves.h"
 
 #include <algorithm>
 #include <atomic>
@@ -176,143 +177,108 @@ void tell_safely(const RunEventSink& on_event, RunEvent event) {
         on_event(std::move(event));
     } catch (const std::exception& error) {
         logger.error(std::string("A run's event was not taken: ") + error.what());
+    } catch (...) {
+        logger.error("A run's event was not taken");
     }
 }
 
-// Serializes a run's score saves on Session's WriteQueue so subsequent tasks do
-// not block on disk writes (and so multi-display CVVDP runs safely share one
-// context.json). Tracks pending writes so the run waits for its own saves before
-// returning, and tracks which files this run wrote so withdrawn scores are only
-// deleted from files it created.
-class RunSaves {
-public:
-    RunSaves(WriteQueue& writes, const RunEventSink& on_event) : writes_(writes), on_event_(on_event) {}
-    RunSaves(const RunSaves&) = delete;
-    RunSaves& operator=(const RunSaves&) = delete;
-    ~RunSaves() { end(); }
+}  // namespace
 
-    // Queues a save of `result` for `job` to `target`, then emits ScoresSaved
-    // or SaveFailed. Shares the immutable result pointer without copying.
-    void save(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
-        auto folder = std::make_shared<std::filesystem::path>();
-        write([this, job, target, result = std::move(result), folder] { *folder = store(job, target, *result); },
-              [this, job, folder](const std::string& error) {
-                  if (error.empty()) {
-                      tell_safely(on_event_, ScoresSaved{job, *folder});
-                  } else {
-                      tell_safely(on_event_, SaveFailed{job, error});
-                  }
-              });
-    }
+void RunSaves::save(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
+    auto folder = std::make_shared<std::filesystem::path>();
+    write([this, job, target, result = std::move(result), folder] { *folder = store(job, target, *result); },
+          [this, job, folder](const std::string& error) {
+              if (error.empty()) {
+                  tell_safely(on_event_, ScoresSaved{job, *folder});
+              } else {
+                  tell_safely(on_event_, SaveFailed{job, error});
+              }
+          });
+}
 
-    // Queues a silent save of `result` to `target` without emitting events; logs warnings on failure.
-    void save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
-        write([target, result = std::move(result)] { store(target, *result, nullptr); },
-              [label = target.label](const std::string& error) {
-                  if (!error.empty()) {
-                      logger.warning("Could not save the frame counts of " + label + ": " + error);
-                  }
-              });
-    }
+void RunSaves::save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
+    write([target, result = std::move(result)] { store(target, *result, nullptr); },
+          [label = target.label](const std::string& error) {
+              if (!error.empty()) {
+                  logger.warning("Could not save the frame counts of " + label + ": " + error);
+              }
+          });
+}
 
-    // Deletes invalidated `scores` for `job` from the files this run wrote.
-    void take_back(std::size_t job, const MetricResultSet& scores) {
-        write([this, job, scores] { files_[job].wrong.merge(withdraw_scores(scores, files_[job].written)); },
-              [job](const std::string& error) {
-                  if (!error.empty()) {
-                      logger.warning("Could not delete withdrawn scores of video " + std::to_string(job + 1) + ": " +
-                                     error);
-                  }
-              });
-    }
+void RunSaves::take_back(std::size_t job, const MetricResultSet& scores) {
+    write([this, job, scores] { files_[job].wrong.merge(withdraw_scores(scores, files_[job].written)); },
+          [job](const std::string& error) {
+              if (!error.empty()) {
+                  logger.warning("Could not delete withdrawn scores of video " + std::to_string(job + 1) + ": " +
+                                 error);
+              }
+          });
+}
 
-    // Waits for all queued writes and callbacks to finish, then reports SaveFailed
-    // for any withdrawn score files that could not be deleted (checked only at the
-    // end because a later recalculation of the same metric overwrites the file).
-    void end() {
-        wait();
-        for (const auto& [job, files] : std::exchange(files_, {})) {
-            std::vector<std::string> metrics;
-            for (const auto& [file, key] : files.wrong) {
-                metrics.push_back(key);
-            }
-            if (!metrics.empty()) {
-                const std::string why =
-                    metric_labels(metrics, " and ") + ": another program may have the file open. Calculate it again";
-                logger.warning("Video " + std::to_string(job + 1) + ": wrong scores are still saved: " + why);
-                tell_safely(on_event_, SaveFailed{job, why, true});
-            }
+void RunSaves::end() {
+    wait();
+    for (const auto& [job, files] : std::exchange(files_, {})) {
+        std::vector<std::string> metrics;
+        for (const auto& [file, key] : files.wrong) {
+            metrics.push_back(key);
+        }
+        if (!metrics.empty()) {
+            const std::string why =
+                metric_labels(metrics, " and ") + ": another program may have the file open. Calculate it again";
+            logger.warning("Video " + std::to_string(job + 1) + ": wrong scores are still saved: " + why);
+            tell_safely(on_event_, SaveFailed{job, why, true});
         }
     }
+}
 
-private:
-    // Tracks score files written by this run for a job, plus any withdrawn files
-    // that failed to delete and may still contain stale scores.
-    struct JobFiles {
-        WrittenScores written;
-        WrittenScores wrong;
-    };
+std::filesystem::path RunSaves::store(const SaveTarget& target, const ComparisonResult& result,
+                                   WrittenScores* written) {
+    return store_result(target.folder, result.source, target.test, target.recipe, result, target.label,
+                        target.metrics, written);
+}
 
-    static std::filesystem::path store(const SaveTarget& target, const ComparisonResult& result,
-                                       WrittenScores* written) {
-        return store_result(target.folder, result.source, target.test, target.recipe, result, target.label,
-                            target.metrics, written);
-    }
-    // Stores results for `job` and records every file written, including files
-    // written before an exception is thrown partway through.
-    std::filesystem::path store(std::size_t job, const SaveTarget& target, const ComparisonResult& result) {
-        struct Noted {
-            JobFiles& files;
-            WrittenScores now{};
-            ~Noted() {
-                for (const auto& [file, key] : now) {
-                    files.written.insert_or_assign(file, key);
-                    files.wrong.erase(file);
-                }
+std::filesystem::path RunSaves::store(std::size_t job, const SaveTarget& target, const ComparisonResult& result) {
+    struct Noted {
+        JobFiles& files;
+        WrittenScores now{};
+        ~Noted() {
+            for (const auto& [file, key] : now) {
+                files.written.insert_or_assign(file, key);
+                files.wrong.erase(file);
             }
-        } noted{files_[job]};
-        return store(target, result, &noted.now);
-    }
-
-    // Blocks until all submitted writes and their completion callbacks finish.
-    void wait() {
-        std::unique_lock lock(mutex_);
-        written_.wait(lock, [this] { return pending_ == 0; });
-    }
-
-    // Submits `work` to the WriteQueue followed by `told(error)` (empty error on
-    // success). Keeps `pending_` incremented until both finish, or decrements
-    // immediately if submission throws.
-    void write(std::function<void()> work, std::function<void(const std::string& error)> told) {
-        {
-            const std::lock_guard lock(mutex_);
-            ++pending_;
         }
-        try {
-            writes_.submit(std::move(work), [this, told = std::move(told)](const std::string& error) {
-                told(error);
-                done();
-            });
-        } catch (...) {
-            done();
-            throw;
-        }
-    }
+    } noted{files_[job]};
+    return store(target, result, &noted.now);
+}
 
-    // Marks one queued write complete and wakes waiters.
-    void done() {
+void RunSaves::wait() {
+    std::unique_lock lock(mutex_);
+    written_.wait(lock, [this] { return pending_ == 0; });
+}
+
+void RunSaves::write(std::function<void()> work, std::function<void(const std::string& error)> told) {
+    {
         const std::lock_guard lock(mutex_);
-        --pending_;
-        written_.notify_all();
+        ++pending_;
     }
+    try {
+        writes_.submit(std::move(work), [this, told = std::move(told)](const std::string& error) {
+            told(error);
+            done();
+        });
+    } catch (...) {
+        done();
+        throw;
+    }
+}
 
-    WriteQueue& writes_;
-    const RunEventSink& on_event_;
-    std::mutex mutex_;
-    std::condition_variable written_;
-    std::size_t pending_ = 0;
-    std::map<std::size_t, JobFiles> files_;  // Accessed only on the write queue until wait() returns.
-};
+void RunSaves::done() {
+    const std::lock_guard lock(mutex_);
+    --pending_;
+    written_.notify_all();
+}
+
+namespace {
 
 // Cached pass-speed history for ETA estimation. Loaded asynchronously on the
 // WriteQueue so lookups never block (early frames may return std::nullopt until

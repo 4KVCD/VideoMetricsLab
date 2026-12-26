@@ -2,6 +2,7 @@
 // version before v2.1 saved: the names requests and recipes are filed under, the files a stored result writes, which
 // scores answer a request, what requests load from that folder's files, and the VMAF model a loaded result has.
 #include "../device_groups.h"
+#include "run_saves.h"
 #include "vml/metric_cache.h"
 #include "vml/colour.h"
 #include "vml/cvvdp.h"
@@ -796,6 +797,48 @@ TEST(MetricCache, WithdrawnScoresAreDeletedAlone) {
     psnr.add(*scores.result.metric_results.frame("psnr"));
     EXPECT_EQ(withdraw_scores(psnr, written), (WrittenScores{{unreadable, "psnr"}}));
     EXPECT_TRUE(std::filesystem::exists(unreadable));
+}
+
+// Replay the application write queue in scheduler event order. A cancelled
+// retry must leave no withdrawn scores. A successful retry publishes only
+// its replacement, even when the first save notification failed.
+TEST(MetricCache, RetryAndCancellationRespectTheRunSaveBoundary) {
+    test::SavedScores scores({"psnr", "ssimulacra2"});
+    scores.save("t.mp4");
+    scores.result.source = scores.folder / "s.mp4";
+    scores.result.distorted = scores.folder / "t.mp4";
+    const SaveTarget target{scores.cache, scores.result.distorted, scores.request.recipe, "t", scores.request.metrics};
+    const auto original = *scores.result.metric_results.frame("ssimulacra2");
+    MetricResultSet withdrawn;
+    withdrawn.add(original);
+    WriteQueue queue;
+    int saved = 0;
+    RunEventSink sink = [&](RunEvent event) {
+        EXPECT_TRUE(std::holds_alternative<run_events::ScoresSaved>(event));
+        if (++saved == 1) throw 1;
+    };
+    RunSaves run(queue, sink);
+    run.save(0, target, std::make_shared<ComparisonResult>(scores.result));
+    run.take_back(0, withdrawn);
+    run.end();
+    auto cancelled = scores.load("t.mp4");
+    ASSERT_TRUE(cancelled);
+    EXPECT_EQ(cancelled->first.metric_results.keys(), std::vector<std::string>{"psnr"});
+    run.save(0, target, std::make_shared<ComparisonResult>(scores.result));
+    run.take_back(0, withdrawn);
+    auto replacement = original;
+    replacement.values.front() -= 1.0f;
+    scores.result.metric_results = {};
+    scores.result.metric_results.add(replacement);
+    run.save(0, target, std::make_shared<ComparisonResult>(scores.result));
+    run.end();
+    ASSERT_EQ(saved, 3);
+    auto retried = scores.load("t.mp4");
+    ASSERT_TRUE(retried);
+    const auto* final = retried->first.metric_results.frame("ssimulacra2");
+    ASSERT_NE(final, nullptr);
+    EXPECT_EQ(final->values, replacement.values);
+    EXPECT_TRUE(retried->first.metric_results.has("psnr"));
 }
 
 // A run adds VMAF YUV (or MS-SSIM YUV) to a VMAF saved before, whose Y is a copy of it, in the same file: withdrawn
