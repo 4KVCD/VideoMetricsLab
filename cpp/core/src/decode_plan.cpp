@@ -40,6 +40,19 @@ std::optional<std::pair<int, ChromaLayout>> decoded_format(std::string_view pix_
     return std::pair{format->depth, format->chroma};
 }
 
+// The depth and chroma layout of 12-bit video that is decoded here, or std::nullopt.
+static std::optional<std::pair<int, ChromaLayout>> decoded_12_bit_format(const VideoInfo& info, std::string_view codec,
+                                                                         std::string_view pix_fmt) {
+    const auto* format = planar_layout(pix_fmt);
+    if (!format || format->depth != 12) {
+        return std::nullopt;
+    }
+    const bool decoded_here = codec == "prores"
+                                  ? prores_4444_stream(codec, pix_fmt, info.profile) && !info.marked_interlaced()
+                                  : (codec == "dnxhd" || codec == "hevc") && !format->alpha;
+    return decoded_here ? std::optional(std::pair{format->depth, format->chroma}) : std::nullopt;
+}
+
 namespace {
 
 // Chroma plane dimensions for a given luma width/height and chroma layout.
@@ -268,7 +281,7 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
 }
 
 Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg) {
-    if (plan.shift == 4 || (!plan.scaled() && !plan.makes_chroma())) {
+    if (!plan.scaled() && !plan.makes_chroma()) {
         return ROUNDING_X86;  // No custom filter runs on these paths.
     }
     const std::string scaler = plan.scaled() ? plan.scaler : std::string(format_scaler);
@@ -330,10 +343,9 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     }
     const std::string pixel = ascii_lower(info.pix_fmt);
     auto format = decoded_format(pixel);
-    // Only the 12-bit VideoToolbox consumer requests shift 4. Other
-    // callers (previews, alignment and software decoding) stay on FFmpeg.
-    if (shift == 4 && prores_4444_stream(codec, pixel, info.profile) && !info.marked_interlaced()) {
-        format = std::pair{12, ChromaLayout::yuv444};
+    // Only a 12-bit comparison requests shift 4. Other callers (previews and alignment) stay on FFmpeg.
+    if (shift == 4 && !format) {
+        format = decoded_12_bit_format(info, codec, pixel);
     }
     if (!format) {
         throw GpuDecodeUnavailableError((info.pix_fmt.empty() ? "this pixel format" : info.pix_fmt) +
@@ -413,7 +425,6 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
 std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg,
                                            const CancelToken& cancel) {
     constexpr const char* scales_otherwise = "this FFmpeg's scale filter scales differently from the decoders";
-    if (plan.shift == 4) return std::nullopt;  // Uses the bundled scaler directly.
     if (plan.makes_chroma() && !ffmpeg_column_rounding(ffmpeg, std::string(format_scaler), cancel)) {
         return scales_otherwise;
     }

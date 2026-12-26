@@ -93,6 +93,8 @@ struct Decoder : FrameQueue {
     // True when chroma must be downsampled to 4:2:0 (skipped when `luma_only` is set).
     bool makes_chroma() const { return format.chroma != format.out_chroma && !params.luma_only; }
     bool reads_chroma() const { return !params.luma_only || keeps_own_chroma; }
+    // VideoToolbox's pictures for a 12-bit comparison are scaled and converted by their own download.
+    bool converts_on_download() const { return engine == Engine::videotoolbox && params.shift == 4; }
 };
 
 // Blocks until a free slot is available and returns its index, or -1 if decoding stopped.
@@ -110,8 +112,10 @@ bool scale_ahead(Decoder *d, Slot &slot);
 
 // Runs optional chroma downsampling and ahead-of-time scaling on `slot`, then queues it for `nvf_pop`.
 bool queue_picture(Decoder *d, int slot, long long pts) {
-    if (d->params.shift != 4 && d->makes_chroma() && !make_chroma(d, d->slots[slot])) return false;
-    if (d->params.shift != 4 && is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
+    if (!d->converts_on_download()) {
+        if (d->makes_chroma() && !make_chroma(d, d->slots[slot])) return false;
+        if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
+    }
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot].held = true;
     d->ready.push_back({slot, pts});
@@ -292,7 +296,7 @@ Decoder *allocate_decoder(const Params &params, const StreamFormat &format, Engi
 // Precomputes chroma-halving and scaling filters (both stages for two-step resolution tests).
 // Returns false with `LEFT_TO_FFMPEG_DOWNSCALE` if the downscale ratio exceeds filter limits.
 bool prepare_scaling(Decoder *d, std::string &why) {
-    if (d->params.shift == 4) return true;  // Converted on download.
+    if (d->converts_on_download()) return true;
     const int chroma = d->format.out_chroma;
     if (d->makes_chroma()) prepare_halver(d->params, d->halver, d->format.chroma);
     if (!is_scaled(d->params)) return true;

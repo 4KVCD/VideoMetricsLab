@@ -300,26 +300,35 @@ bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
 
 }  // namespace
 
+// The codecs whose 12-bit video is decoded on the CPU here.
+static bool software_takes_12_bits(int codec) {
+    return codec == CODEC_PRORES || codec == CODEC_DNXHD || codec == CODEC_HEVC;
+}
+
+// Returns true if `engine` gives the pictures of a 12-bit comparison (`shift` 4) as `p` and `format` ask.
+static bool takes_12_bit_output(const Params &p, const StreamFormat &format, Engine engine) {
+    if (two_steps(p)) return false;
+    if (!decodes_on_gpu(engine)) return p.bit_depth == 12 && !p.widen && software_takes_12_bits(p.codec);
+    if (engine != Engine::videotoolbox) return false;
+    if (p.codec == CODEC_PRORES && p.bit_depth == 12 && format.chroma == CHROMA_444)
+        return !is_scaled(p) || format.out_chroma == CHROMA_420;
+    const bool raised = p.bit_depth == 8 ? p.widen == WIDEN_SHIFT : p.bit_depth == 10 && !p.widen;
+    const bool even = !((p.crop_w | p.crop_h) & 1);
+    return raised && !is_scaled(p) && (p.luma_only || (format.chroma == CHROMA_420 && even));
+}
+
 // Shared opener for software, VideoToolbox, and Vulkan decoders.
 static void *open_decoder(const Params *params, const StreamFormat &format, Engine engine, char *error,
                           int error_size, bool keeps_own_chroma = false) {
-    // Validate the extra 12-bit output mode here only. Other backends
-    // keep their existing 8/10-bit ABI and scaler constraints.
+    // Only these decoders have 12-bit output: `params_problem` keeps to the 8 and 10 bits that all of them share.
     Params checked = *params;
-    if (params->shift == 4 && (engine == Engine::videotoolbox || !decodes_on_gpu(engine))) {
-        const bool prores = params->codec == CODEC_PRORES && params->bit_depth == 12 &&
-                            format.chroma == CHROMA_444 && engine == Engine::videotoolbox;
-        const bool partner = (params->luma_only || (engine == Engine::videotoolbox && format.chroma == CHROMA_420)) &&
-                             ((params->bit_depth == 8 && params->widen == WIDEN_SHIFT) ||
-                              (params->bit_depth == 10 && !params->widen));
-        if ((!prores && !partner) || two_steps(*params) ||
-            (is_scaled(*params) && (!prores || format.out_chroma != CHROMA_420)) ||
-            (!params->luma_only && !prores && ((params->crop_w | params->crop_h) & 1))) {
-            copy_text(error, error_size, "unsupported 12-bit VideoToolbox conversion");
+    if (params->shift == 4) {
+        if (!takes_12_bit_output(*params, format, engine)) {
+            copy_text(error, error_size, "this 12-bit conversion is not made here");
             return nullptr;
         }
         checked.shift = 0;
-        if (prores) checked.bit_depth = 10;
+        checked.bit_depth = std::min(params->bit_depth, 10);
     }
     if (const char *problem = params_problem(checked, true)) {
         copy_text(error, error_size, problem);
@@ -460,7 +469,7 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 
 // Returns true when `nvf_download` needs no scaling, widening, or 10-bit bit-shifting.
 static bool copied_as_is(const Params &p) {
-    return p.shift != 4 && !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
+    return (p.shift != 4 || p.bit_depth == 12) && !is_scaled(p) && !p.widen && (p.bit_depth == 8 || p.shift != 0);
 }
 
 // Downloads the cropped (and optionally scaled) frame in `slot` into tightly packed planar `host`.
@@ -469,24 +478,12 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     Slot *held = held_slot(d, slot);
     if (!held) return NVF_ERROR;
     uint8_t *out = static_cast<uint8_t *>(host);
-    if (d->params.shift == 4 && !decodes_on_gpu(d->engine)) {
-        // Software partner of a 12-bit Apple comparison. Only limited-range
-        // planar luma is requested, so leave both chroma planes untouched.
-        const CroppedPicture crop = decoded_crop(d, *held);
-        auto *dst = reinterpret_cast<uint16_t *>(out);
-        for (int row = 0; row < d->params.crop_h; ++row) {
-            const uint8_t *line = crop.plane[0] + row * crop.pitch[0];
-            for (int x = 0; x < d->params.crop_w; ++x)
-                *dst++ = d->params.bit_depth == 8 ? line[x] << 4 : reinterpret_cast<const uint16_t *>(line)[x] << 2;
-        }
-        return 0;
-    }
-    if (is_scaled(d->params) && d->params.shift != 4) {
+    if (is_scaled(d->params) && !d->converts_on_download()) {
         memcpy(out, held->scaled.data(), held->scaled.size());
         return 0;
     }
 #ifdef __APPLE__
-    if (d->engine == Engine::videotoolbox && (d->format.chroma == CHROMA_420 || d->params.shift == 4))
+    if (d->engine == Engine::videotoolbox && (d->format.chroma == CHROMA_420 || d->converts_on_download()))
         return download_videotoolbox(d, *held, out);
 #endif
 #ifdef _WIN32
@@ -676,15 +673,16 @@ NVF_API int nvf_supports_vulkan(int device, int codec, int bit_depth, int, int, 
 }
 #endif
 
-// Returns 1 if `codec` at `bit_depth` (8 or 10) is supported in software, or 0 with `error`.
+// Returns 1 if `codec` at `bit_depth` (8, 10, or 12 for some codecs) is supported in software, or 0 with `error`.
 NVF_API int nvf_supports(int, int codec, int bit_depth, int width, int height, char *error, int error_size) {
     std::string why;
     if (!decodes(codec, why)) {
         copy_text(error, error_size, why);
         return 0;
     }
-    if ((bit_depth != 8 && bit_depth != 10) || width <= 0 || height <= 0) {
-        copy_text(error, error_size, "the software decoder takes 8- and 10-bit video");
+    const bool known_depth = bit_depth == 8 || bit_depth == 10 || (bit_depth == 12 && software_takes_12_bits(codec));
+    if (!known_depth || width <= 0 || height <= 0) {
+        copy_text(error, error_size, "the software decoder does not take this codec at this bit depth");
         return 0;
     }
     return 1;

@@ -38,33 +38,42 @@ std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& dist
                                   const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
                                   int bit_depth, bool luma_only, const std::string& scale_algorithm,
                                   const std::pair<std::string, std::string>& decoders) {
-    const bool twelve = bit_depth == 12;
-    const auto takes_twelve = [luma_only](const std::string& decoder) {
-        return decoder == apple_decoder || (luma_only && decoder == software_decoder);
-    };
-    if (twelve && ((decoders.first != apple_decoder && decoders.second != apple_decoder) ||
-                   !takes_twelve(decoders.first) || !takes_twelve(decoders.second))) {
-        throw GpuDecodeUnavailableError("FFmpeg converts this 12-bit pair");
-    }
     std::vector<DecodePlan> plans;
     for (const bool test_video : {true, false}) {
         const VideoInfo& info = test_video ? distorted : source;
-        DecodePlan plan =
-            plan_decode(info, test_video ? distorted_crop : source_crop, twelve ? 4 : 6, luma_only, size, scale_algorithm);
-        if (twelve && (test_video ? decoders.second : decoders.first) == software_decoder &&
-            (plan.bit_depth > 10 || plan.scaled() || plan.codec == "vvc")) {
-            throw GpuDecodeUnavailableError("FFmpeg converts this software partner");
-        }
-        if (!twelve || plan.bit_depth == 8) {
-            widen_to(plan, info, bit_depth);
-        }
-        const auto [supported, refusal] = decoder_supports(0, plan, test_video ? decoders.second : decoders.first);
+        const std::string& decoder = test_video ? decoders.second : decoders.first;
+        DecodePlan plan = plan_at_depth(info, test_video ? distorted_crop : source_crop, size, bit_depth, luma_only,
+                                        scale_algorithm, decoder);
+        const auto [supported, refusal] = decoder_supports(0, plan, decoder);
         if (!supported) {
             throw GpuDecodeUnavailableError(refusal);
         }
         plans.push_back(plan);
     }
     return plans;
+}
+
+DecodePlan plan_at_depth(const VideoInfo& info, const std::optional<CropBox>& crop, std::pair<int, int> size,
+                         int bit_depth, bool luma_only, const std::string& scale_algorithm, std::string_view decoder) {
+    const bool twelve = bit_depth == 12;
+    // VideoToolbox's pictures come at 12 bits from any depth; the other decoders' 8 and 10 bits are raised here.
+    const bool raised = twelve && decoder != apple_decoder && vml::bit_depth(info.pix_fmt) <= 10;
+    DecodePlan plan = plan_decode(info, crop, twelve && !raised ? 4 : 6, luma_only, size, scale_algorithm);
+    if (raised) {
+        raise_to_12(plan, info);
+    } else if (!twelve || plan.bit_depth == 8) {
+        widen_to(plan, info, bit_depth);
+    }
+    return plan;
+}
+
+void raise_to_12(DecodePlan& plan, const VideoInfo& info) {
+    // FFmpeg scales and converts straight to 12 bits, which 10-bit pictures raised afterwards would not match.
+    if (plan.scaled() || plan.makes_chroma() || info.full_range()) {
+        throw GpuDecodeUnavailableError("FFmpeg converts this 8- or 10-bit video to 12 bits");
+    }
+    widen_to(plan, info, 10);
+    plan.raised_to_12 = true;
 }
 
 void widen_to(DecodePlan& plan, const VideoInfo& info, int bit_depth) {

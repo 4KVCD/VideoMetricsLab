@@ -57,6 +57,11 @@ bool error_reported(Decoder *d) {
 // Returns true if software `AVPixelFormat` matches the decoder's configured chroma format and bit depth.
 bool expected_format(const Decoder *d, int format) {
     const bool deep = d->params.bit_depth > 8;
+    if (d->params.bit_depth == 12) {
+        return format == (d->format.chroma == CHROMA_444   ? AV_PIX_FMT_YUV444P12LE
+                          : d->format.chroma == CHROMA_422 ? AV_PIX_FMT_YUV422P12LE
+                                                           : AV_PIX_FMT_YUV420P12LE);
+    }
     switch (d->format.chroma) {
     case CHROMA_444:
         return deep ? format == AV_PIX_FMT_YUV444P10LE : format == AV_PIX_FMT_YUV444P || format == AV_PIX_FMT_YUVJ444P;

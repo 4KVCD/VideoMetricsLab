@@ -89,9 +89,18 @@ struct GpuFrameStream::State {
     // True when decoded pictures are handed over directly on the GPU.
     bool handover = false;
     bool lends_planes = false;    // True when gives_planes() is supported.
+    bool raised_to_12 = false;    // From DecodePlan::raised_to_12.
+
+    // Copies on the GPU skip the raise to 12 bits, which only the downloads make: scores would be wrong, not missing.
+    void refuse_raised_copy() const {
+        if (raised_to_12) {
+            throw GpuDecodeUnavailableError("a video raised to 12 bits is not copied on the GPU");
+        }
+    }
     bool untimed = false;         // From DecodePlan::untimed.
     bool software_only = false;   // From DecodePlan::software_only.
     std::size_t frame_bytes = 0;  // From the decode plan.
+    std::pair<int, int> output_size;  // From the decode plan.
     // Aligned buffer for importable_buffer(); freed in close() only after the decoder closes (never in ~State,
     // since a detached feeder thread may keep the decoder alive).
     std::uint8_t* importable = nullptr;
@@ -177,10 +186,12 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (!decodes_codec(plan.codec, backend)) {
         throw GpuDecodeUnavailableError(plan.codec + " is not decoded by the " + std::string(backend) + " decoder");
     }
-    if (const std::optional<std::string> refusal = scaling_refusal(plan, ffmpeg)) {
+    // VideoToolbox's 12-bit pictures are converted by FFmpeg's own scaler, not by the one that is checked here.
+    const bool checks_scaler = backend != apple_decoder || plan.shift != 4;
+    if (const std::optional<std::string> refusal = checks_scaler ? scaling_refusal(plan, ffmpeg) : std::nullopt) {
         throw GpuDecodeUnavailableError(*refusal);
     }
-    const Rounding rounding = plan_rounding(plan, ffmpeg);
+    const Rounding rounding = checks_scaler ? plan_rounding(plan, ffmpeg) : ROUNDING_X86;
     // GPU scalers (NVIDIA, D3D11) match FFmpeg's x86/C rounding, not arm64; only the CPU scaler matches arm64.
     if (rounding == ROUNDING_ARM64 && backend != software_decoder && backend != apple_decoder) {
         throw GpuDecodeUnavailableError("the " + std::string(backend) +
@@ -193,6 +204,8 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         throw GpuDecodeUnavailableError("the GPU chosen is not one CUDA lists");
     }
     state.lends_planes = can_lend_planes(plan, backend);
+    state.raised_to_12 = plan.raised_to_12;
+    state.output_size = plan.output_size();
     state.frame_bytes = plan.frame_bytes();
     state.untimed = plan.untimed;
     state.software_only = plan.software_only;
@@ -228,7 +241,8 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         state.configuration = configuration(ffprobe, info.path, plan.codec);
     }
     // vvdec-vulkan always uses handover (either on GPU or into imported host memory).
-    state.handover = backend == nvidia_decoder || backend == vvdec_decoder || (handover && can_hand_over(plan, backend));
+    state.handover = !plan.raised_to_12 && (backend == nvidia_decoder || backend == vvdec_decoder ||
+                                            (handover && can_hand_over(plan, backend)));
     std::string said;
     if (state.handover && backend == amd_decoder) {
         // Prefer Media Foundation (native/mf_frames.cpp) on AMD: same hardware as AMF, faster with less CPU.
@@ -451,6 +465,23 @@ Rational GpuFrameStream::time_base(const CancelToken& cancel) {
     return *found;
 }
 
+namespace {
+
+// Raises 10-bit samples to 12 bits in place, as FFmpeg converts limited-range video.
+void raise_10_to_12(void* plane, std::int64_t pitch, int columns, int rows) {
+    auto* line = static_cast<std::uint8_t*>(plane);
+    for (int row = 0; row < rows; ++row, line += pitch) {
+        auto* const samples = reinterpret_cast<std::uint16_t*>(line);
+        for (int column = 0; column < columns; ++column) {
+            samples[column] = static_cast<std::uint16_t>(samples[column] << 2);
+        }
+    }
+}
+
+}  // namespace
+
+bool GpuFrameStream::raises_to_12() const { return state_->raised_to_12; }
+
 void GpuFrameStream::download(int slot, std::span<std::uint8_t> host) {
     State& state = *state_;
     if (host.size() < state.frame_bytes) {
@@ -463,6 +494,10 @@ void GpuFrameStream::download(int slot, std::span<std::uint8_t> host) {
                                          state.backend != software_decoder);
         throw_final_if_software_only(error);
         throw error;
+    }
+    if (state.raised_to_12) {
+        const auto samples = static_cast<int>(state.frame_bytes / sizeof(std::uint16_t));
+        raise_10_to_12(host.data(), 0, samples, 1);
     }
 }
 
@@ -512,6 +547,7 @@ FramePlanes GpuFrameStream::slot_planes(int slot) {
 
 void GpuFrameStream::copy_luma(int slot, std::uint64_t address, std::int64_t pitch) {
     State& state = *state_;
+    state.refuse_raised_copy();
     if (state.library->copy_luma(state.handle, slot, address, pitch) != 0) {
         const std::string said = state.error_text();
         throw GpuDecodeFailedError(said.empty() ? "the GPU's decoder failed" : said, state.backend,
@@ -561,6 +597,7 @@ void GpuFrameStream::download_own_chroma(int slot, std::uint8_t* u, std::uint8_t
 void GpuFrameStream::copy_planes(int slot, const std::array<std::uint64_t, 3>& addresses,
                                  const std::array<std::int64_t, 3>& pitches) {
     State& state = *state_;
+    state.refuse_raised_copy();
     const std::array<unsigned long long, 3> places{addresses[0], addresses[1], addresses[2]};
     const std::array<long long, 3> rows{pitches[0], pitches[1], pitches[2]};
     if (state.library->copy_planes == nullptr ||
@@ -585,6 +622,7 @@ void* GpuFrameStream::timeline() {
 
 std::uint64_t GpuFrameStream::copy_luma_async(int slot, std::uint64_t address, std::int64_t pitch) {
     State& state = *state_;
+    state.refuse_raised_copy();
     unsigned long long value = 0;
     if (state.library->copy_luma_async == nullptr ||
         state.library->copy_luma_async(state.handle, slot, address, pitch, &value) != 0) {
@@ -598,6 +636,7 @@ std::uint64_t GpuFrameStream::copy_luma_async(int slot, std::uint64_t address, s
 std::uint64_t GpuFrameStream::copy_planes_async(int slot, const std::array<std::uint64_t, 3>& addresses,
                                                 const std::array<std::int64_t, 3>& pitches) {
     State& state = *state_;
+    state.refuse_raised_copy();
     const std::array<unsigned long long, 3> places{addresses[0], addresses[1], addresses[2]};
     const std::array<long long, 3> rows{pitches[0], pitches[1], pitches[2]};
     unsigned long long value = 0;
@@ -664,7 +703,8 @@ bool GpuFrameStream::shares_gpu_memory_with(const GpuFrameStream& other) const {
 
 bool GpuFrameStream::pin(void* host, std::uint64_t size) {
     State& state = *state_;
-    return state.handover && state.library->pin != nullptr && state.handle != nullptr &&
+    const bool copies_into_it = state.handover || (state.raised_to_12 && state.backend == nvidia_decoder);
+    return copies_into_it && state.library->pin != nullptr && state.handle != nullptr &&
            state.library->pin(state.handle, host, size) == 0;
 }
 
@@ -683,6 +723,15 @@ void GpuFrameStream::download_planes(int slot, const std::array<void*, 3>& plane
         const std::string said = state.library->download_planes == nullptr ? std::string() : state.error_text();
         throw GpuDecodeFailedError(said.empty() ? "the GPU's decoder failed" : said, state.backend,
                                    state.library->download_planes != nullptr && state.backend != software_decoder);
+    }
+    if (state.raised_to_12) {
+        const auto [width, height] = state.output_size;
+        for (std::size_t plane = 0; plane < planes.size(); ++plane) {
+            const int halved = plane == 0 ? 0 : 1;  // Pictures are 4:2:0.
+            if (planes[plane] != nullptr) {
+                raise_10_to_12(planes[plane], pitches[plane], (width + halved) >> halved, (height + halved) >> halved);
+            }
+        }
     }
 }
 

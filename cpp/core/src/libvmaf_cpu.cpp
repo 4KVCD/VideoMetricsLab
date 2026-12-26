@@ -646,7 +646,7 @@ bool CpuScorer::give_gpu_alone(GpuFrameStream& reference, int reference_slot, Gp
     }
     // NVIDIA decoders download into CUDA-pinned VmafPictures instead (handled by download()).
     const auto pins = [](const GpuFrameStream& stream) { return gpu_decoder(stream.backend()).cuda_copies; };
-    if (!gpu_->takes_luma_alone() || pins(reference) || pins(test)) {
+    if (!gpu_->takes_luma_alone() || pins(reference) || pins(test) || reference.raises_to_12() || test.raises_to_12()) {
         return false;
     }
     // Write luma directly into the GPU scorer's staging buffers.

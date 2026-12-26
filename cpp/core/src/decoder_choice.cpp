@@ -69,6 +69,9 @@ static bool decodes_chroma(const DecodePlan& plan, std::string_view backend) {
 }
 
 bool can_hand_over(const DecodePlan& plan, std::string_view backend) {
+    if (plan.raised_to_12) {
+        return false;  // The decoder holds 10-bit pictures, and the comparison is made at 12.
+    }
     const HandOver hand_over = gpu_decoder(backend).hand_over;
     return hand_over == HandOver::always || (hand_over == HandOver::when_unscaled && !plan.scaled() && plan.widen == 0);
 }
@@ -89,8 +92,8 @@ VvdecUse vvdec_use(bool test_chosen, bool reference_chosen, bool cpu_metrics_bes
 
 bool can_lend_planes(const DecodePlan& plan, std::string_view backend) {
     // Matches native/software_frames.cpp's nvf_slot_planes direct-borrow conditions.
-    return backend == software_decoder && !plan.scaled() && plan.widen == 0 && plan.shift != 4 &&
-           (plan.bit_depth <= 8 || plan.shift != 0);
+    return backend == software_decoder && !plan.scaled() && plan.widen == 0 && !plan.raised_to_12 &&
+           (plan.shift != 4 || plan.bit_depth == 12) && (plan.bit_depth <= 8 || plan.shift != 0);
 }
 
 bool hands_over_textures(std::string_view backend) {
@@ -321,11 +324,6 @@ std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareD
 std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo& source, const VideoInfo& distorted,
                                                                 const HardwareDecoding& decoding) {
     if (source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
-        return std::nullopt;
-    }
-    // The software partner can widen 8/10-bit luma but cannot decode 12-bit ProRes.
-    if ((decoding.source == "videotoolbox") != (decoding.distorted == "videotoolbox") &&
-        bit_depth(decoding.source == "videotoolbox" ? distorted.pix_fmt : source.pix_fmt) > 10) {
         return std::nullopt;
     }
     return decoders_here(decoding);

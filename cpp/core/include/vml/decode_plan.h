@@ -42,9 +42,12 @@ struct DecodePlan {
     int crop_y = 0;
     int crop_w = 0;
     int crop_h = 0;
-    // Right shift applied to 16-bit samples: 6 for yuv420p10le, 0 to preserve
-    // P016 high-bit alignment (read directly as 16-bit by Vship).
+    // Right shift applied to 16-bit samples: 6 for yuv420p10le, 4 for yuv420p12le, 0 to
+    // preserve P016 high-bit alignment (read directly as 16-bit by Vship).
     int shift = 0;
+    // For the 8- or 10-bit video of a 12-bit comparison: decoded at 10 bits, and raised to 12 by
+    // GpuFrameStream's downloads. Its pictures are neither handed over on the GPU nor lent.
+    bool raised_to_12 = false;
     bool luma_only = false;  // deliver Y plane only (sufficient for VMAF)
     // Optional start seek for ranged runs (plan_range_seek); std::nullopt starts at frame 0.
     std::optional<RangeSeek> seek;
