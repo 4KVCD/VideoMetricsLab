@@ -1527,7 +1527,6 @@
     "Comparison files (*.comparison.json)": "Soubory porovnání (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "HDR VMAF se v testech rozlišení nepočítá.",
     "Imported from a run file, and not something the command line can compare again:": "Importováno ze souboru běhu, a ne něco, co může příkazový řádek znovu porovnat:",
-    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "Skóre z CPU jsou o něco vyšší, asi o 0,003 dB při 1080p a o 0,02 dB při 4K.",
     "GPU and CPU scores agree within a few millionths.": "Jeho skóre na GPU se shodují se skóre z CPU s přesností na několik miliontin.",
     "GPU and CPU scores are bit-identical.": "Jeho skóre na GPU jsou přesně skóre z CPU.",
     "No metrics checked:": "Nezaškrtnuty žádné metriky:",

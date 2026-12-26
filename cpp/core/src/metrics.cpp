@@ -181,6 +181,8 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv_v"), .plane_of = "ms_ssim_yuv"},
     // PSNR-HVS-M (Ponomarenko et al. 2007, Xiph Daala): 8:1:1 weighted contrast-masked 8x8 DCT PSNR.
     // Identical frames produce +inf; aggregated via mean_error_db.
+    // More accurate than Netflix's libvmaf, which adds up a frame in single precision and so reads slightly high (up to
+    // 0.02 dB at 4K in our tests): libvmaf-fast adds in double on the CPU, and exactly between blocks on the GPU.
     {.key = "psnr_hvs", .label = "PSNR-HVS-M (8:1:1)", .short_label = "PSNR-HVS-M",
      .table_header = "PSNR-HVS-M (8:1:1)", .axis_label = "PSNR-HVS-M (dB)", .decimals = 2, .value_suffix = " dB",
      .kind = frame, .direction = higher_is_better, .aggregation = mean_error_db,

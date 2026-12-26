@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.4
+
+### Accuracy
+- **PSNR-HVS-M is now more accurate than Netflix's libvmaf:** libvmaf rounds while it adds up each frame, which makes its scores slightly too high. VideoMetricsLab now adds them up precisely on both the CPU and the GPU, so the two agree to within a few millionths of a dB. New scores are lower than v3.3's and libvmaf's by up to 0.003 dB at 1080p, 0.02 dB at 4K, and 0.06 dB at 8K in our tests. Saved scores are kept; recalculate them if you compare them with new ones that closely.
+
 ## v3.3
 
 v3.3 contains 34 small performance optimizations including native raw stream and DNxHD/DNxHR decoding, 12-bit GPU VMAF, hardware ProRes 4444 decoding on Apple Silicon, broader shared decoding across metrics, and faster opening and seeking in Video Compare.
