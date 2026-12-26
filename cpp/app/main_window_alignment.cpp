@@ -101,7 +101,7 @@ QString lost_text(const AlignmentStep::Lost& lost) {
                                                options.range_end > 0 ? shown(last) : app::tr("End")));
     }
     if (lost.leads.any()) {
-        parts.append(QString("%1 %2 / %3").arg(app::tr("Lead:")).arg(lost.leads.source).arg(lost.leads.test));
+        parts.append(QString("%1 %2 / %3").arg(app::tr("Start offset:")).arg(lost.leads.source).arg(lost.leads.test));
     }
     return parts.join(", ");
 }

@@ -14,7 +14,7 @@ Current platform, hardware, and format limitations in VideoMetricsLab. Behavior 
 
 - **Same-duration mismatches:** Automatic content alignment only triggers when test and reference durations differ (at the same constant frame rate). Two videos of the same duration with dropped or duplicated frames are scored frame-for-frame as-is.
 - **Raw bitstreams:** Containerless streams (`.264`, `.265`, etc.) cannot be auto-aligned; mux them into MKV or MP4 first.
-- **Clips deep inside long videos:** Very short clips cut from deep inside a long film may report *"Not sure how these line up"*. Enter an approximate start time in the reference's **Lead** field (e.g., `42:00`) so alignment searches around that timestamp.
+- **Clips deep inside long videos:** Very short clips cut from deep inside a long film may report *"Not sure how these line up"*. Enter an approximate start time in the reference's **Start offset** field (e.g., `42:00`) so alignment searches around that timestamp.
 
 ## Decoding & Playback
 

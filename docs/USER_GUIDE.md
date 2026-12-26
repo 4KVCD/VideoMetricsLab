@@ -187,8 +187,8 @@ While checking, **Media info** shows *checking alignment...*. Possible outcomes:
 | Outcome | Cell Label | What Happens |
 | --- | --- | --- |
 | **Lines up from the start** | *lined up: common length* | Same frames from frame 0; one video just runs longer. Sets **Range** to the shared length. |
-| **Lines up at an offset** | *lined up: offset* | Test video starts earlier or later by a constant frame count. Sets **Lead** and common **Range**. |
-| **Part of the reference** | *lined up: part of the reference* | Test clips ≤50% of the reference length are searched across the reference's keyframes. Sets reference **Lead** and clip **Range**. If two scenes match, the row lists both so you can enter the exact **Lead**. |
+| **Lines up at an offset** | *lined up: offset* | Test video starts earlier or later by a constant frame count. Sets **Start offset** and common **Range**. |
+| **Part of the reference** | *lined up: part of the reference* | Test clips ≤50% of the reference length are searched across the reference's keyframes. Sets reference **Start offset** and clip **Range**. If two scenes match, the row lists both so you can enter the exact **Start offset**. |
 | **Different intro or outro** | *lined up: part left out* | Different studio logo, card, or ending in the first/last 10%. Excludes the mismatched section from **Range**. |
 | **Another release / master** | *lined up: another release* | Different grading/grain pressing confirmed by a clear PSNR peak across all windows. Scores compare the two masters. |
 | **Drift or no match** | *(error message)* | Frames were dropped/added mid-video, or content doesn't match. Excluded from scoring with the reason shown. |
@@ -196,14 +196,14 @@ While checking, **Media info** shows *checking alignment...*. Possible outcomes:
 
 Alignment results are cached (~3 KB per pair) and shared with the CLI. For codecs that cannot seek cleanly by frame number (VP9, MPEG-2, VC-1, AV1, or grain-synthesized video), alignment decodes from the start—controlled by **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on by default). You can disable auto-alignment entirely under **Settings > Storage > Reading videos > Align test videos to the reference by content**. Raw streams with a known frame rate can be aligned by content. VML reads them from the beginning and matches pictures by frame number.
 
-### Manual Lead (frame or time offset)
+### Manual Start offset (frame or time offset)
 
-In **Options > Lead**, you can set a starting offset for either the reference or test video:
+In **Options > Video > Start offset**, you can set a starting offset for either the reference or test video:
 
-- **In frames** (integer, e.g. `36`): Skips that many frames at the start of that video before pairing (with test lead `36`, test frame 36 pairs with reference frame 0). Frame numbers in graphs, scores, and Video Compare always stay on the reference timeline. Manual frame leads bypass auto-alignment.
+- **In frames** (integer, e.g. `36`): Skips that many frames at the start of that video before pairing (with a test offset of `36`, test frame 36 pairs with reference frame 0). Frame numbers in graphs, scores, and Video Compare always stay on the reference timeline. Manual frame offsets bypass auto-alignment.
 - **As a time** (with `:` or `.`, e.g. `8:00` or `480.5`): Tells the app roughly where the clip starts so it searches ±30 seconds around that timestamp, even if auto-alignment is disabled.
 
-Changing the reference video clears frame leads and auto-detected ranges (typed ranges and time leads are kept and re-checked).
+Changing the reference video clears frame offsets and auto-detected ranges (typed ranges and time offsets are kept and re-checked).
 
 ### Frame-sync warnings (`⚠`)
 

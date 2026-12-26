@@ -319,15 +319,16 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     test_lead->addWidget(test_lead_spin);
     lead_row->addLayout(source_lead);
     lead_row->addLayout(test_lead);
-    auto* lead_label = new QLabel(app::tr("Lead:"));
+    auto* lead_label = new QLabel(app::tr("Start offset:"));
     const QString lead_tip = app::tr(
-        "In frames (a whole number): the frames passed over at the start of each video before the two are "
-        "compared, exactly. A test video that starts 36 frames later than the reference has a lead of 36.\n\n"
-        "As a time (8:00, or 480.5 seconds): where the test video starts in the reference, roughly, for a clip "
-        "cut from it. The two are lined up by their content around there, which finds the frame.\n\n"
-        "Frames are still counted as the reference's: the range, the scores and Video Compare. Without a range, "
-        "the frames both videos have after the leads are scored. A test video of another length is lined up by "
-        "its content, which sets the lead.");
+        "Lines up two videos that don't start on the same frame.\n\n"
+        "Frames (whole number): exact number of frames to skip at the start of that video before comparing. "
+        "For example, if the test video has 36 extra intro frames, enter 36 under Test video.\n\n"
+        "Timestamp (8:00 or 480.5): approximate starting point for a clip cut from the other video. "
+        "VideoMetricsLab searches around that time by picture content to find the exact matching frame.\n\n"
+        "Frame numbers in the score range, results, and Video Compare still follow the reference video. "
+        "Without a range, the overlapping portion after the offsets is scored. When video lengths differ, "
+        "automatic alignment fills this in for you.");
     for (QWidget* widget : std::initializer_list<QWidget*>{lead_label, source_lead_spin, test_lead_spin}) {
         widget->setToolTip(Qt::convertFromPlainText(lead_tip, Qt::WhiteSpaceNormal));
     }

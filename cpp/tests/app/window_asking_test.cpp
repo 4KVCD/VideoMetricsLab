@@ -569,7 +569,7 @@ TEST_F(WindowAskingTest, AnImportedRunsReferenceSaysWhatItTook) {
     EXPECT_TRUE(listed_with_scores("imported"));
     EXPECT_EQ(listed->options.leads.test, 0);
     EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
-    EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Lead: 0 / 24)"))
+    EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Start offset: 0 / 24)"))
         << removed_note_tip().toStdString();
 }
 

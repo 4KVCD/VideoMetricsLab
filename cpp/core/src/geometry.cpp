@@ -69,7 +69,7 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
         const long long source_frames = source.estimated_frame_count() - leads.source;
         const long long test_frames = distorted.estimated_frame_count() - leads.test;
         if (leads.any() && (source_frames <= 0 || test_frames <= 0)) {
-            return "The lead passes the end of one of the videos.";
+            return "The start offset passes the end of one of the videos.";
         }
         const long long shorter_frames =
             leads.pairs_end(source.estimated_frame_count(), distorted.estimated_frame_count());
@@ -88,7 +88,7 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
             // durations_match's tolerance.
             const double fps = std::max({source.fps, distorted.fps, 1.0});
             if (leads.any() && std::abs(source_frames - test_frames) > std::max(2.0, 0.1 * fps)) {
-                return "Durations after the leads do not match (" +
+                return "Durations after the start offsets do not match (" +
                        format_fixed(static_cast<double>(source_frames) / fps, 3) + " vs " +
                        format_fixed(static_cast<double>(test_frames) / fps, 3) +
                        " seconds). Set a range within both files if comparing only a part they share.";

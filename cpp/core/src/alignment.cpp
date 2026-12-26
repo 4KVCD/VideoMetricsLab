@@ -304,12 +304,12 @@ std::string alignment_message(const Alignment& alignment) {
                            ")";
                 };
                 return "It lines up with more than one place in the reference, at " + place(0) + " and at " + place(1) +
-                       ": a scene that comes twice. Type the frame of the one you mean in the reference's Lead. Not "
+                       ": a scene that comes twice. Type the frame of the one you mean in the reference's Start offset. Not "
                        "scored.";
             }
             if (alignment.not_ruled_out != Alignment::NotRuledOut::no) {
                 return not_ruled_out_text(alignment) +
-                       " If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, "
+                       " If it is from this reference, type where it starts in the reference's Start offset, as a time (8:00, "
                        "say), and run it again; if it is not, choose another reference. Not scored.";
             }
             if (common_length_safe(alignment)) {

@@ -1029,7 +1029,7 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     EXPECT_EQ(options_of(row).leads.test, 0);
     EXPECT_TRUE(range_of(row).whole());
     EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
-    EXPECT_TRUE(removed_note_tip().endsWith("late.mkv (Range: 0:00:00.000 - 0:00:40.000, Lead: 0 / 36)"))
+    EXPECT_TRUE(removed_note_tip().endsWith("late.mkv (Range: 0:00:00.000 - 0:00:40.000, Start offset: 0 / 36)"))
         << removed_note_tip().toStdString();
     remove_all_rows();
 }

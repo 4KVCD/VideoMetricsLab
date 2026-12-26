@@ -323,15 +323,15 @@ const char* const templates[] = {
     "up. The common length is scored: {length}.",
     "A part of the reference, from its {time} (frame {frame}): that part is scored: {length}.",
     "It lines up with more than one place in the reference, at {time} (frame {frame}) and at {second} (frame "
-    "{other}): a scene that comes twice. Type the frame of the one you mean in the reference's Lead. Not scored.",
+    "{other}): a scene that comes twice. Type the frame of the one you mean in the reference's Start offset. Not scored.",
     "Not sure: no part of the reference looks like this video, but at {length} it is too short to rule the "
-    "reference out. If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, "
+    "reference out. If it is from this reference, type where it starts in the reference's Start offset, as a time (8:00, "
     "say), and run it again; if it is not, choose another reference. Not scored.",
     "Not sure: this video was not found near the reference's start, and the reference's file has no index to look "
-    "further in it by. If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, "
+    "further in it by. If it is from this reference, type where it starts in the reference's Start offset, as a time (8:00, "
     "say), and run it again; if it is not, choose another reference. Not scored.",
     "Not sure: this video was not found in the reference, but not every part of the reference could be ruled out. "
-    "If it is from this reference, type where it starts in the reference's Lead, as a time (8:00, say), and run it "
+    "If it is from this reference, type where it starts in the reference's Start offset, as a time (8:00, say), and run it "
     "again; if it is not, choose another reference. Not scored.",
     "Its opening, up to {time}, doesn't line up with the reference's (another logo, or frames added or dropped) and "
     "is left out; after it, it lines up with the reference. The rest is scored: {length}.",
@@ -368,8 +368,8 @@ const char* const templates[] = {
     "The range ends before it starts.",
     "A range needs the videos' frame rates, which are not known.",
     "The range starts after the end of one of the videos.",
-    "The lead passes the end of one of the videos.",
-    "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if "
+    "The start offset passes the end of one of the videos.",
+    "Durations after the start offsets do not match ({source} vs {test} seconds). Set a range within both files if "
     "comparing only a part they share.",
     "The range contains no frame of the videos.",
     "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's "
