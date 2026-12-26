@@ -746,7 +746,7 @@ TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
     for (int column = 0; column < rows.columnCount(); ++column) {
         headings << rows.horizontalHeaderItem(column)->text();
     }
-    EXPECT_EQ(headings, (QStringList{"Metric", "Score", "Min", "Max", "Worst 1%", "Model or display", "Made with",
+    EXPECT_EQ(headings, (QStringList{"Metric", "Score", "Min", "Max", "Worst 1%", "Model or display", "Engine",
                                      "CPU or GPU", "Saved", "Used"}));
     EXPECT_EQ(rows.item(0, 0)->text().toStdString(), find_metric("vmaf")->short_label);
     EXPECT_EQ(rows.item(1, 0)->text(), "");  // its second score, under it

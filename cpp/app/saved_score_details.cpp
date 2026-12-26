@@ -48,7 +48,7 @@ QString saved_details_heading(const std::string& key) {
            : key == "bands"  ? app::tr("Score bands")
            : key == "saved"  ? app::tr("Saved")
            : key == "device" ? app::tr("CPU or GPU")
-           : key == "made"   ? app::tr("Made with")
+           : key == "made"   ? app::tr("Engine")
            : key == "model"  ? app::tr("Model or display")
                              : qt_text(key);
 }

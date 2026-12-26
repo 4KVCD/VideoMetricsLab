@@ -150,7 +150,7 @@ QString row_frames_short_note(const FramesShort& short_of) {
             {{"compared", short_of.scored_pairs}, {"length", short_of.length_frames}});
     }
     // Match the exact localized setting path and context-menu action name.
-    const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " + app::tr("Reading videos") +
+    const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " + app::tr("Extra video scans") +
                             " > " + app::tr("Confirm \"may be out of sync\" warnings by counting frames");
     return app::tr("This video may be out of sync with the reference. Only {compared:,} frames were "
                           "compared, but videos of this length should have {length:,}. If the scores drop suddenly "

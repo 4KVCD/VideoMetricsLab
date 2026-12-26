@@ -178,7 +178,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // Prevent long status text from widening the dialog
     top->addWidget(status_, 1);
     wanted_button_ = new QPushButton;
-    wanted_button_->setText(app::tr("Wanted metrics"));
+    wanted_button_->setText(app::tr("Expected metrics"));
     wanted_button_->setToolTip(app::tr("Metrics checked by the Report Card's Missing column. Defaults to the metrics "
                                        "enabled for new videos in Settings."));
     wanted_button_->setMenu(new StayOpenMenu(wanted_button_));

@@ -492,7 +492,7 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
 
 QString MainWindow::whole_read_note() const {
     return app::tr("Video lengths differ and this codec cannot be seeked directly, so alignment requires decoding "
-                   "from the start (currently off in Settings > Storage > Reading videos). Enable that option or set "
+                   "from the start (currently off in Settings > Storage > Extra video scans). Enable that option or set "
                    "a manual range within both videos.");
 }
 

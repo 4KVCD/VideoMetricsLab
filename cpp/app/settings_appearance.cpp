@@ -274,7 +274,7 @@ QGroupBox* SettingsPanel::build_readout_box() {
                                      },
                                      false, app::tr("The readout's corner")),
                             1, 1);
-    readout_flip = new QCheckBox(app::tr("Move out of the way while the pointer is over it"));
+    readout_flip = new QCheckBox(app::tr("Move away from mouse cursor"));
     readout_flip->setObjectName("readoutFlip");
     readout_flip->setToolTip(app::tr("Automatically shifts the readout to the opposite side of the graph when you "
                                      "hover over it so it never blocks the plotted lines."));

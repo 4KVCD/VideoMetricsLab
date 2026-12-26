@@ -89,8 +89,8 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
     formats->addSpacing(12);
     formats->addWidget(new QLabel(app::tr("As:")));
     form_ = new QComboBox;
-    form_->addItem(app::tr("A .zip file"), true);
-    form_->addItem(app::tr("Loose files"), false);
+    form_->addItem(app::tr("ZIP archive"), true);
+    form_->addItem(app::tr("Individual files"), false);
     connect(form_, &QComboBox::currentIndexChanged, this, [this] { store_choices(); });
     formats->addWidget(form_);
     formats->addStretch(1);
@@ -101,7 +101,7 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
 
     // The weak segment rules, the picker Saved Results' Export menu had.
     auto* rules_row = new QHBoxLayout;
-    rules_row->addWidget(new QLabel(app::tr("Weak segments by")));
+    rules_row->addWidget(new QLabel(app::tr("Weak segment profile:")));
     rules_ = new QComboBox;
     rules_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     rules_->setToolTip(app::tr("Profile used to identify weak segments from the saved scores during export."));

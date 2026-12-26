@@ -220,7 +220,7 @@ QWidget* MetricList::build_section(MetricSection section) {
         specialized_body_ = body;
         if (place_ == Place::panel) {
             // Toggle for showing individual Y/U/V plane columns alongside YUV metrics.
-            planes_box_ = new QCheckBox(app::tr("Y, U and V of the YUV metrics"));
+            planes_box_ = new QCheckBox(app::tr("Show Y, U, V plane columns"));
             planes_box_->setToolTip(app::tr(
                 "Shows separate Y, U, and V columns alongside PSNR YUV avg. dB, SSIM YUV, MS-SSIM YUV, PSNR-HVS-M, "
                 "and VMAF YUV at no extra computation cost. Videos scored before v2.7 need recalculation to populate "

@@ -353,7 +353,7 @@ void VideoColors::fill_menu(QMenu& menu, const std::filesystem::path& path, QWid
         });
     }
     menu.addSeparator();
-    QAction* back = menu.addAction(app::tr("Back to its own"));
+    QAction* back = menu.addAction(app::tr("Reset to default"));
     back->setObjectName("lookBack");
     back->setToolTip(app::tr("The color and line its place in the Videos list gives it."));
     back->setEnabled(picked(path));

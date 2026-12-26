@@ -40,8 +40,8 @@ QString folder_name(const std::string& key) {
 QGroupBox* SettingsPanel::build_transfer_box() {
     auto* box = new QGroupBox(app::tr("Settings file"));
     auto* layout = new QVBoxLayout(box);
-    auto* note = new QLabel(app::tr("Export or import settings between PCs or profiles. Scrubbed omits PC-specific "
-                                    "paths, GPU selection, and window geometry. Complete includes them for PCs with "
+    auto* note = new QLabel(app::tr("Export or import settings between PCs or profiles. Portable omits PC-specific "
+                                    "paths, GPU selection, and window geometry. Full includes them for PCs with "
                                     "matching folder layouts. Notification keys, webhooks, and tokens are never "
                                     "exported."));
     note->setWordWrap(true);
@@ -52,10 +52,10 @@ QGroupBox* SettingsPanel::build_transfer_box() {
     export_button->setObjectName(QStringLiteral("exportSettingsButton"));
     auto* menu = new QMenu(export_button);
     menu->setToolTipsVisible(true);
-    QAction* scrubbed = menu->addAction(app::tr("Scrubbed..."));
+    QAction* scrubbed = menu->addAction(app::tr("Portable (omit PC paths)..."));
     scrubbed->setToolTip(app::tr("Omits PC-specific folders, FFmpeg path, GPU selection, and window geometry."));
     connect(scrubbed, &QAction::triggered, this, [this] { export_settings_file(SettingsExport::scrubbed); });
-    QAction* complete = menu->addAction(app::tr("Complete..."));
+    QAction* complete = menu->addAction(app::tr("Full (include PC paths)..."));
     complete->setToolTip(app::tr("Includes all settings except notification keys, webhooks, and tokens."));
     connect(complete, &QAction::triggered, this, [this] { export_settings_file(SettingsExport::complete); });
     export_button->setMenu(menu);

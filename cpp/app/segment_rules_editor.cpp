@@ -74,7 +74,7 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     combine_combo_->addItem(app::tr("any condition holds"));
     combine_combo_->addItem(app::tr("every condition holds"));
     connect(combine_combo_, &QComboBox::currentIndexChanged, this, [this] { edited(); });
-    form->addRow(app::tr("Weak where:"), combine_combo_);
+    form->addRow(app::tr("Flag frames where:"), combine_combo_);
     min_frames_spin_ = new QSpinBox;
     min_frames_spin_->setRange(1, 1'000'000);
     min_frames_spin_->setMinimumWidth(theme::scaled(120));

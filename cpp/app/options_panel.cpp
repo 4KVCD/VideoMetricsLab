@@ -766,7 +766,7 @@ RouteTexts route_texts(RouteChoice choice) {
         return {app::tr("MS-SSIM compute:"),
                 engine_tooltip(app::tr("GPU and CPU scores agree within a few millionths. Also applies to MS-SSIM YUV."))};
     case RouteChoice::structural:
-        return {QStringLiteral("3-SSIM / HDR (PU21)"),
+        return {QStringLiteral("3-SSIM / HDR compute:"),
                 QStringLiteral("3-SSIM / HDR PSNR / HDR SSIM / HDR MS-SSIM\nGPU (Vulkan) / CPU (SIMD)")};
     case RouteChoice::psnr: return {QStringLiteral("PSNR compute:"), engine_tooltip(exactly)};
     case RouteChoice::ssim: return {QStringLiteral("SSIM compute:"), engine_tooltip(millionths)};

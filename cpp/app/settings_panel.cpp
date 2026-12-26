@@ -353,7 +353,7 @@ QGroupBox* SettingsPanel::build_storage_box() {
 QGroupBox* SettingsPanel::build_reading_videos_box() {
     // Options that perform extra video reads beyond normal scoring, each paired with a
     // muted explanation of its benefit and time/storage cost.
-    auto* box = new QGroupBox(app::tr("Reading videos"));
+    auto* box = new QGroupBox(app::tr("Extra video scans"));
     auto* layout = new QVBoxLayout(box);
     layout->addWidget(muted_note(app::tr("These options read additional data from video files beyond normal scoring. "
                                          "For long films or network drives, this can take several minutes.")));
@@ -411,7 +411,7 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
                        "below."),
                false);
 
-    align_whole_video = new QCheckBox(app::tr("Align by reading whole videos where needed"));
+    align_whole_video = new QCheckBox(app::tr("Allow full-file decode for alignment"));
     QLabel* whole_line = add_choice(
         align_whole_video, &Settings::align_whole_video,
         app::tr("H.264, HEVC, and VVC videos also decode from the start when film grain synthesis is active or "
@@ -464,24 +464,24 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
         return box;
     };
     saved_pick = combo(&Settings::saved_score_pick,
-                       {{app::tr("the one the Videos tab would use"), QStringLiteral("videos")},
-                        {app::tr("the newest"), QStringLiteral("newest")},
-                        {app::tr("the one the newest version made"), QStringLiteral("newest_app")}});
+                       {{app::tr("Match Videos tab settings"), QStringLiteral("videos")},
+                        {app::tr("Newest score"), QStringLiteral("newest")},
+                        {app::tr("Newest app version"), QStringLiteral("newest_app")}});
     saved_pick->setObjectName(QStringLiteral("savedScorePick"));
     saved_pick->setToolTip(app::tr(
         "Chooses which saved score is shown on each card and used by Metric Graphs and exports (unless you select "
-        "another in the details panel). \"The one the Videos tab would use\" matches your current settings and falls "
+        "another in the details panel). \"Match Videos tab settings\" matches your current settings and falls "
         "back to the newest score."));
-    saved_device = combo(&Settings::saved_score_device, {{app::tr("on any device"), QStringLiteral("any")},
-                                                          {app::tr("on the GPU first"), QStringLiteral("gpu")},
-                                                          {app::tr("on the CPU first"), QStringLiteral("cpu")}});
+    saved_device = combo(&Settings::saved_score_device, {{app::tr("Any device"), QStringLiteral("any")},
+                                                          {app::tr("Prefer GPU"), QStringLiteral("gpu")},
+                                                          {app::tr("Prefer CPU"), QStringLiteral("cpu")}});
     saved_engine = combo(&Settings::saved_score_engine,
-                         {{app::tr("by any engine"), QStringLiteral("any")},
-                          {app::tr("by VideoMetricsLab first"), QStringLiteral("app")},
-                          {app::tr("by FFmpeg first"), QStringLiteral("ffmpeg")}});
+                         {{app::tr("Any engine"), QStringLiteral("any")},
+                          {app::tr("Prefer VideoMetricsLab"), QStringLiteral("app")},
+                          {app::tr("Prefer FFmpeg"), QStringLiteral("ffmpeg")}});
     for (QComboBox* first : {saved_device, saved_engine}) {
         first->setToolTip(app::tr("When multiple scores tie for newest, prefers scores from this device or engine. "
-                                  "Ignored when \"the one the Videos tab would use\" is selected."));
+                                  "Ignored when \"Match Videos tab settings\" is selected."));
     }
     const auto follow_pick = [this] {
         const bool own = saved_pick->currentData().toString() != QStringLiteral("videos");
@@ -498,11 +498,11 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     use_row->addStretch(1);
     layout->addLayout(use_row);
     // Card display mode: one active card per metric vs one card per saved version.
-    saved_versions_used = new QRadioButton(app::tr("One card per metric, saying how many are saved"));
+    saved_versions_used = new QRadioButton(app::tr("One card per metric (with version count)"));
     saved_versions_used->setToolTip(
         app::tr("Shows the active score on each card. Open the details panel to view and switch between all saved "
                 "versions."));
-    saved_versions_each = new QRadioButton(app::tr("A card for each saved score, to pick the one used"));
+    saved_versions_each = new QRadioButton(app::tr("Separate card for each saved version"));
     saved_versions_each->setToolTip(
         app::tr("Shows a separate card with its save date for each version; click the radio button on a card to "
                 "select it."));
@@ -669,9 +669,9 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     use_cache = new QCheckBox(app::tr("Reuse a saved result when a video is added again"));
     bind(use_cache, &Settings::use_cache);
     saved_form->addRow("", use_cache);
-    // Pointer to the remux-recognition checkbox now grouped under Storage > Reading videos.
+    // Pointer to the remux-recognition checkbox now grouped under Storage > Extra video scans.
     saved_form->addRow(
-        "", muted_note(app::tr("Recognizing remuxed test videos: Settings > Storage > Reading videos.")));
+        "", muted_note(app::tr("Recognizing remuxed test videos: Settings > Storage > Extra video scans.")));
     return saved_box;
 }
 
@@ -733,12 +733,12 @@ QWidget* SettingsPanel::build_export_choices() {
     bind(export_format_boxes, export_format_keys(), &Settings::export_formats);
     row->addSpacing(12);
     export_form = new QComboBox;
-    export_form->addItem(app::tr("A .zip file"), true);
-    export_form->addItem(app::tr("Loose files"), false);
+    export_form->addItem(app::tr("ZIP archive"), true);
+    export_form->addItem(app::tr("Individual files"), false);
     export_form->setToolTip(Qt::convertFromPlainText(
-        app::tr("ZIP: packages each video into <video> - VideoMetricsLab.zip, or all videos into one archive named "
-                "after the reference. Loose files: writes each file directly to the export folder (with one subfolder "
-                "per video when exporting multiple videos)."),
+        app::tr("ZIP archive: packages each video into <video> - VideoMetricsLab.zip, or all videos into one archive "
+                "named after the reference. Individual files: writes each file directly to the export folder (with "
+                "one subfolder per video when exporting multiple videos)."),
         Qt::WhiteSpaceNormal));
     export_form->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     export_form->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -1259,14 +1259,14 @@ QGroupBox* SettingsPanel::build_window_box() {
     window_layout->addLayout(language_row);
     // Video name shortening mode for Metric Graphs, Video Compare, and Worst Frames.
     video_names = new QComboBox;
-    video_names->addItem(app::tr("What tells them apart"), "differs");
+    video_names->addItem(app::tr("Unique part only"), "differs");
     video_names->addItem(app::tr("First and last characters"), "ends");
     video_names->addItem(app::tr("Whole names"), "full");
     video_names->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     video_names->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     video_names->setToolTip(
         app::tr("Controls how test video names are shortened in Metric Graphs, Video Compare, and Worst Frames. "
-                "\"What tells them apart\" trims the common prefix and suffix (e.g., \"…CRF 20\", \"…CRF 22\"). "
+                "\"Unique part only\" trims the common prefix and suffix (e.g., \"…CRF 20\", \"…CRF 22\"). "
                 "Tooltips, exports, and filenames always keep the full name."));
     bind(video_names, &Settings::video_names);
     video_name_start = new QSpinBox;
