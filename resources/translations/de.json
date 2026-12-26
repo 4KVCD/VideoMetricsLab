@@ -1527,6 +1527,7 @@
     "Comparison files (*.comparison.json)": "Vergleichsdateien (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "HDR VMAF wird in Auflösungstests nicht berechnet.",
     "Imported from a run file, and not something the command line can compare again:": "Aus einer Lauf-Datei importiert und nichts, was die Befehlszeile erneut vergleichen kann:",
+    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "Die Werte der CPU sind etwas höher, um etwa 0,003 dB bei 1080p und 0,02 dB bei 4K.",
     "GPU and CPU scores agree within a few millionths.": "Seine Werte auf der GPU stimmen bis auf wenige Millionstel mit denen der CPU überein.",
     "GPU and CPU scores are bit-identical.": "Seine Werte auf der GPU sind genau die der CPU.",
     "No metrics checked:": "Keine Metriken angehakt:",

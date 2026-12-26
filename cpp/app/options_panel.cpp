@@ -764,8 +764,10 @@ QString device_tooltip(const MetricDefinition& metric, const std::vector<MetricD
     default: break;
     }
     const std::string_view key = metric.key;
-    const bool same = key.starts_with("psnr") && key != "psnr_hvs";
-    return engine_tooltip(same || key == "xpsnr" || key == "cambi" ? exactly : millionths);
+    if (key == "psnr_hvs") {  // libvmaf adds up a frame in single precision
+        return engine_tooltip(app::tr("CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K."));
+    }
+    return engine_tooltip(key.starts_with("psnr") || key == "xpsnr" || key == "cambi" ? exactly : millionths);
 }
 
 // What `metric_key`'s box lists: the original Vships that are in this package and can use one of `gpu_vendors`, and the

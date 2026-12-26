@@ -1527,6 +1527,7 @@
     "Comparison files (*.comparison.json)": "比較ファイル (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "解像度テストでは HDR VMAF は計算されません。",
     "Imported from a run file, and not something the command line can compare again:": "実行結果ファイルからインポートされたもので、コマンドラインで再び比較できないもの：",
+    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "CPU のスコアはわずかに高く、その差は 1080p で約 0.003 dB、4K で約 0.02 dB です。",
     "GPU and CPU scores agree within a few millionths.": "GPU でのスコアは CPU のスコアと数百万分の 1 程度の差で一致します。",
     "GPU and CPU scores are bit-identical.": "GPU でのスコアは CPU のスコアと完全に一致します。",
     "No metrics checked:": "チェックした指標がないもの：",

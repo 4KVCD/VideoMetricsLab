@@ -1527,6 +1527,7 @@
     "Comparison files (*.comparison.json)": "비교 파일 (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "해상도 테스트에서는 HDR VMAF를 계산하지 않습니다.",
     "Imported from a run file, and not something the command line can compare again:": "실행 결과 파일에서 가져온 것으로, 명령줄이 다시 비교할 수 없는 항목:",
+    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "CPU의 점수가 약간 더 높으며, 차이는 1080p에서 약 0.003 dB, 4K에서 약 0.02 dB입니다.",
     "GPU and CPU scores agree within a few millionths.": "GPU에서의 점수는 CPU의 점수와 수백만분의 몇 이내로 일치합니다.",
     "GPU and CPU scores are bit-identical.": "GPU에서의 점수는 CPU의 점수와 정확히 같습니다.",
     "No metrics checked:": "체크한 지표 없음:",

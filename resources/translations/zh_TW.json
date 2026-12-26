@@ -1527,6 +1527,7 @@
     "Comparison files (*.comparison.json)": "比較檔案 (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "解析度測試中不計算 HDR VMAF。",
     "Imported from a run file, and not something the command line can compare again:": "從執行結果檔案匯入，命令列無法再次比較：",
+    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "CPU 的分數略高：1080p 時約高 0.003 dB，4K 時約高 0.02 dB。",
     "GPU and CPU scores agree within a few millionths.": "其在 GPU 上的分數與 CPU 的相差不超過百萬分之幾。",
     "GPU and CPU scores are bit-identical.": "其在 GPU 上的分數與 CPU 的完全相同。",
     "No metrics checked:": "未勾選任何指標：",

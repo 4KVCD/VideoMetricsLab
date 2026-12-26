@@ -1527,6 +1527,7 @@
     "Comparison files (*.comparison.json)": "Tệp so sánh (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "HDR VMAF không được tính trong các phép thử độ phân giải.",
     "Imported from a run file, and not something the command line can compare again:": "Được nhập từ tệp kết quả chạy, và không phải thứ dòng lệnh có thể so sánh lại:",
+    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "Điểm của CPU cao hơn một chút, khoảng 0,003 dB ở 1080p và 0,02 dB ở 4K.",
     "GPU and CPU scores agree within a few millionths.": "Điểm của nó trên GPU khớp với điểm của CPU trong phạm vi vài phần triệu.",
     "GPU and CPU scores are bit-identical.": "Điểm của nó trên GPU đúng bằng điểm của CPU.",
     "No metrics checked:": "Không có chỉ số nào được đánh dấu:",

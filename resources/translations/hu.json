@@ -1527,6 +1527,7 @@
     "Comparison files (*.comparison.json)": "Összehasonlítási fájlok (*.comparison.json)",
     "HDR VMAF is not calculated in resolution tests.": "A HDR VMAF nem számítódik felbontásteszteknél.",
     "Imported from a run file, and not something the command line can compare again:": "Futtatási fájlból importálva, és nem olyasmi, amit a parancssor újra össze tud hasonlítani:",
+    "CPU scores are slightly higher, by about 0.003 dB at 1080p and 0.02 dB at 4K.": "A CPU pontszámai kissé magasabbak: 1080p-nél körülbelül 0,003 dB-lel, 4K-nál 0,02 dB-lel.",
     "GPU and CPU scores agree within a few millionths.": "A GPU-n kapott pontszámai néhány milliomodnyi pontossággal egyeznek a CPU-éival.",
     "GPU and CPU scores are bit-identical.": "A GPU-n kapott pontszámai pontosan a CPU-éi.",
     "No metrics checked:": "Nincs bejelölt metrika:",
