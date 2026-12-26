@@ -49,6 +49,36 @@ VideoInfo video(const char* name, int width, int height, const char* pix_fmt, do
     return info;
 }
 
+// Inject the failure when each decoding attempt is announced, before either decoder starts.
+// Timed raw inputs also avoid probing the packet timestamps of a real file.
+TEST(ScorePass, ShortMemorySplitsOnceAndCancellationStopsThePrimaryRetry) {
+    VideoInfo input = video("input.hevc", 1920, 1080, "yuv420p", 24);
+    input.timed_raw = true;
+    const RunEnvironment environment;
+    const CancelToken cancel;
+    const HardwareDecoding decoding;
+    const std::optional<CropBox> crop;
+    run_parts::SideWish side{{"3ssim"}, {}};
+    const run_parts::RunFrames run{environment, input, input, crop, crop, 1920, 1080, 8, 10,
+                                  decoding, cancel, std::nullopt, nullptr, &side};
+    GpuPlan plan;
+    plan.backend = PlanRoute::cpu;
+    plan.models.emplace_back("psnr", "psnr");
+    plan.structural.push_back({side.keys, false});
+    int attempts = 0, splits = 0;
+    const auto status = [&](const RunStatus& report) {
+        if (report.restart == Restart::low_memory) ++splits;
+        if (report.decoding) {
+            if (++attempts == 1) throw MemoryShort({false, "test shortage"});
+            throw Cancelled();
+        }
+    };
+    EXPECT_THROW(run_parts::score_pass(run, VmafOptions{}, plan, {}, status), Cancelled);
+    EXPECT_EQ(attempts, 2);
+    EXPECT_EQ(splits, 1);
+    EXPECT_TRUE(side.refused());
+}
+
 // The cases' parts, as runs.json names them.
 std::pair<VideoInfo, VideoInfo> pair_named(const std::string& name) {
     if (name == "4k against 1080p") {

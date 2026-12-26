@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <string>
 
-#include "vml/metrics.h"
 #include "vml/append.h"
 #include "vml/chroma_vmaf.h"
 
@@ -114,20 +113,22 @@ std::vector<std::string> structural_keys(const GpuPlan& plan) {
     return keys;
 }
 
-void retain_sides(GpuPlan& plan, bool vship, bool structural) {
-    if (!vship) plan.vship.reset();
-    if (!structural) plan.structural.clear();
+GpuPlan GpuPlan::with_sides(bool keep_vship, bool keep_structural) const {
+    GpuPlan plan = *this;
+    if (!keep_vship) plan.vship.reset();
+    if (!keep_structural) plan.structural.clear();
+    return plan;
 }
 
 PassRoster::PassRoster(const GpuPlan& plan) : primary(plan_keys(plan)), all(primary) {
-    if (plan.vship) sides = plan.vship->keys;
-    append(sides, structural_keys(plan));
-    for (const auto* group : {&plan.beside, &std::as_const(sides)}) {
-        for (const auto& key : *group) {
+    const auto include = [&](const auto& keys) {
+        for (const auto& key : keys) {
             if (std::ranges::find(all, key) == all.end()) all.push_back(key);
         }
-    }
-    temporal = std::ranges::any_of(all, needs_every_frame);
+    };
+    include(plan.beside);
+    if (plan.vship) include(plan.vship->keys);
+    for (const auto& part : plan.structural) include(part.keys);
 }
 
 nlohmann::json plan_json(const GpuPlan& plan) {

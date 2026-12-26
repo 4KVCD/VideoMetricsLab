@@ -106,36 +106,21 @@ namespace {
 
 // Short phase description for status updates ("VMAF on the GPU" or "<metrics> in VideoMetricsLab").
 std::string doing(const GpuPlan& plan) {
-    return plan.backend == PlanRoute::cpu || plan.backend == PlanRoute::hdr ? metric_names(plan) + " in VideoMetricsLab"
-                                                                            : "VMAF on the GPU";
+    return plan.gpu_vmaf() ? "VMAF on the GPU" : metric_names(plan) + " in VideoMetricsLab";
 }
 
-// Attaches a metrics_on_gpu status callback to `plan`.
-GpuPlan reporting_gpu_metrics(const GpuPlan& plan, const StatusCallback& on_status) {
-    GpuPlan reporting = plan;
-    if (on_status) {
-        reporting.on_gpu_metrics = [on_status](const std::vector<std::string>& metrics,
-                                               const std::vector<std::string>& on_gpu) {
-            on_status({metrics_on_gpu_text(metrics, on_gpu), StatusKind::metrics_on_gpu});
-        };
-    }
-    return reporting;
-}
-
-// Scores `planned` by piping two FFmpeg decode processes into GpuAttempt, walking the
+// Scores `plan` by piping two FFmpeg decode processes into GpuAttempt, walking the
 // hardware-decoding fallback ladder on decode failure.
-ParsedScores execute_gpu_run(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
+ParsedScores execute_gpu_run(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                              const ProgressCallback& on_progress, const StatusCallback& on_status) {
     const RunEnvironment& environment = run.environment;
     const VideoInfo& source = run.source;
     const VideoInfo& distorted = run.distorted;
     const CancelToken& cancel = run.cancel;
-    const GpuPlan plan = reporting_gpu_metrics(planned, on_status);
     if (options.requested_metrics().empty()) {
         throw VmafRunError("Select at least one metric to calculate.");
     }
-    const TempFolder folder = run_folder(
-        plan.backend == PlanRoute::cpu || plan.backend == PlanRoute::hdr ? "vmaf_cpu_run_" : "vmaf_gpu_run_");
+    const TempFolder folder = run_folder(plan.gpu_vmaf() ? "vmaf_gpu_run_" : "vmaf_cpu_run_");
     const VmafOptions seeking = reading_near_range(options, environment, source, distorted, cancel);
     const std::vector<HardwareDecoding> ladder = fallback_ladder(run.decoding, &source, &distorted);
     std::optional<PairScores> scored;
@@ -240,15 +225,14 @@ std::function<void()> on_vvdec_opening(const StatusCallback& on_status) {
     };
 }
 
-// Scores `planned` by decoding both videos in-process via the pass matching pass_kind(plan).
-ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
+// Scores `plan` by decoding both videos in-process via the pass matching pass_kind(plan).
+ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                 const std::pair<std::string, std::string>& decoders,
                                 const ProgressCallback& on_progress, const StatusCallback& on_status) {
     const VideoInfo& source = run.source;
     const VideoInfo& distorted = run.distorted;
     const std::string& ffmpeg = run.environment.ffmpeg;
     const std::string& ffprobe = run.environment.ffprobe;
-    const GpuPlan plan = reporting_gpu_metrics(planned, on_status);
     const FrameRange range = run_range(options, source);
     if (on_status) {
         on_status(decoding_status("Running " + doing(plan), run.decoding));
@@ -374,19 +358,12 @@ ParsedScores score_plan_unwatched(const PassRoster& roster, const RunFrames& run
     return execute_gpu_run(roster, run, options, plan, on_progress, on_status);
 }
 
-// Metrics that may run on the Vulkan GPU alongside CPU metrics (CIEDE2000, CAMBI, MS-SSIM, VMAF YUV U/V).
-std::vector<std::string> extra_gpu_metrics(const GpuPlan& plan) {
-    return may_run_on_gpu(PassRoster(plan).all, plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
-}
-
-// Whether to split the pass when the PC's memory runs short. Metrics on the CPU take the PC's memory for their
-// frames and threads, and Vship's are first taken out by score_on_gpu(): both always split.
+// Side scorers can always split. When everything runs on the GPU, only split to recover enough memory.
 bool split_frees_ram(const GpuPlan& plan, const std::vector<std::string>& keys, double fps) {
     const std::vector<std::string> cpu_route_on_gpu =
         plan.cpu.gpu ? gpu_metrics_of(keys, cambi_options(plan.cpu.cambi, plan.width, plan.height, plan.bit_depth),
                                       plan.cpu.kept_on_cpu)
                      : std::vector<std::string>{};
-    const bool vmaf_on_gpu = plan.backend == PlanRoute::vulkan || plan.backend == PlanRoute::cuda;
     const bool all_on_gpu = std::all_of(keys.begin(), keys.end(), [&](const std::string& key) {
         if (key == "vmaf_hdr") {
             return plan.hdr.gpu.has_value();
@@ -394,10 +371,10 @@ bool split_frees_ram(const GpuPlan& plan, const std::vector<std::string>& keys, 
         if (is_chroma_vmaf(key)) {
             return plan.cpu.vmaf_on_vulkan;
         }
-        return (vmaf_on_gpu && is_vmaf_model_key(key)) ||
+        return (plan.gpu_vmaf() && is_vmaf_model_key(key)) ||
                std::find(cpu_route_on_gpu.begin(), cpu_route_on_gpu.end(), key) != cpu_route_on_gpu.end();
     });
-    return plan.vship || !plan.structural.empty() || !all_on_gpu ||
+    return plan.has_sides() || !all_on_gpu ||
            split_frees_memory(keys, plan.width, plan.height, fps, plan.bit_depth > 8);
 }
 
@@ -456,7 +433,7 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
         std::optional<MemoryShortage> shortage = watch.shortage();
         if (!shortage) {
             if (dynamic_cast<const GpuMetricsFailed*>(&error) != nullptr) {
-                throw;  // Let score_plan_or_again() retry the whole pass (alone or on CPU).
+                throw;  // Let score_active_pass() retry the whole pass (alone or on CPU).
             }
             const std::optional<bool> on_gpu = memory_refused(error);
             if (!on_gpu || memory_split_groups(keys, *on_gpu) < 2) {
@@ -469,9 +446,14 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
 }
 
 // Runs score_plan_unwatched() under MemoryWatch.
-ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
+ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, GpuPlan& plan, const PassRoster& roster,
                         const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    const PassRoster roster(plan);
+    // Both in-app decoding and the FFmpeg fallback report placement through this same active plan.
+    if (on_status) {
+        plan.on_gpu_metrics = [on_status](const auto& metrics, const auto& on_gpu) {
+            on_status({metrics_on_gpu_text(metrics, on_gpu), StatusKind::metrics_on_gpu});
+        };
+    }
     return score_watched(
         run, roster.all, pass_gpu_memory(plan), on_progress, on_status,
         [&](const RunFrames& watched, const ProgressCallback& progress) {
@@ -661,7 +643,7 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
             }
         },
         // Classify GPU usage for child cancellation handling (full pass vs GPU decode only vs CPU).
-        task == "gpu-run" || plan.cpu.gpu || plan.hdr.gpu || plan.vship ||
+        plan.gpu_vmaf() || plan.cpu.gpu || plan.hdr.gpu || plan.vship ||
                 std::ranges::any_of(plan.structural, &StructuralPart::on_gpu)
             ? ChildGpu::pass
         : decodes_on_gpu(run.decoding, run.source, run.distorted,
@@ -701,111 +683,7 @@ bool again_alone_on_gpu(const std::exception& error, const std::vector<std::stri
     return false;
 }
 
-// Runs `plan` (in an isolated child if configured) and retries extra GPU metrics or HDR VMAF
-// alone on the GPU, then on the CPU, if they fail or crash in a "cpu-metrics" child.
-ParsedScores score_plan_or_again(std::string_view task, const RunFrames& run, const VmafOptions& options,
-                                 GpuPlan plan, const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    while (true) {
-        try {
-            return isolation_program() ? score_plan_apart(task, run, options, plan, on_progress, on_status)
-                                       : score_plan(run, options, plan, on_progress, on_status);
-        } catch (const GpuMetricsFailed& error) {
-            if (!plan.cpu.gpu) {
-                throw;
-            }
-            if (!again_alone_on_gpu(error, extra_gpu_metrics(plan), "them", run.cancel, on_status)) {
-                plan.cpu.gpu.reset();  // Also moves VMAF YUV U/V to CPU (CpuScorer uses cpu.gpu for vmaf_on_vulkan).
-            }
-        } catch (const IsolatedCrashError& error) {
-            if (task != "cpu-metrics" || (!plan.cpu.gpu && !plan.hdr.gpu)) {
-                throw;
-            }
-            std::vector<std::string> failed = extra_gpu_metrics(plan);
-            if (plan.hdr.gpu) {
-                failed.emplace_back("vmaf_hdr");
-            }
-            if (!again_alone_on_gpu(error, failed, metric_labels(failed, " and "), run.cancel, on_status)) {
-                plan.cpu.gpu.reset();
-                plan.hdr.gpu.reset();
-            }
-        }
-    }
-}
-
-}  // namespace
-
-namespace run_parts {
-
-namespace {
-
-// Executes `run_pass` with any active Vship/structural side scorers attached. If the combined
-// pass fails non-fatally (including OOM), refuses the side scorers so they run in their own
-// standby passes and retries the primary pass alone.
-template <typename RunPass>
-ParsedScores score_with_side_fallback(const RunFrames& run, const GpuPlan& plan, const std::string& primary_label,
-                                      const std::string& retry_label, const StatusCallback& on_status,
-                                      RunPass&& run_pass) {
-    if (!plan.vship && plan.structural.empty()) {
-        return run_pass(plan);
-    }
-    GpuPlan active = plan;
-    retain_sides(active, run.vship && !run.vship->refused(), run.structural && !run.structural->refused());
-    if (!active.vship && active.structural.empty()) {
-        return run_pass(active);
-    }
-    try {
-        return run_pass(active);
-    } catch (const std::exception& error) {
-        const bool memory = dynamic_cast<const MemoryShort*>(&error) != nullptr;
-        if (run.cancel.cancelled() || (ends_the_run(error) && !memory)) {
-            throw;
-        }
-        const std::string sides = metric_labels(PassRoster(active).sides, " and ");
-        const std::string failed = primary_label + " with " + sides + " beside it failed (" +
-                                   std::string(without_full_stop(error.what())) + ")";
-        logger.warning(failed + "; the pass is made again without " + sides);
-        if (active.vship) {
-            run.vship->refuse(failed);
-        }
-        if (!active.structural.empty()) {
-            run.structural->refuse(failed);
-        }
-        if (on_status) {
-            on_status({.text = failed + "; " + retry_label,
-                       .restart = memory ? Restart::low_memory : Restart::gpu_error});
-        }
-    }
-    retain_sides(active, false, false);
-    return run_pass(active);
-}
-
-}  // namespace
-
-// Scores CPU-route metrics (and HDR VMAF) via score_plan_or_again(), isolating Vship/structural
-// piggyback failures so the primary pass retries cleanly without them if needed.
-ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                            const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    return score_with_side_fallback(
-        run, plan, metric_names(plan), "calculating again without it\xE2\x80\xA6", on_status,
-        [&](const GpuPlan& pass_plan) {
-            return score_plan_or_again("cpu-metrics", run, options, pass_plan, on_progress, on_status);
-        });
-}
-
-void SideWish::refuse(const std::string& why) {
-    output = {};
-    for (const std::string& key : keys) {
-        set_failure(output.failures, key, why);
-    }
-}
-
-}  // namespace run_parts
-
-namespace {
-
-// Logs the GPU pass configuration and executes it via score_plan_or_again().
-ParsedScores score_gpu_pass(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                            const ProgressCallback& on_progress, const StatusCallback& on_status) {
+void log_gpu_pass(const GpuPlan& plan) {
     std::string models;
     for (const auto& [key, model] : plan.models) {
         models += (models.empty() ? "" : ", ") + model;
@@ -831,30 +709,89 @@ ParsedScores score_gpu_pass(const RunFrames& run, const VmafOptions& options, co
     }
     logger.info("VMAF on the GPU (" + models +
                 "): " + (plan.backend == PlanRoute::vulkan ? vulkan_library_build() : cuda_library_build()) + beside);
-    return score_plan_or_again("gpu-run", run, options, plan, on_progress, on_status);
+}
+
+// Changing a device does not change the participating metrics. On the usual isolated path only
+// the child needs their keys, unless the parent must report a failure.
+ParsedScores score_active_pass(const RunFrames& run, const VmafOptions& options, GpuPlan& plan,
+                               const ProgressCallback& on_progress, const StatusCallback& on_status) {
+    if (plan.gpu_vmaf()) log_gpu_pass(plan);
+    std::optional<PassRoster> roster;
+    const auto participants = [&]() -> const PassRoster& {
+        if (!roster) roster.emplace(plan);
+        return *roster;
+    };
+    const auto extra_gpu_metrics = [&] {
+        return may_run_on_gpu(participants().all, plan.cpu.gpu.has_value(), plan.cpu.vmaf_on_vulkan, plan.cpu.kept_on_cpu);
+    };
+    const bool isolated = isolation_program().has_value();
+    const auto task = plan.gpu_vmaf() ? "gpu-run" : "cpu-metrics";
+    while (true) {
+        try {
+            return isolated ? score_plan_apart(task, run, options, plan, on_progress, on_status)
+                            : score_plan(run, options, plan, participants(), on_progress, on_status);
+        } catch (const GpuMetricsFailed& error) {
+            if (!plan.cpu.gpu) throw;
+            if (!again_alone_on_gpu(error, extra_gpu_metrics(), "them", run.cancel, on_status))
+                plan.cpu.gpu.reset();
+        } catch (const IsolatedCrashError& error) {
+            if (plan.gpu_vmaf() || (!plan.cpu.gpu && !plan.hdr.gpu)) throw;
+            auto failed = extra_gpu_metrics();
+            if (plan.hdr.gpu) failed.emplace_back("vmaf_hdr");
+            if (!again_alone_on_gpu(error, failed, metric_labels(failed, " and "), run.cancel, on_status)) {
+                plan.cpu.gpu.reset();
+                plan.hdr.gpu.reset();
+            }
+        }
+    }
 }
 
 }  // namespace
 
 namespace run_parts {
 
-// Runs score_gpu_pass(), retrying without co-scheduled Vship/structural metrics if the combined
-// pass fails so VMAF keeps the GPU and piggybacked metrics run in their own pass.
-ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                          const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    return score_with_side_fallback(
-        run, plan, "VMAF", "calculating VMAF again without it\xE2\x80\xA6", on_status,
-        [&](const GpuPlan& pass_plan) {
-            return score_gpu_pass(run, options, pass_plan, on_progress, on_status);
-        });
+void SideWish::refuse(const std::string& why) {
+    output = {};
+    for (const std::string& key : keys) {
+        set_failure(output.failures, key, why);
+    }
 }
 
-// Runs score_on_gpu(), retrying alone on the GPU if it failed while sharing the GPU, or returning nullopt
-// to fall back to CPU VMAF.
+// Retry a failed combined pass without its side scorers. The primary pass gets its original
+// device choices back, even if the combined pass already tried a CPU fallback.
+ParsedScores score_pass(const RunFrames& run, const VmafOptions& options, const GpuPlan& requested,
+                        const ProgressCallback& on_progress, const StatusCallback& on_status) {
+    auto plan = requested.with_sides(run.vship && !run.vship->refused(), run.structural && !run.structural->refused());
+    try {
+        return score_active_pass(run, options, plan, on_progress, on_status);
+    } catch (const std::exception& error) {
+        const bool memory = dynamic_cast<const MemoryShort*>(&error) != nullptr;
+        if (!plan.has_sides() || run.cancel.cancelled() || (ends_the_run(error) && !memory)) throw;
+
+        std::vector<std::string> sides;
+        if (plan.vship) sides = plan.vship->keys;
+        append(sides, structural_keys(plan));
+        const auto labels = metric_labels(sides, " and ");
+        const auto primary = plan.gpu_vmaf() ? "VMAF" : metric_names(plan);
+        const auto failed = primary + " with " + labels + " beside it failed (" +
+                            std::string(without_full_stop(error.what())) + ")";
+        logger.warning(failed + "; the pass is made again without " + labels);
+        if (plan.vship) run.vship->refuse(failed);
+        if (!plan.structural.empty()) run.structural->refuse(failed);
+        if (on_status) {
+            const auto retry = plan.gpu_vmaf() ? "calculating VMAF again without it…" : "calculating again without it…";
+            on_status({.text = failed + "; " + retry, .restart = memory ? Restart::low_memory : Restart::gpu_error});
+        }
+    }
+    plan = requested.with_sides(false, false);
+    return score_active_pass(run, options, plan, on_progress, on_status);
+}
+
+// Retry VMAF alone on the GPU if it failed while sharing the GPU, then fall back to the CPU.
 std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                        const ProgressCallback& on_progress, const StatusCallback& on_status) {
     try {
-        return score_on_gpu(run, options, plan, on_progress, on_status);
+        return score_pass(run, options, plan, on_progress, on_status);
     } catch (const std::exception& error) {
         if (ends_the_run(error)) {
             throw;

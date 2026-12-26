@@ -200,7 +200,7 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
                            const StatusCallback& on_status,
                            const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score,
                            bool split_frees_ram = true);
-ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
+ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, GpuPlan& plan, const PassRoster& roster,
                         const ProgressCallback& on_progress, const StatusCallback& on_status);
 std::string run_vmaf_model(const VmafOptions& options, int width, int height);
 std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<int, int> size,
@@ -209,10 +209,8 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
                                         const std::optional<CropBox>& source_crop,
                                         const std::optional<CropBox>& distorted_crop,
                                         const RunEnvironment& environment);
-ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                            const ProgressCallback& on_progress, const StatusCallback& on_status);
-ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
-                          const ProgressCallback& on_progress, const StatusCallback& on_status);
+ParsedScores score_pass(const RunFrames& run, const VmafOptions& options, const GpuPlan& requested,
+                        const ProgressCallback& on_progress, const StatusCallback& on_status);
 std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                        const ProgressCallback& on_progress, const StatusCallback& on_status);
 

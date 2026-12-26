@@ -55,16 +55,19 @@ TEST(PassRoster, RefusalsChangeBothMemoryAccountingAndTemporalRequirements) {
     plan.beside = {"psnr", "vmaf"};
     plan.vship.emplace().keys = {"cvvdp"};
     plan.structural.push_back({{"3ssim"}, true});
+    plan.cpu.gpu = 1;
     const PassRoster original(plan);
-    EXPECT_TRUE(original.temporal);
+    EXPECT_TRUE(PassSampling(original.all, 7).requires_full_input());
     EXPECT_EQ(original.all, (std::vector<std::string>{"vmaf", "psnr", "cvvdp", "3ssim"}));
-    retain_sides(plan, false, true);
-    const PassRoster retry(plan);
-    EXPECT_FALSE(retry.temporal);
-    EXPECT_EQ(retry.sides, std::vector<std::string>{"3ssim"});
-    retain_sides(plan, false, false);
-    EXPECT_EQ(PassRoster(plan).all, (std::vector<std::string>{"vmaf", "psnr"}));
-    EXPECT_EQ(original.sides.size(), 2U);
+    auto combined = plan.with_sides(false, true);
+    const PassRoster retry(combined);
+    EXPECT_FALSE(PassSampling(retry.all, 7).requires_full_input());
+    EXPECT_EQ(retry.all, (std::vector<std::string>{"vmaf", "psnr", "3ssim"}));
+    combined.cpu.gpu.reset();  // A failed combined attempt fell back to CPU.
+    const auto primary = plan.with_sides(false, false);
+    EXPECT_FALSE(primary.has_sides());
+    EXPECT_EQ(primary.cpu.gpu, 1);
+    EXPECT_EQ(PassRoster(primary).all, (std::vector<std::string>{"vmaf", "psnr"}));
 }
 
 using HostSide = VulkanScorer::HostSide;

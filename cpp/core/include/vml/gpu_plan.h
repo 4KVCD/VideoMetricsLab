@@ -103,6 +103,11 @@ struct GpuPlan {
     // Runtime callback reporting which CPU-route metrics offloaded to GPU
     // (populated by the scoring process; not serialized in plan_json).
     GpuMetricsReport on_gpu_metrics;
+
+    bool gpu_vmaf() const { return backend == PlanRoute::vulkan || backend == PlanRoute::cuda; }
+    bool has_sides() const { return vship || !structural.empty(); }
+    // Start each combination from the requested devices, even after an unsuccessful GPU retry.
+    GpuPlan with_sides(bool keep_vship, bool keep_structural) const;
 };
 
 // Resolved once after standby refusals. All consumers of a running attempt
@@ -110,13 +115,8 @@ struct GpuPlan {
 struct PassRoster {
     explicit PassRoster(const GpuPlan& plan);
     std::vector<std::string> primary;
-    std::vector<std::string> sides;
     std::vector<std::string> all;
-    bool temporal = false;
 };
-
-// Removing a refused lane must preserve the other lane and the primary models.
-void retain_sides(GpuPlan& plan, bool vship, bool structural);
 
 // Returns the primary metric keys in `plan.models` (excluding `beside`).
 std::vector<std::string> plan_keys(const GpuPlan& plan);

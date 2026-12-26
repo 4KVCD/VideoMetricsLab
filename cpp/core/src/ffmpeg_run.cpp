@@ -387,7 +387,7 @@ bool plan_opens_vulkan(const GpuPlan& plan) {
 }  // namespace
 
 nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem::path& folder) {
-    const GpuPlan plan = plan_from(request.at("plan"));
+    GpuPlan plan = plan_from(request.at("plan"));
     const HardwareDecoding decoding = decoding_from(request.at("decoding"));
     // Warm up VideoToolbox and Vulkan in parallel while decoders initialize
     // (first Vulkan instance load takes ~194 ms on RTX 5090; future joins on exit).
@@ -414,7 +414,8 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     const RunFrames run{pair.environment, pair.source, pair.distorted, pair.crops.first, pair.crops.second,
                         plan.width,       plan.height, plan.bit_depth, request.at("total_frames").get<long long>(),
                         decoding,         cancel,      std::nullopt,   &vship,           &structural};
-    const ParsedScores scores = score_plan(run, pair.options, plan, send_child_progress, send_child_status);
+    const ParsedScores scores =
+        score_plan(run, pair.options, plan, PassRoster(plan), send_child_progress, send_child_status);
     std::ofstream file(folder / scores_file, std::ios::binary);
     const auto exact = ScorePayload::write_gpu(file, scores.frame, scores.order, scores.metrics, scores.exact);
     nlohmann::json result{{"frames", scores.frame.size()},
