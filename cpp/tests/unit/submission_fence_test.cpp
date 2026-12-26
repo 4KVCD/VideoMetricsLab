@@ -4,8 +4,37 @@
 #include <vector>
 
 #include "submission_fence.h"
+#include "structural_policy.h"
 
 namespace vml {
+namespace {
+using namespace structural_policy;
+
+constexpr Adapter unknown{"unknown", false, true, 24ull << 30};
+constexpr auto apple_small = Adapter{"Apple M1 Pro", true, false, 8ull << 30};
+constexpr auto apple_large = Adapter{"Apple M1 Pro", true, false, 16ull << 30};
+constexpr auto automatic_upload = StructuralUpload::automatic;
+constexpr auto apple_mapped = upload_policy(apple_small, 3840, 2160, 8, automatic_upload, false);
+constexpr auto apple_decoded = upload_policy(apple_large, 3840, 2160, 8, automatic_upload, true);
+static_assert(slot_plan(apple_small, apple_mapped, automatic_upload, 3840, 2160) == SlotPlan::single);
+static_assert(slot_plan(apple_large, apple_mapped, automatic_upload, 3840, 2160) == SlotPlan::opportunistic);
+static_assert(slot_plan(apple_large, apple_decoded, automatic_upload, 3840, 2160) == SlotPlan::mandatory);
+static_assert(slot_plan(apple_large, apple_mapped, StructuralUpload::direct, 3840, 2160) == SlotPlan::single);
+
+static_assert(upload_policy({"NVIDIA GeForce RTX 3070", false, true, 0}, 3840, 2160, 8, StructuralUpload::automatic, false).staged);
+static_assert(upload_policy({"NVIDIA GeForce RTX 5090", false, true, 0}, 3840, 2160, 8, StructuralUpload::automatic, false).concurrent);
+static_assert(!upload_policy(apple_large, 3840, 2160, 8, StructuralUpload::automatic, true).staged);
+static_assert(upload_policy(unknown, 1920, 1080, 4, StructuralUpload::staged, false).staged);
+
+constexpr auto unknown_auto = upload_policy(unknown, 3840, 2160, 16, automatic_upload, false);
+static_assert(!unknown_auto.pipeline && !unknown_auto.concurrent && !unknown_auto.staged && !unknown_auto.overlap);
+static_assert(slot_plan(unknown, unknown_auto, automatic_upload, 3840, 2160) == SlotPlan::single);
+static_assert(slot_plan(unknown, upload_policy(unknown, 3840, 2160, 16, automatic_upload, true),
+                        automatic_upload, 3840, 2160) == SlotPlan::mandatory);
+static_assert(!upload_policy({"NVIDIA GeForce RTX 5090", false, true, 0}, 3840, 2160, 7, automatic_upload, false)
+                   .concurrent);
+}  // namespace
+
 
 TEST(SubmissionFence, OnlyConfirmedWorkRecyclesAndOnlyOnce) {
     SubmissionFence flight;

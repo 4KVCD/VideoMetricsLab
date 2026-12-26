@@ -1,3 +1,4 @@
+#include "structural_policy.h"
 #include "submission_fence.h"
 #include "vml/structural_gpu.h"
 
@@ -25,62 +26,11 @@
 namespace vml {
 namespace {
 using U = std::uint32_t;
-// Keep features read from Vulkan separate from presentation text and
-// user-selected benchmark modes. Capacity is the largest local heap.
 constexpr U apple_vendor = 0x106B;
-struct Adapter {
-    std::string_view model;
-    U vendor;
-    bool discrete;
-    std::uint64_t capacity;
-};
-
-enum class SlotPlan { single, mandatory, opportunistic };
-
-struct UploadPolicy {
-    bool pipeline, concurrent, overlap, wide, staged;
-};
-
-// Device identity is immutable. The display name later includes memory and transport details.
-constexpr UploadPolicy upload_policy(std::string_view adapter, bool discrete, U width, U height, U threads,
-                                     StructuralUpload mode, bool yuv) {
-    const bool automatic = mode == StructuralUpload::automatic;
-    const bool rtx3070 = adapter == "NVIDIA GeForce RTX 3070";
-    const bool extra = mode == StructuralUpload::overlap || mode == StructuralUpload::wide;
-    const bool wide = mode == StructuralUpload::wide;
-    const bool pipeline = mode == StructuralUpload::pipeline ||
-                          (automatic && rtx3070 && width == 3840 && height == 2160);
-    const bool staged = mode == StructuralUpload::staged || (pipeline && !yuv) || (extra && rtx3070);
-    const bool parallel = mode == StructuralUpload::concurrent ||
-                          (automatic && discrete && adapter == "NVIDIA GeForce RTX 5090" &&
-                           std::uint64_t(width) * height >= 3840ull * 2160 && threads >= 8);
-    return {pipeline || yuv || extra, extra ? wide || !staged : parallel && !yuv, yuv || extra, wide, staged};
-}
-
-constexpr SlotPlan slot_plan(const Adapter& adapter, const UploadPolicy& policy,
-                             StructuralUpload mode, U width, U height) {
-    // Shared YUV decoders cannot run without both bound addresses.
-    if (policy.overlap) return SlotPlan::mandatory;
-    if (mode != StructuralUpload::automatic || width != 3840 || height != 2160)
-        return SlotPlan::single;
-    const bool apple_room = adapter.vendor == apple_vendor && adapter.capacity > (8ull << 30);
-    return policy.concurrent || apple_room ? SlotPlan::opportunistic : SlotPlan::single;
-}
-
-constexpr auto apple_small = Adapter{"Apple M1 Pro", apple_vendor, false, 8ull << 30};
-constexpr auto apple_large = Adapter{"Apple M1 Pro", apple_vendor, false, 16ull << 30};
-constexpr auto automatic_upload = StructuralUpload::automatic;
-constexpr auto apple_mapped = upload_policy(apple_small.model, false, 3840, 2160, 8, automatic_upload, false);
-constexpr auto apple_decoded = upload_policy(apple_large.model, false, 3840, 2160, 8, automatic_upload, true);
-static_assert(slot_plan(apple_small, apple_mapped, automatic_upload, 3840, 2160) == SlotPlan::single);
-static_assert(slot_plan(apple_large, apple_mapped, automatic_upload, 3840, 2160) == SlotPlan::opportunistic);
-static_assert(slot_plan(apple_large, apple_decoded, automatic_upload, 3840, 2160) == SlotPlan::mandatory);
-static_assert(slot_plan(apple_large, apple_mapped, StructuralUpload::direct, 3840, 2160) == SlotPlan::single);
-
-static_assert(upload_policy("NVIDIA GeForce RTX 3070", true, 3840, 2160, 8, StructuralUpload::automatic, false).staged);
-static_assert(upload_policy("NVIDIA GeForce RTX 5090", true, 3840, 2160, 8, StructuralUpload::automatic, false).concurrent);
-static_assert(!upload_policy("Apple M1 Pro", false, 3840, 2160, 8, StructuralUpload::automatic, true).staged);
-static_assert(upload_policy("unknown", false, 1920, 1080, 4, StructuralUpload::staged, false).staged);
+using structural_policy::Adapter;
+using structural_policy::SlotPlan;
+using structural_policy::slot_plan;
+using structural_policy::upload_policy;
 
 constexpr U waveCode[] = {
 #include "structural_wave.inc"
@@ -455,7 +405,7 @@ struct StructuralGpu::State {
         for (U i = 0; i < memory.memoryHeapCount; ++i)
             if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
                 capacity = std::max(capacity, memory.memoryHeaps[i].size);
-        const Adapter adapter{props.deviceName, props.vendorID,
+        const Adapter adapter{props.deviceName, props.vendorID == apple_vendor,
                               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, capacity};
         name = adapter.model;
         // Enable subgroup shuffles on any Vulkan 1.1+ adapter with 32-wide
@@ -474,8 +424,7 @@ struct StructuralGpu::State {
         }
         fused = !baseline;
         packed = !baseline;
-        auto policy = upload_policy(adapter.model, adapter.discrete,
-                                          w, h, std::thread::hardware_concurrency(), upload, first.depth != 0);
+        auto policy = upload_policy(adapter, w, h, std::thread::hardware_concurrency(), upload, first.depth != 0);
         pipeline = policy.pipeline;
         concurrent = policy.concurrent;
         overlap = policy.overlap;
