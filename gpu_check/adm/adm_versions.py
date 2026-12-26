@@ -13,9 +13,8 @@ import json
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
-
-import numpy as np
 
 parser = argparse.ArgumentParser()
 parser.add_argument('lvfast')
@@ -29,6 +28,8 @@ parser.add_argument('--json')
 arguments = parser.parse_args()
 os.environ['VMAF_FAST_DIST'] = arguments.tools
 sys.path.insert(0, str(Path(arguments.lvfast) / 'fast' / 'python'))
+# The wrappers import numpy for functions not called here: an empty module does, so that none has to be installed.
+sys.modules['numpy'] = types.ModuleType('numpy')
 from vmaf_fast import libvmaf as cpu  # noqa: E402
 from vmaf_fast import vulkan  # noqa: E402
 
@@ -57,9 +58,10 @@ def picture(lib, frame, width, height):
     sample = 1 if arguments.bits == 8 else 2
     made = cpu._Picture()
     cpu._check(lib.vmaf_picture_alloc(ctypes.byref(made), 1, arguments.bits, width, height), 'A picture')
-    luma = np.frombuffer(frame, np.uint8, width * height * sample).reshape(height, width * sample)
-    target = np.ctypeslib.as_array(ctypes.cast(made.data[0], ctypes.POINTER(ctypes.c_uint8)), (height, made.stride[0]))
-    target[:, :width * sample] = luma
+    row = width * sample
+    luma = (ctypes.c_char * (height * row)).from_buffer(frame)
+    for y in range(height):
+        ctypes.memmove(made.data[0] + y * made.stride[0], ctypes.addressof(luma) + y * row, row)
     return made
 
 
@@ -100,9 +102,20 @@ def gpu_run(device, reference, distorted, width, height):
     try:
         for ref, dis in zip(reference, distorted):
             scorer.add(ref, dis)
-        frames, rows = scorer.features()
-        sums = [[int(x) for x in scorer.sums(int(frame))[:vulkan._PROBE_SLOTS]] for frame in frames]
-        return {FEATURES[model][0]: rows[:, column].tolist() for model, column in GPU_COLUMN.items()}, sums
+        lib, pairs = scorer._lib, range(min(len(reference), len(distorted)))
+        vulkan._check(lib, lib.vv_flush(scorer._context), 'Scoring')
+        found, sums = {FEATURES[model][0]: [] for model in GPU_COLUMN}, []
+        row = (ctypes.c_double * vulkan.FEATURE_COUNT)()
+        slots = lib.vv_sums(scorer._context, 0, None, 0)
+        vulkan._check(lib, slots, 'Counting the raw sums')
+        raw = (ctypes.c_uint64 * slots)()
+        for index in pairs:
+            vulkan._check(lib, lib.vv_features(scorer._context, index, row), f'Reading frame {index}')
+            vulkan._check(lib, lib.vv_sums(scorer._context, index, raw, slots), f'Reading the sums of frame {index}')
+            for model, column in GPU_COLUMN.items():
+                found[FEATURES[model][0]].append(row[column])
+            sums.append(list(raw)[:vulkan._PROBE_SLOTS])
+        return found, sums
     finally:
         scorer.close()
 
