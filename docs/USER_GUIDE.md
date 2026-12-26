@@ -147,7 +147,8 @@ Metrics measure different aspects of fidelity and are not interchangeable qualit
 
 - **Vulkan engine (default):** Calculates VMAF v0.6.1, VMAF NEG, VMAF v1, HDR VMAF, CAMBI, CIEDE2000, and MS-SSIM (including MS-SSIM YUV) on any Vulkan-capable GPU (NVIDIA, AMD, Intel, and Apple Silicon via MoltenVK). On NVIDIA GTX 16 / RTX 20+ GPUs where Vulkan is unavailable, VMAF v0.6.1 and VMAF NEG automatically fall back to bundled CUDA code.
 - **Score parity:** GPU VMAF agrees with CPU FFmpeg `libvmaf` to within 0.001 per frame (CAMBI is bit-exact; CIEDE2000 and MS-SSIM agree within a few millionths). Saved scores are therefore reused interchangeably between GPU and CPU.
-- **PSNR, SSIM, XPSNR, PSNR-HVS-M, 3-SSIM, and the HDR (PU21) metrics:** Calculated on the GPU with Vulkan as well, with the same scores as on the CPU to within a ten-thousandth.
+- **PSNR, SSIM, XPSNR, 3-SSIM, and the HDR (PU21) metrics:** Calculated on the GPU with Vulkan as well, with the same scores as on the CPU to within a ten-thousandth.
+- **PSNR-HVS-M:** Calculated on the GPU with Vulkan as well. The CPU's scores are slightly higher, because libvmaf rounds while it adds up a frame: by up to about 0.002 dB at 1080p, 0.02 dB at 4K, and 0.06 dB at 8K. Compare videos scored on the same device where such differences matter.
 - **On the CPU:** The metrics use SIMD-accelerated code, sharing decoded frames from VMAF's pass whenever possible so videos aren't decoded twice. External FFmpeg is only used as a fallback (except >8-bit XPSNR, which always uses the app's implementation to avoid FFmpeg's width bug).
 - **Automatic fallback:** If a GPU calculation fails, crashes, or fails startup self-test, that metric falls back to the CPU automatically (for example, VMAF v1 on videos smaller than ~160 px where SpEED cannot run on GPU).
 
