@@ -10,52 +10,31 @@ const char* const top_usage = "usage: VideoMetricsLab-cli [-h] [--version] COMMA
 
 const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m LIST] [--model MODEL]
                                    [--model-v1 MODEL] [--model-hdr MODEL]
-                                   [--black-bars {auto,source,none}]
+                                   [@--black-bars@]
                                    [--source-crop T:B:L:R] [--test-crop T:B:L:R]
-                                   [--scale-to {test,reference,both}]
-                                   [--scaler {bicubic,lanczos,bilinear,spline}]
+                                   [@--scale-to@]
+                                   [@--scaler@]
                                    [--resolution-test WIDTH[:SCALER]]
                                    [--duration SECONDS | --range START-END |
-                                   --frames FIRST-LAST] [--align {on,off}]
-                                   [--align-whole-video {on,off}]
+                                   --frames FIRST-LAST] [@--align@]
+                                   [@--align-whole-video@]
                                    [--source-offset OFFSET] [--test-offset OFFSET]
-                                   [--color {pq-bt2020,hlg-bt2020,bt709}]
-                                   [--film-grain {with,without,both}]
+                                   [@--color@]
+                                   [@--film-grain@]
                                    [--fps RATE]
                                    [--size WIDTHxHEIGHT] [--pix-fmt FORMAT]
                                    [--cvvdp-display PRESET] [--cvvdp-fill]
                                    [--subsample N] [--threads N]
-                                   [--vmaf-on {gpu,cpu}]
-                                   [--vmaf-neg-on {gpu,cpu}]
-                                   [--vmaf-v1-on {gpu,cpu}]
-                                   [--vmaf-hdr-on {gpu,cpu}]
-                                   [--psnr-on {gpu,cpu}] [--ssim-on {gpu,cpu}]
-                                   [--xpsnr-on {gpu,cpu}]
-                                   [--ssimulacra2-on {gpu,cpu,vship,vship-hip,vship-cuda}]
-                                   [--butteraugli-on {gpu,cpu,vship,vship-hip,vship-cuda}]
-                                   [--cvvdp-on {gpu,vship,vship-hip,vship-cuda}]
-                                   [--psnr-yuv-on {gpu,cpu}]
-                                   [--psnr-yuv-mse-on {gpu,cpu}]
-                                   [--ssim-yuv-on {gpu,cpu}]
-                                   [--ms-ssim-on {gpu,cpu}]
-                                   [--ms-ssim-yuv-on {gpu,cpu}]
-                                   [--psnr-hvs-on {gpu,cpu}]
-                                   [--cambi-on {gpu,cpu}]
-                                   [--ciede2000-on {gpu,cpu}]
-                                   [--vmaf-yuv-on {gpu,cpu}]
-                                   [--3ssim-on {gpu,cpu}]
-                                   [--hdr-psnr-on {gpu,cpu}]
-                                   [--hdr-ssim-on {gpu,cpu}]
-                                   [--hdr-ms-ssim-on {gpu,cpu}]
-                                   [--vship {vship-fast,vship,vship-hip,vship-cuda}]
-                                   [--vship-pass {one,each}] [--cpu]
-                                   [--more-gpu-at-once {on,off}]
+                                   @devices@
+                                   [@--vship@]
+                                   [@--vship-pass@] [--cpu]
+                                   [@--more-gpu-at-once@]
                                    [--no-gpu-decode |
-                                   --gpu-decode {auto,nvidia,intel,amd}]
-                                   [--vvc-decoder {gpu,cpu}] [--gpu NAME]
-                                   [--frame-counts {on,off}] [--recalculate]
-                                   [--difference] [--test-remuxes {on,off}]
-                                   [--bitrate-stats {on,off}]
+                                   @--gpu-decode@]
+                                   [@--vvc-decoder@] [--gpu NAME]
+                                   [@--frame-counts@] [--recalculate]
+                                   [--difference] [@--test-remuxes@]
+                                   [@--bitrate-stats@]
                                    [--csv FOLDER] [--json FILE]
                                    [--frames-json FOLDER] [--batch CSV]
                                    [--list FILE] [--save-list FILE]
@@ -68,10 +47,10 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--segments-dir FOLDER]
                                    [--segments-report FILE] [--require RULES]
                                    [--fail-on-segments] [--stills FOLDER]
-                                   [--stills-from {worst,segments}]
+                                   [@--stills-from@]
                                    [--stills-count N] [--run-dir FOLDER]
                                    [--log-file FILE] [--name TEMPLATE]
-                                   [--notify] [-q] [-v] [--progress {text,jsonl}]
+                                   [--notify] [-q] [-v] [@--progress@]
                                    [--timeout SECONDS] [--video-timeout SECONDS]
                                    [--cancel-on-stdin-eof]
                                    [--settings FILE | --no-settings]
@@ -124,7 +103,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --keyframes N         list the first N keyframes per video (default: 8; 0 to
+  --keyframes N         list the first N keyframes per video (default: @keyframes@; 0 to
                         skip)
   --json FILE           also write JSON to FILE (- prints JSON to stdout)
   --settings FILE       read settings (FFmpeg folder) from FILE instead of the
@@ -133,8 +112,8 @@ options:
 
 )";
 
-const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
-                                 [--align-whole-video {on,off}]
+const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [@--black-bars@]
+                                 [@--align-whole-video@]
                                  [--source-offset OFFSET | --test-offset OFFSET]
                                  [--json FILE] [-q]
                                  [--settings FILE | --no-settings]
@@ -155,9 +134,9 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --black-bars {auto,source,none}
+  @--black-bars@
                         black-bar cropping mode before comparing (default: auto)
-  --align-whole-video {on,off}
+  @--align-whole-video@
                         on: allow decoding from frame 0 for codecs that cannot
                         seek cleanly by frame number (non-H.264/HEVC/VVC or
                         non-MKV/MP4); off: reject those pairs (default: app
@@ -180,11 +159,11 @@ options:
 )";
 
 const char* const stills_usage = R"(usage: VideoMetricsLab-cli stills [-h] [--at TIMES] [--at-file FILE] --out
-                                  FOLDER [--align {on,off}]
-                                  [--align-whole-video {on,off}]
+                                  FOLDER [@--align@]
+                                  [@--align-whole-video@]
                                   [--source-offset FRAMES] [--test-offset FRAMES]
-                                  [--size {compared,native}]
-                                  [--black-bars {auto,source,none}] [-q]
+                                  [@--size@]
+                                  [@--black-bars@] [-q]
                                   [--settings FILE | --no-settings]
                                   [--cache-dir FOLDER] [--no-save | --no-cache]
                                   REFERENCE TEST
@@ -207,9 +186,9 @@ options:
   --at-file FILE        text file of reference timestamps (one per line or
                         comma-separated)
   --out FOLDER          output folder (created if missing)
-  --align {on,off}      on (default): auto-align differing durations by content;
+  @--align@      on (default): auto-align differing durations by content;
                         off: pair from frame 0
-  --align-whole-video {on,off}
+  @--align-whole-video@
                         on: allow decoding from frame 0 for non-seekable codecs;
                         off: reject those pairs (default: app setting, on)
   --source-offset, --source-lead FRAMES
@@ -218,10 +197,10 @@ options:
   --test-offset, --test-lead FRAMES
                         skip the first FRAMES of TEST before pairing (disables
                         auto-alignment)
-  --size {compared,native}
+  @--size@
                         compared (default): crop and scale both to one size;
                         native: crop black bars without scaling
-  --black-bars {auto,source,none}
+  @--black-bars@
                         black-bar cropping mode (default: auto)
   -q, --quiet           suppress progress output (errors only)
   --settings FILE       read settings from FILE instead of the app profile
@@ -246,9 +225,9 @@ const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filt
                                  [--segment-merge-frames N]
                                  [--segments-dir FOLDER]
                                  [--segments-report FILE] [--stills FOLDER]
-                                 [--stills-from {worst,segments}]
+                                 [@--stills-from@]
                                  [--stills-count N]
-                                 [--report {health,card,both}]
+                                 [@--report@]
                                  [-m METRICS] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER]
@@ -265,7 +244,7 @@ const char* const report_usage = R"(usage: VideoMetricsLab-cli report [-h] [--js
                                   [--segment-merge-frames N]
                                   [--segments-dir FOLDER]
                                   [--segments-report FILE] [--stills FOLDER]
-                                  [--stills-from {worst,segments}]
+                                  [@--stills-from@]
                                   [--stills-count N] [-q]
                                   [--settings FILE | --no-settings]
                                   RUNFILE [RUNFILE ...]
@@ -273,7 +252,7 @@ const char* const report_usage = R"(usage: VideoMetricsLab-cli report [-h] [--js
 
 const char* const settings_usage = R"(usage: VideoMetricsLab-cli settings [-h] [--complete]
                                     [--profiles-only]
-                                    [--on-conflict {replace,keep-both,skip}]
+                                    [@--on-conflict@]
                                     [--settings FILE | --no-settings]
                                     {export,profiles,import} FILE [NAME ...]
 )";
@@ -407,7 +386,7 @@ options:
                         HFR variants hdr_vmaf_hfr_3d0h, hdr_vmaf_hfr_5d0h,
                         hdr_vmaf_hfr_1d5h_2160, hdr_vmaf_hfr_3d0h_2160 (default:
                         auto)
-  --black-bars {auto,source,none}
+  @--black-bars@
                         auto: detect and crop black bars on both videos; source:
                         crop reference only (for already-cropped encodes); none:
                         full frame (default: auto)
@@ -415,11 +394,11 @@ options:
                         manual even-pixel crop on REFERENCE (top:bottom:left:
                         right); disables automatic black-bar detection
   --test-crop T:B:L:R   manual even-pixel crop on TEST videos
-  --scale-to {test,reference,both}
+  @--scale-to@
                         target resolution when dimensions differ (default:
                         test); both scores both directions, labeling the second
                         "[upscale-distorted-to-source]"
-  --scaler {bicubic,lanczos,bilinear,spline}
+  @--scaler@
                         resampling filter (default: bicubic)
   --resolution-test WIDTH[:SCALER]
                         compare REFERENCE against itself downscaled to WIDTH and
@@ -432,12 +411,12 @@ options:
   --frames FIRST-LAST   score 0-based reference frames FIRST through LAST
                         inclusive (omit LAST for end of video; CVVDP rounds to
                         whole seconds)
-  --align {on,off}      on: auto-align differing durations by content (same CFR)
+  @--align@      on: auto-align differing durations by content (same CFR)
                         and score the common range. With an explicit range,
                         use --align on to align before selecting frames.
                         off: reject mismatched durations for whole videos
                         (default: app setting, on; "auto" accepted as "on")
-  --align-whole-video {on,off}
+  @--align-whole-video@
                         on: allow decoding from frame 0 for non-seekable codecs
                         during alignment; off: reject those pairs (default: app
                         setting, on)
@@ -448,12 +427,12 @@ options:
                         on REFERENCE's timeline
   --test-offset, --test-lead OFFSET
                         same as --source-offset for TEST videos
-  --color, --colour {pq-bt2020,hlg-bt2020,bt709}
+  --color, @--colour@
                         color space for untagged inputs (e.g., .y4m/.yuv):
                         pq-bt2020 (HDR10), hlg-bt2020, or bt709 (SDR). Tagged
                         videos keep their own. Forced-color scores are not
                         cached
-  --film-grain {with,without,both}
+  @--film-grain@
                         score with or without stream film grain synthesis
                         (default: app setting); both runs both variants ("[with
                         film grain]" / "[without film grain]")
@@ -477,51 +456,51 @@ options:
   --cvvdp-fill          scale compared frames to fill the CVVDP display (aspect
                         kept; default: off, matching the official tool). Cached
                         separately
-  --subsample N         score every N-th frame (default: 1; CVVDP and XPSNR
+  --subsample N         score every N-th frame (default: @step@; CVVDP and XPSNR
                         always score every frame)
   --threads N           CPU threads for each metric calculated on the CPU
                         (default: automatic)
-  --vmaf-on {gpu,cpu}   compute device for VMAF v0.6.1 and, without an option
+  @vmaf@   compute device for VMAF v0.6.1 and, without an option
                         of their own, for the metrics of the next four entries
                         (default: --cpu, else app setting)
-  --vmaf-neg-on {gpu,cpu}, --vmaf-v1-on {gpu,cpu}, --vmaf-hdr-on {gpu,cpu}, --vmaf-yuv-on {gpu,cpu}
+  @vmaf_neg@, @vmaf_v1@, @vmaf_hdr@, @vmaf_yuv@
                         compute device for VMAF NEG, VMAF v1, HDR VMAF, and the
                         U and V of VMAF YUV (its Y is VMAF v0.6.1's score)
                         (default: --vmaf-on / --cpu, else app setting)
-  --psnr-on {gpu,cpu}, --ssim-on {gpu,cpu}, --ms-ssim-on {gpu,cpu}
+  @psnr@, @ssim@, @ms_ssim@
                         compute device for PSNR, SSIM, and MS-SSIM (default:
                         --vmaf-on / --cpu, else app setting)
-  --psnr-yuv-on {gpu,cpu}, --psnr-yuv-mse-on {gpu,cpu}, --ssim-yuv-on {gpu,cpu}, --ms-ssim-yuv-on {gpu,cpu}
+  @psnr_yuv@, @psnr_yuv_mse@, @ssim_yuv@, @ms_ssim_yuv@
                         compute device for the YUV versions of PSNR, SSIM, and
                         MS-SSIM (default: --psnr-on, --ssim-on, or --ms-ssim-on,
                         then --vmaf-on / --cpu, else app setting)
-  --xpsnr-on {gpu,cpu}, --psnr-hvs-on {gpu,cpu}, --cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}
+  @xpsnr@, @psnr_hvs@, @cambi@, @ciede2000@
                         compute device for XPSNR, PSNR-HVS-M, CAMBI, and
                         CIEDE2000 (default: --vmaf-on / --cpu, else app setting)
-  --3ssim-on {gpu,cpu}, --hdr-psnr-on {gpu,cpu}, --hdr-ssim-on {gpu,cpu}, --hdr-ms-ssim-on {gpu,cpu}
+  @3ssim@, @hdr_psnr@, @hdr_ssim@, @hdr_ms_ssim@
                         compute device for 3-SSIM, HDR PSNR, HDR SSIM, and HDR
                         MS-SSIM (default: --cpu, else app setting)
-  --ssimulacra2-on {gpu,cpu,vship,vship-hip,vship-cuda}
+  @ssimulacra2@
                         what calculates SSIMULACRA2: gpu is Vship-fast
                         (fastest); vship (Vulkan), vship-hip (AMD), and
                         vship-cuda (NVIDIA) are the original Vship. The CPU, the
                         original Vship, and Vship-fast give slightly different
                         scores, saved apart (default: --vship / --cpu, else app
                         setting)
-  --butteraugli-on {gpu,cpu,vship,vship-hip,vship-cuda}
+  @butteraugli@
                         what calculates Butteraugli (see --ssimulacra2-on;
                         default: --vship / --cpu, else app setting)
-  --cvvdp-on {gpu,vship,vship-hip,vship-cuda}
+  @cvvdp@
                         what calculates CVVDP, which needs a GPU (see
                         --ssimulacra2-on; default: --vship, else app setting)
-  --vship {vship-fast,vship,vship-hip,vship-cuda}
+  @--vship@
                         the Vship for each of SSIMULACRA2, Butteraugli, and
                         CVVDP that is not on the CPU and has no option of its
                         own (default: app setting)
-  --vship-pass {one,each}
+  @--vship-pass@
                         one: combine Vship metrics in one pass (needs more
                         VRAM); each: separate pass per metric (default: each)
-  --more-gpu-at-once {on,off}
+  @--more-gpu-at-once@
                         on: double GPU concurrency budget (only faster on
                         high-end GPUs with ample VRAM; ignored on iGPUs); off:
                         typical discrete GPU budget (default: app setting)
@@ -531,27 +510,27 @@ options:
 // Split into two string literals because MSVC limits a single literal to 16,380 bytes (C2026);
 // verified by SourceLimits.StringLiteralsFitMsvc.
 R"(  --no-gpu-decode       decode all videos on CPU (including VVC)
-  --gpu-decode {auto,nvidia,intel,amd}
+  @--gpu-decode@
                         enable GPU decoding with automatic or vendor-specific
                         selection (macOS uses VideoToolbox; default: app
                         setting)
-  --vvc-decoder {gpu,cpu}
+  @--vvc-decoder@
                         decode VVC on GPU (vvdec-vulkan, experimental) or CPU
                         (VVdeC, default: app setting)
   --gpu NAME            select GPU by full or partial name (e.g., "radeon",
                         "rtx 5090 #2") or auto (prefers discrete) (default: app
                         setting)
-  --frame-counts {on,off}
+  @--frame-counts@
                         on: scan files lacking container frame counts when a
                         sync mismatch is suspected (can take minutes); off:
                         check stored counts only (default: app setting; check /
                         skip accepted as aliases)
   --recalculate         ignore cached scores and recalculate all metrics
-  --test-remuxes {on,off}
+  @--test-remuxes@
                         on: hash coded video streams so remuxed files reuse
                         cached scores; off: match by file identity only
                         (default: app setting, off)
-  --bitrate-stats {on,off}
+  @--bitrate-stats@
                         on (default): read/cache bitrate stats for --json,
                         --score-summary, and --run-dir; off: leave as null
   --difference          with two test videos, also compute first minus second
@@ -586,10 +565,10 @@ R"(  --no-gpu-decode       decode all videos on CPU (including VVC)
   --segments-any        require any --segments condition to hold (overrides
                         profile/preset setting; default otherwise)
   --segment-min-frames N
-                        exclude weak segments shorter than N frames (default: 1)
+                        exclude weak segments shorter than N frames (default: @minimum@)
   --segment-merge-frames N
                         merge weak segments separated by at most N frames
-                        (default: 0)
+                        (default: @merge@)
   --segments-dir FOLDER
                         write per-video <video>.<metrics>.segments.json and .csv
                         to FOLDER
@@ -605,10 +584,10 @@ R"(  --no-gpu-decode       decode all videos on CPU (including VVC)
                         segments under --segments
   --stills FOLDER       save PNG frame pairs (.reference.png, .test.png,
                         .side-by-side.png; HDR tone-mapped to SDR) to FOLDER
-  --stills-from {worst,segments}
+  @--stills-from@
                         choose stills from worst dips (default) or weak segments
   --stills-count N      number of dips per metric or segments to capture
-                        (default: 5)
+                        (default: @stills@)
   --run-dir FOLDER      write portable <video>.metrics.json run files to FOLDER
   --log-file FILE       append the full application log to FILE (supports
                         {version}, {date}, {time}, and {test}/{reference} for
@@ -621,7 +600,7 @@ R"(  --no-gpu-decode       decode all videos on CPU (including VVC)
                         Notifications
   -q, --quiet           suppress progress output; print results only
   -v, --verbose         print full application log lines
-  --progress {text,jsonl}
+  @--progress@
                         stderr progress format: human-readable text (default) or
                         machine-readable jsonl (events: run_started,
                         video_started, progress, note, message, problem,
@@ -719,7 +698,7 @@ options:
   --segments-all        require all --segments conditions to hold
   --segments-any        require any --segments condition to hold
   --segment-min-frames N
-                        exclude segments shorter than N frames (default: 1)
+                        exclude segments shorter than N frames (default: @minimum@)
   --segment-merge-frames N
                         merge segments separated by at most N frames (default:
                         0)
@@ -728,10 +707,10 @@ options:
   --segments-report FILE
                         write a combined weak-segments report
   --stills FOLDER       save worst-frame PNG pairs to FOLDER (videos must exist)
-  --stills-from {worst,segments}
+  @--stills-from@
                         choose stills from worst dips (default) or weak segments
-  --stills-count N      number of dips per metric or segments (default: 5)
-  --report {health,card,both}
+  --stills-count N      number of dips per metric or segments (default: @stills@)
+  @--report@
                         audit: report type to generate (default: both)
   -m, --metrics METRICS
                         audit: wanted metrics for Report Card's Missing column
@@ -764,7 +743,7 @@ options:
                         GPU, and window geometry
   --profiles-only       import: import only weak-segment profiles from a
                         settings file
-  --on-conflict {replace,keep-both,skip}
+  @--on-conflict@
                         import: how to handle conflicting profile names
                         (replace, keep-both as Name (2), or skip)
   --settings FILE       read or write FILE instead of the app profile
@@ -794,7 +773,7 @@ options:
   --segments-all        require all --segments conditions to hold
   --segments-any        require any --segments condition to hold
   --segment-min-frames N
-                        exclude segments shorter than N frames (default: 1)
+                        exclude segments shorter than N frames (default: @minimum@)
   --segment-merge-frames N
                         merge segments separated by at most N frames (default:
                         0)
@@ -803,9 +782,9 @@ options:
   --segments-report FILE
                         write a combined weak-segments report
   --stills FOLDER       save worst-frame PNG pairs to FOLDER (videos must exist)
-  --stills-from {worst,segments}
+  @--stills-from@
                         choose stills from worst dips (default) or weak segments
-  --stills-count N      number of dips per metric or segments (default: 5)
+  --stills-count N      number of dips per metric or segments (default: @stills@)
   -q, --quiet           suppress progress output
   --settings FILE       read settings (score summary columns) from FILE instead
                         of the app profile
@@ -856,7 +835,7 @@ options:
   --segments-all        require all --segments conditions to hold
   --segments-any        require any --segments condition to hold
   --segment-min-frames N
-                        exclude segments shorter than N frames (default: 1)
+                        exclude segments shorter than N frames (default: @minimum@)
   --segment-merge-frames N
                         merge segments separated by at most N frames (default:
                         0)
