@@ -81,6 +81,7 @@ add_executable(vml_tests
     unit/settings_writer_test.cpp
     unit/settings_transfer_test.cpp
     unit/sha256_test.cpp
+    unit/speed_history_test.cpp
     unit/stats_test.cpp
     unit/weak_frames_test.cpp
     unit/temp_files_test.cpp

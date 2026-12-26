@@ -30,7 +30,7 @@ struct SpeedSample {
     long long pixels = 0;           // reference width * height
     double seconds_per_frame = 0;   // active pass seconds (excluding pauses) / frames / metric count
     std::string machine{};          // speed_machine() identifier for `on`
-    bool inferred = false;          // equal share of a multi-metric pass, for ETA only
+    bool inferred = false;          // shared or legacy cost, excluded from live ETA
 };
 
 // Returns the hardware key for `on`: "cpu:<CPU>" or "gpu:<CPU> + <GPU>", or
@@ -83,8 +83,8 @@ private:
 
     void add_whole(const PassTiming& pass, long long pixels, const MachineFacts& machine);
     static void add_to(Samples& samples, const std::string& key, SpeedSample sample);
-    static nlohmann::json json_of(const Samples& samples);
-    static void read_into(Samples& samples, const nlohmann::json& data);
+    static nlohmann::json json_of(const Samples& samples, bool metric = false);
+    static void read_into(Samples& samples, const nlohmann::json& data, bool metric = false);
 
     Samples samples_;  // per-metric samples
     Samples passes_;   // whole-pass samples (Device::gpu if any metric ran on GPU)

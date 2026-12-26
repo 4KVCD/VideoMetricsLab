@@ -1431,6 +1431,9 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
     if (gpu.empty()) {
         return score_cpu_task_fitting(request, keys, found, on_progress, on_status, cancel);
     }
+    // Progress treats unreported offloads as FFmpeg CPU filters. Publish
+    // the actual structural assignment before the first progress callback.
+    if (on_status) on_status({metrics_on_gpu_text(keys, gpu), StatusKind::metrics_on_gpu});
     PartsInSequence passes(on_progress, cpu.empty() ? 1 : 2);
     DirectTaskOutput result;
     try {
@@ -1440,6 +1443,7 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
             throw;
         }
         logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ") + error.what());
+        if (on_status) on_status({metrics_on_gpu_text(keys, {}), StatusKind::metrics_on_gpu});
         DirectMetricRequest fallback = request;
         fallback.options.devices.set_all(MetricDevice::cpu);
         return score_cpu_task_fitting(fallback, keys, found, on_progress, on_status, cancel);

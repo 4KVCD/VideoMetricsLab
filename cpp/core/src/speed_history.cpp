@@ -130,13 +130,16 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
         if (pass.end != "done" || pass.frames <= 0 || pass.fps <= 0 || seconds <= 0 || keys.empty()) {
             continue;
         }
-        const std::string made_on = speed_machine(machine, pass.on);
-        if (made_on.empty()) {
-            continue;  // Unknown device model; cannot attribute this sample.
-        }
+        // An inferred fraction of a mixed run depends on the GPU as well.
+        if ((!pass.gpu_keys.empty() || pass.on == Device::gpu) && speed_machine(machine, Device::gpu).empty())
+            continue;
         const double each = seconds / static_cast<double>(pass.frames) / static_cast<double>(keys.size());
         for (const std::string& key : keys) {
-            add(key, SpeedSample{pass.on, pixels, each, made_on, keys.size() > 1});
+            const auto on = pass.gpu_keys.empty() ? pass.on
+                : std::ranges::find(pass.gpu_keys, key) != pass.gpu_keys.end() ? Device::gpu : Device::cpu;
+            auto machine_key = speed_machine(machine, on);
+            if (!machine_key.empty())
+                add(key, SpeedSample{on, pixels, each, std::move(machine_key), keys.size() > 1});
         }
     }
 }
@@ -189,10 +192,10 @@ std::optional<SpeedEstimate> SpeedHistory::estimate(const PassState& pass, long 
 }
 
 nlohmann::json SpeedHistory::to_json() const {
-    return {{"format", speeds_format}, {"samples", json_of(samples_)}, {"passes", json_of(passes_)}};
+    return {{"format", speeds_format}, {"samples", json_of(samples_, true)}, {"passes", json_of(passes_)}};
 }
 
-nlohmann::json SpeedHistory::json_of(const Samples& from) {
+nlohmann::json SpeedHistory::json_of(const Samples& from, bool metric) {
     nlohmann::json samples = nlohmann::json::object();
     for (const auto& [which, kept] : from) {
         // Flatten samples across machines into one array per (metric, device).
@@ -202,9 +205,7 @@ nlohmann::json SpeedHistory::json_of(const Samples& from) {
         }
         for (const SpeedSample& sample : kept) {
             list.push_back({sample.pixels, sample.seconds_per_frame, sample.machine});
-            if (sample.inferred) {
-                list.back().push_back("shared");
-            }
+            if (metric) list.back().push_back(sample.inferred ? "shared" : "solo");
         }
     }
     return samples;
@@ -218,14 +219,14 @@ SpeedHistory SpeedHistory::from_json(const nlohmann::json& data) {
         !data["samples"].is_object()) {
         return history;
     }
-    read_into(history.samples_, data["samples"]);
+    read_into(history.samples_, data["samples"], true);
     if (data.contains("passes") && data["passes"].is_object()) {  // Optional: absent in older v2 files.
         read_into(history.passes_, data["passes"]);
     }
     return history;
 }
 
-void SpeedHistory::read_into(Samples& samples, const nlohmann::json& data) {
+void SpeedHistory::read_into(Samples& samples, const nlohmann::json& data, bool metric) {
     for (const auto& [key, devices] : data.items()) {
         if (!devices.is_object()) {
             continue;
@@ -236,14 +237,17 @@ void SpeedHistory::read_into(Samples& samples, const nlohmann::json& data) {
                 continue;
             }
             for (const nlohmann::json& item : list) {
-                if (item.is_array() && (item.size() == 3 || (item.size() == 4 && item[3] == "shared")) &&
+                if (item.is_array() && (item.size() == 3 || (metric && item.size() == 4 &&
+                                             (item[3] == "shared" || item[3] == "solo"))) &&
                     item[0].is_number_integer() && item[1].is_number() &&
                     item[2].is_string() && item[0].get<long long>() > 0 && item[1].get<double>() > 0 &&
                     !item[2].get<std::string>().empty()) {
                     add_to(
                         samples, key,
                         SpeedSample{*on, item[0].get<long long>(), item[1].get<double>(), item[2].get<std::string>(),
-                                    item.size() == 4});
+                                    // Legacy metric triples include unmarked equal shares. Keep
+                                    // them for gap reports but never trust them as solo timings.
+                                    metric && (item.size() == 3 || item[3] != "solo")});
                 }
             }
         }
