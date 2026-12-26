@@ -242,8 +242,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     details_button_ = new QToolButton;
     details_button_->setObjectName(QStringLiteral("savedScoresDetailsButton"));
     details_button_->setAutoRaise(true);
-    details_button_->setToolTip(app::tr("Every saved score of this result: its statistics, when it was saved and how "
-                                        "it was made"));
+    details_button_->setToolTip(app::tr("Shows all saved scores for this result, including statistics, save date, and "
+                                        "engine details."));
     details_button_->setAccessibleName(app::tr("Details"));
     draw_details_icon();
     PopupPanel::open_on_press(details_button_, [this] { open_details(); });
@@ -278,15 +278,14 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     buttons->addWidget(open_button_);
     relocate_button_ = new QPushButton(app::tr("Relocate files..."));
     relocate_button_->setObjectName(QStringLiteral("savedRelocateButton"));
-    relocate_button_->setToolTip(app::tr("Files moved, or reached another way (a drive that became a network share): "
-                                         "rewrite the saved paths from one folder to another, each file checked to "
-                                         "be the one scored."));
+    relocate_button_->setToolTip(app::tr("Updates saved file paths when videos move to a new folder or network share, "
+                                         "verifying each file before rewriting."));
     connect(relocate_button_, &QPushButton::clicked, this, [this] { relocate_files(); });
     buttons->addWidget(relocate_button_);
     reports_button_ = new QPushButton(app::tr("Reports..."));
     reports_button_->setObjectName("savedReports");
-    reports_button_->setToolTip(app::tr("The Health Report and the Report Card of every saved result: files "
-                                        "stale or lost, older formats, duplicates, scores and missing metrics."));
+    reports_button_->setToolTip(app::tr("Opens the Health Report and Report Card for all saved results (missing or "
+                                        "stale files, older formats, duplicates, scores, and missing metrics)."));
     connect(reports_button_, &QPushButton::clicked, this, [this] { open_reports(); });
     buttons->addWidget(reports_button_);
     buttons->addStretch(1);
@@ -568,7 +567,7 @@ void SavedResultsPanel::fill_column_menu(QMenu& menu) {
     }
     menu.addSeparator();
     QAction* reset = menu.addAction(app::tr("Reset column widths"));
-    reset->setToolTip(app::tr("Fit the columns to the tab again, as they grow and shrink with it."));
+    reset->setToolTip(app::tr("Resets column widths to automatically fit the window."));
     reset->setEnabled(own_widths_);
     connect(reset, &QAction::triggered, this, [this] {
         own_widths_ = false;
@@ -1240,8 +1239,8 @@ void SavedResultsPanel::add_quick_grabs(QMenu& menu, bool enabled, const std::fu
     add(app::tr("Score summary as CSV..."), Export::score_summary_csv);
     QAction* graphs = add(app::tr("Graphs as ZIP..."), Export::graphs);
     if (!enabled || !refused.contains(Export::graphs)) {  // Show contents tooltip when not refused
-        graphs->setToolTip(app::tr("Each video's graph of every metric, and with several of one reference every "
-                                   "metric with all of them; the bitrate graphs where the videos are still there."));
+        graphs->setToolTip(app::tr("Exports PNG graphs for every metric per video, combined graphs when multiple "
+                                   "videos share a reference, and bitrate graphs if the video files are still present."));
     }
     add(app::tr("Weak segments as JSON or CSV..."), Export::segments);
     menu.addSeparator();

@@ -122,8 +122,8 @@ QString keyboard_shortcuts_tip() {
         some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first(last_tab));
     }
     const auto native = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
-    return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
-                   "{next_section}, the graphs' keys and Video Compare's keys still work.",
+    return app::tr("When off, the shortcuts in this list ({keys}, etc.) are disabled. Tab, {next_tab}, "
+                   "{next_section}, graph shortcuts, and Video Compare shortcuts still work.",
                    {{"keys", some.join(QStringLiteral(", "))},
                     {"next_tab", native(next_tab_keys(false))},
                     // Sub-tab navigation (Settings sections, Metric Graphs metrics) stays enabled.
@@ -286,9 +286,9 @@ QGroupBox* SettingsPanel::build_storage_box() {
 
     // Color theme and optional background/text overrides for exported PNG graphs.
     const QString colors_tip =
-        app::tr("The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. "
-                "A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog "
-                "goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.");
+        app::tr("Colors used for exported PNG graphs (Metric Graphs, Bitrate Viewer, Worst Frames, and BD-rate). "
+                "Custom Background or Text colors override the selected theme; use Reset color in the picker to "
+                "revert. Line styles follow Settings > Appearance > Graphs.");
     export_graph_theme = new QComboBox;
     export_graph_theme->addItem(app::tr("Same as the window"), "window");
     export_graph_theme->addItem(app::tr("Light"), "light");
@@ -324,8 +324,8 @@ QGroupBox* SettingsPanel::build_storage_box() {
     log_label = new QLabel(text_of(app_log::log_dir()));
     log_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     log_label->setToolTip(
-        app::tr("Each session's setup, every run and its steps, and every failure with its full text. "
-                "Send these files along when reporting a problem."));
+        app::tr("Records setup details, run steps, and full error messages for each session. "
+                "Include these files when reporting a bug."));
     auto* open_logs = new QPushButton(app::tr("Open"));
     connect(open_logs, &QPushButton::clicked, this, [] {
         const std::filesystem::path folder = app_log::log_dir();
@@ -335,11 +335,11 @@ QGroupBox* SettingsPanel::build_storage_box() {
     });
     export_log_button = new QPushButton(app::tr("Export log"));
     export_log_button->setToolTip(
-        app::tr("Save the log files as one .zip file, to attach when reporting a problem."));
+        app::tr("Saves all log files into a single ZIP archive for bug reports."));
     connect(export_log_button, &QPushButton::clicked, this, [this] { on_export_log(); });
     copy_log_button = new QPushButton(app::tr("Copy log"));
     copy_log_button->setToolTip(app::tr(
-        "Copy the latest session that calculated metrics to the clipboard, to paste into a post or chat."));
+        "Copies the most recent scoring session log to the clipboard."));
     connect(copy_log_button, &QPushButton::clicked, this, [this] { on_copy_log(); });
     auto* log_row = new QHBoxLayout;
     log_row->addWidget(log_label, 1);
@@ -355,8 +355,8 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
     // muted explanation of its benefit and time/storage cost.
     auto* box = new QGroupBox(app::tr("Reading videos"));
     auto* layout = new QVBoxLayout(box);
-    layout->addWidget(muted_note(app::tr("Each of these reads video files beyond what scoring them reads. For a long "
-                                         "film, or one on a network share, that can take minutes.")));
+    layout->addWidget(muted_note(app::tr("These options read additional data from video files beyond normal scoring. "
+                                         "For long films or network drives, this can take several minutes.")));
     // Helper to pair a checkbox with an indented muted description (optionally nested under a parent option).
     const int text_indent = style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this) +
                             style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr, this);
@@ -384,56 +384,45 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
 
     check_frame_counts = new QCheckBox(app::tr("Confirm \"may be out of sync\" warnings by counting frames"));
     add_choice(check_frame_counts, &Settings::check_frame_counts,
-               app::tr("Sometimes a test video ends up with a few more or fewer frames than the reference, for "
-                       "example when an encoder duplicates frames to keep a constant frame rate. Frames are then "
-                       "compared with the wrong reference frames, and every score from that point on is wrong.\n\n"
-                       "VideoMetricsLab notices when this may have happened and checks the frame counts that MP4 "
-                       "files, and MKV files made by mkvmerge, store. Many other files, including those made by "
-                       "FFmpeg and HandBrake, don't store one.\n\nWhen this is on, such a file is read from start to "
-                       "finish to count its frames, after the video has been scored: its row then says whether it "
-                       "is out of sync, or that the warning was a false alarm. That can add several minutes per "
-                       "video for a film on a network drive. When it's off, the row says the video may be out of "
-                       "sync.\n\nTakes effect from the next run."),
-               app::tr("A test video that dropped or repeated a frame in encoding is scored against the wrong "
-                       "reference frames from there on, so its later scores are wrong. A run warns when it sees "
-                       "signs of this; with this on, it tells you for sure (out of sync, or a false alarm) instead "
-                       "of \"may be out of sync\". It does so by reading that video from start to finish after it's "
-                       "scored, only where its file doesn't store a frame count (most made by FFmpeg or HandBrake): "
-                       "seconds for a short clip; for a film, a few minutes on a local drive, more on a network "
-                       "share. Nothing more is stored."),
+               app::tr("If an encoder drops or duplicates frames, every frame after that point is compared against "
+                       "the wrong reference frame, invalidating later scores.\n\n"
+                       "VideoMetricsLab checks frame counts stored in MP4 and mkvmerge MKV headers, but files created "
+                       "by FFmpeg or HandBrake usually omit them.\n\n"
+                       "When enabled, files without stored frame counts are scanned from start to finish after scoring "
+                       "to confirm whether they are out of sync or a false alarm. This can add several minutes per "
+                       "film over a network drive. Takes effect on the next run."),
+               app::tr("Verifies \"may be out of sync\" warnings by scanning the video from start to finish after "
+                       "scoring when the container does not store a frame count (such as FFmpeg or HandBrake files). "
+                       "Takes seconds for short clips, or a few minutes for a full film (longer over a network). "
+                       "Uses no extra disk space."),
                false);
 
     align_by_content = new QCheckBox(app::tr("Align test videos to the reference by content"));
     add_choice(align_by_content, &Settings::align_by_content,
-               app::tr("When a test video is longer or shorter than the reference, VideoMetricsLab looks for its "
-                       "start and end in the reference. If the two show the same pictures from the start, or from "
-                       "an offset (one starts later), the length they have in common is scored, the offset passed "
-                       "over. Otherwise the row says what was found (frames dropped partway, or no match), and the "
-                       "video is not scored.\n\nThe check is done once for each pair and saved with the saved "
-                       "results. A raw stream (such as .264 or .265) can't be aligned yet.\n\nWhen this is off, such "
-                       "a video needs a range within both videos."),
-               app::tr("Lets a test video that's longer or shorter than the reference (a different release, a "
-                       "trimmed encode) be scored over the part both share, found by matching their pictures. Off: "
-                       "such a video isn't scored until you set a range within both. Finding that part takes reading "
-                       "short pieces from several points in both videos, once per pair: a few seconds for most "
-                       "videos, and about 3 KB in the saved results for each pair, so it isn't looked for again. "
-                       "Videos that can't be read from the middle need the box below."),
+               app::tr("When a test video has a different duration from the reference, VideoMetricsLab searches the "
+                       "reference for matching frames. If the videos match from the start or at a constant offset, "
+                       "the overlapping portion is scored automatically. Otherwise, the video is skipped and the "
+                       "reason (such as dropped frames or no match) is shown.\n\n"
+                       "Alignment runs once per pair and is cached with saved results. Raw streams (.264, .265) "
+                       "cannot be aligned yet. When disabled, mismatched videos require a manual range."),
+               app::tr("Automatically finds the matching portion when a test video is shorter or longer than the "
+                       "reference (e.g., a trimmed encode or different release). Samples a few short segments per "
+                       "pair (a few seconds, ~3 KB cached). Videos that cannot be seeked directly require the option "
+                       "below."),
                false);
 
     align_whole_video = new QCheckBox(app::tr("Align by reading whole videos where needed"));
     QLabel* whole_line = add_choice(
         align_whole_video, &Settings::align_whole_video,
-        app::tr("H.264, HEVC and VVC video is decoded from its start too where its film grain is added when it's "
-                "scored, or where its timestamps don't say each picture's place.\n\nA video on a network share is "
-                "read at the share's speed before any decoding: at 1 Gb/s, about 110 MB a second (a 50 GB UHD "
-                "remux: about 8 minutes).\n\nA pair aligned before is read back from the saved results either way, "
-                "which reads none of its videos."),
-        app::tr("Lets a pair be aligned even when its videos can't be read from the middle. Only H.264, HEVC, VVC "
-                "and AV1 video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1 "
-                "or VP9) is decoded from its start "
-                "to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at "
-                "2160p, depending on the PC, more on a network share. Stores no more than the box above. Off: such a "
-                "pair isn't aligned, and its row asks for a range within both videos, or where the clip starts."),
+        app::tr("H.264, HEVC, and VVC videos also decode from the start when film grain synthesis is active or "
+                "timestamps are missing.\n\n"
+                "On a network drive, transfer speed limits reading before decoding (at 1 Gb/s, ~110 MB/s, or ~8 min "
+                "for a 50 GB UHD remux).\n\n"
+                "Previously aligned pairs are loaded from saved results without re-reading the videos."),
+        app::tr("Allows content alignment on videos that cannot be seeked directly (such as MPEG-2, VC-1, or VP9; "
+                "only H.264, HEVC, VVC, and AV1 in MKV/MP4 support direct seeking) by decoding from the start. "
+                "For a 2-hour film, this takes ~2–10 min at 1080p or ~10–40 min at 2160p (longer over a network). "
+                "When disabled, these pairs require a manual range or start offset."),
         true);
     // Whole-video alignment only applies when content alignment is enabled.
     const auto follow_align = [this, whole_line] {
@@ -445,21 +434,14 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
 
     recognise_remuxes = new QCheckBox(app::tr("Recognize scored test videos even after they're remuxed"));
     add_choice(recognise_remuxes, &Settings::recognise_test_remuxes,
-               app::tr("A test video muxed or remuxed after it was scored (its raw stream into an MKV, an MKV into "
-                       "an MP4) keeps its saved scores: it is known by its coded pictures.\n\nThat takes reading "
-                       "each test video once more after its scores are saved, as long as reading the file takes (a "
-                       "few minutes for a film on a network share), in the background and never during a run; and "
-                       "a video whose stream begins as a scored one's is read whole to tell whether it is that "
-                       "video, after the other videos' saved scores are found.\n\nA remuxed reference is recognized "
-                       "the same way: its stream is read once too, after its first scores are saved.\n\nOff: videos "
-                       "are known by their files only, and a remuxed reference is scored again."),
-               app::tr("Keeps a test video's saved scores after it's remuxed (its raw stream into an MKV, an MKV into "
-                       "an MP4), so it isn't scored again when added from the Videos tab, a drop or the command "
-                       "line: it's known by its pictures, not its file. For that, each test video is read once more "
-                       "after its run, in the background (read, not scored), to note its pictures; and a newly "
-                       "added video whose pictures begin like a scored one's is read whole to make sure: a few "
-                       "minutes each for a film on a network share, and under 1 KB in the saved results for each "
-                       "test video. Only videos scored while this is on are noted."),
+               app::tr("Keeps saved scores when a video is remuxed (e.g., raw stream to MKV, or MKV to MP4) by "
+                       "matching its video stream rather than its file.\n\n"
+                       "After scoring, each video is read once in the background to fingerprint its stream (a few "
+                       "minutes for a film over a network drive). Remuxed references are recognized the same way.\n\n"
+                       "When disabled, videos are matched by file only, and remuxed files are scored again."),
+               app::tr("Reuses saved scores after a video is remuxed (e.g., raw stream to MKV, or MKV to MP4) by "
+                       "fingerprinting its video stream in the background after scoring (< 1 KB per video; takes a "
+                       "few minutes per film over a network). Only applies to videos scored while this option is on."),
                false);
     return box;
 }
@@ -487,9 +469,9 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
                         {app::tr("the one the newest version made"), QStringLiteral("newest_app")}});
     saved_pick->setObjectName(QStringLiteral("savedScorePick"));
     saved_pick->setToolTip(app::tr(
-        "The score the card shows and Open in Metric Graphs and the exports take, unless you pick another in the "
-        "details panel. The Videos tab's: the one a run would use again with the settings as they are (where it "
-        "would use none, the newest)."));
+        "Chooses which saved score is shown on each card and used by Metric Graphs and exports (unless you select "
+        "another in the details panel). \"The one the Videos tab would use\" matches your current settings and falls "
+        "back to the newest score."));
     saved_device = combo(&Settings::saved_score_device, {{app::tr("on any device"), QStringLiteral("any")},
                                                           {app::tr("on the GPU first"), QStringLiteral("gpu")},
                                                           {app::tr("on the CPU first"), QStringLiteral("cpu")}});
@@ -498,8 +480,8 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
                           {app::tr("by VideoMetricsLab first"), QStringLiteral("app")},
                           {app::tr("by FFmpeg first"), QStringLiteral("ffmpeg")}});
     for (QComboBox* first : {saved_device, saved_engine}) {
-        first->setToolTip(app::tr("Of the newest, or of those the newest version of VideoMetricsLab made, these come "
-                                  "first. The Videos tab's choice goes by the settings instead."));
+        first->setToolTip(app::tr("When multiple scores tie for newest, prefers scores from this device or engine. "
+                                  "Ignored when \"the one the Videos tab would use\" is selected."));
     }
     const auto follow_pick = [this] {
         const bool own = saved_pick->currentData().toString() != QStringLiteral("videos");
@@ -518,11 +500,12 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     // Card display mode: one active card per metric vs one card per saved version.
     saved_versions_used = new QRadioButton(app::tr("One card per metric, saying how many are saved"));
     saved_versions_used->setToolTip(
-        app::tr("The card shows the score used; the details panel, opened by the button over the scores, lists "
-                "them all, and a click on another uses it."));
+        app::tr("Shows the active score on each card. Open the details panel to view and switch between all saved "
+                "versions."));
     saved_versions_each = new QRadioButton(app::tr("A card for each saved score, to pick the one used"));
     saved_versions_each->setToolTip(
-        app::tr("Each card shows when its score was saved; the round button on it picks the one used."));
+        app::tr("Shows a separate card with its save date for each version; click the radio button on a card to "
+                "select it."));
     saved_versions_used->setProperty("value", "used");
     saved_versions_each->setProperty("value", "each");
     auto* group = new QButtonGroup(box);
@@ -538,8 +521,7 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     layout->addWidget(versions_shown);
     bind(group, &Settings::saved_score_versions);
 
-    auto* columns = new QLabel(app::tr("The details panel, opened by the button over the scores, shows each score's "
-                                       "metric and score, and:"));
+    auto* columns = new QLabel(app::tr("Columns shown in the score details panel (in addition to metric and score):"));
     columns->setWordWrap(true);
     layout->addWidget(columns);
     // Arrange details-column checkboxes in 4-row vertical groups (basic stats, worst tails, metadata).
@@ -619,8 +601,8 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     auto* rebuild_hint = new WrappingLabel;
     rebuild_hint->setObjectName("rebuildSavedIndexHint");
     rebuild_hint->set_text(
-        app::tr("Only needed if saved results were changed outside this version of VideoMetricsLab: reads every saved "
-                "folder again into the index. Nothing is deleted or scored again."));
+        app::tr("Only needed if saved result folders were modified outside VideoMetricsLab. Re-scans all folders "
+                "to rebuild the index without deleting or recalculating any scores."));
     theme::style(rebuild_hint, "color: {muted};");
     rebuild_index_button->setAccessibleDescription(rebuild_hint->full_text());
     saved_form->addRow("", rebuild_hint);
@@ -701,29 +683,24 @@ QWidget* SettingsPanel::build_export_choices() {
     row->setContentsMargins(0, 0, 0, 0);
     const std::map<std::string, QString> described{
         {"results",
-         app::tr("Scores and statistics, as Export results saves them, in the formats ticked: a video's alone "
-                 "(<video> - results.json), or all the videos' in one file.")},
+         app::tr("Summary scores and statistics in the checked formats: <video> - results.json for one video, or a "
+                 "combined file for multiple videos.")},
         {"frames",
-         app::tr("Every frame's score of each metric, in the formats ticked: a file for each video "
-                 "(<video> - frames.json). A long video's are big.")},
+         app::tr("Per-frame scores for every metric in the checked formats (<video> - frames.json). Can be large for "
+                 "long videos.")},
         {"score_summary",
-         app::tr("Each metric's score with the statistics and how it was made that Settings > Saved Results "
-                 "picks, a row a metric, in the formats ticked: all the videos' in one file (<video> - score "
-                 "details.json).")},
+         app::tr("Per-metric summary statistics and run metadata (one row per metric, using the columns chosen in "
+                 "Settings > Saved Results) in the checked formats (<video> - score details.json).")},
         {"graphs",
-         app::tr("Each video's graph of every metric, and its bitrate with the reference's, as PNG images "
-                 "(<video> - <metric>.png); with several videos, all of them together too. They're saved once "
-                 "the bitrate has been read, which the Bitrate Viewer does after each run.")},
+         app::tr("PNG images of every metric graph and bitrate graph (<video> - <metric>.png), plus combined graphs "
+                 "when exporting multiple videos. Saved once bitrate analysis finishes.")},
         {"worst_frames",
-         app::tr("Each video's worst frames of every metric, as many dips as the Worst Frames tab lists (10, 25 "
-                 "or 50), each with every metric's score, in the formats ticked (<video> - worst "
-                 "frames.json).")},
+         app::tr("Worst frames for each metric (using the dip count selected in Worst Frames: 10, 25, or 50) with "
+                 "all metric scores at those frames (<video> - worst frames.json).")},
         {"weak_segments",
-         app::tr("Weak segments by the rules the Export panel's Weak segments by picks (the profile in use, "
-                 "Settings > Weak segments, until another is picked; after each run, always that profile), in "
-                 "the formats ticked: a video's (<video>.vmaf.segments.json), or all the videos' in one report. "
-                 "With no condition on the metrics scored, the condition the Worst Frames tab starts from is "
-                 "taken.")},
+         app::tr("Weak segments using the profile selected in the Export panel (or the active profile from Settings "
+                 "> Weak segments for automatic exports) in the checked formats. If the profile has no rules for the "
+                 "scored metrics, the Worst Frames default condition is used.")},
     };
     for (const std::string& key : export_item_keys()) {
         const QString name = export_item_title(key);
@@ -739,12 +716,12 @@ QWidget* SettingsPanel::build_export_choices() {
     const std::map<std::string, std::pair<QString, QString>> formats{
         {"json",
          {QStringLiteral("JSON"),
-          app::tr("Results, per-frame scores, worst frames and weak segments as JSON files. With neither JSON "
-                  "nor CSV ticked, only graphs are exported.")}},
+          app::tr("Exports results, per-frame scores, worst frames, and weak segments as JSON files. If neither JSON "
+                  "nor CSV is checked, only PNG graphs are exported.")}},
         {"csv",
          {QStringLiteral("CSV"),
-          app::tr("Results, per-frame scores, worst frames and weak segments as CSV files, for spreadsheets. "
-                  "With neither JSON nor CSV ticked, only graphs are exported.")}},
+          app::tr("Exports results, per-frame scores, worst frames, and weak segments as CSV files for spreadsheets. "
+                  "If neither JSON nor CSV is checked, only PNG graphs are exported.")}},
     };
     for (const std::string& key : export_format_keys()) {
         const auto& [name, tip] = formats.at(key);
@@ -759,9 +736,9 @@ QWidget* SettingsPanel::build_export_choices() {
     export_form->addItem(app::tr("A .zip file"), true);
     export_form->addItem(app::tr("Loose files"), false);
     export_form->setToolTip(Qt::convertFromPlainText(
-        app::tr("A .zip file: a video's in <video> - VideoMetricsLab.zip, all the videos' in one .zip named after "
-                "the reference. Loose files: each file on its own, in the folder chosen. With several videos, each "
-                "video's files are in a folder of its own, and the files of all of them together beside those."),
+        app::tr("ZIP: packages each video into <video> - VideoMetricsLab.zip, or all videos into one archive named "
+                "after the reference. Loose files: writes each file directly to the export folder (with one subfolder "
+                "per video when exporting multiple videos)."),
         Qt::WhiteSpaceNormal));
     export_form->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     export_form->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -789,16 +766,16 @@ QWidget* SettingsPanel::build_quick_save_choices() {
     for (const std::string& key : export_format_keys()) {
         auto* box = new QCheckBox(QString::fromStdString(key).toUpper());
         box->setToolTip(Qt::convertFromPlainText(
-            app::tr("The formats in which a table's or list's save button writes what it shows. With neither ticked, "
-                    "only graphs are saved at one click."),
+            app::tr("Formats written by one-click Save buttons on tables and lists. If neither is checked, only "
+                    "PNG graphs can be quick-saved."),
             Qt::WhiteSpaceNormal));
         quick_format_boxes[key] = box;
         row->addWidget(box);
     }
     bind(quick_format_boxes, export_format_keys(), &Settings::quick_save_formats);
     row->addSpacing(12);
-    row->addWidget(muted_note(app::tr("Graphs: always PNG. Each table's, list's and graph's save button saves what it "
-                                      "shows, at one click, in the export folder.")),
+    row->addWidget(muted_note(app::tr("Graphs always save as PNG. Save buttons on tables, lists, and graphs write "
+                                      "directly to the export folder with one click.")),
                    1);
     return quick;
 }
@@ -810,14 +787,14 @@ QWidget* SettingsPanel::build_after_run_export() {
     row->setContentsMargins(0, 0, 0, 0);
     after_run_box = new QCheckBox(app::tr("Export for each video"));
     after_run_box->setToolTip(Qt::convertFromPlainText(
-        app::tr("Once each video's run ends, exports what Exports include, as they say."), Qt::WhiteSpaceNormal));
+        app::tr("Automatically exports the items checked under Exports include when each video finishes."), Qt::WhiteSpaceNormal));
     after_run_place = new QComboBox;
     after_run_place->addItem(app::tr("Next to each test video"), QStringLiteral("beside"));
     after_run_place->addItem(app::tr("In the export folder"), QStringLiteral("folder"));
     after_run_place->setEnabled(settings_.after_run_export);
     after_run_place->setToolTip(Qt::convertFromPlainText(
-        app::tr("In the export folder: next to the video while no export folder is set. No file is replaced: "
-                "where a name is taken, the new files are numbered."),
+        app::tr("Uses the export folder (or saves next to the video if no export folder is set). Existing files are "
+                "never overwritten; duplicate names get numbered."),
         Qt::WhiteSpaceNormal));
     after_run_place->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     after_run_place->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -836,10 +813,9 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     auto* box = new QGroupBox(app::tr("Weak segments"));
     auto* layout = new QVBoxLayout(box);
     layout->addWidget(
-        muted_note(app::tr("Where a video's scores count as weak, in named profiles for different kinds of video. The "
-                           "profile picked here is the one in use: Metric Graphs > Worst frames > Weak segments "
-                           "starts from it, and the weak segments report, the exports after each run and the command "
-                           "line's --segments saved follow it.")));
+        muted_note(app::tr("Define score thresholds that flag weak segments, saved as named profiles for different "
+                           "types of video. The selected profile is used by Worst Frames > Weak segments, weak "
+                           "segment reports, automatic exports, and the CLI's --segments saved option.")));
     auto* profile_row = new QHBoxLayout;
     profile_row->addWidget(new QLabel(app::tr("Profile:")));
     weak_profile = new QComboBox;
@@ -848,13 +824,12 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     weak_profile_name = new InPlaceName(weak_profile);
     profile_row->addWidget(weak_profile_name);
     auto* new_profile = new QPushButton(app::tr("New"));
-    new_profile->setToolTip(app::tr("A new profile, starting from this one's rules."));
+    new_profile->setToolTip(app::tr("Creates a new profile starting from the current rules."));
     connect(new_profile, &QPushButton::clicked, this, [this] { new_weak_profile(); });
     profile_row->addWidget(new_profile);
     auto* from_preset = new QPushButton(app::tr("From preset"));
-    from_preset->setToolTip(app::tr("Loads a starting point for a kind of video into this profile, replacing its "
-                                    "rules, to adjust as needed. To keep the rules shown too, make a profile with "
-                                    "New first."));
+    from_preset->setToolTip(app::tr("Replaces the current profile's rules with a built-in preset for a specific "
+                                    "video type. Click New first if you want to keep your current rules."));
     auto* presets_menu = new QMenu(from_preset);
     presets_menu->setToolTipsVisible(true);
     for (const SegmentPreset& preset : segment_presets()) {
@@ -869,7 +844,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     connect(weak_profile_rename, &QPushButton::clicked, this, [this] { rename_weak_profile(); });
     profile_row->addWidget(weak_profile_rename);
     weak_profile_delete = new QPushButton(app::tr("Delete"));
-    weak_profile_delete->setToolTip(app::tr("Delete this profile, clicked twice. Default is used in its place."));
+    weak_profile_delete->setToolTip(app::tr("Click twice to delete this profile. The Default profile will be used instead."));
     connect(weak_profile_delete, &QPushButton::clicked, this, [this] { on_weak_profile_delete_clicked(); });
     profile_row->addWidget(weak_profile_delete);
     profile_row->addWidget(build_profile_transfer_button());
@@ -1085,9 +1060,9 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     cvvdp_row->addWidget(new QLabel(app::tr("CVVDP display:")));
     cvvdp_default = new QComboBox;
     cvvdp_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    cvvdp_default->setToolTip(app::tr("The display CVVDP models for newly added videos. Automatic: the SDR or the "
-                                      "HDR display, as the reference video is. Saving a preset of your own in the "
-                                      "Options panel makes it the default; choose here to change that."));
+    cvvdp_default->setToolTip(app::tr("Default display model used by CVVDP for newly added videos. Automatic picks "
+                                      "an SDR or HDR display to match the reference video. Saving a custom preset in "
+                                      "the Options panel also makes it the default."));
     fill_cvvdp_default_combo();
     bind(cvvdp_default, &Settings::cvvdp_default_preset);
     cvvdp_row->addWidget(cvvdp_default);
@@ -1104,9 +1079,9 @@ QGroupBox* SettingsPanel::build_defaults_box() {
         film_grain_default->addItem(app::tr(grain.label), qt_text(grain.word));
     }
     film_grain_default->setToolTip(app::tr(
-        "How a video whose stream asks the player to add film grain is scored: asked when its metrics are "
-        "calculated, or with or without the grain. Each video keeps the choice it was given, by you or by this "
-        "setting when it was added; change a video's own in the Options panel."));
+        "Controls whether videos with film grain synthesis are scored with grain applied, without grain, or by "
+        "prompting before calculation. Each video keeps its assigned choice, which you can override in the Options "
+        "panel."));
     bind(film_grain_default, &Settings::film_grain_default);
     grain_row->addWidget(film_grain_default);
     grain_row->addStretch(1);
@@ -1139,10 +1114,10 @@ QGroupBox* SettingsPanel::build_gpu_box() {
             show_value(gpu_choice, settings_.gpu);
         }
         gpu_choice->setToolTip(app::tr(
-            "The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP on a PC with more than one, "
-            "and whose maker's decoder is tried first when GPU decoding is automatic. A metric its GPU cannot "
-            "calculate is calculated on the CPU rather than on another GPU. Automatic uses a discrete GPU first.\n\n"
-            "Takes effect when VideoMetricsLab is next started; the command line's --gpu chooses for one run."));
+            "Selects which GPU runs GPU metrics on multi-GPU systems and which hardware decoder is tried first when "
+            "GPU decoding is automatic. Metrics unsupported by this GPU fall back to the CPU instead of another GPU. "
+            "Automatic prefers a discrete GPU.\n\n"
+            "Takes effect on next launch; use --gpu on the command line for a single run."));
         connect(gpu_choice, &QComboBox::currentIndexChanged, this, [this] {
             on_edited([this] { settings_.gpu = gpu_choice->currentData().toString().toStdString(); });
         });
@@ -1159,8 +1134,8 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         // Show full choice labels here (OptionsPanel uses a compact width).
         vship_build_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         vship_build_default->setToolTip(app::tr(
-            "The Vship that calculates SSIMULACRA2, Butteraugli and CVVDP for newly added videos, and on the command "
-            "line without --vship. Each video's own is set in the Options panel (Vship compute)."));
+            "Default GPU backend for SSIMULACRA2, Butteraugli, and CVVDP on newly added videos (and on the CLI "
+            "without --vship). Per-video overrides are in Options > Metrics > Vship compute."));
         bind(vship_build_default, &Settings::default_vship_build);
         build_row->addWidget(vship_build_default);
         build_row->addStretch(1);
@@ -1168,14 +1143,14 @@ QGroupBox* SettingsPanel::build_gpu_box() {
     }
     more_gpu_at_once = new QCheckBox(app::tr("Calculate more GPU metrics at the same time"));
     more_gpu_at_once->setToolTip(app::tr(
-        "Lets twice as much GPU work share the GPU at once. This is faster only on very powerful GPUs: on most GPUs "
-        "the metrics slow each other down, and they need more GPU memory. A metric that fails beside the others, out "
-        "of GPU memory for example, is calculated again on its own. An integrated GPU always calculates one metric at "
-        "a time.\n\nThe scores are the same either way. Applies from the next run."));
+        "Allows twice as many GPU metrics to run simultaneously. Only faster on high-end GPUs with plenty of VRAM; "
+        "on most GPUs, concurrent metrics compete and slow each other down. Any metric that runs out of VRAM "
+        "automatically retries alone. Integrated GPUs always run one metric at a time.\n\n"
+        "Scores are identical either way. Takes effect on the next run."));
     bind(more_gpu_at_once, &Settings::more_gpu_metrics_at_once);
     gpu_layout->addWidget(more_gpu_at_once);
     gpu_layout->addWidget(
-        muted_note(app::tr("Unticked, GPU metrics share the GPU only as far as a typical GPU has room for.")));
+        muted_note(app::tr("When unchecked, GPU concurrency stays within typical GPU memory and compute limits.")));
     if (vvdec_vulkan_bundled()) {
         gpu_layout->addLayout(build_vvc_decoder_row());
     }
@@ -1191,11 +1166,11 @@ QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
     vvc_decoder->addItem(app::tr("GPU (experimental)"), true);
     vvc_decoder->addItem(QStringLiteral("CPU"), false);
     vvc_decoder->setToolTip(app::tr(
-        "How a VVC video is decoded for every metric: GPU (experimental) decodes it on the GPU, which frees the CPU "
-        "but can be slower than a fast CPU; CPU decodes it with VVdeC. The CPU decodes it anyway for a video that is "
-        "scaled or has AFGS1 film grain added, with CUDA VMAF, with GPU decoding off, for black-bar detection, in "
-        "Video Compare, and where the GPU's decoder cannot start.\n\nThe scores are the same either way. Applies from "
-        "the next run."));
+        "Choose how VVC videos are decoded during scoring. GPU (experimental) offloads decoding to the GPU, saving "
+        "CPU usage (though it can be slower than a fast CPU). CPU uses VVdeC.\n\n"
+        "CPU decoding is still used when scaling, applying AFGS1 film grain, using CUDA VMAF, detecting black bars, "
+        "playing in Video Compare, or if the GPU decoder cannot start. Scores are identical. Takes effect on the "
+        "next run."));
     bind(vvc_decoder, &Settings::vvc_decode_on_gpu);
     row->addWidget(vvc_decoder);
     row->addStretch(1);
@@ -1213,12 +1188,10 @@ QGroupBox* SettingsPanel::build_compare_box() {
     // Keep narrow (fit single digit instead of stretching across the box).
     decoded_videos->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     decoded_videos->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    decoded_videos->setToolTip(app::tr("How many test videos keep decoding while one is shown, so the "
-                                       "left and right arrows switch to a video that is already running: "
-                                       "the selected one, then the one to its right, its left, the next "
-                                       "right, the next left, and so on. Each is a running GPU decoder "
-                                       "(about 250 MB of RAM for 4K), plus the source. Takes effect "
-                                       "immediately, even during playback."));
+    decoded_videos->setToolTip(app::tr("Number of test videos kept actively decoding in the background (starting "
+                                       "with the selected video, then alternating right and left) so arrow keys "
+                                       "switch instantly. Each uses a hardware decoder (~250 MB RAM at 4K), plus "
+                                       "the reference. Takes effect immediately, even during playback."));
     bind(decoded_videos, &Settings::compare_decoded_videos);
     // Place dropdown on the left before its label so it aligns with checkboxes above.
     auto* decoded_row = new QHBoxLayout;
@@ -1277,8 +1250,8 @@ QGroupBox* SettingsPanel::build_window_box() {
         language->style()->sizeFromContents(QStyle::CT_ComboBox, &option, QSize(widest, metrics.height()), language)
             .width());
     language->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    language->setToolTip(app::tr("The language of the window. Takes effect when VideoMetricsLab is next started. The "
-                                 "log, saved results and exported files stay in English."));
+    language->setToolTip(app::tr("Display language for the interface. Takes effect on next launch. Logs, saved "
+                                 "results, and exported files always stay in English."));
     auto* language_row = new QHBoxLayout;
     language_row->addWidget(new QLabel(app::tr("Language:")));
     language_row->addWidget(language);
@@ -1292,10 +1265,9 @@ QGroupBox* SettingsPanel::build_window_box() {
     video_names->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     video_names->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     video_names->setToolTip(
-        app::tr("How test videos' names are shown in Metric Graphs, Video Compare and Worst Frames. What tells them "
-                "apart leaves "
-                "out the start and end the videos shown share: \"…CRF 20\", \"…CRF 22\". Tooltips, exports and "
-                "file names keep the whole name."));
+        app::tr("Controls how test video names are shortened in Metric Graphs, Video Compare, and Worst Frames. "
+                "\"What tells them apart\" trims the common prefix and suffix (e.g., \"…CRF 20\", \"…CRF 22\"). "
+                "Tooltips, exports, and filenames always keep the full name."));
     bind(video_names, &Settings::video_names);
     video_name_start = new QSpinBox;
     video_name_start->setRange(0, 200);
@@ -1331,7 +1303,8 @@ QGroupBox* SettingsPanel::build_window_box() {
     window_layout->addWidget(remember_size);
     remember_videos = new QCheckBox(app::tr("Remember last open reference and test videos"));
     remember_videos->setToolTip(
-        app::tr("The reference and the test videos, those still there. Resolution tests are not reopened."));
+        app::tr("Reopens the last reference and test videos that still exist on disk. Resolution tests are not "
+                "reopened."));
     connect(remember_videos, &QCheckBox::toggled, this, [this](bool on) {
         if (!on) {
             // Clear saved video paths immediately when the user turns remembering off.
@@ -1342,22 +1315,19 @@ QGroupBox* SettingsPanel::build_window_box() {
     bind(remember_videos, &Settings::remember_videos);
     window_layout->addWidget(remember_videos);
     check_updates = new QCheckBox(app::tr("Check GitHub for a newer version at startup"));
-    check_updates->setToolTip(app::tr("Once, at startup, asks GitHub's public list of releases whether there is a "
-                                      "newer one, and says so only if there is. Nothing is sent but the request; "
-                                      "GitHub sees your address, as it would for any page."));
+    check_updates->setToolTip(app::tr("Checks GitHub's public releases once at startup and notifies you only if a "
+                                      "newer version is available. No personal data is sent."));
     bind(check_updates, &Settings::check_for_updates);
     window_layout->addWidget(check_updates);
     confirm_close = new QCheckBox(app::tr("Ask before closing the window during a run"));
-    confirm_close->setToolTip(app::tr("Closing the window stops a run in progress. Ticked, the window asks first."));
+    confirm_close->setToolTip(app::tr("Asks for confirmation before closing the window while a scoring run is in progress."));
     bind(confirm_close, &Settings::confirm_close_during_run);
     window_layout->addWidget(confirm_close);
     sync_metric = new QCheckBox(app::tr("Synchronize metric focus across tabs"));
     sync_metric->setObjectName("syncMetricAcrossTabs");
-    sync_metric->setToolTip(app::tr("Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or "
-                                    "Video Compare is the one all three show; choosing one on any of them switches "
-                                    "the others too, where they have scores for it. Independent (unticked): each tab "
-                                    "keeps the metric chosen on it, and choosing one on a tab leaves the others as "
-                                    "they were."));
+    sync_metric->setToolTip(app::tr("When checked, selecting a metric in Metric Graphs, Worst Frames, or Video "
+                                    "Compare switches the other two tabs to the same metric (when available). When "
+                                    "unchecked, each tab keeps its own metric selection."));
     bind(sync_metric, &Settings::sync_metric_across_tabs);
     window_layout->addWidget(sync_metric);
     // Keyboard shortcut enable toggle and reference-dialog button (placed atop ShortcutsPage).

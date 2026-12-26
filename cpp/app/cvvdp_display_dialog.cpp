@@ -59,8 +59,8 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     const bool own = own_preset_.has_value() && !own_preset_->empty();
     name_edit = new QLineEdit(QString::fromStdString(own_preset_.value_or("")));
     name_edit->setPlaceholderText(new_preset || !own_preset_ ? app::tr("Name for the new preset") : QString());
-    name_edit->setToolTip(own ? app::tr("Change it and click Save preset to rename this preset.")
-                              : app::tr("Type a name and click Save as new preset to keep this display as a preset."));
+    name_edit->setToolTip(own ? app::tr("Edit the name and click Save preset to rename it.")
+                              : app::tr("Enter a name and click Save as new preset to save this display."));
     form->addRow(app::tr("Preset name:"), name_edit);
 
     width_spin = new QSpinBox;
@@ -68,7 +68,7 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     for (const auto& [box, value] : {std::pair{width_spin, display.width}, std::pair{height_spin, display.height}}) {
         box->setRange(16, max_display_pixels);
         box->setValue(static_cast<int>(value));
-        box->setToolTip(app::tr("The display's own resolution in pixels (not the video's)."));
+        box->setToolTip(app::tr("Native display resolution in pixels (not the video resolution)."));
     }
     auto* resolution = new QHBoxLayout;
     resolution->addWidget(width_spin);
@@ -109,7 +109,7 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
     form->addRow(app::tr("Exposure:"), exposure_spin);
     hdr_check = new QCheckBox(app::tr("HDR display"));
     hdr_check->setChecked(display.hdr);
-    hdr_check->setToolTip(app::tr("An HDR display, as in the official HDR display models. Off: an SDR one."));
+    hdr_check->setToolTip(app::tr("Models an HDR display (matching official HDR display models). Unchecked models an SDR display."));
     form->addRow(QString(), hdr_check);
 
     auto* buttons = new QDialogButtonBox;
@@ -120,8 +120,8 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
         connect(save, &QPushButton::clicked, this, [this] { finish("save"); });
     }
     QPushButton* save_new = buttons->addButton(app::tr("Save as new preset"), QDialogButtonBox::AcceptRole);
-    save_new->setToolTip(app::tr("Keep this display as a preset of your own under the name above. Newly added videos "
-                                 "then start with this display."));
+    save_new->setToolTip(app::tr("Saves these display settings as a new custom preset and makes it the default for "
+                                 "newly added videos."));
     connect(save_new, &QPushButton::clicked, this, [this] { finish("save_new"); });
     if (!new_preset) {
         QPushButton* apply = buttons->addButton(app::tr("Apply without saving"), QDialogButtonBox::AcceptRole);

@@ -43,9 +43,8 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
     grid->setColumnMinimumWidth(3, 16);
     // The range in boxes of its own: "—", each box's lowest value, as the
     // tables say no value, is no end.
-    const QString range_tip = app::tr("A frame range: the graph shades the frames from the first box's frame to the "
-                                      "second's, and the table gives their statistics. Shift+drag across the graph "
-                                      "to select one.");
+    const QString range_tip = app::tr("Highlights a frame range on the graph and shows statistics for those frames in "
+                                      "the table. You can also Shift+drag across the graph to select a range.");
     const auto new_range_box = [this, &range_tip] {
         auto* box = new QSpinBox;
         box->setRange(-1, 0);
@@ -69,7 +68,7 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
     grid->addWidget(range_end_spin, 0, 7);
     clear_range_button = new QPushButton(app::tr("Clear range"));
     clear_range_button->setEnabled(false);
-    clear_range_button->setToolTip(app::tr("Shows the statistics of the whole video again."));
+    clear_range_button->setToolTip(app::tr("Clears the highlighted range and restores whole-video statistics."));
     connect(clear_range_button, &QPushButton::clicked, this, [this] { clear(); });
     grid->addWidget(clear_range_button, 0, 8);
 
@@ -93,9 +92,8 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
     time_go_button = new QPushButton(app::tr("Go"));
     connect(time_go_button, &QPushButton::clicked, this, [this] { on_time_requested(); });
     grid->addWidget(time_go_button, 1, 2);
-    const QString range_time_tip = app::tr("A range in time (h:mm:ss.sss, or seconds): the graph shades the frames "
-                                           "from the first time to the second, both included, and the table gives "
-                                           "their statistics. The frame boxes show its frames.");
+    const QString range_time_tip = app::tr("Highlights a time range (h:mm:ss.sss or seconds) on the graph and shows "
+                                           "its statistics in the table. The frame boxes update to match.");
     auto* from_label = new QLabel(app::tr("Highlight range from time:"));
     grid->addWidget(from_label, 1, 4, Qt::AlignRight);
     range_start_time = new_time_box();

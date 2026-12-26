@@ -173,8 +173,8 @@ QGroupBox* SettingsPanel::build_look_box() {
         on_chosen(group, this, [this](QAbstractButton* /*button*/) { name_system_accent(); });
     }
 
-    grid->addWidget(muted_note(app::tr("Text on an accent button is dark or light, whichever reads on it. Exported "
-                                       "graphs' background and text: Storage > Exported graphs.")),
+    grid->addWidget(muted_note(app::tr("Accent button text automatically switches between dark and light for "
+                                       "contrast. Exported graph colors are in Storage > Exported graphs.")),
                     3, 1);
     return look_box;
 }
@@ -219,7 +219,7 @@ QWidget* SettingsPanel::build_accent_row() {
     accent_hex = new QLineEdit;
     accent_hex->setObjectName("accentHex");
     accent_hex->setAccessibleName(app::tr("Accent color"));
-    accent_hex->setToolTip(app::tr("The accent's color as #RRGGBB: type one of your own."));
+    accent_hex->setToolTip(app::tr("Custom accent color in #RRGGBB hex format."));
     accent_hex->setValidator(
         new QRegularExpressionValidator(QRegularExpression(QStringLiteral("#?[0-9A-Fa-f]{0,6}")), accent_hex));
     accent_hex->setFixedWidth(accent_hex->fontMetrics().horizontalAdvance(QStringLiteral("#MMMMMM")) + 24);
@@ -258,9 +258,9 @@ QGroupBox* SettingsPanel::build_readout_box() {
         segments(this, "readoutModes", readout_mode_buttons,
                  {
                      {app::tr("Every metric"), "full",
-                      app::tr("Each video's frame, its time, and every metric it has at that frame.")},
+                      app::tr("Shows each video's frame number, timestamp, and all scored metrics at that frame.")},
                      {app::tr("Chosen metric"), "compact",
-                      app::tr("The time, then each video's frame and its score in the metric shown, alone.")},
+                      app::tr("Shows the timestamp and each video's frame and score for the active metric only.")},
                  },
                  false, app::tr("Metric Graphs' readout")),
         0, 1);
@@ -276,9 +276,8 @@ QGroupBox* SettingsPanel::build_readout_box() {
                             1, 1);
     readout_flip = new QCheckBox(app::tr("Move out of the way while the pointer is over it"));
     readout_flip->setObjectName("readoutFlip");
-    readout_flip->setToolTip(app::tr("While the pointer is over the readout, it moves to the graph's other side, or "
-                                     "above or below where the graph is too narrow, so that the lines under it can "
-                                     "be read. It comes back when the pointer leaves."));
+    readout_flip->setToolTip(app::tr("Automatically shifts the readout to the opposite side of the graph when you "
+                                     "hover over it so it never blocks the plotted lines."));
     bind(readout_flip, &Settings::graph_readout_flip);
     readout_grid->addWidget(readout_flip, 2, 1);
     // Readout text color mode (Default / Accent / Custom) plus a swatch picker button.
@@ -286,22 +285,22 @@ QGroupBox* SettingsPanel::build_readout_box() {
     QBoxLayout* text_line =
         segments(this, "readoutTextColors", readout_text_buttons,
                  {
-                     {app::tr("Default"), "default", app::tr("The window's text color.")},
-                     {app::tr("Accent"), "accent", app::tr("The accent in use, as Theme and accent sets it.")},
-                     {app::tr("Custom"), "custom", app::tr("A color of your own, picked on the button beside.")},
+                     {app::tr("Default"), "default", app::tr("Uses the theme's standard text color.")},
+                     {app::tr("Accent"), "accent", app::tr("Uses the active accent color from Theme and accent.")},
+                     {app::tr("Custom"), "custom", app::tr("Uses the custom color chosen with the picker button.")},
                  },
                  false, app::tr("The readouts' text color"));
     readout_custom_button = new QPushButton;
     readout_custom_button->setObjectName("readoutCustomColor");
     readout_custom_button->setAccessibleName(app::tr("The readouts' own text color"));
-    readout_custom_button->setToolTip(app::tr("Pick the readouts' own text color: Custom uses it."));
+    readout_custom_button->setToolTip(app::tr("Choose a custom text color for graph readouts."));
     connect(readout_custom_button, &QPushButton::clicked, this, [this] { choose_readout_colour(false); });
     text_line->insertSpacing(1, theme::scaled(8));  // Visually separate custom swatch button from the segmented control
     text_line->insertWidget(2, readout_custom_button);
     show_readout_text();
     readout_grid->addLayout(text_line, 3, 1);
-    readout_grid->addWidget(muted_note(app::tr("The text color is every readout's: Metric Graphs' and the Bitrate "
-                                               "Viewer's. Windows' contrast theme keeps its own colors.")),
+    readout_grid->addWidget(muted_note(app::tr("Applies to readouts in both Metric Graphs and the Bitrate Viewer. "
+                                               "Windows High Contrast themes keep their system colors.")),
                             4, 1);
     on_chosen(readout_text_buttons, this, [this](QAbstractButton* button) {
         // Prompt for a color immediately if Custom is chosen with no valid saved color yet.
@@ -329,12 +328,11 @@ QGroupBox* SettingsPanel::build_graphs_box() {
         segments(this, "graphPalettes", palette_buttons,
                  {
                      {app::tr("Standard"), "standard",
-                      app::tr("Ten colors, in the Videos list's order; the reference is gray. From the 11th video, "
-                              "the same colors dashed, then dotted, then dash-dotted.")},
+                      app::tr("Ten colors assigned in Videos list order (reference in gray). Beyond 10 videos, "
+                              "cycles through dashed, dotted, and dash-dotted lines.")},
                      {app::tr("Color-blind safe"), "colorblind",
-                      app::tr("Okabe and Ito's seven colors, told apart with the commonest kinds of color "
-                              "blindness. From the 8th video, the same colors dashed, then dotted, then "
-                              "dash-dotted.")},
+                      app::tr("Okabe–Ito seven-color palette designed for color-vision accessibility. Beyond 7 "
+                              "videos, cycles through dashed, dotted, and dash-dotted lines.")},
                  },
                  false, app::tr("The videos' colors")),
         0, 1);
@@ -347,9 +345,9 @@ QGroupBox* SettingsPanel::build_graphs_box() {
                                     },
                                     false, app::tr("The lines' width")),
                            1, 1);
-    graphs_grid->addWidget(muted_note(app::tr("Exported graphs draw their lines as set here; they have no readout. "
-                                              "A video's own color or line: click its square in Metric Graphs or the "
-                                              "Bitrate Viewer.")),
+    graphs_grid->addWidget(muted_note(app::tr("Exported graphs use these line styles without a hover readout. Click "
+                                              "a video's color swatch in Metric Graphs or Bitrate Viewer to customize "
+                                              "it individually.")),
                            2, 1);
     bind(palette_buttons, &Settings::graph_palette);
     bind(line_width_buttons, &Settings::graph_line_width);

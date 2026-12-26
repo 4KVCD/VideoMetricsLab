@@ -162,11 +162,10 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
     worst->addWidget(kinds_row);
     worst_frames_choice->setChecked(true);
     worst_frames_choice->setToolTip(
-        app::tr("Previous worst and Next worst step through the worst frame of each dip of the metric chosen above."));
+        app::tr("Previous worst and Next worst step through the worst frame of each quality dip for the selected metric."));
     weak_segments_choice->setToolTip(
-        app::tr("Previous worst and Next worst step through the weak segments in time order, each at its worst "
-                "frame by the metric chosen above. The segments are those of the rules handed over from the Worst "
-                "Frames tab, or of the profile in use."));
+        app::tr("Previous worst and Next worst step through weak segments in time order, jumping to the worst frame "
+                "of each segment using the active Worst Frames rules or profile."));
     connect(weak_segments_choice, &QPushButton::toggled, this, [this](bool on) { set_segments_stepped(on); });
     worst->addSpacing(12);
     previous_worst_button = new QPushButton(app::tr("Previous worst"));
@@ -188,8 +187,8 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
     // before to [s = frames] after (looping frames a-b)", its numbers kept
     // up by refresh_loop_text.
     loop_checkbox = new QCheckBox;
-    loop_checkbox->setToolTip(app::tr("Plays the seconds around the frame you went to, again and again: Play starts "
-                                      "them from the beginning."));
+    loop_checkbox->setToolTip(app::tr("Loops playback around the selected frame. Clicking Play restarts from the "
+                                      "beginning of the loop."));
     connect(loop_checkbox, &QCheckBox::toggled, this, [this](bool on) {
         on_loop_toggled(on);
         emit loop_changed(on);

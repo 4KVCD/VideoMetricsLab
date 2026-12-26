@@ -55,20 +55,19 @@ QString saved_details_heading(const std::string& key) {
 
 QString saved_details_tip(const std::string& key) {
     if (const std::string_view share = worst_tail_share(key); !share.empty()) {
-        return app::tr("The score {share} of the frames are worse than: the low end where a higher score is "
-                       "better, the high end where a lower one is (Metric Graphs' {share} Low or High).",
+        return app::tr("Threshold exceeded by the worst {share} of frames (lowest values when higher is better, "
+                       "highest when lower is better; matches Metric Graphs' {share} Low/High).",
                        {{"share", qt_text(share)}});
     }
-    return key == "median"   ? app::tr("The middle frame's score.")
-           : key == "stdev"  ? app::tr("How far the frames' scores spread from their mean.")
-           : key == "min"    ? app::tr("The lowest frame's score.")
-           : key == "max"    ? app::tr("The highest frame's score.")
-           : key == "bands"  ? app::tr("The share of the frames in each of the metric's score bands, as Metric "
-                                       "Graphs' table has them (\u2265 95, < 70, ...).")
-           : key == "saved"  ? app::tr("When the score was saved.")
-           : key == "device" ? app::tr("Whether the score was calculated on the CPU or the GPU.")
-           : key == "made"   ? app::tr("What calculated the score, and its version.")
-           : key == "model"  ? app::tr("VMAF's model, or the display CVVDP modeled.")
+    return key == "median"   ? app::tr("Median frame score.")
+           : key == "stdev"  ? app::tr("Standard deviation of frame scores around the mean.")
+           : key == "min"    ? app::tr("Lowest frame score.")
+           : key == "max"    ? app::tr("Highest frame score.")
+           : key == "bands"  ? app::tr("Percentage of frames in each quality band (e.g. ≥ 95, < 70), matching Metric Graphs.")
+           : key == "saved"  ? app::tr("Date and time the score was saved.")
+           : key == "device" ? app::tr("Whether the score was calculated on the CPU or GPU.")
+           : key == "made"   ? app::tr("Scoring engine and version used.")
+           : key == "model"  ? app::tr("VMAF model or CVVDP display preset used.")
                              : QString();
 }
 
@@ -94,7 +93,7 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
         return row.versions > 1;
     });
     QStringList headings{app::tr("Metric"), app::tr("Score")};
-    QStringList tips{QString(), app::tr("The whole video's score, as Metric Graphs shows it.")};
+    QStringList tips{QString(), app::tr("Overall video score, as shown in Metric Graphs.")};
     for (const std::string& key : shown) {
         headings << saved_details_heading(key);
         tips << saved_details_tip(key);
@@ -102,8 +101,8 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
     if (several) {
         used_column_ = static_cast<int>(headings.size());
         headings << app::tr("Used");
-        tips << app::tr("The score Open in Metric Graphs and the exports take, where a metric has several. Click "
-                        "another of its rows to use that one.");
+        tips << app::tr("Active score used by Metric Graphs and exports when multiple versions exist. Click another "
+                        "row to switch.");
     }
     table_ = new QTableWidget(static_cast<int>(rows_.size()), static_cast<int>(headings.size()));
     table_->setHorizontalHeaderLabels(headings);

@@ -95,8 +95,8 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
     formats->addWidget(form_);
     formats->addStretch(1);
     layout->addLayout(formats);
-    auto* same = muted_note(app::tr("The same choices as Settings > Storage > Exports include: a change here is "
-                                    "saved there. Graphs: always PNG."));
+    auto* same = muted_note(app::tr("Shares the same choices as Settings > Storage > Exports include. Graphs always "
+                                    "export as PNG."));
     layout->addWidget(same);
 
     // The weak segment rules, the picker Saved Results' Export menu had.
@@ -104,8 +104,7 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
     rules_row->addWidget(new QLabel(app::tr("Weak segments by")));
     rules_ = new QComboBox;
     rules_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    rules_->setToolTip(app::tr("The rules the weak segments are found by: they are not saved with the scores, but "
-                               "found from them now."));
+    rules_->setToolTip(app::tr("Profile used to identify weak segments from the saved scores during export."));
     connect(rules_, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!filling_ && index >= 0) {
             host_.pick_rules(rules_->itemData(index).toString());

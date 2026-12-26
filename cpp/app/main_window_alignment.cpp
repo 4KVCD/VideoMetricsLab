@@ -491,17 +491,17 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
 }
 
 QString MainWindow::whole_read_note() const {
-    return app::tr("Its length differs from the reference's, and lining them up means decoding a video from its "
-                   "start, as it can't be read from the middle; that's turned off (Settings > Storage > Reading "
-                   "videos). Set a range within both videos to score it.");
+    return app::tr("Video lengths differ and this codec cannot be seeked directly, so alignment requires decoding "
+                   "from the start (currently off in Settings > Storage > Reading videos). Enable that option or set "
+                   "a manual range within both videos.");
 }
 
 QString MainWindow::alignment_refusal(const RowData& row_data) const {
     // Conflict: time-entered lead requests alignment around that timestamp, which conflicts with a manual range.
     if (rows_.reference() && row_data.options.lead_center(rows_.reference()->fps) &&
         !row_data.options.compared_range().whole() && !alignment_range_set(row_data)) {
-        return app::tr("A lead typed as a time is where the test video starts, to be lined up around it, which "
-                       "sets the range: clear the range, or type the lead in frames.");
+        return app::tr("A start offset entered as a timestamp triggers automatic alignment, which sets the range "
+                       "automatically. Clear the range, or enter the start offset in frames.");
     }
     // Report the whole-read setting reason instead of a generic duration-mismatch error.
     if (row_data.alignment && row_data.alignment->state == RowAlignment::State::needs_whole_read &&

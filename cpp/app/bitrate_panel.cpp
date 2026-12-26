@@ -1174,10 +1174,9 @@ void BitratePanel::refresh_difference() {
     difference_box->setEnabled(possible);
     difference_box->setToolTip(
         !possible ? app::tr("Show exactly two videos to draw their difference.")
-        : frames  ? app::tr("Draws the first video's frame sizes minus the second's, frame by frame, in a band under "
-                            "the graph with its own scale.")
-                  : app::tr("Draws the first video's bitrate minus the second's at each moment, in a band under the "
-                            "graph with its own scale."));
+        : frames  ? app::tr("Plots frame-by-frame size difference (first video minus second) in a separate band below "
+                            "the graph.")
+                  : app::tr("Plots bitrate difference (first video minus second) in a separate band below the graph."));
     difference_.reset();
     if (possible && difference_box->isChecked()) {
         const DrawnPlot& first = current_plots_[0];

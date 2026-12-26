@@ -105,10 +105,9 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
     : AppDialog(parent, app::tr("Relocate files")), base_(std::move(base)), locked_(std::move(locked)) {
     setObjectName(QStringLiteral("relocateDialog"));
     auto* outer = new QVBoxLayout(body());
-    auto* note = new QLabel(app::tr("For files that moved, or are now reached another way (a drive that became a "
-                                    "network share): the saved paths under one folder are rewritten to another. "
-                                    "Each file at its new path is checked to be the file that was scored before "
-                                    "anything is rewritten."));
+    auto* note = new QLabel(app::tr("Updates saved file paths when videos have moved or changed drive/network "
+                                    "locations. Every file at the new path is verified to match the original scored "
+                                    "video before any paths are rewritten."));
     note->setWordWrap(true);
     theme::set_role(note, "hint");
     outer->addWidget(note);

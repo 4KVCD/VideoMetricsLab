@@ -40,11 +40,10 @@ QString folder_name(const std::string& key) {
 QGroupBox* SettingsPanel::build_transfer_box() {
     auto* box = new QGroupBox(app::tr("Settings file"));
     auto* layout = new QVBoxLayout(box);
-    auto* note = new QLabel(app::tr("Carry these settings to another PC or profile. Scrubbed leaves out what "
-                                    "belongs to this PC: its folders, FFmpeg's folder, the GPU chosen, and the "
-                                    "window's size and place. Complete keeps them, for PCs that share storage "
-                                    "and keep FFmpeg in the same place. Neither holds a notification key, "
-                                    "webhook or token."));
+    auto* note = new QLabel(app::tr("Export or import settings between PCs or profiles. Scrubbed omits PC-specific "
+                                    "paths, GPU selection, and window geometry. Complete includes them for PCs with "
+                                    "matching folder layouts. Notification keys, webhooks, and tokens are never "
+                                    "exported."));
     note->setWordWrap(true);
     theme::style(note, "color: {muted};");
     layout->addWidget(note);
@@ -54,17 +53,17 @@ QGroupBox* SettingsPanel::build_transfer_box() {
     auto* menu = new QMenu(export_button);
     menu->setToolTipsVisible(true);
     QAction* scrubbed = menu->addAction(app::tr("Scrubbed..."));
-    scrubbed->setToolTip(app::tr("Without this PC's folders, FFmpeg's folder, GPU and window."));
+    scrubbed->setToolTip(app::tr("Omits PC-specific folders, FFmpeg path, GPU selection, and window geometry."));
     connect(scrubbed, &QAction::triggered, this, [this] { export_settings_file(SettingsExport::scrubbed); });
     QAction* complete = menu->addAction(app::tr("Complete..."));
-    complete->setToolTip(app::tr("Everything but the notification keys, webhooks and tokens."));
+    complete->setToolTip(app::tr("Includes all settings except notification keys, webhooks, and tokens."));
     connect(complete, &QAction::triggered, this, [this] { export_settings_file(SettingsExport::complete); });
     export_button->setMenu(menu);
     row->addWidget(export_button);
     auto* import_button = new QPushButton(app::tr("Import settings..."));
     import_button->setObjectName(QStringLiteral("importSettingsButton"));
-    import_button->setToolTip(app::tr("Takes a settings file's settings, and adds its weak segment profiles. "
-                                      "VideoMetricsLab restarts to apply them."));
+    import_button->setToolTip(app::tr("Applies settings from a settings file and merges its weak segment profiles. "
+                                      "VideoMetricsLab will restart to apply them."));
     connect(import_button, &QPushButton::clicked, this, [this] { import_file(false); });
     row->addWidget(import_button);
     row->addStretch(1);
@@ -84,8 +83,8 @@ QPushButton* SettingsPanel::build_profile_transfer_button() {
     connect(menu->addAction(app::tr("Export every profile...")), &QAction::triggered, this,
             [this] { export_profiles_file(true); });
     QAction* import = menu->addAction(app::tr("Import profiles..."));
-    import->setToolTip(app::tr("Adds the profiles of a profiles file, or of a settings file (its other settings "
-                               "left out). A name already here is asked about."));
+    import->setToolTip(app::tr("Imports profiles from a profiles file or settings file (ignoring other settings). "
+                               "Prompts if a profile name already exists."));
     connect(import, &QAction::triggered, this, [this] { import_file(true); });
     button->setMenu(menu);
     return button;

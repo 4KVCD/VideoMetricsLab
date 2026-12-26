@@ -234,13 +234,12 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         crop_combo->addItem(app::tr(mode.label), static_cast<int>(mode.value));
     }
     crop_combo->setItemData(1,
-                            app::tr("The source's black bars are detected and cut; the test video is compared at its "
-                                    "full frame, for an encode cropped when it was made."),
+                            app::tr("Auto-detects and crops black bars on the reference only, leaving the test video "
+                                    "at its full frame (use when the encode was already cropped)."),
                             Qt::ToolTipRole);
     crop_combo->setItemData(3,
-                            app::tr("Nothing is detected: the lines entered are cut from each video, as an encoder's "
-                                    "crop settings cut them. A video with nothing entered is compared at its full "
-                                    "frame."),
+                            app::tr("Disables auto-detection and crops the exact lines entered for each video (like "
+                                    "encoder crop settings). Leaving a video at 0 compares its full frame."),
                             Qt::ToolTipRole);
     connect(crop_combo, &QComboBox::currentIndexChanged, this, [this] {
         show_manual_crop();
@@ -288,10 +287,9 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_end->addWidget(range_last_spin);
     range_row->addLayout(range_end);
     auto* range_label = new QLabel(app::tr("Range:"));
-    range_label->setToolTip(app::tr("The part of the videos compared: in time, to the millisecond, from the first "
-                                    "time to the second, where an end of 00:00:00.000 compares to the end of the "
-                                    "videos; or in frames, from the first frame to the last, both compared, counted "
-                                    "from 0 as Video Compare counts them."));
+    range_label->setToolTip(app::tr("Portion of the videos to compare. In Time mode, enter start and end timestamps "
+                                    "(leave end at 00:00:00.000 to score through the end). In Frames mode, enter "
+                                    "inclusive 0-based frame numbers matching Video Compare."));
     form->addRow(range_label, range_row);
     range_frames_note = new QLabel(app::tr("CVVDP scores whole seconds: its range is rounded to the nearest second."));
     range_frames_note->setWordWrap(true);
@@ -405,8 +403,8 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     }
     connect(model_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::model_chosen);
     model_combo->setToolTip(
-        app::tr("The VMAF v0.6.1 column's model. Auto picks the standard or the 4K model from the size frames are "
-                "compared at, after black bars are removed and one video is scaled to the other."));
+        app::tr("Model used for VMAF v0.6.1. Auto selects the 1080p or 4K model based on the compared frame size "
+                "(after cropping and scaling)."));
     form->addRow(app::tr("VMAF v0.6.1 model:"), model_combo);
     model_v1_combo = new QComboBox;
     for (const ModelChoice& choice : v1_model_choices()) {
@@ -414,8 +412,8 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     }
     connect(model_v1_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited(PanelField::model_v1); });
     model_v1_combo->setToolTip(
-        app::tr("The VMAF v1 column's model (Netflix's bundled VMAF v1 models). Auto picks the 1080p model at three "
-                "screen heights, or the 4K model at one and a half for 4K comparisons, as for VMAF v0.6.1."));
+        app::tr("Netflix bundled model used for VMAF v1. Auto selects the 1080p (3H) or 4K (1.5H) model based on "
+                "the compared frame size."));
     form->addRow(app::tr("VMAF v1 model:"), model_v1_combo);
     model_hdr_combo = new QComboBox;
     for (const ModelChoice& choice : hdr_model_choices()) {
@@ -424,9 +422,8 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     connect(model_hdr_combo, &QComboBox::currentIndexChanged, this,
             [this] { emit field_edited(PanelField::model_hdr); });
     model_hdr_combo->setToolTip(
-        app::tr("The HDR VMAF column's model (Netflix's bundled HDR VMAF models). Auto picks the 1080p model at three "
-                "screen heights, or the 4K model at one and a half for 4K comparisons, as for VMAF v0.6.1. PQ (HDR10) "
-                "videos only."));
+        app::tr("Netflix bundled model used for HDR VMAF (PQ/HDR10 videos only). Auto selects the 1080p (3H) or 4K "
+                "(1.5H) model based on the compared frame size."));
     form->addRow(app::tr("HDR VMAF model:"), model_hdr_combo);
 
     subsample_spin = new QSpinBox;
@@ -443,9 +440,9 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
 void OptionsPanel::build_cvvdp(QFormLayout* form) {
     cvvdp_preset_combo = new QComboBox;
     cvvdp_preset_combo->setToolTip(
-        app::tr("The display on which CVVDP predicts visible differences. The score depends on the display as much as "
-                "on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen "
-                "in Settings. Saving a preset of your own makes it that default."));
+        app::tr("Display model used by CVVDP to predict visible differences. Scores depend strongly on the display "
+                "model, so only compare videos scored with the same preset.\n\n"
+                "New videos use the default preset from Settings; saving a custom preset updates that default."));
     connect(cvvdp_preset_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::cvvdp_preset_chosen);
     form->addRow(app::tr("CVVDP display:"), cvvdp_preset_combo);
     cvvdp_display_label = new QLabel;
@@ -456,17 +453,17 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
     auto* buttons = new QHBoxLayout;
     cvvdp_add_button = new QPushButton(app::tr("Add preset"));
     cvvdp_add_button->setToolTip(
-        app::tr("Make a new preset of your own, starting from the display shown here. Newly added videos then start "
-                "with it; the selected videos keep theirs until you choose it for them."));
+        app::tr("Creates a new custom preset starting from the current display settings and sets it as the default "
+                "for newly added videos (existing selected videos stay unchanged until you pick it)."));
     connect(cvvdp_add_button, &QPushButton::clicked, this, &OptionsPanel::cvvdp_add_requested);
     cvvdp_edit_button = new QPushButton(app::tr("Edit display"));
     cvvdp_edit_button->setToolTip(
-        app::tr("Change the display's size, distance, brightness, room light and more; rename your preset or save "
-                "the display as a new one."));
+        app::tr("Edit display size, viewing distance, brightness, room light, and other parameters, or save as a new "
+                "preset."));
     connect(cvvdp_edit_button, &QPushButton::clicked, this, &OptionsPanel::cvvdp_edit_requested);
     cvvdp_delete_button = new QPushButton(app::tr("Delete preset"));
-    cvvdp_delete_button->setToolTip(app::tr("Delete this preset of yours, clicked twice. Videos using it keep their "
-                                            "settings. Built-in presets cannot be deleted."));
+    cvvdp_delete_button->setToolTip(app::tr("Click twice to delete this custom preset. Videos already using it keep "
+                                            "their display settings. Built-in presets cannot be deleted."));
     connect(cvvdp_delete_button, &QPushButton::clicked, this, [this] { on_cvvdp_delete_clicked(); });
     for (QPushButton* button : {cvvdp_add_button, cvvdp_edit_button, cvvdp_delete_button}) {
         buttons->addWidget(button);
@@ -486,9 +483,8 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
 
     cvvdp_other_button = new QPushButton(app::tr("Also score CVVDP on"));
     cvvdp_other_button->setToolTip(
-        app::tr("Adds a row for each selected video that scores CVVDP alone on another display, beside the display "
-                "of its own row. The other metrics are not calculated again. Export results lists every display in "
-                "the video's entry."));
+        app::tr("Adds a second row for each selected video to score CVVDP on another display preset without "
+                "recalculating other metrics. Exported results include all displays for each video."));
     connect(cvvdp_other_button, &QPushButton::clicked, this, &OptionsPanel::cvvdp_other_display_requested);
     auto* other = new QHBoxLayout;
     other->addWidget(cvvdp_other_button);
@@ -497,9 +493,9 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
 
     cvvdp_resize_check = new QCheckBox(app::tr("Scale the video to fill the display"));
     cvvdp_resize_check->setToolTip(
-        app::tr("Off (the official default): the video is shown pixel for pixel, so a 1080p video covers a quarter "
-                "of a 4K display. On: it is scaled, keeping its shape, to fill the display.\n\nSet per video: "
-                "choosing or saving a display preset does not change it."));
+        app::tr("Off (official default): displays the video 1:1 in pixels (a 1080p video covers a quarter of a 4K "
+                "screen). On: scales the video to fill the display while preserving aspect ratio.\n\n"
+                "Stored per video; changing display presets does not alter this checkbox."));
     // Use checkStateChanged (not toggled) so clicking a PartiallyChecked box emits Checked.
     connect(cvvdp_resize_check, &QCheckBox::checkStateChanged, this, [this](Qt::CheckState state) {
         if (state != Qt::PartiallyChecked) {
@@ -513,14 +509,14 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     gpu_checkbox = new QCheckBox(app::tr("Use GPU decoding"));
 #ifdef __APPLE__
     gpu_checkbox->setToolTip(app::tr(
-        "Decodes the videos with the Mac's media engine (VideoToolbox) where it can decode their codec: every video "
-        "for SSIMULACRA2, Butteraugli and CVVDP; for VMAF, VMAF NEG, VMAF v1, PSNR, SSIM and XPSNR, the resolution "
-        "test and black-bar detection only videos deeper than 8 bits (8-bit ones decode faster in VideoMetricsLab). "
-        "Each video falls back to the CPU on its own if VideoToolbox can't decode it."));
+        "Uses Apple's hardware media engine (VideoToolbox) when supported by the codec: all bit depths for "
+        "SSIMULACRA2, Butteraugli, and CVVDP; 10-bit and 12-bit videos for VMAF, PSNR, SSIM, XPSNR, resolution "
+        "tests, and black-bar detection (8-bit decodes faster on the CPU). Unsupported formats fall back to the CPU "
+        "automatically."));
 #else
     gpu_checkbox->setToolTip(
-        app::tr("Hardware-decodes the reference and the test video. Each is decided separately, and either one falls "
-                "back to the CPU on its own if this GPU can't decode its format."));
+        app::tr("Hardware-decodes both the reference and test video when supported by your GPU. Each video falls "
+                "back to CPU decoding independently if its format isn't supported."));
 #endif
     gpu_checkbox->setChecked(true);
     gpu_vendor_combo = new QComboBox;
@@ -544,12 +540,11 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     vship_build_combo = new QComboBox;
     add_vship_choices(*vship_build_combo, bundled_vship_builds());
     vship_build_combo->setToolTip(app::tr(
-        "Which Vship calculates SSIMULACRA2, Butteraugli and CVVDP on the GPU. GPU, VideoMetricsLab's own build, is "
-        "the fastest and most accurate. Vship Vulkan is stock Vship; Vship HIP (AMD) and Vship CUDA (NVIDIA) are "
-        "stock Vship too, for a GPU whose Vulkan driver has problems, and all three share their saved scores. GPU's "
-        "scores differ slightly and are saved apart: switching shows those saved, or calculates them on the next run. "
-        "If GPU fails, Vship Vulkan calculates them instead. Without a GPU the chosen Vship can use, or if it fails "
-        "too, SSIMULACRA2 and Butteraugli are calculated on the CPU, and CVVDP is not available."));
+        "Selects which GPU backend calculates SSIMULACRA2, Butteraugli, and CVVDP.\n\n"
+        "\"GPU\" uses VideoMetricsLab's built-in Vship-fast engine (fastest and most accurate). Stock Vship Vulkan, "
+        "HIP (AMD), and CUDA (NVIDIA) are compatibility fallbacks if your GPU driver has issues (all three share "
+        "saved scores; Vship-fast scores differ slightly and are saved separately).\n\n"
+        "If GPU fails, it falls back to Stock Vship Vulkan, then CPU (CVVDP requires a GPU)."));
     connect(vship_build_combo, &QComboBox::currentIndexChanged, this,
             [this] { emit field_edited(PanelField::vship_build); });
     form->addRow(app::tr("Vship compute:"), vship_build_combo);
@@ -606,10 +601,10 @@ void OptionsPanel::build_manual_crop(QFormLayout* form) {
     };
     add_row(1, app::tr("Reference"), source_crop_spins, true);
     add_row(2, app::tr("Test video"), test_crop_spins, false);
-    manual_crop_box->setToolTip(app::tr("The lines cut from each edge, as the encoder's crop settings cut them (an "
-                                        "encode made with a crop of 22 lines at the top and bottom: Top 22, Bottom "
-                                        "22 for the reference, nothing for the test video, already cropped). Even "
-                                        "numbers."));
+    manual_crop_box->setToolTip(app::tr("Pixels to crop from each edge (even numbers only), matching encoder crop "
+                                        "settings. For example, if the test video was already cropped by 22 pixels "
+                                        "top and bottom, enter Top 22 and Bottom 22 for Reference, and 0 for Test "
+                                        "video."));
     form->addRow(QString(), manual_crop_box);
     // Call hide() directly before parenting so the widget doesn't flash as a window.
     manual_crop_box->hide();
@@ -733,31 +728,25 @@ namespace {
 QString vmaf_tooltip() {
 #ifdef __APPLE__
     return app::tr(
-        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (MoltenVK on Metal). VMAF "
-        "v1: for a model whose options the GPU code does not support, its banding and color features (CAMBI, SpEED) "
-        "on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's "
-        "to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU "
-        "calculation fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: its features on "
-        "the GPU, its pictures converted on the CPU.");
+        "Runs VMAF v0.6.1, VMAF NEG, VMAF v1, and HDR VMAF on the GPU via Vulkan (MoltenVK on Metal). Unsupported "
+        "VMAF v1 options (CAMBI, SpEED) and HDR VMAF color conversion fall back to the CPU.\n\n"
+        "GPU and CPU scores agree within 0.001 per frame, so saved scores are reused across both. Falls back to CPU "
+        "automatically if GPU execution fails.");
 #else
     return app::tr(
-        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG with "
-        "CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model whose options the GPU code "
-        "does not support, its banding and color features (CAMBI, SpEED) on the CPU. PSNR, SSIM and XPSNR are "
-        "calculated on the CPU either way. The GPU's scores agree with the CPU's to within a thousandth of a point on "
-        "every frame, so a saved score is kept whichever is chosen. If the GPU calculation fails, they are calculated "
-        "on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the "
-        "GPU where it can (else on the CPU).");
+        "Runs VMAF v0.6.1, VMAF NEG, VMAF v1, and HDR VMAF on the GPU via Vulkan (with CUDA fallback for VMAF v0.6.1 "
+        "/ NEG on older NVIDIA GPUs). Unsupported VMAF v1 options (CAMBI, SpEED) and HDR conversions fall back to "
+        "the CPU.\n\n"
+        "GPU and CPU scores agree within 0.001 per frame, so saved scores are reused across both. Falls back to CPU "
+        "automatically if GPU execution fails.");
 #endif
 }
 
 // The tooltip of a metric the Vulkan engine calculates in libvmaf's place; `agreement` says how its scores compare.
 QString engine_tooltip(const QString& agreement) {
-    return app::tr("With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through "
-                   "MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; "
-                   "on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf "
-                   "calculates it on the CPU.") +
-           " " + agreement + " " + app::tr("A saved score is kept whichever is chosen.");
+    return app::tr("GPU runs this metric in VideoMetricsLab's Vulkan engine (MoltenVK on macOS), falling back to "
+                   "CPU if unsupported or on error. CPU runs it in libvmaf.") +
+           " " + agreement + " " + app::tr("Saved scores are reused across both.");
 }
 
 struct RouteTexts {
@@ -767,16 +756,15 @@ struct RouteTexts {
 
 // The label and the tooltip of a GPU/CPU choice.
 RouteTexts route_texts(RouteChoice choice) {
-    const QString exactly = app::tr("Its scores on the GPU are the CPU's exactly.");
-    const QString millionths = app::tr("Its scores on the GPU agree with the CPU's to within a few millionths.");
+    const QString exactly = app::tr("GPU and CPU scores are bit-identical.");
+    const QString millionths = app::tr("GPU and CPU scores agree within a few millionths.");
     switch (choice) {
     case RouteChoice::vmaf: return {app::tr("VMAF compute:"), vmaf_tooltip()};
     case RouteChoice::cambi: return {app::tr("CAMBI compute:"), engine_tooltip(exactly)};
     case RouteChoice::ciede2000: return {app::tr("CIEDE2000 compute:"), engine_tooltip(millionths)};
     case RouteChoice::ms_ssim:
         return {app::tr("MS-SSIM compute:"),
-                engine_tooltip(app::tr("Its scores on the GPU agree with the CPU's to within a few millionths. MS-SSIM "
-                                       "YUV follows this choice too."))};
+                engine_tooltip(app::tr("GPU and CPU scores agree within a few millionths. Also applies to MS-SSIM YUV."))};
     case RouteChoice::structural:
         return {QStringLiteral("3-SSIM / HDR (PU21)"),
                 QStringLiteral("3-SSIM / HDR PSNR / HDR SSIM / HDR MS-SSIM\nGPU (Vulkan) / CPU (SIMD)")};

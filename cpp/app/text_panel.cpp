@@ -26,7 +26,7 @@ TextPanel::TextPanel(const QString& title, QWidget* parent) : PopupPanel(parent)
     auto* heading = title_label(title);
     head->addWidget(heading, 1);
     copy_ = new QPushButton(app::tr("Copy"));
-    copy_->setToolTip(app::tr("Copy all of it"));
+    copy_->setToolTip(app::tr("Copy all text to the clipboard"));
     head->addWidget(copy_);
     layout->addLayout(head);
     text_ = new QLabel;

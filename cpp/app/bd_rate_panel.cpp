@@ -315,7 +315,8 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
     row->addWidget(group_label);
     group_combo = new QComboBox;
     group_label->setBuddy(group_combo);  // Accessible label for screen readers
-    group_combo->setToolTip(app::tr("A mean and median for each value of this column of the anchor's CSV files."));
+    group_combo->setToolTip(app::tr("Computes a separate mean and median for each unique value in this column of the "
+                                    "anchor CSV files."));
     connect(group_combo, &QComboBox::currentIndexChanged, this, [this] { recalculate(); });
     row->addWidget(group_combo);
     warnings_button = new QPushButton;

@@ -179,8 +179,8 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     top->addWidget(status_, 1);
     wanted_button_ = new QPushButton;
     wanted_button_->setText(app::tr("Wanted metrics"));
-    wanted_button_->setToolTip(app::tr("The metrics the Report Card's Missing column is against. At first, the "
-                                       "metrics Settings calculate for a new video."));
+    wanted_button_->setToolTip(app::tr("Metrics checked by the Report Card's Missing column. Defaults to the metrics "
+                                       "enabled for new videos in Settings."));
     wanted_button_->setMenu(new StayOpenMenu(wanted_button_));
     top->addWidget(wanted_button_);
     outer->addLayout(top);
@@ -198,8 +198,8 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     summary_->setObjectName(QStringLiteral("savedAuditSummary"));
     summary_->setWordWrap(true);
     outer->addWidget(summary_);
-    auto* note = new QLabel(app::tr("Times are estimates from this PC's past runs with its CPU and GPU as they are "
-                                    "now. Unknown: a metric not timed yet with them."));
+    auto* note = new QLabel(app::tr("Times are estimated from past runs on this PC's current CPU and GPU. "
+                                    "\"Unknown\" means a metric hasn't been timed on this hardware yet."));
     note->setWordWrap(true);
     theme::set_role(note, "hint");
     outer->addWidget(note);

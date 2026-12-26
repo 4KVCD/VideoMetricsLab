@@ -475,8 +475,8 @@ void FrameComparePanel::add_video_row(QBoxLayout* root) {
     for (const double factor : zoom_steps) {
         zoom_combo->addItem(percent_text(factor), factor);
     }
-    zoom_combo->setToolTip(app::tr("Fit to window, or a zoom you choose: at 100% one pixel of the video is one pixel "
-                                   "of the screen. Drag a zoomed frame to move it."));
+    zoom_combo->setToolTip(app::tr("Fit to window or pick a zoom level (at 100%, one video pixel equals one screen "
+                                   "pixel). Drag a zoomed frame to pan."));
     connect(zoom_combo, &QComboBox::activated, this, [this](int index) { on_zoom_chosen(index); });
     // Associate each label with its control for screen readers.
     auto* video_label = new QLabel(app::tr("Test video:"));
@@ -545,8 +545,8 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     color_row->addWidget(color_status_label, 1);
     color_row->addWidget(theme::separator());
     advanced_info_button = new QPushButton(app::tr("Advanced info"));
-    advanced_info_button->setToolTip(app::tr("Playback's details: how each video is decoded and shown, and its "
-                                             "sound. Selectable and copyable."));
+    advanced_info_button->setToolTip(app::tr("Shows decoder, display/HDR mode, and audio details for the current "
+                                             "playback (selectable and copyable)."));
     PopupPanel::open_on_press(advanced_info_button, [this] { open_advanced_info(); });
     color_row->addWidget(advanced_info_button);
     // Quick-save button for exporting the current reference + test frame pair as PNGs (issue #224).
@@ -557,8 +557,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     save_still_button->describe = [] {
         return quick_save_tooltip(app::tr("this frame pair as PNG: the reference's frame and the test video's"), {}) +
                QStringLiteral("\n") +
-               app::tr("Cropped and scaled as they are compared, HDR mapped to SDR, decoded as Video Compare's still "
-                       "frames are.");
+               app::tr("Cropped and scaled to match metric comparison, with HDR tone-mapped to SDR.");
     };
     save_still_button->save = [this] { save_still(shown_still(StillSize::compared), host_.export_folder()); };
     save_still_button->save_as = [this](QMenu& menu) {
@@ -573,8 +572,8 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                 [save_in_a_folder] { save_in_a_folder(StillSize::compared); });
         // Save each frame at its own native resolution (cropped for black bars, not scaled to match).
         QAction* native = menu.addAction(app::tr("Frame pair at native resolution..."));
-        native->setToolTip(app::tr("Each frame at its video's own size, its black bars cropped as compared, not "
-                                   "scaled to the other's."));
+        native->setToolTip(app::tr("Saves each frame at its native resolution (with black bars cropped as compared, "
+                                   "without scaling one video to the other)."));
         connect(native, &QAction::triggered, this, [save_in_a_folder] { save_in_a_folder(StillSize::native); });
         connect(menu.addAction(app::tr("Frame pairs at times...")), &QAction::triggered, this, [this] {
             StillsAtTimesDialog dialog(*this, host_);

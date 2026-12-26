@@ -364,12 +364,12 @@ QWidget* WorstFramesTab::build_conditions() {
     profile_name_ = new InPlaceName(profile_combo_);
     profile_row->addWidget(profile_name_);
     preset_button_ = new QPushButton(app::tr("From preset"));
-    preset_button_->setToolTip(app::tr("Loads a starting point for a kind of video into these conditions, "
-                                       "replacing them, to adjust as needed. Save to profile keeps them."));
+    preset_button_->setToolTip(app::tr("Replaces the current conditions with a built-in preset for a specific video "
+                                       "type. Click Save to profile to keep them."));
     preset_button_->setMenu(new QMenu(preset_button_));
     profile_row->addWidget(preset_button_);
     save_button_ = new QPushButton(app::tr("Save to profile"));
-    save_button_->setToolTip(app::tr("Keeps these conditions and options in the profile picked, in Settings > Weak "
+    save_button_->setToolTip(app::tr("Saves these conditions and options to the selected profile in Settings > Weak "
                                      "segments."));
     connect(save_button_, &QPushButton::clicked, this, [this] {
         saved_ = rules_to_save();

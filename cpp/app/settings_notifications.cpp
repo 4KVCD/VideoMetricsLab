@@ -57,13 +57,12 @@ QPlainTextEdit* template_editor(const std::string& text, int lines) {
 // Tooltip text describing available template placeholder fields.
 QString fields_help() {
     return app::tr(
-        "Fields are filled in when the message is sent. In the title and the message: {outcome} how the run ended, "
-        "{duration} how long it took, {reference} the reference's file name, {finished} when it ended, {app} "
-        "VideoMetricsLab and its version, {video_count}, {scored_count} and {failed_count}, and {videos}: each test "
-        "video's line, one after another. In a test video's line: {name} its file name, {status} how it ended, "
-        "{frames} the frames compared, {scores} each metric's mean, {scores.min} (or another statistic) each "
-        "metric's, and a metric's own: {vmaf}, {vmaf.min}, {ssimulacra2.worst_1}... A metric the video has no score "
-        "for shows a dash. Leave a line empty to leave it out.");
+        "Placeholders are filled in when the notification is sent.\n\n"
+        "Title & message: {outcome}, {duration}, {reference}, {finished}, {app}, {video_count}, {scored_count}, "
+        "{failed_count}, and {videos} (one line per test video).\n\n"
+        "Per-video line: {name}, {status}, {frames}, {scores} (all means), {scores.min} (or any stat), or specific "
+        "metrics like {vmaf}, {vmaf.min}, {ssimulacra2.worst_1}. Missing metrics show a dash. Leave a line blank to "
+        "omit it.");
 }
 
 }  // namespace
@@ -224,9 +223,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     discord_webhook = secret_edit(settings_.discord_webhook);
     discord_mention = new QLineEdit(text_of(settings_.discord_mention));
     discord_mention->setPlaceholderText(app::tr("No one"));
-    discord_mention->setToolTip(app::tr("Whom the message mentions, so that they get a push: <@&role ID> for a "
-                                        "role, <@user ID> for a person (Discord's Developer Mode shows IDs: "
-                                        "right-click, Copy ID), @here or @everyone. Leave it empty for no one."));
+    discord_mention->setToolTip(app::tr("Who to ping in the notification: <@&role_ID> for a role, <@user_ID> for a "
+                                        "user (enable Discord Developer Mode and right-click > Copy ID), @here, or "
+                                        "@everyone. Leave blank for no ping."));
     connect(discord_mention, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     discord_mention_when = new QComboBox;
     discord_mention_when->addItem(app::tr("When a run has failures or is canceled"), "problems");
@@ -240,8 +239,8 @@ QGroupBox* SettingsPanel::build_services_box() {
          {app::tr("Mention:"), discord_mention},
          {app::tr("Mention them:"), discord_mention_when},
          {QString(), discord_silent}},
-        hint(app::tr("Make a webhook in the channel's settings, Integrations > Webhooks, and copy its URL. Each test "
-                "video is a field of its own when the message lists them.")));
+        hint(app::tr("Create a webhook in channel settings under Integrations > Webhooks and paste its URL. "
+                "Each test video is formatted as its own embed field.")));
 
     // Gotify
     gotify_url = new QLineEdit(text_of(settings_.gotify_url));
@@ -256,16 +255,16 @@ QGroupBox* SettingsPanel::build_services_box() {
         {{app::tr("Server:"), gotify_url},
          {app::tr("Application token:"), gotify_token},
          {app::tr("Priority:"), gotify_priority}},
-        hint(app::tr("Your Gotify server's address, and the token of an application made in its Apps tab. An http:// "
-                "address sends the token unencrypted: use it only on your own network.")));
+        hint(app::tr("Enter your Gotify server URL and an application token from its Apps tab. "
+                "Plain http:// sends tokens unencrypted—use it only on a trusted local network.")));
 
     // ntfy
     ntfy_url = new QLineEdit(text_of(settings_.ntfy_url));
     ntfy_url->setPlaceholderText("https://ntfy.sh");
     connect(ntfy_url, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     ntfy_topic = secret_edit(settings_.ntfy_topic);
-    ntfy_topic->setToolTip(app::tr("Anyone who knows a topic's name on a public server can read its messages: "
-                                   "choose one that can't be guessed. Letters, digits, - and _, up to 64."));
+    ntfy_topic->setToolTip(app::tr("Anyone who knows a topic name on a public server can read its messages, so "
+                                   "choose a hard-to-guess name (up to 64 letters, digits, - or _)."));
     ntfy_token = secret_edit(settings_.ntfy_token);
     if (secret_of(settings_.ntfy_token)) {  // Preserve unreadable-secret placeholder if decryption failed
         ntfy_token->setPlaceholderText(app::tr("Only for a topic that needs one"));
@@ -325,9 +324,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     QWidget* webhook = service_page(
         "Webhook", webhook_enabled, &Settings::webhook_enabled,
         {{app::tr("URL:"), webhook_url}, {app::tr("Header:"), webhook_header}},
-        hint(app::tr("Any address that takes a POST (Home Assistant, n8n, a script): it gets the run as JSON, with the "
-                "message and each test video's statistics. An http:// address sends it unencrypted: use it only on "
-                "your own network.")));
+        hint(app::tr("Any URL that accepts HTTP POST (such as Home Assistant, n8n, or a custom script) receives the "
+                "run summary and per-video stats as JSON. Plain http:// is unencrypted—use it only on a trusted "
+                "local network.")));
 
     // Map each service name to its stacked page widget and enable checkbox.
     const std::map<std::string_view, std::pair<QWidget*, QCheckBox*>> controls{

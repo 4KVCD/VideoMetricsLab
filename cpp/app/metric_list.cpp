@@ -105,14 +105,13 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
         theme::style(count_, "color: {muted};");
         head->addWidget(count_);
         layout->addLayout(head);
-        layout->addWidget(muted_line(app::tr("A metric ticked here is shown as a column; each row calculates the "
-                                             "metrics shown that are ticked in its own cells. Hover one for what it "
-                                             "measures.")));
+        layout->addWidget(muted_line(app::tr("Checked metrics appear as table columns; each video row scores the "
+                                             "metrics checked in its cells. Hover any metric to see what it measures.")));
         for (const MetricSection section : sections) {
             layout->addWidget(build_section(section));
         }
     } else {
-        layout->addWidget(muted_line(app::tr("What new videos start with ticked. Hover one for what it measures.")));
+        layout->addWidget(muted_line(app::tr("Metrics checked by default for newly added videos. Hover any metric to see what it measures.")));
         auto* columns = new QHBoxLayout;
         columns->setSpacing(24);
         for (const MetricSection section : sections) {
@@ -164,7 +163,7 @@ QWidget* MetricList::build_section(MetricSection section) {
         fold_->setAutoRaise(true);
         fold_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         fold_->setFont(bold);
-        fold_->setToolTip(app::tr("Show or fold away the specialized metrics."));
+        fold_->setToolTip(app::tr("Show or hide specialized metrics."));
         connect(fold_, &QToolButton::clicked, this, [this] { set_specialized_open(!specialized_open()); });
         head->addWidget(fold_);
     } else {
@@ -223,11 +222,9 @@ QWidget* MetricList::build_section(MetricSection section) {
             // Toggle for showing individual Y/U/V plane columns alongside YUV metrics.
             planes_box_ = new QCheckBox(app::tr("Y, U and V of the YUV metrics"));
             planes_box_->setToolTip(app::tr(
-                "A column for each of the Y, U and V planes beside PSNR YUV avg. dB, SSIM YUV, MS-SSIM YUV, PSNR-HVS-M "
-                "and "
-                "VMAF YUV, "
-                "calculated and saved with them at no extra cost, shown or not. Videos scored before version 2.7 while "
-                "this was off need Calculate again to fill them."));
+                "Shows separate Y, U, and V columns alongside PSNR YUV avg. dB, SSIM YUV, MS-SSIM YUV, PSNR-HVS-M, "
+                "and VMAF YUV at no extra computation cost. Videos scored before v2.7 need recalculation to populate "
+                "these columns."));
             connect(planes_box_, &QCheckBox::toggled, this, [this](bool shown) { emit planes_toggled(shown); });
             grid->addWidget(planes_box_, row, 0, 1, 2, Qt::AlignBottom);
             grid->setRowMinimumHeight(row, planes_box_->sizeHint().height() + 6);

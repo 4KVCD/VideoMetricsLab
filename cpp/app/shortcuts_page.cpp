@@ -61,7 +61,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     top_row->addWidget(search_, 1);
     auto* reset = new QPushButton(app::tr("Reset all"));
     reset->setObjectName(QStringLiteral("resetAllShortcuts"));
-    reset->setToolTip(app::tr("Every key and mouse action back to its default."));
+    reset->setToolTip(app::tr("Resets all keyboard and mouse shortcuts to their defaults."));
     connect(reset, &QPushButton::clicked, this, [this] { reset_all(); });
     top_row->addWidget(reset);
     layout->addLayout(top_row);
