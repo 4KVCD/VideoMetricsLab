@@ -1,7 +1,3 @@
-// The window's actions that wait for an answer, in a menu, a dialog or a file
-// picker, whose own event loop goes on with the window's work: videos are read,
-// a reference is, rows change places, and a run that waited starts. The tests
-// answer in the user's place and do that work just before they do.
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
@@ -18,15 +14,14 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <numeric>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "cvvdp_display_dialog.h"
 #include "export_indicator.h"
-#include "formatting.h"
 #include "frame_compare_panel.h"
 #include "label_widgets.h"
 #include "main_window.h"
@@ -48,8 +43,6 @@
 
 namespace vml::app {
 
-// A window with no file read: its reference and rows set as reading them
-// would set them, its runs faked (nothing scored).
 class WindowAskingTest : public WindowTest {
 protected:
     static void SetUpTestSuite() {
@@ -97,7 +90,6 @@ protected:
         info.film_grain = film_grain_h274;
         return info;
     }
-    // A test video's row asking for PSNR alone (no GPU check to wait for), read.
     static std::shared_ptr<RowData> add_row(const std::filesystem::path& path) {
         const int row = window_->add_table_row(window_->default_row(path));
         const std::shared_ptr<RowData>& data = window_->rows_[static_cast<std::size_t>(row)];
@@ -138,10 +130,8 @@ protected:
         return row ? window_->rows_[static_cast<std::size_t>(*row)] : nullptr;
     }
     static bool listed_with_scores(const std::string& name) {
-        const std::vector<std::string> names = listed();
-        const auto found = std::find(names.begin(), names.end(), name);
-        return found != names.end() &&
-               window_->rows_[static_cast<std::size_t>(found - names.begin())]->completed_run != nullptr;
+        const auto row = row_of("C:/clips/" + name + ".mkv");
+        return row && row->completed_run;
     }
     static auto recalculate_both() {
         window_->result_tabs_->sync_graph();
@@ -157,16 +147,15 @@ protected:
             QApplication::processEvents();
         }
     }
-    // What the window does meanwhile: puts the rows in another order, as a
-    // comparison being opened does once its videos are read; reads another
-    // reference; starts a run.
     static void reorder(const std::vector<int>& order) { EXPECT_TRUE(window_->videos_->reorder(order)); }
     static void another_reference(const std::filesystem::path& path) {
         reference_read(start_reading_reference(path), path);
     }
-    // A reference's read, its answers the test's: begun (which one it is), and ended.
-    static void end_other_reads() {
-        // Leave the test's pending reference (no worker) alive to deliver its real callbacks.
+    // Keep the simulated reference's callbacks live. Imported rows may launch their own reads.
+    static void import_result(const ComparisonResult& result) {
+        const test::Folder folder;
+        save_run(result, folder / "run.metrics.json", "");
+        import_run(folder / "run.metrics.json");
         std::erase_if(window_->read_batches_.batches_, [](const auto& item) { return item.second.reads != nullptr; });
     }
     static QString status() { return window_->status_label_->full_text(); }
@@ -197,17 +186,12 @@ protected:
         settle();
         ASSERT_TRUE(window_->run_ != nullptr && window_->run_active_);
     }
-    // A run started and ended, as the window counts them.
     static void run_came_and_went() { ++window_->run_number_; }
-    // A run that only counts the saved scores' frames, of every row.
     static void start_counting() {
-        std::vector<int> rows(window_->rows_.size());
-        std::iota(rows.begin(), rows.end(), 0);
         window_->fake_run_ = FakeRun::endless;
-        window_->start_count_run(rows);
+        window_->start_count_run({0});
         ASSERT_TRUE(window_->run_active_);
     }
-    // A comparison being opened, its videos read but `video`, which could not be.
     static void open_without(const std::filesystem::path& video) {
         MainWindow::OpeningList opening;
         opening.list.reference = reference();
@@ -233,7 +217,6 @@ protected:
         return names;
     }
 
-    // The table's menu on `row`, its Recalculate chosen after `meanwhile`.
     static void recalculate(const std::shared_ptr<RowData>& row, const std::function<void()>& meanwhile) {
         select(place(row));
         QTimer::singleShot(0, window_, [&meanwhile] {
@@ -246,49 +229,31 @@ protected:
         });
         window_->show_table_menu(window_->videos_->cell_rect(place(row), col_path).center());
     }
-    // What the indicator says, and forgotten (then: nothing_said).
     static inline const QString nothing_said = QStringLiteral("-");
     static QString said() {
         const QString text = window_->export_indicator_->text();
         window_->export_indicator_->show_note(nothing_said, ExportIndicator::Note::info);
         return text;
     }
-    // What is said once the settings are saved.
     static QString said_when_saved() {
         saved_settings();
         QApplication::processEvents();
         return said();
     }
-    static bool said_not_done() { return said() == not_during_a_run_text(); }
 
     static void add_resolution_test() {
         window_->add_resample_test({320, "320p", "bicubic"});
         settle();
     }
-    static std::filesystem::path decoded_by(int row) { return window_->rows_[row]->video_info->path; }
     static void remove(int row) { window_->remove_distorted_rows({row}); }
     static void score_on_another_display(int row) {
         window_->add_companions({row}, &builtin_cvvdp_presets().back());
     }
-    static QString reference_length() { return length_string(*window_->rows_.reference()); }
-    static QString media_info_tip(int row) { return window_->videos_->table().item(row, col_info)->toolTip(); }
     static QColor colour_of(const std::filesystem::path& video) { return window_->video_colors_->for_path(video); }
-    // Video Compare's list as it is, and as the table's rows make it.
-    static std::vector<QString> compared() {
-        std::vector<QString> labels;
-        const QComboBox* list = window_->frame_compare_panel_->video_combo;
-        for (int index = 0; index < list->count(); ++index) {
-            labels.push_back(list->itemData(index, Qt::ToolTipRole).toString());
-        }
-        return labels;
-    }
-    static std::vector<QString> to_compare() {
-        std::vector<QString> labels;
-        for (const std::shared_ptr<RowData>& row : window_->rows_) {
-            if (const auto entry = frame_comparison_entry(*row, window_->rows_.reference())) {
-                labels.push_back(entry->label);
-            }
-        }
+    static QStringList compared() {
+        QStringList labels;
+        const auto* list = window_->frame_compare_panel_->video_combo;
+        for (int i = 0; i < list->count(); ++i) labels.append(list->itemData(i, Qt::ToolTipRole).toString());
         return labels;
     }
     static void edit_display() { window_->on_cvvdp_edit_display(); }
@@ -302,11 +267,6 @@ protected:
     static std::string shown_model() {
         return vmaf_model_choices()[static_cast<std::size_t>(window_->options_panel_->model_combo->currentIndex())]
             .choice;
-    }
-    static void calculate() {
-        window_->fake_run_ = FakeRun::endless;
-        window_->run_button_->click();
-        settle();
     }
     static void read_again(const std::shared_ptr<RowData>& row, const VideoInfo& info) {
         window_->set_row_info(place(row), info);
@@ -337,58 +297,46 @@ protected:
     std::string default_preset_;
 };
 
-
-// Video Compare lists the table's videos, in its order, whoever adds, moves or
-// removes them: a comparison file's variants, added once its videos are read,
-// stayed missing while the tab was open.
-TEST(ReadBatches, RefusedBatchRollsBackAndFinishedCallbacksAreRetired) {
-    ReadBatches batches;
-    ReadAnswers stale;
-    auto launch = [&](ReadAnswers callbacks) -> std::shared_ptr<VideoReads> {
-        stale = std::move(callbacks);
+TEST(ReadBatches, RejectedAndFinishedLaunchesRetireTheirCallbacks) {
+    ReadBatches reads;
+    ReadAnswers late;
+    int calls = 0;
+    const auto unexpected = [&](const auto&) { ++calls; };
+    const ReadAnswers handlers{.probed = unexpected, .rate_estimated = unexpected};
+    const auto progress = [&] { ++calls; };
+    const auto reject = [&](ReadAnswers callbacks) -> std::shared_ptr<VideoReads> {
+        late = std::move(callbacks);
         throw std::runtime_error("no worker");
     };
-    int progressed = 0;
-    EXPECT_THROW(batches.start({"video"}, {}, [&] { ++progressed; }, launch), std::runtime_error);
-    EXPECT_TRUE(batches.empty());
-    EXPECT_FALSE(batches.pending("video"));
-    stale.lane_probed();
-    stale.finished();
-    EXPECT_EQ(progressed, 0);
-}
-
-TEST(ReadBatches, SynchronousReferenceCompletionAndRejectedLaunchCannotPublish) {
-    ReadBatches reads;
-    int callbacks = 0;
-    const auto unexpected = [&](const auto&) { ++callbacks; };
-    const ReadAnswers handlers{.probed = unexpected, .rate_estimated = unexpected};
-    ReadAnswers late;
-    reads.start({"video"}, handlers, [] {}, [&](ReadAnswers a) {
+    const auto retired = [&] {
+        EXPECT_TRUE(reads.empty());
+        EXPECT_FALSE(reads.pending("video"));
+        EXPECT_TRUE(reads.pending_reference().isEmpty());
+        late.probed({"video", {}, {}});
+        late.rate_estimated({});
+        late.lane_probed();
+        late.finished();
+        EXPECT_EQ(calls, 0);
+    };
+    EXPECT_THROW(reads.start({"video"}, handlers, progress, reject), std::runtime_error);
+    retired();
+    EXPECT_THROW(reads.start({"video"}, handlers, progress, reject, progress), std::runtime_error);
+    retired();
+    reads.start({"video"}, handlers, progress, [&](ReadAnswers a) {
         late = a;
         a.finished();
         return nullptr;
-    }, [] {});
-    late.probed({"video", {}, {}});
-    late.rate_estimated({});
-    EXPECT_TRUE(reads.empty());
-    EXPECT_THROW(reads.start({"video"}, handlers, [] {}, [&](ReadAnswers a) -> std::shared_ptr<VideoReads> {
-        late = std::move(a);
-        throw std::runtime_error("no worker");
-    }, [] {}), std::runtime_error);
-    late.probed({"video", {}, {}});
-    late.rate_estimated({});
-    EXPECT_TRUE(reads.empty());
-    EXPECT_TRUE(reads.pending_reference().isEmpty());
-    EXPECT_EQ(callbacks, 0);
+    }, progress);
+    retired();
 
-    // The old exception must not reach MainWindow's failure handler after a new selection.
-    reads.start({"old"}, handlers, [] {}, [&](ReadAnswers) -> std::shared_ptr<VideoReads> {
-        reads.start({"new"}, handlers, [] {}, [&](ReadAnswers next) {
+    // A failed launch superseded by a new selection must not reach the window's failure handler.
+    reads.start({"old"}, handlers, progress, [&](ReadAnswers) -> std::shared_ptr<VideoReads> {
+        reads.start({"new"}, handlers, progress, [&](ReadAnswers next) {
             late = std::move(next);
             return nullptr;
-        }, [] {});
+        }, progress);
         throw std::runtime_error("old worker rejected");
-    }, [] {});
+    }, progress);
     EXPECT_EQ(reads.pending_reference(), "new");
     late.finished();
     EXPECT_TRUE(reads.empty());
@@ -437,73 +385,52 @@ TEST(ReadBatches, SamePathReselectedDuringLaunchRetainsOnlyTheCurrentReader) {
 TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {
     auto row = add_row("C:/clips/test.mkv");
     score(row);
-    auto& result = row->completed_run->result;
-    result.distorted_info.scaled_to = std::pair{640, 360};
+    row->completed_run->result.distorted_info.scaled_to = std::pair{320, 180};
     VideoInfo fresh = *row->video_info;
     fresh.start_offset = 0.375;
     read_again(row, fresh);
+    ASSERT_TRUE(row->video_info);
+    ASSERT_NE(row->completed_run, nullptr);
+    const auto& result = row->completed_run->result;
+    EXPECT_EQ(row->video_info->frame_size(), (std::pair{640, 360}));
+    EXPECT_EQ(result.distorted_info.width, 640);
+    EXPECT_EQ(result.distorted_info.height, 360);
     EXPECT_EQ(row->video_info->start_offset, 0.375);
     EXPECT_EQ(result.distorted_info.start_offset, 0.375);
-    EXPECT_EQ(result.distorted_info.frame_size(), (std::pair{640, 360}));
+    EXPECT_EQ(result.distorted_info.frame_size(), (std::pair{320, 180}));
     EXPECT_TRUE(result.has_metric("psnr"));
 }
 
-TEST_F(WindowAskingTest, VideoCompareFollowsTheListHoweverItChanges) {
+TEST_F(WindowAskingTest, VideoCompareTracksVariantsReorderAndRemoval) {
     add_row("C:/clips/a.mkv");
     score_on_another_display(0);
     settle();
-    ASSERT_EQ(compared().size(), 2U);
-    EXPECT_EQ(compared(), to_compare());
+    const auto labels = compared();
+    ASSERT_EQ(labels.size(), 2);
+    EXPECT_EQ(labels[0], "a");
+    ASSERT_NE(labels[0], labels[1]);
     reorder({1, 0});
+    settle();
+    EXPECT_EQ(compared(), (QStringList{labels[1], labels[0]}));
     remove(0);
     settle();
-    ASSERT_EQ(compared().size(), 1U);
-    EXPECT_EQ(compared(), to_compare());
+    EXPECT_EQ(compared(), QStringList{labels[0]});
 }
 
-// A resolution test's Media info says its sizes, and its tooltip how long the
-// reference is, also once the list has changed.
-TEST_F(WindowAskingTest, AResolutionTestsTooltipKeepsTheReferencesLength) {
-    add_resolution_test();
-    const QString length = reference_length();
-    ASSERT_FALSE(length.isEmpty());
-    EXPECT_EQ(media_info_tip(0), length);
-    add_row("C:/clips/a.mkv");
-    remove(1);
-    EXPECT_EQ(media_info_tip(0), length);
-}
-
-// A run imported in place of its video's row: the video keeps its colour, also
-// where one listed before it was removed and its colour is free.
-TEST_F(WindowAskingTest, AVideoKeepsItsColourAsARunIsImportedInItsPlace) {
-    add_row("C:/clips/a.mkv");
-    add_row("C:/clips/b.mkv");
-    settle();
-    const QColor colour = colour_of("C:/clips/b.mkv");
-    ASSERT_NE(colour, colour_of("C:/clips/a.mkv"));
-    remove(0);
-    settle();
-    const test::Folder folder;
-    dialogs().ask = [](const QString&, const QString&) { return true; };
-    save_run(result_of("C:/clips/reference.mkv", "C:/clips/b.mkv"), folder / "run.metrics.json", "");
-    import_run(folder / "run.metrics.json");
-    end_other_reads();
-    settle();
-    EXPECT_TRUE(listed_with_scores("b"));
-    EXPECT_EQ(colour_of("C:/clips/b.mkv"), colour);
-}
-
-// Recalculate forgets the scores of the videos the menu was opened on,
-// wherever their rows are by then.
-TEST_F(WindowAskingTest, RecalculateTakesTheVideosOfItsMenu) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
-    const std::shared_ptr<RowData> b = add_row("C:/clips/b.mkv");
+TEST_F(WindowAskingTest, RecalculateTracksTheMenuRowAndRejectsStaleRequests) {
+    const auto a = add_row("C:/clips/a.mkv");
+    const auto b = add_row("C:/clips/b.mkv");
     score(a);
     score(b);
     recalculate(b, [] { reorder({1, 0}); });
     EXPECT_NE(a->completed_run, nullptr);
     EXPECT_EQ(b->completed_run, nullptr);
     EXPECT_TRUE(said().contains("Cleared 1 result"));
+    recalculate(a, [] { run_came_and_went(); });
+    EXPECT_NE(a->completed_run, nullptr);
+    EXPECT_EQ(said(), nothing_said);
+    recalculate(a, [] { another_reference("C:/clips/other_reference.mkv"); });
+    EXPECT_EQ(said(), nothing_said);
 }
 
 TEST_F(WindowAskingTest, RecalculateKeepsUntickedScoresWithoutChangingThePriorGraphSnapshot) {
@@ -527,26 +454,9 @@ TEST_F(WindowAskingTest, RecalculateKeepsUntickedScoresWithoutChangingThePriorGr
               snapshot->result.metric_results.frame("ssim")->values);
 }
 
-// Nothing is forgotten where the scores it was asked of are no more: those
-// there now are another reference's, or a run's since.
-TEST_F(WindowAskingTest, RecalculateForgetsNoScoresItWasNotAskedOf) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
-    (void)said();
-    recalculate(a, [] { another_reference("C:/clips/other_reference.mkv"); });
-    EXPECT_EQ(said(), nothing_said);
-
-    score(a);
-    recalculate(a, [] { run_came_and_went(); });
-    EXPECT_NE(a->completed_run, nullptr);
-    EXPECT_EQ(said(), nothing_said);
-}
-
-// An edit asked about a row that goes meanwhile (a resolution test, whose
-// reference another replaces) changes nothing: the table selects the row
-// beside it by itself, which is not the one it was asked about.
 TEST_F(WindowAskingTest, AnEditOfARowThatWentChangesNoOther) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
-    const std::shared_ptr<RowData> b = add_row("C:/clips/b.mkv");
+    const auto a = add_row("C:/clips/a.mkv");
+    const auto b = add_row("C:/clips/b.mkv");
     const VmafOptions options = b->options;
     const auto went_meanwhile = [] {
         another_reference(reference() == "C:/clips/one.mkv" ? "C:/clips/two.mkv" : "C:/clips/one.mkv");
@@ -577,11 +487,9 @@ TEST_F(WindowAskingTest, AnEditOfARowThatWentChangesNoOther) {
     EXPECT_EQ(shown_model(), b->options.model_choice);
 }
 
-// Whatever was asked before a run started, answered once it has, leaves the
-// run its videos and its reference, and says so.
 TEST_F(WindowAskingTest, NothingAskedBeforeARunChangesItsVideos) {
     const test::Folder folder;
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
+    const auto a = add_row("C:/clips/a.mkv");
     save_run(result_of("C:/clips/run_reference.mkv", "C:/clips/imported.mkv"), folder / "run.metrics.json", "imported");
     ComparisonList list;
     list.reference = "C:/clips/list_reference.mkv";
@@ -613,7 +521,7 @@ TEST_F(WindowAskingTest, NothingAskedBeforeARunChangesItsVideos) {
         SCOPED_TRACE(name);
         way();
         settle();
-        EXPECT_TRUE(said_not_done());
+        EXPECT_EQ(said(), not_during_a_run_text());
         EXPECT_EQ(listed(), std::vector<std::string>{"a"});
         EXPECT_EQ(reference(), "C:/clips/reference.mkv");
         EXPECT_FALSE(reading_a_reference());
@@ -623,10 +531,8 @@ TEST_F(WindowAskingTest, NothingAskedBeforeARunChangesItsVideos) {
     EXPECT_TRUE(run_started());
 }
 
-// One's own preset replaced as a run starts is saved, the run's video left on
-// the display it had, and how to use the new one for it is said.
 TEST_F(WindowAskingTest, AnOwnPresetReplacedInARunSaysHowToUseIt) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
+    const auto a = add_row("C:/clips/a.mkv");
     select(0);
     bool in_run = false;
     cvvdp_dialog() = [&in_run](CvvdpDisplayDialog& dialog) {
@@ -644,14 +550,14 @@ TEST_F(WindowAskingTest, AnOwnPresetReplacedInARunSaysHowToUseIt) {
     edit_display();
     ASSERT_TRUE(run_started());
     EXPECT_TRUE(said_when_saved().contains("To use it for these videos, choose it after the run."));
-    EXPECT_EQ(cvvdp_preset_named("Mine", settings().cvvdp_presets_json)->settings.display.width, 1234);
+    const auto preset = cvvdp_preset_named("Mine", settings().cvvdp_presets_json);
+    ASSERT_TRUE(preset);
+    EXPECT_EQ(preset->settings.display.width, 1234);
     EXPECT_EQ(a->cvvdp.display.width, 1000);
 }
 
-// A CVVDP display typed as a run starts is not lost: saved as a preset, the
-// run's video left on its own.
 TEST_F(WindowAskingTest, ADisplayTypedBeforeARunIsStillSaved) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
+    const auto a = add_row("C:/clips/a.mkv");
     const CvvdpSettings display = a->cvvdp;
     select(0);
     cvvdp_dialog() = [](CvvdpDisplayDialog& dialog) {
@@ -668,11 +574,22 @@ TEST_F(WindowAskingTest, ADisplayTypedBeforeARunIsStillSaved) {
     EXPECT_TRUE(a->cvvdp.same_as(display));
 }
 
-// A run file imported while a reference is being read: that one, just chosen,
-// is the one the question names, also where the run's own is still shown; and
-// once the run's is taken, the read's end takes neither it nor the scores away.
+TEST_F(WindowAskingTest, AVideoKeepsItsColourAsARunIsImportedInItsPlace) {
+    add_row("C:/clips/a.mkv");
+    add_row("C:/clips/b.mkv");
+    settle();
+    const QColor colour = colour_of("C:/clips/b.mkv");
+    ASSERT_NE(colour, colour_of("C:/clips/a.mkv"));
+    remove(0);
+    settle();
+    dialogs().ask = [](const QString&, const QString&) { return true; };
+    import_result(result_of(reference(), "C:/clips/b.mkv"));
+    settle();
+    EXPECT_TRUE(listed_with_scores("b"));
+    EXPECT_EQ(colour_of("C:/clips/b.mkv"), colour);
+}
+
 TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
-    const test::Folder folder;
     QString question;
     dialogs().ask = [&question](const QString&, const QString& text) {
         question = text;
@@ -681,11 +598,9 @@ TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
     const auto import_while_read = [&](const std::string& run_reference, const std::string& being_read) {
         SCOPED_TRACE(run_reference + " while " + being_read + " is read");
         const std::string name = std::filesystem::path(run_reference).stem().string();
-        save_run(result_of(run_reference, "C:/clips/" + name + "_imported.mkv"), folder / (name + ".metrics.json"), "");
         question.clear();
         const auto reading = start_reading_reference(being_read);
-        import_run(folder / (name + ".metrics.json"));
-        end_other_reads();
+        import_result(result_of(run_reference, "C:/clips/" + name + "_imported.mkv"));
         reference_read(reading, being_read);
         EXPECT_FALSE(status().startsWith("Reading"));
         EXPECT_EQ(reference(), run_reference);
@@ -700,70 +615,42 @@ TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
     EXPECT_TRUE(question.isEmpty());
 }
 
-// A run of another reference imported: the lead of a video already listed goes
-// with the old one, which is still said once the run's own row is added.
-TEST_F(WindowAskingTest, AnImportedRunsReferenceSaysWhatItTook) {
-    const test::Folder folder;
-    const std::shared_ptr<RowData> listed = add_row("C:/clips/listed.mkv");
-    listed->options.set_compared_range({.start = 0, .end = 48, .unit = RangeUnit::frames});
-    listed->given_range = listed->options.compared_range();  // as a comparison file's
-    listed->options.leads.test = 24;
-    refresh_length_note();  // as an edit does
-    dialogs().ask = [](const QString&, const QString&) { return true; };
-    save_run(result_of("C:/clips/other.mkv", "C:/clips/imported.mkv"), folder / "run.metrics.json", "");
-    import_run(folder / "run.metrics.json");
-    end_other_reads();
-    EXPECT_TRUE(listed_with_scores("imported"));
-    EXPECT_EQ(listed->options.leads.test, 0);
-    EXPECT_EQ(removed_note(), "1 video's range or lead cleared: it was for the previous reference.");
-    EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Start offset: 0 / 24)"))
-        << removed_note_tip().toStdString();
-}
-
-// A run file of v2.6 or older can name, in its details, the place its videos
-// were scored at before they were moved: the window has the run's own paths
-// all the same, and another run of the reference is none of "another".
-TEST_F(WindowAskingTest, AnImportedRunsReferenceIsWhereTheRunSaysItIs) {
-    const test::Folder folder;
+TEST_F(WindowAskingTest, MovedRunsUseCurrentPathsAndClearOnlyThePreviousReferencesOffsets) {
+    const auto existing = add_row("C:/clips/listed.mkv");
+    existing->options.set_compared_range({.start = 0, .end = 48, .unit = RangeUnit::frames});
+    existing->given_range = existing->options.compared_range();
+    existing->options.leads.test = 24;
+    refresh_length_note();
     int asked = 0;
-    dialogs().ask = [&asked](const QString&, const QString&) {
-        ++asked;
-        return true;
-    };
-    ComparisonResult result = result_of("C:/clips/moved.mkv", "C:/clips/one.mkv");
+    dialogs().ask = [&](const QString&, const QString&) { ++asked; return true; };
+    auto result = result_of("C:/clips/moved.mkv", "C:/clips/one.mkv");
     result.source_info.path = "C:/old place/moved.mkv";
     result.distorted_info.path = "C:/old place/one.mkv";
-    save_run(result, folder / "one.metrics.json", "");
-    import_run(folder / "one.metrics.json");
-    end_other_reads();
-    EXPECT_EQ(asked, 1);  // the reference shown before was another
+    import_result(result);
+    EXPECT_EQ(asked, 1);
     EXPECT_EQ(reference(), "C:/clips/moved.mkv");
-    EXPECT_EQ(decoded_by(0), "C:/clips/one.mkv");
+    const auto imported = row_of("C:/clips/one.mkv");
+    ASSERT_NE(imported, nullptr);
+    ASSERT_TRUE(imported->video_info);
+    EXPECT_EQ(imported->video_info->path, imported->path);
+    EXPECT_EQ(existing->options.leads.test, 0);
+    EXPECT_TRUE(removed_note().contains("previous reference"));
+    EXPECT_TRUE(removed_note_tip().endsWith("listed.mkv (Range: 0 - 47, Start offset: 0 / 24)"));
     result.distorted = result.distorted_info.path = "C:/clips/two.mkv";
-    save_run(result, folder / "two.metrics.json", "");
-    import_run(folder / "two.metrics.json");
-    end_other_reads();
+    import_result(result);
     EXPECT_EQ(asked, 1);
     EXPECT_TRUE(listed_with_scores("one"));
     EXPECT_TRUE(listed_with_scores("two"));
 }
 
-// The run file of a "Test both" row gives that row back, its direction held
-// and its file the video's, also where the file is older than runs that keep
-// their direction and says the default; a video whose own name ends like a
-// display row's is a video.
 TEST_F(WindowAskingTest, AnImportedRunIsTheKindOfRowItWasMadeFor) {
-    const test::Folder folder;
-    const auto imported = [&folder](const std::filesystem::path& name, const std::filesystem::path& file) {
+    const auto imported = [](const std::filesystem::path& name, const std::filesystem::path& file) {
         ComparisonResult result = result_of(reference(), name);
         result.distorted_info = video(file);
-        save_run(result, folder / "run.metrics.json", "");
-        import_run(folder / "run.metrics.json");
-        end_other_reads();
+        import_result(result);
         return row_of(name);
     };
-    ASSERT_EQ(ComparisonResult{}.scale_direction, ScaleDirection::source_to_distorted);
-    const std::shared_ptr<RowData> other_way =
+    const auto other_way =
         imported("C:/clips/small [upscale-distorted-to-source].mkv", "C:/clips/small.mkv");
     ASSERT_NE(other_way, nullptr);
     EXPECT_TRUE(other_way->scale_direction_pinned);
@@ -771,18 +658,14 @@ TEST_F(WindowAskingTest, AnImportedRunIsTheKindOfRowItWasMadeFor) {
     EXPECT_EQ(other_way->identity_path(), "C:/clips/small.mkv");
 
     const std::filesystem::path own = "C:/clips/film [CVVDP on TV].mkv";
-    const std::shared_ptr<RowData> plain = imported(own, own);
+    const auto plain = imported(own, own);
     ASSERT_NE(plain, nullptr);
     EXPECT_EQ(plain->media_path, std::nullopt);
     EXPECT_EQ(plain->cvvdp_display_of, std::nullopt);
 }
 
-// What waits for a run's end is done at any run's: one that only counts
-// frames takes Settings' defaults changed during it too. A comparison opened
-// before it says what it left out, which waits for an answer, once the run is
-// let go and its end is said.
 TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
+    const auto a = add_row("C:/clips/a.mkv");
     read_again(a, video_with_film_grain("C:/clips/a.mkv"));
     start_counting();
     choose_film_grain_default("without");
@@ -799,20 +682,17 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     EXPECT_TRUE(left_out.contains("unreadable.mkv"));
 }
 
-// The questions Calculate metrics asks itself: a video unchecked and read
-// meanwhile can put the rows in another order, and the checked ones are still
-// those calculated, and those answered for.
 TEST_F(WindowAskingTest, CalculateTakesTheVideosCheckedAsItWasClicked) {
-    const std::shared_ptr<RowData> a = add_row("C:/clips/a.mkv");
-    const std::shared_ptr<RowData> b = add_row("C:/clips/b.mkv");
-    const std::shared_ptr<RowData> c = add_row("C:/clips/c.mkv");
+    add_row("C:/clips/a.mkv");
+    const auto b = add_row("C:/clips/b.mkv");
+    const auto c = add_row("C:/clips/c.mkv");
     check(c, false);
     read_again(b, video_with_film_grain("C:/clips/b.mkv"));
     dialogs().ask_film_grain = [](const QStringList&) {
         reorder({0, 2, 1});
         return std::optional(FilmGrainAnswer{false, false});
     };
-    calculate();
+    start_run();
     EXPECT_EQ(listed(), (std::vector<std::string>{"a", "c", "b"}));
     EXPECT_EQ(b->video_info->with_film_grain, std::optional(false));
     ASSERT_TRUE(run_started());

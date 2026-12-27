@@ -8,7 +8,7 @@
 #include "test_scopes.h"
 
 #include <cstddef>
-#include <optional>
+#include <filesystem>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -19,15 +19,35 @@
 namespace vml {
 namespace {
 
-TEST(RunJson, ExactWorkerColumnsRequireOneMatchingOrdinaryColumn) {
-    const test::Folder folder;
+void check_gpu_columns(const test::Folder& folder) {
+    const auto path = folder / "scores.bin";
+    std::ofstream file(path, std::ios::binary);
+    const std::map<std::string, std::vector<float>> scores{{"a", {1.f}}};
+    EXPECT_THROW(ScorePayload::write_gpu(file, {7}, {"a"}, scores, {{"a", {}}}), std::runtime_error);
+    EXPECT_THROW(ScorePayload::write_gpu(file, {7}, {"a"}, scores, {{"b", {1.0}}}), std::runtime_error);
+    EXPECT_THROW(ScorePayload::write_gpu(file, {7}, {"b"}, scores, {}), std::runtime_error);
+    EXPECT_EQ(file.tellp(), std::streampos(0));
+    const auto names = ScorePayload::write_gpu(file, {7}, {"a"}, scores, {{"a", {1.0000000001}}});
+    EXPECT_FALSE(file.is_open());
+    {
+        std::ifstream read(path, std::ios::binary);
+        ScorePayload(read).gpu(1, {"a"}, names);
+        std::vector<int> frames;
+        std::vector<float> rounded;
+        std::vector<double> exact;
+        ScorePayload::read(read, 1, frames);
+        ScorePayload::read(read, 1, rounded);
+        ScorePayload::read(read, 1, exact);
+        EXPECT_EQ(frames.at(0), 7);
+        EXPECT_EQ(rounded, scores.at("a"));
+        EXPECT_EQ(exact.at(0), 1.0000000001);
+    }
     const auto check = [&](std::size_t bytes, const std::vector<std::string>& keys,
                            const std::vector<std::string>& exact) {
-        folder.write("columns.bin", std::string(bytes, 'x'));
-        std::ifstream file(folder.path() / "columns.bin", std::ios::binary);
-        ScorePayload(file).gpu(1, keys, exact);
+        std::filesystem::resize_file(path, bytes);
+        std::ifstream input(path, std::ios::binary);
+        ScorePayload(input).gpu(1, keys, exact);
     };
-    EXPECT_NO_THROW(check(16, {"a"}, {"a"}));
     EXPECT_THROW(check(15, {"a"}, {"a"}), std::runtime_error);
     EXPECT_THROW(check(17, {"a"}, {"a"}), std::runtime_error);
     EXPECT_THROW(check(16, {"a"}, {"b"}), std::runtime_error);
@@ -35,35 +55,49 @@ TEST(RunJson, ExactWorkerColumnsRequireOneMatchingOrdinaryColumn) {
     EXPECT_THROW(check(12, {"a", "a"}, {}), std::runtime_error);
 }
 
-TEST(RunJson, WorkerCannotSilentlyDropExactScores) {
+TEST(RunJson, WorkerScoresPreservePrecisionAndRejectDamagedPayloads) {
     const test::Folder folder;
-    const auto path = folder.path() / "complete.bin";
-    std::ofstream file(path, std::ios::binary);
-    const std::map<std::string, std::vector<float>> scores{{"a", {1.f}}};
-    EXPECT_THROW(ScorePayload::write_gpu(file, {0}, {"a"}, scores, {{"a", {}}}), std::runtime_error);
-    EXPECT_THROW(ScorePayload::write_gpu(file, {0}, {"a"}, scores, {{"b", {1.0}}}), std::runtime_error);
-    EXPECT_EQ(file.tellp(), std::streampos(0));
-    const auto names = ScorePayload::write_gpu(file, {0}, {"a"}, scores, {{"a", {1.0000000001}}});
-    EXPECT_FALSE(file.is_open());
-    std::ifstream read(path, std::ios::binary);
-    ScorePayload(read).gpu(1, {"a"}, names);
-    std::vector<int> frames;
-    std::vector<float> rounded;
-    std::vector<double> exact;
-    ScorePayload::read(read, 1, frames);
-    ScorePayload::read(read, 1, rounded);
-    ScorePayload::read(read, 1, exact);
-    EXPECT_DOUBLE_EQ(exact.at(0), 1.0000000001);
-}
+    check_gpu_columns(folder);
+    DirectTaskOutput output;
+    const FrameMetricResult frame{"ssimulacra2", {0, 7}, {0.0, 7.0 / 24}, {92.5f, 81.f}, {}};
+    const SequenceMetricResult sequence{"cvvdp", 8.0000000001, {"Vship", "1", "gpu", "v2", {}}, {0}, {0.0}, {8.f}};
+    output.metrics.add(frame);
+    output.metrics.add(sequence);
+    output.compared_frame_count = 8;
+    output.source_crop = CropBox{640, 360, 4, 6};
+    output.failures = {{"butteraugli", "unsupported"}};
+    const auto metadata = direct_output_json(output, folder.path());
+    const auto read = direct_output_from(metadata, folder.path());
+    const auto* frames = read.metrics.frame(frame.key);
+    const auto* timeline = read.metrics.sequence(sequence.key);
+    ASSERT_NE(frames, nullptr);
+    ASSERT_NE(timeline, nullptr);
+    EXPECT_EQ(frames->frame, frame.frame);
+    EXPECT_EQ(frames->time, frame.time);
+    EXPECT_EQ(frames->values, frame.values);
+    EXPECT_EQ(timeline->frame, sequence.frame);
+    EXPECT_EQ(timeline->time, sequence.time);
+    EXPECT_EQ(timeline->values, sequence.values);
+    EXPECT_EQ(timeline->score, sequence.score);
+    EXPECT_EQ(timeline->provenance.compute_backend, "gpu");
+    EXPECT_EQ(read.compared_frame_count, output.compared_frame_count);
+    EXPECT_EQ(read.source_crop, output.source_crop);
+    EXPECT_EQ(read.distorted_crop, output.distorted_crop);
+    EXPECT_EQ(read.failures, output.failures);
 
-TEST(RunJson, RejectsInvalidColumnSizesBeforeReadingMetrics) {
-    const test::Folder folder;
-    folder.write("perceptual.bin", std::string(sizeof(int) + sizeof(float) + sizeof(double), 'x'));
-    for (const nlohmann::json& count : std::vector<nlohmann::json>{-1, 0.5, UINT64_MAX, 1}) {
-        const nlohmann::json column{{"key", "cvvdp"}, {"count", count}, {"sequence", true}};
-        const nlohmann::json input{{"metrics", nlohmann::json::array({column})}};
-        EXPECT_THROW(direct_output_from(input, folder.path()), std::runtime_error);
+    auto invalid = metadata;
+    invalid["metrics"][1]["key"] = frame.key;
+    EXPECT_THROW(direct_output_from(invalid, folder.path()), std::runtime_error);
+    invalid = metadata;
+    for (const auto& count : std::vector<nlohmann::json>{-1, 0.5, UINT64_MAX}) {
+        invalid["metrics"][1]["count"] = count;
+        EXPECT_THROW(direct_output_from(invalid, folder.path()), std::runtime_error) << count;
     }
+    const auto path = folder / "perceptual.bin";
+    const auto bytes = std::filesystem::file_size(path);
+    ASSERT_GT(bytes, 0U);
+    std::filesystem::resize_file(path, bytes - 1);
+    EXPECT_THROW(direct_output_from(metadata, folder.path()), std::runtime_error);
 }
 
 // The fields of each, all named: one added does not compile until it is named here too. Give it a value of its own in
@@ -86,38 +120,31 @@ auto fields_of(const VideoInfo& video) {
 auto fields_of(const VmafOptions& options) {
     const auto& [model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                  scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
-                 range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, devices, crop_mode, manual_source_crop, manual_test_crop, resample_test,
-                 range_seeks, vship_beside, cvvdp_beside, structural_beside, leads, source_lead_near, test_lead_near] = options;
+                 range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, devices, crop_mode, manual_source_crop,
+                 manual_test_crop, resample_test, range_seeks, vship_beside, cvvdp_beside, structural_beside,
+                 leads, source_lead_near, test_lead_near] = options;
     return std::tie(model, model_choice, custom_model_path, n_threads, n_subsample, ssim_step, scale_algorithm,
                     scale_direction, switches, model_choice_v1, model_v1, model_choice_hdr, model_hdr, range_start,
-                    range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, devices, crop_mode, manual_source_crop, manual_test_crop,
-                    resample_test, range_seeks, vship_beside, cvvdp_beside, structural_beside, leads, source_lead_near,
-                    test_lead_near);
+                    range_end, range_unit, gpu_decode, vvc_on_gpu, gpu_vendor, devices, crop_mode, manual_source_crop,
+                    manual_test_crop, resample_test, range_seeks, vship_beside, cvvdp_beside, structural_beside,
+                    leads, source_lead_near, test_lead_near);
 }
 
-// `check` of each field of the two, with its place in fields_of, for a failure to name it by.
-template <class Whole, class Check>
-void for_each_field(const Whole& one, const Whole& other, const Check& check) {
-    const auto left = fields_of(one);
-    const auto right = fields_of(other);
-    [&]<std::size_t... place>(std::index_sequence<place...>) {
-        (check(std::get<place>(left), std::get<place>(right), place), ...);
-    }(std::make_index_sequence<std::tuple_size_v<decltype(left)>>());
-}
-
-// Each field of `changed` has another value than a new one's: one left as it was would come back though not sent.
-template <class Whole>
-void expect_every_field_changed(const Whole& changed) {
-    for_each_field(changed, Whole{}, [](const auto& value, const auto& default_value, std::size_t place) {
-        EXPECT_FALSE(value == default_value) << "still at its default: field " << place << " of fields_of";
-    });
-}
-
-template <class Whole>
-void expect_same_fields(const Whole& came_back, const Whole& told) {
-    for_each_field(came_back, told, [](const auto& value, const auto& wanted, std::size_t place) {
-        EXPECT_TRUE(value == wanted) << "lost on its way: field " << place << " of fields_of";
-    });
+// A default field would appear to survive even if the worker never received it.
+template <class T>
+void check_fields(const T& sent, const T& received, const T& expected) {
+    const T defaults{};
+    const auto original = fields_of(sent);
+    const auto initial = fields_of(defaults);
+    const auto actual = fields_of(received);
+    const auto wanted = fields_of(expected);
+    const auto check = [](const auto& value, const auto& empty, const auto& got, const auto& want, std::size_t index) {
+        EXPECT_FALSE(value == empty) << "unchanged field " << index;
+        EXPECT_TRUE(got == want) << "lost field " << index;
+    };
+    [&]<std::size_t... i>(std::index_sequence<i...>) {
+        (check(std::get<i>(original), std::get<i>(initial), std::get<i>(actual), std::get<i>(wanted), i), ...);
+    }(std::make_index_sequence<std::tuple_size_v<decltype(original)>>());
 }
 
 }  // namespace
@@ -168,7 +195,6 @@ TEST(RunJson, APassIsToldEveryFactOfAVideo) {
     video.file_start_seconds = -0.25;
     video.mastering_display = {{"max_luminance", "4000/1"}};
     video.content_light = {{"max_content", 4000}, {"max_average", 400}};
-    expect_every_field_changed(video);
 
     VideoInfo told = video;
     // For the results and what is shown, made where the run was started:
@@ -180,7 +206,7 @@ TEST(RunJson, APassIsToldEveryFactOfAVideo) {
     told.field_order.clear();  // vml-cli inspect's
     told.has_audio.reset();    // Video Compare's
     told.file_start_seconds.reset();  // Only Video Compare needs the absolute container origin.
-    expect_same_fields(video_from(video_json(video)), told);
+    check_fields(video, video_from(video_json(video)), told);
 }
 
 TEST(RunJson, APassIsToldEveryOption) {
@@ -221,17 +247,16 @@ TEST(RunJson, APassIsToldEveryOption) {
     options.leads = {5, 7};
     options.source_lead_near = 1.5;
     options.test_lead_near = 2.5;
-    expect_every_field_changed(options);
 
     VmafOptions told = options;
     told.range_seeks = {};  // each process proves its own, as it hands the videos to FFmpeg
     told.vship_beside.clear();  // a wish for the run; the pass is told what it became (GpuPlan::vship)
     told.cvvdp_beside = {};
     told.structural_beside.clear();
-    expect_same_fields(options_from(options_json(options)), told);
-    for (const RangeUnit unit : {RangeUnit::milliseconds, RangeUnit::seconds}) {
+    check_fields(options, options_from(options_json(options)), told);
+    for (const auto unit : {RangeUnit::milliseconds, RangeUnit::seconds}) {
         options.range_unit = told.range_unit = unit;
-        expect_same_fields(options_from(options_json(options)), told);
+        EXPECT_EQ(options_from(options_json(options)), told);
     }
 }
 
