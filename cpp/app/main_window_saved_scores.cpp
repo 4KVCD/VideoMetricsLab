@@ -281,7 +281,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
     }
     bitrate_panel_->add_and_analyze(rows_.reference()->path, std::move(files));
     if (unread) {
-        bitrate_panel_->add_files({*unread}, {}, true);
+        bitrate_panel_->add_files({*unread}, true);
     }
     const std::shared_ptr<CompletedRun>& shown = row_data.completed_run;
     graph_panel_->add_run(graph_run_of(shown));

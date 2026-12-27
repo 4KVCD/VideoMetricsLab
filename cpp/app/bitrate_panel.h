@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -113,8 +114,9 @@ public:
     ~BitratePanel() override;
 
     // Adds unique file paths to the table; with `analyze`, queues new or unread files for scanning.
-    void add_files(const std::vector<std::filesystem::path>& paths,
-                   std::map<std::filesystem::path, VideoInfo> infos = {}, bool analyze = false);
+    void add_files(const std::vector<std::filesystem::path>& paths, bool analyze = false) {
+        add_batch(paths, {}, analyze);
+    }
     // Exports may omit the reference from the list when its bitrate was already saved.
     void add_and_analyze(const std::filesystem::path& reference, std::vector<VideoInfo> infos);
     // Syncs run-added entries with `listed`, stashing removed entries in `set_aside_` so re-adding
@@ -182,6 +184,7 @@ private:
     int row_for_key(const QString& key) const { return row_index_.value(key, -1); }
     void remove_files(const std::set<QString>& keys);
     void index_files();
+    void add_batch(std::span<const std::filesystem::path> paths, std::span<VideoInfo> videos, bool analyze);
     void on_add_files();
     void on_remove_selected();
     void on_calculate_or_stop();

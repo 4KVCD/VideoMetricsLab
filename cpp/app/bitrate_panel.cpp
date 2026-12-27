@@ -520,22 +520,14 @@ void BitratePanel::changeEvent(QEvent* event) {
 
 // ------------------------------------------------------------- for the window
 
-void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
-                             std::map<std::filesystem::path, VideoInfo> infos, bool analyze) {
+void BitratePanel::add_batch(std::span<const std::filesystem::path> paths, std::span<VideoInfo> videos, bool analyze) {
     // Update only changed rows/plots: saved-score lookups frequently re-submit already-listed files.
     std::vector<QString> added;
     std::vector<int> changed_rows;
     bool lines_changed = false;
-    for (const std::filesystem::path& path : paths) {
+    const auto add = [&](const std::filesystem::path& path, VideoInfo* info) {
         const QString key = path_key(path);
-        auto info = infos.extract(path);
         if (BitrateEntry* entry = listed(key)) {
-            if (info) {
-                if (!entry->info || media_info_string(*entry->info) != media_info_string(info.mapped())) {
-                    changed_rows.push_back(row_for_key(key));
-                }
-                entry->info = std::move(info.mapped());
-            }
             entry->by_hand = entry->by_hand || !analyze;  // a run's file added here too stays as added here
             // Encoded again under the same name: what was read is of another video.
             if (analyze && entry->data && file_identity(path) != entry->read_as) {
@@ -546,10 +538,14 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
                 changed_rows.push_back(row_for_key(key));
                 lines_changed = true;
             }
-            if (analyze && !entry->data) {
-                added.push_back(key);
+            if (info) {
+                if (!entry->info || media_info_string(*entry->info) != media_info_string(*info)) {
+                    changed_rows.push_back(row_for_key(key));
+                }
+                entry->info = std::move(*info);  // path can refer to this VideoInfo.
             }
-            continue;
+            if (analyze && !entry->data) added.push_back(key);
+            return;
         }
         BitrateEntry entry;
         if (const auto aside = set_aside_.find(key); aside != set_aside_.end()) {
@@ -571,9 +567,7 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             entry.series = next_series_++;
         }
         entry.by_hand = !analyze;
-        if (info) {
-            entry.info = std::move(info.mapped());
-        }
+        if (info) entry.info = std::move(*info);
         const bool read = entry.data != nullptr;
         const int row = static_cast<int>(entries_.size());
         entries_.emplace_back(key, std::move(entry));
@@ -585,6 +579,26 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
         } else {
             added.push_back(key);  // no line until it is read (on_analyzed)
         }
+    };
+    for (const auto& path : paths) add(path, nullptr);
+
+    // Single comparisons supply at most two files. Avoid indexing them, including a self-comparison.
+    if (videos.size() <= 2) {
+        if (videos.size() == 2 && videos[0].path == videos[1].path) {
+            add(videos[0].path, &videos[1]);
+        } else {
+            for (auto& info : videos) add(info.path, &info);
+        }
+    } else {
+        // First exact path in list order, last details. Resolve aliases only after handling repeats.
+        std::map<std::filesystem::path, VideoInfo*> latest;
+        std::vector<decltype(latest)::iterator> order;
+        order.reserve(videos.size());
+        for (auto& info : videos) {
+            const auto [at, inserted] = latest.insert_or_assign(info.path, &info);
+            if (inserted) order.push_back(at);
+        }
+        for (const auto& at : order) add(at->first, at->second);
     }
     if (!changed_rows.empty()) {
         refresh_table_rows(changed_rows);
@@ -598,16 +612,9 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
 }
 
 void BitratePanel::add_and_analyze(const std::filesystem::path& reference, std::vector<VideoInfo> infos) {
-    // Each path once, in the order first given, with its latest details.
-    std::vector<std::filesystem::path> paths;
-    std::map<std::filesystem::path, VideoInfo> by_path;
-    for (VideoInfo& info : infos) {
-        const auto [at, added] = by_path.try_emplace(info.path);
-        if (added) paths.push_back(at->first);
-        at->second = std::move(info);
-    }
-    const auto source = by_path.contains(reference) ? path_key(reference) : QString{};
-    add_files(paths, std::move(by_path), true);
+    const bool has_source = std::ranges::find(infos, reference, &VideoInfo::path) != infos.end();
+    const auto source = has_source ? path_key(reference) : QString{};
+    add_batch({}, infos, true);
     if (!source.isEmpty()) {
         if (auto* entry = listed(source)) entry->reference = true;
     }

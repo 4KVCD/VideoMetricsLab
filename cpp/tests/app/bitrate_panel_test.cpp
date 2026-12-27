@@ -508,12 +508,12 @@ TEST_F(BitratePanelTest, AFileChangedSinceItWasReadIsNotShownAsItWas) {
     std::ofstream(path) << "first encode";
     panel->add_files({path});
     analyzed(*panel, path, two_seconds(path));
-    panel->add_files({path}, {}, true);  // the same file: read once
+    panel->add_files({path}, true);  // the same file: read once
     EXPECT_TRUE(entry(*panel, 0).data);
     EXPECT_TRUE(idle(*panel));
 
     std::ofstream(path) << "the second encode, of another size";
-    panel->add_files({path}, {}, true);
+    panel->add_files({path}, true);
     EXPECT_FALSE(entry(*panel, 0).data);
 
     analyzed(*panel, path, two_seconds(path));
@@ -537,7 +537,7 @@ TEST_F(BitratePanelTest, AFileMadeAgainDuringAScanIsQueuedAgain) {
     start_scan(*panel);
     analyzed(*panel, first, two_seconds(first));
     std::ofstream(first) << "the second encode, of another size";
-    panel->add_files({first, second}, {}, true);
+    panel->add_files({first, second}, true);
     EXPECT_EQ(panel->state_of(first), BitrateState::queued);
     EXPECT_EQ(panel->state_of(second), BitrateState::ready);
 }
@@ -566,7 +566,7 @@ TEST_F(BitratePanelTest, AFailureIsSaidAtTheEndOfTheScanAfterIt) {
     panel->add_files({folder / "broken.mkv"});
     start_scan(*panel);
     failed(*panel, folder / "broken.mkv", "no video");
-    panel->add_files({folder / "queued.mkv"}, {}, true);
+    panel->add_files({folder / "queued.mkv"}, true);
     end_scan(*panel);  // starts the next
     EXPECT_FALSE(idle(*panel));
     analyzed(*panel, folder / "queued.mkv", two_seconds(folder / "queued.mkv"));
@@ -806,6 +806,13 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
     ASSERT_TRUE(entry(*panel, 0).info);
     EXPECT_EQ(entry(*panel, 0).info->width, 1920);
     EXPECT_EQ(entry(*panel, 1).path, first);
+    VideoInfo alias = info_of(folder / "." / "reference.mkv");
+    alias.width = 1280;
+    panel->add_and_analyze(reference, {info_of(reference), alias, latest});
+    EXPECT_EQ(panel->table->rowCount(), 2);
+    EXPECT_EQ(entry(*panel, 0).path, reference);
+    ASSERT_TRUE(entry(*panel, 0).info);
+    EXPECT_EQ(entry(*panel, 0).info->width, 1280);
     panel->add_and_analyze(reference, {info_of(reference), info_of(second)});
     panel->add_files({by_hand});
     for (const std::filesystem::path& path : {reference, first, second, by_hand}) {
@@ -907,12 +914,12 @@ TEST_F(BitratePanelTest, ALookupOverFilesListedDrawsNoLineAgain) {
 
     panel->add_and_analyze(infos[0].path, {infos[0], infos[1]});  // a row read
     panel->add_and_analyze(infos[0].path, {infos[0]});            // a row not read yet: its file without details
-    panel->add_files({infos[2].path}, {}, true);
+    panel->add_files({infos[2].path}, true);
     EXPECT_FALSE(line.expired());
     EXPECT_TRUE(idle(*panel));  // nothing read again
 
     panel->add_and_analyze(infos[0].path, {infos[0]});
-    panel->add_files({folder / "crf24.mkv"}, {}, true);
+    panel->add_files({folder / "crf24.mkv"}, true);
     EXPECT_EQ(panel->table->rowCount(), 4);
     EXPECT_FALSE(line.expired());
     const QDeadlineTimer deadline(10'000);  // a safeguard: the failed read takes milliseconds
