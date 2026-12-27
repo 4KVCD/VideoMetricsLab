@@ -1,6 +1,5 @@
 #include "metric_graph.h"
 
-#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -26,8 +25,8 @@ std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResul
     line.drawn.times = scores->time;
     line.drawn.values = scores->values;
     line.drawn.owner = result;
-    if (metric.can_be_infinite() &&
-        std::any_of(scores->values.begin(), scores->values.end(), [](float v) { return std::isinf(v) && v > 0; })) {
+    line.curve.stats = compute_stats(scores->values, metric);
+    if (metric.can_be_infinite() && line.curve.stats.identical > 0) {
         // Substitute +inf only in the plotted copy; keep raw +inf in curve/stats/exports.
         auto drawn = std::make_shared<std::pair<std::shared_ptr<const ComparisonResult>, std::vector<float>>>(
             result, scores->values);
@@ -39,7 +38,6 @@ std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResul
         line.drawn.values = drawn->second;
         line.drawn.owner = drawn;
     }
-    line.curve.stats = compute_stats(scores->values, metric);
     line.curve.values = scores->values;
     line.curve.frames = scores->frame;
     line.curve.times = scores->time;

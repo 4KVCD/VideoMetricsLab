@@ -130,7 +130,8 @@ TEST(BdRate, TakesFrameAndSequenceScoresFromTheVideoAndItsRunFile) {
     result.distorted_info.bit_rate = 6551340;
     result.distorted_info.bit_rate_whole_file = true;
     result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 0.04}, {87.0F, 89.0F}, {}});
-    result.metric_results.add(cvvdp());
+    result.metric_results.add(FrameMetricResult{"psnr_yuv_u", {0}, {0.0}, {NAN}, {}});
+    result.metric_results.add(SequenceMetricResult{"cvvdp", 9.67, {}, {0, 25}, {0.0, 1.0}, {7, 8}});
     const auto direct = rate_encode(result);
     ASSERT_TRUE(direct);
     const auto text = run_file_text(result, "crf20");
@@ -143,11 +144,13 @@ TEST(BdRate, TakesFrameAndSequenceScoresFromTheVideoAndItsRunFile) {
         EXPECT_DOUBLE_EQ(encode->kbps, 6551.34);
         EXPECT_EQ(encode->scores.at("vmaf"), 88.0);
         EXPECT_EQ(encode->scores.at("cvvdp"), 9.67);
+        EXPECT_FALSE(encode->scores.at("psnr_yuv_u"));
         EXPECT_FALSE(encode->scores.contains("psnr"));
         EXPECT_EQ(encode->whole_file_video, "crf20.mkv");
     }
     const auto lowest = read_rate_file(text, "crf20.metrics.json", "min");
     EXPECT_EQ(lowest.encodes.at(0).scores.at("vmaf"), 87.0);
+    EXPECT_FALSE(lowest.encodes.at(0).scores.at("cvvdp"));
 }
 
 TEST(BdRate, APartNeedsItsOwnBitrateAndAResolutionTestHasNone) {

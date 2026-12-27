@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <mutex>
 
 #include "vml/build_info.h"
@@ -49,8 +50,14 @@ std::optional<double> FrameMetricResult::aggregate() const {
 }
 
 MetricSummary FrameMetricResult::summary(std::span<const float> samples) const {
-    const auto identical = std::ranges::count_if(samples, [](float value) { return std::isinf(value) && value > 0; });
-    return {aggregate_scores(samples, aggregation_for(key)), identical, static_cast<long long>(samples.size())};
+    const auto aggregation = aggregation_for(key);
+    MetricSummary result{aggregate_scores(samples, aggregation), 0, static_cast<long long>(samples.size())};
+    // A finite arithmetic mean rules out +inf. Error averages can be finite
+    // with identical frames, and opposite infinities can give a NaN mean.
+    if (result.score && (aggregation != MetricAggregation::arithmetic || !std::isfinite(*result.score))) {
+        result.identical = std::ranges::count(samples, std::numeric_limits<float>::infinity());
+    }
+    return result;
 }
 
 std::optional<FrameMetricResult> sampled_subset(const FrameMetricResult& result, int step) {

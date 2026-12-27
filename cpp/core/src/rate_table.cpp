@@ -230,13 +230,7 @@ RateTable read_rate_file(std::string_view text, const std::string& name, const s
                 throw std::runtime_error(name + ": " + platform::path_text(run.first.distorted.filename()) +
                                          " not used: " + rate_refusal_reason(refusal));
             }
-            if (std::optional<RateTable::Encode> encode = rate_encode(run.first)) {
-                if (stat != "score") {
-                    for (auto& [key, score] : encode->scores) {
-                        const std::optional<nlohmann::ordered_json> summary = metric_summary(run.first, key);
-                        score = summary && summary->contains(stat) ? summary_number(summary->at(stat)) : std::nullopt;
-                    }
-                }
+            if (std::optional<RateTable::Encode> encode = rate_encode(run.first, stat)) {
                 encodes.push_back(std::move(*encode));
             }
         }
@@ -278,7 +272,7 @@ std::string rate_table_csv(const RateTable& table) {
     return text;
 }
 
-std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
+std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result, const std::string& stat) {
     const long long bits_per_second = rate_of_scores(result);
     if (bits_per_second <= 0) {
         return std::nullopt;
@@ -292,11 +286,13 @@ std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
         encode.whole_file_video = platform::path_text(result.distorted.filename());
     }
     for (const MetricDefinition& metric : metrics()) {
+        if (!result.has_metric(metric.key)) continue;
         const std::string key(metric.key);
-        if (const FrameMetricResult* frames = result.metric_results.frame(key)) {
-            encode.scores[key] = frames->aggregate();
-        } else if (const SequenceMetricResult* whole = result.metric_results.sequence(key)) {
-            encode.scores[key] = whole->score;
+        if (stat == "score") {
+            encode.scores[key] = result.metric_results.summary(key).score;
+        } else {
+            const auto summary = metric_summary(result, key);
+            encode.scores[key] = summary && summary->contains(stat) ? summary_number(summary->at(stat)) : std::nullopt;
         }
     }
     return encode;

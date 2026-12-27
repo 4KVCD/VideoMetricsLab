@@ -44,7 +44,7 @@ std::string rate_table_csv(const RateTable& table);
 
 // Converts a scored ComparisonResult into a RateTable::Encode (using
 // scored_bit_rate for partial runs), or std::nullopt if bitrate is unknown.
-std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result);
+std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result, const std::string& stat = "score");
 
 // Builds user-facing warnings for encodes whose bitrate reflects the whole file
 // (including audio) rather than the video stream alone.

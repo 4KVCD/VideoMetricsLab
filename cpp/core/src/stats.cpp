@@ -100,7 +100,12 @@ std::vector<double> without_nan(std::span<const T> values) {
 template <typename T>
 std::optional<double> valid_mean(std::span<const T> values, MetricAggregation aggregation) {
     if (values.empty()) return std::nullopt;
-    if (std::ranges::none_of(values, [](double value) { return std::isnan(value); })) {
+    // A finite arithmetic sum (or a single sign of infinity) rules out a NaN input.
+    // Screen dB values first, so we never repeat their expensive power conversions.
+    if (aggregation == MetricAggregation::arithmetic) {
+        const double mean = aggregate(values, aggregation);
+        if (!std::isnan(mean)) return mean;
+    } else if (std::ranges::none_of(values, [](double value) { return std::isnan(value); })) {
         return aggregate(values, aggregation);
     }
     const auto kept = without_nan(values);
