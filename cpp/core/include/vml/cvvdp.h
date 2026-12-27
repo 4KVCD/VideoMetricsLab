@@ -124,6 +124,8 @@ std::string without_user_preset(const std::string& user_presets_json, const std:
 // Finds a preset matching `settings.display`, preferring `preferred` if it still
 // matches, otherwise the last matching preset (so user presets cloned from a
 // built-in keep the user's name).
+std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::vector<CvvdpPreset>& candidates,
+                                                 const std::string& preferred = "");
 std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::string& user_presets_json,
                                                  const std::string& preferred = "");
 

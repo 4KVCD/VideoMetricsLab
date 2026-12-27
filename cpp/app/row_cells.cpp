@@ -216,8 +216,7 @@ QString shifted_crop_detail(const PictureShift& shift, const CropBox& compared) 
 
 // ------------------------------------------------------------ metric cells
 
-MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& metric, const RowMetrics& metrics,
-                                const QString& cvvdp_elsewhere) {
+MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& metric, const RowMetrics& metrics) {
     // Scored metrics display only the numeric score (no checkbox, since unchecking would
     // imply discarding the measurement). Unscored metrics display a checkbox in place.
     MetricCellLook look;
@@ -287,8 +286,8 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
             look.tooltip = look.ticked ? app::tr("Checked: calculated on the next run. Uncheck to skip it.")
                                        : app::tr("Not selected. Check to calculate this metric.");
         }
-        if (std::string_view(metric.key) == "cvvdp") {
-            look.tooltip += cvvdp_elsewhere;
+        if (metric.column == col_cvvdp && metrics.metric_shown(metric.key)) {
+            look.tooltip += metrics.cvvdp_elsewhere_note(row_data);
         }
         look.foreground = failed ? coloured("failed") : cleared();
     }

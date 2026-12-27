@@ -43,6 +43,12 @@ namespace vml::app {
 
 namespace {
 
+std::set<std::string> cvvdp_preset_names(const std::vector<CvvdpPreset>& presets) {
+    std::set<std::string> names;
+    for (const auto& preset : presets) names.insert(preset.name);
+    return names;
+}
+
 // Returns true if `field` cannot be edited for `row`. Resolution tests fix
 // their scaling algorithm and have no scale direction; "Test both" rows pin
 // their scale direction.
@@ -507,15 +513,6 @@ void MainWindow::on_cvvdp_resize_toggled(bool checked) {
     });
 }
 
-std::set<std::string> MainWindow::cvvdp_preset_names() const {
-    // Return all CVVDP preset names (both built-in and user-defined).
-    std::set<std::string> names;
-    for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
-        names.insert(preset.name);
-    }
-    return names;
-}
-
 void MainWindow::on_cvvdp_add_preset() {
     // Create a new user CVVDP preset seeded from the first selected row's
     // display; saving makes it the default for newly added videos.
@@ -523,7 +520,8 @@ void MainWindow::on_cvvdp_add_preset() {
         return;
     }
     const CvvdpSettings settings = rows_[static_cast<std::size_t>(panel_target_rows_.front())]->cvvdp;
-    CvvdpDisplayDialog dialog(settings.display, this, std::nullopt, true, cvvdp_preset_names());
+    CvvdpDisplayDialog dialog(settings.display, this, std::nullopt, true,
+                              cvvdp_preset_names(cvvdp_presets(settings_.cvvdp_presets_json)));
     if (run_cvvdp_dialog_(dialog) != QDialog::Accepted) {
         return;
     }
@@ -538,11 +536,11 @@ void MainWindow::on_cvvdp_edit_display() {
     }
     const RowData& first = *rows_[static_cast<std::size_t>(panel_target_rows_.front())];
     const CvvdpSettings settings = first.cvvdp;
-    const std::optional<CvvdpPreset> match =
-        matching_cvvdp_preset(settings, settings_.cvvdp_presets_json, first.cvvdp_preset);
+    const auto presets = cvvdp_presets(settings_.cvvdp_presets_json);
+    const auto match = matching_cvvdp_preset(settings, presets, first.cvvdp_preset);
     const std::optional<std::string> own = match && !match->builtin ? std::optional(match->name) : std::nullopt;
     const RowsModel::Held selected = rows_.hold(panel_target_rows_);
-    CvvdpDisplayDialog dialog(settings.display, this, own, false, cvvdp_preset_names());
+    CvvdpDisplayDialog dialog(settings.display, this, own, false, cvvdp_preset_names(presets));
     if (run_cvvdp_dialog_(dialog) != QDialog::Accepted) {
         return;
     }
@@ -581,13 +579,13 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
     // offer to update them instead of silently turning them into "Custom".
     std::vector<int> others;
     if (replacing && !in_run) {
+        const auto candidates = cvvdp_presets(presets);
+        const std::set<int> selected(rows.begin(), rows.end());
         for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-            const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-            const std::optional<CvvdpPreset> match =
-                matching_cvvdp_preset(row_data.cvvdp, presets, row_data.cvvdp_preset);
-            if (std::find(rows.begin(), rows.end(), row) == rows.end() && match && match->name == *replacing) {
-                others.push_back(row);
-            }
+            if (selected.contains(row)) continue;
+            const auto& video = *rows_[static_cast<std::size_t>(row)];
+            const auto match = matching_cvvdp_preset(video.cvvdp, candidates, video.cvvdp_preset);
+            if (match && match->name == *replacing) others.push_back(row);
         }
     }
     if (replacing) {

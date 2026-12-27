@@ -29,7 +29,7 @@ TEST_F(Cells, AnotherVshipBuildsScoreIsMarkedAndNotCompared) {
     cvvdp.score = 9.5;
     cvvdp.provenance.implementation_compatibility_id = score_identity::vship_gpu("cvvdp");  // Vship-fast's
     row.completed_run->result.metric_results.add(std::move(cvvdp));
-    const MetricCellLook look = metric_cell_look(row, *metric_column_of(col_cvvdp), metrics, QString());
+    const MetricCellLook look = metric_cell_look(row, *metric_column_of(col_cvvdp), metrics);
     EXPECT_EQ(look.kind, MetricCellLook::Kind::score);
     EXPECT_TRUE(look.text.endsWith(" [GPU]")) << look.text.toStdString();
     EXPECT_FALSE(look.score.has_value());
@@ -55,7 +55,7 @@ TEST_F(Cells, AFailedTickSaysFailedAndWhy) {
     row.options.set_metric_enabled("psnr", true);
     row.analysis_status = RowState::failed;
     row.metric_failures["psnr"] = "the decoder stopped";
-    const MetricCellLook look = metric_cell_look(row, *metric_column_of(col_psnr), metrics, QString());
+    const MetricCellLook look = metric_cell_look(row, *metric_column_of(col_psnr), metrics);
     EXPECT_EQ(look.kind, MetricCellLook::Kind::tick);
     EXPECT_TRUE(look.ticked);
     EXPECT_EQ(look.text, "Failed");

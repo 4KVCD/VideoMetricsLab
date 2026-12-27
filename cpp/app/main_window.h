@@ -442,7 +442,6 @@ private:
     };
     void drop_metric_results(int row, const std::vector<std::string>& keys, ScoreChanges& changes);
     void show_score_changes(const ScoreChanges& changes, bool refresh_unscored = false);
-    QString cvvdp_elsewhere_note(const RowData& row_data) const;
 
     // ------------------------------------------------------------------ Options panel (main_window_options.cpp)
     void write_panel_options(const VmafOptions& options);
@@ -468,7 +467,6 @@ private:
                      std::optional<bool> automatic = std::nullopt);
     void on_cvvdp_preset_chosen(int index);
     void on_cvvdp_resize_toggled(bool checked);
-    std::set<std::string> cvvdp_preset_names() const;
     void on_cvvdp_add_preset();
     void on_cvvdp_edit_display();
     void save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const CvvdpSettings& settings,

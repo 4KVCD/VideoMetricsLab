@@ -1036,7 +1036,8 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
             0, app::tr("The SDR or the HDR display, as the reference video is: the official tool's 'standard_4k' or "
                        "'standard_hdr_pq'."),
             Qt::ToolTipRole);
-        for (const CvvdpPreset& preset : cvvdp_presets(user_presets_json)) {
+        const auto presets = cvvdp_presets(user_presets_json);
+        for (const auto& preset : presets) {
             cvvdp_preset_combo->addItem(preset_label(preset), QString::fromStdString(preset.name));
             cvvdp_preset_combo->setItemData(cvvdp_preset_combo->count() - 1,
                                             preset.description.empty() ? app::tr("Your saved preset.")
@@ -1044,7 +1045,7 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
                                             Qt::ToolTipRole);
         }
         if (!mixed_display) {
-            match = matching_cvvdp_preset(settings, user_presets_json, preferred);
+            match = matching_cvvdp_preset(settings, presets, preferred);
         }
         if (automatic && !mixed_display) {
             cvvdp_preset_combo->setCurrentIndex(0);

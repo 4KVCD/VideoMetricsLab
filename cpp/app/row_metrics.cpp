@@ -1,5 +1,7 @@
 #include "row_metrics.h"
 
+#include <QStringList>
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -233,6 +235,32 @@ QString RowMetrics::cvvdp_note(const RowData& row_data) const {
                     {"display", display_description(row_data.cvvdp.display)}}) +
            (row_data.cvvdp.resize_to_display ? app::tr(", video scaled to fill it") : QString()) +
            app::tr(".\n\nThe JOD of each second is plotted in Metric Graphs.");
+}
+
+QString RowMetrics::cvvdp_elsewhere_note(const RowData& row_data) const {
+    using Alternative = std::pair<CvvdpSettings, double>;
+    std::vector<const Alternative*> others;
+    for (const auto& saved : row_data.cvvdp_elsewhere) {
+        if (!saved.first.same_as(row_data.cvvdp)) others.push_back(&saved);
+    }
+    if (others.empty()) return {};
+    std::ranges::stable_sort(others, std::greater{}, &Alternative::second);
+    const auto presets = cvvdp_presets(settings_.cvvdp_presets_json);
+    QStringList lines;
+    for (const auto* saved : others) {
+        const auto& [settings, score] = *saved;
+        const auto preset = matching_cvvdp_preset(settings, presets);
+        const QString name =
+            preset ? preset_label(*preset)
+                   : app::tr("Custom ({display})", {{"display", display_description(settings.display)}});
+        lines.append(app::tr("• {name}{scaled}: {score:.3f} JOD",
+                             {{"name", name},
+                              {"scaled", settings.resize_to_display ? app::tr(", video scaled to fill it") : QString()},
+                              {"score", score}}));
+    }
+    return app::tr("\n\nNo CVVDP score for this video's display yet. Saved for other displays (choose one in CVVDP "
+                   "display to show it; they are not scores for this display):\n") +
+           lines.join("\n");
 }
 
 }  // namespace vml::app

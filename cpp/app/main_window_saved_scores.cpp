@@ -11,7 +11,6 @@
 
 #include "bitrate_panel.h"
 #include "file_writes.h"
-#include "formatting.h"
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
@@ -449,34 +448,6 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         changes.updated.push_back(std::move(rest));
     }
     set_row_metrics(row);
-}
-
-QString MainWindow::cvvdp_elsewhere_note(const RowData& row_data) const {
-    // Builds the tooltip note listing cached CVVDP scores available under other display presets.
-    std::vector<std::pair<CvvdpSettings, double>> others;
-    for (const auto& [settings, score] : row_data.cvvdp_elsewhere) {
-        if (!settings.same_as(row_data.cvvdp)) {
-            others.emplace_back(settings, score);
-        }
-    }
-    if (others.empty()) {
-        return {};
-    }
-    std::stable_sort(others.begin(), others.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
-    QStringList lines;
-    for (const auto& [settings, score] : others) {
-        const std::optional<CvvdpPreset> preset = matching_cvvdp_preset(settings, settings_.cvvdp_presets_json);
-        const QString name =
-            preset ? preset_label(*preset)
-                   : app::tr("Custom ({display})", {{"display", display_description(settings.display)}});
-        lines.append(app::tr("• {name}{scaled}: {score:.3f} JOD",
-                             {{"name", name},
-                              {"scaled", settings.resize_to_display ? app::tr(", video scaled to fill it") : QString()},
-                              {"score", score}}));
-    }
-    return app::tr("\n\nNo CVVDP score for this video's display yet. Saved for other displays (choose one in CVVDP "
-                   "display to show it; they are not scores for this display):\n") +
-           lines.join("\n");
 }
 
 }  // namespace vml::app

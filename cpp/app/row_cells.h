@@ -115,9 +115,7 @@ struct MetricCellLook {
     CellForeground foreground;
 };
 // Computes the presentation model for `metric` on `row_data`.
-// `cvvdp_elsewhere` is appended to empty CVVDP tooltips to list scores saved for other displays.
-MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& metric, const RowMetrics& metrics,
-                                const QString& cvvdp_elsewhere);
+MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& metric, const RowMetrics& metrics);
 
 // Presentation model for the File name cell: basename, full path + status/warnings tooltip,
 // out-of-sync warning glyph, and foreground color for failed or stale-result rows.

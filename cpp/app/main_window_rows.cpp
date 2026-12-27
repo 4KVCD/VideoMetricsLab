@@ -119,9 +119,8 @@ void MainWindow::on_vship_checked() {
 
 void MainWindow::set_row_metrics(int row) {
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    const QString cvvdp_elsewhere = cvvdp_elsewhere_note(row_data);
     videos_->show_metric_cells(row, [&](const MetricColumn& metric) {
-        return metric_cell_look(row_data, metric, metrics_, cvvdp_elsewhere);
+        return metric_cell_look(row_data, metric, metrics_);
     });
     videos_->schedule_best_worst();
     refresh_row_state(row, true);

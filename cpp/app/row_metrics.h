@@ -45,6 +45,7 @@ public:
     void drop_hidden_planes(MetricResultSet& scores) const;
     // Builds the tooltip describing a CVVDP score and its target display preset.
     QString cvvdp_note(const RowData& row_data) const;
+    QString cvvdp_elsewhere_note(const RowData& row_data) const;
 
 private:
     RowState score_state(const RowData& row_data) const;

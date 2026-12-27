@@ -334,24 +334,22 @@ std::string without_user_preset(const std::string& user_presets_json, const std:
 
 std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::string& user_presets_json,
                                                  const std::string& preferred) {
-    std::vector<CvvdpPreset> candidates = cvvdp_presets(user_presets_json);
+    return matching_cvvdp_preset(settings, cvvdp_presets(user_presets_json), preferred);
+}
+
+std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::vector<CvvdpPreset>& candidates,
+                                                 const std::string& preferred) {
     const Json identity = settings.display.identity();
     const auto matches = [&identity](const CvvdpPreset& preset) {
         return preset.settings.display.identity() == identity;
     };
     if (!preferred.empty()) {
-        for (CvvdpPreset& preset : candidates) {
-            if (preset.name == preferred && matches(preset)) {
-                return std::move(preset);
-            }
+        for (const auto& preset : candidates) {
+            if (preset.name == preferred && matches(preset)) return preset;
         }
     }
-    for (auto preset = candidates.rbegin(); preset != candidates.rend(); ++preset) {
-        if (matches(*preset)) {
-            return std::move(*preset);
-        }
-    }
-    return std::nullopt;
+    const auto found = std::find_if(candidates.rbegin(), candidates.rend(), matches);
+    return found == candidates.rend() ? std::nullopt : std::optional(*found);
 }
 
 std::pair<int, int> cvvdp_computed_size(std::pair<int, int> size, const CvvdpSettings& settings) {
