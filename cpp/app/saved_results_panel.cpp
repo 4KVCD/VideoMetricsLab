@@ -659,9 +659,7 @@ void SavedResultsPanel::show_details() {
                 if (const MetricDefinition* metric = find_metric(file.key)) {
                     const std::vector<float>& values = std::visit(
                         [](const auto& result) -> const std::vector<float>& { return result.values; }, score->metric);
-                    const std::vector<double> scores(values.begin(), values.end());
-                    read.stats[file.file] =
-                        compute_stats(scores, metric->thresholds, metric->aggregation, metric->direction);
+                    read.stats[file.file] = compute_stats(values, *metric);
                 }
             }
         }

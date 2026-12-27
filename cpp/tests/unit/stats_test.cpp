@@ -31,6 +31,24 @@ void expect_same(const nlohmann::json& expected, double actual, const char* what
     EXPECT_TRUE(test::same_number(value, actual)) << what << ": Python " << expected << ", C++ " << actual;
 }
 
+TEST(Stats, TimelineAndStandaloneMeansAgreeWhenSamplesAreMissingOrIdentical) {
+    const auto& metric = metric_definition("xpsnr");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<float> samples(257, 33.5F);
+    samples[0] = nan;
+    samples[128] = inf;
+    samples.back() = 14.25F;
+    const auto stats = compute_stats(samples, metric);
+    EXPECT_EQ(stats.count, 256U);
+    EXPECT_EQ(stats.identical, 1U);
+    EXPECT_EQ(stats.mean, aggregate_scores(samples, metric.aggregation));
+    std::vector<double> reference(254, 33.5);
+    reference.push_back(14.25);
+    EXPECT_EQ(stats.stdev, compute_stats(reference, {}, metric.aggregation, metric.direction).stdev);
+    EXPECT_FALSE(aggregate_scores(std::vector<float>{nan, nan}, metric.aggregation));
+}
+
 // PSNR-HVS-M's average is the mean of the frames' error, as Daala's tool
 // averages it: -10 log10(mean(10^(-dB / 10))). An identical frame (+inf)
 // adds no error but counts; with every frame identical the average is +inf.

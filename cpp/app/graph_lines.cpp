@@ -157,8 +157,7 @@ std::optional<double> range_mean(const ComparisonResult& result, const MetricDef
     }
     const auto [begin, end] = points_in_range(frame->frame, range, false);
     const std::span<const float> values = std::span(frame->values).subspan(begin, end - begin);
-    const std::vector<double> scores(values.begin(), values.end());
-    return aggregate_scores(scores, metric.aggregation);
+    return aggregate_scores(values, metric.aggregation);
 }
 
 std::pair<long long, long long> identical_in_range(const ComparisonResult& result, const std::string& key,
@@ -185,11 +184,6 @@ std::pair<long long, long long> identical_in_run(const ComparisonResult& result,
 double median(std::vector<double> values) {
     std::sort(values.begin(), values.end());
     return numpy_median(values);
-}
-
-ScoreStats stats_of(std::span<const float> values, const MetricDefinition& metric) {
-    const std::vector<double> scores(values.begin(), values.end());
-    return compute_stats(scores, metric.thresholds, metric.aggregation, metric.direction);
 }
 
 long long pairing_key(const MetricCurve& curve, std::size_t index) {

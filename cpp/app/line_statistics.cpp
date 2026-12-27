@@ -45,7 +45,7 @@ std::vector<QString> statistics_cells(const ScoreStats& stats, const MetricDefin
 
 ScoreStats statistics_of(const MetricCurve& curve, const MetricDefinition& metric,
                          std::optional<std::pair<int, int>> range) {
-    return range ? stats_of(scores_in_range(curve, *range), metric) : curve.stats;
+    return range ? compute_stats(scores_in_range(curve, *range), metric) : curve.stats;
 }
 
 LineStatistics line_statistics(const MetricCurve& curve, const ComparisonResult& result,

@@ -104,10 +104,11 @@ std::vector<ScoreSummaryRow> score_summary(const ComparisonResult& result, const
         detail.key = key;
         const MetricProvenance& provenance = frames != nullptr ? frames->provenance : sequence->provenance;
         const std::vector<float>& values = frames != nullptr ? frames->values : sequence->values;
-        detail.score = frames != nullptr ? frames->aggregate() : std::optional<double>(sequence->score);
-        if (!values.empty()) {
-            const std::vector<double> scores(values.begin(), values.end());
-            detail.stats = compute_stats(scores, metric.thresholds, metric.aggregation, metric.direction);
+        if (!values.empty()) detail.stats = compute_stats(values, metric);
+        if (sequence) {
+            detail.score = sequence->score;
+        } else if (detail.stats && detail.stats->count) {
+            detail.score = detail.stats->mean;
         }
         detail.device = std::string(device_text(made_on_gpu(provenance) ? Device::gpu : Device::cpu));
         detail.made = made_text(provenance);

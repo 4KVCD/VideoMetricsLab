@@ -36,8 +36,7 @@ std::string made_text(const MetricProvenance& provenance) {
 std::optional<double> FrameMetricResult::aggregate() const {
     const MetricDefinition* definition = find_metric(key);
     const MetricAggregation aggregation = definition != nullptr ? definition->aggregation : MetricAggregation::arithmetic;
-    const std::vector<double> scores(values.begin(), values.end());
-    return aggregate_scores(scores, aggregation);
+    return aggregate_scores(values, aggregation);
 }
 
 std::optional<FrameMetricResult> sampled_subset(const FrameMetricResult& result, int step) {

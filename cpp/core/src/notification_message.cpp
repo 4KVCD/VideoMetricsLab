@@ -90,13 +90,11 @@ std::vector<std::pair<std::string, ScoreStats>> notified_metrics(const Compariso
         const MetricDefinition& metric = *ordered;
         const std::string key(metric.key);
         if (const FrameMetricResult* frames = result.metric_results.frame(key)) {
-            const std::vector<double> values(frames->values.begin(), frames->values.end());
-            metrics.emplace_back(key, compute_stats(values, {}, metric.aggregation, metric.direction));
+            metrics.emplace_back(key, compute_stats(frames->values, metric, {}));
         } else if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
             ScoreStats stats;
             if (sequence->has_timeline()) {
-                const std::vector<double> values(sequence->values.begin(), sequence->values.end());
-                stats = compute_stats(values, {}, metric.aggregation, metric.direction);
+                stats = compute_stats(sequence->values, metric, {});
             }
             if (stats.count == 0) {
                 stats.count = 1;

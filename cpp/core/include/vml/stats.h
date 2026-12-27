@@ -137,10 +137,17 @@ double numpy_median(std::span<const double> ordered);
 // Aggregates per-frame scores using `aggregation` (ignoring NaN, preserving +inf
 // for zero-error frames in XPSNR/PSNR-HVS-M). Returns nullopt if no valid scores exist.
 std::optional<double> aggregate_scores(std::span<const double> values, MetricAggregation aggregation);
+std::optional<double> aggregate_scores(std::span<const float> values, MetricAggregation aggregation);
 
 // Computes full ScoreStats (excluding NaN frames) with optional score-band
 // counts (`thresholds`). Returns all zeros if no valid frames remain.
 ScoreStats compute_stats(std::span<const double> values, std::span<const Threshold> thresholds,
                          MetricAggregation aggregation, MetricDirection direction);
+
+ScoreStats compute_stats(std::span<const float> values, const MetricDefinition& metric,
+                         std::span<const Threshold> thresholds);
+inline ScoreStats compute_stats(std::span<const float> values, const MetricDefinition& metric) {
+    return compute_stats(values, metric, metric.thresholds);
+}
 
 }  // namespace vml

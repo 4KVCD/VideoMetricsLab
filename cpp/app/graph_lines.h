@@ -72,8 +72,6 @@ std::pair<long long, long long> identical_in_range(const ComparisonResult& resul
 std::pair<long long, long long> identical_in_run(const ComparisonResult& result, const std::string& key,
                                                  const std::map<std::string, long long>& identical);
 
-ScoreStats stats_of(std::span<const float> values, const MetricDefinition& metric);
-
 // Median of `values` (matching NumPy's median).
 double median(std::vector<double> values);
 

@@ -85,26 +85,21 @@ std::vector<char> weak_mask(const ScoreSamples& samples, const WeakCondition& co
 // Computes min/max/mean for `key` over `segment` (including overlapping per-second windows).
 // Uses binary search on sorted frame indices so scanning many segments stays linear.
 SegmentMetric segment_metric(const ScoreSamples& samples, const std::string& key, const WeakSegment& segment) {
-    auto from = samples.per_second
-                    ? std::upper_bound(samples.frame.begin(), samples.frame.end(), segment.first_frame)
-                    : std::lower_bound(samples.frame.begin(), samples.frame.end(), segment.first_frame);
-    if (samples.per_second && from != samples.frame.begin()) {
+    const auto frames = samples.frame.first(std::min(samples.frame.size(), samples.values.size()));
+    auto from = samples.per_second ? std::upper_bound(frames.begin(), frames.end(), segment.first_frame)
+                                   : std::lower_bound(frames.begin(), frames.end(), segment.first_frame);
+    if (samples.per_second && from != frames.begin()) {
         --from;  // Include the per-second window that started before segment.first_frame.
     }
-    std::vector<double> scores;
-    for (auto i = static_cast<std::size_t>(from - samples.frame.begin());
-         i < samples.values.size() && samples.frame[i] <= segment.last_frame; ++i) {
-        if (!std::isnan(samples.values[i])) {
-            scores.push_back(samples.values[i]);
-        }
-    }
+    const auto after = std::upper_bound(from, frames.end(), segment.last_frame);
+    const auto scores = samples.values.subspan(static_cast<std::size_t>(from - frames.begin()),
+                                               static_cast<std::size_t>(after - from));
     SegmentMetric metric{key, std::nullopt, std::nullopt, std::nullopt};
-    if (scores.empty()) {
-        return metric;
+    for (double value : scores) {
+        if (std::isnan(value)) continue;
+        if (!metric.min || value < *metric.min) metric.min = value;
+        if (!metric.max || value >= *metric.max) metric.max = value;
     }
-    const auto [lowest, highest] = std::minmax_element(scores.begin(), scores.end());
-    metric.min = *lowest;
-    metric.max = *highest;
     const MetricDefinition* definition = find_metric(key);
     const MetricAggregation aggregation =
         definition != nullptr ? definition->aggregation : MetricAggregation::arithmetic;

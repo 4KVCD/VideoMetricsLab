@@ -39,7 +39,7 @@ std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResul
         line.drawn.values = drawn->second;
         line.drawn.owner = drawn;
     }
-    line.curve.stats = stats_of(scores->values, metric);
+    line.curve.stats = compute_stats(scores->values, metric);
     line.curve.values = scores->values;
     line.curve.frames = scores->frame;
     line.curve.times = scores->time;
@@ -71,7 +71,7 @@ std::optional<MetricLine> timeline(const std::shared_ptr<const ComparisonResult>
     line.drawn.times = middles->second;
     line.drawn.values = seconds->values;
     line.drawn.owner = middles;
-    line.curve.stats = stats_of(seconds->values, metric);
+    line.curve.stats = compute_stats(seconds->values, metric);
     line.curve.values = seconds->values;
     line.curve.frames = seconds->frame;
     line.curve.times = middles->second;

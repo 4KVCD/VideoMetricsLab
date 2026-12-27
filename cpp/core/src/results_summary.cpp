@@ -35,9 +35,9 @@ constexpr std::size_t summary_worst_frames = 10;
 // (`unit` is "frames" for per-frame metrics or "seconds" for CVVDP's timeline).
 void add_statistics(Json& summary, const ScoreSamples& samples, const MetricDefinition& definition,
                     const std::string& unit) {
-    const std::vector<double> scores(samples.values.begin(), samples.values.end());
-    const ScoreStats stats = compute_stats(scores, definition.thresholds, definition.aggregation, definition.direction);
+    const auto stats = compute_stats(samples.values, definition);
     const auto statistic = [&stats](double value) { return stats.count == 0 ? Json(nullptr) : json_number(value); };
+    if (!samples.per_second) summary["score"] = statistic(stats.mean);
     summary[unit] = stats.count;
     summary["median"] = statistic(stats.median);
     summary["stdev"] = statistic(stats.stdev);
@@ -148,7 +148,7 @@ std::optional<Json> metric_summary(const ComparisonResult& result, const std::st
     if (metric == nullptr || metric->values.empty()) {
         return std::nullopt;
     }
-    Json summary{{"score", json_number(metric->aggregate())}};
+    Json summary = Json::object();
     add_statistics(summary, ScoreSamples{metric->frame, metric->time, metric->values, false}, definition, "frames");
     add_provenance(summary, metric->provenance);
     return summary;
