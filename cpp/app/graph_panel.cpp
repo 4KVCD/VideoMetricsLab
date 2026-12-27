@@ -59,15 +59,10 @@ const char* const cvvdp_note =
 // Computes the summary figure for one series and metric (full run or selected frame range).
 StatisticsTable::Figure figure_of(const SeriesEntry& entry, const MetricDefinition& metric,
                                   const std::optional<std::pair<int, int>>& frames) {
-    const std::string key(metric.key);
-    if (frames) {
-        const auto [identical, count] = identical_in_range(*entry.result, key, *frames);
-        return {range_mean(*entry.result, metric, *frames), identical, count,
-                metric.kind == MetricKind::sequence && entry.result->has_metric(key)};
-    }
-    const auto [identical, count] = identical_in_run(*entry.result, key, entry.identical);
-    const auto mean = entry.means.find(key);
-    return {mean == entry.means.end() ? std::nullopt : mean->second, identical, count, false};
+    const auto& results = entry.result->metric_results;
+    const auto summary = frames ? range_summary(*entry.result, metric, *frames) : results.summary(metric.key);
+    return {summary.score, summary.identical, summary.frames,
+            frames && metric.kind == MetricKind::sequence && results.has(metric.key)};
 }
 
 // Clears the Y-axis label and sets a generic accessible name when no metric is scored yet.
@@ -618,14 +613,11 @@ bool GraphPanel::add_series(const Run& run) {
         existing.result = run.result;
         existing.label = label;
         existing.name = name;
-        existing.means = metric_means(*run.result);
-        existing.identical = identical_frame_counts(*run.result);
         existing.drawn = false;  // Redrawn on pages in refresh_view().
         return true;
     }
     const int id = next_id_++;
-    SeriesEntry entry{run.result, label, look.color, true, identity, metric_means(*run.result),
-                      identical_frame_counts(*run.result)};
+    SeriesEntry entry{run.result, label, look.color, true, identity};
     entry.name = name;
     entry.dash = look.dash;
     by_identity_.emplace(std::move(identity), id);

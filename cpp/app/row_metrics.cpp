@@ -3,7 +3,6 @@
 #include <QStringList>
 
 #include <algorithm>
-#include <cmath>
 #include <functional>
 #include <utility>
 
@@ -200,40 +199,9 @@ QString other_scale_note(const MetricProvenance& provenance) {
                    "it again on this PC's GPU.");
 }
 
-std::optional<double> score_of(CompletedRun& run, int column) {
-    // Return sequence score (CVVDP) or frame mean, cached per CompletedRun so table
-    // repaints do not re-aggregate long frame vectors (~0.6 ms per metric for 2-hour videos).
-    if (const auto known = run.scores.find(column); known != run.scores.end()) {
-        return known->second;
-    }
-    const std::string key = metric_column_of(column)->key;
-    std::optional<double> score;
-    if (const SequenceMetricResult* sequence = run.result.metric_results.sequence(key)) {
-        score = sequence->score;
-    } else if (const FrameMetricResult* frame = run.result.metric_results.frame(key)) {
-        score = frame->aggregate();
-    }
-    run.scores.emplace(column, score);
-    return score;
-}
-
-QString identical_frames_note(CompletedRun& run, int column) {
-    // Count +inf (identical) frames once per run so tooltips disclose frames excluded from the mean.
-    auto counted = run.identical.find(column);
-    if (counted == run.identical.end()) {
-        std::pair<long long, long long> found{0, 0};
-        if (const FrameMetricResult* frame = run.result.metric_results.frame(metric_column_of(column)->key)) {
-            found = {std::count_if(frame->values.begin(), frame->values.end(),
-                                   [](float value) { return std::isinf(value) && value > 0; }),
-                     static_cast<long long>(frame->values.size())};
-        }
-        counted = run.identical.emplace(column, found).first;
-    }
-    const auto [identical, count] = counted->second;
-    if (identical == 0) {
-        return {};
-    }
-    return "\n\n" + infinite_frames_text(metric_definition(metric_column_of(column)->key), identical, count);
+QString identical_frames_note(const MetricDefinition& metric, const MetricSummary& summary) {
+    if (summary.identical == 0) return {};
+    return "\n\n" + infinite_frames_text(metric, summary.identical, summary.frames);
 }
 
 QString RowMetrics::cvvdp_note(const RowData& row_data) const {

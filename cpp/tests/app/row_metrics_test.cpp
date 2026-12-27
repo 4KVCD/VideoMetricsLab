@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <limits>
 
-#include "row_cells.h"
+#include "vml/metrics.h"
 #include "row_metrics.h"
 
 namespace vml::app {
@@ -69,10 +69,13 @@ TEST(RowMetrics, TheNoteOfInfiniteFramesNamesItsMetric) {
     CompletedRun run;
     run.result.metric_results.add(FrameMetricResult{"psnr_hvs_u", {0, 1}, {0.0, 0.04}, {infinity, 50.0F}, {}});
     run.result.metric_results.add(FrameMetricResult{"xpsnr", {0, 1}, {0.0, 0.04}, {45.0F, 50.0F}, {}});
-    EXPECT_EQ(identical_frames_note(run, col_psnr_hvs_u).toStdString(),
+    const auto note = [&](const char* key) {
+        return identical_frames_note(metric_definition(key), run.result.metric_results.summary(key));
+    };
+    EXPECT_EQ(note("psnr_hvs_u").toStdString(),
               "\n\n1 of 2 frames scored infinity: PSNR-HVS-M U found no difference from the reference in them. The mean "
               "counts them as frames without error.");
-    EXPECT_TRUE(identical_frames_note(run, col_xpsnr).isEmpty());
+    EXPECT_TRUE(note("xpsnr").isEmpty());
 }
 
 }  // namespace

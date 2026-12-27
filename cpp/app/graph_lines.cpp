@@ -12,36 +12,6 @@ namespace vml::app {
 
 bool worst_is_high(const MetricDefinition& metric) { return metric.direction == MetricDirection::lower_is_better; }
 
-std::map<std::string, long long> identical_frame_counts(const ComparisonResult& result) {
-    std::map<std::string, long long> counts;
-    for (const MetricDefinition& metric : metrics()) {
-        if (const FrameMetricResult* frame = result.metric_results.frame(metric.key)) {
-            const auto count = std::count_if(frame->values.begin(), frame->values.end(),
-                                             [](float value) { return std::isinf(value) && value > 0; });
-            if (count > 0) {
-                counts[std::string(metric.key)] = count;
-            }
-        }
-    }
-    return counts;
-}
-
-std::map<std::string, std::optional<double>> metric_means(const ComparisonResult& result) {
-    std::map<std::string, std::optional<double>> means;
-    for (const MetricDefinition& metric : metrics()) {
-        const std::string key(metric.key);
-        if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
-            means[key] = sequence->score;
-        } else if (const FrameMetricResult* frame = result.metric_results.frame(key);
-                   frame != nullptr && !frame->values.empty()) {
-            means[key] = frame->aggregate();
-        } else {
-            means[key] = std::nullopt;
-        }
-    }
-    return means;
-}
-
 namespace {
 
 // Returns the finite value at exactly `frame`, or nullopt if absent or NaN.
@@ -149,36 +119,11 @@ std::span<const float> scores_in_range(const MetricCurve& curve, std::pair<int, 
     return curve.values.subspan(begin, end - begin);
 }
 
-std::optional<double> range_mean(const ComparisonResult& result, const MetricDefinition& metric,
-                                 std::pair<int, int> range) {
-    const FrameMetricResult* frame = result.metric_results.frame(metric.key);
-    if (frame == nullptr) {
-        return std::nullopt;
-    }
+MetricSummary range_summary(const ComparisonResult& result, const MetricDefinition& metric, std::pair<int, int> range) {
+    const auto* frame = result.metric_results.frame(metric.key);
+    if (!frame) return {};
     const auto [begin, end] = points_in_range(frame->frame, range, false);
-    const std::span<const float> values = std::span(frame->values).subspan(begin, end - begin);
-    return aggregate_scores(values, metric.aggregation);
-}
-
-std::pair<long long, long long> identical_in_range(const ComparisonResult& result, const std::string& key,
-                                                   std::pair<int, int> range) {
-    const FrameMetricResult* frame = result.metric_results.frame(key);
-    if (frame == nullptr) {
-        return {0, 0};
-    }
-    const auto [begin, end] = points_in_range(frame->frame, range, false);
-    const std::span<const float> values = std::span(frame->values).subspan(begin, end - begin);
-    return {std::count_if(values.begin(), values.end(), [](float value) { return std::isinf(value) && value > 0; }),
-            static_cast<long long>(values.size())};
-}
-
-std::pair<long long, long long> identical_in_run(const ComparisonResult& result, const std::string& key,
-                                                 const std::map<std::string, long long>& identical) {
-    const auto found = identical.find(key);
-    if (found == identical.end()) {
-        return {0, 0};
-    }
-    return {found->second, static_cast<long long>(result.metric_results.frame(key)->values.size())};
+    return frame->summary(std::span(frame->values).subspan(begin, end - begin));
 }
 
 double median(std::vector<double> values) {

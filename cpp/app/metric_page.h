@@ -29,7 +29,7 @@ namespace vml::app {
 
 class ChartWidget;
 
-// One plotted run on Metric Graphs: result, labels, visual style, and cached summary means.
+// One plotted run on Metric Graphs: result, labels and visual style.
 struct SeriesEntry {
     std::shared_ptr<const ComparisonResult> result;
     // Full label (including " (without film grain)" when applicable) for exports and tooltips.
@@ -37,11 +37,6 @@ struct SeriesEntry {
     QColor color;
     bool visible = true;
     std::string identity;
-    // Cached per-metric summary scores (mean or sequence score) so the stats
-    // table can show all metrics before lazy MetricPages are constructed.
-    std::map<std::string, std::optional<double>> means;
-    // Count of +inf frames per metric, when non-zero.
-    std::map<std::string, long long> identical;
     // Base video name (without film-grain suffix) and shortened display label.
     QString name{};
     QString shown{};

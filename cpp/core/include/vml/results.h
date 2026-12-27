@@ -48,6 +48,13 @@ MetricProvenance current_ffmpeg_provenance(const std::string& key, const std::st
                                            std::map<std::string, std::string> parameters = {},
                                            const std::string& build = {});
 
+// A whole-video score or a selected frame range. A +inf frame has zero distortion.
+struct MetricSummary {
+    std::optional<double> score;
+    long long identical = 0;
+    long long frames = 0;
+};
+
 // Per-frame metric series (frame indices, timestamps, float scores, provenance).
 struct FrameMetricResult {
     std::string key;
@@ -62,6 +69,7 @@ struct FrameMetricResult {
 
     // Aggregates per-frame values using the metric's MetricAggregation rule, or std::nullopt if empty.
     std::optional<double> aggregate() const;
+    MetricSummary summary(std::span<const float> samples) const;
 };
 
 // Returns a new series only when the requested sampling step removes frames.
@@ -110,15 +118,19 @@ public:
     const std::vector<std::string>& keys() const { return keys_; }
     bool empty() const { return keys_.empty(); }
 
+    // Computed once per immutable series, shared by all views and snapshots.
+    MetricSummary summary(std::string_view key) const;
+
     // The first frame metric in registry order determines the displayed frame axis.
     std::span<const int> frame_axis() const;
 
 private:
-    void store(std::shared_ptr<const MetricResult> result);
-    const MetricResult* find(std::string_view key) const;
+    struct Entry;
+    void store(std::shared_ptr<const Entry> entry);
+    const Entry* find(std::string_view key) const;
 
     std::vector<std::string> keys_;
-    std::map<std::string, std::shared_ptr<const MetricResult>, std::less<>> entries_;
+    std::map<std::string, std::shared_ptr<const Entry>, std::less<>> entries_;
 };
 
 // Removes plane metrics not present in `wanted` (runs compute and save all

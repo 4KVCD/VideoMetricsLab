@@ -1,6 +1,8 @@
 #include "vml/results.h"
 
 #include <algorithm>
+#include <cmath>
+#include <mutex>
 
 #include "vml/build_info.h"
 #include "vml/metrics.h"
@@ -33,10 +35,22 @@ std::string made_text(const MetricProvenance& provenance) {
     return made;
 }
 
+namespace {
+
+MetricAggregation aggregation_for(std::string_view key) {
+    const auto* definition = find_metric(key);
+    return definition ? definition->aggregation : MetricAggregation::arithmetic;
+}
+
+}  // namespace
+
 std::optional<double> FrameMetricResult::aggregate() const {
-    const MetricDefinition* definition = find_metric(key);
-    const MetricAggregation aggregation = definition != nullptr ? definition->aggregation : MetricAggregation::arithmetic;
-    return aggregate_scores(values, aggregation);
+    return aggregate_scores(values, aggregation_for(key));
+}
+
+MetricSummary FrameMetricResult::summary(std::span<const float> samples) const {
+    const auto identical = std::ranges::count_if(samples, [](float value) { return std::isinf(value) && value > 0; });
+    return {aggregate_scores(samples, aggregation_for(key)), identical, static_cast<long long>(samples.size())};
 }
 
 std::optional<FrameMetricResult> sampled_subset(const FrameMetricResult& result, int step) {
@@ -58,14 +72,24 @@ std::optional<FrameMetricResult> sampled_subset(const FrameMetricResult& result,
     return kept;
 }
 
-void MetricResultSet::store(std::shared_ptr<const MetricResult> result) {
-    const auto& key = std::visit([](const auto& series) -> const std::string& { return series.key; }, *result);
-    const auto [entry, inserted] = entries_.insert_or_assign(key, std::move(result));
+// Attach derived data to the installed series. Replacing it creates a fresh entry
+// while graphs and background exports can keep reading the previous snapshot.
+struct MetricResultSet::Entry {
+    explicit Entry(MetricResult series) : result(std::move(series)) {}
+
+    MetricResult result;
+    mutable std::once_flag computed;
+    mutable MetricSummary summary;
+};
+
+void MetricResultSet::store(std::shared_ptr<const Entry> item) {
+    const auto& key = std::visit([](const auto& series) -> const std::string& { return series.key; }, item->result);
+    const auto [entry, inserted] = entries_.insert_or_assign(key, std::move(item));
     if (inserted) keys_.push_back(entry->first);
 }
 
 void MetricResultSet::add(MetricResult result) {
-    store(std::make_shared<const MetricResult>(std::move(result)));
+    store(std::make_shared<const Entry>(std::move(result)));
 }
 
 bool MetricResultSet::copy_from(const MetricResultSet& other, std::string_view key) {
@@ -92,17 +116,32 @@ void MetricResultSet::remove(const std::string& key) {
     }
 }
 
-const MetricResult* MetricResultSet::find(std::string_view key) const {
+const MetricResultSet::Entry* MetricResultSet::find(std::string_view key) const {
     const auto found = entries_.find(key);
     return found == entries_.end() ? nullptr : found->second.get();
 }
 
 const FrameMetricResult* MetricResultSet::frame(std::string_view key) const {
-    return std::get_if<FrameMetricResult>(find(key));
+    const auto* entry = find(key);
+    return entry ? std::get_if<FrameMetricResult>(&entry->result) : nullptr;
 }
 
 const SequenceMetricResult* MetricResultSet::sequence(std::string_view key) const {
-    return std::get_if<SequenceMetricResult>(find(key));
+    const auto* entry = find(key);
+    return entry ? std::get_if<SequenceMetricResult>(&entry->result) : nullptr;
+}
+
+MetricSummary MetricResultSet::summary(std::string_view key) const {
+    const auto* entry = find(key);
+    if (!entry) return {};
+    std::call_once(entry->computed, [entry] {
+        if (const auto* frame = std::get_if<FrameMetricResult>(&entry->result)) {
+            entry->summary = frame->summary(frame->values);
+        } else {
+            entry->summary.score = std::get<SequenceMetricResult>(entry->result).score;
+        }
+    });
+    return entry->summary;
 }
 
 std::span<const int> MetricResultSet::frame_axis() const {

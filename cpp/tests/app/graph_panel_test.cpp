@@ -646,7 +646,8 @@ TEST_F(GraphPanelTest, AnUpdatedLineKeepsItsPlace) {
     MetricPage& vmaf = page(panel, "vmaf");
     panel.add_run({shared(vmaf_result("a.mkv", {91, 91, 91, 91})), "a", "row a"});
     ASSERT_EQ(entries(panel).size(), 2u);  // updated, not doubled
-    EXPECT_EQ(entries(panel).at(id_of(panel, "a")).means.at("vmaf"), 91.0);
+    ASSERT_NE(table(panel).item(0, 1), nullptr);
+    EXPECT_EQ(table(panel).item(0, 1)->text(), "91.00");
 
     ASSERT_TRUE(vmaf.show_frame(1));
     const QStringList lines = readout(vmaf).split('\n');

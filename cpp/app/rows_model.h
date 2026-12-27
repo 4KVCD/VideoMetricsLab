@@ -45,9 +45,6 @@ struct CompletedRun {
     std::string graph_identity = new_graph_identity();
     // Display label used in graphs and saved runs.
     QString label;
-    // Cached per-column aggregate scores and (+inf / total) frame counts to avoid recomputing on repaint.
-    std::map<int, std::optional<double>> scores;
-    std::map<int, std::pair<long long, long long>> identical;
     // Provenance metadata for results export (null for cached or loaded runs).
     std::shared_ptr<const RunFacts> facts;
     std::shared_ptr<const RunRecord> record;

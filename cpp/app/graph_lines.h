@@ -52,25 +52,8 @@ struct MetricCurve {
 
 // ------------------------------------------------------------------ Run statistics
 
-// Counts +inf frames (identical to reference) per metric, omitting metrics with zero.
-std::map<std::string, long long> identical_frame_counts(const ComparisonResult& result);
-
-// Whole-run aggregate score per metric (using each metric's aggregation rule,
-// or the whole-video score for sequence metrics like CVVDP).
-std::map<std::string, std::optional<double>> metric_means(const ComparisonResult& result);
-
-// Aggregate score for frames within `range` [first, last]. Returns nullopt for
-// sequence metrics (CVVDP) or when no frame in range is scored.
-std::optional<double> range_mean(const ComparisonResult& result, const MetricDefinition& metric,
-                                 std::pair<int, int> range);
-
-// Returns {identical_count, total_scored} for `key` within `range` [first, last].
-std::pair<long long, long long> identical_in_range(const ComparisonResult& result, const std::string& key,
-                                                   std::pair<int, int> range);
-
-// Returns {identical_count, total_scored} for the whole run using precomputed `identical`.
-std::pair<long long, long long> identical_in_run(const ComparisonResult& result, const std::string& key,
-                                                 const std::map<std::string, long long>& identical);
+// Inclusive frame range. A whole-video metric has no score for a sub-range.
+MetricSummary range_summary(const ComparisonResult& result, const MetricDefinition& metric, std::pair<int, int> range);
 
 // Median of `values` (matching NumPy's median).
 double median(std::vector<double> values);

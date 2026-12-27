@@ -143,37 +143,32 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
     // imply discarding the measurement). Unscored metrics display a checkbox in place.
     MetricCellLook look;
     const auto& definition = metric_definition(metric.key);
-    CompletedRun* run = row_data.completed_run.get();
-    const std::optional<double> score = run != nullptr ? score_of(*run, metric.column) : std::nullopt;
-    if (score) {
-        // Scored: display the value, tagging scores produced by a different backend or Vship build.
+    const auto* results = row_data.completed_run ? &row_data.completed_run->result.metric_results : nullptr;
+    const auto summary = results ? results->summary(metric.key) : MetricSummary{};
+    if (summary.score) {
+        // The measured score belongs to the series. Its device and build warnings depend on current settings.
         look.kind = MetricCellLook::Kind::score;
-        const FrameMetricResult* frame_metric = run->result.metric_results.frame(metric.key);
-        const SequenceMetricResult* sequence_metric = run->result.metric_results.sequence(metric.key);
-        look.text = qt_text(definition.format_value(*score));
-        const bool other_scale =
-            frame_metric != nullptr && !backend_matches(row_data, metric.key, frame_metric->provenance);
-        const MetricProvenance* provenance = frame_metric != nullptr      ? &frame_metric->provenance
-                                             : sequence_metric != nullptr ? &sequence_metric->provenance
-                                                                          : nullptr;
-        const std::optional<VshipBuild> other_build =
-            provenance != nullptr ? other_vship_build(row_data, metric.key, *provenance) : std::nullopt;
+        look.text = qt_text(definition.format_value(summary.score));
+        const auto* frame = results->frame(metric.key);
+        const auto& provenance = frame ? frame->provenance : results->sequence(metric.key)->provenance;
+        const bool other_scale = frame && !backend_matches(row_data, metric.key, provenance);
+        const auto other_build = other_vship_build(row_data, metric.key, provenance);
         if (other_scale) {
             // Tag visibly without hover because CPU and GPU perceptual scores are on different scales.
-            look.text += " (" + QString::fromStdString(frame_metric->provenance.compute_backend).toUpper() + ")";
+            look.text += " (" + QString::fromStdString(provenance.compute_backend).toUpper() + ")";
         } else if (other_build) {
             look.text += vship_build_mark(*other_build);
         }
         // Exclude from best/worst highlighting if computed on a different scale or Vship build.
-        look.score = other_scale || other_build ? std::nullopt : score;
+        if (!other_scale && !other_build) look.score = summary.score;
         const QString build_note =
             other_build ? other_vship_build_note(
                               *other_build, vship_build_in_use(row_data.options.devices.vship_build(metric.key)))
                         : QString();
         look.tooltip = definition.kind == MetricKind::sequence
                            ? metrics.cvvdp_note(row_data) + build_note
-                           : app::tr("Mean of calculated frame scores.") + identical_frames_note(*run, metric.column) +
-                                 (other_scale ? other_scale_note(*provenance) : build_note);
+                           : app::tr("Mean of calculated frame scores.") + identical_frames_note(definition, summary) +
+                                 (other_scale ? other_scale_note(provenance) : build_note);
         look.foreground = cleared();
     } else if (const std::optional<QString> unavailable = metrics.metric_unavailable_reason(row_data, metric.key)) {
         // Unavailable: show "n/a" without a checkbox; preserve the row's stored tick state.

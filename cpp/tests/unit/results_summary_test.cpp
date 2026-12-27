@@ -15,6 +15,21 @@
 namespace vml {
 namespace {
 
+TEST(ResultsSummary, ReplacingASeriesLeavesThePreviousGraphsScoresIntact) {
+    MetricResultSet live;
+    EXPECT_FALSE(live.summary("vmaf").score);
+    live.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 0.1}, {90, 94}, {}});
+    live.add(SequenceMetricResult{"cvvdp", 8.5, {}, {0, 1}, {0.0, 1.0}, {7, 8}});
+    EXPECT_EQ(live.summary("vmaf").score, 92.0);
+    const auto graph = live;
+    live.add(FrameMetricResult{"vmaf", {0}, {0.0}, {70}, {}});
+    live.remove("cvvdp");
+    EXPECT_FALSE(live.summary("cvvdp").score);
+    EXPECT_EQ(live.summary("vmaf").score, 70.0);
+    EXPECT_EQ(graph.summary("vmaf").score, 92.0);
+    EXPECT_EQ(graph.summary("cvvdp").score, 8.5);
+}
+
 TEST(ResultsSummary, HasTheBandsAndSecondsAndCsvColumnsOfEveryVideo) {
     ComparisonResult result;
     result.compared_frame_count = 4;

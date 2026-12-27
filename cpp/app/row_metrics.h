@@ -75,9 +75,7 @@ std::optional<VshipBuild> other_vship_build(const RowData& row_data, std::string
 // Tooltip note explaining why an SSIMULACRA2 or Butteraugli score is tagged "(CPU)" or "(GPU)": it was made on the
 // device that is not the one chosen now.
 QString other_scale_note(const MetricProvenance& provenance);
-// Returns the cached aggregate score for `column` on `run`, computing it on first access.
-std::optional<double> score_of(CompletedRun& run, int column);
-// Returns a tooltip note if any frames scored +infinity (identical frames), cached per run.
-QString identical_frames_note(CompletedRun& run, int column);
+// Explain scores that include frames with zero error.
+QString identical_frames_note(const MetricDefinition& metric, const MetricSummary& summary);
 
 }  // namespace vml::app

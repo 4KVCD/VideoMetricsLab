@@ -548,6 +548,7 @@ bool VideosTable::move_rows(const QList<int>& rows, int target) {
 bool VideosTable::sort_by(int column) {
     const Qt::SortOrder order = column == sort_column_ && sort_order_ == Qt::AscendingOrder ? Qt::DescendingOrder
                                                                                               : Qt::AscendingOrder;
+    const auto* metric = metric_column_of(column);
     std::vector<std::optional<SortKey>> keys;
     for (int row = 0; row < static_cast<int>(window_.rows.size()); ++row) {
         const RowData& row_data = *window_.rows[static_cast<std::size_t>(row)];
@@ -569,9 +570,9 @@ bool VideosTable::sort_by(int column) {
             if (const std::optional<QString> scaling = text(row, col_scaling); scaling && !scaling->isEmpty()) {
                 key = scaling->toCaseFolded();
             }
-        } else if (metric_column_of(column) != nullptr && row_data.completed_run) {
+        } else if (metric && row_data.completed_run) {
             // Skip NaN scores so strict weak ordering holds.
-            if (const std::optional<double> score = score_of(*row_data.completed_run, column);
+            if (const auto score = row_data.completed_run->result.metric_results.summary(metric->key).score;
                 score && !std::isnan(*score)) {
                 key = *score;
             }

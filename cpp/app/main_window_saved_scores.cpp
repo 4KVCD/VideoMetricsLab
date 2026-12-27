@@ -437,12 +437,6 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         // The graph can still hold the previous snapshot. Only the score series are shared.
         auto rest = std::make_shared<CompletedRun>(*run);
         for (const auto& key : keys) rest->result.metric_results.remove(key);
-        for (const auto& [column, key] : metric_columns()) {
-            if (dropped(key)) {
-                rest->scores.erase(column);
-                rest->identical.erase(column);
-            }
-        }
         rest->picture_shift.reset();
         row_data.completed_run = rest;
         changes.updated.push_back(std::move(rest));
