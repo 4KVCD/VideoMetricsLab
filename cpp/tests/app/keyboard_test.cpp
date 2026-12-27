@@ -67,8 +67,12 @@ protected:
         tabs_->setCurrentIndex(0);
     }
     void TearDown() override {
-        if (list) {
-            list->close();
+        if (list && list->isVisible()) {
+            // End with an unmodified key. Qt retains Shift after a simulated Backtab,
+            // which changes how the next table interprets selectRow().
+            QTest::keyClick(list, Qt::Key_Escape);
+            EXPECT_FALSE(list && list->isVisible());
+            EXPECT_EQ(QApplication::keyboardModifiers(), Qt::NoModifier);
         }
         use_bindings({}, {});
         keyboard::set_focus_visible(false);
@@ -86,9 +90,8 @@ protected:
     QCheckBox* all = nullptr;
     QPushButton* change = nullptr;
 
-    void open_list(int tab) {
+    void open_list() {
         ASSERT_TRUE(focus_window(window_));
-        tabs_->setCurrentIndex(tab);
         QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
         list = visible_child<ShortcutsDialog>(window_);
         ASSERT_TRUE(list && focus_window(list));
@@ -234,8 +237,9 @@ struct HelpRows {
     }
 };
 
-TEST_F(KeyboardInWindow, F1TracksTabShortcutsAndGestureRebindingWithoutLosingFocus) {
-    ASSERT_NO_FATAL_FAILURE(open_list(0));
+TEST_F(KeyboardInWindow, F1TracksTheOpenTabAndRestoresFocusWhenALabelDisappears) {
+    ASSERT_NO_FATAL_FAILURE(open_list());
+    const QStringList global{group_text(KeyGroup::window), group_text(KeyGroup::tabs)};
     const QString graphs = group_text(KeyGroup::graphs);
     const auto expect_tab = [&](int tab, const QStringList& extra = {}) {
         SCOPED_TRACE(tab);
@@ -243,49 +247,51 @@ TEST_F(KeyboardInWindow, F1TracksTabShortcutsAndGestureRebindingWithoutLosingFoc
         EXPECT_EQ(QApplication::activeWindow(), list.data());
         EXPECT_EQ(QApplication::focusWidget(), scroll);
         const HelpRows rows(scroll);
-        const QStringList global{group_text(KeyGroup::window), group_text(KeyGroup::tabs)};
         EXPECT_EQ(rows.headings, global + extra);
-        EXPECT_EQ(rows.labels.contains(worst_enter), tab == 2);
+        EXPECT_EQ(rows.labels.contains(worst_enter), tab == tab_worst_frames);
         const QString name = tabs_->tabText(tab).remove('&');
         EXPECT_EQ(list->heading(), extra.empty() ? QString("Keys anywhere in the window") : "Keys on " + name);
     };
-    expect_tab(0, {group_text(KeyGroup::videos)});
-    QTest::keyClick(scroll, Qt::Key_2, Qt::ControlModifier);
-    expect_tab(1, {graphs});
+    expect_tab(tab_videos, {group_text(KeyGroup::videos)});
     QTest::keyClick(scroll, Qt::Key_Tab, next_tab_keys(false)[0].keyboardModifiers());
-    expect_tab(2, {graphs, group_text(KeyGroup::worst_frames)});
-    QTest::keyClick(scroll, Qt::Key_Backtab, next_tab_keys(true)[0].keyboardModifiers());
-    expect_tab(1, {graphs});
-
-    use_bindings({{"tab_4", {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F4)}}}, {});
-    QTest::keyClick(scroll, Qt::Key_4, Qt::ControlModifier);
-    EXPECT_EQ(tabs_->currentIndex(), 1);
-    QTest::keyClick(scroll, Qt::Key_F4, Qt::ControlModifier | Qt::ShiftModifier);
-    expect_tab(3, {group_text(KeyGroup::video_compare), mouse_heading});
-    const auto gestures = [&](bool single) {
-        const HelpRows rows(scroll);
-        EXPECT_EQ(rows.labels.contains(gesture_text("click")), single);
-        EXPECT_EQ(rows.labels.contains(gesture_text("double_click")), !single);
-    };
-    gestures(false);
-    use_bindings({}, {{"click", "next_worst"}, {"double_click", ""}});
-    gestures(true);
+    expect_tab(tab_graph, {graphs});
+    QTest::keyClick(scroll, Qt::Key_3, Qt::ControlModifier);
+    expect_tab(tab_worst_frames, {graphs, group_text(KeyGroup::worst_frames)});
 
     // A focused label disappears when the tab changes. The list should regain focus.
     auto* label = scroll->findChild<QLabel*>();
     ASSERT_NE(label, nullptr);
     label->setFocus(Qt::MouseFocusReason);
     ASSERT_EQ(QApplication::focusWidget(), label);
-    QTest::keyClick(label, Qt::Key_1, Qt::ControlModifier);
-    expect_tab(0, {group_text(KeyGroup::videos)});
-    for (int tab : {4, 5, 6}) {
-        tabs_->setCurrentIndex(tab);
-        expect_tab(tab, tab == 4 ? QStringList{graphs} : QStringList{});
-    }
+    QTest::keyPress(label, Qt::Key_6, Qt::ControlModifier);
+    QTest::keyRelease(scroll, Qt::Key_6, Qt::ControlModifier);
+    expect_tab(tab_bd_rate);
+    QTest::keyClick(scroll, Qt::Key_Backtab, next_tab_keys(true)[0].keyboardModifiers());
+    expect_tab(tab_bitrate, {graphs});
+}
+
+TEST_F(KeyboardInWindow, F1TracksLiveShortcutAndGestureChanges) {
+    ASSERT_NO_FATAL_FAILURE(open_list());
+    use_bindings({{"tab_4", {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F4)}}}, {});
+    QTest::keyClick(scroll, Qt::Key_4, Qt::ControlModifier);
+    EXPECT_EQ(tabs_->currentIndex(), tab_videos);
+    QTest::keyClick(scroll, Qt::Key_F4, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(tabs_->currentIndex(), tab_frame_compare);
+    EXPECT_EQ(HelpRows(scroll).headings, (QStringList{group_text(KeyGroup::window), group_text(KeyGroup::tabs),
+                                                     group_text(KeyGroup::video_compare), mouse_heading}));
+    const auto gestures = [&](bool single) {
+        const HelpRows rows(scroll);
+        EXPECT_EQ(rows.labels.contains(gesture_text("click")), single);
+        EXPECT_EQ(rows.labels.contains(gesture_text("double_click")), !single);
+        EXPECT_EQ(QApplication::focusWidget(), scroll);
+    };
+    gestures(false);
+    use_bindings({}, {{"click", "next_worst"}, {"double_click", ""}});
+    gestures(true);
 }
 
 TEST_F(KeyboardInWindow, ShowAllKeepsItsPositionAndSurvivesReopening) {
-    ASSERT_NO_FATAL_FAILURE(open_list(0));
+    ASSERT_NO_FATAL_FAILURE(open_list());
     ASSERT_FALSE(all->isChecked());
     const QSize compact = scroll->widget()->sizeHint();
     const QPoint box = all->mapToGlobal(QPoint());
@@ -299,7 +305,7 @@ TEST_F(KeyboardInWindow, ShowAllKeepsItsPositionAndSurvivesReopening) {
     QTest::keyClick(change, Qt::Key_Escape);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     ASSERT_TRUE(list.isNull());
-    ASSERT_NO_FATAL_FAILURE(open_list(0));
+    ASSERT_NO_FATAL_FAILURE(open_list());
     EXPECT_TRUE(all->isChecked());
     EXPECT_FALSE(keyboard::focus_visible());
     const auto* ring = keyboard::ring_in(list);
@@ -374,7 +380,7 @@ TEST(ShortcutsLayout, AllRowsFitInOneOrTwoColumns) {
 }
 
 TEST_F(KeyboardInWindow, TabShowsFocusAndChangeKeysOpensSettings) {
-    ASSERT_NO_FATAL_FAILURE(open_list(0));
+    ASSERT_NO_FATAL_FAILURE(open_list());
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
     QApplication::processEvents();
     EXPECT_TRUE(keyboard::focus_visible());

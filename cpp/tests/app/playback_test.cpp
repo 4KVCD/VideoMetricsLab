@@ -11,6 +11,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <thread>
 
 #include "test_data.h"
@@ -18,6 +19,7 @@
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/system.h"
+#include "vml/seek_timing.h"
 
 namespace vml::app {
 namespace {
@@ -374,16 +376,43 @@ TEST_F(PlaybackTest, AudioStartsOnlyForPossibleTracksAndLogsAnExitWithoutBlockin
 
 namespace {
 
-TEST(PlaybackWorker, ReadsEveryByteOfFramesLargerThanThePipe) {
-    constexpr int side = 1450;
+class PlaybackWorker : public ::testing::Test {
+protected:
+    static constexpr int side = 1450;
+    static inline std::optional<test::Folder> folder;
+    static inline FrameComparison pair;
+
+    static void SetUpTestSuite() {
+        // Probe one mock source once. The decoder tests use different output sizes
+        // so the worker's failed-mode cache is independent of their order.
+        pair = comparison(folder.emplace(), {side, side});
+        const test::ScopedVariable probe("VML_TEST_PLAYBACK", "cpu=0:0:0:");
+        seek_timing(VML_TEST_CHILD, pair.source_info);
+    }
+    static void TearDownTestSuite() { folder.reset(); }
+
+    static playback::FfmpegDecoding decode(int width, const std::string& script) {
+        const test::ScopedVariable playback("VML_TEST_PLAYBACK", script + ";transfer=1:0:0:");
+        const test::ScopedVariable size("VML_TEST_FRAME_BYTES", std::to_string(width * width * 4));
+        playback::FfmpegDecoding result;
+        StreamDecodeWorker worker(VML_TEST_CHILD, pair, FrameSide::source, 0, {},
+                                  HardwareDecoding{"cuda", "cuda"}, Size{width, width});
+        QObject::connect(&worker, &PlaybackDecoder::ready, &worker,
+                         [&](const playback::FfmpegDecoding& mode) { result = mode; }, Qt::DirectConnection);
+        worker.start();
+        worker.wait();  // the direct ready callback has returned before we read result
+        EXPECT_TRUE(worker.ended());
+        return result;
+    }
+};
+
+TEST_F(PlaybackWorker, ReadsEveryByteOfFramesLargerThanThePipe) {
     constexpr int bytes = side * side * 4;
     static_assert(bytes > platform::frame_pipe_bytes);
-    test::Folder folder;
     const test::ScopedVariable size("VML_TEST_FRAME_BYTES", std::to_string(bytes));
     const test::ScopedVariable fps("VML_TEST_FPS", "24");
     const test::ScopedVariable playback("VML_TEST_PLAYBACK", "software=2:0:0:");
-    StreamDecodeWorker worker(VML_TEST_CHILD, comparison(folder, {side, side}), FrameSide::source, 100, {},
-                              HardwareDecoding{}, std::nullopt);
+    StreamDecodeWorker worker(VML_TEST_CHILD, pair, FrameSide::source, 100, {}, HardwareDecoding{}, std::nullopt);
     worker.start();
     ASSERT_TRUE(worker.wait(30'000));  // two frames fit in the three-frame queue
     ASSERT_TRUE(worker.ended());
@@ -398,35 +427,16 @@ TEST(PlaybackWorker, ReadsEveryByteOfFramesLargerThanThePipe) {
     EXPECT_FALSE(worker.latest_frame_number());
 }
 
-// On a second play interop would succeed, so the reported mode tells us if it ran.
-// Missing mock inputs skip the otherwise repeated packet probe subprocesses.
-playback::FfmpegDecoding decode(const FrameComparison& pair, const std::string& script) {
-    const test::ScopedVariable playback("VML_TEST_PLAYBACK", script + ";transfer=1:0:0:");
-    const test::ScopedVariable size("VML_TEST_FRAME_BYTES", std::to_string(16 * 12 * 4));
-    playback::FfmpegDecoding result;
-    StreamDecodeWorker worker(VML_TEST_CHILD, pair, FrameSide::source, 0, {},
-                              HardwareDecoding{"cuda", "cuda"}, std::nullopt);
-    QObject::connect(&worker, &PlaybackDecoder::ready, &worker,
-                     [&](const playback::FfmpegDecoding& mode) { result = mode; }, Qt::DirectConnection);
-    worker.start();
-    worker.wait();  // the direct ready callback has returned before we read result
-    EXPECT_TRUE(worker.ended());
-    return result;
-}
-
-TEST(PlaybackWorker, AFailedModeIsSkippedWithItsOriginalReason) {
-    test::Folder folder;
-    const auto pair = comparison(folder);
+// On the second play interop would succeed, so the reported mode tells us if it ran.
+TEST_F(PlaybackWorker, AFailedModeIsSkippedWithItsOriginalReason) {
     const playback::FfmpegDecoding transfer{PlaybackProcessing::transfer, "no interop here"};
-    EXPECT_EQ(decode(pair, "interop=0:1:0:no interop here"), transfer);
-    EXPECT_EQ(decode(pair, "interop=1:0:0:"), transfer);
+    EXPECT_EQ(decode(12, "interop=0:1:0:no interop here"), transfer);
+    EXPECT_EQ(decode(12, "interop=1:0:0:"), transfer);
 }
 
-TEST(PlaybackWorker, ACleanEmptyEndIsRetried) {
-    test::Folder folder;
-    const auto pair = comparison(folder);
-    EXPECT_EQ(decode(pair, "interop=0:0:0:").way, PlaybackProcessing::transfer);
-    EXPECT_EQ(decode(pair, "interop=1:0:0:").way, PlaybackProcessing::interop);
+TEST_F(PlaybackWorker, ACleanEmptyEndIsRetried) {
+    EXPECT_EQ(decode(24, "interop=0:0:0:").way, PlaybackProcessing::transfer);
+    EXPECT_EQ(decode(24, "interop=1:0:0:").way, PlaybackProcessing::interop);
 }
 
 }  // namespace

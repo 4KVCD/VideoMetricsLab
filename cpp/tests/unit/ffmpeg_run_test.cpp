@@ -4,8 +4,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <map>
+#include <new>
 #include <optional>
 #include <string>
 #include <utility>
@@ -31,6 +33,7 @@ namespace {
 
 using Json = nlohmann::json;
 using Command = std::vector<std::string>;
+using run_parts::ParsedScores;
 
 VideoInfo video(const char* name, int width, int height, double fps = 24, std::string format = "yuv420p") {
     auto info = test::video(width, height, std::filesystem::path("/") / name);
@@ -44,8 +47,7 @@ VideoInfo video(const char* name, int width, int height, double fps = 24, std::s
 class ScorePass : public ::testing::Test {
 protected:
     // No packet timestamp probe or picture feeder. Interrupt each attempt before decoding starts.
-    const test::ScopedVariable feed{"VML_FEED", ""};
-    const test::ScopedVariable filters{"VML_CPU_METRICS", "ffmpeg"};
+    const test::ScopedVariable feed{"VML_FEED", ""}, filters{"VML_CPU_METRICS", "ffmpeg"};
     VideoInfo input = video("input.hevc", 256, 144);
     const RunEnvironment environment{};
     const std::optional<CropBox> crop;
@@ -54,10 +56,11 @@ protected:
     run_parts::RunFrames run{environment, input, input, crop, crop, input.width, input.height, 8, 240,
                              decoding, cancel, EnginePlace{}};
     std::vector<Restart> events;
+    std::exception_ptr first_error = std::make_exception_ptr(MemoryShort({false, "test shortage"}));
     const StatusCallback interrupt = [this](const RunStatus& report) {
         if (report.restart != Restart::none || report.decoding) events.push_back(report.restart);
         if (!report.decoding) return;
-        if (events.size() == 1) throw MemoryShort({false, "test shortage"});
+        if (events.size() == 1) std::rethrow_exception(first_error);
         throw Cancelled();
     };
 
@@ -79,8 +82,32 @@ TEST_F(ScorePass, ShortMemorySplitsOnceAndCancellationStopsThePrimaryRetry) {
 TEST_F(ScorePass, CancellationStopsTheFirstHalfAfterAMemorySplit) {
     auto options = options_for_metrics({}, {"psnr", "ssim"});
     options.devices.set_all(MetricDevice::cpu);
-    EXPECT_THROW(run_parts::score_fitting(run, options, "", {}, interrupt), Cancelled);
-    EXPECT_EQ(events, (std::vector{Restart::none, Restart::low_memory, Restart::none}));
+    for (const auto& error : {first_error, std::make_exception_ptr(std::bad_alloc{})}) {
+        events.clear();
+        first_error = error;
+        EXPECT_THROW(run_parts::score_fitting(run, options, "", {}, interrupt), Cancelled);
+        EXPECT_EQ(events, (std::vector{Restart::none, Restart::low_memory, Restart::none}));
+    }
+}
+
+TEST_F(ScorePass, GpuSpillCancelsOnlyThePassAndStopsProgress) {
+    std::vector<long long> reported;
+    const auto keep = [&](long long done, long long) { reported.push_back(done); };
+    const auto spill = [] { return GpuMemory{.used = 1, .budget = 2, .spilled = 1}; };
+    const auto score = [](const run_parts::RunFrames& pass, const ProgressCallback& progress) {
+        for (int done : {1, 2, 3}) progress(done, 3);
+        pass.cancel.throw_if_cancelled();
+        return ParsedScores{};
+    };
+    try {
+        run_parts::score_watched(run, {"vmaf", "psnr"}, spill, keep, interrupt, score);
+        FAIL() << "The pass continued after spilling GPU memory";
+    } catch (const MemoryShort& shortage) {
+        EXPECT_TRUE(shortage.gpu());
+    }
+    EXPECT_FALSE(cancel.cancelled());
+    EXPECT_EQ(events, std::vector{Restart::low_memory});
+    EXPECT_EQ(reported, std::vector<long long>{1});
 }
 
 TEST_F(ScorePass, HdrFailureKeepsTheV1RefusalButCancellationStopsTheRun) {
@@ -88,15 +115,10 @@ TEST_F(ScorePass, HdrFailureKeepsTheV1RefusalButCancellationStopsTheRun) {
     options.devices.set_all(MetricDevice::cpu);
     options.gpu_decode = false;
     options.crop_mode = CropMode::none;
-    int attempts = 0;
-    const auto stop = [&](const RunStatus& status) {
-        if (!status.decoding) return;
-        if (++attempts == 1) throw VmafRunError("test failure");
-        throw Cancelled();
-    };
+    first_error = std::make_exception_ptr(VmafRunError("test failure"));
     const auto compare = [&](const char* transfer) {
         input.color_transfer = transfer;
-        const auto result = run_vmaf(environment, input, input, options, {}, stop, cancel);
+        const auto result = run_vmaf(environment, input, input, options, {}, interrupt, cancel);
         EXPECT_TRUE(result.metric_results.empty());
         EXPECT_TRUE(result.model_hdr.empty() && !result.model_choice_hdr);
         EXPECT_EQ(result.metric_failures.size(), 2u);
@@ -104,23 +126,35 @@ TEST_F(ScorePass, HdrFailureKeepsTheV1RefusalButCancellationStopsTheRun) {
         return result.metric_failures.at("vmaf_hdr");
     };
     EXPECT_NE(compare("bt709").find("bt709"), std::string::npos);
-    EXPECT_EQ(attempts, 0);
+    EXPECT_TRUE(events.empty());
     EXPECT_EQ(compare("smpte2084"), "HDR VMAF failed: test failure");
     EXPECT_THROW(compare("smpte2084"), Cancelled);
-    EXPECT_EQ(attempts, 2);
+    EXPECT_EQ(events, (std::vector{Restart::none, Restart::none}));
 }
 
-TEST(FfmpegRun, UsesReportedGpuFeaturesAndTheLongestScoredSpan) {
+TEST(FfmpegRun, TenBitFallbackKeepsPsnrAndReportsEveryRefusal) {
+    int calls = 0;
+    const auto score = [&](const VmafOptions& remaining) {
+        ++calls;
+        EXPECT_EQ(remaining.requested_metrics(), std::vector<std::string>{"psnr"});
+        return ParsedScores{{0}, {0}, {{"psnr", {42.5f}}}, {"psnr"}, {}, {}, {}};
+    };
+    auto options = options_for_metrics({}, {"xpsnr", "psnr_yuv", "psnr"});
+    const auto scores = run_parts::without_app_only(options, 10, score);
+    EXPECT_EQ(scores.frame, std::vector{0});
+    EXPECT_EQ(scores.metrics.at("psnr"), std::vector{42.5f});
+    EXPECT_EQ(scores.failed.size(), 2u);
+    EXPECT_NE(scores.failed.at("xpsnr").find("more than 8 bits"), std::string::npos);
+    EXPECT_NE(scores.failed.at("psnr_yuv").find("6:1:1"), std::string::npos);
+    options.switches.set("psnr", false);
+    EXPECT_THROW(run_parts::without_app_only(options, 10, score), run_parts::AppOnlyUnavailable);
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(FfmpegRun, TrimsBothPrecisionsAndCountsTheLongestScoredSpan) {
     run_parts::RunScores scores;
     scores.cpu_keys = {"psnr", "ssim", "vmaf_yuv_u"};
     scores.parts.resize(2);
-    auto& sampled = scores.parts.back();
-    scores.parts.front().features_on_gpu = {"psnr"};
-    sampled.features_on_gpu = {"vmaf_yuv_u", "vmaf_hdr"};
-    run_parts::file_gpu_metrics(scores);
-    EXPECT_EQ(scores.cpu_keys, decltype(scores.cpu_keys){"ssim"});
-    EXPECT_EQ(scores.gpu_keys, (decltype(scores.gpu_keys){"psnr", "vmaf_yuv_u"}));
-
     const auto span = [&](int estimate) {
         ComparisonResult result;
         result.compared_frame_count = estimate;
@@ -128,14 +162,29 @@ TEST(FfmpegRun, UsesReportedGpuFeaturesAndTheLongestScoredSpan) {
         return result.compared_frame_count;
     };
     EXPECT_EQ(span(8), 8);
+    auto& sampled = scores.parts.back();
     sampled.frame = {30};
     EXPECT_EQ(span(8), 3);
-    sampled.frame = {30, 33, 36};
+    const FrameRange range{30, 39, 27, 40};
+    const PairScores pairs{{0, 3, 6, 9, 12}, {{"psnr", {20, 31.1, 32.2, 33.3, 40}}}, {"psnr"},
+                           {{"psnr", {20, 31.101, 32.202, 33.303, 40}}}};
+    auto options = options_for_metrics({}, {"psnr"});
+    sampled = run_parts::gpu_scores(pairs, 24, options, range);
+    EXPECT_EQ(sampled.frame, (std::vector{30, 33, 36}));
+    EXPECT_EQ(sampled.time, (std::vector{1.25, 1.375, 1.5}));
+    EXPECT_EQ(sampled.metrics.at("psnr"), (std::vector{31.1f, 32.2f, 33.3f}));
+    EXPECT_EQ(sampled.exact.at("psnr"), (std::vector{31.101, 32.202, 33.303}));
+    options.switches.set("ssim", true);
+    EXPECT_THROW(run_parts::gpu_scores(pairs, 24, options, range), VmafRunError);
     EXPECT_EQ(span(1), 7);
     EXPECT_EQ(span(8), 8);
     EXPECT_EQ(span(20), 9);
     scores.parts.front().frame = {30, 31, 32, 33, 34, 35, 36, 37, 38, 39};
     EXPECT_EQ(span(20), 10);
+    scores.parts.front().features_on_gpu = {"vmaf_yuv_u", "vmaf_hdr"};
+    run_parts::file_gpu_metrics(scores);
+    EXPECT_EQ(scores.cpu_keys, decltype(scores.cpu_keys){"ssim"});
+    EXPECT_EQ(scores.gpu_keys, (decltype(scores.gpu_keys){"psnr", "vmaf_yuv_u"}));
 }
 
 const Json& runs() {
@@ -145,76 +194,60 @@ const Json& runs() {
 
 const VideoInfo uhd = video("source.mp4", 3840, 2160, 120, "yuv420p10le");
 
-struct CommandCase {
-    VideoInfo source, distorted;
-    std::optional<CropBox> crop, test_crop;
-    HardwareDecoding plan;
-    VmafOptions options;
-
-    explicit CommandCase(const Json& item) {
-        const bool scaled = item.at("pair") == "4k against 1080p";
-        source = scaled ? uhd : video("source.mkv", 1920, 1080, 24000.0 / 1001);
-        distorted = video("test.mkv", 1920, 1080, source.fps, "yuv420p10le");
-        if (item.at("crop") == "letterbox") {
-            crop = CropBox{3840, 1608, 0, 276};
-            test_crop = CropBox{1920, 804, 0, 138};
-        }
-        static const std::map<std::string, HardwareDecoding> plans{
-            {"software", {}}, {"cuda", {"cuda", "cuda"}}, {"cuda source", {"cuda", {}}},
-            {"qsv", {"qsv", "qsv"}}, {"d3d11va test", {{}, "d3d11va"}}};
-        plan = plans.at(item.at("plan").get<std::string>());
-        static const std::map<std::string, std::vector<std::string>> choices{
-            {"vmaf", {"vmaf"}}, {"vmaf, neg", {"vmaf", "vmaf_neg"}}, {"vmaf, v1", {"vmaf", "vmaf_v1"}},
-            {"all", {"vmaf", "vmaf_neg", "psnr", "ssim", "xpsnr"}}, {"xpsnr", {"xpsnr"}}};
-        options = options_for_metrics({}, choices.at(item.value("choice", std::string("vmaf, neg"))));
-        if (options.switches.on("vmaf_v1")) options.model_v1 = "path=models/vmaf_v1.0.16_3d0h.json";
-        const auto& setting = item.at("setting");
-        options.n_threads = setting == "plain" ? 12 : setting == "limit" ? 24 : 8;
-        if (setting == "limit") options.range_end = 1;
-        if (setting == "subsample, lanczos, upscale") {
-            options.n_subsample = 3;
-            options.scale_algorithm = "lanczos";
-            options.scale_direction = ScaleDirection::distorted_to_source;
-        }
+void check_commands(const Json& item) {
+    SCOPED_TRACE(item.at("name").get<std::string>());
+    static const std::map<std::string, int> widths{{"1080p", 1920}, {"720p", 1280}, {"480p", 854}};
+    static const std::map<std::string, HardwareDecoding> plans{
+        {"software", {}}, {"cuda", {"cuda", "cuda"}}, {"cuda source", {"cuda", {}}},
+        {"qsv", {"qsv", "qsv"}}, {"d3d11va test", {{}, "d3d11va"}}};
+    static const std::map<std::string, std::vector<std::string>> choices{
+        {"vmaf", {"vmaf"}}, {"vmaf, neg", {"vmaf", "vmaf_neg"}}, {"vmaf, v1", {"vmaf", "vmaf_v1"}},
+        {"all", {"vmaf", "vmaf_neg", "psnr", "ssim", "xpsnr"}}, {"xpsnr", {"xpsnr"}}};
+    const auto source = item.at("pair") == "4k against 1080p" ? uhd : video("source.mkv", 1920, 1080, 24000.0 / 1001);
+    const auto test = video("test.mkv", 1920, 1080, source.fps, "yuv420p10le");
+    const auto& plan = plans.at(item.at("plan").get<std::string>());
+    const CropPair bars{CropBox{3840, 1608, 0, 276}, CropBox{1920, 804, 0, 138}};
+    const auto [crop, test_crop] = item.at("crop") == "letterbox" ? bars : CropPair{};
+    auto options = options_for_metrics({}, choices.at(item.value("choice", std::string("vmaf, neg"))));
+    const auto& setting = item.at("setting");
+    options.n_threads = setting == "plain" ? 12 : setting == "limit" ? 24 : 8;
+    if (setting == "limit") options.range_end = 1;
+    if (setting == "subsample, lanczos, upscale") {
+        options.n_subsample = 3;
+        options.scale_algorithm = "lanczos";
+        options.scale_direction = ScaleDirection::distorted_to_source;
     }
-
-    void normalize(Command& args) const {
+    const auto normalize = [&](Command& args) {
         std::ranges::replace(args, platform::path_text(std::filesystem::absolute(source.path)), "<source>");
-        std::ranges::replace(args, platform::path_text(std::filesystem::absolute(distorted.path)), "<test>");
-    }
-};
-
-TEST(FfmpegRun, BuildsThePythonAppsResolutionTestCommands) {
-    const test::ScopedVariable gpu{"VML_GPU", ""};
-    const std::map<std::string, int> widths{{"1080p", 1920}, {"720p", 1280}, {"480p", 854}};
-    ASSERT_FALSE(runs().at("resample_commands").empty());
-    for (const auto& item : runs().at("resample_commands")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
-        CommandCase c(item);
+        std::ranges::replace(args, platform::path_text(std::filesystem::absolute(test.path)), "<test>");
+    };
+    if (item.contains("target")) {
         const auto target = item.at("target").get<std::string>();
-        c.options.resample_test = ResampleTarget{widths.at(target), target, c.options.scale_algorithm};
+        options.resample_test = ResampleTarget{widths.at(target), target, options.scale_algorithm};
+        if (options.switches.on("vmaf_v1")) options.model_v1 = "path=models/vmaf_v1.0.16_3d0h.json";
         std::optional<std::string> log;
-        if (c.options.switches.on("xpsnr")) log = "xpsnr_log.txt";
+        if (options.switches.on("xpsnr")) log = "xpsnr_log.txt";
         const auto graph = build_resample_filtergraph(
-            c.source, c.options, c.crop, c.plan.source, "vmaf_log.json", item.at("model").get<std::string>(),
-            log, item.at("cores").get<unsigned>());
-        auto command = build_resample_command("<ffmpeg>", c.source.path, graph, c.plan.source);
-        c.normalize(command);
+            source, options, crop, plan.source, "vmaf_log.json", item.at("model").get<std::string>(), log,
+            item.at("cores").get<unsigned>());
+        auto command = build_resample_command("<ffmpeg>", source.path, graph, plan.source);
+        normalize(command);
         EXPECT_EQ(command, item.at("command").get<Command>());
+    } else {
+        const auto graphs = build_stream_graphs(source, test, options, crop, test_crop, plan);
+        auto commands = build_stream_commands("<ffmpeg>", test.path, source.path, graphs, plan,
+                                              gpu_output_args("<test pipe>", "<source pipe>"));
+        for (auto& command : commands) normalize(command);
+        EXPECT_EQ(commands, item.at("commands").get<std::vector<Command>>());
     }
 }
 
-TEST(FfmpegRun, BuildsThePythonAppsCommandsForVmafOnTheGpu) {
+TEST(FfmpegRun, BuildsTheReferenceGpuAndResampleCommands) {
     const test::ScopedVariable gpu{"VML_GPU", ""};
-    ASSERT_FALSE(runs().at("gpu_commands").empty());
-    for (const auto& item : runs().at("gpu_commands")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
-        const CommandCase c(item);
-        const auto graphs = build_stream_graphs(c.source, c.distorted, c.options, c.crop, c.test_crop, c.plan);
-        auto commands = build_stream_commands("<ffmpeg>", c.distorted.path, c.source.path, graphs, c.plan,
-                                              gpu_output_args("<test pipe>", "<source pipe>"));
-        for (auto& command : commands) c.normalize(command);
-        EXPECT_EQ(commands, item.at("commands").get<std::vector<Command>>());
+    for (const auto* section : {"resample_commands", "gpu_commands"}) {
+        const auto& cases = runs().at(section);
+        ASSERT_FALSE(cases.empty());
+        for (const auto& item : cases) check_commands(item);
     }
 }
 
@@ -242,13 +275,11 @@ TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
 TEST(FfmpegRun, MotionMetricsDecodeExtraFramesOnBothSidesOfARange) {
     const auto test = video("test.mkv", 1920, 1080, 120, "yuv420p10le");
     VmafOptions options;
-    options.range_start = 5;
-    options.range_end = 6;
+    options.set_compared_range({5, 6, RangeUnit::seconds});
     const auto graph = build_filtergraph(uhd, test, options, {}, {}, {}, "log.json", options.model, {}, 12);
     for (const std::string side : {"[0:V:0]", "[1:V:0]"})
         EXPECT_NE(graph.find(side + "trim=start_frame=480:end_frame=721,"), std::string::npos) << graph;
-    const auto args = build_ffmpeg_command("ffmpeg", test.path, uhd.path, graph, {});
-    EXPECT_EQ(std::ranges::count(args, "-t"), 0);
+    EXPECT_EQ(std::ranges::count(build_ffmpeg_command("ffmpeg", test.path, uhd.path, graph, {}), "-t"), 0);
     EXPECT_EQ(run_range(options_for_metrics(options, {"vmaf_yuv_u", "vmaf_yuv_v"}), uhd),
               (FrameRange{600, 720, 480, 721}));
     EXPECT_EQ(run_range(options_for_metrics(options, {"cambi"}), uhd), (FrameRange{600, 720, 600, 720}));
@@ -257,15 +288,13 @@ TEST(FfmpegRun, MotionMetricsDecodeExtraFramesOnBothSidesOfARange) {
 TEST(FfmpegRun, ChildScalesOnlyTheResolutionTestPictureDownAndBackBeforeNumbering) {
     DirectMetricRequest child;
     child.source = child.distorted = uhd;
-    VmafOptions request;
-    EXPECT_FALSE(options_from(options_json(request)).resample_test);
-    request.resample_test = ResampleTarget{1920, "1080p", "lanczos"};
-    child.options = options_from(options_json(request));
-    ASSERT_EQ(child.options.resample_test, request.resample_test);
+    EXPECT_FALSE(options_from(options_json(child.options)).resample_test);
+    child.options.resample_test = ResampleTarget{1920, "1080p", "lanczos"};
+    child.options = options_from(options_json(child.options));
+    ASSERT_EQ(child.options.resample_test, (ResampleTarget{1920, "1080p", "lanczos"}));
     const auto test = video_from(video_json(with_resample_test_video(child, {}).distorted));
     const auto [scaled, source] = build_stream_graphs(uhd, test, child.options, {}, {}, {});
-    const auto down = scaled.find("scale=1920:1080:flags=");
-    const auto up = scaled.find("scale=3840:2160:flags=");
+    const auto down = scaled.find("scale=1920:1080:flags="), up = scaled.find("scale=3840:2160:flags=");
     EXPECT_LT(scaled.find("format="), down);
     EXPECT_LT(down, up);
     EXPECT_LT(up, scaled.find("settb="));
@@ -274,18 +303,16 @@ TEST(FfmpegRun, ChildScalesOnlyTheResolutionTestPictureDownAndBackBeforeNumberin
 }
 
 TEST(FfmpegRun, VideoToolboxDownloadsOnceForMultipleGraphs) {
-    const auto command = [](bool xpsnr) {
+    for (bool xpsnr : {false, true}) {
         const HardwareDecoding mac{"videotoolbox", "videotoolbox"};
         VmafOptions options;
         options.switches.set("xpsnr", xpsnr);
         const auto graph = build_filtergraph(uhd, uhd, options, {}, {}, mac, "log.json", options.model, "x.txt", 1);
-        return build_ffmpeg_command("ffmpeg", "/test.mp4", "/ref.mp4", graph, mac);
-    };
-    const auto several = command(true);
-    EXPECT_EQ(std::ranges::count(several, "-filter_complex"), 2);
-    EXPECT_EQ(std::ranges::count(several, "-hwaccel_output_format"), 0);
-    EXPECT_EQ(std::ranges::count(several, "videotoolbox"), 2);
-    EXPECT_EQ(std::ranges::count(command(false), "videotoolbox_vld"), 2);
+        const auto args = build_ffmpeg_command("ffmpeg", "/test.mp4", "/ref.mp4", graph, mac);
+        EXPECT_EQ(std::ranges::count(args, "-filter_complex"), xpsnr ? 2 : 0);
+        EXPECT_EQ(std::ranges::count(args, "-hwaccel_output_format"), xpsnr ? 0 : 2);
+        EXPECT_EQ(std::ranges::count(args, xpsnr ? "videotoolbox" : "videotoolbox_vld"), 2);
+    }
 }
 
 TEST(FfmpegRun, UsesTheContainerOriginAndLastPacketToTellGapsFromTruncation) {
@@ -331,8 +358,7 @@ TEST(FfmpegRun, MissingPicturesOverrideTheEndProbeButUnknownCountsAllowGaps) {
 }
 
 TEST(FfmpegRun, CountsTheCommonTailAfterALead) {
-    const auto source = video("source", 640, 360);
-    auto cut = source;
+    auto source = video("source", 640, 360), cut = source;
     cut.duration = 9;
     VmafOptions options;
     EXPECT_TRUE(compares_to_the_end(options, source, cut));
@@ -390,14 +416,11 @@ TEST(SizeChanges, OnlyAChangedPictureSizeScalesToTheSourceInThisAndLaterRuns) {
 }
 
 TEST(SizeChanges, MarksBothDecodersWhenComparingAVideoToItself) {
-    auto source = test::video(640, 360, "grows_against_itself.266");
-    auto test = source;
+    auto source = test::video(640, 360, "grows_against_itself.266"), test = source;
     SizeChangeMarks marks(source, test);
     const VideoSizeChanged changed(source.path, std::pair(1280, 720));
-    EXPECT_TRUE(marks.after(changed, "bicubic"));
-    EXPECT_TRUE(test.scaled_to);
-    EXPECT_TRUE(marks.after(changed, "bicubic"));
-    EXPECT_TRUE(source.scaled_to);
+    EXPECT_TRUE(marks.after(changed, "bicubic") && test.scaled_to);
+    EXPECT_TRUE(marks.after(changed, "bicubic") && source.scaled_to);
     EXPECT_FALSE(marks.after(changed, "bicubic"));
 }
 
@@ -491,13 +514,11 @@ TEST(FfmpegRun, VvdecVulkanTurnedOffInAChildIsOffForTheRun) {
 
 TEST(FfmpegRun, ForgettingAVideosBlackBarsKeepsTheOthers) {
     const test::Folder folder;
-    VideoInfo info;
-    info.path = folder.write("video.mkv", "not a video");
+    auto info = test::video(1920, 1080, folder.write("video.mkv", "not a video"));
     info.duration = 10;
     const auto file = std::filesystem::weakly_canonical(std::filesystem::absolute(info.path));
-    const Json key = {platform::path_text(file), std::filesystem::file_size(file),
-                      platform::modified_ns(file).value(), info.duration, 0.12549};
-    const Json ours = {key, {1920, 800, 0, 140}};
+    const Json ours = {{platform::path_text(file), std::filesystem::file_size(file),
+                        platform::modified_ns(file).value(), info.duration, 0.12549}, {1920, 800, 0, 140}};
     const Json other = {{"E:\\other.mkv", 10, 20, 30.0, 0.12549}, {1920, 816, 0, 132}};
     const auto store = folder.write("black_bars.json", Json{{"version", 6}, {"boxes", {other, ours}}}.dump());
     struct Restore {

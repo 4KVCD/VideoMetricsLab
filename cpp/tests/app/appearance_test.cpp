@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QBoxLayout>
+#include <QFontDatabase>
 #include <QHelpEvent>
 #include <QAbstractItemView>
 #include <QGroupBox>
@@ -96,26 +97,24 @@ struct StyleDiagnostics {
 class Appearance : public WindowTest {
 protected:
     static void SetUpTestSuite() {
-        theme::apply_theme("light", "light", "dark");
+        // Let Qt report its offscreen font directory before we check stylesheet diagnostics.
+        (void)QFontDatabase::families();
+        const StyleDiagnostics diagnostics;
+        theme::apply_theme("light");
         theme::apply_appearance(accent);
         make_window(Settings::load(), {1600, 1000});
         ASSERT_NE(tabs_, nullptr);
         ASSERT_EQ(tabs_->tabText(0), "Videos");
         // Force lazy construction before checking all the window's controls.
-        for (int index = 0; index < tabs_->count(); ++index) {
-            if (tabs_->tabText(index).remove('&') == "Settings") {
-                tabs_->setCurrentIndex(index);
-                QApplication::processEvents();
-            }
-        }
-        tabs_->setCurrentIndex(0);
+        tabs_->setCurrentIndex(tab_settings);
+        QApplication::processEvents();
+        tabs_->setCurrentIndex(tab_videos);
         QApplication::processEvents();
     }
 
-    static void check_look(bool dark, const char* look = "dark") {
-        theme::apply_theme(dark ? "dark" : "light", "light", look);
+    static void check_look(bool dark) {
         const StyleDiagnostics diagnostics;
-        theme::apply_appearance(accent);
+        ASSERT_EQ(theme::is_dark(), dark);
         const auto* metrics = window_->findChild<QGroupBox*>("metricSettings");
         ASSERT_NE(metrics, nullptr);
         EXPECT_EQ(metrics->layout()->contentsMargins(), QMargins());
@@ -147,9 +146,12 @@ protected:
 
     static void draw_tabs(const QString& name) {
         const StyleDiagnostics diagnostics;
+        const auto folder = qEnvironmentVariable("VML_UI_SNAPSHOTS");
         for (int index = 0; index < tabs_->count(); ++index) {
             tabs_->setCurrentIndex(index);
-            QApplication::processEvents();
+            // grab() paints synchronously. Settle geometry without painting a second time.
+            if (folder.isEmpty()) QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            else QApplication::processEvents();
             const auto image = window_->grab().toImage();
             // A blank tab still gives a non-null grab. Sample inside its page.
             auto* page = tabs_->currentWidget();
@@ -163,7 +165,6 @@ protected:
                 }
             }
             EXPECT_TRUE(painted) << tabs_->tabText(index).toStdString();
-            const auto folder = qEnvironmentVariable("VML_UI_SNAPSHOTS");
             if (!folder.isEmpty()) {
                 const auto tab = tabs_->tabText(index).toLower().replace(' ', '-').remove('&');
                 image.save(QDir(folder).filePath(QString("%1-%2-%3.png").arg(name).arg(index + 1, 2, 10, QChar('0')).arg(tab)));
@@ -175,8 +176,6 @@ protected:
 
 TEST_F(Appearance, ModernLight) {
     check_look(false);
-    tabs_->setCurrentIndex(0);
-    QApplication::processEvents();
     const QImage bar = drawn_unscaled(*tabs_->tabBar());
     const QRect selected = tabs_->tabBar()->tabRect(0);
     const QRect other = tabs_->tabBar()->tabRect(1);
@@ -691,20 +690,24 @@ TEST_F(Appearance, NarrowDropDownElidesTheTextAndExpandsItsTooltip) {
 }
 
 TEST_F(Appearance, ModernDark) {
+    const StyleDiagnostics diagnostics;
     theme::apply_theme("dark");
     if (!theme::is_dark()) {
         GTEST_SKIP() << "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
     }
+    theme::apply_appearance(accent);
     check_look(true);
     draw_tabs("modern-dark");
 }
 
 TEST_F(Appearance, ModernMocha) {
-    theme::apply_theme("dark");
+    const StyleDiagnostics diagnostics;
+    theme::apply_theme("dark", "light", "mocha");
     if (!theme::is_dark()) {
         GTEST_SKIP() << "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
     }
-    check_look(true, "mocha");
+    theme::apply_appearance(accent);
+    check_look(true);
     draw_tabs("modern-mocha");
     EXPECT_EQ(theme::look(), "mocha");
     EXPECT_EQ(theme::modern_colour("card", true), QColor("#251c16"));
@@ -743,12 +746,22 @@ TEST(ModernLooks, LightThemesReleaseTheAccentBackToQt) {
     EXPECT_EQ(theme::accent_shown(), QColor("#903909"));  // Settings' accent box shows it
     EXPECT_EQ(theme::color("link"), QColor("#1c5e75"));
     // A styled widget has the look's colours too (Desert's banner and muted text were Light's).
-    QLabel banner;
+    QWidget panel;
+    QVBoxLayout layout(&panel);
+    QLabel banner(&panel);
     theme::style(&banner, "color: {banner_text}; background: {banner_background}; border-color: {muted};");
     EXPECT_EQ(banner.styleSheet(), "color: #202020; background: #fff0c8; border-color: #676767;");
     EXPECT_TRUE(QApplication::palette().isBrushSet(QPalette::Active, QPalette::Accent));  // Desert's own
+    // A refresh should reapply both the contrast rule and the scaled margins.
+    theme::contrast_only(&banner);
+    theme::modern_margins(&panel, QMargins(12, 9, 12, 9));
+    const auto margins = layout.contentsMargins();
+    layout.setContentsMargins(QMargins());
+    banner.show();
     theme::apply_appearance(accent);
     EXPECT_EQ(QApplication::palette().color(QPalette::Accent), accent);  // the one chosen
+    EXPECT_EQ(layout.contentsMargins(), margins);
+    EXPECT_EQ(banner.isHidden(), !theme::in_contrast_theme());
     theme::apply_appearance(std::nullopt);
     theme::apply_theme("light", "mocha", "desert");  // each side's own looks only
     EXPECT_EQ(theme::look(), "light");

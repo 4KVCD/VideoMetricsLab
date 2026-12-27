@@ -54,7 +54,17 @@ Scores dips(int length, std::initializer_list<std::pair<int, float>> points) {
 struct WorstFramesTabTest : testing::Test {
     Settings settings;
     FakeExports exports;
-    WorstFramesTab tab{Dialogs{}, exports};
+    QStringList suggested;
+    Dialogs dialogs() {
+        Dialogs choices;
+        choices.save_file = [this](const QString&, const QString& name, const QString&) {
+            suggested << name;
+            return QString();
+        };
+        choices.ask_text = [](const QString&, const QString&, const QString& text) { return std::optional(text); };
+        return choices;
+    }
+    WorstFramesTab tab{dialogs(), exports};
     QTableWidget& worst = *tab.worst_table();
     QTableWidget& weak = *tab.segments_table();
     QTableWidget& videos = *tab.videos_table();
@@ -116,7 +126,7 @@ TEST_F(WorstFramesTabTest, RangeLimitsBothListsAndTheGraph) {
     EXPECT_EQ(worst.rowCount(), 2);
 }
 
-TEST_F(WorstFramesTabTest, SortingKeepsTheFrameAndOpensExactlyOnceInTheRightOrder) {
+TEST_F(WorstFramesTabTest, SortingPreservesGeometrySelectionAndTheOrderHandedToVideoCompare) {
     load(dips(150, {{9, 60}, {10, 40}, {70, 50}, {120, 45}}));
     show();
     ASSERT_TRUE(activate(&tab));
@@ -124,64 +134,76 @@ TEST_F(WorstFramesTabTest, SortingKeepsTheFrameAndOpensExactlyOnceInTheRightOrde
     using Stop = std::tuple<long long, QString, long long, long long>;
     const std::vector<Stop> displayed{{120, "45.00", 0, 0}, {70, "50.00", 0, 0}, {10, "40.00", 0, 0}};
     const std::vector<Stop> chronological{{10, "40.00", 9, 10}, {70, "50.00", 70, 70}, {120, "45.00", 120, 120}};
-    int calls = 0;
-    int target = -1;
-    WorstFrameList handed;
+    std::vector<int> targets;
+    const auto opened = [&](int frame) { EXPECT_EQ(std::exchange(targets, {}), std::vector<int>{frame}); };
+    Kind expected = Kind::worst;
     QObject::connect(&tab, &WorstFramesTab::open_requested,
-                     [&](const std::string& id, int frame, const WorstFrameList& stops) {
-        ++calls;
+                     [&](const std::string& id, int frame, const WorstFrameList& list) {
         EXPECT_EQ(id, "row:a");
-        target = frame;
-        handed = stops;
+        EXPECT_EQ(list.identity, id);
+        EXPECT_EQ(list.key, "vmaf");
+        std::vector<Stop> stops;
+        for (const auto& s : list.stops) stops.emplace_back(s.frame, s.score, s.first, s.last);
+        EXPECT_EQ(list.kind, expected);
+        EXPECT_EQ(stops, expected == Kind::segments ? chronological : displayed);
+        targets.push_back(frame);
     });
-    for (auto* list : {&worst, &weak}) {
-        const auto opened = [&](int frame) {
-            ASSERT_EQ(std::exchange(calls, 0), 1);
-            EXPECT_EQ(target, frame);
-            EXPECT_EQ(handed.identity, "row:a");
-            EXPECT_EQ(handed.key, "vmaf");
-            EXPECT_EQ(handed.kind, list == &weak ? Kind::segments : Kind::worst);
-            std::vector<Stop> stops;
-            for (const auto& s : handed.stops) stops.emplace_back(s.frame, s.score, s.first, s.last);
-            EXPECT_EQ(stops, list == &weak ? chronological : displayed);
-        };
-        const auto frames = [list] {
-            QStringList cells;
-            for (int r = 0; r < list->rowCount(); ++r) {
-                cells << list->item(r, 0)->text();
+    for (auto* table : {&worst, &weak}) {
+        const bool segments = table == &weak;
+        SCOPED_TRACE(segments);
+        expected = segments ? Kind::segments : Kind::worst;
+        auto* header = table->horizontalHeader();
+        EXPECT_EQ(header->sectionResizeMode(0), QHeaderView::Interactive);
+        EXPECT_GE(header->sectionSize(0), table->fontMetrics().horizontalAdvance(table->horizontalHeaderItem(0)->text()));
+        const auto edges = [&] {
+            std::vector<std::pair<int, int>> positions;
+            for (int i = 0; i < header->count(); ++i) {
+                positions.emplace_back(header->sectionViewportPosition(i), header->sectionSize(i));
             }
-            return cells;
+            return positions;
         };
-        const QString first = list == &worst ? "10" : "9";
-        const QStringList original = frames();
-        ASSERT_EQ(original, (list == &worst ? QStringList{"10", "120", "70"} : QStringList{"9", "70", "120"}));
-        auto* header = list->horizontalHeader();
-        emit header->sectionClicked(0);
-        EXPECT_EQ(header->sortIndicatorSection(), 0);
-        EXPECT_EQ(frames(), (QStringList{first, "70", "120"}));
-        list->selectRow(2);
-        emit header->sectionClicked(0);
-        EXPECT_EQ(frames(), (QStringList{"120", "70", first}));
-        ASSERT_EQ(list->selectedItems().size(), list->columnCount());
-        EXPECT_EQ(list->selectedItems().front()->row(), 0);
-        list->setFocus(Qt::TabFocusReason);
-        ASSERT_EQ(QApplication::focusWidget(), list);
-        emit list->cellDoubleClicked(0, 0);
+        const auto before = edges();
+        const auto sort = [&](int column, int arrow) {
+            emit header->sectionClicked(column);
+            EXPECT_EQ(edges(), before) << column;
+            EXPECT_TRUE(header->isSortIndicatorShown());
+            EXPECT_EQ(header->sortIndicatorSection(), arrow);
+        };
+        const auto frames = [&] {
+            QStringList starts;
+            for (int row = 0; row < table->rowCount(); ++row) starts << table->item(row, 0)->text();
+            return starts;
+        };
+        const auto original = frames();
+        ASSERT_EQ(original, (segments ? QStringList{"9", "70", "120"} : QStringList{"10", "120", "70"}));
+        for (int column = 1; column < header->count(); ++column) {
+            for (int arrow : {column, column, -1}) sort(column, arrow);
+            EXPECT_EQ(frames(), original) << column;
+        }
+        sort(0, 0);
+        EXPECT_EQ(frames(), (QStringList{original.front(), "70", "120"}));
+        table->selectRow(2);
+        sort(0, 0);
+        EXPECT_EQ(frames(), (QStringList{"120", "70", original.front()}));
+        ASSERT_EQ(table->selectedItems().size(), table->columnCount());
+        EXPECT_EQ(table->selectedItems().front()->row(), 0);
+        table->setFocus(Qt::TabFocusReason);
+        ASSERT_EQ(QApplication::focusWidget(), table);
+        emit table->cellDoubleClicked(0, 0);
         opened(120);
-        list->selectRow(2);  // Segment 9–10 opens at 10.
-        QTest::keyClick(list, Qt::Key_Return);
+        table->selectRow(2);  // Segment 9–10 opens at its worst frame, 10.
+        QTest::keyClick(table, Qt::Key_Return);
         opened(10);
-        emit list->cellDoubleClicked(2, 0);
+        emit table->cellDoubleClicked(2, 0);
         opened(10);
-        list->selectRow(1);
-        QTest::keyClick(list, Qt::Key_Enter, Qt::KeypadModifier);
+        table->selectRow(1);
+        QTest::keyClick(table, Qt::Key_Enter, Qt::KeypadModifier);
         opened(70);
-        list->clearSelection();
-        QTest::keyClick(list, Qt::Key_Return);
-        EXPECT_EQ(calls, 0);
-        emit header->sectionClicked(0);
+        table->clearSelection();
+        QTest::keyClick(table, Qt::Key_Return);
+        EXPECT_TRUE(targets.empty());
+        sort(0, -1);
         EXPECT_EQ(frames(), original);
-        EXPECT_EQ(header->sortIndicatorSection(), -1);
     }
 }
 
@@ -214,32 +236,6 @@ TEST_F(WorstFramesTabTest, VideoCompareReturnsToTheRightRowAfterARefill) {
     EXPECT_TRUE(tab.chart()->highlight());
     weak.clearSelection();
     restore(-1, -1);
-}
-
-TEST_F(WorstFramesTabTest, EveryHeadingSortsWithoutMovingColumns) {
-    load(dips(150, {{10, 40}, {70, 50}, {120, 45}}));
-    show();
-    for (auto* list : {&worst, &weak}) {
-        auto* header = list->horizontalHeader();
-        EXPECT_EQ(header->sectionResizeMode(0), QHeaderView::Interactive);
-        EXPECT_GE(header->sectionSize(0), list->fontMetrics().horizontalAdvance(list->horizontalHeaderItem(0)->text()));
-        const auto edges = [header] {
-            std::vector<std::pair<int, int>> positions;
-            for (int i = 0; i < header->count(); ++i) {
-                positions.emplace_back(header->sectionViewportPosition(i), header->sectionSize(i));
-            }
-            return positions;
-        };
-        const auto before = edges();
-        for (int c = 0; c < header->count(); ++c) {
-            for (int arrow : {c, c, -1}) {
-                emit header->sectionClicked(c);
-                EXPECT_EQ(edges(), before) << c;
-                EXPECT_TRUE(header->isSortIndicatorShown());
-                EXPECT_EQ(header->sortIndicatorSection(), arrow);
-            }
-        }
-    }
 }
 
 TEST_F(WorstFramesTabTest, DipCountsKeepOnlySelectionsStillListed) {
@@ -482,32 +478,24 @@ TEST_F(WorstFramesTabTest, GraphNamesAndSaveAsSuggestions) {
     EXPECT_EQ(videos.item(0, 0)->text(), film.shown);
     EXPECT_EQ(videos.item(0, 0)->toolTip(), film.label);
     EXPECT_EQ(videos.item(1, 0)->text(), "b");
-
-    Dialogs dialogs;
-    QStringList suggested;
-    dialogs.save_file = [&](const QString&, const QString& name, const QString&) {
-        suggested << name;
-        return QString();
-    };
-    dialogs.ask_text = [](const QString&, const QString&, const QString& text) { return std::optional(text); };
-    WorstFramesTab exporting(dialogs, exports);
-    exporting.set_segment_profiles(segment_profiles(settings), "");
-    exporting.set_videos({b});
-    QStringList labels;
-    for (auto* save : exporting.findChildren<SaveButton*>()) {
+    tab.set_videos({b});
+    std::vector<std::pair<QString, QString>> actions;
+    for (auto* save : tab.findChildren<SaveButton*>()) {
         QMenu menu;
         save->save_as(menu);
         for (auto* action : menu.actions()) {
-            labels << action->text();
+            suggested.clear();
             action->trigger();
+            ASSERT_EQ(suggested.size(), 1);
+            actions.emplace_back(action->text(), suggested.front());
         }
     }
-    labels.sort();
-    suggested.sort();
-    EXPECT_EQ(labels, (QStringList{"Graph as PNG...", "Weak segments as CSV...", "Weak segments as JSON...",
-                                   "Worst frames as CSV...", "Worst frames as JSON..."}));
-    EXPECT_EQ(suggested, (QStringList{"b.vmaf.segments.csv", "b.vmaf.segments.json", "b.vmaf.worst.csv",
-                                      "b.vmaf.worst.json", "b_vmaf.png"}));
+    std::sort(actions.begin(), actions.end());
+    const std::vector<std::pair<QString, QString>> expected{
+        {"Graph as PNG...", "b_vmaf.png"}, {"Weak segments as CSV...", "b.vmaf.segments.csv"},
+        {"Weak segments as JSON...", "b.vmaf.segments.json"}, {"Worst frames as CSV...", "b.vmaf.worst.csv"},
+        {"Worst frames as JSON...", "b.vmaf.worst.json"}};
+    EXPECT_EQ(actions, expected);
 }
 
 // Count pixels for the plotted dots and occupied columns for a dashed swatch.

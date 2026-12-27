@@ -118,6 +118,9 @@ protected:
     bool finished() { return QTest::qWaitFor([this] { return !panel.busy(); }); }
 
     BitrateEntry& entry(std::size_t row) { return panel.entries_.at(row).second; }
+    QStringList rates(int row) const {
+        return {cell(row, col_average), cell(row, col_minimum), cell(row, col_maximum)};
+    }
     static const BitrateEntry& exported(const BitratePanel& view, std::size_t row) { return view.entries_.at(row).second; }
     const ChartSeries& line(std::size_t row) { return chart.series_.at(entry(row).series); }
     void zoom() { chart.view_ = ChartWidget::View{0.5, 1.0}; }
@@ -155,8 +158,7 @@ TEST_F(BitratePanelTest, ReadingAndSavingTheSelectedGraph) {
     EXPECT_TRUE(chart.has_data());
     EXPECT_TRUE(save.isEnabled());
     EXPECT_EQ(cell(0, col_status), "Complete");
-    const QStringList figures{cell(0, col_duration), cell(0, col_frames), cell(0, col_average),
-                              cell(0, col_minimum), cell(0, col_maximum)};
+    const auto figures = QStringList{cell(0, col_duration), cell(0, col_frames)} + rates(0);
     EXPECT_EQ(figures, (QStringList{"0:00:02.00", "4", "16 kb/s", "12 kb/s", "20 kb/s"}));
     EXPECT_EQ(chart.y_axis_label(), "Video bitrate (kb/s)");
     panel.frame_radio->click();
@@ -228,60 +230,56 @@ TEST_F(BitratePanelTest, TimeRangesAndHoverFollowEachLinesRateAndStart) {
     EXPECT_TRUE(panel.range_label->text().isEmpty());
 }
 
-TEST_F(BitratePanelTest, FrameRangesAndGoToFrameReachTheLongerVideoInEitherOrder) {
+TEST_F(BitratePanelTest, NavigationAndRangeStatisticsUseTheLongestVideoInEitherOrder) {
     const auto shorter = folder / "short.mkv";
-    panel.add_files({first, shorter});
-    analyzed(packets(first));
-    analyzed(packets(shorter, {1000, 1000}));
-    controls.range_start_spin->setValue(1);
-    controls.range_end_spin->setValue(2);
-    EXPECT_EQ(cell(0, col_average), "20 kb/s");
-    EXPECT_EQ(cell(0, col_minimum), "20 kb/s");
-    EXPECT_EQ(cell(1, col_average), "16 kb/s");
-    EXPECT_EQ(panel.range_label->text(), "Statistics of frames 1 to 2.");
-    EXPECT_EQ(chart.highlight(), std::make_pair(0.5, 1.5));
-    controls.clear_range_button->click();
-    EXPECT_EQ(cell(0, col_average), "16 kb/s");
-    EXPECT_EQ(cell(0, col_minimum), "12 kb/s");
-    EXPECT_TRUE(panel.range_label->text().isEmpty());
-    EXPECT_FALSE(chart.highlight());
+    const QString available = "first.mkv: 20.00 kb/s", absent = "short.mkv  frame      3   not in this run";
+    std::vector<Path> order{first, shorter};
+    for (int longer_row : {0, 1}) {
+        SCOPED_TRACE(longer_row);
+        if (longer_row == 1) std::swap(order[0], order[1]);
+        panel.add_files(order);
+        for (const auto& path : order) analyzed(path == first ? packets(first) : packets(shorter, {1000, 1000}));
+        controls.range_start_spin->setValue(1);
+        controls.range_end_spin->setValue(2);
+        EXPECT_EQ(rates(longer_row), (QStringList{"20 kb/s", "20 kb/s", "20 kb/s"}));
+        EXPECT_EQ(cell(1 - longer_row, col_average), "16 kb/s");
+        EXPECT_EQ(panel.range_label->text(), "Statistics of frames 1 to 2.");
+        EXPECT_EQ(chart.highlight(), std::make_pair(0.5, 1.5));
+        controls.clear_range_button->click();
+        EXPECT_EQ(rates(longer_row), (QStringList{"16 kb/s", "12 kb/s", "20 kb/s"}));
+        EXPECT_TRUE(panel.range_label->text().isEmpty());
+        EXPECT_FALSE(chart.highlight());
 
-    controls.frame_spin->setValue(3);
-    EXPECT_EQ(panel.hover_label->text(),
-              "Time: 0:00:01.500   Frame 3\nfirst.mkv: 20.00 kb/s\nshort.mkv  frame      3   not in this run");
-    EXPECT_FALSE(controls.time_edit->isHidden());
-    EXPECT_FALSE(controls.range_start_time->isHidden());
-    EXPECT_EQ(controls.time_edit->text(), "0:00:01.500");
-    type_time(controls.time_edit, "0:00:00.999");
-    EXPECT_EQ(controls.frame_spin->value(), 1);
-    EXPECT_TRUE(panel.hover_label->text().startsWith("Time: 0:00:00.500   Frame 1"));
-    type_time(controls.range_start_time, "0.5");
-    type_time(controls.range_end_time, "0:00:01.500");
-    EXPECT_EQ(controls.selected_frames(), std::make_pair(1, 3));
-    EXPECT_EQ(panel.range_label->text(), "Statistics of frames 1 to 3.");
-    controls.range_start_spin->setValue(2);
-    EXPECT_EQ(controls.range_start_time->text(), "0:00:01.000");
-
-    // #140. With the shorter line first, a time past its end still selects a frame.
-    panel.follow_videos({}, true);
-    panel.add_files({shorter, first});
-    analyzed(packets(shorter, {1000, 1000}));
-    analyzed(packets(first));
-    controls.frame_spin->setValue(3);
-    EXPECT_EQ(controls.time_edit->text(), "0:00:01.500");
-    controls.frame_spin->setValue(0);
-    type_time(controls.time_edit, "0:00:01.500");
-    EXPECT_EQ(controls.frame_spin->value(), 3);
-    type_time(controls.time_edit, "0:00:01.200");
-    EXPECT_EQ(controls.frame_spin->value(), 2);
-    type_time(controls.time_edit, "0:00:09");
-    EXPECT_EQ(controls.frame_spin->value(), 3);
-    type_time(controls.range_start_time, "0:00:01");
-    type_time(controls.range_end_time, "0:00:01.500");
-    EXPECT_EQ(controls.selected_frames(), std::make_pair(2, 3));
-    type_time(controls.range_start_time, "0:00:00.500");
-    EXPECT_EQ(controls.selected_frames(), std::make_pair(1, 3));
-    EXPECT_EQ(chart.highlight(), std::make_pair(0.5, 2.0));
+        controls.frame_spin->setValue(3);
+        const auto values = longer_row ? QStringList{absent, available} : QStringList{available, absent};
+        EXPECT_EQ(panel.hover_label->text(), "Time: 0:00:01.500   Frame 3\n" + values.join('\n'));
+        EXPECT_FALSE(controls.time_edit->isHidden());
+        EXPECT_FALSE(controls.range_start_time->isHidden());
+        EXPECT_EQ(controls.time_edit->text(), "0:00:01.500");
+        controls.frame_spin->setValue(0);
+        struct Jump { const char* time; int frame; };
+        const Jump jumps[] = {{"0:00:01.500", 3}, {"0:00:01.200", 2}, {"0:00:09", 3}, {"0:00:00.999", 1}};
+        for (auto [time, frame] : jumps) {
+            type_time(controls.time_edit, time);
+            EXPECT_EQ(controls.frame_spin->value(), frame) << time;
+        }
+        EXPECT_TRUE(panel.hover_label->text().startsWith("Time: 0:00:00.500   Frame 1"));
+        type_time(controls.range_start_time, "0.5");
+        type_time(controls.range_end_time, "0:00:01.500");
+        EXPECT_EQ(controls.selected_frames(), std::make_pair(1, 3));
+        EXPECT_EQ(panel.range_label->text(), "Statistics of frames 1 to 3.");
+        controls.range_start_spin->setValue(2);
+        EXPECT_EQ(controls.range_start_time->text(), "0:00:01.000");
+        controls.clear_range_button->click();
+        type_time(controls.range_start_time, "0:00:01");
+        type_time(controls.range_end_time, "0:00:01.500");
+        EXPECT_EQ(controls.selected_frames(), std::make_pair(2, 3));
+        type_time(controls.range_start_time, "0:00:00.500");
+        EXPECT_EQ(controls.selected_frames(), std::make_pair(1, 3));
+        EXPECT_EQ(chart.highlight(), std::make_pair(0.5, 2.0));
+        panel.follow_videos({}, true);
+        EXPECT_FALSE(controls.selected_frames());
+    }
 }
 
 TEST_F(BitratePanelTest, FrameTypesAndTheDifferenceFollowTheVisibleLines) {

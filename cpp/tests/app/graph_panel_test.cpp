@@ -1,5 +1,5 @@
-// Metric Graphs. The Python reference fixes the table and readout text. The
-// scenarios below check what changes when the user interacts with the graph.
+// Metric Graphs. Follow a run from its first scores to the visible lines,
+// frame selection, statistics and exports the user sees.
 #include "dev_tools.h"
 #include "graph_fixtures.h"
 #include "keyboard.h"
@@ -8,6 +8,7 @@
 #include "test_names.h"
 #include "test_scopes.h"
 #include "theme.h"
+#include "vml/csv_rows.h"
 #include "vml/platform/paths.h"
 #include "vml/platform/system.h"
 #include "vml/run_file.h"
@@ -31,8 +32,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
-#include <fstream>
-#include <numeric>
+#include <map>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -43,30 +43,50 @@ namespace {
 
 using Json = nlohmann::json;
 using GraphRun = GraphPanel::Run;
+using Scores = std::vector<float>;
+using Keys = std::vector<std::string>;
 const QStringList statistics{"Statistics as CSV...", "Statistics as JSON..."};
 
-class GraphTest : public GraphPanelTest, protected GraphRig {
-protected:
-    QTableWidget& stats = table(panel);
-    FrameControls& controls = frame_controls(panel);
-    QCheckBox& difference = difference_box(panel);
+void type_time(QLineEdit* box, const QString& text, bool enter = true) {
+    box->setText(text);
+    box->setModified(true);
+    if (enter) emit box->returnPressed();
+    emit box->editingFinished();
+}
 
-    static GraphRun run(const std::string& name, const std::vector<float>& scores, const std::string& id = {}) {
-        return {shared(vmaf_result(name + ".mkv", scores)), QString::fromStdString(name), id};
+std::vector<QStringList> cells(const QTableWidget& table) {
+    std::vector<QStringList> rows;
+    for (int row = 0; row < table.rowCount(); ++row) {
+        auto& fields = rows.emplace_back();
+        for (int column = 0; column < table.columnCount(); ++column) {
+            const auto* cell = table.item(row, column);
+            fields << (cell ? cell->text() : QString());
+        }
+    }
+    return rows;
+}
+
+QStringList titles(const QMenu& menu) {
+    QStringList items;
+    for (const auto* action : menu.actions()) {
+        if (!action->isSeparator()) items << action->text();
+    }
+    return items;
+}
+
+class GraphTest : public GraphPanelTest, protected GraphPanelTest::Graph {
+protected:
+    GraphTest() { panel.show(); }
+    QSpinBox& frame = *controls.frame_spin;
+    QSpinBox& first_frame = *controls.range_start_spin;
+    QSpinBox& last_frame = *controls.range_end_spin;
+    QPushButton& clear = *controls.clear_range_button;
+
+    static GraphRun run(const std::string& name, const Scores& scores, const std::string& identity = {}) {
+        return {shared(vmaf_result(name + ".mkv", scores)), QString::fromStdString(name), identity};
     }
     static GraphRun sample() {
         return {range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}};
-    }
-    static void add_metric(ComparisonResult& result, const char* key, float score) {
-        std::vector<int> frames(10);
-        std::iota(frames.begin(), frames.end(), 0);
-        add_frames(result, key, frames, std::vector<float>(10, score));
-    }
-    MetricPage& show(const std::string& key = "vmaf") { return page(panel, key); }
-    void tick(const QString& name, bool visible) { tick_row(panel, id_of(panel, name), visible); }
-    void range(int first, int last) {
-        controls.range_start_spin->setValue(first);
-        controls.range_end_spin->setValue(last);
     }
     static void expect_shading(const ChartWidget& chart, double first, double last) {
         const auto bounds = chart.highlight();
@@ -90,26 +110,25 @@ TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
         const auto& expected = item.at("table");
         ASSERT_EQ(stats.rowCount(), static_cast<int>(expected.at("cells").size()));
         ASSERT_EQ(stats.columnCount(), static_cast<int>(expected.at("headers").size()));
-        ASSERT_EQ(stats.horizontalHeaderItem(details_column(panel))->text(), "Median");
         for (int column = 0; column < stats.columnCount(); ++column) {
             SCOPED_TRACE(column);
-            const auto index = static_cast<std::size_t>(column);
-            EXPECT_EQ(stats.horizontalHeaderItem(column)->text().toStdString(),
-                      expected.at("headers").at(index).get<std::string>());
+            const auto* header = stats.horizontalHeaderItem(column);
+            ASSERT_NE(header, nullptr);
+            if (column == stats.details_column()) EXPECT_EQ(header->text(), "Median");
+            EXPECT_EQ(Json(header->text().toStdString()), expected.at("headers").at(column));
             for (int row = 0; row < stats.rowCount(); ++row) {
-                SCOPED_TRACE(row);
                 const auto* cell = stats.item(row, column);
                 EXPECT_EQ(cell ? Json(cell->text().toStdString()) : Json(),
-                          expected.at("cells").at(static_cast<std::size_t>(row)).at(index));
-                if (column >= details_column(panel) && column < stats.columnCount() - 1) {
-                    EXPECT_TRUE(cell && cell->font().bold());
+                          expected.at("cells").at(row).at(column)) << row;
+                if (column >= stats.details_column() && column < stats.columnCount() - 1) {
+                    EXPECT_TRUE(cell && cell->font().bold()) << row;
                 }
             }
         }
-        EXPECT_EQ((Json{frame_spin(panel).minimum(), frame_spin(panel).maximum()}), item.at("frame_range"));
+        EXPECT_EQ((Json{frame.minimum(), frame.maximum()}), item.at("frame_range"));
         for (const auto& read : item.at("readouts")) {
             SCOPED_TRACE(read.dump());
-            panel.set_series_visible(id_of(panel, "b"), read.at("hidden").empty());
+            panel.set_series_visible(id("b"), read.at("hidden").empty());
             if (read.contains("frame")) {
                 metric.show_frame(read.at("frame").get<int>());
             } else {
@@ -117,109 +136,101 @@ TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
             }
             EXPECT_EQ(readout(metric).toStdString(), read.at("text").get<std::string>());
         }
-        panel.set_series_visible(id_of(panel, "b"), true);
+        panel.set_series_visible(id("b"), true);
     }
 }
 
-TEST_F(GraphTest, TabsAndMeanColumnsFollowScoresButOnlyUserChoicesChangeThePreference) {
-    struct Metric { const char* key; const char* label; };
-    const Metric vmaf{"vmaf", "VMAF v0.6.1"}, psnr{"psnr", "PSNR"}, cvvdp{"cvvdp", "CVVDP"};
-    const Metric yuv{"psnr_yuv", "PSNR YUV avg. dB (6:1:1)"};
-    const Metric y{"psnr_yuv_y", "PSNR Y"}, u{"psnr_yuv_u", "PSNR U"}, v{"psnr_yuv_v", "PSNR V"};
+TEST_F(GraphTest, TabsAndMeansFollowAvailableScoresButOnlyUserChoicesChangeThePreference) {
+    const std::map<std::string, QString> labels{
+        {"vmaf", "VMAF v0.6.1"}, {"psnr", "PSNR"}, {"cvvdp", "CVVDP"}, {"psnr_yuv", "PSNR YUV avg. dB (6:1:1)"},
+        {"psnr_yuv_y", "PSNR Y"}, {"psnr_yuv_u", "PSNR U"}, {"psnr_yuv_v", "PSNR V"}};
     QStringList choices;
-    QObject::connect(&panel, &GraphPanel::metric_changed, [&choices](const QString& key) { choices << key; });
-    auto& strip = tabs(panel);
-    // Inspect currentIndex before page() can select a different tab.
-    const auto check = [&](const char* step, std::initializer_list<Metric> metrics, Metric active,
-                           QStringList emitted = {}) {
-        SCOPED_TRACE(step);
-        const auto keys = shown_metrics(panel);
-        ASSERT_EQ(keys.size(), metrics.size());
+    QObject::connect(&panel, &GraphPanel::metric_changed, [&](const QString& key) { choices << key; });
+    // Read the current tab before show() could change it.
+    const auto check = [&](const Keys& keys, const char* active, QStringList expected = {}) {
+        SCOPED_TRACE(::testing::PrintToString(keys));
+        ASSERT_EQ(tabs(), keys);
         ASSERT_EQ(strip.count(), static_cast<int>(keys.size()));
-        ASSERT_EQ(details_column(panel), 1 + strip.count());
-        ASSERT_GE(strip.currentIndex(), 0);
-        EXPECT_EQ(keys.at(static_cast<std::size_t>(strip.currentIndex())), active.key);
-        EXPECT_EQ(choices, emitted);
-        int i = 0;
-        for (const auto& [key, label] : metrics) {
-            SCOPED_TRACE(key);
-            EXPECT_EQ(keys.at(static_cast<std::size_t>(i)), key);
+        EXPECT_EQ(stats.details_column(), 1 + strip.count());
+        EXPECT_EQ(strip.tabText(strip.currentIndex()), labels.at(active));
+        EXPECT_EQ(choices, expected);
+        for (int i = 0; i < strip.count(); ++i) {
+            const auto& label = labels.at(keys.at(i));
             EXPECT_EQ(strip.tabText(i), label);
-            const auto* header = stats.horizontalHeaderItem(i + 1);
+            auto* header = stats.horizontalHeaderItem(i + 1);
+            ASSERT_NE(header, nullptr);
             EXPECT_EQ(header->text(), label);
             EXPECT_EQ(header->font().bold(), i == strip.currentIndex());
-            ++i;
         }
     };
-    auto a = vmaf_result("a.mkv", std::vector<float>(10, 90));
-    add_metric(a, "psnr", 40);
-    const GraphRun b{range_run("b.mkv", std::vector<float>(10, 80)), "b", {}};
     panel.set_preferred_metric("psnr");
-    check("empty", {psnr}, psnr);
+    check({"psnr"}, "psnr");
+    auto a = vmaf_result("a.mkv", Scores(10, 90));
+    a.metric_results.add(test::scores("psnr", Scores(10, 40)));
     panel.add_run({shared(a), "a", {}});
-    check("add a", {vmaf, psnr}, psnr);
+    check({"vmaf", "psnr"}, "psnr");
+    const GraphRun b{range_run("b.mkv", Scores(10, 80)), "b", {}};
     panel.add_run(b);
-    check("add b", {vmaf, psnr, cvvdp}, psnr);
+    check({"vmaf", "psnr", "cvvdp"}, "psnr");
     EXPECT_EQ(stats.item(0, 3)->text(), "—");
     show("cvvdp");
-    check("choose CVVDP", {vmaf, psnr, cvvdp}, cvvdp, {"cvvdp"});
-    panel.remove_runs({id_of(panel, "b")});
-    check("missing preference", {vmaf, psnr}, vmaf, {"cvvdp"});
+    check({"vmaf", "psnr", "cvvdp"}, "cvvdp", {"cvvdp"});
+    panel.remove_runs({id("b")});
+    check({"vmaf", "psnr"}, "vmaf", {"cvvdp"});
     panel.add_run(b);
-    check("restored", {vmaf, psnr, cvvdp}, cvvdp, {"cvvdp"});
-    EXPECT_NE(show("cvvdp").curve(id_of(panel, "b")), nullptr);
-    panel.remove_runs({id_of(panel, "a"), id_of(panel, "b")});
-    check("remove all", {cvvdp}, cvvdp, {"cvvdp"});
+    check({"vmaf", "psnr", "cvvdp"}, "cvvdp", {"cvvdp"});
+    EXPECT_NE(show("cvvdp").curve(id("b")), nullptr);
+    panel.remove_runs({id("a"), id("b")});
+    check({"cvvdp"}, "cvvdp", {"cvvdp"});
     EXPECT_EQ(stats.rowCount(), 0);
     EXPECT_TRUE(show("cvvdp").curves().empty());
-    EXPECT_EQ(metric_hint(panel), "Calculate metrics or import a run file to view graphs.");
+    EXPECT_EQ(note.full_text(), "Calculate metrics or import a run file to view graphs.");
 
-    auto c = vmaf_result("c.mkv", std::vector<float>(10, 85));
-    add_metric(c, yuv.key, 41);
+    auto c = vmaf_result("c.mkv", Scores(10, 85));
+    c.metric_results.add(test::scores("psnr_yuv", Scores(10, 41)));
     panel.add_run({shared(c), "c", {}});
-    check("combined only", {vmaf, yuv}, vmaf, {"cvvdp"});
+    check({"vmaf", "psnr_yuv"}, "vmaf", {"cvvdp"});
     c.distorted = "d.mkv";
-    for (const auto plane : {y, u, v}) add_metric(c, plane.key, 42);
+    for (const auto* key : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v"}) {
+        c.metric_results.add(test::scores(key, Scores(10, 42)));
+    }
     panel.add_run({shared(c), "d", {}});
-    check("with planes", {vmaf, yuv, y, u, v}, vmaf, {"cvvdp"});
+    check({"vmaf", "psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v"}, "vmaf", {"cvvdp"});
     EXPECT_EQ(stats.item(0, 3)->text(), "—");
     EXPECT_EQ(stats.item(1, 3)->text(), "42.00");
-    panel.remove_runs({id_of(panel, "d")});
-    check("remove planes", {vmaf, yuv}, vmaf, {"cvvdp"});
+    panel.remove_runs({id("d")});
+    check({"vmaf", "psnr_yuv"}, "vmaf", {"cvvdp"});
     emit stats.cellClicked(0, 2);
-    check("choose mean", {vmaf, yuv}, yuv, {"cvvdp", "psnr_yuv"});
+    check({"vmaf", "psnr_yuv"}, "psnr_yuv", {"cvvdp", "psnr_yuv"});
 }
 
 TEST_F(GraphTest, UnscoredGraphsHaveNoMetricName) {
     panel.set_preferred_metric("butteraugli");
-    auto first = vmaf_result("crf20.mkv", std::vector<float>(10, 90));
-    add_metric(first, "butteraugli", 0.9F);
+    auto first = vmaf_result("crf20.mkv", Scores(10, 90));
+    first.metric_results.add(test::scores("butteraugli", Scores(10, 0.9F)));
     panel.add_run({shared(first), "crf20", {}});
     const auto* label = panel.findChild<QLabel*>("graphMetricLabel");
     ASSERT_NE(label, nullptr);
     EXPECT_EQ(label->text(), "Metric");
     EXPECT_TRUE(label->isVisible());
     EXPECT_TRUE(no_data_note(show("butteraugli")).isHidden());
-    panel.remove_runs({id_of(panel, "crf20")});
-    ASSERT_EQ(shown_metrics(panel), std::vector<std::string>{"butteraugli"});
+    panel.remove_runs({id("crf20")});
+    ASSERT_EQ(tabs(), Keys{"butteraugli"});
     auto& empty = show("butteraugli");
     EXPECT_TRUE(empty.curves().empty());
     EXPECT_TRUE(no_data_note(empty).isHidden());
     EXPECT_FALSE(label->isVisible());
     EXPECT_EQ(empty.chart().accessibleName(), "Graph");
-    EXPECT_EQ(metric_hint(panel), "Calculate metrics or import a run file to view graphs.");
+    EXPECT_EQ(note.full_text(), "Calculate metrics or import a run file to view graphs.");
     panel.set_run_active(true);
-    ComparisonResult next;
-    next.source = "source.mkv";
-    next.distorted = "crf22.mkv";
-    next.fps = 30;
+    auto next = test::comparison("source.mkv", "crf22.mkv", {});
     panel.add_run({shared(next), "crf22", {}});
     EXPECT_TRUE(no_data_note(show("butteraugli")).isHidden());
-    EXPECT_EQ(metric_hint(panel), "Graphs appear here as each metric's scores arrive.");
+    EXPECT_EQ(note.full_text(), "Graphs appear here as each metric's scores arrive.");
 
     MetricPage named(*find_metric("butteraugli"));
     SeriesEntry entry;
-    entry.result = run("crf24", std::vector<float>(10, 90)).result;
+    entry.result = run("crf24", Scores(10, 90)).result;
     entry.label = "crf24";
     named.set_curve(1, entry);
     EXPECT_TRUE(no_data_note(named).text().contains("Butteraugli"));
@@ -229,42 +240,105 @@ TEST_F(GraphTest, UnscoredGraphsHaveNoMetricName) {
     }
 }
 
-TEST_F(GraphTest, DifferenceNeedsTwoVisibleLinesOnTheActivePage) {
+TEST_F(GraphTest, TheReadoutBandAndExportFollowTheSameVisibleLines) {
+    const auto a = run("a", Scores(10, 90), "row a");
+    panel.add_runs({a, run("b", Scores(10, 80), "row b")});
+    auto& vmaf = show();
+    vmaf.chart().resize(800, 400);
+    QSignalSpy changes(&panel, &GraphPanel::lines_changed);
+    panel.add_run(a);
+    panel.remove_by_identities({"missing"});
+    EXPECT_EQ(changes.count(), 0);
+    difference.setChecked(true);
+    panel.add_run(run("a", Scores(10, 91), "row a"));
+    EXPECT_EQ(changes.count(), 1);
+    ASSERT_EQ(panel.runs().size(), 2U);
+    EXPECT_EQ(stats.item(0, 1)->text(), "91.00");
+    stats.selectAll();
+    EXPECT_EQ(panel.selected_identities(), (Keys{"row a", "row b"}));
+
+    const auto check = [&](QString labels, int delta = 0) {
+        SCOPED_TRACE(labels.toStdString());
+        const auto lines = readout(vmaf).split('\n');
+        const bool pair = labels.size() == 2;
+        ASSERT_EQ(lines.size(), 1 + labels.size() + int(pair));
+        QString exported;
+        const auto rows = legend().second;
+        for (const auto& row : rows) exported += std::get<0>(row);
+        EXPECT_EQ(exported, labels);
+        for (qsizetype i = 0; i < labels.size(); ++i) {
+            EXPECT_EQ(lines[i + 1].left(3), QStringLiteral("[%1]").arg(labels[i]));
+        }
+        EXPECT_EQ(difference.isEnabled(), pair);
+        ASSERT_EQ(vmaf.chart().has_band(), pair);
+        if (pair) {
+            EXPECT_EQ(lines.last(), QStringLiteral("Δ (%1 − %2) = +%3.00").arg(labels[0]).arg(labels[1]).arg(delta));
+            EXPECT_EQ(band_values(vmaf), Scores(10, static_cast<float>(delta)));
+        } else {
+            EXPECT_FALSE(readout(vmaf).contains("Δ"));
+        }
+        const auto bounds = QFontMetrics(shown_font(vmaf)).boundingRect(
+            QRect(0, 0, 2000, 2000), Qt::AlignLeft | Qt::AlignTop, shown_readout(vmaf));
+        EXPECT_LE(bounds.height() + 12, readout_height(vmaf));
+    };
+    ASSERT_TRUE(vmaf.show_frame(1));
+    check("ab", 11);
+    panel.add_run(run("c", Scores(10, 70)));
+    vmaf.on_hover(5 / 30.0, 1000.0);
+    check("abc");
+    struct Toggle { int row; QString visible; int delta = 0; };
+    const Toggle hover[] = {{2, "ab", 11}, {1, "a"}, {2, "ac", 21}, {1, "abc"}, {0, "bc", 10}, {2, "b"}};
+    for (const auto& step : hover) {
+        tick(step.row, step.visible.contains(QStringLiteral("abc").at(step.row)));
+        check(step.visible, step.delta);
+    }
+
+    ASSERT_TRUE(vmaf.show_frame(3));
+    tick(0, true);
+    check("ab", 11);
+    tick(0, false);
+    check("b");
+    for (int score : {60, 50}) {
+        panel.add_run(run("d", Scores(10, static_cast<float>(score)), "row d"));
+        check("bd", 80 - score);
+        EXPECT_TRUE(readout(vmaf).contains(QString::number(score, 'f', 2)));
+    }
+    EXPECT_FALSE(readout(vmaf).contains("60.00"));
+}
+
+TEST_F(GraphTest, DifferencePairsSparseFramesAndInfiniteScoresOnEachPage) {
     auto a = vmaf_result("a.mkv", {90, 80, 70, 60});
-    add_frames(a, "xpsnr", {0, 1, 2, 3}, {INFINITY, INFINITY, 40, 41});
-    ComparisonResult b;
-    b.source = "source.mkv";
-    b.distorted = "b.mkv";
-    b.fps = 30;
+    a.metric_results.add(test::scores("xpsnr", {INFINITY, INFINITY, 40, 41}));
+    auto b = test::comparison("source.mkv", "b.mkv", {});
     add_frames(b, "vmaf", {0, 1, 3}, {85, 82, 50});
     add_frames(b, "xpsnr", {0, 1, 3}, {INFINITY, 30, 39});
-    panel.add_runs({{shared(a), "a", {}}, {shared(b), "b", {}}, run("c", {50, 50, 50, 50})});
+    panel.add_runs({{shared(a), "a", {}}, {shared(b), "b", {}}, run("c", Scores(4, 50))});
     auto& vmaf = show();
     EXPECT_FALSE(difference.isEnabled());
-    tick("c", false);
+    tick(2, false);
     EXPECT_TRUE(difference.isEnabled());
-    EXPECT_FALSE(band_values(vmaf));
+    EXPECT_FALSE(vmaf.chart().has_band());
     difference.setChecked(true);
     const auto values = band_values(vmaf);
-    ASSERT_TRUE(values && values->size() == 4);
-    EXPECT_EQ(values->at(0), 5);
-    EXPECT_EQ(values->at(1), -2);
-    EXPECT_TRUE(std::isnan(values->at(2)));
-    EXPECT_EQ(values->at(3), 10);
-    tick("c", true);
+    ASSERT_EQ(values.size(), 4U);
+    EXPECT_EQ(values[0], 5);
+    EXPECT_EQ(values[1], -2);
+    EXPECT_TRUE(std::isnan(values[2]));
+    EXPECT_EQ(values[3], 10);
+    tick(2, true);
     EXPECT_FALSE(difference.isEnabled());
-    EXPECT_FALSE(band_values(vmaf));
+    EXPECT_FALSE(vmaf.chart().has_band());
 
-    auto& xpsnr = show("xpsnr");  // Built after the toggle. Only a and b have XPSNR.
+    auto& xpsnr = show("xpsnr");  // Created after the toggle. Only a and b have scores.
     EXPECT_TRUE(difference.isEnabled());
     const auto band = band_values(xpsnr);
-    ASSERT_TRUE(band && band->size() == 4);
-    EXPECT_EQ(band->at(0), 0);  // Both infinite.
-    EXPECT_TRUE(std::isnan(band->at(1)));
-    EXPECT_TRUE(std::isnan(band->at(2)));
-    EXPECT_EQ(band->at(3), 2);
+    ASSERT_EQ(band.size(), 4U);
+    EXPECT_EQ(band[0], 0);
+    EXPECT_TRUE(std::isnan(band[1]));
+    EXPECT_TRUE(std::isnan(band[2]));
+    EXPECT_EQ(band[3], 2);
     difference.setChecked(false);
-    EXPECT_FALSE(band_values(xpsnr));
+    EXPECT_FALSE(xpsnr.chart().has_band());
 }
 
 class GraphExportTest : public GraphTest {
@@ -281,61 +355,119 @@ protected:
             return destination.isEmpty() ? text_of(folder / name.toStdString()) : destination;
         };
     }
-    std::vector<std::string> rows() const {
-        std::ifstream file(folder / suggested.toStdString());
-        std::vector<std::string> result;
-        for (std::string line; std::getline(file, line);) result.push_back(line);
+    QStringList menu_for(int row) {
+        QMenu menu;
+        stats_menu(menu, row);
+        return titles(menu);
+    }
+    std::string saved() const { return platform::read_file(folder / suggested.toStdString()).value(); }
+    // Compare the columns under test and reject a malformed trailing column too.
+    Json csv_prefix(std::size_t count) const {
+        const auto rows = csv_rows(saved());
+        Json result = Json::array();
+        for (const auto& row : rows) {
+            EXPECT_EQ(row.fields.size(), rows.front().fields.size()) << row.line;
+            if (row.fields.size() < count) return nullptr;
+            result.push_back(Keys(row.fields.begin(), row.fields.begin() + count));
+        }
         return result;
     }
     void save_difference() {
         exports.told.clear();
-        export_difference(panel);
+        save_delta();
         test_session().writes().wait_until_idle();
         QCoreApplication::sendPostedEvents();
     }
 };
+
+TEST_F(GraphExportTest, StatisticsUseTheVisibleRowsAtTheStartOfEachSave) {
+    EXPECT_TRUE(menu_for(-1).isEmpty());
+    save_statistics(false);
+    EXPECT_TRUE(suggested.isEmpty());
+    auto b = run("b", {85, 75}, "loaded-b");
+    b.label = "b, saved";
+    panel.add_runs({run("a", {90, 80}, "row-a"), b});
+    EXPECT_EQ(menu_for(0), statistics);
+
+    during_save = [&] { panel.add_run(run("c", {20, 10}, "row-c")); };
+    save_statistics(false);
+    during_save = {};
+    EXPECT_EQ(suggested, "source_vmaf_statistics.csv");
+    ASSERT_EQ(panel.runs().size(), 3U);
+    EXPECT_EQ(csv_prefix(6), (Json{{"Series", "Mean", "Median", "StDev", "Min", "Max"},
+                                 {"a", "85.00", "85.00", "5.00", "80.00", "90.00"},
+                                 {"b, saved", "80.00", "80.00", "5.00", "75.00", "85.00"}}));
+
+    save_statistics(true);
+    EXPECT_EQ(suggested, "source_vmaf_statistics.json");
+    const auto data = Json::parse(saved());
+    EXPECT_EQ(data.at("metric"), "vmaf");
+    EXPECT_TRUE(data.at("frames").is_null());
+    EXPECT_EQ(data.at("columns").at(0), "label");
+    EXPECT_EQ(data.at("columns").at(1), "mean");
+    EXPECT_EQ(data.at("columns").at(2), "median");
+    Json summaries = Json::array();
+    for (const auto& row : data.at("rows")) {
+        EXPECT_EQ(row.size(), data.at("columns").size());
+        summaries.push_back({row.at(0), row.at(1), row.at(2)});
+    }
+    EXPECT_EQ(summaries, (Json{{"a", 85, 85}, {"b, saved", 80, 80}, {"c", 15, 15}}));
+
+    host.items = {"results", "graphs", "weak_segments"};
+    host.exportable = {"row-a"};
+    EXPECT_EQ(menu_for(0), QStringList{"Export this video's results, graphs and weak segments..."} + statistics);
+    EXPECT_EQ(menu_for(1), statistics);
+    EXPECT_EQ(menu_for(-1), statistics);
+    host.items = {"results", "frames"};
+    EXPECT_EQ(menu_for(0), QStringList{"Export this video's results and per-frame scores..."} + statistics);
+    host.items.clear();
+    QMenu menu;
+    stats_menu(menu, 0);
+    const QStringList disabled{"Export: nothing is checked in Settings > Storage > Exports include"};
+    ASSERT_EQ(titles(menu), disabled + statistics);
+    EXPECT_FALSE(menu.actions().first()->isEnabled());
+    for (const auto* action : menu.actions().mid(1)) {
+        if (!action->isSeparator()) {
+            EXPECT_TRUE(action->isEnabled());
+        }
+    }
+}
 
 TEST_F(GraphExportTest, DifferenceUsesTheTwoLinesOnScreenWhenSaveWasClicked) {
     ComparisonResult c;
     add_frames(c, "psnr", {0, 1, 2}, {40, 40, 40});
     panel.add_runs({{shared(vmaf_result("a.mkv", {90, 80, 70})), "a (saved)", {}},
                     {shared(vmaf_result("b.mkv", {85, 82, 60})), "b (saved)", {}}, {shared(c), "c", {}}});
-    EXPECT_EQ(stats_menu(panel, "a (saved)"), statistics);
+    EXPECT_EQ(menu_for(0), statistics);
     difference.setChecked(true);
-    EXPECT_EQ(stats_menu(panel, "a (saved)"), statistics + QStringList{"Difference as CSV..."});
+    EXPECT_EQ(menu_for(0), statistics + QStringList{"Difference as CSV..."});
     save_difference();
     EXPECT_EQ(suggested, "a_minus_b.csv");
-    const auto csv = rows();
-    ASSERT_EQ(csv.size(), 4U);
-    EXPECT_TRUE(csv[0].starts_with("frame,time_s,vmaf,")) << csv[0];
-    EXPECT_TRUE(csv[1].starts_with("0,0.000000,5.0,,")) << csv[1];
-    EXPECT_TRUE(csv[2].starts_with("1,0.033333,-2.0,,")) << csv[2];
-    EXPECT_TRUE(csv[3].starts_with("2,0.066667,10.0,,")) << csv[3];
+    EXPECT_EQ(csv_prefix(5), (Json{{"frame", "time_s", "vmaf", "vmaf_neg", "psnr"},
+                                 {"0", "0.000000", "5.0", "", ""},
+                                 {"1", "0.033333", "-2.0", "", ""},
+                                 {"2", "0.066667", "10.0", "", ""}}));
     ASSERT_EQ(exports.told.size(), 1U);
     EXPECT_EQ(exports.told.front().files, QStringList{text_of(folder / "a_minus_b.csv")});
 
     difference.setChecked(false);
-    EXPECT_EQ(stats_menu(panel, "a (saved)"), statistics);
+    EXPECT_EQ(menu_for(0), statistics);
     suggested.clear();
-    export_difference(panel);
+    save_delta();
     EXPECT_TRUE(suggested.isEmpty());
-    difference.setChecked(true);
-    destination = text_of(folder / "gone.csv");
-    during_save = [&] { panel.remove_runs({id_of(panel, "b (saved)")}); };
-    save_difference();
-    EXPECT_EQ(platform::read_file(folder / "gone.csv"), platform::read_file(folder / "a_minus_b.csv"));
-}
-
-TEST_F(GraphExportTest, FailedDifferenceExportReportsOnlyTheError) {
-    panel.add_runs({run("a", {90}), run("b", {80})});
     difference.setChecked(true);
     destination = text_of(folder.write("file") / "a_minus_b.csv");
     save_difference();
     ASSERT_EQ(exports.told.size(), 1U);
-    const auto& outcome = exports.told.front();
-    EXPECT_TRUE(outcome.files.isEmpty());
-    EXPECT_FALSE(outcome.error.isEmpty());
-    EXPECT_TRUE(outcome.details.startsWith("Could not")) << outcome.details.toStdString();
+    const auto& failed = exports.told.front();
+    EXPECT_TRUE(failed.files.isEmpty());
+    EXPECT_FALSE(failed.error.isEmpty());
+    EXPECT_TRUE(failed.details.startsWith("Could not")) << failed.details.toStdString();
+
+    destination = text_of(folder / "gone.csv");
+    during_save = [&] { panel.remove_runs({id("b (saved)")}); };
+    save_difference();
+    EXPECT_EQ(platform::read_file(folder / "gone.csv"), platform::read_file(folder / "a_minus_b.csv"));
 }
 
 TEST_F(GraphExportTest, ImportAcceptsRunFilesAndUpdatesTheSameLine) {
@@ -380,57 +512,6 @@ TEST_F(GraphExportTest, ExportFolderIsReadAtEachSave) {
     EXPECT_EQ(save_dialog_start(full, root), full);
 }
 
-TEST_F(GraphExportTest, StatisticsMenuOffersOnlyTheAvailableExports) {
-    EXPECT_TRUE(stats_menu(panel, "nowhere").isEmpty());
-    export_statistics(panel, false);
-    EXPECT_TRUE(suggested.isEmpty());
-    panel.add_runs({run("a", {90, 80}, "row-a"), run("b", {85, 75}, "loaded-b")});
-    EXPECT_EQ(stats_menu(panel, "a"), statistics);
-    export_statistics(panel, false);
-    EXPECT_EQ(suggested, "source_vmaf_statistics.csv");
-    const auto csv = rows();
-    ASSERT_EQ(csv.size(), 3U);
-    EXPECT_TRUE(csv[0].starts_with("Series,Mean,Median,StDev,Min,Max,")) << csv[0];
-    EXPECT_TRUE(csv[1].starts_with("a,85.00,")) << csv[1];
-    export_statistics(panel, true);
-    const auto text = platform::read_file(folder / suggested.toStdString());
-    ASSERT_TRUE(text);
-    EXPECT_NE(text->find("\"metric\": \"vmaf\""), std::string::npos);
-    EXPECT_NE(text->find("\"frames\": null"), std::string::npos);
-    const auto data = Json::parse(*text);
-    EXPECT_EQ(data.at("columns").at(0), "label");
-    EXPECT_EQ(data.at("columns").at(1), "mean");
-    EXPECT_EQ(data.at("columns").at(2), "median");
-    EXPECT_EQ(data.at("rows").at(0).at(0), "a");
-    EXPECT_EQ(data.at("rows").at(0).at(1), 85.0);
-
-    host.items = {"results", "graphs", "weak_segments"};
-    host.exportable = {"row-a"};
-    EXPECT_EQ(stats_menu(panel, "a"),
-              QStringList{"Export this video's results, graphs and weak segments..."} + statistics);
-    EXPECT_EQ(stats_menu(panel, "b"), statistics);
-    EXPECT_EQ(stats_menu(panel, "nowhere"), statistics);
-    host.items = {"results", "frames"};
-    EXPECT_EQ(stats_menu(panel, "a"),
-              QStringList{"Export this video's results and per-frame scores..."} + statistics);
-    host.items.clear();
-    QStringList disabled;
-    EXPECT_EQ(stats_menu(panel, "a", &disabled),
-              QStringList{"Export: nothing is checked in Settings > Storage > Exports include"} + statistics);
-    EXPECT_EQ(disabled.size(), 1);
-}
-
-TEST_F(GraphExportTest, StatisticsExcludeScoresThatArriveDuringSave) {
-    panel.add_run(run("a", {90, 80}, "row-a"));
-    during_save = [&] { panel.add_run(run("b", {20, 10}, "row-b")); };
-    export_statistics(panel, false);
-    EXPECT_EQ(panel.runs().size(), 2U);
-    const auto csv = rows();
-    ASSERT_EQ(csv.size(), 2U);
-    EXPECT_TRUE(csv[0].starts_with("Series,"));
-    EXPECT_TRUE(csv[1].starts_with("a,85.00,"));
-}
-
 // Only the legend key can make a solid square this large, not the graph line.
 bool has_key(const QImage& image, QRgb color) {
     std::vector<int> heights(static_cast<std::size_t>(image.width()));
@@ -447,37 +528,37 @@ bool has_key(const QImage& image, QRgb color) {
 }
 
 TEST_F(GraphExportTest, PngHasATitleAndAColourKeyAndUsesTheRightFilename) {
-    panel.add_run({shared(vmaf_result("a.mkv", std::vector<float>(10, 95))), "encode-a", {}});
+    panel.add_run({shared(vmaf_result("a.mkv", Scores(10, 95))), "encode-a", {}});
     QString asked;
     std::optional<QString> title = QStringLiteral("VMAF v0.6.1 vs time");
     panel.dialogs.ask_text = [&](const QString&, const QString&, const QString& initial) {
         asked = initial;
         return title;
     };
-    export_png(panel);
+    save_png();
     EXPECT_EQ(asked, "VMAF v0.6.1 vs time");
     EXPECT_EQ(suggested, "encode-a_vmaf.png");
     const QString path = text_of(folder / suggested.toStdString());
     const QImage image(path);
     ASSERT_FALSE(image.isNull());
-    EXPECT_TRUE(has_key(image, entries(panel).at(id_of(panel, "encode-a")).color.rgb()));
+    EXPECT_TRUE(has_key(image, panel.look_of(*panel.runs().front().result).color.rgb()));
     title = QStringLiteral("x265 slow, CRF 20 against CRF 24");
-    export_png(panel);
+    save_png();
     EXPECT_NE(QImage(path), image);
     title = QStringLiteral(" ");
     EXPECT_EQ(ask_graph_title(panel.dialogs, {}, "own"), QStringLiteral("own"));
     title.reset();
     suggested.clear();
-    export_png(panel);
+    save_png();
     EXPECT_TRUE(suggested.isEmpty());
 
     title = QStringLiteral("VMAF v0.6.1 vs time");
-    panel.add_run({shared(vmaf_result("b.mkv", std::vector<float>(10, 90))), "encode-b", {}});
-    export_png(panel);
+    panel.add_run({shared(vmaf_result("b.mkv", Scores(10, 90))), "encode-b", {}});
+    save_png();
     EXPECT_EQ(suggested, "source_vmaf.png");
     destination = text_of(folder.write("file") / "graph.png");
     exports.told.clear();
-    export_png(panel);
+    save_png();
     ASSERT_EQ(exports.told.size(), 1U);
     EXPECT_TRUE(exports.told.front().files.isEmpty());
     EXPECT_EQ(exports.told.front().error, "Could not write " + destination);
@@ -489,21 +570,17 @@ TEST_F(GraphTest, PaletteRepeatsWithDashesAndCustomLooksReachTheChartAndExport) 
     for (int index = 0; index < 11; ++index) {
         const auto name = "crf" + std::to_string(20 + index);
         paths.emplace_back(name + ".mkv");
-        runs.push_back({shared(vmaf_result(name + ".mkv", std::vector<float>(10, 90))), {}, {}});
+        runs.push_back({shared(vmaf_result(name + ".mkv", Scores(10, 90))), {}, {}});
     }
     colors.set_list(std::nullopt, paths);
     panel.add_runs(runs);
-    const auto rows = export_table(panel).second;
+    const auto rows = legend().second;
     ASSERT_EQ(rows.size(), 11U);
     EXPECT_EQ(std::get<1>(rows[0]), (VideoLook{.color = QColor(series_palette[0]), .dash = LineDash::solid}));
     EXPECT_EQ(std::get<1>(rows[10]), (VideoLook{.color = QColor(series_palette[0]), .dash = LineDash::dashed}));
     colors.pick(paths[1], std::nullopt, LineDash::dotted);
-    EXPECT_EQ(std::get<1>(export_table(panel).second[1]).dash, LineDash::dotted);
-    EXPECT_EQ(drawn(show(), id_of(panel, "crf21")).dash, LineDash::dotted);
-}
-
-TEST_F(GraphTest, ExportBackgroundFollowsSettings) {
-    panel.add_run(run("a", {90, 80}));
+    EXPECT_EQ(std::get<1>(legend().second[1]).dash, LineDash::dotted);
+    EXPECT_EQ(drawn(show(), id("crf21")).dash, LineDash::dotted);
     EXPECT_EQ(panel.render_export_image().toImage().pixelColor(1, 1), theme::chart_colours(false).background);
     exports.colours = theme::export_chart_colours("dark", "", "");
     EXPECT_EQ(panel.render_export_image().toImage().pixelColor(1, 1), theme::chart_colours(true).background);
@@ -535,42 +612,6 @@ TEST_F(GraphTest, CompactReadoutsUseShownNamesEvenOnNewPages) {
     EXPECT_EQ(stats.item(0, 0)->text(), prefix + "20");
 }
 
-TEST_F(GraphTest, HoverAndFrameReadoutsTrackVisibleLines) {
-    panel.add_runs({run("a", std::vector<float>(10, 90)), run("b", std::vector<float>(10, 80)),
-                    run("c", std::vector<float>(10, 70))});
-    auto& vmaf = show();
-    vmaf.chart().resize(800, 400);
-    const auto check = [&](const QString& visible) {
-        SCOPED_TRACE(visible.toStdString());
-        const auto text = readout(vmaf);
-        for (const auto label : QStringLiteral("abc")) {
-            EXPECT_EQ(text.contains(QStringLiteral("[%1]").arg(label)), visible.contains(label)) << text.toStdString();
-        }
-        const auto bounds = QFontMetrics(shown_font(vmaf)).boundingRect(
-            QRect(0, 0, 2000, 2000), Qt::AlignLeft | Qt::AlignTop, shown_readout(vmaf));
-        EXPECT_LE(bounds.height() + 12, readout_height(vmaf));  // 6 px margins.
-    };
-    vmaf.on_hover(5 / 30.0, 1000.0);
-    check("abc");
-    struct Step { const char* toggle; const char* visible; };
-    const Step toggles[] = {{"c", "ab"}, {"b", "a"}, {"c", "ac"}, {"b", "abc"}, {"a", "bc"}, {"c", "b"}};
-    for (auto [label, visible] : toggles) {
-        tick(label, QString(visible).contains(label));
-        check(visible);
-    }
-    vmaf.show_frame(3);
-    tick("a", true);
-    EXPECT_TRUE(readout(vmaf).contains("Δ (a − b)"));
-    tick("a", false);
-    check("b");
-    EXPECT_FALSE(readout(vmaf).contains("Δ"));
-    for (int score : {60, 50}) {
-        panel.add_run(run("d", std::vector<float>(10, static_cast<float>(score)), "row d"));
-        EXPECT_TRUE(readout(vmaf).contains(QString::number(score, 'f', 2)));
-    }
-    EXPECT_FALSE(readout(vmaf).contains("60.00"));
-}
-
 TEST_F(GraphTest, OnlyThePlotReplacesInfiniteXpsnr) {
     auto result = vmaf_result("a.mkv", {90, 90, 90, 90});
     result.metric_results.add(FrameMetricResult{"xpsnr", {0, 1, 2, 3}, {0.0, 0.1, 0.2, 0.3},
@@ -578,16 +619,16 @@ TEST_F(GraphTest, OnlyThePlotReplacesInfiniteXpsnr) {
                                                 current_ffmpeg_provenance("xpsnr", "9.0.1")});
     panel.add_run({shared(result), "a", {}});
     auto& metric = show("xpsnr");
-    const int id = id_of(panel, "a");
-    const auto plotted = drawn(metric, id).values;
+    const int line = id("a");
+    const auto plotted = drawn(metric, line).values;
     ASSERT_EQ(plotted.size(), 4U);
     EXPECT_EQ(plotted[0], 110);
     EXPECT_EQ(plotted[1], static_cast<float>(infinity_plot_db));
     EXPECT_TRUE(std::isnan(plotted[2]));
     EXPECT_EQ(plotted[3], plotted[1]);
-    ASSERT_NE(metric.curve(id), nullptr);
-    EXPECT_TRUE(std::isinf(metric.curve(id)->values[1]));
-    EXPECT_TRUE(std::isinf(metric.curve(id)->stats.maximum));
+    ASSERT_NE(metric.curve(line), nullptr);
+    EXPECT_TRUE(std::isinf(metric.curve(line)->values[1]));
+    EXPECT_TRUE(std::isinf(metric.curve(line)->stats.maximum));
     const auto tip = [&] { return stats.item(0, 2)->toolTip(); };
     EXPECT_TRUE(tip().startsWith("2 of 4 frames scored infinity: XPSNR found no difference"));
     range(0, 1);
@@ -601,7 +642,7 @@ TEST_F(GraphTest, CvvdpsSecondsAreDrawnAtTheirMiddles) {
     result.metric_results.add(SequenceMetricResult{"cvvdp", 8.75, current_ffmpeg_provenance("cvvdp", "9.0.1"),
                                                   {0, 3, 6}, {0.0, 1.0, 2.0}, {8.5F, 9.0F, 8.0F}});
     panel.add_run({shared(result), "a", {}});
-    const auto times = drawn(show("cvvdp"), id_of(panel, "a")).times;
+    const auto times = drawn(show("cvvdp"), id("a")).times;
     EXPECT_EQ(std::vector<double>(times.begin(), times.end()), (std::vector<double>{0.5, 1.5, 2.5}));
 }
 
@@ -622,111 +663,70 @@ TEST_F(GraphTest, OnlyStandaloneRowsHaveALeadingRemoveMark) {
         QTest::mouseClick(stats.viewport(), Qt::LeftButton, {}, mark.center());
     };
     click(0);
-    EXPECT_EQ(entries(panel).size(), 3U);
+    EXPECT_EQ(panel.runs().size(), 3U);
     for (const auto* tip : {"Remove b from the graph", "Remove c from the graph"}) {
         ASSERT_GE(stats.rowCount(), 2);
         EXPECT_EQ(stats.item(1, remove)->toolTip(), tip);
         click(1);
     }
-    ASSERT_EQ(entries(panel).size(), 1U);
-    EXPECT_EQ(entries(panel).begin()->second.identity, "row a");
-}
-
-TEST_F(GraphTest, UpdatesKeepRowReadoutDifferenceAndExportOrder) {
-    const auto a = run("a", {90, 90, 90, 90}, "row a");
-    panel.add_runs({a, run("b", {80, 80, 80, 80}, "row b")});
-    auto& vmaf = show();
-    QSignalSpy changes(&panel, &GraphPanel::lines_changed);
-    panel.add_run(a);
-    panel.remove_by_identities({"missing"});
-    EXPECT_EQ(changes.count(), 0);
-    panel.add_run(run("a", {91, 91, 91, 91}, "row a"));
-    EXPECT_EQ(changes.count(), 1);
-    ASSERT_EQ(entries(panel).size(), 2U);
-    EXPECT_EQ(stats.item(0, 1)->text(), "91.00");
-    ASSERT_TRUE(vmaf.show_frame(1));
-    const auto lines = readout(vmaf).split('\n');
-    ASSERT_EQ(lines.size(), 4);
-    EXPECT_EQ(lines[1].left(3), "[a]");
-    EXPECT_EQ(lines[2].left(3), "[b]");
-    EXPECT_EQ(lines[3], "Δ (a − b) = +11.00");
-    QStringList labels;
-    for (const auto& [label, look, cells] : export_table(panel).second) labels << label;
-    EXPECT_EQ(labels, (QStringList{"a", "b"}));
-    stats.selectAll();
-    EXPECT_EQ(panel.selected_identities(), (std::vector<std::string>{"row a", "row b"}));
+    ASSERT_EQ(panel.runs().size(), 1U);
+    EXPECT_EQ(panel.runs().front().identity, "row a");
 }
 
 TEST_F(GraphTest, MissingScoresShowDashesAndStillExport) {
     for (const auto& [name, vmaf, psnr] : {std::tuple{"b", NAN, 44.0F}, std::tuple{"a", 90.0F, 40.0F}}) {
-        auto result = vmaf_result(std::string(name) + ".mkv", std::vector<float>(10, vmaf));
-        add_metric(result, "psnr", psnr);
+        auto result = vmaf_result(std::string(name) + ".mkv", Scores(10, vmaf));
+        result.metric_results.add(test::scores("psnr", Scores(10, psnr)));
         panel.add_run({shared(result), name, {}});
     }
     show("psnr");
     show();
     ASSERT_EQ(stats.item(0, 0)->text(), "b");
-    for (int column = details_column(panel); column < stats.columnCount() - 1; ++column) {
+    for (int column = stats.details_column(); column < stats.columnCount() - 1; ++column) {
         ASSERT_NE(stats.item(0, column), nullptr);
         EXPECT_EQ(stats.item(0, column)->text(), "—") << column;
     }
-    const auto [headers, rows] = export_table(panel);
+    const auto [headers, rows] = legend();
     ASSERT_EQ(rows.size(), 2U);
-    for (const auto& [label, look, cells] : rows) EXPECT_EQ(cells.size() + 1, headers.size()) << label.toStdString();
+    for (const auto& [label, look, fields] : rows) EXPECT_EQ(fields.size() + 1, headers.size()) << label.toStdString();
     EXPECT_FALSE(panel.render_export_image().isNull());
 }
 
-TEST_F(GraphTest, HiddenPanelCatchesUpOnShow) {
-    GraphPanel later(&colors, test_session().writes(), exports, host);
-    const auto a = run("a", {90, 91, 92}, "a");
+TEST_F(GraphTest, HiddenAndVisiblePanelsAgreeAfterReorderingReplacingAndRemovingRuns) {
+    GraphPanelTest::Graph later;
     auto b = vmaf_result("b.mkv", {80, 81, 82});
-    add_frames(b, "psnr", {0, 1, 2}, {40, 41, 42});
-    for (auto* target : {&panel, &later}) {
+    b.metric_results.add(test::scores("psnr", {40, 41, 42}));
+    const std::vector<GraphRun> initial{
+        run("a", {90, 91, 92}, "a"), {shared(b), "b", "b"}, {shared(vmaf_result("a.mkv", {70, 71, 72})), "c", "c"}};
+    for (auto* target : {&panel, &later.panel}) {
         SCOPED_TRACE(target->isVisible());
-        target->add_runs({a, {shared(b), "b", "b"}, {shared(vmaf_result("a.mkv", {70, 71, 72})), "c", "c"}});
+        const auto order = [&] {
+            Keys keys;
+            for (const auto& item : target->runs()) keys.push_back(item.identity);
+            return keys;
+        };
+        target->add_runs(initial);
         target->set_order({"missing", "c", "c", "a"});
-        // The path fallback picks c. Repeating its identity must not remove a at that same path.
+        EXPECT_EQ(order(), (Keys{"c", "a", "b"}));
+        // The fallback picks c. Its repeated identity cannot remove a at that same path.
         target->remove_by_identities({"old", "c", "c"}, {"a.mkv", "a.mkv", "a.mkv"});
-        const auto kept = target->runs();
-        ASSERT_EQ(kept.size(), 2U);
-        EXPECT_EQ(kept.front().identity, "a");
-        EXPECT_EQ(kept.back().identity, "b");
+        EXPECT_EQ(order(), (Keys{"a", "b"}));
         target->add_run(run("c", {75, 76, 77}, "c"));
         target->remove_by_identities({"c"});
         target->set_order({"b", "a"});
         target->add_run(run("a", {60, 61, 62}, "a"));
-        const auto ordered = target->runs();
-        ASSERT_EQ(ordered.size(), 2U);
-        EXPECT_EQ(ordered.front().identity, "b");
-        EXPECT_EQ(ordered.back().identity, "a");
+        EXPECT_EQ(order(), (Keys{"b", "a"}));
     }
-    later.show();
-    EXPECT_EQ(cell_texts(later), cell_texts(panel));
-    ASSERT_EQ(shown_metrics(later), (std::vector<std::string>{"vmaf", "psnr"}));
-    for (const auto* key : {"vmaf", "psnr"}) {
-        EXPECT_EQ(line_values(page(later, key)), line_values(show(key))) << key;
+    later.panel.show();
+    EXPECT_EQ(cells(later.stats), cells(stats));
+    ASSERT_EQ(later.tabs(), (Keys{"vmaf", "psnr"}));
+    for (const auto& key : later.tabs()) {
+        EXPECT_EQ(line_values(later.show(key)), line_values(show(key))) << key;
     }
-    auto lines = line_values(page(later, "vmaf"));
-    std::ranges::sort(lines);
-    EXPECT_EQ(lines, (std::vector<std::vector<float>>{{60, 61, 62}, {80, 81, 82}}));
+    EXPECT_EQ(line_values(later.show()), (std::vector<Scores>{{80, 81, 82}, {60, 61, 62}}));
 }
 
-TEST_F(GraphTest, FrameAndTimeControlsReachTheLongestLine) {
-    panel.add_run(run("short", std::vector<float>(100, 90), "row short"));
-    panel.add_run(run("long", std::vector<float>(200, 80), "row long"));
-    auto& vmaf = show();
-    type_time(*controls.time_edit, "0:00:05.000");
-    EXPECT_EQ(frame_spin(panel).value(), 150);
-    type_time(*controls.range_start_time, "0:00:04.000");
-    type_time(*controls.range_end_time, "0:00:06.000");
-    EXPECT_EQ(range_start_spin(panel).value(), 120);
-    EXPECT_EQ(range_end_spin(panel).value(), 180);
-    range(50, 150);
-    expect_shading(vmaf.chart(), 49.5 / 30, 150.5 / 30);
-    EXPECT_EQ(controls.range_end_time->text(), "0:00:05.000");
-}
-
-TEST_F(GraphTest, GoToTimeResolvesDisplayedMillisecondsAndMovesTheZoomedView) {
+TEST_F(GraphTest, TimeAndFrameNavigationUseTheLongestLineAndPanTheZoomedView) {
     EXPECT_EQ(FrameControls::parse_time("1:02.5"), 62.5);
     EXPECT_EQ(FrameControls::parse_time(" 0:01:02.500 "), 62.5);
     EXPECT_EQ(FrameControls::parse_time("62,25"), 62.25);
@@ -736,53 +736,64 @@ TEST_F(GraphTest, GoToTimeResolvesDisplayedMillisecondsAndMovesTheZoomedView) {
     EXPECT_EQ(FrameControls::time_text(5576.279), "1:32:56.279");
     EXPECT_TRUE(controls.time_edit->isVisibleTo(&panel));
     EXPECT_TRUE(controls.range_start_time->isVisibleTo(&panel));
-    panel.add_run(run("a", std::vector<float>(3000, 90), "row a"));
+    panel.add_run(run("short", Scores(100, 90), "row short"));
+    panel.add_run(run("long", Scores(3000, 80), "row long"));
     auto& vmaf = show();
+    type_time(controls.time_edit, "0:00:05.000");
+    EXPECT_EQ(frame.value(), 150);
+    type_time(controls.range_start_time, "0:00:04.000");
+    type_time(controls.range_end_time, "0:00:06.000");
+    EXPECT_EQ(first_frame.value(), 120);
+    EXPECT_EQ(last_frame.value(), 180);
+    range(50, 150);
+    expect_shading(vmaf.chart(), 49.5 / 30, 150.5 / 30);
+    EXPECT_EQ(controls.range_end_time->text(), "0:00:05.000");
+    clear.click();
     zoom(vmaf, 10, 10);
-    frame_spin(panel).setValue(2400);
-    EXPECT_DOUBLE_EQ(in_view(vmaf).first, 75);
-    EXPECT_DOUBLE_EQ(in_view(vmaf).second, 85);
-    frame_spin(panel).setValue(0);
-    type_time(*controls.time_edit, "1:20.017");
-    EXPECT_EQ(frame_spin(panel).value(), 2400);
-    type_time(*controls.time_edit, "0:01:20.033");
-    EXPECT_EQ(frame_spin(panel).value(), 2401);
-    frame_spin(panel).setValue(2700);
+    frame.setValue(2400);
+    EXPECT_DOUBLE_EQ(vmaf.chart().x_range().first, 75);
+    EXPECT_DOUBLE_EQ(vmaf.chart().x_range().second, 85);
+    frame.setValue(0);
+    type_time(controls.time_edit, "1:20.017");
+    EXPECT_EQ(frame.value(), 2400);
+    type_time(controls.time_edit, "0:01:20.033");
+    EXPECT_EQ(frame.value(), 2401);
+    frame.setValue(2700);
     EXPECT_EQ(controls.time_edit->text(), "0:01:30.000");
-    type_time(*controls.time_edit, "nonsense");
-    EXPECT_EQ(frame_spin(panel).value(), 2700);
+    type_time(controls.time_edit, "nonsense");
+    EXPECT_EQ(frame.value(), 2700);
 }
 
 TEST_F(GraphTest, TimesAndFramesRoundTripAndAnEmptyIntervalCanBeCleared) {
     panel.add_run(sample());
     auto& chart = show().chart();
-    auto& start = *controls.range_start_time;
-    auto& end = *controls.range_end_time;
+    auto* start = controls.range_start_time;
+    auto* end = controls.range_end_time;
     type_time(start, "0:00:00.100");
     EXPECT_FALSE(chart.highlight());
     type_time(end, "0.234");
-    EXPECT_EQ(range_start_spin(panel).value(), 3);
-    EXPECT_EQ(range_end_spin(panel).value(), 7);
-    EXPECT_TRUE(stats_hint(panel).contains("frames 3 to 7"));
+    EXPECT_EQ(first_frame.value(), 3);
+    EXPECT_EQ(last_frame.value(), 7);
+    EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
     expect_shading(chart, 2.5 / 30, 7.5 / 30);
-    EXPECT_EQ(start.text(), "0:00:00.100");
-    EXPECT_EQ(end.text(), "0:00:00.233");
+    EXPECT_EQ(start->text(), "0:00:00.100");
+    EXPECT_EQ(end->text(), "0:00:00.233");
     range(2, 4);
-    EXPECT_EQ(start.text(), "0:00:00.067");
-    EXPECT_EQ(end.text(), "0:00:00.133");
+    EXPECT_EQ(start->text(), "0:00:00.067");
+    EXPECT_EQ(end->text(), "0:00:00.133");
     type_time(start, "0:00:00.067");
     type_time(end, "0:00:00.133");
-    EXPECT_EQ(range_start_spin(panel).value(), 2);
-    EXPECT_EQ(range_end_spin(panel).value(), 4);
-    controls.clear_range_button->click();
+    EXPECT_EQ(first_frame.value(), 2);
+    EXPECT_EQ(last_frame.value(), 4);
+    clear.click();
     type_time(start, "0:00:00.040");
     type_time(end, "0:00:00.060");
     EXPECT_FALSE(chart.highlight());
-    EXPECT_EQ(range_start_spin(panel).value(), range_start_spin(panel).minimum());
-    EXPECT_TRUE(controls.clear_range_button->isEnabled());
-    controls.clear_range_button->click();
-    EXPECT_TRUE(start.text().isEmpty());
-    EXPECT_TRUE(end.text().isEmpty());
+    EXPECT_EQ(first_frame.value(), first_frame.minimum());
+    EXPECT_TRUE(clear.isEnabled());
+    clear.click();
+    EXPECT_TRUE(start->text().isEmpty());
+    EXPECT_TRUE(end->text().isEmpty());
 }
 
 TEST(FrameControls, TypingChangesOnlyOneEndpointEvenWhenTheTimesCross) {
@@ -797,13 +808,8 @@ TEST(FrameControls, TypingChangesOnlyOneEndpointEvenWhenTheTimesCross) {
                         }});
     auto* start = boxes.range_start_time;
     auto* end = boxes.range_end_time;
-    const auto edit = [](QLineEdit* box, const QString& text) {
-        box->setText(text);
-        box->setModified(true);
-        emit box->editingFinished();
-    };
     const auto frames = [&](QLineEdit* box, const QString& text, int lo, int hi) {
-        edit(box, text);
+        type_time(box, text, false);
         EXPECT_EQ(boxes.selected_frames(), std::make_pair(lo, hi)) << text.toStdString();
     };
     boxes.set_dragged_range(10, 249, true);
@@ -825,9 +831,9 @@ TEST(FrameControls, TypingChangesOnlyOneEndpointEvenWhenTheTimesCross) {
         frames(start, "1", 30, 90);
         boxes.set_range_in_seconds(true);
         boxes.set_dragged_seconds(5.5, 6.7, true);
-        edit(start, "20");
+        type_time(start, "20", false);
         EXPECT_EQ(boxes.selected_seconds(), std::make_pair(6.7, 20.0));
-        edit(end, "30");
+        type_time(end, "30", false);
         EXPECT_EQ(boxes.selected_seconds(), std::make_pair(20.0, 30.0));
         boxes.set_range_in_seconds(false);
         QObject::disconnect(bounds);
@@ -838,15 +844,11 @@ TEST_F(GraphTest, ARangeNamesAndFiltersTheTableUntilCleared) {
     panel.add_run(sample());
     panel.add_run({range_run("b.mkv", {50, 51, 52}), "b", {}});
     auto& chart = show().chart();
-    auto& hint = stats_hint_label(panel);
     const auto plain = hint.styleSheet();
-    const auto whole = cell_texts(panel);
-    auto& start = *controls.range_start_spin;
-    auto& end = *controls.range_end_spin;
-    auto& clear = *controls.clear_range_button;
+    const auto whole = cells(stats);
     EXPECT_EQ(stats.horizontalHeaderItem(0)->text(), "Series");
-    start.stepUp();
-    end.stepUp();
+    first_frame.stepUp();
+    last_frame.stepUp();
     EXPECT_EQ(stats.horizontalHeaderItem(0)->text(), "Series, frames 0 to 0");
     EXPECT_TRUE(hint.text().contains("frames 0 to 0"));
     EXPECT_NE(hint.styleSheet(), plain);
@@ -855,28 +857,28 @@ TEST_F(GraphTest, ARangeNamesAndFiltersTheTableUntilCleared) {
     EXPECT_EQ(stats.horizontalHeaderItem(0)->text(), "Series");
     EXPECT_EQ(hint.styleSheet(), plain);
 
-    start.setValue(7);
+    first_frame.setValue(7);
     EXPECT_FALSE(chart.highlight());
-    EXPECT_EQ(cell_texts(panel), whole);
+    EXPECT_EQ(cells(stats), whole);
     EXPECT_TRUE(clear.isEnabled());
-    end.setValue(3);
+    last_frame.setValue(3);
     EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
-    frame_spin(panel).setValue(1);
-    EXPECT_EQ(start.value(), 7);
+    frame.setValue(1);
+    EXPECT_EQ(first_frame.value(), 7);
     EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
     // VMAF 86, 88, 90, 70, 60. CVVDP has no partial score. b ends at frame 2.
-    const auto rows = cell_texts(panel);
+    const auto rows = cells(stats);
     ASSERT_EQ(rows.size(), 2U);
     EXPECT_EQ(rows[0].mid(0, 7), (QStringList{"a", "78.80", "—", "86.00", "11.77", "60.00", "90.00"}));
     EXPECT_EQ(rows[1][1], "—");
-    EXPECT_EQ(rows[1][details_column(panel)], "—");
+    EXPECT_EQ(rows[1][stats.details_column()], "—");
     expect_shading(chart, 2.5 / 30, 7.5 / 30);
     clear.click();
     EXPECT_FALSE(chart.highlight());
     EXPECT_FALSE(clear.isEnabled());
-    EXPECT_EQ(start.value(), start.minimum());
-    EXPECT_EQ(end.value(), end.minimum());
-    EXPECT_EQ(cell_texts(panel), whole);
+    EXPECT_EQ(first_frame.value(), first_frame.minimum());
+    EXPECT_EQ(last_frame.value(), last_frame.minimum());
+    EXPECT_EQ(cells(stats), whole);
 }
 
 TEST_F(GraphExportTest, CvvdpRangeUsesWholeSecondsButHasNoWholeVideoScore) {
@@ -884,18 +886,18 @@ TEST_F(GraphExportTest, CvvdpRangeUsesWholeSecondsButHasNoWholeVideoScore) {
     // Select 7 before changing pages. CVVDP's last second starts at 6.
     range(3, 7);
     auto& chart = show("cvvdp").chart();
-    EXPECT_EQ(stats.item(0, details_column(panel))->text(), "8.500");
-    EXPECT_TRUE(stats_hint(panel).contains("whole seconds"));
+    EXPECT_EQ(stats.item(0, stats.details_column())->text(), "8.500");
+    EXPECT_TRUE(hint.text().contains("whole seconds"));
     expect_shading(chart, 0.1, 0.3);
-    const auto table_rows = export_table(panel).second;
+    const auto table_rows = legend().second;
     ASSERT_EQ(table_rows.size(), 1U);
     EXPECT_EQ(std::get<2>(table_rows.front()).at(0), "—");
-    export_statistics(panel, true);
-    const auto data = Json::parse(std::ifstream(folder / suggested.toStdString()));
+    save_statistics(true);
+    const auto data = Json::parse(saved());
     EXPECT_EQ(data.at("frames"), (Json{{"first_frame", 3}, {"last_frame", 7}}));
     EXPECT_EQ(data.at("columns").at(1), "score");
     EXPECT_TRUE(data.at("rows").at(0).at(1).is_null());
-    panel.remove_runs({id_of(panel, "a")});
+    panel.remove_runs({id("a")});
     EXPECT_FALSE(panel.highlighted_frames());
 }
 
@@ -914,15 +916,15 @@ TEST_F(GraphTest, ShiftDragSelectsFramesAndPlainDragPans) {
         for (auto* event : {&press, &move, &release}) QCoreApplication::sendEvent(&chart, event);
     };
     drag(2 / 30.0, 6 / 30.0, Qt::ShiftModifier);
-    EXPECT_EQ(range_start_spin(panel).value(), 2);
-    EXPECT_EQ(range_end_spin(panel).value(), 6);
-    EXPECT_EQ(frame_spin(panel).value(), 0);
-    EXPECT_TRUE(stats_hint(panel).contains("frames 2 to 6"));
+    EXPECT_EQ(first_frame.value(), 2);
+    EXPECT_EQ(last_frame.value(), 6);
+    EXPECT_EQ(frame.value(), 0);
+    EXPECT_TRUE(hint.text().contains("frames 2 to 6"));
     expect_shading(chart, 1.5 / 30, 6.5 / 30);
     zoom(vmaf, 0.1, 0.1);
     drag(0.12, 0.15, Qt::NoModifier);
-    EXPECT_LT(in_view(vmaf).first, 0.1);
-    EXPECT_EQ(range_end_spin(panel).value(), 6);
+    EXPECT_LT(vmaf.chart().x_range().first, 0.1);
+    EXPECT_EQ(last_frame.value(), 6);
     EXPECT_TRUE(chart.highlight());
 }
 
@@ -937,22 +939,23 @@ TEST_F(GraphTest, GraphMenuOffersEachVideosNearestFrameAtADip) {
     while (y <= chart.lines_rect().bottom() && chart.value_at(y) > 60) ++y;
     const QPoint at(chart.pixel_for_time(5 / 30.0), y);
     QMenu menu, outside, single;
-    EXPECT_EQ(graph_menu(panel, vmaf, at, menu).mid(0, 2),
-              (QStringList{"Show frame in Video Compare > short: frame 2",
-                           "Show frame in Video Compare > a: frame 5"}));
-    std::vector<std::pair<std::string, int>> asked;
-    QObject::connect(&panel, &GraphPanel::video_compare_requested,
-                     [&](const std::string& id, int frame) { asked.emplace_back(id, frame); });
+    graph_menu(menu, vmaf, at);
     ASSERT_FALSE(menu.actions().isEmpty());
     auto* videos = menu.actions().front()->menu();
     ASSERT_NE(videos, nullptr);
-    ASSERT_FALSE(videos->actions().isEmpty());
-    videos->actions().back()->trigger();
-    EXPECT_EQ(asked, (std::vector<std::pair<std::string, int>>{{"id-a", 5}}));
-    EXPECT_FALSE(graph_menu(panel, vmaf, {}, outside).join('\n').contains("Video Compare"));
+    EXPECT_EQ(videos->title(), "Show frame in Video Compare");
+    ASSERT_EQ(titles(*videos), (QStringList{"short: frame 2", "a: frame 5"}));
+    std::vector<std::pair<std::string, int>> asked;
+    QObject::connect(&panel, &GraphPanel::video_compare_requested,
+                     [&](const std::string& identity, int target) { asked.emplace_back(identity, target); });
+    for (auto* action : videos->actions()) action->trigger();
+    EXPECT_EQ(asked, (std::vector<std::pair<std::string, int>>{{"id-short", 2}, {"id-a", 5}}));
+    graph_menu(outside, vmaf, {});
+    EXPECT_FALSE(titles(outside).join('\n').contains("Video Compare"));
     panel.remove_by_identities({"id-short"});
     chart.resize(800, 400);
-    EXPECT_EQ(graph_menu(panel, vmaf, at, single).value(0), "Show frame 5 in Video Compare");
+    graph_menu(single, vmaf, at);
+    EXPECT_EQ(titles(single).value(0), "Show frame 5 in Video Compare");
 }
 
 TEST_F(GraphTest, KeyboardMenuKeepsTheExactCursorFrameOnASubpixelTimeline) {
@@ -987,82 +990,74 @@ TEST_F(GraphTest, KeyboardMenuKeepsTheExactCursorFrameOnASubpixelTimeline) {
     }
 }
 
-TEST_F(GraphTest, TheMetricBarIsAtTheTopAndFirstToTab) {
-    panel.resize(1200, 800);
-    auto* bar = panel.findChild<QWidget*>("graphMetricBar");
-    ASSERT_NE(bar, nullptr);
-    EXPECT_FALSE(bar->isVisible());
-    panel.add_run(run("a", {90, 80}));
-    QApplication::processEvents();
-    EXPECT_TRUE(bar->isVisible());
-    EXPECT_LT(bar->mapTo(&panel, QPoint()).y(), stats.mapTo(&panel, QPoint()).y());
-    const auto stops = dev::tab_stops(&panel);
-    ASSERT_GE(stops.size(), 3U);
-    EXPECT_NE(qobject_cast<TabPills*>(stops[0]), nullptr);
-    EXPECT_EQ(stops[1], &stats);
-    EXPECT_EQ(stops[2]->accessibleName(), "Save graph");
-}
-
-TEST_F(GraphPanelTest, TabReachesBothChartsAndAddingAMetricPreservesKeyboardFocus) {
+TEST_F(GraphPanelTest, TabReachesEachChartAndKeepsFocusAsNewScoresArrive) {
     keyboard::install();
     QWidget window;
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    Graph graph;
+    auto& panel = graph.panel;
     (new QVBoxLayout(&window))->addWidget(&panel);
     window.resize(1200, 900);
     window.show();
     window.activateWindow();
+    auto* bar = panel.findChild<QWidget*>("graphMetricBar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_FALSE(bar->isVisible());
     panel.add_run({shared(vmaf_result("a.mkv", {80, 81, 82, 83})), "a", {}});
     QApplication::processEvents();
-    auto& vmaf = page(panel, "vmaf");
+    EXPECT_TRUE(bar->isVisible());
+    EXPECT_LT(bar->mapTo(&panel, QPoint()).y(), graph.stats.mapTo(&panel, QPoint()).y());
     auto* pills = panel.findChild<TabPills*>();
     ASSERT_NE(pills, nullptr);
-    for (bool focusable : {true, false}) {
-        if (!focusable) vmaf.chart().setFocusPolicy(Qt::NoFocus);
+    const auto stops = dev::tab_stops(&window);
+    ASSERT_GE(stops.size(), 3U);
+    EXPECT_EQ(stops[0], pills);
+    EXPECT_EQ(stops[1], &graph.stats);
+    EXPECT_EQ(stops[2]->accessibleName(), "Save graph");
+    const auto* save = qobject_cast<QAbstractButton*>(stops[2]);
+    ASSERT_NE(save, nullptr);
+    EXPECT_EQ(save->text(), "Save graph");
+
+    auto& vmaf = graph.show().chart();
+    const auto walk = [&](ChartWidget& chart, bool focusable) {
         pills->setFocus(Qt::TabFocusReason);
         QApplication::processEvents();
         ASSERT_EQ(QApplication::focusWidget(), pills);
-        std::array<QWidget*, 5> stops{};
-        for (auto& stop : stops) {
-            ASSERT_NE(QApplication::focusWidget(), nullptr);
+        for (auto* next : {static_cast<QWidget*>(&graph.stats), stops[2]}) {
             QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
             QApplication::processEvents();
-            stop = QApplication::focusWidget();
+            ASSERT_EQ(QApplication::focusWidget(), next);
         }
-        EXPECT_NE(stops[1], stops[2]) << "Tab stuck on Save graph";
-        EXPECT_EQ(std::ranges::find(stops, &vmaf.chart()) != stops.end(), focusable);
-    }
-    vmaf.chart().setFocusPolicy(Qt::StrongFocus);
-    vmaf.chart().setFocus(Qt::TabFocusReason);
+        QTest::keyClick(stops[2], Qt::Key_Tab);
+        QApplication::processEvents();
+        EXPECT_NE(QApplication::focusWidget(), stops[2]) << "Tab stuck on Save graph";
+        EXPECT_EQ(QApplication::focusWidget() == &chart, focusable);
+    };
+    walk(vmaf, true);
+    vmaf.setFocusPolicy(Qt::NoFocus);
+    walk(vmaf, false);
+    vmaf.setFocusPolicy(Qt::StrongFocus);
+    vmaf.setFocus(Qt::TabFocusReason);
     QApplication::processEvents();
-    ASSERT_EQ(QApplication::focusWidget(), &vmaf.chart());
+    ASSERT_EQ(QApplication::focusWidget(), &vmaf);
     ASSERT_TRUE(keyboard::focus_visible());
-    auto result = vmaf_result("b.mkv", {70, 71, 72, 73});
-    add_frames(result, "psnr", {0, 1, 2, 3}, {40, 41, 42, 43});
-    panel.add_run({shared(result), "b", {}});
+    auto b = vmaf_result("b.mkv", {70, 71, 72, 73});
+    b.metric_results.add(test::scores("psnr", {40, 41, 42, 43}));
+    panel.add_run({shared(b), "b", {}});
     QApplication::processEvents();
-    EXPECT_EQ(QApplication::focusWidget(), &vmaf.chart());
+    EXPECT_EQ(QApplication::focusWidget(), &vmaf);
     EXPECT_TRUE(keyboard::focus_visible());
-    keyboard::set_focus_visible(false);
-    EXPECT_EQ(&page(panel, "vmaf"), &vmaf);
+    EXPECT_EQ(&graph.show().chart(), &vmaf);
     for (const auto* key : {"vmaf", "psnr"}) {
         SCOPED_TRACE(key);
-        auto& chart = page(panel, key).chart();
-        auto* before = chart.previousInFocusChain();
-        while (before != &chart && (!(before->focusPolicy() & Qt::TabFocus) || !before->isVisible())) {
-            before = before->previousInFocusChain();
-        }
-        const auto* button = qobject_cast<QAbstractButton*>(before);
-        ASSERT_NE(button, nullptr);
-        EXPECT_EQ(button->text(), "Save graph");
+        auto& chart = graph.show(key).chart();
+        walk(chart, true);
     }
+    keyboard::set_focus_visible(false);
 }
 
 TEST_F(GraphTest, FilmLengthNameDoesNotHideUnderTheScrollBar) {
     panel.resize(1280, 800);
-    panel.add_run({shared(vmaf_result(test_names::text(test_names::film), std::vector<float>(10, 90))),
+    panel.add_run({shared(vmaf_result(test_names::text(test_names::film), Scores(10, 90))),
                    test_names::stem(test_names::film), "row film"});
     QCoreApplication::processEvents();
     ASSERT_EQ(stats.rowCount(), 1);
@@ -1071,9 +1066,9 @@ TEST_F(GraphTest, FilmLengthNameDoesNotHideUnderTheScrollBar) {
 
 TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalScrolling) {
     const std::string name = "Example Feature Title (2019) 2160p UHD x265 HEVC 10-bit CRF 19.5";
-    auto result = *range_run(name + ".mkv", std::vector<float>(10, 93));
+    auto result = *range_run(name + ".mkv", Scores(10, 93));
     for (const char* key : {"vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli"}) {
-        add_frames(result, key, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, std::vector<float>(10, 0.9F));
+        result.metric_results.add(test::scores(key, Scores(10, 0.9F)));
     }
     // Qt's offscreen font has unusual widths. Release the real font after closing the window.
     struct WindowsFont {
@@ -1084,17 +1079,15 @@ TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalSc
     } const segoe;
     QWidget window;
     if (segoe.id >= 0) window.setFont(QFont(QFontDatabase::applicationFontFamilies(segoe.id).value(0), 9));
-    VideoColors colors;
-    FakeExports exports;
-    FakeGraphHost host;
-    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    Graph graph;
+    auto& panel = graph.panel;
     (new QVBoxLayout(&window))->addWidget(&panel);
     window.resize(1600, 900);
     window.show();
     panel.add_run({shared(result), QString::fromStdString(name), {}});
-    const auto keys = shown_metrics(panel);
+    const auto keys = graph.tabs();
     ASSERT_EQ(keys.size(), 9U);
-    auto& stats = table(panel);
+    auto& stats = graph.stats;
     const auto settle = [] {
         for (int i = 0; i < 3; ++i) {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
@@ -1103,7 +1096,7 @@ TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalSc
     };
     std::set<int> lengths;
     for (const auto& key : keys) {
-        page(panel, key);
+        graph.show(key);
         settle();
         lengths.insert(stats.horizontalHeader()->length());
     }
@@ -1118,10 +1111,10 @@ TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalSc
         std::array<std::array<int, 9>, 2> baseline{};
         for (const auto& key : keys) {
             SCOPED_TRACE(key);
-            auto& shown = page(panel, key);
+            auto& shown = graph.show(key);
             auto& chart = shown.chart();
-            const auto& hint = stats_hint_label(panel);
-            const auto& note = metric_hint_label(panel);
+            const auto& hint = graph.hint;
+            const auto& note = graph.note;
             const auto& area = readout_panel(shown);
             for (bool reading : {false, true}) {
                 SCOPED_TRACE(reading);
@@ -1136,7 +1129,7 @@ TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalSc
             EXPECT_TRUE(plot(shown).contains(area.geometry()));
             EXPECT_LE(readout_height(shown) + 2, area.height());
             EXPECT_LE(readout_height(shown), baseline[0][5]);
-            const auto text = metric_hint(panel);
+            const auto text = note.full_text();
             EXPECT_TRUE(text.startsWith(metric_tip(key).section("\n\n", 0, 0)));
             EXPECT_EQ(text.contains("∞ is plotted"), key == "xpsnr");
             EXPECT_EQ(text.contains("JOD of each second"), key == "cvvdp");

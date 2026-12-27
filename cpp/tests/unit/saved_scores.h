@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,6 +27,7 @@ std::filesystem::path save(const std::filesystem::path& cache, const ComparisonR
 
 // What a comparison of metric_cache.json was asked for: its options, its
 // CVVDP settings (the default ones where it has none), and all of it.
+const nlohmann::json& legacy_fixture();
 VmafOptions options_from(const nlohmann::json& fields);
 CvvdpSettings cvvdp_from(const nlohmann::json& item);
 AnalysisRequest request_from(const nlohmann::json& item);
@@ -51,6 +53,11 @@ struct SavedScores {
     // A test may change these two before it saves or loads.
     AnalysisRequest request;
     ComparisonResult result;
+
+protected:
+    // Load a complete example, including every metric in its request.
+    struct AllMetrics {};
+    SavedScores(std::string_view example, AllMetrics);
 };
 
 nlohmann::json read_json(const std::filesystem::path& file);

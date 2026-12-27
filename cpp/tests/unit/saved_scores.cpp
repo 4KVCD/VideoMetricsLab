@@ -24,6 +24,11 @@ std::filesystem::path save(const std::filesystem::path& cache, const ComparisonR
     return store_result(cache, result.source, result.distorted, request.recipe, result, label, request.metrics);
 }
 
+const nlohmann::json& legacy_fixture() {
+    static const auto data = load_reference("metric_cache.json");
+    return data;
+}
+
 VmafOptions options_from(const nlohmann::json& fields) {
     VmafOptions options;
     options.n_subsample = fields.at("n_subsample").get<int>();
@@ -55,13 +60,24 @@ AnalysisRequest request_from(const nlohmann::json& item) {
                             VideoInfo{});
 }
 
-SavedScores::SavedScores(const std::vector<std::string>& metrics) {
-    const nlohmann::json stored = load_reference("metric_cache.json").at("stored");
-    request = request_from(stored);
+SavedScores::SavedScores(std::string_view example, AllMetrics) {
+    const auto& stored = legacy_fixture().at(example);
+    if (example == "stored") {
+        // Each test can edit its own copies. Only the immutable metric series are shared.
+        static const auto original_request = request_from(stored);
+        static const auto original_result = result_from(stored.at("result"));
+        request = original_request;
+        result = original_result;
+    } else {
+        request = request_from(stored);
+        result = result_from(stored.at("result"));
+    }
+}
+
+SavedScores::SavedScores(const std::vector<std::string>& metrics) : SavedScores("stored", AllMetrics{}) {
     std::erase_if(request.metrics, [&metrics](const MetricRequestSpec& spec) {
         return std::find(metrics.begin(), metrics.end(), spec.key) == metrics.end();
     });
-    result = result_from(stored.at("result"));
 }
 
 std::filesystem::path SavedScores::save(const std::string& test, const std::string& reference,
