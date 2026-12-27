@@ -298,74 +298,60 @@ TEST(Describe, ComparesListsOfItsOptionsMissNone) {
     }
 }
 
-// Each command's exit codes: its help ends with them, and the user guide's
-// tables of them are exit_codes.h's, row for row.
+// Check every published exit code against the guide, allowing help to wrap lines.
 TEST(Describe, ExitCodesAreEachCommandsHelpAndTheGuides) {
+    const auto guide = read_file(std::filesystem::path(VML_SOURCE_DIR).parent_path() / "docs" / "USER_GUIDE.md");
+    const auto rows = table_rows(guide, "| Command | Code | When |");
+    const auto orders = table_rows(guide, "| Command | Where more than one applies |");
+    const auto& described = description();
+    EXPECT_NE(guide.find(exit_codes_order_before), std::string::npos);
+    EXPECT_LT(exit_codes_order_before.find("(2:"), exit_codes_order_before.find("--settings"));
+    EXPECT_EQ(described.at("exit_codes_order_before"), std::string(exit_codes_order_before));
+
+    using Json = nlohmann::json;
+    const std::regex spaces(R"(\s+)");
     ASSERT_EQ(exit_codes().size(), command_names().size());
+    std::size_t row = 0, order = 0;
     for (std::size_t index = 0; index < command_names().size(); ++index) {
-        const CommandExitCodes& codes = exit_codes()[index];
-        EXPECT_EQ(codes.command, command_names()[index]);
-        std::string last_code;
-        for (const ExitCodeFact& fact : codes.codes) {
-            EXPECT_GT(fact.code, last_code.empty() ? -1 : std::stoi(last_code)) << codes.command << ": in order";
-            last_code = std::to_string(fact.code);
-        }
-        // The help ends with them, after a blank line: at its end, or before its examples.
-        const std::string help = command_facts(command_names()[index]).help;
-        const std::string paragraph = "\n\n" + exit_codes_help(codes.command);
-        EXPECT_TRUE(help.ends_with(paragraph) || help.find(paragraph + "\nexamples:") != std::string::npos)
-            << codes.command;
-        EXPECT_EQ(help.find("exit codes:"), help.rfind("exit codes:")) << codes.command << ": said twice";
-    }
-    const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
-    const std::string guide = read_file(root / "docs" / "USER_GUIDE.md");
-    const std::vector<std::vector<std::string>> rows = table_rows(guide, "| Command | Code | When |");
-    std::size_t row = 0;
-    for (const CommandExitCodes& codes : exit_codes()) {
-        for (const ExitCodeFact& fact : codes.codes) {
+        const auto& name = command_names()[index];
+        SCOPED_TRACE(name);
+        const auto& codes = exit_codes()[index];
+        const auto& command = described.at("commands").at(index);
+        EXPECT_EQ(codes.command, name);
+        auto published = Json::array();
+        std::string expected = "exit codes:";
+        int previous = -1;
+        for (const auto& fact : codes.codes) {
             ASSERT_LT(row, rows.size());
-            EXPECT_EQ(rows[row], (std::vector<std::string>{"`" + std::string(codes.command) + "`",
-                                                           std::to_string(fact.code), std::string(fact.when)}));
-            ++row;
+            EXPECT_EQ(rows[row++], (std::vector<std::string>{"`" + name + "`", std::to_string(fact.code),
+                                                              std::string(fact.when)}));
+            published.push_back({{"code", fact.code}, {"when", std::string(fact.when)}});
+            EXPECT_GT(fact.code, previous);
+            previous = fact.code;
+            expected += " " + std::to_string(fact.code) + " " + std::string(fact.when);
         }
+        EXPECT_EQ(Json(command.at("exit_codes")), published);
+        EXPECT_EQ(Json(command.at("exit_codes_order")), codes.first.empty() ? Json(nullptr) : Json(codes.first));
+        expected += " An error it does not expect is 1 (\"Error: ...\").";
+        if (!codes.first.empty()) {
+            ASSERT_LT(order, orders.size());
+            EXPECT_EQ(orders[order++], (std::vector<std::string>{"`" + name + "`", std::string(codes.first)}));
+            expected += " Where more than one applies: " + std::string(codes.first) + ".";
+        }
+        const auto help = command_facts(name).help;
+        const auto at = help.find("\n\nexit codes:");
+        ASSERT_NE(at, std::string::npos);
+        EXPECT_EQ(help.find("exit codes:"), help.rfind("exit codes:"));
+        auto footer = help.substr(at + 2);
+        if (auto examples = footer.find("\nexamples:"); examples != std::string::npos) footer.resize(examples);
+        EXPECT_TRUE(footer.ends_with('\n'));
+        EXPECT_EQ(std::regex_replace(footer, spaces, " "), expected + " ");
     }
     EXPECT_EQ(row, rows.size());
-    const std::vector<std::vector<std::string>> orders = table_rows(guide, "| Command | Where more than one applies |");
-    std::size_t order = 0;
-    for (const CommandExitCodes& codes : exit_codes()) {
-        if (codes.first.empty()) {
-            continue;
-        }
-        ASSERT_LT(order, orders.size());
-        EXPECT_EQ(orders[order], (std::vector<std::string>{"`" + std::string(codes.command) + "`",
-                                                           std::string(codes.first)}));
-        ++order;
-    }
     EXPECT_EQ(order, orders.size());
-    // What every command finds before its own order, said once: the parse (2) comes before the --settings file
-    // (4), which comes before the command's own checks.
-    EXPECT_NE(guide.find(std::string(exit_codes_order_before)), std::string::npos);
-    EXPECT_LT(exit_codes_order_before.find("(2:"), exit_codes_order_before.find("--settings"));
-    // describe gives the same.
-    const auto& described = description();
-    EXPECT_EQ(described["exit_codes_order_before"], std::string(exit_codes_order_before));
-    for (std::size_t index = 0; index < exit_codes().size(); ++index) {
-        const CommandExitCodes& codes = exit_codes()[index];
-        const auto& command = described["commands"][index];
-        ASSERT_EQ(command["exit_codes"].size(), codes.codes.size()) << codes.command;
-        for (std::size_t at = 0; at < codes.codes.size(); ++at) {
-            EXPECT_EQ(command["exit_codes"][at]["code"], codes.codes[at].code);
-            EXPECT_EQ(command["exit_codes"][at]["when"], std::string(codes.codes[at].when));
-        }
-        EXPECT_EQ(command["exit_codes_order"], codes.first.empty() ? nlohmann::ordered_json(nullptr)
-                                                                   : nlohmann::ordered_json(std::string(codes.first)));
-    }
 }
 
-// The rules checked once the arguments are read: each names its command's
-// arguments and actions as describe gives them, describe gives the table,
-// and the parser checks it (a rule of each kind, the {action} in a message,
-// required arguments named together).
+// Each published rule names its command's arguments and actions. The CLI tests exercise the rules.
 TEST(Describe, RulesNameTheirParsersArgumentsAndAreChecked) {
     const auto& described = description();
     for (const auto& command : described["commands"]) {
@@ -408,54 +394,6 @@ TEST(Describe, RulesNameTheirParsersArgumentsAndAreChecked) {
             }
         }
     }
-    const auto error = [](const std::vector<std::string>& strings) {
-        try {
-            (void)parse_arguments(strings);
-        } catch (const UsageError& usage) {
-            const std::string text = usage.what();
-            return text.substr(text.find("error: ") + 7);
-        }
-        return std::string();
-    };
-    EXPECT_EQ(error({"compare"}), "the following arguments are required: REFERENCE, TEST");
-    EXPECT_EQ(error({"compare", "--resolution-test", "1280"}), "the following arguments are required: REFERENCE");
-    EXPECT_EQ(error({"compare", "--batch", "b.csv", "--difference"}),
-              "argument --difference: not allowed with argument --batch");
-    EXPECT_EQ(error({"compare", "a", "b", "--stills", "d", "--stills-from", "segments"}),
-              "argument --stills-from: segments only with --segments, whose segments it takes");
-    EXPECT_EQ(error({"compare", "a", "b", "--stills", "d", "--stills-from", "segments", "--stills-from", "worst"}),
-              "");  // its last value is the one kept
-    EXPECT_EQ(error({"saved", "relocate", "a"}), "relocate needs two ITEMs: the folder FROM and the folder TO");
-    EXPECT_EQ(error({"saved", "delete"}),
-              "delete needs at least one ITEM: a saved comparison's ID (saved list gives them)");
-    EXPECT_EQ(error({"saved", "audit", "--worst", "3"}),
-              "audit takes --report, --metrics, --filter, --json and --csv only");
-    EXPECT_EQ(error({"settings", "import", "a", "b"}), "import takes one FILE");
-    EXPECT_EQ(error({"settings", "import", "a", "--no-settings"}),
-              "argument --no-settings: not with import, which writes the settings");
-    // A start offset given as a time (value_pattern): not with another offset, nor a range; offsets in frames go
-    // together. Both new `--*-offset` flags and legacy `--*-lead` aliases are enforced identically.
-    const std::string another_offset =
-        "A start offset given as a time cannot go with another start offset: it says where the test "
-        "video starts, and lining them up finds both offsets.";
-    EXPECT_EQ(error({"compare", "a", "b", "--source-offset", "3", "--test-offset", "0:08"}), another_offset);
-    EXPECT_EQ(error({"compare", "a", "b", "--source-lead", "3", "--test-lead", "0:08"}), another_offset);
-    EXPECT_EQ(error({"compare", "a", "b", "--source-lead", "8.0", "--test-lead", "3"}), another_offset);
-    EXPECT_EQ(error({"compare", "a", "b", "--source-offset", "3", "--test-offset", "4"}), "");
-    EXPECT_EQ(error({"compare", "a", "b", "--source-lead", "3", "--test-lead", "4"}), "");
-    EXPECT_EQ(error({"compare", "a", "b", "--test-lead", "8.0", "--test-lead", "3", "--frames", "0-9"}), "");
-    EXPECT_EQ(error({"compare", "a", "b", "--test-offset", "8.0", "--frames", "0-9"}).substr(0, 55),
-              "A start offset given as a time cannot go with a range: ");
-    EXPECT_EQ(error({"compare", "a", "--resolution-test", "1280", "--source-lead", "0"}),
-              "--source-offset and --test-offset cannot be given with --resolution-test: a resolution test has one "
-              "video, the reference.");
-    EXPECT_EQ(error({"compare", "a", "b", "--black-bars", "none", "--test-crop", "2:2:0:0"}),
-              "--black-bars cannot be given with --source-crop or --test-crop: the crops given are cut, and no "
-              "black bars are detected.");
-    EXPECT_EQ(error({"align", "a", "b", "--source-offset", "0", "--test-offset", "0"}),
-              "--source-offset and --test-offset cannot both be given: each says where the other video starts.");
-    EXPECT_EQ(error({"align", "a", "b", "--source-lead", "3", "--test-lead", "4"}),
-              "--source-offset and --test-offset cannot both be given: each says where the other video starts.");
 }
 
 // Help read back: an entry whose text starts on the next line, two forms

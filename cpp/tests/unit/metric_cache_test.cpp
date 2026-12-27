@@ -157,18 +157,6 @@ fs::file_time_type on_fat(fs::file_time_type time) {
            std::chrono::seconds(2);
 }
 
-// Copy the old app's scores into the current comparison directory.
-void lay_saved_scores(const test::Folder& folder, const fs::path& base, const ComparisonRecipe& recipe) {
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    const auto directory = recipe_directory(base, folder / "s.mp4", folder / "t.mp4", recipe);
-    fs::create_directories(directory);
-    const auto from = fs::path(VML_REFERENCE_DIR) / "metric_cache";
-    for (const fs::directory_entry& entry : fs::directory_iterator(from)) {
-        fs::copy_file(entry.path(), directory / entry.path().filename());
-    }
-}
-
 template<class T>
 const T& required(const T* value, string_view key) {
     if (!value) throw std::runtime_error("Missing metric: " + string(key));
@@ -247,6 +235,12 @@ struct LegacyPair : Cache {
         touch(distorted, "t");
     }
     const json& stored;
+    fs::path copy_python_scores(const ComparisonRecipe& recipe) const {
+        const auto path = recipe_directory(cache, source, distorted, recipe);
+        fs::create_directories(path);
+        fs::copy(fs::path(VML_REFERENCE_DIR) / "metric_cache", path);
+        return path;
+    }
     fs::path put(const fs::path& base, const ComparisonRecipe& recipe, const ComparisonResult& made,
                  const string& label = "t") const {
         return store_result(base, source, distorted, recipe, made, label, request.metrics);
@@ -2722,38 +2716,46 @@ TEST(MetricCache, ResavedScoresKeepTheirOwnBuild) {
 TEST(MetricCache, DecoderChangesInvalidateOnlyIncompatibleLegacyScores) {
     Cache scores({"vmaf", "cvvdp"});
     auto& video = scores.result.distorted_info;
-    int scenario = 0;
-    const auto save = [&](const string& codec, const string& profile = "") {
-        scores.cache = scores.folder / std::to_string(++scenario);
-        scores.request.recipe.distorted_profile = "";
-        video.codec_name = codec;
-        video.profile = profile;
-        return scores.store() / "context.json";
-    };
-    const auto check = [&](const fs::path& context, const char* field, optional<string> value, bool valid,
-                           const string& current = "") {
-        SCOPED_TRACE(string(field) + " " + value.value_or("absent") + " " + current);
-        test::edit_json(context, [&](json& data) {
-            auto& info = data["distorted_info"];
+    video.codec_name = "h264";
+    video.profile = "High";
+    const string lossless = "High 4:4:4 Predictive";
+    const auto saved = scores.store();
+    const auto edit = [&](const char* field, optional<string> value) {
+        test::edit_json(saved / "context.json", [&](json& data) {
+            auto& info = data.at("distorted_info");
             if (value) info[field] = *value;
             else info.erase(field);
         });
-        scores.request.recipe.distorted_profile = current;
-        EXPECT_EQ(metric_count(scores.lookup()), valid ? 2U : 0U);
     };
-    const string lossless = "High 4:4:4 Predictive";
-    const auto avc = save("h264", "High");
-    check(avc, "profile", "High", true);
-    check(avc, "profile", lossless, false);
-    check(avc, "profile", nullopt, false);
-    check(avc, "profile", nullopt, true, "High 10");
-    check(avc, "profile", nullopt, false, lossless);
-    check(save("h264", lossless), "profile", lossless, true);
-    const auto hevc = save("hevc");
-    check(hevc, "codec_name", "hevc", true);
-    check(hevc, "codec_name", "mpeg2video", false);
-    check(hevc, "codec_name", "mpeg4", false);
-    check(save("mpeg2video"), "codec_name", "mpeg2video", true);
+    auto& current = scores.request.recipe.distorted_profile;
+    EXPECT_EQ(metric_count(scores.lookup()), 2U);
+    edit("profile", lossless);
+    EXPECT_FALSE(scores.lookup());
+    current = "High 10";
+    EXPECT_FALSE(scores.lookup()) << "a known saved profile takes precedence";
+    edit("profile", nullopt);
+    EXPECT_EQ(metric_count(scores.lookup()), 2U);
+    current = lossless;
+    EXPECT_FALSE(scores.lookup());
+    current.clear();
+    EXPECT_FALSE(scores.lookup());
+    for (const string codec : {"hevc", "mpeg2video", "mpeg4"}) {
+        edit("codec_name", codec);
+        EXPECT_EQ(metric_count(scores.lookup()), codec == "hevc" ? 2U : 0U) << codec;
+    }
+
+    // New scores need both decoding fixes. Only the file missing a mark becomes outdated.
+    scores.result.source_info.codec_name = "h264";
+    scores.result.source_info.profile = lossless;
+    video.codec_name = "mpeg2video";
+    video.profile.clear();
+    ASSERT_EQ(scores.store(), saved);
+    EXPECT_EQ(metric_count(scores.lookup()), 2U);
+    const auto vmaf = metric_path(saved, scores.spec("vmaf"));
+    EXPECT_FALSE(read_saved_score(vmaf).value().outdated);
+    patch_metadata(vmaf, [](json& fields) { fields.erase("exact_lossless_h264"); });
+    EXPECT_TRUE(read_saved_score(vmaf).value().outdated);
+    EXPECT_EQ(scores.found().keys(), Strings{"cvvdp"});
 }
 
 TEST(MetricCache, BlackBarRuleChangesKeepScoresUntilTheActualCropChanges) {
@@ -3092,21 +3094,20 @@ TEST(MetricCache, MissingColourTagsUseTheOtherVideoOrTheReferenceGuess) {
     EXPECT_TRUE(answers(spec, saved, colour_tags(hlg, hlg), false));
 }
 
-void check_python_lookup(bool window) {
-    SCOPED_TRACE(window ? "window" : "run");
+TEST(MetricCache, LegacyScoresAnswerRunAndWindowRequests) {
     const auto& saved = legacy_fixture().at("saved");
-    const auto& requests = saved.at(window ? "window_loads" : "loads");
-    const test::Folder folder;
-    const auto base = folder / "cache";
-    lay_saved_scores(folder, base, test::request_from(requests.at(0)).recipe);
-    const auto check = [&](const json& item) {
-        SCOPED_TRACE(item.at("name").get<string>());
+    const LegacyPair pair;
+    // Both read-only request sets use the same comparison.
+    pair.copy_python_scores(test::request_from(saved.at("loads").at(0)).recipe);
+    for (const auto& item : saved.at("loads")) {
+        SCOPED_TRACE("run: " + item.at("name").get<string>());
         const auto request = test::request_from(item);
-        if (!window) {
-            expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                      request.metrics, request.metric_backends), item.at("loaded"), saved.at("label"));
-            return;
-        }
+        expect_loaded(load_result(pair.cache, pair.source, pair.distorted, request.recipe, request.metrics,
+                                  request.metric_backends), item.at("loaded"), saved.at("label"));
+    }
+    const auto check_window = [&](const json& item) {
+        SCOPED_TRACE("window: " + item.at("name").get<string>());
+        const auto request = test::request_from(item);
         const auto options = test::options_from(item.at("options"));
         const auto cvvdp = test::cvvdp_from(item);
         Strings identities;
@@ -3121,8 +3122,8 @@ void check_python_lookup(bool window) {
         for (const auto& spec : shown) actual.push_back(python_json_compact(spec.identity()));
         EXPECT_EQ(actual, extra);
         optional<CachedComparison> loaded;
-        const auto others = lookup_with_displays(base, folder / "s.mp4", folder / "t.mp4", request, shown, {}, nullptr,
-                                                  [&](CachedComparison&& result) { loaded = std::move(result); });
+        const auto others = lookup_with_displays(pair.cache, pair.source, pair.distorted, request, shown, {}, nullptr,
+                                                [&](CachedComparison&& result) { loaded = std::move(result); });
         expect_loaded(loaded, item.at("loaded"), saved.at("label"));
         const json& expected = item.at("other_cvvdp");
         ASSERT_EQ(others.has_value(), !expected.is_null());
@@ -3135,26 +3136,18 @@ void check_python_lookup(bool window) {
             }
         }
     };
-    for (const auto& item : requests) check(item);
-}
-
-TEST(MetricCache, LegacyScoresAnswerRunAndWindowRequests) {
-    check_python_lookup(false);
-    check_python_lookup(true);
+    for (const auto& item : saved.at("window_loads")) check_window(item);
 }
 
 TEST(MetricCache, ClearsAsThePythonApp) {
-    const auto& clears = legacy_fixture().at("saved").at("clears");
-    for (const json& item : clears) {
+    for (const auto& item : legacy_fixture().at("saved").at("clears")) {
         SCOPED_TRACE(item.at("name").get<string>());
-        const test::Folder folder;
-        const auto base = folder / "cache";
+        const LegacyPair pair;
         const auto request = test::request_from(item);
-        lay_saved_scores(folder, base, request.recipe);
-        EXPECT_EQ(clear_metrics(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics),
+        const auto directory = pair.copy_python_scores(request.recipe);
+        EXPECT_EQ(clear_metrics(pair.cache, pair.source, pair.distorted, request.recipe, request.metrics),
                   item.at("removed").get<int>());
         Strings left;
-        const fs::path directory = recipe_directory(base, folder / "s.mp4", folder / "t.mp4", request.recipe);
         std::error_code error;
         for (fs::directory_iterator entry(directory, error);
              !error && entry != fs::directory_iterator(); entry.increment(error)) {

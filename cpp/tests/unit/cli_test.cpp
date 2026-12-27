@@ -553,6 +553,58 @@ TEST(CommandLine, NamedProfilesPresetsAndExplicitSegmentOverrides) {
     EXPECT_TRUE(resolved({"--segments", "preset:cgi", "--segments-all"}, both).segments_all);
 }
 
+TEST(CommandLine, ArgumentRulesNameConflictingOptionsAndUseTheLastValue) {
+    const auto refused = [](const Words& argv, const std::string& reason) {
+        EXPECT_EQ(error_of(argv), "error: " + reason) << Json(argv).dump();
+    };
+    // cli.json checks that a bare compare names both missing videos.
+    refused({"compare", "--resolution-test", "1280"}, "the following arguments are required: REFERENCE");
+    refused({"compare", "--batch", "b.csv", "--difference"}, "argument --difference: not allowed with argument --batch");
+    refused({"compare", "a", "b", "--stills", "d", "--stills-from", "segments"},
+            "argument --stills-from: segments only with --segments, whose segments it takes");
+    EXPECT_EQ(compare_args({"--stills", "d", "--stills-from", "segments", "--stills-from", "worst"}).stills_from,
+              "worst");
+    refused({"saved", "relocate", "a"}, "relocate needs two ITEMs: the folder FROM and the folder TO");
+    refused({"saved", "delete"}, "delete needs at least one ITEM: a saved comparison's ID (saved list gives them)");
+    refused({"saved", "audit", "--worst", "3"}, "audit takes --report, --metrics, --filter, --json and --csv only");
+    refused({"saved", "list", "--report", "card"}, "arguments --report and --metrics: only with audit");
+    refused({"saved", "audit", "abcdef"}, "audit takes no ITEM: it reads every saved comparison");
+    refused({"settings", "import", "a", "b"}, "import takes one FILE");
+    refused({"settings", "import", "a", "--no-settings"},
+            "argument --no-settings: not with import, which writes the settings");
+    refused({"compare", "a", "b", "--black-bars", "none", "--test-crop", "2:2:0:0"},
+            "--black-bars cannot be given with --source-crop or --test-crop: the crops given are cut, and no "
+            "black bars are detected.");
+
+    const std::string another =
+        "A start offset given as a time cannot go with another start offset: it says where the test "
+        "video starts, and lining them up finds both offsets.";
+    const std::pair<const char*, const char*> aliases[] = {
+        {"--source-offset", "--test-offset"}, {"--source-lead", "--test-lead"}};
+    for (const auto& [source, test] : aliases) {
+        SCOPED_TRACE(source);
+        refused({"compare", "a", "b", source, "3", test, "0:08"}, another);
+        const auto both = compare_args({source, "3", test, "4"});
+        EXPECT_EQ(both.source_lead, 3);
+        EXPECT_EQ(both.test_lead, 4);
+    }
+    const std::string conflict =
+        "--source-offset and --test-offset cannot both be given: each says where the other video starts.";
+    refused({"align", "a", "b", "--source-offset", "0", "--test-offset", "0"}, conflict);
+    refused({"align", "a", "b", "--source-lead", "3", "--test-lead", "4"}, conflict);
+    refused({"compare", "a", "b", "--source-lead", "8.0", "--test-lead", "3"}, another);
+    refused({"compare", "a", "b", "--test-offset", "8.0", "--frames", "0-9"},
+            "A start offset given as a time cannot go with a range: it says where the test video starts, and lining "
+            "them up sets the range. Give the offset in frames to score a range of your own.");
+    const auto last = compare_args({"--test-lead", "8.0", "--test-lead", "3", "--frames", "0-9"});
+    EXPECT_EQ(last.test_lead, 3);
+    EXPECT_FALSE(last.test_lead_near);
+    EXPECT_EQ(last.frames, std::make_pair(0LL, 10LL));
+    refused({"compare", "a", "--resolution-test", "1280", "--source-lead", "0"},
+            "--source-offset and --test-offset cannot be given with --resolution-test: a resolution test has one "
+            "video, the reference.");
+}
+
 TEST(CommandLine, UsageErrorsExplainTheCorrectionAndRespectProgressJsonl) {
     const std::pair<Words, const char*> invalid[] = {
         {{"--segments-dir", "out"}, "--segments-dir: only with --segments, whose segments it shapes"},

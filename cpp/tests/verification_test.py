@@ -7,7 +7,7 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from structural_check import benchmark, compare, production
 from structural_run import capture_options, measurements
@@ -169,6 +169,82 @@ class Verdicts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare(first, measurements(folder))
 
+
+class RouteParity(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.exceptions = self.root / "exceptions.json"
+        self.exceptions.write_text('{"exceptions":[]}', encoding="utf8")
+
+    def facts(self, label, cases):
+        path = self.root / f"{label}.json"
+        path.write_text(json.dumps({"label": label, "cases": cases}), encoding="utf8")
+        return path
+
+    def check(self, first, second, expected, required=()):
+        with contextlib.redirect_stdout(io.StringIO()) as report:
+            result = parity(first, second, None, None, self.exceptions, required)
+        self.assertEqual(result, expected, report.getvalue())
+        return report.getvalue()
+
+    def run_folder(self, name, code, *videos, request=""):
+        run = self.root / "run"
+        case = run / name
+        case.mkdir(parents=True, exist_ok=True)
+        (case / "exit_code.txt").write_text(f"{code}\n", encoding="utf8")
+        command = ["compare", "-m", request] if request else []
+        result = {"videos": videos, "run": {"command_line": command}}
+        (case / "results.json").write_text(json.dumps(result), encoding="utf8")
+        return run
+
+    def test_run_folder_against_saved_facts(self):
+        video = {"path": "test.mkv", "metric_status": {"vmaf": {"status": "calculated"}},
+                 "decode_plan": [{"decoders": {"source": "software", "test": "videotoolbox"}}],
+                 "timings": {"passes": [{"on": "gpu", "metrics": ["vmaf"]}]}}
+        run = self.run_folder("sample", 0, video)
+        route = {"status": "calculated", "on": "gpu", "source decoded on": "cpu", "test decoded on": "gpu"}
+        videos = {"test.mkv": {"vmaf": route}}
+        for code in ("0", 0):
+            with self.subTest(exit=code):
+                saved = self.facts("macos apple", {"sample": {"exit": code, "videos": videos}})
+                self.check(run, saved, 0, ("sample",))
+        route["on"] = "cpu"
+        saved = self.facts("macos apple", {"sample": {"exit": 0, "videos": videos}})
+        report = self.check(run, saved, 1)
+        self.assertIn("sample: test.mkv: vmaf on: gpu vs cpu", report)
+
+    def test_only_the_deliberately_unreadable_video_may_be_empty(self):
+        name = "cpu-vmaf-options-and-an-unreadable-video"
+        metrics = {key: {"status": "calculated"} for key in ("vmaf", "vmaf_neg", "xpsnr")}
+        scored = {"path": "test.mkv", "metric_status": metrics}
+        missing = {"path": "missing.mkv", "error_code": "unreadable", "metric_status": None}
+        saved = self.facts("first", {name: {"exit": "4", "videos": {"test.mkv": metrics, "missing.mkv": {}}}})
+        self.check(self.run_folder(name, 4, scored, missing), saved, 0, (name,))
+        self.check(self.run_folder(name, 4, missing), saved, 2)
+        self.check(self.run_folder(name, 4, scored, dict(missing, error_code="timed_out")), saved, 2)
+        self.check(self.run_folder(name, 0, scored, missing), saved, 2)
+
+    def test_refused_cvvdp_and_intel_omission(self):
+        self.exceptions = Path(__file__).parent / "golden/parity_exceptions.json"
+        name = "without-a-gpu"
+        metrics = {key: {"status": "calculated"} for key in ("vmaf", "ssimulacra2")}
+        video = {"path": "test.mkv", "metric_status": metrics, "failed_metric_codes": {"cvvdp": "no_gpu"}}
+        run = self.run_folder(name, 1, video)
+        no_cvvdp = {name: {"exit": "0", "videos": {"test.mkv": metrics}}}
+        intel = self.facts("windows intel", no_cvvdp)
+        self.check(run, intel, 0, (name,))
+        self.check(run, self.facts("windows amd", no_cvvdp), 1)
+        self.check(run, self.facts("windows amd", {name: {"exit": 1, "videos": {"test.mkv": metrics}}}), 0)
+        skipped = {"path": "test.mkv", "metric_status": metrics}
+        self.check(self.run_folder(name, 0, skipped, request="vmaf,ssimulacra2"), intel, 0)
+        self.check(self.run_folder(name, 0, skipped, request="vmaf,ssimulacra2,cvvdp"), intel, 2)
+        wrong = dict(video, failed_metric_codes={"cvvdp": "calculation_failed"})
+        self.check(self.run_folder(name, 1, wrong), intel, 2)
+        metrics["vmaf"]["status"] = "failed"
+        self.check(self.run_folder(name, 1, video), intel, 2)
+
     def test_required_cases(self):
         good = {"exit": 0, "videos": {"test": {"vmaf": {"on": "gpu"}}}}
         for cases, required, expected in [
@@ -181,10 +257,19 @@ class Verdicts(unittest.TestCase):
             (({"a": {"exit": 2, "videos": {}}},) * 2, (), 2),
             (({"a": {"exit": 2, "videos": {}}},) * 2, ("a",), 2),
         ]:
-            facts = Mock(side_effect=[{"cases": case, "label": "test"} for case in cases])
-            with patch.dict(parity.__globals__, {"facts_of": facts}), contextlib.redirect_stdout(io.StringIO()), \
-                    patch.object(Path, "read_text", return_value='{"exceptions":[]}'):
-                self.assertEqual(parity(Path("a"), Path("b"), None, None, Path("exceptions"), required), expected)
+            with self.subTest(cases=cases, required=required):
+                self.check(self.facts("first", cases[0]), self.facts("second", cases[1]), expected, required)
+
+    def test_incomplete_results(self):
+        videos = {"test": {"vmaf": {"on": "gpu"}}}
+        first = self.facts("first", {"a": {"exit": "0", "videos": videos}})
+        incomplete = [{"videos": videos}, {"exit": 0}, {"exit": 0, "videos": {}},
+                      {"exit": 0, "videos": {"test": {}}}]
+        incomplete.extend({"exit": code, "videos": videos} for code in (False, 0.0, "", None, "1", 2))
+        for case in incomplete:
+            with self.subTest(case=case):
+                report = self.check(first, self.facts("second", {"a": case}), 2)
+                self.assertIn("a (second:", report)
 
 
 if __name__ == "__main__":

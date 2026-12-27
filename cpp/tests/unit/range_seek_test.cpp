@@ -130,6 +130,49 @@ TEST(PicturesBeforeRange, EofProvesOnlyACompletePrefixAndIgnoresHiddenPackets) {
     }
 }
 
+TEST(RangeSeek, EachVideoSeeksToItsOwnDecodeStart) {
+    const test::DecodingTrusted trusted;
+    const test::ScopedVariable enabled("VML_RANGE_SEEK", "1");
+    const test::Folder folder;
+    const std::string absent = platform::path_text(folder / "absent");
+    VideoInfo source;
+    source.path = folder.write("source.mkv");
+    source.codec_name = "hevc";
+    source.fps = 24000.0 / 1001;
+    VideoInfo distorted = source;
+    distorted.path = folder.write("test.mkv");
+    const RangeProofFile ref{source.path, platform::file_stamp(source.path).value(), "hevc", film};
+    const RangeProofFile enc{distorted.path, platform::file_stamp(distorted.path).value(), "hevc", film};
+    RangeProofs proofs;
+    proofs.grids = {{ref, false, 14424, std::pair(42LL, milliseconds)},
+                    {enc, false, 14472, std::pair(91LL, milliseconds)}};
+    proofs.landings = {{ref, 14400, std::nullopt, 0, 600.5, 14395},
+                       {enc, 14448, std::nullopt, 0, 602.5, 14440},
+                       {enc, 14400, "no clean keyframe", 0, 0, 0}};
+    note_range_proofs(proofs);
+
+    // Score from 14424 with 24 pictures of context and 48 extra pictures before the test video.
+    FrameRange range{14424, std::nullopt, 14400, std::nullopt, {0, 48}};
+    std::vector<DecodePlan> plans(2);
+    plans[0].codec = plans[1].codec = "hevc";
+    plan_pair_seek(plans, distorted, source, range, absent, absent, CancelToken());
+    const RangeSeek source_seek{600.5, 42, milliseconds, film, 14395};
+    EXPECT_EQ(plans[0].seek, (RangeSeek{602.5, 91, milliseconds, film, 14440}));
+    EXPECT_EQ(plans[1].seek, source_seek);
+
+    range.leads = {};
+    plan_pair_seek(plans, distorted, source, range, absent, absent, CancelToken());
+    EXPECT_FALSE(plans[0].seek);
+    EXPECT_EQ(plans[1].seek, source_seek);
+
+    const RangeProofs exported = range_proofs_of({source.path});
+    ASSERT_EQ(exported.grids.size(), 1u);
+    ASSERT_EQ(exported.landings.size(), 1u);
+    EXPECT_EQ(exported.grids.front().file.path, source.path);
+    EXPECT_EQ(exported.landings.front().file.path, source.path);
+    EXPECT_EQ(exported.landings.front().decode_start, 14400);
+}
+
 TEST(RangeSeek, InheritedGridEndsAtItsLastProvedFrameEvenWithALaterLanding) {
     const test::DecodingTrusted trusted;
     const test::Folder folder;

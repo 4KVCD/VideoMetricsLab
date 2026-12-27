@@ -245,24 +245,28 @@ TEST(StructuralScheduling, KeepsAbsoluteTimestampsAndRecordsInputLayout) {
     const FrameRange range{5, 11, 3, 11};
     auto request = request_for();
     EXPECT_EQ(expected_frames(request.source, request.distorted, range), 8);
-    for (bool native : {false, true}) {
+    const auto check = [&](bool gpu, bool native) {
+        SCOPED_TRACE(::testing::Message() << "gpu=" << gpu << ", native=" << native);
         const auto result = cpu_results({"3ssim", "hdr_psnr"}, {{0, 0}, {.5, 40}, {.75, 41}},
-                                        3, 24, true, range, {}, native, native);
-        for (const auto& [key, format] : {std::pair{"3ssim", native ? "Y" : "gray16le"},
-                                          std::pair{"hdr_psnr", native ? "YUV420" : "rgb48le"}}) {
+                                        3, 24, true, range, {}, gpu, native);
+        const auto verify = [&](const char* key, const char* format, const std::vector<float>& values) {
+            SCOPED_TRACE(key);
             const auto* metric = result.frame(key);
             ASSERT_NE(metric, nullptr);
             EXPECT_EQ(metric->frame, (std::vector<int>{6, 9}));
             EXPECT_EQ(metric->time, (std::vector<double>{.25, .375}));
-            EXPECT_EQ(metric->provenance.compute_backend, native ? "gpu" : "cpu");
+            EXPECT_EQ(metric->values, values);
+            EXPECT_EQ(metric->provenance.compute_backend, gpu ? "gpu" : "cpu");
             const auto& parameters = metric->provenance.parameters;
             EXPECT_EQ(parameters.at("intermediate"), Json(format).dump());
             EXPECT_EQ(parameters.at("range_frames"), "[5,11]");
             EXPECT_EQ(parameters.at("coverage_step"), "3");
-        }
-        EXPECT_EQ(result.frame("3ssim")->values, (std::vector<float>{.5f, .75f}));
-        EXPECT_EQ(result.frame("hdr_psnr")->values, (std::vector<float>{40, 41}));
-    }
+        };
+        verify("3ssim", native ? "Y" : "gray16le", {.5f, .75f});
+        verify("hdr_psnr", native ? "YUV420" : "rgb48le", {40, 41});
+    };
+    for (bool gpu : {false, true})
+        for (bool native : {false, true}) check(gpu, native);
 }
 
 TEST(PerceptualCpu, CapsWorkersByScratchMemoryAndPairs) {

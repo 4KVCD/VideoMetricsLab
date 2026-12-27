@@ -171,23 +171,20 @@ void check_summary(const ComparisonResult& result) {
     EXPECT_FALSE(scores[0].contains("median"));  // not asked for
     EXPECT_EQ(json["comparisons"][0]["bitrate"]["test"]["average_kbps"], 4000.0);
     EXPECT_TRUE(json["comparisons"][0]["bitrate"]["reference"].is_null());  // not read
-    const std::string csv = score_summary_csv(entries, columns);
-    const std::size_t heading_end = csv.find("\r\n");
-    ASSERT_NE(heading_end, std::string::npos);
-    EXPECT_EQ(csv.substr(0, heading_end),
-              "\xEF\xBB\xBF"
-              "Comparison,Metric,Score,Min,Max,Score bands,Saved,Test duration (s),Test frames,Test average (kb/s),"
-              "Test minimum (kb/s),Test maximum (kb/s)");
-    const std::string first_row = csv.substr(heading_end + 2, csv.find("\r\n", heading_end + 2) - heading_end - 2);
-    EXPECT_TRUE(first_row.ends_with(",3.000,72,4000.0,2500.0,5600.0")) << first_row;  // on each of its rows
-    EXPECT_EQ(std::count(csv.begin(), csv.end(), '\n'), 4);  // the heading, a row a score
-    EXPECT_EQ(std::count(csv.begin(), csv.end(), '\r'), 4);
+    const std::string bitrate_columns =
+        "Test duration (s),Test frames,Test average (kb/s),Test minimum (kb/s),Test maximum (kb/s)\r\n";
+    const std::string rates = ",3.000,72,4000.0,2500.0,5600.0\r\n";
+    EXPECT_EQ(score_summary_csv(entries, columns),
+              "\xEF\xBB\xBF" "Comparison,Metric,Score,Min,Max,Score bands,Saved," + bitrate_columns +
+              "a,VMAF v0.6.1,81.67,70.00,95.00,> 95: 0.0%; > 90: 33.3%; > 85: 33.3%; < 85: 66.7%; "
+              "< 80: 33.3%; < 70: 0.0%,2025-11-25T14:02:11Z" + rates +
+              "a,PSNR,∞,38.00,∞,> 41: 33.3%; > 38: 66.7%; > 35: 100.0%; < 35: 0.0%; < 34: 0.0%; < 32: 0.0%," +
+              rates + "a,CVVDP,8.500,8.000,9.000,," + rates);
     ScoreSummaryRow vmaf;
     vmaf.key = "vmaf";
     const std::vector<ScoreSummaryEntry> unscored{{"", "a.mkv", "r.mkv", {vmaf}}};
-    const std::string empty = score_summary_csv(unscored, {"min"});
-    EXPECT_TRUE(empty.ends_with("\r\n," + std::string(find_metric("vmaf")->short_label) + ",,,,,,,\r\n")) << empty;
-    EXPECT_EQ(empty.find("\xE2\x80\x94"), std::string::npos) << empty;
+    EXPECT_EQ(score_summary_csv(unscored, {"min"}),
+              "\xEF\xBB\xBF" "Comparison,Metric,Score,Min," + bitrate_columns + ",VMAF v0.6.1,,,,,,,\r\n");
 }
 
 void check_segment_stills(const ComparisonResult& result) {
@@ -558,9 +555,6 @@ void check_audit() {
     EXPECT_EQ(read.action, "audit");
     EXPECT_EQ(read.report, "card");
     EXPECT_EQ(read.metrics, (std::vector<std::string>{"vmaf", "psnr"}));
-    EXPECT_THROW(parse_arguments({"saved", "list", "--report", "card"}), UsageError);
-    EXPECT_THROW(parse_arguments({"saved", "audit", "--worst", "5"}), UsageError);
-    EXPECT_THROW(parse_arguments({"saved", "audit", "abcdef"}), UsageError);
 
     SavedAudit audit;
     auto& health = audit.health.emplace_back();

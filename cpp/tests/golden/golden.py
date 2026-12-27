@@ -738,7 +738,7 @@ def run_facts(run: Path, label: str | None) -> dict:
     for folder in sorted(path for path in run.iterdir() if path.is_dir()):
         results = _json(folder / "results.json") or {}
         machine = machine or results.get("machine")
-        videos = {}
+        videos, errors = {}, {}
         for video in results.get("videos", []):
             routes = {key: {"status": value.get("status")}
                       for key, value in (video.get("metric_status") or {}).items()}
@@ -749,8 +749,18 @@ def run_facts(run: Path, label: str | None) -> dict:
                          **{f"{side} decoded on": _decoder_kind(decoders.get(side)) for side in ("source", "test")}}
                 for metric in done.get("metrics", []):
                     routes.setdefault(metric, {}).update(route)
-            videos[_video_key(video)] = routes
-        cases[folder.name] = {"exit": _read(folder / "exit_code.txt").strip(), "videos": videos}
+            key = _video_key(video)
+            videos[key] = routes
+            # Errors before scoring (unreadable input, refused CVVDP) have no metric_status.
+            if codes := {field: video[field] for field in ("error_code", "failed_metric_codes") if field in video}:
+                errors[key] = codes
+        case = {"exit": _read(folder / "exit_code.txt").strip(), "videos": videos}
+        if folder.name in ("cpu-vmaf-options-and-an-unreadable-video", "without-a-gpu"):
+            case["errors"] = errors
+            command = (results.get("run") or {}).get("command_line") or []
+            if "-m" in command[:-1]:
+                case["requested"] = command[command.index("-m") + 1].split(",")
+        cases[folder.name] = case
     if label is None:
         gpus = (machine or {}).get("gpus") or []
         if len(gpus) != 1:
@@ -790,6 +800,10 @@ def facts_of(path: Path, label: str | None) -> dict:
     if path.is_dir():
         return run_facts(path, label)
     facts = json.loads(path.read_text(encoding="utf-8"))
+    # Run folders supply text. Keep integer exit codes in older facts comparable
+    # without accepting False or 0.0 as successful exits.
+    for case in facts["cases"].values():
+        case["exit"] = str(case.get("exit", ""))
     return {**facts, "label": label} if label else facts
 
 
@@ -801,8 +815,9 @@ def route_differences(a: dict, b: dict) -> tuple[list[tuple[str, str, str]], lis
         x, y = a["cases"][case], b["cases"][case]
         if x["exit"] != y["exit"]:
             found.append((case, "exit code", f"{x['exit']} vs {y['exit']}"))
-        for video in sorted(set(x["videos"]) | set(y["videos"])):
-            p, q = x["videos"].get(video), y["videos"].get(video)
+        left, right = x.get("videos") or {}, y.get("videos") or {}
+        for video in sorted(set(left) | set(right)):
+            p, q = left.get(video), right.get(video)
             if p is None or q is None:
                 found.append((case, f"video {video}", "only in the first" if q is None else "only in the second"))
                 continue
@@ -818,6 +833,44 @@ def where_matches(where: str, label: str) -> bool:
     """Whether an exception's "where" ("intel", "macos apple") names a run
     of this label: each of its words is one of the label's."""
     return set(where.split()) <= set(label.split())
+
+
+def incomplete_case(case: str, result: dict) -> str | None:
+    """Even the two intentional errors must leave their other metrics scored."""
+    code = result["exit"]
+    videos = result.get("videos") or {}
+    if case == "cpu-vmaf-options-and-an-unreadable-video":
+        if code != "4" or videos.get("missing.mkv") != {}:
+            return "expected exit 4 and an unreadable missing.mkv"
+        videos = {key: routes for key, routes in videos.items() if key != "missing.mkv"}
+        expected = {"missing.mkv": {"error_code": "unreadable"}}
+        metrics = {"vmaf", "vmaf_neg", "xpsnr"}
+    elif case == "without-a-gpu":
+        # --without cvvdp exits 0. A difference still needs a matching label exception.
+        if code not in ("0", "1") or len(videos) != 1:
+            return "expected one video and exit 1 (0 without CVVDP)"
+        expected = {next(iter(videos)): {"failed_metric_codes": {"cvvdp": "no_gpu"}}} if code == "1" else {}
+        metrics = {"vmaf", "ssimulacra2"}
+        if code == "1":
+            metrics.add("cvvdp")
+    else:
+        if code != "0":
+            return f"exit code {code or 'missing'}"
+        return None if videos and all(videos.values()) else "no videos or empty metrics"
+
+    # Older facts contain only exit codes and routes. New runs also prove the cause.
+    if "errors" in result and result["errors"] != expected:
+        return f"expected errors {expected}, got {result['errors']}"
+    if len(videos) != 1:
+        return "expected one scored video"
+    routes = next(iter(videos.values()))
+    requested = set(result.get("requested", metrics))
+    if not requested <= metrics or ("cvvdp" in requested) != (code == "1"):
+        return "exit code does not match requested metrics"
+    metrics = requested - {"cvvdp"}
+    if not metrics or set(routes) != metrics or any(routes[key].get("status") != "calculated" for key in metrics):
+        return f"expected calculated metrics: {', '.join(sorted(metrics))}"
+    return None
 
 
 def compare_parity(first: Path, second: Path, first_label: str | None, label: str | None,
@@ -864,11 +917,8 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
     missing = sorted(set(required) - common)
     for case in sorted(common):
         for run in (a, b):
-            result = run["cases"][case]
-            if result.get("exit") != 0 or not result.get("videos") or any(
-                not metrics for metrics in result["videos"].values()
-            ):
-                missing.append(f"{case} ({run['label']}: unsuccessful or empty)")
+            if why := incomplete_case(case, run["cases"][case]):
+                missing.append(f"{case} ({run['label']}: {why})")
     if missing or not common:
         print("Incomplete route comparison: " + (", ".join(missing) if missing else "no common cases"))
         return 2

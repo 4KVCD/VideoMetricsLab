@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "display_order.h"
+#include "packet_reader.h"
 #include "splot_api.h"
 #include "test_scopes.h"
 #include "vml/av2_probe.h"
@@ -289,6 +290,25 @@ TEST(Av2Stream, AKeyframeCarriesTheSettingsSentBeforeIt) {
         const auto first = reader.next();
         ASSERT_TRUE(first);
         EXPECT_EQ(first->data, units[0]);
+    }
+    {
+        // Unit 4 is an open key. Begin at closed key 2 with its settings restored.
+        // The IVF uses three 1/50 s ticks per picture, the decoder one tick per unit.
+        frames_parts::Av2PacketSource packets(folder / "a.ivf", {3, 50}, 0.24);
+        packets.start();
+        EXPECT_EQ(packets.wait_time_base(CancelToken()), (Rational{3, 50}));
+        const Bytes first = joined({delimiter, sequence, grain_01, header_1, closed});
+        Bytes data;
+        long long pts = 0;
+        int flags = 0;
+        for (std::size_t i = 2; i < units.size(); ++i) {
+            SCOPED_TRACE(i);
+            ASSERT_TRUE(packets.next(data, pts, flags));
+            EXPECT_EQ(data, i == 2 ? first : units[i]);
+            EXPECT_EQ(pts, static_cast<long long>(i) - 4);
+            EXPECT_EQ(flags, i == 2 || i >= 5 ? frames_parts::key_flag : 0);
+        }
+        EXPECT_FALSE(packets.next(data, pts, flags));
     }
     // Change the size so invalidation does not depend on the filesystem clock.
     write(folder / "a.ivf", ivf({key_unit, inter_unit, key_unit}));

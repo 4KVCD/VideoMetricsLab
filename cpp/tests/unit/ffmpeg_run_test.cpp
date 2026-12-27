@@ -224,7 +224,11 @@ void check_commands(const Json& item) {
         {"qsv", {"qsv", "qsv"}}, {"d3d11va test", {{}, "d3d11va"}}};
     static const std::map<std::string, std::vector<std::string>> choices{
         {"vmaf", {"vmaf"}}, {"vmaf, neg", {"vmaf", "vmaf_neg"}}, {"vmaf, v1", {"vmaf", "vmaf_v1"}},
-        {"all", {"vmaf", "vmaf_neg", "psnr", "ssim", "xpsnr"}}, {"xpsnr", {"xpsnr"}}};
+        {"vmaf, psnr, ssim", {"vmaf", "psnr", "ssim"}}, {"vmaf, xpsnr", {"vmaf", "xpsnr"}},
+        {"all", {"vmaf", "vmaf_neg", "psnr", "ssim", "xpsnr"}}, {"psnr, xpsnr", {"psnr", "xpsnr"}},
+        {"xpsnr", {"xpsnr"}}, {"neg alone", {"vmaf_neg"}}};
+    static const std::map<std::string, int> threads{
+        {"plain", 12}, {"limit", 24}, {"subsample, lanczos, upscale", 8}, {"auto threads", 0}};
     const auto source = item.at("pair") == "4k against 1080p" ? uhd : video("source.mkv", 1920, 1080, 24000.0 / 1001);
     const auto test = video("test.mkv", 1920, 1080, source.fps, "yuv420p10le");
     const auto& plan = plans.at(item.at("plan").get<std::string>());
@@ -232,7 +236,7 @@ void check_commands(const Json& item) {
     const auto [crop, test_crop] = item.at("crop") == "letterbox" ? bars : CropPair{};
     auto options = options_for_metrics({}, choices.at(item.value("choice", std::string("vmaf, neg"))));
     const auto& setting = item.at("setting");
-    options.n_threads = setting == "plain" ? 12 : setting == "limit" ? 24 : 8;
+    options.n_threads = threads.at(setting.get<std::string>());
     if (setting == "limit") options.range_end = 1;
     if (setting == "subsample, lanczos, upscale") {
         options.n_subsample = 3;
@@ -243,25 +247,42 @@ void check_commands(const Json& item) {
         std::ranges::replace(args, platform::path_text(std::filesystem::absolute(source.path)), "<source>");
         std::ranges::replace(args, platform::path_text(std::filesystem::absolute(test.path)), "<test>");
     };
-    if (item.contains("target")) {
-        const auto target = item.at("target").get<std::string>();
-        options.resample_test = ResampleTarget{widths.at(target), target, options.scale_algorithm};
-        if (options.switches.on("vmaf_v1")) options.model_v1 = "path=models/vmaf_v1.0.16_3d0h.json";
-        std::optional<std::string> log;
-        if (options.switches.on("xpsnr")) log = "xpsnr_log.txt";
-        const auto graph = build_resample_filtergraph(
-            source, options, crop, plan.source, "vmaf_log.json", item.at("model").get<std::string>(), log,
-            item.at("cores").get<unsigned>());
-        auto command = build_resample_command("<ffmpeg>", source.path, graph, plan.source);
-        normalize(command);
-        EXPECT_EQ(command, item.at("command").get<Command>());
-    } else {
+    if (item.contains("commands")) {
         const auto graphs = build_stream_graphs(source, test, options, crop, test_crop, plan);
         auto commands = build_stream_commands("<ffmpeg>", test.path, source.path, graphs, plan,
                                               gpu_output_args("<test pipe>", "<source pipe>"));
         for (auto& command : commands) normalize(command);
         EXPECT_EQ(commands, item.at("commands").get<std::vector<Command>>());
+        return;
     }
+    if (options.switches.on("vmaf_v1")) options.model_v1 = "path=models/vmaf_v1.0.16_3d0h.json";
+    std::optional<std::string> log;
+    if (options.switches.on("xpsnr")) log = "xpsnr_log.txt";
+    const auto model = item.at("model").get<std::string>();
+    const auto cores = item.at("cores").get<unsigned>();
+    Command command;
+    if (item.contains("target")) {
+        const auto target = item.at("target").get<std::string>();
+        options.resample_test = ResampleTarget{widths.at(target), target, options.scale_algorithm};
+        const auto graph = build_resample_filtergraph(source, options, crop, plan.source, "vmaf_log.json", model,
+                                                      log, cores);
+        command = build_resample_command("<ffmpeg>", source.path, graph, plan.source);
+    } else {
+        const auto graph = build_filtergraph(source, test, options, crop, test_crop, plan, "vmaf_log.json", model,
+                                             log, cores);
+        command = build_ffmpeg_command("<ffmpeg>", test.path, source.path, graph, plan);
+    }
+    normalize(command);
+    EXPECT_EQ(command, item.at("command").get<Command>());
+}
+
+// These snapshots exercise the command builder directly. The scoring path filters out
+// 10-bit XPSNR before reaching it (TenBitFallbackKeepsPsnrAndReportsEveryRefusal).
+TEST(FfmpegRun, BuildsTheReferencePairCommands) {
+    const test::ScopedVariable gpu{"VML_GPU", ""};
+    const auto& cases = runs().at("commands");
+    ASSERT_EQ(cases.size(), 540u);
+    for (const auto& item : cases) check_commands(item);
 }
 
 TEST(FfmpegRun, BuildsTheReferenceGpuAndResampleCommands) {

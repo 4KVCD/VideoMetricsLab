@@ -11,28 +11,35 @@ namespace {
 using namespace structural_policy;
 
 constexpr Adapter unknown{"unknown", false, true, 24ull << 30};
-constexpr auto apple_small = Adapter{"Apple M1 Pro", true, false, 8ull << 30};
-constexpr auto apple_large = Adapter{"Apple M1 Pro", true, false, 16ull << 30};
-constexpr auto automatic_upload = StructuralUpload::automatic;
-constexpr auto apple_mapped = upload_policy(apple_small, 3840, 2160, 8, automatic_upload, false);
-constexpr auto apple_decoded = upload_policy(apple_large, 3840, 2160, 8, automatic_upload, true);
-static_assert(slot_plan(apple_small, apple_mapped, automatic_upload, 3840, 2160) == SlotPlan::single);
-static_assert(slot_plan(apple_large, apple_mapped, automatic_upload, 3840, 2160) == SlotPlan::opportunistic);
-static_assert(slot_plan(apple_large, apple_decoded, automatic_upload, 3840, 2160) == SlotPlan::mandatory);
-static_assert(slot_plan(apple_large, apple_mapped, StructuralUpload::direct, 3840, 2160) == SlotPlan::single);
+constexpr Adapter apple_small{"Apple M1 Pro", true, false, 8ull << 30};
+constexpr Adapter apple_large{"Apple M1 Pro", true, false, 16ull << 30};
+constexpr Adapter rtx3070{"NVIDIA GeForce RTX 3070", false, true, 0};
+constexpr Adapter rtx5090{"NVIDIA GeForce RTX 5090", false, true, 0};
 
-static_assert(upload_policy({"NVIDIA GeForce RTX 3070", false, true, 0}, 3840, 2160, 8, StructuralUpload::automatic, false).staged);
-static_assert(upload_policy({"NVIDIA GeForce RTX 5090", false, true, 0}, 3840, 2160, 8, StructuralUpload::automatic, false).concurrent);
-static_assert(!upload_policy(apple_large, 3840, 2160, 8, StructuralUpload::automatic, true).staged);
+constexpr auto plan_4k(Adapter adapter, bool yuv, unsigned threads = 8,
+                       StructuralUpload mode = StructuralUpload::automatic) {
+    struct Plan { UploadPolicy upload; SlotPlan slots; };
+    const auto upload = upload_policy(adapter, 3840, 2160, threads, mode, yuv);
+    return Plan{upload, slot_plan(adapter, upload, mode, 3840, 2160)};
+}
+
+static_assert(plan_4k(apple_small, false).slots == SlotPlan::single);
+static_assert(plan_4k(apple_large, false).slots == SlotPlan::opportunistic);
+static_assert(plan_4k(apple_large, false, 8, StructuralUpload::direct).slots == SlotPlan::single);
+static_assert(plan_4k(rtx3070, false).upload.staged);
+static_assert(plan_4k(rtx5090, false).upload.concurrent);
+static_assert(!plan_4k(rtx5090, false, 7).upload.concurrent);
+constexpr auto apple_yuv = plan_4k(apple_large, true);
+constexpr auto rtx_yuv = plan_4k(rtx3070, true);
+static_assert(!apple_yuv.upload.staged && apple_yuv.slots == SlotPlan::mandatory);
+static_assert(!rtx_yuv.upload.staged && rtx_yuv.slots == SlotPlan::mandatory);
+
 static_assert(upload_policy(unknown, 1920, 1080, 4, StructuralUpload::staged, false).staged);
+constexpr auto unknown_auto = plan_4k(unknown, false, 16);
+static_assert(!unknown_auto.upload.pipeline && !unknown_auto.upload.concurrent && !unknown_auto.upload.staged &&
+              !unknown_auto.upload.overlap && unknown_auto.slots == SlotPlan::single);
+static_assert(plan_4k(unknown, true, 16).slots == SlotPlan::mandatory);
 
-constexpr auto unknown_auto = upload_policy(unknown, 3840, 2160, 16, automatic_upload, false);
-static_assert(!unknown_auto.pipeline && !unknown_auto.concurrent && !unknown_auto.staged && !unknown_auto.overlap);
-static_assert(slot_plan(unknown, unknown_auto, automatic_upload, 3840, 2160) == SlotPlan::single);
-static_assert(slot_plan(unknown, upload_policy(unknown, 3840, 2160, 16, automatic_upload, true),
-                        automatic_upload, 3840, 2160) == SlotPlan::mandatory);
-static_assert(!upload_policy({"NVIDIA GeForce RTX 5090", false, true, 0}, 3840, 2160, 7, automatic_upload, false)
-                   .concurrent);
 struct Stream {
     struct Frame { int slot; };
     int length = 2;

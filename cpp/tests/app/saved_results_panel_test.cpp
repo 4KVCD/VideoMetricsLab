@@ -118,27 +118,24 @@ protected:
         saved.distorted = folder / name;
         return saved;
     }
-
-    // A second model leaves the first score in its own file, dated a day earlier.
-    std::vector<SavedComparison> versions() {
-        const auto save = [&](std::vector<float> scores) {
-            auto result = test::comparison(folder / "s.mkv", folder / "t.mkv",
-                                           {test::scores("vmaf", scores), test::scores("psnr", {40, 30})});
-            return test::save(cache, result, "t");
-        };
-        const auto stored = save({90, 80});
-        const auto older = stored / "vmaf_0000000000000000.npz";
-        const auto original = list_saved_comparisons(cache).at(0).scores.at(0).file;
-        fs::copy_file(original, older);
-        fs::last_write_time(older, fs::last_write_time(original) - std::chrono::hours(24));
-        save({70, 60});
-        auto list = list_saved_comparisons(cache);
-        EXPECT_EQ(list.size(), 1U);
-        EXPECT_EQ(list.at(0).scores.at(0).file, original);
-        EXPECT_EQ(list.at(0).scores.at(1).file, older);
-        return list;
-    }
 };
+
+// Keep the first VMAF score as a different version, dated a day earlier.
+static std::vector<SavedComparison> versions(const test::Folder& folder) {
+    const auto cache = folder / "cache";
+    const auto source = folder / "s.mkv", video = folder / "t.mkv";
+    const auto first = test::comparison(source, video, {test::scores("vmaf", {90, 80})});
+    const auto older = test::save(cache, first, "t") / "vmaf_0000000000000000.npz";
+    const auto original = list_saved_comparisons(cache).at(0).scores.at(0).file;
+    fs::rename(original, older);
+    fs::last_write_time(older, fs::last_write_time(older) - std::chrono::hours(24));
+    test::save(cache, test::comparison(source, video, {test::scores("vmaf", {70, 60}), test::scores("psnr", {40, 30})}), "t");
+    auto list = list_saved_comparisons(cache);
+    EXPECT_EQ(list.size(), 1U);
+    EXPECT_EQ(list.at(0).scores.at(0).file, original);
+    EXPECT_EQ(list.at(0).scores.at(1).file, older);
+    return list;
+}
 
 TEST_F(SavedResultsPanelTest, FilmLengthNamesFitWithoutObscuringTheRow) {
     const auto path = [&](int i) { return folder.path() / platform::path_from_text(test_names::varied[i]); };
@@ -502,7 +499,7 @@ TEST_F(SavedResultsPanelTest, ManyScoresFitThreePerRowWithoutMovingTheClickedRow
 }
 
 TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
-    const auto list = versions();
+    const auto list = versions(folder);
     const auto& files = list.front().scores;
     show();
     select(list);
@@ -562,7 +559,7 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
 TEST_F(SavedResultsPanelTest, TabGoesInReadingOrder) {
     settings.saved_score_versions = "each";
     host.formats = {"csv"};
-    select(versions());
+    select(versions(folder));
     show();
     panel.wait_for_details();
     QApplication::processEvents();
@@ -618,18 +615,19 @@ TEST_F(SavedResultsPanelTest, HeaderMenuAndSettingsKeepVisibilityAndWidths) {
     EXPECT_EQ(changed.size(), 2);
 }
 
-TEST_F(SavedResultsPanelTest, ReportsShowHealthAndNewestScores) {
+TEST(SavedAuditDialogTest, ReportsShowHealthAndNewestScores) {
+    const test::Folder folder;
+    const Dialogs dialogs{};
     const auto output = folder / "exports";
     QuickSaves saves{[&] { return QString::fromStdWString(output.wstring()); },
                      [] { return std::vector<std::string>{"json", "csv"}; }, {}};
     std::vector<ExportOutcome> told;
-    SavedAuditDialog reports(nullptr, versions(), settings, {}, dialogs, saves,
+    SavedAuditDialog reports(nullptr, versions(folder), Settings{}, {}, dialogs, saves,
                              [&](const ExportOutcome& outcome) { told.push_back(outcome); });
     reports.wait_for_scan();
     auto* save = reports.save_button(AuditReport::health);
     EXPECT_EQ(save->text(), "Save health report");
     EXPECT_EQ(reports.save_button(AuditReport::card)->text(), "Save report card");
-    save->refresh();
     ASSERT_TRUE(save->isEnabled());
     save->save();
     ASSERT_EQ(told.size(), 1U);
@@ -648,6 +646,7 @@ TEST_F(SavedResultsPanelTest, ReportsShowHealthAndNewestScores) {
     ASSERT_GE(vmaf, 0);
     EXPECT_EQ(card->item(0, vmaf)->text(), "65.00");
     EXPECT_TRUE(reports.summary()->text().startsWith("1 saved result: "));
+    EXPECT_FALSE(reports.audit().card.at(0).missing.empty());
     reports.set_wanted({"vmaf", "psnr"});
     EXPECT_TRUE(reports.audit().card.at(0).missing.empty());
     EXPECT_TRUE(reports.summary()->text().contains("0 missing metrics"));

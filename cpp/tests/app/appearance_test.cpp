@@ -509,31 +509,31 @@ TEST_F(Appearance, TheOptionsPanelFitsAtEveryWidth) {
     layout->addWidget(panel);
     ScrollingPage scrolled(page);
     panel->show_options(VmafOptions{}, {VmafOptions{}});
-    // Its longest and its shortest description: a form is laid out anew for each.
-    const std::vector<CvvdpPreset> presets = cvvdp_presets("");
+    const auto presets = cvvdp_presets("");
     ASSERT_FALSE(presets.empty());
     panel->show_cvvdp({presets.front().settings}, presets.front().name, "", true);
-    // Only geometry matters here unless a developer requested the rendered examples.
     scrolled.setUpdatesEnabled(!qEnvironmentVariableIsEmpty("VML_UI_SNAPSHOTS"));
     scrolled.resize(1000, 900);
     scrolled.show();
-    for (const int width : {1000, 1240, 1720}) {
-        scrolled.resize(width, 900);
-        QApplication::processEvents();
-        panel->show_cvvdp({presets.back().settings}, presets.back().name, "", false);
-        settle();
+    const auto check_labels = [&] {
+        QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
         for (const QLabel* label : panel->findChildren<QLabel*>()) {
-            if (label->isVisibleTo(panel) && label->wordWrap() && !label->text().isEmpty()) {
-                EXPECT_GE(label->height(), label->heightForWidth(label->width()))
-                    << "cut off at a width of " << width << ": " << label->text().toStdString();
-            }
+            if (!label->isVisibleTo(panel) || !label->wordWrap() || label->text().isEmpty()) continue;
+            EXPECT_GE(label->height(), label->heightForWidth(label->width())) << label->text().toStdString();
         }
-        const auto bottom = [&](QWidget* box) { return box->mapTo(panel, box->rect().bottomLeft()).y(); };
+    };
+    check_labels();  // The automatic description includes the preset name.
+    panel->show_cvvdp({presets.back().settings}, presets.back().name, "", false);
+    const auto bottom = [&](QWidget* box) { return box->mapTo(panel, box->rect().bottomLeft()).y(); };
+    for (const int width : {1000, 1240, 1720}) {
+        SCOPED_TRACE(width);
+        scrolled.resize(width, 900);
+        check_labels();
         const int level = bottom(panel->crop_combo->parentWidget());
-        EXPECT_EQ(bottom(panel->gpu_checkbox->parentWidget()), level) << "at a width of " << width;
-        EXPECT_EQ(bottom(panel->cvvdp_preset_combo->parentWidget()), level) << "at a width of " << width;
+        EXPECT_EQ(bottom(panel->gpu_checkbox->parentWidget()), level);
+        EXPECT_EQ(bottom(panel->cvvdp_preset_combo->parentWidget()), level);
         if (panel->range_start_edit->y() != panel->range_end_edit->y()) {
-            EXPECT_EQ(panel->range_start_edit->x(), panel->range_end_edit->x()) << "at a width of " << width;
+            EXPECT_EQ(panel->range_start_edit->x(), panel->range_end_edit->x());
         }
         snapshot(*panel, QString("options-%1.png").arg(width));
     }

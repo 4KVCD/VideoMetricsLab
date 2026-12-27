@@ -99,6 +99,13 @@ TEST(CpuPairScorer, ThreadsDoNotChangeTheScores) {
     EXPECT_EQ(scores(bt709, bt709, 32), one_thread);
 }
 
+void expect_scalar_agreement(const StructuralScores& actual, const StructuralScores& scalar) {
+    EXPECT_NEAR(actual.three, scalar.three, 1e-8);
+    EXPECT_NEAR(actual.psnr, scalar.psnr, 1e-6);
+    EXPECT_NEAR(actual.ssim, scalar.ssim, 1e-7);
+    EXPECT_NEAR(actual.multi, scalar.multi, 1e-7);
+}
+
 TEST(Structural, NativePlanesWithMixedDepthPaddingAndVectorTail) {
     constexpr int w = 184, h = 178, pitch = 192;
     std::vector<std::uint8_t> a(pitch * h * 3 / 2);
@@ -116,23 +123,19 @@ TEST(Structural, NativePlanesWithMixedDepthPaddingAndVectorTail) {
     StructuralScratch scratch;
     const StructuralOptions all{true, true, true, true};
     const auto native = structural_yuv420(all, planes, w, h, scratch);
-    const auto scalar = structural_yuv420(all, planes, w, h, scratch, true);
-    EXPECT_NEAR(native.three, scalar.three, 1e-8);
-    EXPECT_NEAR(native.psnr, scalar.psnr, 1e-6);
-    EXPECT_NEAR(native.ssim, scalar.ssim, 1e-7);
-    EXPECT_NEAR(native.multi, scalar.multi, 1e-7);
+    expect_scalar_agreement(native, structural_yuv420(all, planes, w, h, scratch, true));
+    EXPECT_EQ(native.three, structural_yuv420({true}, planes, w, h, scratch).three);
     EXPECT_EQ(native.psnr, structural_yuv420({false, true}, planes, w, h, scratch).psnr);
 }
 
 TEST(Structural, ThreeUsesOnlyRangeNormalizedLuma) {
     constexpr int w = 184, h = 18;
     std::vector<std::uint8_t> a(w * h), u(w * h / 4, 0), v(w * h / 4, 255);
-    std::vector<std::uint16_t> b(w * h), gray(w * h);
+    std::vector<std::uint16_t> b(w * h);
     for (std::size_t i = 0; i < a.size(); ++i) {
         const bool white = i % 7 < 3;
         a[i] = white ? (i % 2 ? 235 : 255) : (i % 2 ? 16 : 0);
         b[i] = white ? 1023 : 0;
-        gray[i] = white ? 65535 : 0;
     }
     std::array<StructuralYuv, 2> planes{{
         {{a.data(), u.data(), v.data()}, {w, w / 2, w / 2}, false, false, 1},
@@ -140,8 +143,7 @@ TEST(Structural, ThreeUsesOnlyRangeNormalizedLuma) {
     }};
     StructuralScratch scratch;
     EXPECT_NEAR(structural_yuv420({true}, planes, w, h, scratch).three, 1., 1e-7);
-    for (std::size_t i = 0; i < b.size(); ++i)
-        b[i] = gray[i] ? 940 : 64;
+    for (auto& sample : b) sample = sample ? 940 : 64;
     planes[1].full = false;
     EXPECT_NEAR(structural_yuv420({true}, planes, w, h, scratch).three, 1., 1e-7);
     std::swap(planes[0].data[1], planes[0].data[2]);
@@ -159,18 +161,23 @@ TEST(Structural, AbsoluteLuminanceAndRange) {
 }
 
 TEST(Structural, ThreeRegionsWithIndependentTwoDimensionalGaussian) {
-    std::vector<std::uint16_t> a, b;
-    for (int y = 0; y < 17; ++y) {
-        for (int x = 0; x < 23; ++x) {
-            const int u = x < 10 ? 32 : x < 14 ? 205 : 140 + (x - 14) * 9 + y;
-            const int v = u + (x == 12 ? 8 : y % 3 == 0 ? 2 : 0);
-            a.insert(a.end(), 3, static_cast<std::uint16_t>(u * 257));
-            b.insert(b.end(), 3, static_cast<std::uint16_t>(v * 257));
+    for (const bool gray : {false, true}) {
+        SCOPED_TRACE(gray ? "gray16" : "rgb48");
+        const auto channels = gray ? 1u : 3u;
+        std::vector<std::uint16_t> a, b;
+        for (int y = 0; y < 17; ++y) {
+            for (int x = 0; x < 23; ++x) {
+                const int u = x < 10 ? 32 : x < 14 ? 205 : 140 + (x - 14) * 9 + y;
+                const int v = u + (x == 12 ? 8 : y % 3 == 0 ? 2 : 0);
+                a.insert(a.end(), channels, static_cast<std::uint16_t>(u * 257));
+                b.insert(b.end(), channels, static_cast<std::uint16_t>(v * 257));
+            }
         }
+        StructuralScratch s;
+        const StructuralOptions options{.three = true, .gray16 = gray};
+        // 28 edge, 42 smooth and 21 textured windows.
+        EXPECT_NEAR(structural_scores(options, a.data(), b.data(), 23, 17, s).three, .9973421242767123, 1e-7);
     }
-    StructuralScratch s;
-    // 28 edge, 42 smooth and 21 textured windows.
-    EXPECT_NEAR(structural_scores({true}, a.data(), b.data(), 23, 17, s).three, .9973421242767123, 1e-7);
 }
 
 TEST(Structural, ConstantPatchesHaveUnitContrastAtEveryScale) {
@@ -195,11 +202,7 @@ TEST(Structural, OddPicturesAndIndividualScoresMatchTheSharedPass) {
     StructuralScratch s;
     const StructuralOptions all{true, true, true, true};
     const auto r = structural_scores(all, a.data(), b.data(), 177, 179, s);
-    const auto scalar = structural_scores(all, a.data(), b.data(), 177, 179, s, true);
-    EXPECT_NEAR(r.three, scalar.three, 1e-8);
-    EXPECT_NEAR(r.psnr, scalar.psnr, 1e-6);
-    EXPECT_NEAR(r.ssim, scalar.ssim, 1e-7);
-    EXPECT_NEAR(r.multi, scalar.multi, 1e-7);
+    expect_scalar_agreement(r, structural_scores(all, a.data(), b.data(), 177, 179, s, true));
     EXPECT_EQ(r.psnr, structural_scores({false, true}, a.data(), b.data(), 177, 179, s).psnr);
     EXPECT_EQ(r.ssim, structural_scores({false, false, true}, a.data(), b.data(), 177, 179, s).ssim);
     EXPECT_EQ(r.multi, structural_scores({false, false, false, true}, a.data(), b.data(), 177, 179, s).multi);
