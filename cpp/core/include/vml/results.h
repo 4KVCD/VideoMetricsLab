@@ -90,6 +90,8 @@ public:
     void add(MetricResult result);
     bool copy_from(const MetricResultSet& other, std::string_view key);
     void add_all(const MetricResultSet& other);
+    // Restore unticked scores in their previous order. A failed request must not regain an old score.
+    void add_missing_from(const MetricResultSet& previous, const std::vector<std::string>& requested = {});
     void remove(const std::string& key);
 
     bool has(std::string_view key) const { return entries_.contains(key); }

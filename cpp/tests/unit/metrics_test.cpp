@@ -163,6 +163,18 @@ TEST(Metrics, SavedMetricsThisBuildDoesNotKnowComeLast) {
     EXPECT_EQ(in_metric_order({"newer", "xpsnr", "vmaf", "newer"}), (std::vector<std::string>{"vmaf", "xpsnr", "newer"}));
 }
 
+TEST(Metrics, ANewResultKeepsOnlyUnrequestedMissingScores) {
+    MetricResultSet old, fresh;
+    for (const auto* key : {"vmaf", "ssim", "psnr", "xpsnr"}) {
+        old.add(FrameMetricResult{key, {0}, {0.0}, {1.0F}, {}});
+    }
+    fresh.add(FrameMetricResult{"psnr", {0}, {0.0}, {2.0F}, {}});
+    fresh.add_missing_from(old, {"ssim", "psnr"});
+    EXPECT_EQ(fresh.keys(), (std::vector<std::string>{"psnr", "vmaf", "xpsnr"}));
+    EXPECT_EQ(fresh.frame("psnr")->values.front(), 2.0F);
+    EXPECT_EQ(fresh.frame("vmaf"), old.frame("vmaf"));
+}
+
 // A run saves the planes of the YUV metrics it asks for, which are
 // calculated with them (with_planes), and the views drop the planes not
 // shown (drop_planes_not_in), keeping every other metric.

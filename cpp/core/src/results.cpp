@@ -79,6 +79,12 @@ void MetricResultSet::add_all(const MetricResultSet& other) {
     for (const auto& key : other.keys()) copy_from(other, key);
 }
 
+void MetricResultSet::add_missing_from(const MetricResultSet& previous, const std::vector<std::string>& requested) {
+    for (const auto& key : previous.keys()) {
+        if (!has(key) && std::ranges::find(requested, key) == requested.end()) copy_from(previous, key);
+    }
+}
+
 void MetricResultSet::remove(const std::string& key) {
     if (const auto found = entries_.find(key); found != entries_.end()) {
         std::erase(keys_, found->first);

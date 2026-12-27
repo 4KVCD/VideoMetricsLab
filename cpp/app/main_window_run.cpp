@@ -1025,15 +1025,7 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
         run->graph_identity = previous->graph_identity;
     }
     if (previous) {
-        // Preserve previously displayed scores for unticked metrics not in this run.
-        const MetricResultSet& before = previous->result.metric_results;
-        const std::vector<std::string> requested = metrics_.requested_metrics(row_data);
-        for (const std::string& key : before.keys()) {
-            if (result.has_metric(key) || contains(requested, key)) {
-                continue;
-            }
-            run->result.metric_results.copy_from(before, key);
-        }
+        run->result.metric_results.add_missing_from(previous->result.metric_results, metrics_.requested_metrics(row_data));
     }
     // Plane metrics are saved to disk, but only shown if their columns are visible.
     metrics_.drop_hidden_planes(run->result.metric_results);

@@ -252,13 +252,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
     if (previous) {
         // Reuse graph_identity so the series keeps its color and visibility toggle in Metric Graphs.
         run->graph_identity = previous->graph_identity;
-        const MetricResultSet& shown = previous->result.metric_results;
-        for (const std::string& key : shown.keys()) {
-            if (run->result.has_metric(key)) {
-                continue;
-            }
-            run->result.metric_results.copy_from(shown, key);
-        }
+        run->result.metric_results.add_missing_from(previous->result.metric_results);
     }
     for (const std::string& key : run->result.metric_results.keys()) {
         row_data.metric_failures.erase(key);
