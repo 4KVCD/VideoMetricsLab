@@ -429,7 +429,9 @@ private:
     SavedScoresQuery saved_scores_query(const RowData& row_data) const;
     CancelToken start_lookup(SavedLookups::Request lookup, LookupAnswers answers, std::function<void()> finished);
     void on_saved_found(SavedScoresFound&& found);
-    void on_other_displays_found(const OtherDisplaysFound& found);
+    void on_other_displays_found(OtherDisplaysFound&& found);
+    std::optional<ComparisonRecipe> matching_recipe(const RowData& row, const std::string& token,
+                                                    double backfilled_rate = 0) const;
     void show_table_menu(const QPoint& position);
     void recompute_rows(const std::vector<int>& rows, bool forget_saved = true);
     void on_saved_results_cleared();

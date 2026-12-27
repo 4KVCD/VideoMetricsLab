@@ -145,7 +145,7 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
     const AnalysisRequest& request = query.request;
     // The token first: a file replaced during a long read gives another,
     // and the window refuses the scores found under the old one.
-    const std::string token = lookup_token(lookup.source, query.identity, request);
+    std::string token = lookup_token(lookup.source, query.identity, request);
     // A remux's stream read to know it by stops with the lookup; a whole one
     // is read only where this lookup is for that, and named: the row's test
     // video, or its reference.
@@ -154,10 +154,12 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
             post([call = answers.stream_check_started, read = file] { call(read); });
         }
     }};
+    double backfilled_rate = 0;
     if (auto found = load_result(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
                                  request.metric_backends, query.supplemental, query.not_from_other_recipes,
                                  &stream_reads);
         found && answers.saved_found) {
+        if (!(request.recipe.test_rate > 0)) backfilled_rate = found->first.distorted_info.fps;
         post([call = answers.saved_found, found = SavedScoresFound{path, std::move(found->first), token}]() mutable {
             call(std::move(found));
         });
@@ -166,8 +168,9 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
                                          query.supplemental, query.not_from_other_recipes, &stream_reads);
         others && answers.other_displays_found) {
         post([call = answers.other_displays_found,
-              found = OtherDisplaysFound{path, std::move(others->scores), std::move(others->parameters)}] {
-            call(found);
+              found = OtherDisplaysFound{path, std::move(others->scores), std::move(others->parameters),
+                                         std::move(token), backfilled_rate}]() mutable {
+            call(std::move(found));
         });
     }
     if (stream_reads.whole_wanted && !cancel.cancelled() && answers.stream_check_wanted) {

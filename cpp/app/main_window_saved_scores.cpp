@@ -88,9 +88,11 @@ CancelToken MainWindow::start_lookup(SavedLookups::Request lookup, LookupAnswers
 }
 
 void MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& paths) {
-    if (paths.empty() || !rows_.reference() || !settings_.use_cache || closing_ || rows_.reference()->is_raw_stream()) {
+    if (!rows_.reference() || rows_.reference()->is_raw_stream()) {
+        interrupt_lookups();  // Retire the previous source's pending answers even when there is no new lookup.
         return;
     }
+    if (paths.empty() || !settings_.use_cache || closing_) return;
     // Include pending rows, but keep table order and ignore rows removed in the meantime.
     std::set<int> wanted;
     const auto include = [&](const auto& path) {
@@ -105,8 +107,8 @@ void MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
 }
 
 void MainWindow::start_stream_check() {
-    if (!lookups_.stream_check_due() || lookups_.stream_checking() || !rows_.reference() || run_active_ || closing_ ||
-        !settings_.use_cache || !session_.recognises_test_remuxes()) {
+    if (!lookups_.stream_check_due() || lookups_.stream_checking() || run_active_ || closing_ ||
+        !rows_.reference() || rows_.reference()->is_raw_stream() || !settings_.use_cache || !session_.recognises_test_remuxes()) {
         return;  // Leave due rows queued for later.
     }
     // Check remuxes in discovery order, at most once per row.
@@ -126,7 +128,7 @@ void MainWindow::submit_lookup(SavedScoresLookup lookup) {
     lookups_.look_up(
         std::move(lookup),
         {.saved_found = [this](SavedScoresFound&& found) { on_saved_found(std::move(found)); },
-         .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); },
+         .other_displays_found = [this](OtherDisplaysFound&& found) { on_other_displays_found(std::move(found)); },
          .stream_check_started =
              [this](const std::filesystem::path& path) {
                  show_stream_status(
@@ -198,34 +200,29 @@ void MainWindow::on_cache_lookup_finished(bool was_current) {
     }
 }
 
+std::optional<ComparisonRecipe> MainWindow::matching_recipe(const RowData& row, const std::string& token,
+                                                             double backfilled_rate) const {
+    if (!rows_.reference() || (row.video_info && row.video_info->frame_rate_unknown())) return std::nullopt;
+    auto request = analysis_request_of(row);
+    // The primary answer can supply the missing rate before the other displays arrive.
+    // Match the original request only if that exact rate is still on the row.
+    if (backfilled_rate > 0 && request.recipe.test_rate == backfilled_rate) request.recipe.test_rate = 0;
+    if (lookup_token(rows_.reference()->path, row.identity_path(), request) != token) return std::nullopt;
+    return std::move(request.recipe);
+}
+
 void MainWindow::on_saved_found(SavedScoresFound&& found) {
-    // Applies cached scores to the matching row if its request token still matches.
-    if (!rows_.reference()) {
-        return;
-    }
-    const std::optional<int> row = rows_.index_of(found.path);
-    if (!row) {
-        return;
-    }
+    const auto row = rows_.index_of(found.path);
+    if (!row) return;
     RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
-    if (row_data.video_info && row_data.video_info->frame_rate_unknown()) {
-        return;  // Raw stream needs a known frame rate before cached scores apply.
-    }
-    AnalysisRequest request = analysis_request_of(row_data);
-    if (lookup_token(rows_.reference()->path, row_data.identity_path(), request) != found.token) {
-        return;
-    }
-    // Backfill file identity and remux stream hash off the UI thread for comparisons
-    // saved by older versions (supplying test_rate from the saved result if the row
-    // has not been probed yet).
-    ComparisonRecipe& recorded = request.recipe;
-    if (!(recorded.test_rate > 0.0)) {
-        recorded.test_rate = found.result.distorted_info.fps;
-    }
+    auto recorded = matching_recipe(row_data, found.token);
+    if (!recorded) return;
+    // Backfill file identity and remux stream hash off the UI thread for older saved results.
+    if (!(recorded->test_rate > 0.0)) recorded->test_rate = found.result.distorted_info.fps;
     file_writes_->submit(
         QStringLiteral("identity %1").arg(text_of(row_data.path.stem())),
         [base = cache_folder(), source = rows_.reference()->path, distorted = row_data.identity_path(),
-         recipe = std::move(recorded), records = stream_records_, recognise = settings_.recognise_test_remuxes] {
+         recipe = std::move(*recorded), records = stream_records_, recognise = settings_.recognise_test_remuxes] {
             record_saved_files(base, source, distorted, recipe);
             if (recognise && streams_wanted(base, distorted)) {
                 records->add(base, distorted);
@@ -298,19 +295,15 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
     result_tabs_->sync_frame_compare_soon();
 }
 
-void MainWindow::on_other_displays_found(const OtherDisplaysFound& found) {
-    const std::optional<int> row = rows_.index_of(found.path);
-    if (!row) {
-        return;
-    }
+void MainWindow::on_other_displays_found(OtherDisplaysFound&& found) {
+    const auto row = rows_.index_of(found.path);
+    if (!row) return;
     RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
-    if (row_data.video_info && row_data.video_info->frame_rate_unknown()) {
-        return;
-    }
-    if (nlohmann::json(row_data.cvvdp.parameters()) != found.parameters) {
-        return;  // Display changed while lookup was in flight.
-    }
-    row_data.cvvdp_elsewhere = found.scores;
+    if (found.scores.empty() && row_data.cvvdp_elsewhere.empty()) return;
+    // The display can be supplemental and therefore absent from the primary token.
+    if (nlohmann::json(row_data.cvvdp.parameters()) != found.parameters ||
+        !matching_recipe(row_data, found.token, found.backfilled_rate)) return;
+    row_data.cvvdp_elsewhere = std::move(found.scores);
     set_row_metrics(*row);
 }
 

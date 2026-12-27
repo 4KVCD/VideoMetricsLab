@@ -335,6 +335,7 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows,
     ScoreChanges changes;
     for (int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        if (!keys) row_data.cvvdp_elsewhere.clear();
         if (keys && row_data.completed_run) {
             drop_metric_results(row, *keys, changes);
             continue;

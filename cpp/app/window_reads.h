@@ -110,6 +110,8 @@ struct OtherDisplaysFound {
     std::filesystem::path path;
     std::vector<std::pair<CvvdpSettings, double>> scores;
     nlohmann::json parameters;
+    std::string token;
+    double backfilled_rate = 0;
 };
 
 // Keep table order for primary lookups and discovery order for remux checks.
@@ -125,7 +127,7 @@ struct LookupAnswers {
     // Called only when saved scores are found for a row (cache misses are silent).
     std::function<void(SavedScoresFound&& found)> saved_found = {};
     // Called for every row whose lookup includes CVVDP so an empty result clears stale entries.
-    std::function<void(const OtherDisplaysFound& found)> other_displays_found = {};
+    std::function<void(OtherDisplaysFound&& found)> other_displays_found = {};
     // Called when a row's test video or reference might match a saved remux and needs full-stream hashing.
     std::function<void(const std::filesystem::path& path)> stream_check_wanted = {};
     // Called just before full-stream hashing begins for `path` (when `whole_streams` is true).
