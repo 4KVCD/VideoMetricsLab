@@ -104,11 +104,9 @@ std::optional<Device> chosen_backend(std::string_view key, const DeviceChoices& 
 }
 
 MetricBackends metric_backends_of(const DeviceChoices& devices) {
-    MetricBackends backends;
-    for (const MetricDefinition& metric : metrics()) {
-        if (const std::optional<Device> device = chosen_backend(metric.key, devices)) {
-            backends.emplace(metric.key, *device);
-        }
+    MetricBackends backends = automatic_metric_backends;
+    for (auto& [key, device] : backends) {
+        if (!devices.on_gpu(key)) device = Device::cpu;
     }
     return backends;
 }

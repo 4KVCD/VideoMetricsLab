@@ -4256,6 +4256,15 @@ TEST(MetricCache, AnswersAsThePythonApp) {
                   item.at("counts").get<bool>())
             << item.dump();
     }
+    MetricProvenance legacy;
+    legacy.compute_backend = "unknown";
+    const auto unexpected_probe = [](const std::string&) {
+        ADD_FAILURE() << "Unknown provenance must not request a GPU probe";
+        return true;
+    };
+    EXPECT_TRUE(made_as_chosen("ssimulacra2", std::nullopt, legacy, unexpected_probe));
+    EXPECT_TRUE(made_as_chosen("ssimulacra2", Device::gpu, legacy, unexpected_probe));
+    EXPECT_FALSE(made_as_chosen("ssimulacra2", Device::cpu, legacy, unexpected_probe));
     const ComparisonResult result = test::result_from(reference.at("reusable").at("result"));
     for (const nlohmann::json& item : reference.at("reusable").at("cases")) {
         const AnalysisRequest asked = test::request_from(item);

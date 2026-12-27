@@ -100,6 +100,10 @@ void RowMetrics::drop_hidden_planes(MetricResultSet& scores) const {
 
 namespace {
 
+auto gpu_availability(const DeviceChoices& devices) {
+    return [&devices](const std::string& key) { return vship_available(devices.vship_build(key)); };
+}
+
 // Inputs for checking saved-score compatibility (matching CLI rules): the current
 // metric request specs, non-blocking GPU availability for each metric's Vship build,
 // and both videos' color tags.
@@ -112,12 +116,8 @@ struct RowScoreQuery {
 
 RowScoreQuery score_query(const RowData& row, const std::optional<VideoInfo>& source,
                           const std::vector<std::string>& requested) {
-    RowScoreQuery rule{metric_backends_of(row.options.devices),
-                       metric_specs(row.options, requested, row.cvvdp),
-                       [&devices = row.options.devices](const std::string& key) {
-                           return vship_available(devices.vship_build(key));
-                       },
-                       {}};
+    RowScoreQuery rule{metric_backends_of(row.options.devices), metric_specs(row.options, requested, row.cvvdp),
+                       gpu_availability(row.options.devices), {}};
     for (const std::optional<VideoInfo>* info : {&source, &row.video_info}) {
         if (*info) {
             rule.infos.push_back(colour_tags_of(**info));
@@ -161,13 +161,8 @@ bool RowMetrics::has_requested_results(const RowData& row_data) const {
 }
 
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance) {
-    // Matches metric_cache.h's made_as_chosen(): SSIMULACRA2 and Butteraugli expect the row's chosen device (the
-    // GPU only when its Vship build has one available); all other metrics always match.
-    const DeviceChoices& devices = row_data.options.devices;
-    const auto gpu_there = [&devices](const std::string& metric) {
-        return vship_available(devices.vship_build(metric));
-    };
-    return made_as_chosen(key, chosen_backend(key, devices), provenance, gpu_there);
+    const auto& devices = row_data.options.devices;
+    return made_as_chosen(key, chosen_backend(key, devices), provenance, gpu_availability(devices));
 }
 
 std::optional<VshipBuild> other_vship_build(const RowData& row_data, std::string_view key,
@@ -178,8 +173,9 @@ std::optional<VshipBuild> other_vship_build(const RowData& row_data, std::string
     const std::optional<VshipBuild> made = score_identity::is_vship51_id(id)      ? std::optional(VshipBuild::stock)
                                            : score_identity::is_vship_fast_id(id) ? std::optional(VshipBuild::fast)
                                                                                   : std::nullopt;
+    if (!made) return std::nullopt;  // No Vship device lookup for unrelated metrics.
     const bool in_use_is_stock = vship_build_in_use(row_data.options.devices.vship_build(key)) != VshipBuild::fast;
-    return made && (*made == VshipBuild::stock) != in_use_is_stock ? made : std::nullopt;
+    return (*made == VshipBuild::stock) != in_use_is_stock ? made : std::nullopt;
 }
 
 QString other_scale_note(const MetricProvenance& provenance) {

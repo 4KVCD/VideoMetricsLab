@@ -85,8 +85,13 @@ std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const st
 // Default perceptual backend preference (GPU, falling back to CPU when unavailable).
 // GPU and CPU scores differ due to YUV->RGB conversion, so CPU scores only count
 // as matching when GPU is unavailable.
-inline const MetricBackends automatic_metric_backends{{"butteraugli", Device::gpu},
-                                                       {"ssimulacra2", Device::gpu}};
+inline const MetricBackends automatic_metric_backends = [] {
+    MetricBackends defaults;
+    for (const auto& metric : metrics()) {
+        if (metric.scorer == MetricScorer::vship_or_cpu) defaults.emplace(metric.key, Device::gpu);
+    }
+    return defaults;
+}();
 
 // The device chosen for a metric whose CPU and GPU scores differ (SSIMULACRA2, Butteraugli); std::nullopt for any
 // other metric, whose saved scores count whichever device made them.
