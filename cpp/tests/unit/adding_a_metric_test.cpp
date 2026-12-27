@@ -1,23 +1,19 @@
-// What a new metric still lacks (docs/ADDING_A_METRIC.md). Add its entry to the registry (core/src/metrics.cpp), then
-// run this: every failure names the metric, the file and what belongs there. A place in which a forgotten metric would
-// pass unseen has its line here; the compiler names the others (MustBeGiven).
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
 
-#include "argument_texts.h"
+#include <nlohmann/json.hpp>
+
 #include "arguments.h"
 #include "ffmpeg_run_parts.h"
 #include "vml/analysis_request.h"
@@ -31,6 +27,7 @@
 #include "vml/options.h"
 #include "vml/pair_scorer.h"
 #include "vml/platform/system.h"
+#include "vml/python_text.h"
 #include "vml/score_identity.h"
 #include "vml/settings.h"
 #include "yuv_scores.h"
@@ -41,239 +38,125 @@ namespace {
 using enum MetricScorer;
 using Keys = std::vector<std::string>;
 
-// A metric with what its scorer says of it.
-struct Metric {
-    const MetricDefinition& entry;
-    std::string key;
-    const MetricDefinition& whole;  // its metric, where it is a plane; else itself
-    bool libvmaf = false;           // scored with libvmaf's CPU extractors (CpuScorer)
-    bool engine = false;            // ... or by the Vulkan engine in their place
-    bool vship = false;
-    bool gpu = false;               // a GPU can score it
+void check_guide(const MetricDefinition& metric) {
+    const auto guide = metric_guide(metric.key);
+    EXPECT_FALSE(guide.brief.empty());
+    EXPECT_FALSE(guide.measures.empty());
+    EXPECT_EQ(guide.ranges.empty(), guide.ranges_source.empty());
+    EXPECT_TRUE(metric.thresholds.empty() || !guide.ranges.empty());
 
-    explicit Metric(const MetricDefinition& metric)
-        : entry(metric), key(metric.key), whole(metric_definition(scored_by(metric.key))) {
-        // VMAF YUV itself and its Y are made, not scored: its U and V are.
-        const bool chroma_vmaf = is_chroma_vmaf(key);
-        const MetricScorer scorer = metric.scorer;
-        engine = scorer == libvmaf_or_engine;
-        libvmaf = engine || scorer == libvmaf_only || chroma_vmaf;
-        vship = scorer == vship_or_cpu || scorer == vship_only;
-        gpu = engine || vship || chroma_vmaf || scorer == vmaf_model || scorer == hdr_vmaf || scorer == structural;
-    }
-
-    // Whether a run of FFmpeg's, libvmaf's or the engine's gives it.
-    bool from_a_run() const { return entry.scorer != structural && !vship && (libvmaf || entry.scorer != vmaf_of_planes); }
-};
-
-bool has(const Keys& keys, std::string_view key) { return std::ranges::find(keys, key) != keys.end(); }
-
-// Fails with the metric's name and `lacks`, where it belongs, unless `there` is what it should be.
-void expect(const Metric& metric, bool there, bool wanted, const std::string& lacks) {
-    EXPECT_EQ(there, wanted) << metric.key << (wanted ? " has no " : " should have no ") << lacks;
+    // Weak segments need a limit or a band on the bad side of the scale.
+    EXPECT_EQ(!metric.thresholds.empty() + !metric.bands_of.empty() + metric.weak_limit.has_value(), 1);
+    if (metric.weak_limit) return;
+    const auto bands = metric.bands_of.empty() ? metric.thresholds : metric_definition(metric.bands_of).thresholds;
+    const char worse = metric.direction == MetricDirection::lower_is_better ? '>' : '<';
+    EXPECT_GT(std::ranges::count(bands, worse, &Threshold::comparison), 0);
 }
 
-void expect_texts(const Metric& metric) {
-    const MetricDefinition& entry = metric.entry;
-    for (const std::string_view text : {entry.label, entry.short_label, entry.table_header, entry.axis_label}) {
-        EXPECT_FALSE(text.empty()) << metric.key << " has an empty text in its entry (core/src/metrics.cpp)";
-    }
-    if (entry.is_plane()) {
-        return;  // it has its metric's
-    }
-    const MetricGuide guide = metric_guide(metric.key);
-    expect(metric, !guide.brief.empty() && !guide.measures.empty(), true,
-           "few words and tooltip text (guides in core/src/metrics.cpp)");
-    EXPECT_EQ(guide.ranges.empty(), guide.ranges_source.empty())
-        << metric.key << ": ranges without a source, or a source without ranges (guides in core/src/metrics.cpp)";
-    if (!entry.thresholds.empty()) {
-        EXPECT_FALSE(guide.ranges.empty()) << metric.key << " has bands, but no ranges in its tooltip (guides)";
-    }
-}
-
-// How it is switched on, and what finds its saved scores.
-void expect_asked_for(const Metric& metric) {
-    expect(metric, metric.entry.ffmpeg_binding.has_value(), !metric.vship && metric.entry.scorer != structural, ".ffmpeg_binding in its entry");
-    if (metric.entry.has_switch()) {  // another metric's name, copied with its entry, would switch that one
-        EXPECT_EQ(metric.entry.ffmpeg_binding->bool_option, "compute_" + metric.key)
-            << metric.key << "'s .ffmpeg_binding in its entry";
-    }
-    expect(metric, automatic_metric_backends.contains(metric.key), chosen_backend(metric.key, {}).has_value(),
-           "entry in automatic_metric_backends (vml/analysis_request.h)");
-    if (metric.entry.scorer == vship_only) {
-        const std::string id = analysis_request(VmafOptions{}, {metric.key}, {}, {}, {}, {})
-                                   .metrics.front()
-                                   .implementation_compatibility_id;
-        EXPECT_TRUE(score_identity::is_vship_fast_id(id) || score_identity::is_vship51_id(id))
-            << metric.key << " is looked up under " << id << ", no id of Vship's (analysis_request.cpp)";
-    }
-    expect(metric, Settings().default_compute(metric.key) != nullptr, !metric.entry.is_plane(),
-           "default_compute_" + metric.key + " member (vml/settings.h) in saved_fields (core/src/settings.cpp)");
-}
-
-// A row copied with its extractor's feature left in it would give the new metric the other's scores. Only a Y plane
-// that is saved as the other metric (.saved_as) has the same.
-void expect_a_calculation_of_its_own(const Metric& metric) {
-    const CpuFeature* const row = cpu_feature(metric.key);
-    if (row == nullptr || row->extractor.empty()) {  // VMAF YUV's U and V: ChromaVmaf's
-        return;
-    }
-    const auto calculation = [](const CpuFeature& of) {
-        return std::tuple(of.extractor, of.feature, of.value, of.cb, of.cr);
+// A copied extractor row must not give a new metric another metric's score.
+// Y planes sharing a luma score use its saved key. Composites sharing planes use one pass.
+void check_features(const MetricDefinition& metric, const CpuFeature* feature) {
+    const auto calculation = [](const CpuFeature& row) {
+        return std::tie(row.extractor, row.feature, row.value, row.cb, row.cr);
     };
-    for (const MetricDefinition& other : metrics()) {
-        const CpuFeature* const others = cpu_feature(other.key);
-        if (others != nullptr && other.key != metric.key && calculation(*others) == calculation(*row)) {
-            EXPECT_TRUE(metric.entry.saved_as == other.key || other.saved_as == metric.key)
-                << metric.key << " has the extractor and feature of " << other.key << " (cpu_features)";
-        }
-    }
-}
-
-void expect_scored(const Metric& metric) {
-    const CpuFeature* const feature = cpu_feature(metric.key);
-    expect(metric, feature != nullptr, metric.libvmaf, "row in cpu_features (core/src/libvmaf_cpu.cpp)");
-    EXPECT_TRUE(metric.entry.reads_reference || !metric.entry.reads_chroma)
-        << metric.key << ": a metric of the test picture alone (.reads_reference) gets its luma alone, no chroma";
-    expect(metric, has({run_parts::column_keys.begin(), run_parts::column_keys.end()}, metric.key), metric.from_a_run(),
-           "place in column_keys (core/src/ffmpeg_run_parts.h)");
-    expect(metric, gpu_task_cost(metric.vship, {metric.key}, 3840, 2160, false).weight > 0, metric.gpu,
-           "measured GPU time and memory in metric_costs (core/src/gpu_share.cpp)");
-    expect(metric, has(gpu_metrics_of({metric.key}, {}), metric.key), metric.engine,
-           "place in gpu_metrics_of (core/src/gpu_cpu_metrics.cpp, whose GpuMetricsScorer starts and reads it)");
-}
-
-// A metric without bands says where weak segments start.
-void expect_judged(const Metric& metric) {
-    if (metric.entry.is_plane()) {
-        return;  // as its metric
-    }
-    const MetricDefinition& entry = metric.entry;
-    EXPECT_EQ(!entry.thresholds.empty() + !entry.bands_of.empty() + entry.weak_limit.has_value(), 1)
-        << metric.key << " needs one of .thresholds, .bands_of and .weak_limit in its entry";
-    if (!entry.bands_of.empty()) {
-        const MetricDefinition* const banded = find_metric(entry.bands_of);
-        ASSERT_TRUE(banded != nullptr && !banded->thresholds.empty()) << metric.key << "'s .bands_of has no bands";
-    }
-    const char worse = entry.direction == MetricDirection::lower_is_better ? '>' : '<';
-    const auto bands = entry.bands_of.empty() ? entry.thresholds : metric_definition(entry.bands_of).thresholds;
-    EXPECT_TRUE(entry.weak_limit || std::ranges::find(bands, worse, &Threshold::comparison) != bands.end())
-        << metric.key << " has no band on its bad side ('" << worse << "'), where weak segments start";
-}
-
-// A plane is its metric's in all its scorer needs, and a Y plane that is another metric's score is saved as it.
-void expect_planes(const Metric& metric) {
-    const MetricDefinition& entry = metric.entry;
-    const CpuFeature* const feature = cpu_feature(metric.key);
-    if (entry.is_plane()) {
-        EXPECT_FALSE(metric.whole.is_plane()) << metric.key << " is a plane of a plane";
-        EXPECT_TRUE(entry.scorer == metric.whole.scorer && entry.reads_chroma == metric.whole.reads_chroma)
-            << metric.key << "'s .scorer or .reads_chroma is not " << metric.whole.key << "'s";
-        if (const CpuFeature* const whole = cpu_feature(metric.whole.key); whole != nullptr && feature != nullptr) {
-            EXPECT_EQ(feature->cost, whole->cost) << metric.key << "'s cost is not its metric's (cpu_features)";
-        }
-    }
-    std::string_view same_score = metric.key == "vmaf_yuv_y" ? "vmaf" : "";
-    for (const MetricDefinition& other : metrics()) {
-        const CpuFeature* const others = cpu_feature(other.key);
-        if (entry.is_plane() && !other.is_plane() && feature != nullptr && others != nullptr &&
-            others->value == CpuFeature::Value::feature && feature->extractor == others->extractor &&
-            !feature->feature.empty() && feature->feature == others->feature) {
-            same_score = other.key;
-        }
-    }
-    EXPECT_EQ(entry.saved_as, same_score) << metric.key << ": .saved_as in its entry";
-}
-
-// The metrics made of three planes' scores: with each other, and from a saved Y.
-void expect_made(const Metric& metric) {
-    const bool listed = std::ranges::any_of(job_parts::planes_metrics,
-                                            [&](const job_parts::PlanesMetric& made) { return made.key == metric.key; });
-    EXPECT_EQ(listed, made_of_exact_planes(metric.key))
-        << metric.key << " is in one of planes_metrics (core/src/yuv_scores.h) and made_of_exact_planes "
-        << "(core/src/libvmaf_cpu.cpp), not in both";
-    const CpuFeature* const feature = cpu_feature(metric.key);
-    for (const MetricDefinition& other : metrics()) {
-        const CpuFeature* const others = cpu_feature(other.key);
-        if (feature != nullptr && others != nullptr && !feature->cb.empty() && feature->feature == others->feature &&
-            feature->cb == others->cb && feature->cr == others->cr) {
-            EXPECT_EQ(memory_groups({metric.key, std::string(other.key)}).size(), 1U)
-                << metric.key << " and " << other.key
-                << " read the same planes, so one pass scores both (group_name in core/src/memory_fit.cpp)";
-        }
-    }
-}
-
-std::string user_guide() {
-    std::ifstream file(std::filesystem::path(VML_SOURCE_DIR) / ".." / "docs" / "USER_GUIDE.md", std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), {}};
-}
-
-// Whether `text` has `word` on its own, not as a part of a longer key ("psnr" in "psnr_yuv").
-bool names(const std::string& text, const std::string& word) {
-    const auto part_of_a_word = [&text](std::size_t at) {
-        return at < text.size() && (std::isalnum(static_cast<unsigned char>(text[at])) != 0 || text[at] == '_');
-    };
-    for (std::size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1)) {
-        if ((at == 0 || !part_of_a_word(at - 1)) && !part_of_a_word(at + word.size())) {
-            return true;
-        }
-    }
-    return false;
-}
-
-TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
-    const std::string guide = user_guide();
-    const std::string help_text = cli::command_facts("compare").help;
-    const auto body = help_text.find("\n\n");
-    ASSERT_NE(body, std::string::npos);
-    const std::string details = help_text.substr(body);
-    ASSERT_FALSE(guide.empty());
-    for (const MetricDefinition& entry : metrics()) {
-        ASSERT_NE(find_metric(scored_by(entry.key)), nullptr) << entry.key << "'s .plane_of is no metric";
-        const Metric metric(entry);
-        expect_texts(metric);
-        expect_asked_for(metric);
-        expect_scored(metric);
-        expect_a_calculation_of_its_own(metric);
-        expect_judged(metric);
-        expect_planes(metric);
-        expect_made(metric);
-        if (!entry.is_plane()) {
-            EXPECT_TRUE(names(guide, metric.key)) << metric.key << " is not in docs/USER_GUIDE.md's list of -m keys";
-            for (const char* const help : {details.c_str(), cli::argument_texts::target_sections,
-                                           cli::argument_texts::bdrate_sections}) {
-                EXPECT_TRUE(names(help, metric.key)) << metric.key << " is not in a --help (cli/argument_texts.cpp)";
+    std::string_view alias = metric.key == "vmaf_yuv_y" ? "vmaf" : "";
+    if (feature) {
+        for (const auto& other : metrics()) {
+            const auto* row = cpu_feature(other.key);
+            if (!row || other.key == metric.key) continue;
+            if (!feature->extractor.empty() && calculation(*row) == calculation(*feature)) {
+                EXPECT_TRUE(metric.saved_as == other.key || other.saved_as == metric.key) << other.key;
+            }
+            if (metric.is_plane() && !other.is_plane() && row->value == CpuFeature::Value::feature &&
+                !feature->feature.empty() && row->feature == feature->feature && row->extractor == feature->extractor) {
+                alias = other.key;
+            }
+            if (!feature->cb.empty() && row->feature == feature->feature &&
+                row->cb == feature->cb && row->cr == feature->cr) {
+                EXPECT_EQ(memory_groups({std::string(metric.key), std::string(other.key)}).size(), 1U) << other.key;
             }
         }
     }
-    // Nothing in the tables is a metric the registry does not have.
-    for (const std::string_view key : run_parts::column_keys) {
-        EXPECT_NE(find_metric(key), nullptr) << key << " in column_keys is no metric";
+    EXPECT_EQ(metric.saved_as, alias);
+}
+
+void check_scorer(const MetricDefinition& metric) {
+    const std::string key(metric.key);
+    const auto scorer = metric.scorer;
+    const bool engine = scorer == libvmaf_or_engine;
+    const bool vship = scorer == vship_or_cpu || scorer == vship_only;
+    const bool ffmpeg = !vship && scorer != structural;
+    const bool derived = scorer == vmaf_of_planes && !is_chroma_vmaf(key);
+    EXPECT_EQ(metric.ffmpeg_binding.has_value(), ffmpeg);
+    if (metric.ffmpeg_binding) {
+        EXPECT_EQ(metric.ffmpeg_binding->bool_option, "compute_" + key);
     }
-    const std::string settings = Settings().text();
-    for (const std::string_view key : metrics_with_a_device()) {
-        EXPECT_NE(settings.find('"' + std::string(key) + "\": \"gpu\""), std::string::npos) << key << " in metric_devices";
-        std::string option = cli::device_option(key) + " {gpu";
-        for (const MetricDevice device : devices_of_metric(key)) {
-            option += device != MetricDevice::gpu ? "," + std::string(metric_device_word(device)) : "";
-        }
-        EXPECT_NE(details.find(option + "}"), std::string::npos)
-            << option << "} is not in compare's --help (cli/argument_texts.cpp)";
+    EXPECT_EQ(automatic_metric_backends.contains(key), chosen_backend(key, {}).has_value());
+    if (scorer == vship_only) {
+        const auto id = metric_spec(VmafOptions{}, metric, {}).implementation_compatibility_id;
+        EXPECT_TRUE(score_identity::is_vship_fast_id(id) || score_identity::is_vship51_id(id)) << id;
+    }
+    EXPECT_TRUE(metric.reads_reference || !metric.reads_chroma);
+    EXPECT_EQ(std::ranges::count(run_parts::column_keys, metric.key), ffmpeg && !derived ? 1 : 0);
+    EXPECT_EQ(std::ranges::count(job_parts::planes_metrics, metric.key, &job_parts::PlanesMetric::key),
+              made_of_exact_planes(key) ? 1 : 0);
+    EXPECT_EQ(gpu_metrics_of({key}, {}), engine ? Keys{key} : Keys{});
+    EXPECT_EQ(gpu_task_cost(vship, {key}, 3840, 2160, false).weight > 0, !derived && scorer != libvmaf_only);
+
+    const auto* feature = cpu_feature(key);
+    EXPECT_EQ(feature != nullptr, engine || scorer == libvmaf_only || is_chroma_vmaf(key));
+    check_features(metric, feature);
+    if (!metric.is_plane()) return;
+    const auto& parent = metric_definition(metric.plane_of);
+    EXPECT_FALSE(parent.is_plane());
+    EXPECT_EQ(metric.scorer, parent.scorer);
+    EXPECT_EQ(metric.reads_chroma, parent.reads_chroma);
+    EXPECT_EQ(section_of(key), parent.section);
+    EXPECT_EQ(metric_guide(key).measures, metric_guide(parent.key).measures);
+    if (const auto* whole = cpu_feature(parent.key); whole && feature) {
+        EXPECT_EQ(feature->cost, whole->cost);
     }
 }
 
-// One small pair through libvmaf: each metric it scores has an extractor that starts as its cpu_features row says
-// (one with options: its branch in extractors_for), and a feature that extractor gives.
+// See docs/ADDING_A_METRIC.md. Describe checks all three rendered metric lists separately.
+TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
+    std::ifstream file(std::filesystem::path(VML_SOURCE_DIR) / ".." / "docs" / "USER_GUIDE.md");
+    const std::string guide{std::istreambuf_iterator<char>(file), {}};
+    ASSERT_FALSE(guide.empty());
+    const Settings settings;
+    const auto devices = nlohmann::json::parse(settings.text()).at("metric_devices");
+    const std::string help = cli::command_facts("compare").help;
+    const auto body = help.find("\n\n");
+    ASSERT_NE(body, std::string::npos);
+    for (const auto& metric : metrics()) {
+        const std::string key(metric.key);
+        SCOPED_TRACE(key);
+        for (const auto text : {metric.label, metric.short_label, metric.table_header, metric.axis_label}) {
+            EXPECT_FALSE(text.empty()) << "empty label in metrics.cpp";
+        }
+        EXPECT_EQ(settings.default_compute(key) != nullptr, !metric.is_plane());
+        check_scorer(metric);
+        if (metric.is_plane()) continue;
+        check_guide(metric);
+        EXPECT_NE(guide.find("`" + key + "`"), std::string::npos) << "docs/USER_GUIDE.md";
+        EXPECT_EQ(devices.at(key), "gpu");
+        std::vector<std::string_view> choices;
+        for (const auto device : devices_of_metric(key)) choices.push_back(metric_device_word(device));
+        const auto option = cli::device_option(key) + " {" + join(choices, ",") + "}";
+        EXPECT_NE(help.find(option, body), std::string::npos) << option << " in compare --help";
+    }
+    for (const auto* key : run_parts::column_keys) {
+        EXPECT_NE(find_metric(key), nullptr) << key;
+    }
+}
+
 TEST(AddingAMetric, LibvmafScoresThoseOfItsExtractors) {
     if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
         GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
     }
     Keys keys;
     for (const MetricDefinition& entry : metrics()) {
-        if (const Metric metric(entry); metric.libvmaf && !is_chroma_vmaf(metric.key)) {
-            keys.push_back(metric.key);
-        }
+        if (entry.scorer == libvmaf_only || entry.scorer == libvmaf_or_engine) keys.emplace_back(entry.key);
     }
     constexpr int side = 352;  // the smallest MS-SSIM YUV takes
     std::vector<std::uint8_t> reference(PackedFrame(side, side, 8).bytes());

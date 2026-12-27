@@ -30,7 +30,7 @@ The C++ codebase is divided into five CMake targets:
 
 **Enforced boundaries:**
 - Shared rules belong in `vml_application` or `vml_core`, never duplicated in front ends. `SourceRules.ProjectSources` (`cpp/tests/unit/source_rules_test.cpp`) checks the exact list of direct includes of six engine headers in top-level `app` and `cli` sources (`ffprobe.h`, `crop_detect.h`, `metric_cache.h`, `saved_index.h`, `job_runner.h`, `film_grain_detect.h`).
-- OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`. `SourceRules` checks the OS directive and GPU vendor counts in each shared source. Remove allowances as uses disappear.
+- OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`.
 - Native helper DLLs (`native/` → `resources/native/`, sharing `native/decoder_abi.h`) and bundled libraries (`resources/tools/`) are loaded lazily at runtime.
 
 ### Dependencies at the engine boundary
@@ -147,7 +147,7 @@ Assign visual styling via `theme::set_role` rather than hardcoding styles or col
 - **Windows High Contrast:** `theme::in_contrast_theme` maps every color to the 8 system contrast colors (`contrast_table`; verified by `Theme.EveryColourHasAContrastThemesColour`) and restores custom looks when disabled.
 - **Custom Windows title bar (`app/title_bar_windows.h`):** Uses `Qt::ExpandedClientAreaHint` while preserving native frame shadow, snap layouts (`HTMAXBUTTON`), and system menu (`Alt+Space`). Handles `WM_NCHITTEST` for all coordinates to avoid Qt 6.12's `QTBUG-152532` double-click bug. Houses `TitleButtons` (progress `RunBadge` + hover `ProgressPanel`, theme menu, update badge); on macOS and in contrast themes, these sit at the right of the tab bar before **Export**.
 - **Windows Text Size scaling:** `theme::apply_text_size()` scales application and per-class Qt fonts to match Windows Accessibility Text Size, and `theme::scaled(n)` scales pixel sizes ≥3 px (keeping 1–2 px borders crisp).
-- **Screen readers:** Every interactive control must have an accessible name and role (`set_accessible_role` for custom-painted widgets, checked by `Appearance.EveryControlInModernHasANameAndARole`).
+- **Screen readers:** Every interactive control must have an accessible name and role (`set_accessible_role` for custom-painted widgets, checked by `Appearance.ControlsHaveAccessibleNamesAndRolesOnEveryTab`).
 - **UI checklist:** Use existing roles (or add stylesheet rules first—checked by `vml_appearance_tests`), build containers with `theme::container`, never hardcode colors, and verify both light and dark themes (`VML_UI_SNAPSHOTS`).
 
 ### Buttons that open a panel
@@ -196,7 +196,7 @@ All exports follow a two-door architecture (`issue #224`) with unified confirmat
 
 ### Adding an export
 
-- **New data card:** Add a `SaveButton` (snapshotting state on click and writing on the file-writer thread via `QuickSaves::save`) plus `SaveButton::offer_on` Save-as items. Non-exportable lists must be explicitly marked `not_exported` (`EveryCardThatShowsDataHasASaveIcon`).
+- **New data card:** Add a `SaveButton` (snapshotting state on click and writing on the file-writer thread via `QuickSaves::save`) plus `SaveButton::offer_on` Save-as items. Non-exportable lists must be explicitly marked `not_exported` (`Appearance.WindowRolesAndDataCards`).
 - **New data kind or format:** Register in `export_item_keys` / `export_format_keys` (new formats default to ticked only for fresh installs, staying off in existing saved settings until enabled), share one core writer between GUI and CLI, add `vml-cli` support in the same change, document in `docs/RESULTS_JSON.md` and `docs/USER_GUIDE.md`, and update all 20 translation catalogs.
 - Clipboard actions (*Copy as markdown*), diagnostic logs (*Export log*), and *Import run file...* are not exports.
 

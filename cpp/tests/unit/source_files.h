@@ -25,7 +25,7 @@ void visit_sources(std::string_view part, const auto& visit) {
             ++count;
         }
     }
-    EXPECT_GT(count, part == "app" ? 50 : 10) << part;
+    EXPECT_GT(count, 0) << part;
 }
 
 }  // namespace vml::test

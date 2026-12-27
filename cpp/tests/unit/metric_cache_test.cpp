@@ -2902,12 +2902,19 @@ TEST(MetricCache, AvoidRereadingAnAlreadyRecordedStream) {
     StreamsSaved saved;
     const auto first = saved.store("s.mkv", "t1.mkv");
     test::edit_json(first / "identity.json", [](json& identity) {
+        identity["source"]["video"] = "recorded pictures";
         identity["source"]["stream"] = "recorded elsewhere";
         identity["source"]["stream_format"] = stream_fingerprint_format;
     });
+    set_video_fingerprinter([](const fs::path& file, const CancelToken&) -> optional<string> {
+        ADD_FAILURE() << "Decoded an already recorded reference " << file;
+        return nullopt;
+    });
     const auto second = saved.store("s.mkv", "t2.mkv");
     EXPECT_TRUE(saved.record("t2.mkv"));
-    EXPECT_EQ(identity_of(second)["source"]["stream"], "recorded elsewhere");
+    const auto source = identity_of(second).at("source");
+    EXPECT_EQ(source.at("stream"), "recorded elsewhere");
+    EXPECT_EQ(source.at("video"), "recorded pictures");
     EXPECT_EQ(saved.reads["s.mkv"], 0);
     EXPECT_EQ(saved.reads["t2.mkv"], 1);
 }

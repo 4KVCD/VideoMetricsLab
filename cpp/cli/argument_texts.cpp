@@ -515,8 +515,7 @@ options:
   @names:--cpu@                 run every metric without an option of its own on the
                         CPU (CVVDP remains GPU-only)
 )"
-// Split into two string literals because MSVC limits a single literal to 16,380 bytes (C2026);
-// verified by SourceRules.ProjectSources.
+// Split into two string literals because MSVC limits a single literal to 16,380 bytes (C2026).
 R"(  --no-gpu-decode       decode all videos on CPU (including VVC)
   @--gpu-decode@
                         enable GPU decoding with automatic or vendor-specific

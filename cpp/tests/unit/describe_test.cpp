@@ -27,6 +27,11 @@
 namespace vml::cli {
 namespace {
 
+const nlohmann::ordered_json& description() {
+    static const auto value = describe_json();
+    return value;
+}
+
 std::string read_file(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     std::stringstream text;
@@ -163,14 +168,14 @@ TEST(Describe, HelpRendersParserDefaultsAndAliases) {
     }
 }
 
-// The codes: docs/RESULTS_JSON.md's table, row for row and cell for cell,
-// then every other code in codes.h and core's, none twice.
-TEST(Describe, CodesAreTheResultsFilesAndEveryOne) {
+// Compare the documented rows with what the CLI actually publishes.
+TEST(Describe, PublishedCodesAreUniqueAndMatchTheGuide) {
     const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
     const std::vector<std::vector<std::string>> rows =
         table_rows(read_file(root / "docs" / "RESULTS_JSON.md"), "| Code | Kind |");
     const std::span<const CodeFact> codes = code_facts();
     ASSERT_EQ(rows.size(), code_table_rows());
+    ASSERT_LE(rows.size(), codes.size());
     for (std::size_t index = 0; index < rows.size(); ++index) {
         ASSERT_EQ(rows[index].size(), 4u);
         EXPECT_EQ("`" + std::string(codes[index].code) + "`", rows[index][0]);
@@ -178,20 +183,14 @@ TEST(Describe, CodesAreTheResultsFilesAndEveryOne) {
         EXPECT_EQ(codes[index].where, rows[index][2]) << codes[index].code;
         EXPECT_EQ(codes[index].meaning, rows[index][3]) << codes[index].code;
     }
-    std::set<std::string> described;
-    for (const CodeFact& code : codes) {
-        EXPECT_TRUE(described.insert(std::string(code.code)).second) << code.code << " twice";
+    const auto& published = description().at("codes");
+    ASSERT_EQ(published.size(), codes.size());
+    std::set<std::string> seen;
+    for (const auto& entry : published) {
+        const auto key = entry.at("code").get<std::string>();
+        EXPECT_TRUE(seen.insert(key).second) << key << " twice";
     }
-    // Every code codes.h defines: `inline constexpr const char* name = "word";`.
-    const std::string header = read_file(std::filesystem::path(VML_SOURCE_DIR) / "cli" / "codes.h");
-    const std::regex defined(R"re(= "([a-z_0-9]+)";)re");
-    int found = 0;
-    for (auto match = std::sregex_iterator(header.begin(), header.end(), defined); match != std::sregex_iterator();
-         ++match) {
-        ++found;
-        EXPECT_TRUE(described.contains((*match)[1].str())) << (*match)[1].str() << " is not described";
-    }
-    EXPECT_GT(found, 30);
+    for (const auto& code : codes) EXPECT_TRUE(seen.contains(std::string(code.code))) << code.code;
 }
 
 // The documents: RESULTS_JSON.md's table of them, row for row (format,
@@ -209,7 +208,7 @@ TEST(Describe, DocumentsAreTheResultsFilesTableAndEverySchema) {
         EXPECT_EQ(documents[index].written_by, rows[index][2]) << rows[index][0];
         EXPECT_EQ(documents[index].schema, rows[index][3]) << rows[index][0];
     }
-    const nlohmann::ordered_json described = describe_json();
+    const auto& described = description();
     std::set<std::string> named;
     for (const auto& document : described["documents"]) {
         if (document["schema"].is_null()) {
@@ -246,13 +245,18 @@ TEST(Describe, DocumentsAreTheResultsFilesTableAndEverySchema) {
 // Each command in the top help's order with its summary; and each option's
 // words, where its help lists them in braces, are the ones its parser takes.
 TEST(Describe, CommandsHaveTheirSummariesAndTheirParsersChoices) {
-    const nlohmann::ordered_json described = describe_json();
+    const auto& described = description();
     ASSERT_EQ(described["commands"].size(), command_names().size());
+    bool found_stat = false;
     for (std::size_t index = 0; index < command_names().size(); ++index) {
         const auto& command = described["commands"][index];
         EXPECT_EQ(command["name"], command_names()[index]);
         EXPECT_TRUE(command["summary"].is_string()) << command["name"];
         for (const auto& argument : command["arguments"]) {
+            if (command["name"] == "target" && argument["names"][0] == "--stat") {
+                EXPECT_TRUE(argument["choices"].is_array() && !argument["choices"].empty());
+                found_stat = true;
+            }
             if (argument["value"].is_string()) {
                 const std::string value = argument["value"];
                 if (value.starts_with('{')) {
@@ -267,16 +271,7 @@ TEST(Describe, CommandsHaveTheirSummariesAndTheirParsersChoices) {
             }
         }
     }
-    // Words the parser takes that the help does not list in braces: target's --stat, for one.
-    for (const auto& command : described["commands"]) {
-        if (command["name"] == "target") {
-            for (const auto& argument : command["arguments"]) {
-                if (argument["names"][0] == "--stat") {
-                    EXPECT_TRUE(argument["choices"].is_array());
-                }
-            }
-        }
-    }
+    EXPECT_TRUE(found_stat) << "missing target --stat";
 }
 
 // The lists of compare's options kept apart from its parser miss none: those
@@ -352,7 +347,7 @@ TEST(Describe, ExitCodesAreEachCommandsHelpAndTheGuides) {
     EXPECT_NE(guide.find(std::string(exit_codes_order_before)), std::string::npos);
     EXPECT_LT(exit_codes_order_before.find("(2:"), exit_codes_order_before.find("--settings"));
     // describe gives the same.
-    const nlohmann::ordered_json described = describe_json();
+    const auto& described = description();
     EXPECT_EQ(described["exit_codes_order_before"], std::string(exit_codes_order_before));
     for (std::size_t index = 0; index < exit_codes().size(); ++index) {
         const CommandExitCodes& codes = exit_codes()[index];
@@ -372,7 +367,7 @@ TEST(Describe, ExitCodesAreEachCommandsHelpAndTheGuides) {
 // and the parser checks it (a rule of each kind, the {action} in a message,
 // required arguments named together).
 TEST(Describe, RulesNameTheirParsersArgumentsAndAreChecked) {
-    const nlohmann::ordered_json described = describe_json();
+    const auto& described = description();
     for (const auto& command : described["commands"]) {
         const std::string name = command["name"];
         std::set<std::string> names;

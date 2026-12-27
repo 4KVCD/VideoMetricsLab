@@ -10,7 +10,6 @@
 
 #include <cstdlib>
 #include <fstream>
-#include <random>
 #include <system_error>
 #include <utility>
 
@@ -47,18 +46,8 @@ void let_be_read(const std::filesystem::path& file, bool read) {
 
 }  // namespace
 
-Folder::Folder()
-    : path_(std::filesystem::temp_directory_path() / ("vml_test_" + std::to_string(std::random_device()()))) {
-    std::filesystem::create_directories(path_);
-}
-
-Folder::~Folder() {
-    std::error_code ignored;
-    std::filesystem::remove_all(path_, ignored);
-}
-
 std::filesystem::path Folder::write(const std::string& name, std::string_view bytes) const {
-    const std::filesystem::path file = path_ / name;
+    const auto file = path() / name;
     std::filesystem::create_directories(file.parent_path());
     std::ofstream(file, std::ios::binary) << bytes;
     return file;
