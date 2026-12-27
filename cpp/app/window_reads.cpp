@@ -14,37 +14,50 @@
 namespace vml::app {
 
 int ReadBatches::start(const QStringList& paths, ReadAnswers answers, std::function<void()> progressed,
-                       Start launch) {
+                       Start launch, std::function<void()> retired_reference) {
     const int id = next_++;
-    Batch state;
-    state.unread.insert(paths.begin(), paths.end());
-    answers.probed = [this, id, progressed, then = std::move(answers.probed)](const Probed& probed) {
+    const bool reference = static_cast<bool>(retired_reference);
+    const auto current = [this, reference, id] { return !reference || reference_ == id; };
+    answers.probed = [this, id, current, progressed, then = std::move(answers.probed)](const Probed& probed) {
         const auto batch = batches_.find(id);
-        if (batch == batches_.end() || batch->second.lane_taken) return;
-        batch->second.unread.erase(probed.path);
+        if (batch == batches_.end() || batch->second.lane_taken || !current()) return;
+        const bool pending = batch->second.unread.erase(probed.path) != 0;
+        if (!pending && reference_ == id) return;
         if (then) then(probed);
         progressed();
     };
-    answers.lane_probed = [this, id, progressed, then = std::move(answers.lane_probed)] {
+    answers.lane_probed = [this, id, current, progressed, then = std::move(answers.lane_probed),
+                           retired = std::move(retired_reference)] {
         const auto batch = batches_.find(id);
-        if (batch == batches_.end() || batch->second.lane_taken) return;
-        batch->second.lane_taken = true;
+        if (batch == batches_.end() || std::exchange(batch->second.lane_taken, true)) return;
         batch->second.unread.clear();
-        if (then) then();
+        if (!current()) retired();
+        else if (then) then();
         progressed();
     };
-    answers.rate_estimated = [this, id, then = std::move(answers.rate_estimated)](const RateEstimated& rate) {
-        if (then && batches_.contains(id)) then(rate);
+    answers.rate_estimated = [this, id, current, then = std::move(answers.rate_estimated)](const RateEstimated& rate) {
+        if (then && current() && batches_.contains(id)) then(rate);
     };
     answers.finished = [this, id, then = std::move(answers.finished)] {
+        if (reference_ == id) reference_.reset();
         if (batches_.erase(id) && then) then();
     };
+    Batch state;
+    state.unread.insert(paths.begin(), paths.end());
+    if (reference) cancel_reference();
     batches_.emplace(id, std::move(state));
+    if (reference) reference_ = id;
     try {
         auto handle = launch(std::move(answers));
-        if (auto batch = batches_.find(id); batch != batches_.end()) batch->second.reads = std::move(handle);
+        // A synchronous callback may already have finished or selected another reference.
+        if (auto batch = batches_.find(id); batch != batches_.end()) {
+            if (current()) batch->second.reads = std::move(handle);
+            else if (handle) handle->cancel();
+        }
     } catch (...) {
         batches_.erase(id);
+        if (!current()) return id;  // A failed, superseded launch cannot reset a newer selection.
+        if (reference) reference_.reset();
         throw;
     }
     return id;
@@ -54,21 +67,33 @@ bool ReadBatches::reading() const {
     return std::ranges::any_of(batches_, [](const auto& item) { return !item.second.lane_taken; });
 }
 
-bool ReadBatches::reading(std::optional<int> id) const {
-    const auto batch = id ? batches_.find(*id) : batches_.end();
-    return batch != batches_.end() && !batch->second.lane_taken;
+QString ReadBatches::pending_reference() const {
+    if (!reference_) return {};
+    const auto& unread = batches_.at(*reference_).unread;
+    return unread.empty() ? QString() : *unread.begin();
+}
+
+bool ReadBatches::awaiting_reference() const {
+    return reference_ && !batches_.at(*reference_).lane_taken;
 }
 
 bool ReadBatches::pending(const QString& path) const {
     return std::ranges::any_of(batches_, [&](const auto& item) { return item.second.unread.contains(path); });
 }
 
-void ReadBatches::cancel(std::optional<int> id) {
-    const auto batch = id ? batches_.find(*id) : batches_.end();
-    if (batch != batches_.end() && batch->second.reads) batch->second.reads->cancel();
+void ReadBatches::cancel_reference() {
+    // Invalidate before cancellation. Keep the batch until its final callback, even during close.
+    const auto old = std::exchange(reference_, std::nullopt);
+    if (!old) return;
+    const auto batch = batches_.find(*old);
+    if (batch != batches_.end()) {
+        batch->second.unread.clear();
+        if (batch->second.reads) batch->second.reads->cancel();
+    }
 }
 
 void ReadBatches::cancel_all() {
+    reference_.reset();
     for (auto& [id, batch] : batches_) if (batch.reads) batch.reads->cancel();
 }
 

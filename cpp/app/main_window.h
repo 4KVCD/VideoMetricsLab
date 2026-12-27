@@ -3,8 +3,6 @@
 // and result tabs (ResultTabs). Implementation is split across main_window*.cpp.
 #pragma once
 
-#include "reference_reads.h"
-
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
@@ -301,8 +299,8 @@ private:
     bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
-    bool reading_reference() const { return reference_reads_.reading(); }
-    bool awaiting_reference() const { return reference_reads_.awaiting(read_batches_); }
+    bool reading_reference() const { return !read_batches_.pending_reference().isEmpty(); }
+    bool awaiting_reference() const { return read_batches_.awaiting_reference(); }
     void on_source_probed(const std::filesystem::path& path, const Probed& probed);
     void forget_recalculations_unless(const std::filesystem::path& reference);
     enum class ReferenceFrom { its_read, run_file, start_over };
@@ -334,11 +332,10 @@ private:
     void set_resample_row_info(int row, const ResampleTarget& target);
     ReadRules read_rules(StreamScan scan) const;
     void start_media_probe(const std::vector<std::filesystem::path>& paths);
-    int start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers);
+    void start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers,
+                    std::function<void()> retired_reference = {});
     std::function<void()> read_progress();
     bool reading_videos() const;
-    bool reading_videos(std::optional<int> batch) const;
-    void cancel_read(std::optional<int> batch);
     void stop_background_reads();
     void on_probed(const Probed& probed);
     void on_lane_probed();
@@ -581,7 +578,6 @@ private:
     // Active video probe batches; once `lane_taken` is true, only non-blocking bitrate sampling remains.
     ReadBatches read_batches_;
     std::vector<std::filesystem::path> probed_lookups_;
-    ReferenceReads reference_reads_;
     // Deferred comparison-list state waiting for probes to finish before adding variants (add_listed_variants).
     struct OpeningList {
         ComparisonList list;

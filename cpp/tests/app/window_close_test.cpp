@@ -124,10 +124,14 @@ protected:
         window_->settings_.remember_videos = true;
     }
     static void store_with_reference_read(const char* path) {
-        const auto stop = [](std::optional<int>) {};
-        window_->reference_reads_.replace(path, [](ReadAnswers) { return 1; }, stop, {}, {});
+        ReadAnswers pending;
+        window_->read_batches_.start({QString::fromUtf8(path)}, {}, window_->read_progress(), [&](ReadAnswers replies) {
+            pending = std::move(replies);
+            return nullptr;
+        }, [] {});
         window_->remembered_->store();
-        window_->reference_reads_.cancel(stop);
+        window_->read_batches_.cancel_reference();
+        pending.finished();
     }
     static void close_while_looked_for() {
         window_->remembered_->restoring_ = true;  // as restore leaves it until its thread answers

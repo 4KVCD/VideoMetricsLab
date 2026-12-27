@@ -63,12 +63,16 @@ std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& r
 class ReadBatches {
 public:
     using Start = std::function<std::shared_ptr<VideoReads>(ReadAnswers)>;
-    int start(const QStringList& paths, ReadAnswers answers, std::function<void()> progressed, Start launch);
+    // A reference read replaces its predecessor. Its retired lane still reports completion
+    // to the window, but cannot publish video metadata or update the new selection.
+    int start(const QStringList& paths, ReadAnswers answers, std::function<void()> progressed, Start launch,
+              std::function<void()> retired_reference = {});
     bool empty() const { return batches_.empty(); }
     bool reading() const;
-    bool reading(std::optional<int> id) const;
+    QString pending_reference() const;
+    bool awaiting_reference() const;
     bool pending(const QString& path) const;
-    void cancel(std::optional<int> id);
+    void cancel_reference();
     void cancel_all();
 
 private:
@@ -80,6 +84,7 @@ private:
         std::set<QString> unread;
     };
     std::map<int, Batch> batches_;
+    std::optional<int> reference_;
     int next_ = 0;
 };
 

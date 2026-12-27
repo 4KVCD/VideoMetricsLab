@@ -223,8 +223,8 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .rows = rows_,
         .reference_text =
             [this] {
-                return reading_reference() ? platform::path_text(reference_reads_.pending_path())
-                                           : shown_source_path().toStdString();
+                const auto pending = read_batches_.pending_reference();
+                return (pending.isEmpty() ? shown_source_path() : pending).toStdString();
             },
         .reference_reading = [this] { return reading_reference(); },
         .run_active = [this] { return run_active_; },

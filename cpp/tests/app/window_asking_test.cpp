@@ -160,23 +160,30 @@ protected:
         reference_read(start_reading_reference(path), path);
     }
     // A reference's read, its answers the test's: begun (which one it is), and ended.
-    static void end_other_reads() { window_->read_batches_.batches_.clear(); }
+    static void end_other_reads() {
+        // Leave the test's pending reference (no worker) alive to deliver its real callbacks.
+        std::erase_if(window_->read_batches_.batches_, [](const auto& item) { return item.second.reads != nullptr; });
+    }
     static QString status() { return window_->status_label_->full_text(); }
     static ReadAnswers start_reading_reference(const std::filesystem::path& path) {
         ReadAnswers callbacks;
-        window_->reference_reads_.replace(path, [&](ReadAnswers answers) {
-            callbacks = std::move(answers);
-            return 0;
-        }, [](std::optional<int>) {},
-        {.probed = [path](const Probed& probed) { window_->on_source_probed(path, probed); },
-         .lane_probed = [] { window_->on_source_lane_probed(); }},
-        [] { window_->on_lane_probed(); });
+        window_->read_batches_.start(
+            {QString::fromStdString(path.string())},
+            {.probed = [path](const Probed& probed) { window_->on_source_probed(path, probed); },
+             .lane_probed = [] { window_->on_source_lane_probed(); }},
+            window_->read_progress(),
+            [&](ReadAnswers answers) {
+                callbacks = std::move(answers);
+                return nullptr;
+            },
+            [] { window_->on_lane_probed(); });
         window_->show_reading("Reading reference video...");
         return callbacks;
     }
     static void reference_read(const ReadAnswers& reading, const std::filesystem::path& path) {
         reading.probed(Probed{QString::fromStdString(path.string()), video(path), {}});
         reading.lane_probed();
+        reading.finished();
         settle();
     }
     static void start_run() {
@@ -345,55 +352,81 @@ TEST(ReadBatches, RefusedBatchRollsBackAndFinishedCallbacksAreRetired) {
     EXPECT_EQ(progressed, 0);
 }
 
-TEST(ReferenceReads, SynchronousCompletionRetiresTicketsAndRejectedLaunchCannotPublish) {
-    ReferenceReads reads;
+TEST(ReadBatches, SynchronousReferenceCompletionAndRejectedLaunchCannotPublish) {
+    ReadBatches reads;
     int callbacks = 0;
-    const auto unexpected = [&](auto) { ++callbacks; };
+    const auto unexpected = [&](const auto&) { ++callbacks; };
     const ReadAnswers handlers{.probed = unexpected, .rate_estimated = unexpected};
     ReadAnswers late;
-    reads.replace("video", [&](ReadAnswers a) {
+    reads.start({"video"}, handlers, [] {}, [&](ReadAnswers a) {
         late = a;
         a.finished();
-        return 11;
-    }, unexpected, handlers, {});
-    late.probed({});
+        return nullptr;
+    }, [] {});
+    late.probed({"video", {}, {}});
     late.rate_estimated({});
-    EXPECT_FALSE(reads.reading());
-    EXPECT_THROW(reads.replace("video", [&](ReadAnswers a) -> int {
+    EXPECT_TRUE(reads.empty());
+    EXPECT_THROW(reads.start({"video"}, handlers, [] {}, [&](ReadAnswers a) -> std::shared_ptr<VideoReads> {
         late = std::move(a);
         throw std::runtime_error("no worker");
-    }, unexpected, handlers, {}), std::runtime_error);
-    late.probed({});
+    }, [] {}), std::runtime_error);
+    late.probed({"video", {}, {}});
     late.rate_estimated({});
-    EXPECT_FALSE(reads.reading());
+    EXPECT_TRUE(reads.empty());
+    EXPECT_TRUE(reads.pending_reference().isEmpty());
     EXPECT_EQ(callbacks, 0);
+
+    // The old exception must not reach MainWindow's failure handler after a new selection.
+    reads.start({"old"}, handlers, [] {}, [&](ReadAnswers) -> std::shared_ptr<VideoReads> {
+        reads.start({"new"}, handlers, [] {}, [&](ReadAnswers next) {
+            late = std::move(next);
+            return nullptr;
+        }, [] {});
+        throw std::runtime_error("old worker rejected");
+    }, [] {});
+    EXPECT_EQ(reads.pending_reference(), "new");
+    late.finished();
+    EXPECT_TRUE(reads.empty());
 }
 
-TEST(ReferenceReads, LateResultsCannotClaimAReselectedPath) {
-    ReferenceReads reads;
+TEST(ReadBatches, SamePathReselectedDuringLaunchRetainsOnlyTheCurrentReader) {
+    ReadBatches reads;
     ReadAnswers old, current;
     int pictures = 0, rates = 0, retired = 0, finished = 0;
     const ReadAnswers handlers{.probed = [&](const Probed&) { ++pictures; },
                                .lane_probed = [&] { ++finished; },
                                .rate_estimated = [&](const RateEstimated&) { ++rates; }};
-    const auto stop = [&](std::optional<int> batch) {
-        EXPECT_EQ(batch, 7);
-        old.probed({});
-        old.lane_probed();
-    };
-    reads.replace("a", [&](ReadAnswers a) { old = std::move(a); return 7; }, stop, handlers, [&] { ++retired; });
-    reads.replace("a", [&](ReadAnswers a) { current = std::move(a); return 8; }, stop, handlers, [&] { ++retired; });
+    const auto stale = [&] { ++retired; };
+    reads.start({"a"}, handlers, [] {}, [&](ReadAnswers a) {
+        old = std::move(a);
+        reads.start({"a"}, handlers, [] {}, [&](ReadAnswers b) {
+            current = std::move(b);
+            return nullptr;
+        }, stale);
+        return nullptr;
+    }, stale);
+    old.probed({"a", {}, {}});
+    old.lane_probed();
+    old.lane_probed();
     old.rate_estimated({});
-    EXPECT_TRUE(reads.reading());
-    current.probed({});
+    old.finished();
+    EXPECT_EQ(reads.pending_reference(), "a");
+    current.probed({"a", {}, {}});
+    current.probed({"a", {}, {}});
+    EXPECT_TRUE(reads.pending_reference().isEmpty());
+    EXPECT_TRUE(reads.awaiting_reference());
     current.lane_probed();
+    EXPECT_FALSE(reads.awaiting_reference());
+    EXPECT_FALSE(reads.empty());
     current.rate_estimated({});
     current.lane_probed();
+    current.finished();
+    current.rate_estimated({});
+    EXPECT_TRUE(reads.empty());
     EXPECT_EQ(pictures, 1);
     EXPECT_EQ(rates, 1);
     EXPECT_EQ(retired, 1);
     EXPECT_EQ(finished, 1);
-    EXPECT_FALSE(reads.reading());
 }
 
 TEST_F(WindowAskingTest, VideoCompareFollowsTheListHoweverItChanges) {

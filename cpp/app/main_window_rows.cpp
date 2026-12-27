@@ -332,10 +332,12 @@ ReadRules MainWindow::read_rules(StreamScan scan) const {
     return rules;
 }
 
-int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers) {
-    return read_batches_.start(paths, std::move(answers), read_progress(), [&](ReadAnswers callbacks) {
+void MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers,
+                            std::function<void()> retired_reference) {
+    const auto launch = [&](ReadAnswers callbacks) {
         return read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(), std::move(callbacks));
-    });
+    };
+    read_batches_.start(paths, std::move(answers), read_progress(), launch, std::move(retired_reference));
 }
 
 std::function<void()> MainWindow::read_progress() {
@@ -346,8 +348,6 @@ std::function<void()> MainWindow::read_progress() {
 }
 
 bool MainWindow::reading_videos() const { return read_batches_.reading(); }
-bool MainWindow::reading_videos(std::optional<int> batch) const { return read_batches_.reading(batch); }
-void MainWindow::cancel_read(std::optional<int> batch) { read_batches_.cancel(batch); }
 
 void MainWindow::stop_background_reads() {
     read_batches_.cancel_all();

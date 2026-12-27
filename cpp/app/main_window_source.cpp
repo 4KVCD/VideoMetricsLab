@@ -46,14 +46,11 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
     try {
-        reference_reads_.replace(
-            path,
-            [&](ReadAnswers answers) { return start_read({text_of(path)}, StreamScan::every_codec, std::move(answers)); },
-            [this](std::optional<int> batch) { cancel_read(batch); },
-            {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
-             .lane_probed = [this] { on_source_lane_probed(); },
-             .rate_estimated = [this](const RateEstimated& rate) { on_rate_estimated(rate); }},
-            [this] { on_lane_probed(); });
+        start_read({text_of(path)}, StreamScan::every_codec,
+                   {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
+                    .lane_probed = [this] { on_source_lane_probed(); },
+                    .rate_estimated = [this](const RateEstimated& rate) { on_rate_estimated(rate); }},
+                   [this] { on_lane_probed(); });
     } catch (const std::exception& error) {
         // No worker will send the normal failure or lane completion.
         end_reading();
@@ -63,7 +60,7 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
 
 void MainWindow::stop_reading_reference() {
     waits_->drop();
-    reference_reads_.cancel([this](std::optional<int> batch) { cancel_read(batch); });
+    read_batches_.cancel_reference();
 }
 
 void MainWindow::drop_opening_list_unless(const std::filesystem::path& reference) {
@@ -95,7 +92,8 @@ bool MainWindow::on_source_path_entered(bool asked) {
         source_edit_->setText(shown);
         return true;
     }
-    if (reading_reference() && same_path(path_of(text), reference_reads_.pending_path())) {
+    const auto pending = read_batches_.pending_reference();
+    if (!pending.isEmpty() && same_path(path_of(text), path_of(pending))) {
         return true;  // Already probing (editingFinished fires on both Enter and focus-out).
     }
     const std::filesystem::path path = path_of(text);

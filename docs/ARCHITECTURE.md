@@ -118,7 +118,7 @@ User data lives in `~/.videometricslab/` (or `VML_HOME`). Backward compatibility
 
 ---
 
-The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. `ReferenceReads` retires the previous ticket before cancellation and checks each completion against the current ticket even when the selected path has not changed. The FFmpeg playback timeline takes monotonic time as an input so pause, reverse seeks, starvation and end of input can be replayed without a timer or GPU.
+The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. It retires the reference batch before cancellation and checks each callback against the current batch ID even when the same path is selected twice. The FFmpeg playback timeline takes monotonic time as an input so pause, reverse seeks, starvation and end of input can be replayed without a timer or GPU.
 
 ## The window's interface
 
