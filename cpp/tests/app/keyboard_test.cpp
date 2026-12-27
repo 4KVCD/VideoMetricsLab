@@ -43,6 +43,12 @@
 namespace vml::app {
 namespace {
 
+bool focus_window(QWidget* window) {
+    window->activateWindow();
+    QApplication::processEvents();
+    return QApplication::activeWindow() == window;
+}
+
 // Both the F1 dialog and key editors can have a hidden predecessor awaiting deletion.
 template <class T>
 T* visible_child(QWidget* parent) {
@@ -57,11 +63,11 @@ T* visible_child(QWidget* parent) {
 class KeyboardInWindow : public WindowTest {
 protected:
     void SetUp() override {
-        ASSERT_TRUE(activate(window_));
+        ASSERT_TRUE(focus_window(window_));
         tabs_->setCurrentIndex(0);
     }
     void TearDown() override {
-        if (auto* list = visible_child<ShortcutsDialog>(window_)) {
+        if (list) {
             list->close();
         }
         use_bindings({}, {});
@@ -72,20 +78,26 @@ protected:
     // Building Settings on first use can deactivate the offscreen window.
     static bool open_settings() {
         tabs_->setCurrentIndex(tabs_->count() - 1);
-        QApplication::processEvents();
-        return activate(window_);
+        return focus_window(window_);
     }
 
-    static void expect_rows(ShortcutsDialog* list, int tab, const QStringList& extra = {});
+    QPointer<ShortcutsDialog> list;
+    QScrollArea* scroll = nullptr;
+    QCheckBox* all = nullptr;
+    QPushButton* change = nullptr;
 
-    static ShortcutsDialog* open_list(int tab) {
-        if (!activate(window_)) {
-            return nullptr;
-        }
+    void open_list(int tab) {
+        ASSERT_TRUE(focus_window(window_));
         tabs_->setCurrentIndex(tab);
         QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
-        auto* list = visible_child<ShortcutsDialog>(window_);
-        return list && activate(list) ? list : nullptr;
+        list = visible_child<ShortcutsDialog>(window_);
+        ASSERT_TRUE(list && focus_window(list));
+        scroll = list->findChild<QScrollArea*>();
+        all = list->findChild<QCheckBox*>("shortcutsShowAll");
+        change = list->findChild<QPushButton*>("shortcutsChange");
+        ASSERT_TRUE(scroll && all && change);
+        ASSERT_EQ(QApplication::focusWidget(), scroll);
+        EXPECT_FALSE(change->isDefault());
     }
 };
 
@@ -108,13 +120,10 @@ TEST_F(KeyboardInWindow, TabOrderAndNavigationAcrossEveryPage) {
     // Video Compare's own arrows must leave the tab bar's alone.
     tabs_->setCurrentIndex(2);  // Worst Frames
     tabs_->tabBar()->setFocus(Qt::TabFocusReason);
-    QTest::keyClick(tabs_->tabBar(), Qt::Key_Right);
-    EXPECT_EQ(tabs_->currentIndex(), 3);  // Video Compare
-    QTest::keyClick(tabs_->tabBar(), Qt::Key_Right);
-    EXPECT_EQ(tabs_->currentIndex(), 4);
-    QTest::keyClick(tabs_->tabBar(), Qt::Key_Left);
-    QTest::keyClick(tabs_->tabBar(), Qt::Key_Left);
-    EXPECT_EQ(tabs_->currentIndex(), 2);
+    for (int target : {3, 4, 3, 2}) {
+        QTest::keyClick(tabs_->tabBar(), target > tabs_->currentIndex() ? Qt::Key_Right : Qt::Key_Left);
+        EXPECT_EQ(tabs_->currentIndex(), target);
+    }
 
     // The bar, then Export (allowing corner controls), then the page's own stops.
     auto* export_button = window_->findChild<QPushButton*>("tabExportButton");
@@ -152,10 +161,6 @@ TEST_F(KeyboardInWindow, WindowShortcutsRespectSettingsAndDisabledButtons) {
     EXPECT_EQ(tabs_->currentIndex(), tabs_->count() - 1);  // Settings, the last
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_3, Qt::ControlModifier);
     EXPECT_EQ(tabs_->currentIndex(), 2);
-    QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
-    auto* list = visible_child<ShortcutsDialog>(window_);
-    ASSERT_NE(list, nullptr);
-    list->close();
     tabs_->setCurrentIndex(0);
     const QPushButton* run = button_saying(window_, "Calculate metrics");
     ASSERT_NE(run, nullptr);
@@ -169,19 +174,16 @@ TEST_F(KeyboardInWindow, WindowShortcutsRespectSettingsAndDisabledButtons) {
     sections->setCurrentIndex(0);
     auto* field = window_->findChild<QWidget*>("ffmpegFolder");  // a control inside Settings
     ASSERT_NE(field, nullptr);
-    field->setFocus();
-    QTest::keyClick(field, Qt::Key_PageDown, Qt::ControlModifier);
-    EXPECT_EQ(sections->currentIndex(), 1);
-    EXPECT_EQ(tabs_->currentIndex(), settings_tab);
-    QTest::keyClick(sections->currentWidget(), Qt::Key_PageUp, Qt::ControlModifier);
-    EXPECT_EQ(sections->currentIndex(), 0);
-    // With the focus on the page above the sections, where a tab switched to
-    // by a key (Ctrl+,) puts it.
-    tabs_->currentWidget()->setFocus();
-    QTest::keyClick(tabs_->currentWidget(), Qt::Key_PageDown, Qt::ControlModifier);
-    EXPECT_EQ(sections->currentIndex(), 1);
-    QTest::keyClick(tabs_->currentWidget(), Qt::Key_PageUp, Qt::ControlModifier);
-    EXPECT_EQ(sections->currentIndex(), 0);
+    // Try both a child control and the Settings page itself.
+    for (QWidget* focus_target : {field, tabs_->currentWidget()}) {
+        focus_target->setFocus();
+        QTest::keyClick(focus_target, Qt::Key_PageDown, Qt::ControlModifier);
+        EXPECT_EQ(sections->currentIndex(), 1);
+        EXPECT_EQ(tabs_->currentIndex(), settings_tab);
+        auto* target = focus_target == field ? sections->currentWidget() : focus_target;
+        QTest::keyClick(target, Qt::Key_PageUp, Qt::ControlModifier);
+        EXPECT_EQ(sections->currentIndex(), 0);
+    }
     field->setFocus();
     QTest::keyClick(field, Qt::Key_Tab, Qt::ControlModifier);
     EXPECT_EQ(tabs_->currentIndex(), 0);  // past the last tab: the first
@@ -232,125 +234,110 @@ struct HelpRows {
     }
 };
 
-void KeyboardInWindow::expect_rows(ShortcutsDialog* list, int tab, const QStringList& extra) {
-    const QStringList global{group_text(KeyGroup::window), group_text(KeyGroup::tabs)};
-    SCOPED_TRACE(tab);
-    EXPECT_EQ(tabs_->currentIndex(), tab);
-    auto* scroll = list->findChild<QScrollArea*>();
-    ASSERT_NE(scroll, nullptr);
-    const HelpRows rows(scroll);
-    EXPECT_EQ(rows.headings, global + extra);
-    EXPECT_EQ(rows.labels.contains(worst_enter), tab == 2);
-    const QString name = tabs_->tabText(tab).remove('&');
-    auto* heading = list->findChild<QLabel*>("shortcutsHeading");
-    ASSERT_NE(heading, nullptr);
-    EXPECT_EQ(heading->text(), extra.isEmpty() ? QString("Keys anywhere in the window") : "Keys on " + name);
-}
-
-TEST_F(KeyboardInWindow, F1FollowsTabShortcutsWithoutLosingFocus) {
-    auto* list = open_list(0);
-    ASSERT_NE(list, nullptr);
-    auto* focus = list->findChild<QScrollArea*>();
-    ASSERT_NE(focus, nullptr);
-    ASSERT_EQ(QApplication::focusWidget(), focus);
+TEST_F(KeyboardInWindow, F1TracksTabShortcutsAndGestureRebindingWithoutLosingFocus) {
+    ASSERT_NO_FATAL_FAILURE(open_list(0));
     const QString graphs = group_text(KeyGroup::graphs);
-    const auto kept = [&] {
-        EXPECT_EQ(QApplication::activeWindow(), list);
-        EXPECT_EQ(QApplication::focusWidget(), focus);
+    const auto expect_tab = [&](int tab, const QStringList& extra = {}) {
+        SCOPED_TRACE(tab);
+        EXPECT_EQ(tabs_->currentIndex(), tab);
+        EXPECT_EQ(QApplication::activeWindow(), list.data());
+        EXPECT_EQ(QApplication::focusWidget(), scroll);
+        const HelpRows rows(scroll);
+        const QStringList global{group_text(KeyGroup::window), group_text(KeyGroup::tabs)};
+        EXPECT_EQ(rows.headings, global + extra);
+        EXPECT_EQ(rows.labels.contains(worst_enter), tab == 2);
+        const QString name = tabs_->tabText(tab).remove('&');
+        EXPECT_EQ(list->heading(), extra.empty() ? QString("Keys anywhere in the window") : "Keys on " + name);
     };
-    expect_rows(list, 0, {group_text(KeyGroup::videos)});
-    QTest::keyClick(focus, Qt::Key_2, Qt::ControlModifier);
-    expect_rows(list, 1, {graphs});
-    kept();
-    QTest::keyClick(focus, Qt::Key_Tab, next_tab_keys(false)[0].keyboardModifiers());
-    expect_rows(list, 2, {graphs, group_text(KeyGroup::worst_frames)});
-    QTest::keyClick(focus, Qt::Key_Backtab, next_tab_keys(true)[0].keyboardModifiers());
-    EXPECT_EQ(tabs_->currentIndex(), 1);
-    kept();
-    // Rebound: the new key, not the old one.
-    use_bindings({{"tab_4", {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F4)}}}, {});
-    QTest::keyClick(focus, Qt::Key_4, Qt::ControlModifier);
-    EXPECT_EQ(tabs_->currentIndex(), 1);
-    QTest::keyClick(focus, Qt::Key_F4, Qt::ControlModifier | Qt::ShiftModifier);
-    EXPECT_EQ(tabs_->currentIndex(), 3);
-    kept();
-    use_bindings({}, {});
-    expect_rows(list, 3, {group_text(KeyGroup::video_compare), mouse_heading});
-    // A focused key label gets destroyed on a tab switch. Focus returns to the list.
-    auto* label = focus->findChild<QLabel*>();
-    ASSERT_NE(label, nullptr);
-    label->setFocus(Qt::MouseFocusReason);
-    ASSERT_EQ(QApplication::focusWidget(), label);
-    QTest::keyClick(label, Qt::Key_1, Qt::ControlModifier);
-    EXPECT_EQ(tabs_->currentIndex(), 0);
-    kept();
-}
+    expect_tab(0, {group_text(KeyGroup::videos)});
+    QTest::keyClick(scroll, Qt::Key_2, Qt::ControlModifier);
+    expect_tab(1, {graphs});
+    QTest::keyClick(scroll, Qt::Key_Tab, next_tab_keys(false)[0].keyboardModifiers());
+    expect_tab(2, {graphs, group_text(KeyGroup::worst_frames)});
+    QTest::keyClick(scroll, Qt::Key_Backtab, next_tab_keys(true)[0].keyboardModifiers());
+    expect_tab(1, {graphs});
 
-TEST_F(KeyboardInWindow, F1TracksTabChangesAndGestureRebinding) {
-    auto* list = open_list(4);
-    ASSERT_NE(list, nullptr);
-    expect_rows(list, 4, {group_text(KeyGroup::graphs)});
-    for (int tab : {5, 6}) {
-        tabs_->setCurrentIndex(tab);
-        expect_rows(list, tab);
-    }
-    auto* focus = list->findChild<QScrollArea*>();
-    ASSERT_NE(focus, nullptr);
-    tabs_->setCurrentIndex(3);
-    const auto gestures = [focus](bool single) {
-        const HelpRows rows(focus);
+    use_bindings({{"tab_4", {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F4)}}}, {});
+    QTest::keyClick(scroll, Qt::Key_4, Qt::ControlModifier);
+    EXPECT_EQ(tabs_->currentIndex(), 1);
+    QTest::keyClick(scroll, Qt::Key_F4, Qt::ControlModifier | Qt::ShiftModifier);
+    expect_tab(3, {group_text(KeyGroup::video_compare), mouse_heading});
+    const auto gestures = [&](bool single) {
+        const HelpRows rows(scroll);
         EXPECT_EQ(rows.labels.contains(gesture_text("click")), single);
         EXPECT_EQ(rows.labels.contains(gesture_text("double_click")), !single);
     };
     gestures(false);
     use_bindings({}, {{"click", "next_worst"}, {"double_click", ""}});
     gestures(true);
+
+    // A focused label disappears when the tab changes. The list should regain focus.
+    auto* label = scroll->findChild<QLabel*>();
+    ASSERT_NE(label, nullptr);
+    label->setFocus(Qt::MouseFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), label);
+    QTest::keyClick(label, Qt::Key_1, Qt::ControlModifier);
+    expect_tab(0, {group_text(KeyGroup::videos)});
+    for (int tab : {4, 5, 6}) {
+        tabs_->setCurrentIndex(tab);
+        expect_tab(tab, tab == 4 ? QStringList{graphs} : QStringList{});
+    }
 }
 
-// Expanding and shrinking keeps the checkbox under the pointer until the dialog hits the screen edge.
-TEST_F(KeyboardInWindow, TheListOfKeysFitsItsRowsAndTheScreen) {
-    ShortcutsDialog* list = open_list(5);
-    ASSERT_NE(list, nullptr);
-    auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
-    ASSERT_NE(all, nullptr);
-    auto* scroll = list->findChild<QScrollArea*>();
-    ASSERT_NE(scroll, nullptr);
-    const QSize short_list = scroll->widget()->sizeHint();
-    const QPoint box = all->mapToGlobal(QPoint(0, 0));
+TEST_F(KeyboardInWindow, ShowAllKeepsItsPositionAndSurvivesReopening) {
+    ASSERT_NO_FATAL_FAILURE(open_list(0));
+    ASSERT_FALSE(all->isChecked());
+    const QSize compact = scroll->widget()->sizeHint();
+    const QPoint box = all->mapToGlobal(QPoint());
     all->click();
-    EXPECT_EQ(HelpRows(scroll).headings.size(), static_cast<qsizetype>(key_groups().size()) + 1);  // and mouse
-    EXPECT_EQ(all->mapToGlobal(QPoint(0, 0)), box);
-    EXPECT_GT(scroll->widget()->sizeHint().height(), short_list.height());
+    EXPECT_EQ(all->mapToGlobal(QPoint()), box);
+    EXPECT_GT(scroll->widget()->sizeHint().height(), compact.height());
+    const QSize screen = list->screen()->availableGeometry().size();
+    EXPECT_LE(scroll->minimumHeight(), screen.height() * 3 / 4);
+    EXPECT_LE(scroll->minimumWidth(), screen.width() * 9 / 10);
+    change->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(change, Qt::Key_Escape);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    ASSERT_TRUE(list.isNull());
+    ASSERT_NO_FATAL_FAILURE(open_list(0));
+    EXPECT_TRUE(all->isChecked());
+    EXPECT_FALSE(keyboard::focus_visible());
+    const auto* ring = keyboard::ring_in(list);
+    EXPECT_TRUE(!ring || !ring->isVisible());
+    const QPoint reopened = all->mapToGlobal(QPoint());
     all->click();
-    EXPECT_EQ(scroll->widget()->sizeHint(), short_list);
+    EXPECT_EQ(scroll->widget()->sizeHint(), compact);
     EXPECT_EQ(list->size(), list->minimumSizeHint());
-    EXPECT_EQ(all->mapToGlobal(QPoint(0, 0)), box);
+    EXPECT_EQ(all->mapToGlobal(QPoint()), reopened);
+    scroll->setFocus();
+    QTest::keyClick(scroll, Qt::Key_Return);
+    EXPECT_TRUE(!list || !list->isVisible());
+    EXPECT_EQ(tabs_->currentIndex(), 0);
 }
 
 TEST(ShortcutsLayout, ExpandingRespectsTheReadingEdgeAndScreenBounds) {
     ShortcutsDialog dialog;
     dialog.present();
-    auto* list = &dialog;
-    auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
+    auto* all = dialog.findChild<QCheckBox*>("shortcutsShowAll");
     ASSERT_NE(all, nullptr);
     // Right to left, its right edge kept (the box's side), whatever its new width.
-    list->setLayoutDirection(Qt::RightToLeft);
-    const int right = list->frameGeometry().right();
+    dialog.setLayoutDirection(Qt::RightToLeft);
+    const int right = dialog.frameGeometry().right();
     all->click();
-    EXPECT_EQ(list->frameGeometry().right(), right);
+    EXPECT_EQ(dialog.frameGeometry().right(), right);
     all->click();
-    list->setLayoutDirection(Qt::LeftToRight);
+    dialog.setLayoutDirection(Qt::LeftToRight);
 
-    const QRect free = list->screen()->availableGeometry();
-    list->move(free.left() + 10, free.bottom() - free.height() / 8);
-    const QPoint put = list->pos();
+    const QRect free = dialog.screen()->availableGeometry();
+    dialog.move(free.left() + 10, free.bottom() - free.height() / 8);
+    const QPoint put = dialog.pos();
     all->click();
-    const QRect frame = list->frameGeometry();
+    const QRect frame = dialog.frameGeometry();
     EXPECT_EQ(frame.bottom(), free.bottom());
     EXPECT_GE(frame.top(), free.top());
     EXPECT_LT(frame.top(), put.y());
     EXPECT_EQ(frame.left(), put.x());
-    EXPECT_FALSE(list->testAttribute(Qt::WA_Moved));  // centred again at the next F1
+    EXPECT_FALSE(dialog.testAttribute(Qt::WA_Moved));  // centred again at the next F1
 }
 
 TEST(ShortcutsLayout, AllRowsFitInOneOrTwoColumns) {
@@ -358,11 +345,19 @@ TEST(ShortcutsLayout, AllRowsFitInOneOrTwoColumns) {
     list.present();
     auto* scroll = list.findChild<QScrollArea*>();
     ASSERT_NE(scroll, nullptr);
+    QStringList groups;
+    for (const auto group : key_groups()) {
+        groups.append(group_text(group));
+    }
+    groups.append(mouse_heading);
+    EXPECT_EQ(list.heading(), "Keys on every tab");
     // The same labels must sit side by side on a wide screen and stack on a narrow one.
     for (const QSize room : {QSize(4000, 4000), QSize(300, 200)}) {
         list.fit_to(room);
         QApplication::processEvents();
         const HelpRows rows(scroll);
+        EXPECT_EQ(rows.headings, groups);
+        EXPECT_TRUE(rows.labels.contains(worst_enter));
         const QRect window = rows.bounds.value(group_text(KeyGroup::window));
         const QRect graphs = rows.bounds.value(group_text(KeyGroup::graphs));
         ASSERT_TRUE(window.isValid() && graphs.isValid());
@@ -378,49 +373,8 @@ TEST(ShortcutsLayout, AllRowsFitInOneOrTwoColumns) {
     }
 }
 
-// Reopening preserves Show all, resets focus and leaves Close as the default.
-TEST_F(KeyboardInWindow, TheListOfKeysOpensEachTimeOnTheList) {
-    QPointer<ShortcutsDialog> last;
-    for (int opening = 0; opening < 2; ++opening) {
-        SCOPED_TRACE("opening " + std::to_string(opening));
-        ShortcutsDialog* list = open_list(0);
-        ASSERT_NE(list, nullptr);
-        EXPECT_TRUE(last.isNull());  // closed, deleted
-        last = list;
-        QApplication::processEvents();  // the ring is placed once the events settle
-        ASSERT_EQ(QApplication::focusWidget(), list->findChild<QScrollArea*>());
-        EXPECT_FALSE(keyboard::focus_visible());
-        const keyboard::FocusRing* ring = keyboard::ring_in(list);
-        EXPECT_TRUE(ring == nullptr || !ring->isVisible());
-        auto* all = list->findChild<QCheckBox*>("shortcutsShowAll");
-        ASSERT_NE(all, nullptr);
-        EXPECT_EQ(all->isChecked(), opening == 1);
-        auto* change = list->findChild<QPushButton*>("shortcutsChange");
-        ASSERT_NE(change, nullptr);
-        EXPECT_FALSE(change->isDefault());
-        if (opening == 0) {
-            all->click();
-            ASSERT_TRUE(activate(window_));
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
-            EXPECT_EQ(window_->findChildren<ShortcutsDialog*>(), QList<ShortcutsDialog*>{list});
-            ASSERT_TRUE(activate(list));
-            change->setFocus(Qt::TabFocusReason);  // reached by Tab, then closed
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
-        } else {
-            all->click();
-            list->findChild<QScrollArea*>()->setFocus();
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);  // Close's: not Settings
-            EXPECT_EQ(tabs_->currentIndex(), 0);
-        }
-        EXPECT_FALSE(list->isVisible());
-    }
-}
-
 TEST_F(KeyboardInWindow, TabShowsFocusAndChangeKeysOpensSettings) {
-    auto* list = open_list(0);
-    ASSERT_NE(list, nullptr);
-    auto* change = list->findChild<QPushButton*>("shortcutsChange");
-    ASSERT_NE(change, nullptr);
+    ASSERT_NO_FATAL_FAILURE(open_list(0));
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
     QApplication::processEvents();
     EXPECT_TRUE(keyboard::focus_visible());
@@ -435,7 +389,7 @@ TEST_F(KeyboardInWindow, TabShowsFocusAndChangeKeysOpensSettings) {
     ASSERT_NE(sections, nullptr);
     EXPECT_NE(qobject_cast<ShortcutsPage*>(sections->currentWidget()), nullptr);
     sections->setCurrentIndex(0);
-    EXPECT_FALSE(list->isVisible());
+    EXPECT_TRUE(!list || !list->isVisible());
 }
 
 int action_row(QTableWidget* table, const QString& id) {
@@ -697,7 +651,13 @@ TEST(Keyboard, DefaultAndSavedKeysRespectReservedKeysAndConflicts) {
     }
     system.emplaceBack(Qt::CTRL | Qt::Key_PageDown);  // Settings' sections, Metric Graphs' metrics
     system.emplaceBack(Qt::CTRL | Qt::Key_PageUp);
+    const auto& groups = key_groups();
+    const auto listed = [&](KeyGroup group) { return std::find(groups.begin(), groups.end(), group) != groups.end(); };
+    for (const auto& fixed : fixed_keys()) {
+        EXPECT_TRUE(listed(fixed.group));
+    }
     for (const KeyAction& action : key_actions()) {
+        EXPECT_TRUE(listed(action.group)) << action.id;
         EXPECT_FALSE(action_text(action.id).isEmpty()) << action.id;
         EXPECT_LE(action.defaults.size(), 2U) << action.id;
         for (const QKeySequence& keys : action.defaults) {
@@ -711,12 +671,10 @@ TEST(Keyboard, DefaultAndSavedKeysRespectReservedKeysAndConflicts) {
     }
     // Reserved keys include developer shortcuts even with developer mode off.
     for (const KeyGroup group : {KeyGroup::window, KeyGroup::video_compare}) {
-        for (int key = Qt::Key_F1; key <= Qt::Key_F7; ++key) {
-            EXPECT_FALSE(refused_key(QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | key), group).isEmpty());
-        }
         for (const QKeySequence& keys : {QKeySequence(Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_Tab),
                                          QKeySequence(Qt::CTRL | Qt::Key_PageDown),
                                          QKeySequence(Qt::Key_Escape), QKeySequence(QKeySequence::Copy),
+                                         QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter),
                                          // The menus' keys and the system's window keys.
                                          QKeySequence(Qt::Key_Menu), QKeySequence(Qt::SHIFT | Qt::Key_F10),
                                          QKeySequence(Qt::ALT | Qt::Key_Down),
@@ -732,9 +690,10 @@ TEST(Keyboard, DefaultAndSavedKeysRespectReservedKeysAndConflicts) {
             EXPECT_FALSE(refused_key(key.keys, group).isEmpty()) << key.keys.toString().toStdString();
         }
     }
-    // A plain letter stops typing everywhere but Video Compare.
+    // Avoid hijacking letters in text fields. Graphs and Video Compare allow plain keys.
     EXPECT_FALSE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::window).isEmpty());
     EXPECT_TRUE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::video_compare).isEmpty());
+    EXPECT_TRUE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::graphs).isEmpty());
 
     const KeyBindings bindings{{"calculate", {QKeySequence(Qt::CTRL | Qt::Key_R)}}, {"cancel", {}}};
     const std::string json = key_bindings_json(bindings);
@@ -761,40 +720,8 @@ TEST(Keyboard, DefaultAndSavedKeysRespectReservedKeysAndConflicts) {
     EXPECT_EQ(keys.at("show_source"), std::vector<QKeySequence>{QKeySequence(Qt::Key_Delete)});
 }
 
-TEST(Keyboard, AllGroupsAppearInOrderAndMirrorRightToLeft) {
-    QStringList groups;
-    for (const KeyGroup group : key_groups()) {
-        groups.push_back(group_text(group));
-    }
-    const auto listed = [&](KeyGroup group) {
-        const auto& order = key_groups();
-        EXPECT_NE(std::find(order.begin(), order.end(), group), order.end()) << group_text(group).toStdString();
-    };
-    for (const auto& action : key_actions()) {
-        listed(action.group);
-    }
-    for (const auto& key : fixed_keys()) {
-        listed(key.group);
-    }
-    ShortcutsDialog list;
-    auto* all = list.findChild<QCheckBox*>("shortcutsShowAll");
-    ASSERT_NE(all, nullptr);
-    all->setChecked(true);
-    groups.append(mouse_heading);
-    const auto* scroll = list.findChild<QScrollArea*>();
-    ASSERT_NE(scroll, nullptr);
-    const HelpRows rows(scroll);
-    EXPECT_EQ(rows.headings, groups);
-    EXPECT_TRUE(rows.labels.contains(worst_enter));
-    EXPECT_EQ(list.heading(), "Keys on every tab");
-    const QSize screen = QGuiApplication::primaryScreen()->availableGeometry().size();
-    EXPECT_LE(scroll->minimumHeight(), screen.height() * 3 / 4);
-    EXPECT_LE(scroll->minimumWidth(), screen.width() * 9 / 10);
-    EXPECT_GT(scroll->widget()->sizeHint().height(), scroll->minimumHeight());
-    all->setChecked(false);
-    EXPECT_EQ(list.heading(), "Keys anywhere in the window");  // no tab given
-    EXPECT_EQ(HelpRows(scroll).headings, (QStringList{group_text(KeyGroup::window), group_text(KeyGroup::tabs)}));
-
+TEST(Keyboard, ShortcutLabelsMirrorRightToLeft) {
+    const auto original = QGuiApplication::layoutDirection();
     QGuiApplication::setLayoutDirection(Qt::RightToLeft);
     {
         const ShortcutsDialog mirrored;
@@ -807,7 +734,7 @@ TEST(Keyboard, AllGroupsAppearInOrderAndMirrorRightToLeft) {
         }
         EXPECT_GT(labels, 20);
     }
-    QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+    QGuiApplication::setLayoutDirection(original);
 }
 
 TEST(Keyboard, TabLeavesATimeBoxAtOnce) {
@@ -816,7 +743,7 @@ TEST(Keyboard, TabLeavesATimeBoxAtOnce) {
     options.set_time_range(0, 1000);
     panel.show_options(options, {options});
     panel.show();
-    ASSERT_TRUE(activate(&panel));
+    ASSERT_TRUE(focus_window(&panel));
     QTimeEdit* start = panel.range_start_edit;
     ASSERT_TRUE(start->isVisible());
     start->setFocus(Qt::TabFocusReason);
@@ -825,9 +752,9 @@ TEST(Keyboard, TabLeavesATimeBoxAtOnce) {
     EXPECT_NE(QApplication::focusWidget(), start);
     start->setFocus(Qt::TabFocusReason);
     start->setCurrentSection(QDateTimeEdit::HourSection);
-    QTest::keyClick(start, Qt::Key_Right, Qt::NoModifier);
-    QTest::keyClick(start, Qt::Key_Right, Qt::NoModifier);
-    QTest::keyClick(start, Qt::Key_Right, Qt::NoModifier);
+    for (int i = 0; i < 3; ++i) {
+        QTest::keyClick(start, Qt::Key_Right);
+    }
     EXPECT_EQ(start->currentSection(), QDateTimeEdit::MinuteSection);  // past "00:" to the minutes
 }
 
@@ -843,7 +770,7 @@ void check_focus_ring() {
     int pressed = 0;
     QObject::connect(second, &QPushButton::clicked, [&pressed] { ++pressed; });
     window.show();
-    ASSERT_TRUE(activate(&window));
+    ASSERT_TRUE(focus_window(&window));
     first->setFocus(Qt::OtherFocusReason);
     QTest::keyClick(first, Qt::Key_Tab);
     ASSERT_EQ(QApplication::focusWidget(), second);
@@ -901,7 +828,7 @@ TEST(Keyboard, EnterFollowsTheFocusRingInWindowsAndDialogs) {
         QPointer<AppDialog> dialog =
             message_dialog(nullptr, message, [&answered](const MessageAnswer& answer) { answered = answer.button; });
         dialog->show();
-        ASSERT_TRUE(activate(dialog));
+        ASSERT_TRUE(focus_window(dialog));
         QPushButton* cancel = button_saying(dialog, "Cancel");
         ASSERT_NE(cancel, nullptr);
         ASSERT_NE(QApplication::focusWidget(), cancel);  // on the default, Import

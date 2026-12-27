@@ -1,58 +1,56 @@
-// Saved Results' "Relocate files..." (relocate_dialog.h): what it says it did.
+// Saved Results distinguishes a file changed since Preview from a newly locked result.
 #include "relocate_dialog.h"
 
+#include <QCoreApplication>
 #include <QLabel>
 #include <QLineEdit>
-#include <QTest>
+#include <QPushButton>
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
-#include <map>
-#include <string>
+#include <vector>
 
 #include "saved_scores.h"
-#include "test_data.h"
-#include "test_scopes.h"
 #include "window_helpers.h"
 
 namespace vml::app {
 namespace {
 
-// Three saved results found at the new folder; by Rewrite paths, one's file
-// was written again and a run has taken another. One is rewritten, and the
-// line says why each of the others was not (both were told as "could not be
-// written (a file in use?)").
 TEST(RelocateDialog, SaysWhyAResultWasLeftAsItIs) {
-    const test::Folder folder;
-    const std::filesystem::path before = folder / "old";
-    const std::filesystem::path after = folder / "new";
-    std::filesystem::create_directories(before);
-    std::map<std::string, std::filesystem::path> saved;
-    for (const char* name : {"moved", "changed", "locked"}) {
-        const std::filesystem::path test = before / (std::string(name) + ".mkv");
-        saved[name] = test::save(folder / "cache",
-                                 test::comparison(before / "r.mkv", test, {test::scores("vmaf", {90.0F})}), name);
-    }
-    std::filesystem::rename(before, after);  // moved, their times kept
+    const test::SavedScores saved;
+    saved.save("old/moved.mkv");
+    saved.save("old/changed.mkv");
+    const auto locked = saved.save("old/locked.mkv");
+    std::filesystem::rename(saved.folder / "old", saved.folder / "new");
 
-    std::filesystem::path taken;  // by a run
-    RelocateDialog dialog(nullptr, folder / "cache", {text_of(before)},
-                          [&taken](const std::filesystem::path& used) { return used == taken; }, {});
-    dialog.findChild<QLineEdit*>("relocateTo")->setText(text_of(after));
+    bool running = false;
+    RelocateDialog dialog(nullptr, saved.cache, {text_of(saved.folder / "old")},
+                          [&](const auto& folder) { return running && folder == locked; }, {});
+    const auto finish = [&] {
+        for (auto* job : dialog.findChildren<QFutureWatcherBase*>()) {
+            job->waitForFinished();
+            QCoreApplication::sendPostedEvents(job);
+        }
+    };
+    auto* to = dialog.findChild<QLineEdit*>("relocateTo");
+    auto* rewrite = dialog.findChild<QPushButton*>("relocateRewrite");
+    auto* status = dialog.findChild<QLabel*>("relocateStatus");
+    ASSERT_TRUE(to && rewrite && status);
+    EXPECT_FALSE(rewrite->isEnabled());
+    to->setText(text_of(saved.folder / "new"));
     dialog.preview();
-    ASSERT_TRUE(QTest::qWaitFor([&dialog] { return dialog.plan().size() == 3; }, 30000));
+    finish();
     ASSERT_EQ(dialog.ticked(), std::vector<bool>(3, true));
-
-    std::ofstream(after / "changed.mkv") << "written again since";
-    taken = saved["locked"];
-    dialog.rewrite();
-    const auto* status = dialog.findChild<QLabel*>("relocateStatus");
-    ASSERT_TRUE(QTest::qWaitFor([&dialog] { return dialog.plan().empty(); }, 30000));
+    saved.folder.write("new/changed.mkv", "different size");
+    running = true;
+    rewrite->click();
+    finish();
     EXPECT_EQ(status->text(), "Rewrote 1 saved result. 1 left alone: a file at the new path changed since the preview. "
                               "1 left alone: a run saves its scores there.");
     EXPECT_EQ(dialog.rewritten(), 1);
+    EXPECT_FALSE(rewrite->isEnabled());
+    EXPECT_TRUE(dialog.plan().empty());
 }
 
 }  // namespace

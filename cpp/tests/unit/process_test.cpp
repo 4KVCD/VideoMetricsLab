@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
-#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -43,30 +42,18 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// A program's arguments arrive as they were given, whatever they hold
-// (spaces, quotes, backslashes, nothing), and its output, error output and
-// exit code come back.
-TEST(Process, RunsAProgramAndReturnsWhatItWrote) {
-    const std::vector<std::string> arguments{
-        "plain", "with space", "say \"hi\"", R"(C:\folder\)", R"(back\\"slash)", "", "ünïcödé ∞"};
-    std::vector<std::string> command{VML_TEST_CHILD, "echo"};
-    command.insert(command.end(), arguments.begin(), arguments.end());
-
-    const ProcessOutput output = run_program(command, 30s);
-
+TEST(Process, PreservesArgumentsAndSeparatesOutputFromErrors) {
+    const std::vector<std::string> command{VML_TEST_CHILD, "echo", "plain", "with space", "say \"hi\"",
+                                           R"(C:\folder\)", R"(back\\"slash)", "", "ünïcödé ∞"};
+    const auto output = run_program(command, 30s);
     std::string expected;
-    for (const std::string& argument : arguments) {
-        expected += argument + "\n";  // read back as lines, the CR LF dropped
-    }
+    for (std::size_t i = 2; i < command.size(); ++i) expected += command[i] + "\n";
     EXPECT_EQ(output.standard_output, expected);
-    EXPECT_EQ(output.standard_error.substr(0, 17), "to standard error");
+    EXPECT_TRUE(output.standard_error.starts_with("to standard error"));
     EXPECT_EQ(output.exit_code, 3);
     EXPECT_FALSE(output.timed_out);
 }
 
-// Of a program that writes a warning for every frame of a long video, only
-// the end of its error output is kept, from the start of a line, however
-// much it writes.
 TEST(Process, KeepsTheEndOfALongErrorOutput) {
     const ProcessOutput output = run_program({VML_TEST_CHILD, "warn", "10000"}, 60s);  // about 220 KB
     EXPECT_LE(output.standard_error.size(), error_tail_bytes);
@@ -75,53 +62,40 @@ TEST(Process, KeepsTheEndOfALongErrorOutput) {
     EXPECT_TRUE(output.standard_error.ends_with("warning 9999 of 10000\nthe last line\n"));
 }
 
-// Said as not found (a missing FFmpeg is "not found", not "[WinError 2]
-// The system cannot find the file specified"), by name and by path.
 TEST(Process, AProgramThatIsNotThereCannotBeStarted) {
     EXPECT_THROW(ChildProcess::start({"vml-no-such-program-anywhere"}), ProgramNotFound);
     EXPECT_THROW(run_program({"/vml-no-such-folder/vml-no-such-program", "-version"}, 10s), ProgramNotFound);
 }
 
-// A frame much bigger than the pipe it comes through is read whole, byte for
-// byte, as FFmpeg writes it, and the end of the stream after it.
-TEST(Process, ReadsAFrameBiggerThanItsPipeWhole) {
-    constexpr std::size_t frame = 3'000'000;
+TEST(Process, ReadFullReturnsAValidPartialFrameAtEof) {
+    auto child = ChildProcess::start({VML_TEST_CHILD, "data", "2"});
+    char bytes[3]{};
+    ASSERT_EQ(child.read_full(bytes, sizeof bytes), 2u);
+    EXPECT_EQ(bytes[1], 1);
+    EXPECT_EQ(child.wait(), 0);
+}
+
+// A line read buffers part of the binary data. The next read spans many more pipe buffers.
+TEST(Process, ReadsLinesAndLargeBinaryFramesFromOnePipe) {
+    constexpr std::size_t frame = 251 * 1024;
     ProcessOptions options;
-    options.output_pipe_bytes = 1024 * 1024;
-    ChildProcess process = ChildProcess::start({VML_TEST_CHILD, "data", std::to_string(frame)}, options);
-    std::vector<std::uint8_t> data(frame + 1);  // one more than comes: read_full stops at the end
-    ASSERT_EQ(process.read_full(data.data(), data.size()), frame);
-    std::size_t wrong = 0;
+    options.output_pipe_bytes = 16 * 1024;
+    auto child = ChildProcess::start({VML_TEST_CHILD, "data", std::to_string(11 + frame + 3)}, options);
+    ASSERT_EQ(child.read_line(), std::string("\0\1\2\3\4\5\6\7\b\t", 10));
+    EXPECT_EQ(child.read(nullptr, 0), 0u);
+    std::vector<std::uint8_t> data(frame);
+    ASSERT_EQ(child.read_full(data.data(), data.size()), frame);
     for (std::size_t i = 0; i < frame; ++i) {
-        wrong += data[i] != i % 251 ? 1 : 0;
+        if (data[i] != (11 + i) % 251) {
+            FAIL() << "Corrupt frame at byte " << i;
+        }
     }
-    EXPECT_EQ(wrong, 0u);
-    EXPECT_EQ(process.wait(), 0);
+    EXPECT_EQ(child.read_line(), std::string("\v\f\r"));  // No newline, so the CR is data.
+    EXPECT_FALSE(child.read_line());
+    EXPECT_EQ(child.output_error(), 0);
+    EXPECT_EQ(child.wait(), 0);
 }
 
-// A line read can take part of the following binary payload into its buffer.
-// After the payload the last line has no newline, so its final CR is data.
-TEST(Process, ReadsLinesAndBinaryDataFromTheSameOutput) {
-    ChildProcess process = ChildProcess::start({VML_TEST_CHILD, "data", "5034"});
-    ASSERT_EQ(process.read_line(), std::string("\0\1\2\3\4\5\6\7\b\t", 10));
-    EXPECT_EQ(process.read(nullptr, 0), 0u);
-    std::vector<std::uint8_t> data(5020);
-    ASSERT_EQ(process.read_full(data.data(), data.size()), data.size());
-    for (std::size_t i = 0; i < data.size(); ++i) {
-        ASSERT_EQ(data[i], (11 + i) % 251) << i;
-    }
-    EXPECT_EQ(process.read_line(), std::string("\v\f\r"));
-    EXPECT_FALSE(process.read_line());
-    EXPECT_EQ(process.output_error(), 0);
-    EXPECT_EQ(process.wait(), 0);
-}
-
-// A program gets its own three handles and none of the app's others. Given
-// whatever the app could hand down, a program started while another one's
-// pipe was being made took a copy of that pipe, and the other program's
-// output then lasted as long as the copy: of two videos compared at once,
-// one waited for the other's FFmpeg to end. Here the pipe is the test's,
-// made as one that could be handed down.
 #ifndef _WIN32
 // A descriptor a program inherits is its own: what it writes arrives, and the
 // reader sees the end when it ends. This process keeps no copy, whether the
@@ -163,7 +137,8 @@ TEST(Process, APipeWithNoWriterEnds) {
 }
 #endif
 
-TEST(Process, AProgramGetsNoneOfTheAppsHandlesButItsOwn) {
+// An inherited writer would keep a different comparison's pipe open until this child exited.
+TEST(Process, NoUnrelatedPipeWritersAreInherited) {
 #ifdef _WIN32
     SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE read_end = nullptr;
@@ -197,34 +172,30 @@ TEST(Process, AProgramGetsNoneOfTheAppsHandlesButItsOwn) {
 }
 
 #ifndef _WIN32
-// The program a program started is ended with it, however that ends -- a
-// crash or a Force Quit too, which nothing in it sees -- as Windows' jobs end
-// theirs: the test's child starts a program (its group its own) that holds a
-// FIFO open, and is killed; the FIFO's end says that program ended too.
-TEST(Process, WhatAProgramStartedEndsWithItHoweverItEnds) {
+// Killing the child must also close the FIFO held by its own child.
+TEST(Process, KillingTheParentClosesTheGrandchildsPipe) {
     const test::Folder folder;
-    const std::string fifo = (folder / "held").string();
+    const auto fifo = (folder / "held").string();
     ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
-    const int reader = open(fifo.c_str(), O_RDONLY | O_NONBLOCK);
+    const int reader = open(fifo.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     ASSERT_GE(reader, 0);
-    ChildProcess child = ChildProcess::start({VML_TEST_CHILD, "spawn-hold", fifo});
-    // Read returns nothing until the grandchild has written its byte (no
-    // writer yet: 0; one with nothing written: EAGAIN), then the byte.
-    const auto deadline = std::chrono::steady_clock::now() + 10s;
-    char byte = 0;
-    while (read(reader, &byte, 1) != 1 && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(10ms);
-    }
-    ASSERT_EQ(byte, 'h');
-    child.terminate();  // SIGKILL: the child cannot end what it started
+    // Hold the write end until the grandchild writes, to avoid premature POLLHUP.
+    const int writer = open(fifo.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    ASSERT_GE(writer, 0);
+    auto child = ChildProcess::start({VML_TEST_CHILD, "spawn-hold", fifo});
+    const auto read_byte = [&] {
+        pollfd watch{reader, POLLIN, 0};
+        char byte = 0;
+        if (poll(&watch, 1, 30'000) != 1) return -1;  // Guard a broken process group.
+        const auto count = read(reader, &byte, 1);
+        return count == 1 ? static_cast<int>(byte) : static_cast<int>(count);
+    };
+    EXPECT_EQ(read_byte(), 'h');
+    close(writer);
+    child.terminate();
     child.wait();
-    // The grandchild held the FIFO open: EAGAIN while it runs, 0 once it is gone.
-    ssize_t got = -1;
-    while ((got = read(reader, &byte, 1)) < 0 && errno == EAGAIN && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(10ms);
-    }
+    EXPECT_EQ(read_byte(), 0);
     close(reader);
-    EXPECT_EQ(got, 0);
 }
 
 // A program suspended (Pause) is not taken for ended: a wait that does not
@@ -237,12 +208,12 @@ TEST(Process, ASuspendedProgramIsNotEndedByWaitingForIt) {
     ASSERT_EQ(waitid(P_PID, static_cast<id_t>(child.process_id()), &info, WSTOPPED | WNOWAIT), 0);  // stopped now
     EXPECT_FALSE(child.wait_for(0ms));
     EXPECT_EQ(kill(child.process_id(), 0), 0);  // still there
-    std::atomic<int> code{0};
+    int code = 0;
     std::thread waiting([&] { code = child.wait(); });
     child.resume();     // not held up by the wait
     child.terminate();  // which then ends
     waiting.join();
-    EXPECT_EQ(code.load(), -SIGKILL);
+    EXPECT_EQ(code, -SIGKILL);
 }
 #endif
 
@@ -264,9 +235,7 @@ TEST(Paths, ASymbolicLinksTimeIsThatOfTheFileItLeadsTo) {
     ASSERT_TRUE(before);
     EXPECT_EQ(through_the_link, before);
 }
-#endif
 
-#ifdef _WIN32
 // Only a display driver's threads are raised: one of the app's own below
 // normal keeps its priority.
 TEST(DriverThreads, TheAppsOwnKeepTheirPriority) {

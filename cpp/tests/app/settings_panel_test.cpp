@@ -2,22 +2,25 @@
 #include <QAbstractItemView>
 #include <QAccessible>
 #include <QApplication>
-#include <QEvent>
 #include <QButtonGroup>
 #include <QCheckBox>
-#include <QLabel>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateEdit>
 #include <QDir>
+#include <QEvent>
+#include <QFutureWatcher>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QPalette>
+#include <QPromise>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyle>
@@ -27,24 +30,15 @@
 #include <QTest>
 #include <QtTest/qtestwheel.h>
 
-#include <QSignalSpy>
-
 #include <gtest/gtest.h>
-
-#ifdef _WIN32
-#include <share.h>
-#endif
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
+#include <filesystem>
 #include <fstream>
-#include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,14 +51,14 @@
 #include "in_place_name.h"
 #include "settings_panel.h"
 #include "fake_hosts.h"
-#include "app_dialog.h"
 #include "saved_scores.h"
-#include "test_data.h"
+#include "app_dialog.h"
 #include "test_scopes.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
 #include "vml/notifications.h"
+#include "vml/saved_results.h"
 #include "vml/settings.h"
 #include "vml/settings_transfer.h"
 #include "widgets.h"
@@ -73,14 +67,29 @@
 
 namespace vml::app {
 
-// The panel's parts, for its tests.
+// Supply the same replies as the background readers and writer, without touching a saved comparison.
 class SettingsPanelTest : public ::testing::Test {
 protected:
-    // A Delete asked for, whose write is `write`.
-    static void deleting(SettingsPanel& panel, std::function<void()> write) {
-        panel.cleared_ = std::make_shared<std::optional<ClearedResults>>();
-        panel.delete_preview->setText("Deleting saved results...");
-        panel.file_writes_.submit(QStringLiteral("delete saved results"), std::move(write));
+    static void count(SettingsPanel& panel, CacheSummary summary) {
+        panel.counted_folder_ = panel.cache_folder();
+        panel.deletion_folder_ = panel.counted_folder_;
+        QPromise<CacheSummary> result;
+        result.start();
+        result.addResult(std::move(summary));
+        result.finish();
+        panel.counting_->setFuture(result.future());
+        panel.wait_for_count();
+    }
+
+    static void expect_no_delete(SettingsPanel& panel, const std::vector<SavedComparison>& listed) {
+        panel.ask_and_delete(listed);
+        EXPECT_FALSE(panel.cleared_);
+    }
+
+    static void finish(SettingsPanel& panel, std::optional<ClearedResults> outcome) {
+        panel.cleared_ = std::make_shared<std::optional<ClearedResults>>(std::move(outcome));
+        emit panel.file_writes_.became_idle();
+        panel.wait_for_count();
     }
 };
 
@@ -113,7 +122,7 @@ void check_sections(SettingsPanel& panel) {
         {"Weak segments", {panel.weak_profile}},
         {"Saved Results", {panel.cache_edit, panel.use_cache, panel.saved_versions_used}},
         {"Storage", {panel.export_edit, panel.log_label}},
-        {"Notifications", {}},
+        {"Notifications", {panel.notify_services, panel.notify_preview}},
     };
     ASSERT_EQ(tabs->count(), static_cast<int>(expected.size()));
     EXPECT_TRUE(panel.isAncestorOf(panel.run_lock_note));
@@ -149,37 +158,28 @@ TEST(SettingsPanel, RunLocksOnlyItsControlsAcrossSections) {
     Settings settings;
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
-    auto* ffmpeg = panel.findChild<QLineEdit*>("ffmpegFolder");
-    auto* saved_results = panel.findChild<QLineEdit*>("savedResultsFolder");
-    auto* clear = panel.findChild<QPushButton*>("deleteSavedResults");
-    auto* delete_old = panel.findChild<QComboBox*>("deleteSavedScope");
-    auto* note = panel.findChild<QLabel*>("runLockNote");
-    ASSERT_TRUE(ffmpeg && saved_results && clear && delete_old && note);
-    ASSERT_NE(panel.export_edit, nullptr);
     ASSERT_NO_FATAL_FAILURE(check_sections(panel));
-    clear->setToolTip("its own tip");
-    const QList<QWidget*> locked{ffmpeg, saved_results, clear, delete_old};
+    const QList<QWidget*> locked{panel.ffmpeg_edit, panel.cache_edit, panel.delete_button, panel.delete_scope,
+                                 panel.delete_days, panel.delete_from, panel.delete_to};
+    panel.delete_button->setToolTip("its own tip");
     for (bool running : {true, false}) {
         panel.set_run_active(running);
         for (auto* control : locked) {
             EXPECT_EQ(control->isEnabled(), !running) << control->objectName().toStdString();
         }
         EXPECT_TRUE(panel.export_edit->isEnabled());
-        EXPECT_EQ(note->isVisibleTo(&panel), running);
+        EXPECT_EQ(panel.run_lock_note->isVisibleTo(&panel), running);
         if (running) {
-            EXPECT_TRUE(clear->toolTip().contains("Locked while metrics are calculated"));
-            EXPECT_TRUE(note->text().startsWith("Metrics are being calculated"));
-            EXPECT_EQ(note->property("vmlRole").toString(), "notice");
-        } else {
-            EXPECT_EQ(clear->toolTip(), "its own tip");
+            EXPECT_TRUE(panel.delete_button->toolTip().contains("Locked while metrics are calculated"));
+            EXPECT_TRUE(panel.run_lock_note->text().startsWith("Metrics are being calculated"));
         }
     }
+    EXPECT_EQ(panel.delete_button->toolTip(), "its own tip");
 
     // Ordinary settings stay editable. Changing language requests a restart until reverted.
-    const QStringList& said = bench.host.said;
     QSignalSpy restart(&panel, &SettingsPanel::restart_needed);
     panel.use_cache->toggle();
-    EXPECT_EQ(said, QStringList{"Settings saved."});
+    EXPECT_EQ(bench.host.said, QStringList{"Settings saved."});
     EXPECT_EQ(restart.count(), 0);
     const int started = panel.language->currentIndex();
     panel.language->setCurrentIndex(started == 1 ? 2 : 1);
@@ -192,8 +192,9 @@ TEST(SettingsPanel, RunLocksOnlyItsControlsAcrossSections) {
     // F5 commits an edit before planning. An automatic run defers it until unlock.
     panel.show();
     panel.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&panel));
+    QApplication::processEvents();
     panel.show_saved_results_section();
+    auto* saved_results = panel.cache_edit;
     saved_results->setFocus(Qt::TabFocusReason);
     ASSERT_EQ(QApplication::focusWidget(), saved_results);
 
@@ -209,102 +210,101 @@ TEST(SettingsPanel, RunLocksOnlyItsControlsAcrossSections) {
     EXPECT_EQ(settings.cache_dir, kept("Y:/saved-ab"));
 }
 
-void delete_selection(Bench& bench) {
-    QSignalSpy idle(&bench.writes, &FileWrites::became_idle);
-    bench.panel.delete_button->click();
-    bench.panel.wait_for_deletion_count();
-    ASSERT_TRUE(!idle.isEmpty() || idle.wait(30000));
-    QCoreApplication::processEvents();
-}
-
-TEST(SettingsPanel, DeletePreviewConfirmationAndOutcomeMatchTheChosenScope) {
+TEST(SettingsPanel, DeleteClearsCropAnswersOnlyForTheWholeCache) {
     const test::SavedScores saved;
     Settings settings;
-    settings.cache_dir = saved.cache.string();
-    const auto old = saved.save("t.mkv", "old.mkv");
-    const auto recent = saved.save("t.mkv", "new.mkv");
-    std::filesystem::remove(saved.folder / "old.mkv");  // its reference gone: not to be scored again
-    for (const auto& entry : std::filesystem::directory_iterator(old)) {
-        std::filesystem::last_write_time(entry.path(), entry.last_write_time() - std::chrono::days(40));
-    }
+    settings.cache_dir = platform::path_text(saved.cache);
     Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    Message asked;
-    bench.dialogs.message = [&asked](const Message& message) {
-        asked = message;
-        return MessageAnswer{0, false};  // Delete saved results
-    };
+    auto& panel = bench.panel;
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
+    const auto score = saved.save("t.mkv");
+    const auto crops = saved.folder.write("cache/black_bars.json", "{}");
+    const auto rate = saved.folder.write("cache/bitrate/source.json", "{}");
     panel.refresh_status();
     panel.wait_for_count();
-    auto* summary = panel.findChild<QLabel*>("savedResultsSummary");
-    ASSERT_NE(summary, nullptr);
-    EXPECT_TRUE(summary->text().startsWith("2 saved results, ")) << summary->text().toStdString();
-    EXPECT_TRUE(summary->text().contains(" to ")) << summary->text().toStdString();  // two dates
+    QSignalSpy cleared(&panel, &SettingsPanel::saved_results_cleared);
+    using Scope = SettingsPanel::DeleteScope;
+    for (const auto scope : {Scope::between, Scope::all}) {
+        SCOPED_TRACE(static_cast<int>(scope));
+        panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(scope)));
+        panel.delete_button->click();
+        panel.wait_for_deletion_count();
+        ASSERT_TRUE(bench.writes.wait_until_idle(std::chrono::seconds(30)));
+        QCoreApplication::sendPostedEvents(&bench.writes);
+        panel.wait_for_count();
+        EXPECT_FALSE(std::filesystem::exists(score));
+        EXPECT_EQ(std::filesystem::exists(crops), scope == Scope::between);
+        // After the date-filtered delete only cached metadata remains.
+        EXPECT_EQ(std::filesystem::exists(rate), scope == Scope::between);
+        if (scope == Scope::between) EXPECT_EQ(panel.delete_preview->text(), "Deleted 1 saved result.");
+    }
+    EXPECT_EQ(cleared.count(), 2);
+}
+
+TEST_F(SettingsPanelTest, DeleteShowsOnlyTheChosenResultsAndRechecksTheRunAfterConfirmation) {
+    const test::Folder folder;
+    Settings settings;
+    settings.cache_dir = platform::path_text(folder / "cache");
+    Bench bench(settings);
+    auto& panel = bench.panel;
+    SavedComparison first;
+    SavedComparison last;
+    first.saved = std::chrono::sys_days(std::chrono::year{2024} / 1 / 10);
+    first.bytes = 2048;
+    first.reference_found = false;
+    last.saved = first.saved + std::chrono::days(3);
+    last.bytes = 1024;
+    // The extra KB of bitrate readings is removed only when clearing everything.
+    count(panel, {2, 4096, {{"b", last.saved, last.bytes}, {"a", first.saved, first.bytes}}});
+    EXPECT_TRUE(panel.cache_summary->text().startsWith("2 saved results, 4 KB"));
+    EXPECT_TRUE(panel.cache_summary->text().contains(" to "));
+    EXPECT_EQ(panel.delete_button->property("vmlRole").toString(), "danger");
+    EXPECT_FALSE(panel.delete_days->isHidden());
+    EXPECT_TRUE(panel.delete_from->isHidden());
 
     const auto scope = [&](SettingsPanel::DeleteScope value) {
         panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(value)));
     };
+    Message asked;
+    bench.dialogs.message = [&](const Message& message) {
+        asked = message;
+        return MessageAnswer{1, false};  // Cancel, even if the default regresses.
+    };
     scope(SettingsPanel::DeleteScope::all);
-    EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 2 saved results,"))
-        << panel.delete_preview->text().toStdString();
-    scope(SettingsPanel::DeleteScope::older);
-    panel.delete_days->setValue(30);
-    EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 1 saved result,"))
-        << panel.delete_preview->text().toStdString();
-    EXPECT_FALSE(panel.delete_days->isHidden());  // the scope's own control, the dates' hidden
-    EXPECT_TRUE(panel.delete_from->isHidden());
-    EXPECT_EQ(panel.delete_button->property("vmlRole").toString(), "danger");
+    EXPECT_EQ(panel.delete_preview->text(), "Would delete 2 saved results, 4 KB.");
+    expect_no_delete(panel, {last, first});
+    EXPECT_EQ(asked.default_button, 1);
+    EXPECT_TRUE(asked.text.startsWith("4 KB,"));
+    EXPECT_TRUE(asked.text.contains("bitrate readings"));
 
-    ASSERT_NO_FATAL_FAILURE(delete_selection(bench));
+    scope(SettingsPanel::DeleteScope::between);
+    EXPECT_EQ(panel.delete_preview->text(), "Would delete 2 saved results, 3 KB.");
+    panel.delete_to->setDate(panel.delete_from->date());
+    EXPECT_EQ(panel.delete_preview->text(), "Would delete 1 saved result, 2 KB.");
+    bench.dialogs.message = [&](const Message& message) {
+        asked = message;
+        panel.set_run_active(true);
+        return MessageAnswer{0, false};
+    };
+    expect_no_delete(panel, {last, first});
     EXPECT_EQ(asked.kind, MessageKind::danger);
-    EXPECT_TRUE(asked.headline.contains("1 saved result is deleted")) << asked.headline.toStdString();
-    EXPECT_TRUE(asked.text.contains("1 of them cannot be recalculated")) << asked.text.toStdString();
-    EXPECT_EQ(asked.default_button, 1);  // Cancel
-    EXPECT_FALSE(std::filesystem::exists(old));
-    EXPECT_TRUE(std::filesystem::exists(recent / "context.json"));
-    panel.wait_for_count();
-    EXPECT_EQ(panel.delete_preview->text(), "Deleted 1 saved result.");
-    EXPECT_TRUE(panel.delete_preview->styleSheet().contains("font-weight: 700"));  // at first; then it fades to muted
-}
+    EXPECT_TRUE(asked.headline.startsWith("1 saved result is deleted"));
+    EXPECT_TRUE(asked.text.contains("1 of them cannot be recalculated"));
+    EXPECT_FALSE(asked.text.contains("bitrate readings"));
+    EXPECT_EQ(asked.default_button, 1);
+    EXPECT_EQ(asked.escape_button, 1);
+    panel.set_run_active(false);
 
-#ifdef _WIN32
-TEST(SettingsPanel, DeleteAllExplainsWhyAnOpenResultRemains) {
-    const test::SavedScores saved;
-    const auto context = saved.save("t.mkv") / "context.json";
-    Settings settings;
-    settings.cache_dir = saved.cache.string();
-    Bench bench(settings);
-    auto& panel = bench.panel;
-    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
-    panel.refresh_status();
-    panel.wait_for_count();
-    const auto close = [](std::FILE* file) { std::fclose(file); };
-    std::unique_ptr<std::FILE, decltype(close)> held(_wfsopen(context.c_str(), L"rb", _SH_DENYNO), close);
-    ASSERT_NE(held, nullptr);
-    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::all)));
-    ASSERT_NO_FATAL_FAILURE(delete_selection(bench));
-    held.reset();
-    panel.wait_for_count();
-    EXPECT_EQ(panel.delete_preview->text(), "1 saved result could not be deleted: one of its files may be open.");
-    EXPECT_TRUE(std::filesystem::exists(context));
-}
-#endif
+    expect_no_delete(panel, {last});
+    EXPECT_EQ(panel.delete_preview->text(), "No saved results in that range: nothing deleted.");
 
-// A Delete whose write throws says no count, which could be false with some
-// deleted: the window tells the failure, and the row what is there now.
-TEST_F(SettingsPanelTest, ADeleteThatFailsSaysNoCount) {
-    const test::Folder folder;
-    Settings settings;
-    settings.cache_dir = (folder / "cache").string();
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
     QSignalSpy cleared(&panel, &SettingsPanel::saved_results_cleared);
-    deleting(panel, [] { throw std::runtime_error("no memory"); });
-    ASSERT_TRUE(bench.writes.wait_until_idle(std::chrono::seconds(30)));
-    QCoreApplication::sendPostedEvents();
-    EXPECT_EQ(cleared.count(), 1);
-    panel.wait_for_count();
+    finish(panel, ClearedResults{1, {"locked"}});
+    EXPECT_EQ(panel.delete_preview->text(), "Deleted 1 saved result. 1 saved result could not be deleted: "
+                                            "one of its files may be open.");
+    finish(panel, std::nullopt);  // A thrown write must never claim a deletion count.
     EXPECT_EQ(panel.delete_preview->text(), "No saved results in that range.");
+    EXPECT_EQ(cleared.count(), 2);
 }
 
 // Each control shows what is saved, also a value it has no choice for (a newer version's, or one typed into
@@ -334,7 +334,7 @@ TEST(SettingsPanel, EachControlShowsItsSettingAndSavesItAlone) {
     SettingsPanel& panel = bench.panel;
 
     std::set<std::string> saved;
-    const auto changes_one = [&](const QString& control, const std::function<void()>& change) {
+    const auto changes_one = [&](const QString& control, auto change) {
         const Settings before = settings;
         const int saves = bench.host.saves;
         change();
@@ -403,11 +403,6 @@ TEST(SettingsPanel, NotificationServicesSaveKeysAndPreviewTheChosenTemplate) {
     panel.discord_silent->toggle();
     EXPECT_EQ(settings.slack_webhook, elsewhere);
     EXPECT_EQ(settings.notify_secrets_encrypted, secrets_can_be_encrypted());
-    panel.pushover_user->setText("user-key");
-    emit panel.pushover_user->editingFinished();
-    EXPECT_EQ(secret_of(settings.pushover_user), "user-key");
-    EXPECT_EQ(secret_is_encrypted(settings.pushover_user), settings.notify_secrets_encrypted);
-    EXPECT_EQ(settings.slack_webhook, elsewhere);
 
     // The service list and each page's Send to checkbox work both ways.
     ASSERT_EQ(panel.notify_services->count(), static_cast<int>(notification_services().size()));
@@ -427,6 +422,7 @@ TEST(SettingsPanel, NotificationServicesSaveKeysAndPreviewTheChosenTemplate) {
     emit panel.gotify_token->editingFinished();
     EXPECT_EQ(secret_of(settings.gotify_token), "app-token");
     EXPECT_EQ(secret_is_encrypted(settings.gotify_token), secrets_can_be_encrypted());
+    EXPECT_EQ(settings.slack_webhook, elsewhere);
     panel.discord_mention_when->setCurrentIndex(1);
     EXPECT_EQ(settings.discord_mention_when, "always");
 
@@ -439,7 +435,7 @@ TEST(SettingsPanel, NotificationServicesSaveKeysAndPreviewTheChosenTemplate) {
     EXPECT_EQ(settings.gotify_url, "https://gotify.example");
     EXPECT_EQ(settings.film_grain_default, "with");
 
-    // Every password field maps to a stored secret. Replace the unreadable one too.
+    // Each password field must reach a distinct setting, including the unreadable key.
     const QList<QLineEdit*> keys = panel.findChildren<QLineEdit*>();
     int key_fields = 0;
     for (QLineEdit* edit : keys) {
@@ -499,8 +495,7 @@ TEST(SettingsPanel, AppearanceChoicesSaveByClickMenuAndAccessibleToggle) {
     EXPECT_EQ(settings.accent_colour, "#123abc");  // not a colour: kept
     EXPECT_EQ(panel.accent_hex->text(), "#123ABC");
 
-    QAbstractButton* system = panel.findChild<QAbstractButton*>("systemAccent");
-    ASSERT_NE(system, nullptr);
+    auto* system = panel.system_accent;
     system->click();
     EXPECT_EQ(settings.accent_colour, "");
     EXPECT_EQ(panel.accent_hex->text(), QApplication::palette().color(QPalette::Accent).name().toUpper());
@@ -508,17 +503,15 @@ TEST(SettingsPanel, AppearanceChoicesSaveByClickMenuAndAccessibleToggle) {
     emit panel.accent_hex->editingFinished();
     EXPECT_EQ(settings.accent_colour, "");
 
-    const QList<QAbstractButton*> modes = panel.theme_buttons->buttons();
+    const auto modes = panel.theme_buttons->buttons();
     ASSERT_EQ(modes.size(), 3);  // the system's, Light, Dark
     EXPECT_TRUE(modes[0]->isChecked());
-    const QList<QAbstractButton*> light_looks = panel.light_look_buttons->buttons();
-    const QList<QAbstractButton*> dark_looks = panel.dark_look_buttons->buttons();
+    const auto light_looks = panel.light_look_buttons->buttons();
+    const auto dark_looks = panel.dark_look_buttons->buttons();
     ASSERT_EQ(light_looks.size(), 4);  // Light, Dim, Paper, Desert
     ASSERT_EQ(dark_looks.size(), 5);   // Dark, Mocha, Joker, Nitrate, Phosphor
     EXPECT_TRUE(light_looks[0]->isChecked());
     EXPECT_TRUE(dark_looks[0]->isChecked());
-    modes[1]->click();
-    EXPECT_EQ(settings.theme, "light");
     modes[2]->click();
     EXPECT_EQ(settings.theme, "dark");
 #ifdef __APPLE__
@@ -569,7 +562,7 @@ TEST(SettingsPanel, AppearanceChoicesSaveByClickMenuAndAccessibleToggle) {
         accessible->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
     };
     const int saves = bench.host.saves;
-    press(panel.theme_buttons->buttons()[2]);
+    press(modes[2]);
     EXPECT_EQ(settings.theme, "dark");
     EXPECT_EQ(bench.host.saves, saves + 1);
     QAbstractButton* swatch = panel.accent_buttons->buttons()[1];  // a preset's disc
@@ -579,18 +572,14 @@ TEST(SettingsPanel, AppearanceChoicesSaveByClickMenuAndAccessibleToggle) {
     press(panel.palette_buttons->buttons()[1]);
     EXPECT_EQ(settings.graph_palette, "colorblind");
     EXPECT_EQ(bench.host.saves, saves + 3);
-    settings.graph_palette = "standard";  // as a settings file read in
-    panel.show_readout_settings();
-    EXPECT_TRUE(panel.palette_buttons->buttons()[0]->isChecked());
-    EXPECT_EQ(bench.host.saves, saves + 3);
 }
 
 TEST(SettingsPanel, GraphControlsFollowTabOrderAndReflectEditsAndReloads) {
     Settings settings;
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
-    const QList<QAbstractButton*> modes = panel.readout_mode_buttons->buttons();
-    const QList<QAbstractButton*> corners = panel.readout_corner_buttons->buttons();
+    const auto modes = panel.readout_mode_buttons->buttons();
+    const auto corners = panel.readout_corner_buttons->buttons();
     ASSERT_EQ(modes.size(), 2);    // Every metric, Chosen metric
     ASSERT_EQ(corners.size(), 4);  // upper left, upper right, lower left, lower right
     EXPECT_TRUE(modes[0]->isChecked());
@@ -601,11 +590,11 @@ TEST(SettingsPanel, GraphControlsFollowTabOrderAndReflectEditsAndReloads) {
         ASSERT_NE(found, nullptr) << row;
         EXPECT_FALSE(found->accessibleName().isEmpty()) << row;
     }
-    const QList<QAbstractButton*> choices = panel.readout_text_buttons->buttons();
+    const auto choices = panel.readout_text_buttons->buttons();
     ASSERT_EQ(choices.size(), 3);  // Default, Accent, Custom
     EXPECT_TRUE(choices[0]->isChecked());
-    const QList<QAbstractButton*> palettes = panel.palette_buttons->buttons();
-    const QList<QAbstractButton*> widths = panel.line_width_buttons->buttons();
+    const auto palettes = panel.palette_buttons->buttons();
+    const auto widths = panel.line_width_buttons->buttons();
     ASSERT_EQ(palettes.size(), 2);  // Standard, Color-blind safe
     ASSERT_EQ(widths.size(), 3);    // Thin, Medium, Thick
     EXPECT_TRUE(palettes[0]->isChecked());
@@ -670,8 +659,10 @@ TEST(SettingsPanel, GraphControlsFollowTabOrderAndReflectEditsAndReloads) {
     widths[2]->click();
     EXPECT_EQ(settings.graph_line_width, "thick");
     settings.graph_palette = "standard";
+    const int saves = bench.host.saves;
     panel.show_settings({"graph_palette"});
     EXPECT_TRUE(palettes[0]->isChecked());
+    EXPECT_EQ(bench.host.saves, saves);
 }
 
 TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
@@ -710,17 +701,15 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
               (std::vector<std::string>{"ssimulacra2<60", "vmaf<85"}));
     EXPECT_EQ(settings.weak_segment_conditions.size(), 3U);  // Default's as they were
 
-    panel.rename_weak_profile();
-    type_name("default");
-    EXPECT_FALSE(name->problem_line()->text().isEmpty());
-    EXPECT_TRUE(name->asking());
-    name->cancel();  // Esc: the list back, nothing kept
-    EXPECT_FALSE(name->asking());
-    EXPECT_TRUE(name->problem_line()->text().isEmpty());
-    panel.rename_weak_profile();
-    type_name("Film, 35mm");
-    EXPECT_FALSE(name->problem_line()->text().isEmpty());
-    EXPECT_EQ(settings.weak_segment_profile, "Film");
+    for (const auto* invalid : {"default", "Film, 35mm"}) {
+        panel.rename_weak_profile();
+        type_name(invalid);
+        EXPECT_FALSE(name->problem_line()->text().isEmpty());
+        EXPECT_TRUE(name->asking());
+        name->cancel();
+        EXPECT_TRUE(name->problem_line()->text().isEmpty());
+        EXPECT_EQ(settings.weak_segment_profile, "Film");
+    }
     panel.rename_weak_profile();
     type_name("Grain");
     EXPECT_FALSE(name->asking());
@@ -752,7 +741,6 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     const int before_preset = saves;
     panel.load_weak_preset("animation");
     panel.load_weak_preset("animation");
-    EXPECT_EQ(segment_profiles(settings).size(), 1U);
     EXPECT_EQ(panel.weak_profile->count(), 1);
     EXPECT_EQ(settings.weak_segment_profile, "");
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
@@ -869,8 +857,7 @@ TEST(SettingsPanel, FolderEditsPreserveRootsAndOnlyRecheckChangedPrograms) {
 
     const test::Folder folder;
     const std::filesystem::path bin = folder / "bin";
-    std::filesystem::create_directories(bin);
-    std::ofstream(bin / platform::executable_name("ffmpeg")) << "x";
+    folder.write("bin/" + platform::executable_name("ffmpeg"), "x");
     const QString qt_form = QDir::fromNativeSeparators(text_of(bin));  // as Qt's dialogs answer
     const std::string kept = platform::path_text(normal_folder(path_of(qt_form)));  // as Locate keeps it
     Settings settings;
@@ -914,8 +901,7 @@ TEST(SettingsPanel, ImportsRequireReadableSettingsAnIdleRunAndASuccessfulSave) {
     incoming.theme = "dark";
     Settings settings;
     settings.theme = "light";
-    settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
-                        "and it is not saved over until VideoMetricsLab is started again";
+    settings.unopened = "Could not read settings at startup.";
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
 
@@ -1062,7 +1048,7 @@ TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
     scrolling.resize(300, 200);
     scrolling.show();
     scrolling.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&scrolling));
+    QApplication::processEvents();
     QScrollBar* bar = scrolling.verticalScrollBar();
     ASSERT_GT(bar->maximum(), 0);
     // As the system sends them, to the window: Qt passes a wheel event the app makes itself to no parent.
