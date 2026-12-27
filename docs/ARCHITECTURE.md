@@ -81,7 +81,7 @@ Classify each new option before storing it. Check the on-disk hit and miss behav
 2. Before each attempt, `retain_sides` removes refused participants. `PassRoster` snapshots the remaining keys for memory accounting and decoding. A transport retry keeps the roster. Removing a side scorer starts a different attempt.
 3. A worker's frame count and column names must describe the complete binary file. `ScorePayload` validates names, exact-column membership and remaining bytes before allocating score vectors.
 4. `job_retry.cpp` retains the pass history when an attempt fails. A decoder replacement also withdraws derived results, removes the stale failure and republishes any saved result that became visible. Cancellation never schedules replacement work.
-5. `SharedDecoderSlots` records both feeders before redirecting the first one. `SubmissionFence` records an index only after successful queue submission. Recycle a direct slot on fence completion, including the last drain. A failed wait cannot authorize recycling. A copied input may be returned once both copies finish. If a feeder cannot be joined, keep its storage alive until the worker exits.
+5. `SubmissionFence` tracks both feeders before redirecting the first one and records an index only after successful queue submission. Recycle a direct slot on fence completion, including the last drain. A failed wait cannot authorize recycling. A copied input may be returned once both copies finish. If a feeder cannot be joined, keep its storage alive until the worker exits.
 
 ### Adding a metric
 

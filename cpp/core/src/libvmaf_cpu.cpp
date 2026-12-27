@@ -415,7 +415,7 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
     // Allocate chroma planes if any CPU metric or host-fed GPU metric reads them.
     chroma_ = chroma_vmaf_ || cpu_metrics_read_chroma(libvmaf_metrics_) ||
               (gpu_ && !gpu_->takes_shared() && cpu_metrics_read_chroma(gpu_->metrics()));
-    decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
+    decoded_bytes_ = packed_.bytes(!chroma_);
     const CpuThreads split = cpu_threads(width, height, bit_depth, threads, libvmaf_metrics_, chroma_);
     // Each context can retain two different history frames. Leave one
     // additional pair available so the decoder can always make progress.
@@ -706,7 +706,7 @@ void CpuScorer::download(VmafPicture& picture, GpuFrameStream& stream, int slot,
         std::vector<std::uint8_t>& staging = staging_[which];
         staging.resize(decoded_bytes_);
         stream.download(slot, staging);
-        fill(picture, packed_.planes(staging.data()));
+        fill(picture, packed_.planes(staging.data(), !chroma_));
     }
 }
 

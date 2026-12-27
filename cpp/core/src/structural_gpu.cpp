@@ -176,9 +176,8 @@ struct StructuralGpu::State {
     VkFence fence{};
     std::array<VkPipeline, 6> pipelines{};
     StructuralInput first, second;
-    GpuFrameStream *source_stream = nullptr, *test_stream = nullptr;
     bool external = false;
-    SharedDecoderSlots<GpuFrameStream> shared_slots;
+    SubmissionFence<GpuFrameStream> flight;
     std::future<void> recording;
     Buffer uploads, alternate, partial_alt, partial_dev;
     bool stage_partials = false;
@@ -186,7 +185,6 @@ struct StructuralGpu::State {
     structural_policy::UploadPolicy policy{};
     std::array<VkCommandBuffer, 2> commands{};
     U slot = 0;
-    SubmissionFence pending;
     bool baseline = false;
     bool recycle = false;
     bool wave = false, fused = false, packed = false;
@@ -297,7 +295,7 @@ struct StructuralGpu::State {
     }
     void release(Buffer& b) {
         if (b.imported)
-            source_stream->unimport(b.imported);
+            flight.source->unimport(b.imported);
         b.imported = nullptr;
         if (b.mapped)
             UnmapMemory(device, b.memory);
@@ -365,7 +363,7 @@ struct StructuralGpu::State {
             void* handle = platform::export_vulkan_buffer(proc, device, buf.memory);
             if (!handle)
                 throw std::runtime_error("Cannot export Vulkan decoder input");
-            auto imported = source_stream->import_memory(handle, buf.allocation);
+            auto imported = flight.source->import_memory(handle, buf.allocation);
             platform::close_native_handle(handle);
             if (!imported)
                 throw std::runtime_error("Decoder cannot import the selected Vulkan device's buffer");
@@ -741,43 +739,31 @@ struct StructuralGpu::State {
     std::optional<StructuralScores> push_planes(int a, int b) {
         if (recording.valid())
             recording.get();
-        if (shared_slots.bound()) {
-            if (a != b || a < 0 || a > 1 || (pending && static_cast<U>(a) != slot))
-                throw std::runtime_error("Unexpected shared decoder slot order");
-            slot = static_cast<U>(a);
+        if (flight.shared()) {
+            slot = flight.shared_slot(a, b);
             return submit_pair();
         }
-        // The previous submission reads the other input. Both synchronous
-        // device copies finish before submit and before freeing decoder slots.
+        // Both copies must finish before the caller returns decoder slots.
         auto& buffer = slot ? alternate : buffers[0];
-        auto put = [&](GpuFrameStream* stream, StructuralInput input, int picture, std::uint64_t offset) {
-            const std::int64_t stride = static_cast<std::int64_t>(w) * (input.depth == 10 ? 2 : 1);
-            const auto plane = static_cast<std::uint64_t>(stride) * h;
-            if (external) {
-                const auto base = buffer.address + offset;
-                if (options.luma_only())
-                    stream->copy_luma(picture, base, stride);
-                else
-                    stream->copy_planes(picture, {base, base + plane, base + plane + plane / 4},
-                                        {stride, stride / 2, stride / 2});
-            } else {
-                stream->download(picture, {static_cast<std::uint8_t*>(buffer.mapped) + offset,
-                                           static_cast<std::size_t>(options.luma_only() ? plane : plane + plane / 2)});
-            }
-        };
+        const std::size_t offset = 4ull * pitch;
         if (external) {
-            put(source_stream, first, a, 0);
-            put(test_stream, second, b, 4ull * pitch);
-        } else {
-            const auto bytesFor = [&](StructuralInput input) -> std::size_t {
-                const auto plane = static_cast<std::size_t>(w) * h * (input.depth == 10 ? 2 : 1);
-                return options.luma_only() ? plane : plane + plane / 2;
+            const auto copy = [&](GpuFrameStream& stream, StructuralInput input, int picture, std::uint64_t base) {
+                const std::int64_t stride = static_cast<std::int64_t>(w) * (input.depth == 10 ? 2 : 1);
+                const auto plane = static_cast<std::uint64_t>(stride) * h;
+                if (options.luma_only())
+                    stream.copy_luma(picture, base, stride);
+                else
+                    stream.copy_planes(picture, {base, base + plane, base + plane + plane / 4},
+                                       {stride, stride / 2, stride / 2});
             };
+            copy(*flight.source, first, a, buffer.address);
+            copy(*flight.test, second, b, buffer.address + offset);
+        } else {
             auto* dst = static_cast<std::uint8_t*>(buffer.mapped);
-            download_lane.run(test_stream, b, dst + 4ull * pitch, bytesFor(second));
+            download_lane.run(flight.test, b, dst + offset, buffer.size - offset);
             std::exception_ptr firstErr;
             try {
-                source_stream->download(a, {dst, bytesFor(first)});
+                flight.source->download(a, {dst, offset});
             } catch (...) {
                 firstErr = std::current_exception();
             }
@@ -833,7 +819,7 @@ struct StructuralGpu::State {
         }
         const auto previous = complete_submission();
         submit.pCommandBuffers = &commands[slot];
-        pending.submit(slot, [&] {
+        flight.submit(slot, [&] {
             check(ResetFences(device, 1, &fence));
             check(QueueSubmit(queue, 1, &submit, fence));
         });
@@ -931,13 +917,7 @@ struct StructuralGpu::State {
         return result;
     }
     std::optional<unsigned> complete_submission() {
-        return pending.complete(
-            [&] { check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX)); },
-            [&](unsigned completed) {
-                // Shared inputs were checked for equal indices at submission.
-                // Independent copy inputs were already released by the caller.
-                shared_slots.completed(completed);
-            });
+        return flight.complete([&] { check(WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX)); });
     }
 
     std::optional<StructuralScores> drain() {
@@ -979,7 +959,7 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
 }
 StructuralGpu::~StructuralGpu() {
     // A timed-out decoder can still be writing to this worker's storage.
-    if (!state_->shared_slots.stop()) (void)state_.release();
+    if (!state_->flight.stop()) (void)state_.release();
 }
 const std::string& StructuralGpu::name() const { return state_->name; }
 std::optional<StructuralScores> StructuralGpu::push(const void* source, const void* test) {
@@ -988,14 +968,14 @@ std::optional<StructuralScores> StructuralGpu::push(const void* source, const vo
     return state_->push(source, test);
 }
 void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b, bool share_slots) {
-    if (!state_->first.depth || state_->source_stream)
+    if (!state_->first.depth || state_->flight.source)
         throw std::logic_error("Unexpected decoder binding");
     if (state_->external && (!a.copies_planes() || !b.copies_planes() || !a.shares_gpu_memory_with(b)))
         throw std::runtime_error("Decoders cannot share Vulkan input");
-    state_->source_stream = &a;
+    state_->flight.source = &a;
     state_->bind(state_->buffers[0]);
     state_->bind(state_->alternate);
-    state_->test_stream = &b;
+    state_->flight.test = &b;
     if (share_slots) {
         if (!state_->external)
             throw std::logic_error("No device pool to share");
@@ -1004,12 +984,12 @@ void StructuralGpu::bind(GpuFrameStream& a, GpuFrameStream& b, bool share_slots)
         auto& back = state_->alternate;
         // If either bind fails neither feeder has started. Discard both
         // decoders instead of retrying with partially redirected outputs.
-        state_->shared_slots.bind(a, b, front.address, back.address, offset, front.size);
+        state_->flight.redirect(front.address, back.address, offset, front.size);
         state_->name += " (decoder writes Vulkan slots)";
     }
 }
 std::optional<StructuralScores> StructuralGpu::push_planes(int a, int b) {
-    if (!state_->test_stream)
+    if (!state_->flight.test)
         throw std::logic_error("No decoder input");
     return state_->push_planes(a, b);
 }
@@ -1020,7 +1000,7 @@ std::optional<StructuralScores> StructuralGpu::push_yuv(const StructuralYuv& a, 
 }
 std::optional<StructuralScores> StructuralGpu::drain() { return state_->drain(); }
 StructuralScores StructuralGpu::score(const void* source, const void* test) {
-    if (state_->pending)
+    if (state_->flight)
         throw std::logic_error("Drain structural scoring before synchronous use");
     auto immediate = push(source, test);
     return immediate ? *immediate : drain().value();

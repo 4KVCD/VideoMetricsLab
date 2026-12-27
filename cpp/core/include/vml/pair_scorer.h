@@ -61,16 +61,15 @@ public:
         bytes_ = offsets_[2] + chroma_bytes;
     }
 
-    // Total byte size of one packed frame.
-    std::size_t bytes() const { return bytes_; }
-    // Byte size of its luma plane alone.
-    std::size_t luma_bytes() const { return offsets_[1]; }
+    std::size_t bytes(bool luma_only = false) const { return luma_only ? offsets_[1] : bytes_; }
 
     // Luma plane view into `frame`.
     Plane luma(const std::uint8_t* frame) const { return Plane{frame, strides_[0]}; }
 
     // Y/U/V plane views into `frame`.
-    FramePlanes planes(const std::uint8_t* frame) const {
+    FramePlanes planes(const std::uint8_t* frame, bool luma_only = false) const {
+        // A luma download has no chroma storage to form pointers into.
+        if (luma_only) return {luma(frame)};
         return {Plane{frame + offsets_[0], strides_[0]}, Plane{frame + offsets_[1], strides_[1]},
                 Plane{frame + offsets_[2], strides_[2]}};
     }

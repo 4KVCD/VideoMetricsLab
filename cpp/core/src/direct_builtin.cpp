@@ -897,46 +897,43 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
     long long number = 0;
     bool ended = false;
     auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
-    struct PinnedBuffer {
-        GpuFrameStream* owner = nullptr;
-        std::mutex* lock = nullptr;
-        std::unique_ptr<std::uint8_t[]> data;
-        bool pinned = false;
-        void ensure(GpuFrameStream& stream, std::mutex& stream_lock, std::size_t bytes) {
-            if (!data) {
-                data = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
-                owner = &stream;
-                lock = &stream_lock;
-                pinned = stream.pin(data.get(), bytes);
-            }
-        }
-        ~PinnedBuffer() {
-            if (pinned && owner && lock && data) {
-                const std::lock_guard guard(*lock);
-                owner->unpin(data.get());
-            }
-        }
+    const bool luma = config.luma_only();
+    const bool borrow_a = a.gives_planes(), borrow_b = b.gives_planes();
+    const auto packing = [&](const StructuralYuv& frame) {
+        return PackedFrame(static_cast<int>(width), static_cast<int>(height), frame.wide ? 10 : 8);
     };
-    const auto get = [&](GpuFrameStream& decoder, std::mutex& down_mutex, int slot, StructuralYuv& frame,
-                         PinnedBuffer& buf) {
-        if (decoder.gives_planes()) {
-            point_at(frame, decoder.slot_planes(slot), config.luma_only());
-            return;
+    const auto packed_a = packing(layout[0]), packed_b = packing(layout[1]);
+    struct Download {
+        GpuFrameStream& stream;
+        std::mutex& mutex;
+        const PackedFrame& packed;
+        std::unique_ptr<std::uint8_t[]> data{};
+        bool pinned = false;
+
+        void take(int slot, StructuralYuv& frame, bool luma_only) {
+            const auto bytes = packed.bytes(luma_only);
+            {
+                const std::lock_guard lock(mutex);
+                if (!data) {
+                    data = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
+                    pinned = stream.pin(data.get(), bytes);
+                }
+                stream.download(slot, {data.get(), bytes});
+                stream.release(slot);
+            }
+            point_at(frame, packed.planes(data.get(), luma_only), luma_only);
         }
-        const PackedFrame packed(static_cast<int>(width), static_cast<int>(height), frame.wide ? 10 : 8);
-        const std::size_t bytes = config.luma_only() ? packed.luma_bytes() : packed.bytes();
-        {
-            const std::lock_guard down_lock(down_mutex);
-            buf.ensure(decoder, down_mutex, bytes);
-            decoder.download(slot, {buf.data.get(), bytes});
-            decoder.release(slot);
+        ~Download() {
+            if (pinned) {
+                const std::lock_guard lock(mutex);
+                stream.unpin(data.get());
+            }
         }
-        point_at(frame, packed.planes(buf.data.get()), config.luma_only());
     };
     auto run = [&, layout, config]() mutable {
         try {
             StructuralScratch scratch;
-            PinnedBuffer leftData, rightData;
+            Download left_data{a, down_a, packed_a}, right_data{b, down_b, packed_b};
             while (!book.stopping()) {
                 std::unique_lock lock(input);
                 if (ended || book.stopping() ||
@@ -947,34 +944,29 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
                     return;
                 }
                 skipA = skipB = step - 1;
-                auto left = a.next(cancel);
-                if (!left) {
+                const auto pair = next_slots(a, b, cancel);
+                if (!pair) {
                     ended = true;
                     return;
                 }
-                auto right = b.next(cancel);
-                if (!right) {
-                    a.release(left->slot);
-                    ended = true;
-                    return;
-                }
+                const auto [left, right] = *pair;
                 const auto index = number++;
                 if (!index)
                     logger.mark("Structural first decoded pair ready");
-                if (a.gives_planes())
-                    get(a, down_a, left->slot, layout[0], leftData);
-                if (b.gives_planes())
-                    get(b, down_b, right->slot, layout[1], rightData);
+                if (borrow_a)
+                    point_at(layout[0], a.slot_planes(left), luma);
+                if (borrow_b)
+                    point_at(layout[1], b.slot_planes(right), luma);
                 lock.unlock();
-                if (!a.gives_planes())
-                    get(a, down_a, left->slot, layout[0], leftData);
-                if (!b.gives_planes())
-                    get(b, down_b, right->slot, layout[1], rightData);
+                if (!borrow_a)
+                    left_data.take(left, layout[0], luma);
+                if (!borrow_b)
+                    right_data.take(right, layout[1], luma);
                 const auto result = structural_yuv420(config, layout, width, height, scratch);
-                if (a.gives_planes())
-                    a.release(left->slot);
-                if (b.gives_planes())
-                    b.release(right->slot);
+                if (borrow_a)
+                    a.release(left);
+                if (borrow_b)
+                    b.release(right);
                 keep_structural(book, keys, index, result);
             }
         } catch (...) {
@@ -1019,19 +1011,22 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
         if ((skipA && !a.skip(skipA, cancel)) || (skipB && !b.skip(skipB, cancel)))
             break;
         skipA = skipB = step - 1;
-        std::optional<StructuralScores> result;
-        const bool paired = submit_next_pair(a, b, cancel, direct, [&](int left, int right) {
-            if (!count) {
-                logger.mark("Structural first decoded pair ready");
-                if (!direct) {
-                    scorer = setup.get();
-                    scorer->bind(a, b);
-                }
-                logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
+        const auto pair = next_slots(a, b, cancel);
+        if (!pair) break;
+        if (!count) {
+            logger.mark("Structural first decoded pair ready");
+            if (!direct) {
+                scorer = setup.get();
+                scorer->bind(a, b);
             }
-            result = scorer->push_planes(left, right);
-        });
-        if (!paired) break;
+            logger.info("Structural Vulkan scoring on " + scorer->name() + " for " + join(keys, ", "));
+        }
+        const auto [left, right] = *pair;
+        const auto result = scorer->push_planes(left, right);
+        if (!direct) {
+            a.release(left);
+            b.release(right);
+        }
         ++count;
         if (result)
             keep_structural(book, keys, completed++, *result);
@@ -1131,8 +1126,8 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                                   const std::string& backend) {
                 auto plan = plan_decode(info, crop, 6, config.luma_only(), std::nullopt, std::string(default_scaler),
                                         !config.luma_only());
-                const auto y = static_cast<std::size_t>(width) * height * (info.pix_fmt == "yuv420p" ? 1 : 2);
-                const auto bytes = config.luma_only() ? y : y + y / 2;
+                const PackedFrame packed(width, height, info.pix_fmt == "yuv420p" ? 8 : 10);
+                const auto bytes = packed.bytes(config.luma_only());
                 if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
                     throw DirectRunError("Unexpected native plane layout");
                 auto stream = std::make_unique<GpuFrameStream>(

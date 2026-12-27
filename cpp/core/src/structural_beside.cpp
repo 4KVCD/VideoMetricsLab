@@ -72,7 +72,7 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
     packed_ = PackedFrame(width_, height_, bit_depth_);
     // When downloading directly from a shared stream, size for full 4:2:0 because a sibling
     // scorer (e.g. Vship or chroma PSNR) may have requested chroma planes on the same stream.
-    frame_bytes_ = in_memory && config_.luma_only() ? packed_.luma_bytes() : packed_.bytes();
+    frame_bytes_ = packed_.bytes(in_memory && config_.luma_only());
 
     pictures_ = {structural_picture(*source_colour, wide), structural_picture(*distorted_colour, wide)};
 
@@ -163,8 +163,8 @@ void StructuralBeside::worker_loop() {
         }
         try {
             const CpuSlot& slot = slots_[static_cast<std::size_t>(job.slot)];
-            const std::array frames{picture_of(0, packed_.planes(slot.a.data())),
-                                    picture_of(1, packed_.planes(slot.b.data()))};
+            const std::array frames{picture_of(0, packed_.planes(slot.a.data(), config_.luma_only())),
+                                    picture_of(1, packed_.planes(slot.b.data(), config_.luma_only()))};
             const StructuralScores result =
                 structural_yuv420(config_, frames, static_cast<std::size_t>(width_), static_cast<std::size_t>(height_),
                                   scratch);

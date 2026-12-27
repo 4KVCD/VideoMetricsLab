@@ -33,97 +33,101 @@ static_assert(slot_plan(unknown, upload_policy(unknown, 3840, 2160, 16, automati
                         automatic_upload, 3840, 2160) == SlotPlan::mandatory);
 static_assert(!upload_policy({"NVIDIA GeForce RTX 5090", false, true, 0}, 3840, 2160, 7, automatic_upload, false)
                    .concurrent);
+struct Stream {
+    struct Frame { int slot; };
+    int length = 2;
+    int index = 0;
+    bool fails = false;
+    bool detached = false;
+    bool stopped = false;
+    std::vector<int> released{};
+    std::optional<Frame> next(bool) {
+        if (index == length) return {};
+        return Frame{index++};
+    }
+    void set_output_slots(std::uint64_t, std::uint64_t, std::uint64_t) const {
+        if (fails) throw std::runtime_error("bind failed");
+    }
+    void release(int slot) { released.push_back(slot); }
+    bool stop_feeder() {
+        stopped = true;
+        return !detached;
+    }
+};
 }  // namespace
 
-
 TEST(SubmissionFence, OnlyConfirmedWorkRecyclesAndOnlyOnce) {
-    SubmissionFence flight;
-    std::vector<unsigned> released;
-    const auto recycle = [&](unsigned slot) { released.push_back(slot); };
+    Stream a, b;
+    SubmissionFence<Stream> flight;
+    flight.source = &a;
+    flight.test = &b;
+    flight.redirect(100, 200, 50, 100);
     const auto fails = [] { throw std::runtime_error("queue unavailable"); };
     EXPECT_THROW(flight.submit(0, fails), std::runtime_error);
-    EXPECT_FALSE(flight.complete(fails, recycle));
-    flight.submit(1, [] {});
-    EXPECT_THROW(flight.complete(fails, recycle), std::runtime_error);
+    EXPECT_FALSE(flight.complete(fails));
+    flight.submit(flight.shared_slot(1, 1), [] {});
+    EXPECT_THROW(flight.shared_slot(1, 0), std::runtime_error);
+    EXPECT_THROW(flight.shared_slot(1, 1), std::runtime_error);
+    EXPECT_THROW(flight.complete(fails), std::runtime_error);
     EXPECT_THROW(flight.submit(0, [] {}), std::logic_error);
-    EXPECT_TRUE(released.empty());
-    EXPECT_EQ(flight.complete([&] { EXPECT_TRUE(released.empty()); }, recycle), 1U);
-    flight.submit(0, [] {});
-    EXPECT_EQ(flight.complete([] {}, recycle), 0U);
-    EXPECT_FALSE(flight.complete(fails, recycle));
-    EXPECT_EQ(released, (std::vector<unsigned>{1, 0}));
+    EXPECT_EQ(flight.complete([&] { EXPECT_TRUE(a.released.empty() && b.released.empty()); }), 1U);
+    flight.submit(flight.shared_slot(0, 0), [] {});
+    EXPECT_EQ(flight.complete([] {}), 0U);
+    EXPECT_FALSE(flight.complete(fails));
+    EXPECT_EQ(a.released, (std::vector<int>{1, 0}));
+    EXPECT_EQ(b.released, a.released);
 }
 
 TEST(SubmissionFence, PartialBindingAndCancellationKeepBothImportsAlive) {
-    struct Fake {
-        bool fails = false;
-        bool detached = false;
-        bool stopped = false;
-        int releases = 0;
-        void set_output_slots(std::uint64_t, std::uint64_t, std::uint64_t) const {
-            if (fails) throw std::runtime_error("bind failed");
+    for (bool fail_bind : {true, false}) {
+        Stream a, b;
+        a.detached = true;
+        b.fails = fail_bind;
+        SubmissionFence<Stream> flight;
+        flight.source = &a;
+        flight.test = &b;
+        if (fail_bind) {
+            EXPECT_THROW(flight.redirect(100, 200, 50, 100), std::runtime_error);
+            EXPECT_THROW(flight.shared(), std::logic_error);
+        } else {
+            flight.redirect(100, 200, 50, 100);
+            flight.submit(0, [] {});
         }
-        void release(int) { ++releases; }
-        bool stop_feeder() {
-            stopped = true;
-            return !detached;
-        }
-    };
-    Fake a, b;
-    SharedDecoderSlots<Fake> pair;
-    b.fails = true;
-    EXPECT_THROW(pair.bind(a, b, 100, 200, 50, 100), std::runtime_error);
-    EXPECT_FALSE(pair.bound());
-    EXPECT_TRUE(pair.stop());
-    EXPECT_TRUE(a.stopped && b.stopped);
-    a = b = Fake{};
-    a.detached = true;
-    SharedDecoderSlots<Fake> bound;
-    bound.bind(a, b, 100, 200, 50, 100);
-    {
-        SubmissionFence pending;
-        pending.submit(0, [] {});
-        // Cancellation abandons the pending slot without returning it.
+        EXPECT_FALSE(flight.stop());
+        EXPECT_TRUE(a.stopped && b.stopped);
+        EXPECT_TRUE(a.released.empty() && b.released.empty());
     }
-    EXPECT_FALSE(bound.stop());
-    EXPECT_TRUE(a.stopped && b.stopped);
-    EXPECT_EQ(a.releases + b.releases, 0);
 }
 
 TEST(SubmissionFence, ShorterStreamReturnsOnlyUnsubmittedSlotsUntilDrain) {
-    struct Stream {
-        struct Frame { int slot; };
-        int length;
-        int index = 0;
-        std::vector<int> released{};
-        std::optional<Frame> next(bool) {
-            if (index == length) return {};
-            return Frame{index++};
-        }
-        void release(int slot) { released.push_back(slot); }
-    };
     for (bool left_short : {false, true}) {
         Stream a{left_short ? 1 : 2}, b{left_short ? 2 : 1};
-        SubmissionFence pending;
-        const auto submit = [&](int left, int right) {
-            EXPECT_EQ(left, right);
-            pending.submit(static_cast<unsigned>(left), [] {});
-        };
-        EXPECT_TRUE(submit_next_pair(a, b, false, true, submit));
-        EXPECT_FALSE(submit_next_pair(a, b, false, true, submit));
+        SubmissionFence<Stream> flight;
+        flight.source = &a;
+        flight.test = &b;
+        flight.redirect(100, 200, 50, 100);
+        const auto pair = next_slots(a, b, false);
+        ASSERT_TRUE(pair);
+        flight.submit(flight.shared_slot(pair->first, pair->second), [] {});
+        EXPECT_FALSE(next_slots(a, b, false));
         EXPECT_TRUE(b.released.empty());
         EXPECT_EQ(a.released, left_short ? std::vector<int>{} : std::vector<int>{1});
-        pending.complete([] {}, [&](unsigned slot) {
-            a.release(static_cast<int>(slot));
-            b.release(static_cast<int>(slot));
-        });
+        flight.complete([] {});
         EXPECT_EQ(a.released.size(), left_short ? 1U : 2U);
         EXPECT_EQ(b.released, std::vector<int>{0});
     }
-    Stream a{1}, b{1};
-    EXPECT_TRUE(submit_next_pair(a, b, false, false, [](int, int) {}));
-    EXPECT_EQ(a.released, std::vector<int>{0});
-    EXPECT_EQ(b.released, std::vector<int>{0});
+}
+
+TEST(SubmissionFence, CopiedInputsRemainUnderCallerControl) {
+    Stream a, b;
+    SubmissionFence<Stream> flight;
+    flight.source = &a;
+    flight.test = &b;
+    flight.submit(1, [] {});
+    EXPECT_EQ(flight.complete([] {}), 1U);
+    EXPECT_TRUE(flight.stop());
+    EXPECT_FALSE(a.stopped || b.stopped);
+    EXPECT_TRUE(a.released.empty() && b.released.empty());
 }
 
 TEST(SubmissionFence, IndependentSkipsCannotBindAlternatingSlots) {

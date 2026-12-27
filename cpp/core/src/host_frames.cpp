@@ -48,10 +48,7 @@ FramePlanes HostFrames::take(int slot) {
         return planes;
     }
     stream_.download(slot, target_);
-    if (luma_only_) {
-        return FramePlanes{packed_.luma(target_.data())};
-    }
-    return packed_.planes(target_.data());
+    return packed_.planes(target_.data(), luma_only_);
 }
 
 HostPairs::HostPairs(GpuFrameStream& reference, const DecodePlan& reference_plan, GpuFrameStream& test,

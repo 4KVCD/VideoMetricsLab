@@ -3,92 +3,82 @@
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace vml {
 
-// One compute submission may be outstanding. Only a successful queue submit
-// arms the fence. Failed waits and abandonment never return decoder storage.
-class SubmissionFence {
-public:
-    explicit operator bool() const { return slot_.has_value(); }
+// A decoder owns its ordinary output slots. If it writes into our Vulkan
+// buffers, the fence owns the pair until the GPU has finished reading it.
+template<class Stream>
+struct SubmissionFence {
+    Stream* source = nullptr;
+    Stream* test = nullptr;
+
+    explicit operator bool() const { return active_.has_value(); }
+
+    void redirect(std::uint64_t front, std::uint64_t back, std::uint64_t offset, std::uint64_t bytes) {
+        if (!source || !test || binding_ != Binding::copied || !front || !back || !offset || bytes <= offset)
+            throw std::logic_error("Invalid decoder slot binding");
+        // Even a partial bind must stop both feeders before freeing either import.
+        binding_ = Binding::redirecting;
+        source->set_output_slots(front, back, offset);
+        test->set_output_slots(front + offset, back + offset, bytes - offset);
+        binding_ = Binding::shared;
+    }
+
+    bool shared() const {
+        if (binding_ == Binding::redirecting)
+            throw std::logic_error("Incomplete decoder slot binding");
+        return binding_ == Binding::shared;
+    }
+
+    unsigned shared_slot(int left, int right) const {
+        if (left != right || left < 0 || left > 1 || active_ == static_cast<unsigned>(left))
+            throw std::runtime_error("Unexpected shared decoder slot order");
+        return static_cast<unsigned>(left);
+    }
 
     template<class Submit>
     void submit(unsigned slot, Submit enqueue) {
-        if (slot_) throw std::logic_error("Unfinished structural submission");
+        if (active_) throw std::logic_error("Unfinished structural submission");
         enqueue();
-        slot_ = slot;
+        active_ = slot;
     }
 
-    template<class Wait, class Recycle>
-    std::optional<unsigned> complete(Wait wait, Recycle recycle) {
-        if (!slot_) return {};
-        wait();
-        const auto done = slot_;
-        slot_.reset();
-        recycle(*done);
+    template<class Wait>
+    std::optional<unsigned> complete(Wait wait) {
+        if (!active_) return {};
+        wait();  // A failed wait must never return a decoder slot.
+        const auto done = std::exchange(active_, std::nullopt);
+        if (binding_ == Binding::shared) {
+            source->release(static_cast<int>(*done));
+            test->release(static_cast<int>(*done));
+        }
         return done;
     }
 
-private:
-    std::optional<unsigned> slot_;
-};
-
-// A decoder may retain a redirected output even if binding its partner
-// throws. From the first bind until both feeders stop, storage belongs to
-// the pair. A detached feeder forbids freeing the imports.
-template<class Stream>
-class SharedDecoderSlots {
-public:
-    void bind(Stream& source, Stream& test, std::uint64_t front, std::uint64_t back,
-              std::uint64_t offset, std::uint64_t bytes) {
-        if (source_ || !front || !back || bytes <= offset)
-            throw std::logic_error("Invalid decoder slot binding");
-        source_ = &source;
-        test_ = &test;
-        source_->set_output_slots(front, back, offset);
-        test_->set_output_slots(front + offset, back + offset, bytes - offset);
-        bound_ = true;
-    }
-
-    bool bound() const { return bound_; }
-
-    void completed(unsigned slot) {
-        if (!bound_) return;
-        source_->release(static_cast<int>(slot));
-        test_->release(static_cast<int>(slot));
-    }
-
     bool stop() {
-        if (!source_) return true;
-        const bool source_done = source_->stop_feeder();
-        const bool test_done = test_->stop_feeder();
-        return source_done && test_done;
+        if (binding_ == Binding::copied) return true;
+        const bool left = source->stop_feeder();
+        const bool right = test->stop_feeder();
+        return left && right;
     }
 
 private:
-    Stream* source_ = nullptr;
-    Stream* test_ = nullptr;
-    bool bound_ = false;
+    std::optional<unsigned> active_;
+    enum class Binding { copied, redirecting, shared } binding_ = Binding::copied;
 };
 
-// A successful direct submission transfers both slots to the fence. An
-// unmatched picture has never been submitted and can be returned immediately.
-// If submission throws, teardown stops both feeders before freeing imports.
-template<class Stream, class Cancel, class Submit>
-bool submit_next_pair(Stream& a, Stream& b, const Cancel& cancel, bool direct, Submit submit) {
+// The caller returns complete pairs after copying, scoring or a fence wait.
+// Only an unmatched source picture is always safe to return immediately.
+template<class Stream, class Cancel>
+std::optional<std::pair<int, int>> next_slots(Stream& a, Stream& b, const Cancel& cancel) {
     const auto left = a.next(cancel);
-    if (!left) return false;
-    const auto right = b.next(cancel);
-    if (!right) {
-        a.release(left->slot);
-        return false;
-    }
-    submit(left->slot, right->slot);
-    if (!direct) {
-        a.release(left->slot);
-        b.release(right->slot);
-    }
-    return true;
+    if (!left) return {};
+    if (const auto right = b.next(cancel))
+        return std::pair{left->slot, right->slot};
+    a.release(left->slot);
+    return {};
 }
 
 // Shared buffers alternate by parity. Copying is required for skipped

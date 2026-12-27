@@ -25,6 +25,19 @@
 namespace vml {
 namespace {
 
+TEST(PackedFrame, LumaOnlyViewsDoNotExposeChroma) {
+    const PackedFrame layout(5, 3, 10);
+    std::array<std::uint8_t, 30> pixels{};
+    ASSERT_EQ(layout.bytes(true), pixels.size());
+    const auto planes = layout.planes(pixels.data(), true);
+    EXPECT_EQ(planes[0].data, pixels.data());
+    EXPECT_EQ(planes[0].stride, 10);
+    for (int i : {1, 2}) {
+        EXPECT_EQ(planes[i].data, nullptr);
+        EXPECT_EQ(planes[i].stride, 0);
+    }
+}
+
 // The bundled libvmaf predicts the scores of reference/predict.json from its features, to the last digit: they are the
 // same library's numbers, kept to 6 decimals.
 TEST(Libvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
