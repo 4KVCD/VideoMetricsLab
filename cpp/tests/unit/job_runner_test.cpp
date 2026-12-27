@@ -488,14 +488,16 @@ TEST(JobRunner, ATaskMadeAgainKeepsNoScoresOfItsPasses) {
 // GPU's decoding is found wrong in the video's SSIMULACRA2: VMAF is withdrawn and calculated again, once, or
 // cancelled with the run. VMAF of pictures the app's decoder checked stays.
 TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
-    enum class Case { by_ffmpeg, saved_before, other_bars, checked, cancelled };
-    for (const Case which : {Case::by_ffmpeg, Case::saved_before, Case::other_bars, Case::checked, Case::cancelled}) {
+    enum class Case { by_ffmpeg, saved_before, other_bars, checked, cancelled, cancel_saved };
+    for (const Case which : {Case::by_ffmpeg, Case::saved_before, Case::other_bars, Case::checked,
+                             Case::cancelled, Case::cancel_saved}) {
+        const bool cancelled = which == Case::cancelled || which == Case::cancel_saved;
         const test::DecodingTrusted trusted;
         VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
         job.metric_keys.push_back("ssimulacra2");
         job.tasks.push_back({TaskKind::direct_builtin, {"ssimulacra2"}});
         job.options.crop_mode = CropMode::automatic;
-        if (which == Case::saved_before) {  // its saved score takes the place of the one withdrawn
+        if (which == Case::saved_before || which == Case::cancel_saved) {
             job.cached_result = result_with({{"vmaf", {5, 6}}});
             job.cached_result->source_crop = output_with({}).source_crop;
             job.cached_metrics = job.cached_result->metric_results;
@@ -510,7 +512,8 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         };
         std::atomic<bool> restored = false;
         std::promise<void> vmaf_shown;
-        events.result_updated = [&vmaf_shown, &restored, shown = false](std::size_t, const ComparisonResult& result) mutable {
+        events.result_updated = [&, shown = false](std::size_t, const ComparisonResult& result) mutable {
+            if (cancelled) EXPECT_TRUE(withdrawn.empty());
             const auto* score = result.metric_results.frame("vmaf");
             if (score && score->frame == std::vector<int>{5, 6}) restored = true;
             if (!std::exchange(shown, true)) {
@@ -546,7 +549,7 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
                 const CancelToken&) -> DirectTaskOutput {
                 vmaf_shown.get_future().wait();
                 distrust_gpu_decoding("a wrong picture");
-                if (which == Case::cancelled) {
+                if (cancelled) {
                     cancel.cancel();
                     throw Cancelled();
                 }
@@ -555,13 +558,13 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
                 return output;
             },
             false, gpu_pass_capacity, cancel);
-        const bool again = which != Case::checked && which != Case::cancelled;
+        const bool again = which != Case::checked && !cancelled;
         EXPECT_EQ(vmaf_runs, again ? 2 : 1);
         EXPECT_EQ(restored.load(), which == Case::saved_before);
         EXPECT_EQ(withdrawn, which == Case::checked ? std::vector<std::string>{} : std::vector<std::string>{"vmaf"});
-        EXPECT_EQ(reported.cancelled, which == Case::cancelled ? 1 : 0);
-        EXPECT_EQ(reported.finished.size(), which == Case::cancelled ? 0u : 1u);
-        if (which != Case::cancelled) {
+        EXPECT_EQ(reported.cancelled, cancelled ? 1 : 0);
+        EXPECT_EQ(reported.finished.size(), cancelled ? 0u : 1u);
+        if (!cancelled) {
             EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (std::vector<std::string>{"vmaf", "ssimulacra2"}));
         }
     }
@@ -2450,16 +2453,18 @@ TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
     EXPECT_TRUE(fallback_notes(failures, {"psnr"}).empty());
 }
 
-// A metric calculated alone takes the others from the saved scores: VMAF
-// with its model and v1 with its model and choice, the run having calculated
-// neither (its result names no VMAF model), and sampled PSNR alongside full XPSNR.
+// Backfill the chosen metrics and their model metadata only. Keep sampled PSNR alongside full XPSNR.
 TEST(JobRunner, AMetricCalculatedAloneJoinsTheSavedScores) {
     VmafJob neg = job_of({{TaskKind::ffmpeg, {"vmaf_neg"}}});
-    neg.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1"};
-    neg.cached_result = result_with({{"vmaf", {0, 1}}, {"vmaf_v1", {0, 1}}}, "version=vmaf_4k_v0.6.1");
+    neg.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"};
+    neg.cached_result = result_with(
+        {{"vmaf", {0, 1}}, {"vmaf_v1", {0, 1}}, {"vmaf_hdr", {0, 1}}, {"ssim", {0, 1}}}, "version=vmaf_4k_v0.6.1");
     neg.cached_result->model_v1 = "vmaf_v1_4k";
     neg.cached_result->model_choice_v1 = "4k";
+    neg.cached_result->model_hdr = "hdr_vmaf_3d0h";
+    neg.cached_result->model_choice_hdr = "hdr_vmaf_3d0h";
     neg.cached_metrics = neg.cached_result->metric_results;
+    neg.cached_metrics.remove("ssim");
     VmafJob xpsnr = job_of({{TaskKind::ffmpeg, {"xpsnr"}}}, 2);
     xpsnr.metric_keys = {"psnr", "xpsnr"};
     xpsnr.cached_result = result_with({{"psnr", {0, 2, 4}}});
@@ -2478,7 +2483,10 @@ TEST(JobRunner, AMetricCalculatedAloneJoinsTheSavedScores) {
     EXPECT_EQ(with_neg.model, "version=vmaf_4k_v0.6.1");
     EXPECT_EQ(with_neg.model_v1, "vmaf_v1_4k");
     EXPECT_EQ(with_neg.model_choice_v1, std::optional<std::string>("4k"));
-    for (const std::string key : {"vmaf", "vmaf_neg", "vmaf_v1"}) {
+    EXPECT_EQ(with_neg.model_hdr, "hdr_vmaf_3d0h");
+    EXPECT_EQ(with_neg.model_choice_hdr, neg.cached_result->model_choice_hdr);
+    EXPECT_FALSE(with_neg.has_metric("ssim"));
+    for (const auto& key : neg.metric_keys) {
         ASSERT_TRUE(with_neg.metric_results.frame(key)) << key;
         EXPECT_EQ(with_neg.metric_results.frame(key)->values, (std::vector<float>{0.0F, 1.0F})) << key;
     }

@@ -94,11 +94,6 @@ ComparisonResult comparison_from_direct(const VmafJob& job, const VmafOptions& o
     return result;
 }
 
-// Converts a DirectTaskOutput into a uniform ComparisonResult carrying job metadata.
-ComparisonResult JobRun::comparison_from_direct(const DirectTaskOutput& output) const {
-    return job_parts::comparison_from_direct(job_, options_, output);
-}
-
 bool JobRun::task_calculates(const std::string& key) const {
     return std::any_of(plan_.begin(), plan_.end(), [&key](const MetricTask& task) {
         return contains(task.metric_keys, key) || contains(task.beside_vmaf, key);
@@ -107,88 +102,67 @@ bool JobRun::task_calculates(const std::string& key) const {
 
 // True if cached scores were computed with the same crops as this run's tasks (avoiding mixing different black-bar crops).
 bool JobRun::saved_scores_fit() const {
-    const auto fits = [this](const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop) {
-        return cuts_as_saved(*job_.cached_result, job_.source_info, job_.distorted_info, source_crop, distorted_crop);
-    };
-    return std::all_of(tasks_.begin(), tasks_.end(), [&fits](const TaskState& state) {
-        return !state.result || fits(state.result->source_crop, state.result->distorted_crop);
+    return std::ranges::all_of(tasks_, [&](const TaskState& state) {
+        return !state.result || cuts_as_saved(*job_.cached_result, job_.source_info, job_.distorted_info,
+                                              state.result->source_crop, state.result->distorted_crop);
     });
 }
 
-// Merges finished tasks, partial perceptual passes, and compatible cached scores into a single ComparisonResult.
+// Metadata comes from the first primary result, then the cache, then the
+// first direct metric. Fresh scores always take priority over saved ones.
 std::optional<ComparisonResult> JobRun::merged() const {
-    // Collect finished/partial results in plan order, keeping non-perceptual results separate
-    // so base metadata priority stays: (1) non-perceptual, (2) cached, (3) perceptual.
-    std::vector<const ComparisonResult*> primary_parts;
-    std::vector<const ComparisonResult*> direct_parts;
-    for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        if (!tasks_[task].result) {
-            continue;
+    std::optional<ComparisonResult> result;
+    const auto add_scores = [&](const ComparisonResult& from, const MetricResultSet& scores, bool saved) {
+        for (const auto& key : scores.keys()) {
+            if (saved && result->has_metric(key)) {
+                continue;
+            }
+            result->metric_results.copy_from(scores, key);
+            // Keep a fresh model choice when backfilling only its score.
+            if (key == "vmaf" && (!saved || result->model.empty())) {
+                result->model = from.model;
+            } else if (key == "vmaf_v1" && (!saved || !result->model_choice_v1)) {
+                result->model_v1 = from.model_v1;
+                result->model_choice_v1 = from.model_choice_v1;
+            } else if (key == "vmaf_hdr" && (!saved || !result->model_choice_hdr)) {
+                result->model_hdr = from.model_hdr;
+                result->model_choice_hdr = from.model_choice_hdr;
+            }
         }
-        (plan_[task].is_direct() ? direct_parts : primary_parts).push_back(&*tasks_[task].result);
+    };
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        const auto& part = tasks_[task].result;
+        if (part && !plan_[task].is_direct()) {
+            if (!result) {
+                result = *part;
+            } else {
+                add_scores(*part, part->metric_results, false);
+            }
+        }
     }
     const bool cached = job_.cached_result && !job_.cached_metrics.empty() && saved_scores_fit();
-    std::optional<ComparisonResult> result;
-    if (!primary_parts.empty()) {
-        result = *primary_parts.front();
-    } else if (cached) {
-        // Use the cached result as the base, refreshing VideoInfo fields with the current probe.
+    if (!result && cached) {
         result = *job_.cached_result;
         result->source_info.take_current_reading(job_.source_info);
         result->distorted_info.take_current_reading(job_.distorted_info);
-    } else if (!direct_parts.empty()) {
-        result = *direct_parts.front();
     }
-    for (std::size_t part = 1; part < primary_parts.size(); ++part) {
-        const ComparisonResult& other = *primary_parts[part];
-        result->metric_results.add_all(other.metric_results);
-        // Preserve VMAF model metadata from whichever task actually computed each VMAF variant.
-        if (other.has_metric("vmaf")) {
-            result->model = other.model;
+    const bool direct_only = !result;
+    for (std::size_t task = 0; task < tasks_.size(); ++task) {
+        const auto& part = tasks_[task].result;
+        if (!part || !plan_[task].is_direct()) {
+            continue;
         }
-        if (other.has_metric("vmaf_v1")) {
-            result->model_v1 = other.model_v1;
-            result->model_choice_v1 = other.model_choice_v1;
-        }
-        if (other.has_metric("vmaf_hdr")) {
-            result->model_hdr = other.model_hdr;
-            result->model_choice_hdr = other.model_choice_hdr;
-        }
-    }
-    const std::size_t direct_start = (primary_parts.empty() && !cached && !direct_parts.empty()) ? 1u : 0u;
-    for (std::size_t part = direct_start; part < direct_parts.size(); ++part) {
-        const ComparisonResult& other = *direct_parts[part];
-        result->metric_results.add_all(other.metric_results);
-        if (primary_parts.empty() && !cached) {
-            result->compared_frame_count = std::max(result->compared_frame_count, other.compared_frame_count);
-        }
-    }
-    if (result && cached) {
-        // Backfill only metrics not computed in this run (new scores always take precedence).
-        bool carried_vmaf = false;
-        bool carried_v1 = false;
-        bool carried_hdr = false;
-        for (const std::string& key : job_.cached_metrics.keys()) {
-            if (result->has_metric(key)) {
-                continue;
+        if (!result) {
+            result = *part;
+        } else {
+            result->metric_results.add_all(part->metric_results);
+            if (direct_only) {
+                result->compared_frame_count = std::max(result->compared_frame_count, part->compared_frame_count);
             }
-            result->metric_results.copy_from(job_.cached_metrics, key);
-            carried_vmaf = carried_vmaf || key == "vmaf";
-            carried_v1 = carried_v1 || key == "vmaf_v1";
-            carried_hdr = carried_hdr || key == "vmaf_hdr";
         }
-        // Retain cached VMAF model metadata when the corresponding VMAF metric came from cache.
-        if (carried_vmaf && result->model.empty()) {
-            result->model = job_.cached_result->model;
-        }
-        if (carried_v1 && !result->model_choice_v1) {
-            result->model_v1 = job_.cached_result->model_v1;
-            result->model_choice_v1 = job_.cached_result->model_choice_v1;
-        }
-        if (carried_hdr && !result->model_choice_hdr) {
-            result->model_hdr = job_.cached_result->model_hdr;
-            result->model_choice_hdr = job_.cached_result->model_choice_hdr;
-        }
+    }
+    if (cached) {
+        add_scores(*job_.cached_result, job_.cached_metrics, true);
     }
     if (result) {
         make_vmaf_yuv(result->metric_results, job_.metric_keys);

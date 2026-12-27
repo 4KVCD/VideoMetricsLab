@@ -381,7 +381,10 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
     if (is_direct) {
         hooks.on_pass_done = [this, task](const ComparisonResult& output) { report_pass(task, output); };
-        hooks.on_scores_dropped = [this, task] { drop_pass_scores(task); };
+        hooks.on_scores_dropped = [this, task] {
+            const std::lock_guard lock(mutex_);
+            reset_attempt(task, Restart::none);
+        };
         hooks.on_pass = [this, task](int number, int count, const std::vector<std::string>& keys) {
             report_pass_start(task, number, count, keys);
         };
@@ -479,10 +482,14 @@ void JobRun::leave_to(std::size_t task, std::size_t own, const std::vector<std::
                 std::string(without_full_stop(why)));
 }
 
+void JobRun::queue_again(std::size_t task) {
+    again_.push_back(task);
+    --finished_tasks_;
+}
+
 void JobRun::queue_vships_passes() {
     for (const std::size_t task : promote_ready_standby(plan_)) {
-        again_.push_back(task);
-        --finished_tasks_;
+        queue_again(task);
     }
 }
 
@@ -516,7 +523,7 @@ void JobRun::report_progress(std::size_t task, long long current, long long tota
         // FFmpeg-filter routes never emit metrics_on_gpu; mark any unplaced GPU-planned metrics as CPU.
         std::vector<std::string> unplaced;
         std::copy_if(plan_[task].gpu_planned.begin(), plan_[task].gpu_planned.end(), std::back_inserter(unplaced),
-                     [&state](const std::string& key) { return !contains(state.placed_keys, key); });
+                     [&state](const std::string& key) { return !state.placement.contains(key); });
         tell_state([&](StateWriter& video) { video.places(task, unplaced, {}); });
     }
     bool fell = false;
@@ -549,12 +556,9 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         // Update which metrics of this task actually run on GPU (overwriting prior placement on CPU fallback).
         const auto [metrics, on_gpu] = metrics_on_gpu_from(status.text);
         const std::lock_guard lock(mutex_);
-        std::vector<std::string>& gpu_keys = tasks_[task].gpu_keys;
-        std::erase_if(gpu_keys, [&metrics](const std::string& key) { return contains(metrics, key); });
-        gpu_keys.insert(gpu_keys.end(), on_gpu.begin(), on_gpu.end());
-        std::vector<std::string>& placed = tasks_[task].placed_keys;
-        std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(placed),
-                     [&placed](const std::string& key) { return !contains(placed, key); });
+        for (const auto& key : metrics) {
+            tasks_[task].placement[key] = contains(on_gpu, key) ? Device::gpu : Device::cpu;
+        }
         tell_state([&](StateWriter& video) { video.places(task, metrics, on_gpu); });
         send_state();
         return;
@@ -593,11 +597,14 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (status.kind == StatusKind::gpu_vmaf_failed) {
         leave_to_vships_passes(task, nullptr, status.text, Restart::error);  // Keep Vship metrics on GPU in their own pass.
     }
-    begin_another_attempt(task, status);
+    // Perceptual tasks report their CPU fallback through report_cpu().
+    if (status.kind == StatusKind::gpu_retry_alone ||
+        (!plan_[task].is_direct() && status.restart == Restart::gpu_error && !status.to_cpu.empty())) {
+        begin_anew(task);
+    }
     tell_state([&](StateWriter& video) { video.says(task, status); });
-    if (!status.to_cpu.empty()) {  // Record CPU fallback immediately before the replacement scorer starts.
-        std::erase_if(state.gpu_keys, [&status](const std::string& key) { return contains(status.to_cpu, key); });
-        append(state.placed_keys, status.to_cpu);
+    for (const auto& key : status.to_cpu) {
+        state.placement[key] = Device::cpu;
     }
     if (status.decoding) {
         state.decode = status.decoding;
@@ -696,9 +703,9 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
     });
     send_state();
     ++finished_tasks_;
-    const bool some_again = make_wrong_tasks_again(task);
+    const bool some_again = !cancel_.cancelled() && retire_suspect_results(task);
     const bool last = finished_tasks_ == tasks_.size();
-    if ((state.finished() || some_again) && !last) {
+    if ((state.complete || some_again) && !last) {
         // Emit partial results immediately while remaining tasks are still running.
         send_result_so_far();
     }
@@ -823,7 +830,7 @@ std::optional<long long> JobRun::rate_of_the_part() {
 
 void JobRun::end_state(VideoEnd end) {
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        if (!tasks_[task].finished() && !tasks_[task].error) {
+        if (!tasks_[task].ended()) {
             const auto came_out = [this, task](const std::string& key) {
                 return scored(task, key) ? MetricEnd{} : MetricEnd{MetricPhase::canceled, {}};
             };
@@ -846,7 +853,9 @@ void JobRun::finish() {
     const std::optional<long long> part_rate = rate_of_the_part();
     const std::lock_guard lock(mutex_);
     finalized_ = true;
-    withdraw_cancelled_attempts();
+    if (cancel_.cancelled()) {
+        retire_suspect_results(std::nullopt);
+    }
     const bool cancelled = scheduler_.cancel.cancelled();
     const std::vector<std::size_t> failed = failures_to_report(cancelled);
     MetricFailures failed_metrics = metric_failures();
@@ -979,7 +988,8 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     // Attribute the pass to GPU unless it fell back to CPU, or if every metric in a CPU-route task ran on GPU.
     const std::vector<std::string>& keys = pass->metric_keys;
     const bool all_on_gpu = !keys.empty() && std::all_of(keys.begin(), keys.end(), [&state](const std::string& key) {
-        return contains(state.gpu_keys, key);
+        const auto it = state.placement.find(key);
+        return it != state.placement.end() && it->second == Device::gpu;
     });
     const bool gpu_route = plan_[task].on_gpu() && !state.on_cpu;
     pass->on = gpu_route || all_on_gpu ? Device::gpu : Device::cpu;
@@ -1093,11 +1103,14 @@ void JobRun::send_state() {
     }
 }
 
-void JobRun::send_result_so_far() const {
+void JobRun::send_result_so_far(std::optional<ComparisonResult> result) const {
     if (finalized_ || !scheduler_.events.result_updated) {
         return;
     }
-    if (const std::optional<ComparisonResult> result = merged()) {
+    if (!result) {
+        result = merged();
+    }
+    if (result) {
         scheduler_.events.result_updated(index_, *result);
     }
 }

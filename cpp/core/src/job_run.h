@@ -67,7 +67,7 @@ public:
     // Executes `task` and returns true if it was the video's last task; `gpu_room_mb` is available VRAM if on GPU.
     bool run_task(std::size_t task, std::optional<int> gpu_room_mb = std::nullopt);
 
-    // Drains tasks scheduled to re-run (make_wrong_tasks_again) or promoted from standby (queue_vships_passes).
+    // Drains tasks scheduled to run again or promoted from standby.
     std::vector<std::size_t> take_again();
 
     // Finalizes the video once all tasks end (retaining completed tasks' scores even when cancelled).
@@ -90,10 +90,7 @@ private:
         bool counts = false;       // True once at least one progress tick arrived since start/reset.
         bool named = false;        // True once a named pass started (name_pass).
         bool on_cpu = false;       // True after GPU fallback to CPU.
-        // Subset of CPU-scorer metrics executing on GPU (from metrics_on_gpu status).
-        std::vector<std::string> gpu_keys;
-        // Metrics whose device placement has been explicitly reported.
-        std::vector<std::string> placed_keys;
+        MetricBackends placement;  // Explicitly reported by the scorer. Missing means unknown.
         std::optional<HardwareDecoding> decode;  // Last reported hardware-decoding plan.
         SoftwareDecodingWhy plan_why;            // Reasons streams stayed on CPU (decoding_why).
         bool on_vvdec_vulkan = false;            // True while VVC streams use vvdec-vulkan.
@@ -105,7 +102,7 @@ private:
         PassClock pass_clock;
         bool pass_gave_scores = false;  // True if the active pass emitted partial scores (report_pass).
 
-        bool finished() const { return complete; }
+        bool ended() const { return complete || error; }
     };
 
     // Human-readable task name for logs (e.g. "GPU metrics (SSIMULACRA2, CVVDP)").
@@ -122,17 +119,9 @@ private:
     void report_status(std::size_t task, const RunStatus& status);
     // Records an intermediate GPU pass output and emits updated partial results.
     void report_pass(std::size_t task, const ComparisonResult& output);
-    // Discards and withdraws intermediate pass scores before restarting `task`.
-    void drop_pass_scores(std::size_t task);
-    // Returns tasks whose scores may be tainted by distrusted GPU decoding or mismatched black bars (mutex_ held).
-    std::vector<std::size_t> made_from_wrong_pictures(std::optional<std::size_t> ended) const;
-    // Resets and queues tainted tasks for CPU re-execution; returns true if any were queued (mutex_ held).
-    bool make_wrong_tasks_again(std::size_t ended);
-    // Resets `task` to unstarted and withdraws its scores (mutex_ held).
-    void withdraw_cancelled_attempts();
-    void forget_task(std::size_t task);
-    // Withdraws `own` scores (plus any derived metrics from `before`) and notifies listeners (mutex_ held).
-    void withdraw(MetricResultSet own, const std::optional<ComparisonResult>& before);
+    // Retire tainted results, requeueing them only when another attempt is allowed.
+    bool retire_suspect_results(std::optional<std::size_t> ended);
+    void queue_again(std::size_t task);
     // Reset an unfinished pass or replace a distrusted task under mutex_.
     void reset_attempt(std::size_t task, Restart reason);
     // Moves uncomputed co-scheduled Vship metrics from `task` to their standby passes (mutex_ held).
@@ -161,8 +150,6 @@ private:
     void does(VideoStep step);
     // Returns the terminal MetricEnd for `key` in finished `task`.
     MetricEnd metric_end(std::size_t task, const std::string& key) const;
-    // Closes the current pass clock and starts a fresh attempt on GPU retry-alone or CPU fallback.
-    void begin_another_attempt(std::size_t task, const RunStatus& status);
     // Closes the current pass as failed and resets counters for a full restart.
     void begin_anew(std::size_t task);
     // Opens a named pass for `keys`, optionally resetting the cumulative frame counter.
@@ -171,11 +158,10 @@ private:
     std::pair<std::string, std::string> why_failed(std::size_t task) const;
     // True if `task` or any of its passes produced a score for `key`.
     bool scored(std::size_t task, const std::string& key) const;
-    ComparisonResult comparison_from_direct(const DirectTaskOutput& output) const;
     std::optional<ComparisonResult> merged() const;
     bool saved_scores_fit() const;
     bool task_calculates(const std::string& key) const;
-    void send_result_so_far() const;
+    void send_result_so_far(std::optional<ComparisonResult> result = {}) const;
     // Starts PassClock for `keys` continuing from TaskState::counted.
     void open_pass(std::size_t task, const std::vector<std::string>& keys);
     // Closes the active pass clock and records a PassTiming entry.
