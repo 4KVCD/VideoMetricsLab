@@ -164,15 +164,20 @@ TEST(ComparisonList, SavedFromTheWindowVariantsFollowTheirEntry) {
     orphan.film_grain_twin_of = "gone.mkv";
     ComparisonEntry unticked_twin = entry("unticked [grain].mkv");  // goes with its video
     unticked_twin.film_grain_twin_of = "unticked.mkv";
+    ComparisonEntry sibling = entry("a [tv].mkv", {"cvvdp"});
+    sibling.cvvdp_display_of = "a.mkv";
     ComparisonList list;
-    list.entries = {display, twin, entry("b.mkv"), entry("unticked.mkv", {}), unticked_twin, orphan, entry("a.mkv")};
+    list.entries = {display, twin, sibling, entry("b.mkv"), entry("unticked.mkv", {}), unticked_twin,
+                    orphan, entry("a.mkv"), entry("c.mkv")};
 
     const LeftOutOfList left_out = place_variants_after_entries(list);
     std::vector<std::filesystem::path> order;
     for (const ComparisonEntry& kept : list.entries) {
         order.push_back(kept.path);
     }
-    EXPECT_EQ(order, (std::vector<std::filesystem::path>{"b.mkv", "a.mkv", "a [grain].mkv", "a [grain] [phone].mkv"}));
+    // The earlier display becomes ready after the twin. It precedes the already-ready sibling.
+    EXPECT_EQ(order, (std::vector<std::filesystem::path>{"b.mkv", "a.mkv", "a [grain].mkv",
+                                                        "a [grain] [phone].mkv", "a [tv].mkv", "c.mkv"}));
     EXPECT_EQ(left_out.without_metrics, std::vector<std::filesystem::path>{"unticked.mkv"});
     EXPECT_EQ(left_out.without_original,
               (std::vector<std::filesystem::path>{"unticked [grain].mkv", "gone [grain].mkv"}));

@@ -1,6 +1,7 @@
 #include "vml/comparison_list.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -93,43 +94,45 @@ ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInf
 
 LeftOutOfList place_variants_after_entries(ComparisonList& list) {
     LeftOutOfList left_out;
-    std::vector<ComparisonEntry> waiting;  // Variants waiting for their primary entry to be placed.
-    std::vector<ComparisonEntry> placed;
-    std::set<std::filesystem::path> placed_paths;
-    // All parent links must be placed first (e.g., an extra CVVDP display on a
-    // film grain twin depends on both the twin and its primary video).
-    const auto ready = [&placed_paths](const ComparisonEntry& entry) {
-        for (const std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
-            if (*link && !placed_paths.contains(**link)) {
-                return false;
-            }
-        }
-        return true;
-    };
-    const auto place = [&](ComparisonEntry entry) {
-        placed_paths.insert(entry.path);
-        placed.push_back(std::move(entry));
-    };
-    for (ComparisonEntry& entry : list.entries) {
+    auto& entries = list.entries;
+    if (std::ranges::all_of(entries, [](const ComparisonEntry& entry) {
+            return !entry.metrics.empty() && !entry.film_grain_twin_of && !entry.cvvdp_display_of;
+        })) return left_out;
+
+    // A display on a grain twin can depend on both the twin and its original.
+    // Always take the earliest available row, including ones just unlocked.
+    std::map<std::filesystem::path, std::vector<std::size_t>> dependents;
+    std::vector<int> missing(entries.size());
+    std::set<std::size_t> ready;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const ComparisonEntry& entry = entries[i];
         if (entry.metrics.empty()) {
             left_out.without_metrics.push_back(entry.path);
             continue;
         }
-        if (!ready(entry)) {
-            waiting.push_back(std::move(entry));
-            continue;
+        for (const auto* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
+            if (*link) {
+                dependents[**link].push_back(i);
+                ++missing[i];
+            }
         }
-        place(std::move(entry));
-        // Drain any waiting variants whose dependencies are now satisfied.
-        for (auto found = std::find_if(waiting.begin(), waiting.end(), ready); found != waiting.end();
-             found = std::find_if(waiting.begin(), waiting.end(), ready)) {
-            ComparisonEntry variant = std::move(*found);
-            waiting.erase(found);
-            place(std::move(variant));
-        }
+        if (!missing[i]) ready.emplace_hint(ready.end(), i);
     }
-    for (const ComparisonEntry& entry : waiting) {
-        left_out.without_original.push_back(entry.path);
+    std::vector<ComparisonEntry> placed;
+    placed.reserve(entries.size() - left_out.without_metrics.size());
+    while (!ready.empty()) {
+        auto& entry = entries[*ready.begin()];
+        ready.erase(ready.begin());
+        // Only the first entry at this path can satisfy its dependents.
+        if (auto linked = dependents.extract(entry.path)) {
+            for (const auto child : linked.mapped()) {
+                if (--missing[child] == 0) ready.insert(child);
+            }
+        }
+        placed.push_back(std::move(entry));
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (missing[i]) left_out.without_original.push_back(entries[i].path);
     }
     list.entries = std::move(placed);
     return left_out;
