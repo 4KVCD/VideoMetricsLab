@@ -15,15 +15,15 @@
 namespace vml {
 namespace {
 
-// ffprobe's output is read field for field as probe.json has it: on the golden clips' real output, and on written
-// output for Matroska's tags, soundtracks, cover art, odd and missing values, no video and no JSON.
+using Json = nlohmann::json;
+
 TEST(Ffprobe, ReadsTheVideosDetailsAsThePythonAppDoes) {
-    const nlohmann::json reference = test::load_reference("probe.json");
+    const Json reference = test::load_reference("probe.json");
     ASSERT_FALSE(reference["cases"].empty());
-    for (const nlohmann::json& item : reference["cases"]) {
+    for (const Json& item : reference["cases"]) {
         SCOPED_TRACE(item["name"].get<std::string>());
         const std::filesystem::path path = platform::path_from_text(item["path"].get<std::string>());
-        const nlohmann::json& expected = item["expected"];
+        const Json& expected = item["expected"];
         if (expected.contains("error")) {
             try {
                 video_info_from_probe(path, item["output"].get<std::string>());
@@ -37,8 +37,8 @@ TEST(Ffprobe, ReadsTheVideosDetailsAsThePythonAppDoes) {
         EXPECT_EQ(platform::path_text(info.path), expected["path"].get<std::string>());
         EXPECT_EQ(info.width, expected["width"].get<int>());
         EXPECT_EQ(info.height, expected["height"].get<int>());
-        EXPECT_EQ(info.fps, *test::reference_number(expected["fps"]));
-        EXPECT_EQ(info.duration, *test::reference_number(expected["duration"]));
+        EXPECT_EQ(info.fps, test::reference_number(expected["fps"]).value());
+        EXPECT_EQ(info.duration, test::reference_number(expected["duration"]).value());
         EXPECT_EQ(info.nb_frames, expected["nb_frames"].get<long long>());
         EXPECT_EQ(info.codec_name, expected["codec_name"].get<std::string>());
         EXPECT_EQ(info.sar, expected["sar"].get<std::string>());
@@ -46,21 +46,18 @@ TEST(Ffprobe, ReadsTheVideosDetailsAsThePythonAppDoes) {
         EXPECT_EQ(info.bit_rate, expected["bit_rate"].get<long long>());
         EXPECT_EQ(info.bit_rate_whole_file, expected["bit_rate_whole_file"].get<bool>());
         EXPECT_EQ(info.bit_rate_estimated, expected.value("bit_rate_estimated", false));
-        EXPECT_EQ(info.nominal_fps, *test::reference_number(expected["nominal_fps"]));
-        EXPECT_EQ(info.average_fps, *test::reference_number(expected["average_fps"]));
+        EXPECT_EQ(info.nominal_fps, test::reference_number(expected["nominal_fps"]).value());
+        EXPECT_EQ(info.average_fps, test::reference_number(expected["average_fps"]).value());
         EXPECT_EQ(info.color_range, expected["color_range"].get<std::string>());
         EXPECT_EQ(info.color_space, expected["color_space"].get<std::string>());
         EXPECT_EQ(info.color_transfer, expected["color_transfer"].get<std::string>());
         EXPECT_EQ(info.color_primaries, expected["color_primaries"].get<std::string>());
         EXPECT_EQ(info.chroma_location, expected["chroma_location"].get<std::string>());
         EXPECT_EQ(info.format_name, expected["format_name"].get<std::string>());
-        EXPECT_EQ(info.start_offset, *test::reference_number(expected["start_offset"]));
+        EXPECT_EQ(info.start_offset, test::reference_number(expected["start_offset"]).value());
     }
 }
 
-// A rotation tag as ffprobe gives it, and a pair stored at different rotations
-// refused: compared as stored, one would be on its side against the other.
-// An HDR video's frames list a column for their side data after the size.
 TEST(Ffprobe, FrameSizesAreReadWithoutTheirSideData) {
     EXPECT_FALSE(listed_sizes_differ("3840,2160,\n3840,2160,\n", 3840, 2160));
     EXPECT_FALSE(listed_sizes_differ("3840,2160\n", 3840, 2160));
@@ -69,9 +66,6 @@ TEST(Ffprobe, FrameSizesAreReadWithoutTheirSideData) {
     EXPECT_FALSE(listed_sizes_differ("", 3840, 2160));
 }
 
-// A raw VVC stream copied into MP4 by FFmpeg (-c copy) is stamped as decoded:
-// its packets' stamps only rise, and its pictures, shown, go back. A file
-// stamped right stores its reordered pictures out of order.
 TEST(Ffprobe, TimestampsInDecodingOrderAreToldFromRightOnes) {
     const auto stamps = [](std::string_view listed) { return listed_timestamps(listed).value(); };
     EXPECT_EQ(stamps("-512\n-256\n0\n\n256\n"), (std::vector<long long>{-512, -256, 0, 256}));
@@ -91,195 +85,151 @@ TEST(Ffprobe, TimestampsInDecodingOrderAreToldFromRightOnes) {
     EXPECT_FALSE(stamps_go_back_as_shown({0, 42, 83, 125, 167}));
 }
 
-TEST(Ffprobe, ReadsStaticHdrWithoutAFrameProbe) {
-    const auto info = video_info_from_probe(
-        "video.mkv", R"({"streams":[{"codec_type":"video","codec_name":"hevc","width":1920,"height":1080,
-        "pix_fmt":"yuv420p10le","r_frame_rate":"24/1","avg_frame_rate":"24/1","duration":"1.0",
-        "side_data_list":[{"side_data_type":"Mastering display metadata","max_luminance":"10000000/10000"},
-        {"side_data_type":"Content light level metadata","max_content":810,"max_average":270}]}],
-        "format":{"duration":"1.0"}})");
-    EXPECT_EQ(info.mastering_display.at("max_luminance"), "10000000/10000");
-    EXPECT_EQ(info.content_light.at("max_content"), 810u);
-    EXPECT_EQ(info.content_light.at("max_average"), 270u);
-}
+// A 10 s, 800 kb/s Matroska file. Add only what distinguishes each probe.
+struct Matroska {
+    Json video{{"index", 0}, {"codec_type", "video"}, {"codec_name", "hevc"}, {"width", 1280}, {"height", 720},
+               {"pix_fmt", "yuv420p10le"}, {"r_frame_rate", "24/1"}, {"avg_frame_rate", "24/1"}};
+    Json format{{"duration", "10.0"}, {"size", "1000000"}, {"bit_rate", "800000"},
+                {"format_name", "matroska,webm"}, {"tags", {{"ENCODER", "Lavf63.1.101"}}}};
+    Json streams = Json::array();
 
-TEST(Ffprobe, ReadsARotationTagAndAPairMustShareIt) {
-    const auto video_turned = [](const std::string& side_data) {
-        return video_info_from_probe(
-            "a.mp4", R"({"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":268,)"
-                     R"("pix_fmt":"yuv420p","r_frame_rate":"24/1","avg_frame_rate":"24/1","nb_frames":"24",)"
-                     R"("duration":"1.0")" + side_data + R"(}],"format":{"duration":"1.0"}})");
-    };
-    const VideoInfo upright = video_turned("");
-    const VideoInfo upside_down = video_turned(R"(,"side_data_list":[{"side_data_type":"Display Matrix","rotation":-180}])");
-    const VideoInfo sideways = video_turned(R"(,"side_data_list":[{"side_data_type":"Display Matrix","rotation":90}])");
+    VideoInfo probe(const std::optional<PacketSample>& sample = {}, const std::optional<std::string>& writer = {}) const {
+        Json data{{"streams", streams}, {"format", format}};
+        data["streams"].push_back(video);  // cover art can precede the real video
+        return video_info_from_probe("a.mkv", data.dump(), sample, writer);
+    }
+};
+
+const Json opus{{"index", 1}, {"codec_type", "audio"}, {"codec_name", "opus"}};
+const Json cover{{"index", 5}, {"codec_type", "video"}, {"codec_name", "mjpeg"}, {"disposition", {{"attached_pic", 1}}}};
+
+TEST(Ffprobe, ReadsHdrAndChecksRotationsIndependentlyOfOtherSideData) {
+    Matroska file;
+    auto& metadata = file.video["side_data_list"];
+    metadata.push_back({{"side_data_type", "Mastering display metadata"}, {"max_luminance", "10000000/10000"}});
+    metadata.push_back({{"side_data_type", "Content light level metadata"}, {"max_content", 810}, {"max_average", 270}});
+    const auto upright = file.probe();
+    EXPECT_EQ(upright.mastering_display.at("max_luminance"), "10000000/10000");
+    EXPECT_EQ(upright.content_light.at("max_content"), 810u);
+    EXPECT_EQ(upright.content_light.at("max_average"), 270u);
     EXPECT_EQ(upright.rotation, 0);
-    EXPECT_EQ(upside_down.rotation, 180);
-    EXPECT_EQ(sideways.rotation, 90);
-    EXPECT_FALSE(pair_problem(upside_down, upside_down, 0, 0));
-    EXPECT_TRUE(pair_problem(upside_down, upright, 0, 0));
+    metadata.push_back({{"side_data_type", "Display Matrix"}, {"rotation", -180}});
+    const auto turned = file.probe();
+    EXPECT_EQ(turned.rotation, 180);
+    EXPECT_FALSE(pair_problem(turned, turned, 0, 0));
+    EXPECT_TRUE(pair_problem(turned, upright, 0, 0));
+    metadata.back()["rotation"] = 90;
+    EXPECT_EQ(file.probe().rotation, 90);
 }
 
-// Whether the file has a soundtrack: Video Compare's FFmpeg playback starts
-// no ffplay for a reference without one (KI-4).
-TEST(Ffprobe, SaysWhetherTheFileHasAnAudioStream) {
-    const auto video_with = [](const std::string& more_streams) {
-        return video_info_from_probe(
-            "a.mkv", R"({"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":360,)"
-                     R"("pix_fmt":"yuv420p","r_frame_rate":"24/1","avg_frame_rate":"24/1","duration":"1.0"})" +
-                         more_streams + R"(],"format":{"duration":"1.0"}})");
-    };
-    EXPECT_EQ(video_with("").has_audio, std::optional(false));
-    EXPECT_EQ(video_with(R"(,{"codec_type":"subtitle","codec_name":"ass"})").has_audio, std::optional(false));
-    EXPECT_EQ(video_with(R"(,{"codec_type":"audio","codec_name":"aac"})").has_audio, std::optional(true));
-    EXPECT_EQ(VideoInfo().has_audio, std::nullopt);  // not read: a saved result's video
+TEST(Ffprobe, DistinguishesSilentVideosFromUnprobedOnes) {
+    Matroska file;
+    EXPECT_EQ(VideoInfo{}.has_audio, std::nullopt);
+    EXPECT_EQ(file.probe().has_audio, false);
+    file.streams.push_back({{"codec_type", "subtitle"}, {"codec_name", "ass"}});
+    EXPECT_EQ(file.probe().has_audio, false);
+    file.streams.push_back(opus);
+    EXPECT_EQ(file.probe().has_audio, true);
 }
 
-// A Matroska length counts from the file's zero: 240 frames from 0.125 s end
-// at 10.124 s. A shorter DURATION tag may count from the first frame already.
-TEST(Ffprobe, AMatroskaVideosFramesStartAtItsFirstFrame) {
-    const auto video_with_tag = [](const std::string& tag) {
-        return video_info_from_probe(
-            "a.mkv", R"({"streams":[{"codec_type":"video","codec_name":"hevc","width":640,"height":360,)"
-                     R"("pix_fmt":"yuv420p","r_frame_rate":"24/1","avg_frame_rate":"24/1","start_time":"0.125",)"
-                     R"("tags":{"DURATION":")" + tag + R"("}}],)"
-                     R"("format":{"format_name":"matroska,webm","start_time":"0.125","duration":"10.124"}})");
-    };
-    const VideoInfo from_zero = video_with_tag("00:00:10.124000000");
-    EXPECT_EQ(from_zero.file_start_seconds, 0.125);
-    EXPECT_EQ(from_zero.start_offset, 0.0);
-    EXPECT_EQ(from_zero.duration, 10.124);  // as saved scores' fingerprints have it
-    EXPECT_EQ(from_zero.estimated_frame_count(), 240);
-    EXPECT_EQ(video_with_tag("00:00:09.999000000").estimated_frame_count(), 240);
+TEST(Ffprobe, DurationMayIncludeTheMatroskaLeadIn) {
+    Matroska file;
+    file.video["start_time"] = file.format["start_time"] = "0.125";
+    file.format["duration"] = "10.124";
+    file.video["tags"]["DURATION"] = "00:00:10.124000000";
+    const auto info = file.probe();
+    EXPECT_EQ(info.file_start_seconds, 0.125);
+    EXPECT_EQ(info.start_offset, 0.0);
+    EXPECT_EQ(info.duration, 10.124);  // saved fingerprint
+    EXPECT_EQ(info.estimated_frame_count(), 240);
+    file.video["tags"]["DURATION"] = "00:00:09.999000000";
+    EXPECT_EQ(file.probe().estimated_frame_count(), 240);
 }
 
-// A libvvenc encode stores its key picture (0.958 s) before the leading
-// pictures shown from 0: the first shown picture is the earliest packet's.
 TEST(Ffprobe, TheFirstShownPictureIsTheEarliestPackets) {
     EXPECT_EQ(earliest_listed_time("0.958000\n0.625000\nN/A\n0.292000\n0.000000\n0.083000\n"), 0.0);
     EXPECT_EQ(earliest_listed_time("0.125000\r\n0.208000\r\n"), 0.125);
     EXPECT_EQ(earliest_listed_time("N/A\n"), std::nullopt);
 }
 
-// Matroska's statistics tags tell a stream's rate, unless FFmpeg wrote the
-// file: then they are its input's, even through a re-encode.
-TEST(Ffprobe, StatisticsTagsCountUnlessFfmpegCopiedThem) {
-    const auto rate_when_written_by = [](const std::string& writer) {
-        const std::string probe = R"({"streams":[{"codec_type":"video","codec_name":"hevc","width":1280,"height":720,)"
-                                  R"("pix_fmt":"yuv420p","r_frame_rate":"24/1","avg_frame_rate":"24/1",)"
-                                  R"("tags":{"BPS":"100000"}}],)"
-                                  R"("format":{"duration":"10.0","size":"789000","bit_rate":"631200",)"
-                                  R"("format_name":"matroska,webm","tags":{"ENCODER":")" +
-                                  writer + R"("}}})";
-        return video_info_from_probe("a.mkv", probe).bit_rate;
-    };
-    EXPECT_EQ(rate_when_written_by("libebml v1.4.5 + libmatroska v1.7.1"), 100000);
-    EXPECT_EQ(rate_when_written_by("Lavf63.1.101"), 631200);
-}
-
-// mkvmerge before v40 gave a track with a language its statistics tags with
-// it: DURATION-eng, BPS-eng. They are the track's as the plain ones are: a
-// Blu-ray remux whose audio runs 0.8 s past its picture is as long as its
-// picture (133,697 frames), not as the file. A plain tag comes first.
-TEST(Ffprobe, StatisticsTagsWithALanguageAreTheTracks) {
-    const auto probe = [](const std::string& video_tags) {
-        return R"({"streams":[{"index":0,"codec_type":"video","codec_name":"h264","width":1920,"height":1080,)"
-               R"("pix_fmt":"yuv420p","r_frame_rate":"24000/1001","avg_frame_rate":"24000/1001","tags":{)" +
-               video_tags +
-               R"(}},{"index":1,"codec_type":"audio","codec_name":"dts"}],)"
-               R"("format":{"duration":"5577.056000","size":"22000000000","format_name":"matroska,webm",)"
-               R"("tags":{"ENCODER":"libebml v1.3.6 + libmatroska v1.5.0"}}})";
-    };
-    const VideoInfo remux = video_info_from_probe(
-        "remux.mkv", probe(R"("BPS-eng":"30600748","DURATION-eng":"01:32:56.279000000",)"
-                           R"("NUMBER_OF_FRAMES-eng":"133697","NUMBER_OF_BYTES-eng":"21329788989")"));
+TEST(Ffprobe, PlainStatisticsOverrideLanguageTagsOnRemuxes) {
+    Matroska file;
+    file.video["r_frame_rate"] = file.video["avg_frame_rate"] = "24000/1001";
+    auto& tags = file.video["tags"];
+    tags = {{"BPS-eng", "30600748"}, {"DURATION-eng", "01:32:56.279000000"},
+            {"NUMBER_OF_FRAMES-eng", "133697"}, {"NUMBER_OF_BYTES-eng", "21329788989"}};
+    file.format["tags"]["ENCODER"] = "libebml v1.3.6 + libmatroska v1.5.0";
+    file.format["duration"] = "5577.056000";  // audio runs past the video
+    file.format["size"] = "22000000000";
+    file.streams.push_back({{"index", 1}, {"codec_type", "audio"}, {"codec_name", "dts"}});
+    const auto remux = file.probe();
     EXPECT_DOUBLE_EQ(remux.duration, 5576.279);
     EXPECT_EQ(remux.bit_rate, 30600748);
     EXPECT_FALSE(remux.bit_rate_estimated || remux.bit_rate_whole_file);
     EXPECT_EQ(remux.stream_bytes, 21329788989);
     EXPECT_EQ(remux.estimated_frame_count(), 133697);
-
-    const VideoInfo both = video_info_from_probe(
-        "both.mkv", probe(R"("DURATION-eng":"01:00:00.000000000","DURATION":"01:32:56.279000000")"));
-    EXPECT_DOUBLE_EQ(both.duration, 5576.279);
-    // Not a language: another tag that starts so.
-    const VideoInfo other = video_info_from_probe("other.mkv", probe(R"("DURATION-IN-FRAMES-2":"01:00:00.0")"));
-    EXPECT_DOUBLE_EQ(other.duration, 5577.056);
+    tags = {{"DURATION-eng", "01:00:00.0"}, {"duration", "01:32:56.279000000"}};
+    EXPECT_DOUBLE_EQ(file.probe().duration, 5576.279);
+    tags = {{"DURATION-IN-FRAMES-2", "01:00:00.0"}};
+    EXPECT_DOUBLE_EQ(file.probe().duration, 5577.056);
 }
 
-// A file FFmpeg wrote, of 1,000,000 bytes over 10 s (800 kb/s), with a video
-// and an Opus track whose sizes the tags give as `video_bytes` and
-// `audio_bytes` ("" for no tags); with `cover_art`, a cover as FFmpeg lists
-// one (a picture stream, with no tags); with `subtitle_bytes`, a PGS track of
-// that size; and with `writing_app`, the program that wrote the file, as its
-// Matroska header says (its ENCODER tag says FFmpeg either way).
-VideoInfo ffmpeg_written(const std::string& video_bytes, const std::string& audio_bytes, bool cover_art = false,
-                         const std::string& subtitle_bytes = "",
-                         const std::optional<std::string>& writing_app = std::nullopt) {
-    const auto tags = [](const std::string& bytes) {
-        return bytes.empty() ? std::string() : R"(,"tags":{"NUMBER_OF_BYTES":")" + bytes + R"("})";
+// Lavf may copy stale tags. Only audio and video contribute to the 99.5–100%
+// check. PGS sizes are uncompressed, and covers have no statistics.
+TEST(Ffprobe, VerifiesTrackSizesAgainstTheFileAndItsActualWriter) {
+    struct Case {
+        const char* name;
+        int video, audio;
+        bool art, subtitles;
+        std::optional<std::string> writer;
+        int expected_video_rate;  // zero means only the file rate can be trusted
     };
-    std::string extra = cover_art ? R"(,{"index":2,"codec_type":"video","codec_name":"mjpeg",)"
-                                    R"("disposition":{"attached_pic":1}})"
-                                  : "";
-    if (!subtitle_bytes.empty()) {
-        extra += R"(,{"index":3,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle")" + tags(subtitle_bytes) +
-                 "}";
+    const Case cases[]{
+        {"ordinary", 900000, 97000, false, false, {}, 720000},
+        {"cover", 900000, 97000, true, false, {}, 720000},
+        {"compressed PGS", 900000, 97000, true, true, {}, 720000},
+        {"stale", 900000, 50000, false, false, {}, 0},
+        {"99.5%", 900000, 95000, false, false, {}, 720000},
+        {"one byte short", 900000, 94999, false, false, {}, 0},
+        {"100%", 900000, 100000, false, false, {}, 720000},
+        {"one byte over", 900000, 100001, false, false, {}, 0},
+        {"half video", 500000, 500000, false, false, {}, 400000},
+        {"under half", 499999, 500001, false, false, {}, 0},
+        {"oversized audio", 900000, 120000, true, true, {}, 0},
+        {"PGS masks gap", 892000, 97000, true, true, {}, 0},
+        {"original Lavf", 892000, 97000, true, true, "Lavf61.7.100", 0},
+        {"remux kept Lavf tag", 892000, 97000, true, true, "mkvmerge v94.0", 713600},
+    };
+    for (const auto& row : cases) {
+        SCOPED_TRACE(row.name);
+        Matroska file;
+        file.video["tags"]["NUMBER_OF_BYTES"] = std::to_string(row.video);
+        file.streams.push_back(opus);
+        file.streams.back()["tags"]["NUMBER_OF_BYTES"] = std::to_string(row.audio);
+        if (row.art) {
+            file.streams.push_back(cover);
+        }
+        if (row.subtitles) {
+            file.streams.push_back({{"index", 3}, {"codec_type", "subtitle"}, {"codec_name", "hdmv_pgs_subtitle"},
+                                    {"tags", {{"NUMBER_OF_BYTES", "30000"}}}});
+        }
+        const auto info = file.probe({}, row.writer);
+        const bool trusted = row.expected_video_rate != 0;
+        EXPECT_EQ(info.bit_rate, trusted ? row.expected_video_rate : 800000);
+        EXPECT_EQ(info.stream_bytes, trusted ? row.video : 0);
+        EXPECT_EQ(info.bit_rate_whole_file, !trusted);
+        EXPECT_FALSE(info.bit_rate_estimated);
     }
-    const std::string probe = R"({"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":1280,)"
-                              R"("height":720,"pix_fmt":"yuv420p","r_frame_rate":"24/1","avg_frame_rate":"24/1")" +
-                              tags(video_bytes) + R"(},{"index":1,"codec_type":"audio","codec_name":"opus")" +
-                              tags(audio_bytes) + "}" + extra +
-                              R"(],"format":{"duration":"10.0","size":"1000000","bit_rate":"800000",)"
-                              R"("format_name":"matroska,webm","tags":{"ENCODER":"Lavf63.1.101"}}})";
-    return video_info_from_probe("a.mkv", probe, std::nullopt, writing_app);
 }
 
-// In a file FFmpeg wrote, the tags count where they add up to the file;
-// otherwise, without a sample of the file's packets and with an audio track
-// that states no rate, the video's rate is the whole file's.
-TEST(Ffprobe, TheVideosRateIsItsOwnWhereTheTagsAddUp) {
-    const VideoInfo tagged = ffmpeg_written("900000", "97000");  // 99.7 % of the file
-    EXPECT_EQ(tagged.bit_rate, 720000);
-    EXPECT_FALSE(tagged.bit_rate_estimated || tagged.bit_rate_whole_file);
-    EXPECT_EQ(tagged.stream_bytes, 900000);
-
-    const VideoInfo stale = ffmpeg_written("900000", "50000");  // 95 %: the tags are not trusted
-    EXPECT_EQ(stale.bit_rate, 800000);
-    EXPECT_TRUE(stale.bit_rate_whole_file);
-    EXPECT_EQ(stale.stream_bytes, 0);
-
-    // Cover art has no statistics, as an attachment has none: the tags still
-    // count (it used to make them all untrusted, and the rate the file's).
-    const VideoInfo with_cover = ffmpeg_written("900000", "97000", true);
-    EXPECT_EQ(with_cover.bit_rate, 720000);
-    EXPECT_FALSE(with_cover.bit_rate_estimated || with_cover.bit_rate_whole_file);
-
-    // mkvmerge, writing a file FFmpeg made (its ENCODER tag kept), stores PGS
-    // subtitles compressed and counts them uncompressed: with them, the tags
-    // add up to more than the file (102.7 %), and still count.
-    const VideoInfo compressed_subtitles = ffmpeg_written("900000", "97000", true, "30000");
-    EXPECT_EQ(compressed_subtitles.bit_rate, 720000);
-    EXPECT_FALSE(compressed_subtitles.bit_rate_estimated || compressed_subtitles.bit_rate_whole_file);
-    // The video and audio alone more than the file (102 %): stale, not counted.
-    const VideoInfo too_big = ffmpeg_written("900000", "120000", true, "30000");
-    EXPECT_EQ(too_big.bit_rate, 800000);
-    EXPECT_TRUE(too_big.bit_rate_whole_file);
-
-    // A stale video's tag hidden by a subtitle track counted uncompressed: the
-    // video and audio make 98.9 % of the file, the subtitles take it to 101.9 %.
-    // In a file FFmpeg wrote, the subtitles don't count towards the 99.5 %, so
-    // the tags are not trusted.
-    const VideoInfo stale_hidden = ffmpeg_written("892000", "97000", true, "30000");
-    EXPECT_EQ(stale_hidden.bit_rate, 800000);
-    EXPECT_TRUE(stale_hidden.bit_rate_whole_file);
-    // The same tags in a file mkvmerge wrote (its ENCODER tag kept from
-    // FFmpeg's): its statistics are its own, and count.
-    const VideoInfo by_mkvmerge = ffmpeg_written("892000", "97000", true, "30000", "mkvmerge v94.0 ('Initiate') 64-bit");
-    EXPECT_EQ(by_mkvmerge.bit_rate, 713600);
-    EXPECT_FALSE(by_mkvmerge.bit_rate_estimated || by_mkvmerge.bit_rate_whole_file);
-    // Written by FFmpeg as its header says too: checked as before.
-    EXPECT_TRUE(ffmpeg_written("892000", "97000", true, "30000", "Lavf61.7.100").bit_rate_whole_file);
+TEST(Ffprobe, RejectsCopiedBpsWithoutTrackSizes) {
+    Matroska file;
+    file.video["tags"]["BPS"] = "100000";
+    file.format["size"] = "789000";
+    file.format["bit_rate"] = "631200";
+    EXPECT_EQ(file.probe().bit_rate, 631200);
+    file.format["tags"]["ENCODER"] = "libebml v1.4.5 + libmatroska v1.7.1";
+    EXPECT_EQ(file.probe().bit_rate, 100000);
 }
 
 // An EBML element: its ID's bytes, a one-byte size, its contents.
@@ -309,66 +259,48 @@ TEST(Matroska, ReadsTheWritingApplicationFromTheSegmentInfo) {
     EXPECT_EQ(read(ebml_header.substr(0, 3)), std::nullopt);
 }
 
-// A 100 s Matroska file of 800 kb/s (10,000,000 bytes) whose video states no
-// rate, with Opus audio, two subtitle tracks, a font of 100,000 bytes and
-// cover art.
-VideoInfo with_everything(const std::optional<PacketSample>& sample) {
-    const std::string probe =
-        R"({"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":1280,"height":720,)"
-        R"("r_frame_rate":"24/1","avg_frame_rate":"24/1"},)"
-        R"({"index":1,"codec_type":"audio","codec_name":"opus"},)"
-        R"({"index":2,"codec_type":"subtitle","codec_name":"ass"},)"
-        R"({"index":3,"codec_type":"subtitle","codec_name":"ass"},)"
-        R"({"index":4,"codec_type":"attachment","codec_name":"ttf","extradata_size":100000},)"
-        R"({"index":5,"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}}],)"
-        R"("format":{"duration":"100.0","size":"10000000","bit_rate":"800000","format_name":"matroska,webm",)"
-        R"("tags":{"ENCODER":"Lavf63.1.101"}}})";
-    return video_info_from_probe("a.mkv", probe, sample);
-}
+TEST(Ffprobe, EstimateSubtractsFontsOverheadAudioAndSubtitlesButNotCoverArt) {
+    Matroska file;
+    file.format["duration"] = "100.0";
+    file.format["size"] = "10000000";
+    file.streams.push_back(opus);
+    for (const int index : {2, 3}) {
+        file.streams.push_back({{"index", index}, {"codec_type", "subtitle"}, {"codec_name", "ass"}});
+    }
+    file.streams.push_back({{"index", 4}, {"codec_type", "attachment"}, {"codec_name", "ttf"}, {"extradata_size", 100000}});
+    file.streams.push_back(cover);
 
-// The estimate takes off the font, then the container's share, then every
-// other stream at its rate in the sample; cover art is no stream to take off.
-TEST(Ffprobe, TheVideosEstimateIsTheFilesLessEverythingElse) {
     PacketSample sample;
     sample.bytes = {{0, 9'000'000}, {1, 1'000'000}, {2, 5000}, {3, 5000}, {5, 50000}};
     sample.overhead = 0.01;
     sample.seconds = 120;  // longer than the file: its 100 s are read
-    const VideoInfo info = with_everything(sample);
+    const VideoInfo info = file.probe(sample);
     EXPECT_EQ(info.bit_rate, 703280);  // (800,000 - 100,000 x 8 / 100) x 0.99 - 80,000 - 400 - 400
     EXPECT_TRUE(info.bit_rate_estimated);
     EXPECT_FALSE(info.bit_rate_whole_file);
 
     sample.bytes[1] = 100'000'000;  // more than the file: no estimate
-    const VideoInfo too_much = with_everything(sample);
+    const VideoInfo too_much = file.probe(sample);
     EXPECT_EQ(too_much.bit_rate, 800000);
     EXPECT_TRUE(too_much.bit_rate_whole_file);
 
-    const VideoInfo unsampled = with_everything(std::nullopt);  // the Opus track's rate is not known
+    const VideoInfo unsampled = file.probe(std::nullopt);  // the Opus track's rate is not known
     EXPECT_EQ(unsampled.bit_rate, 800000);
     EXPECT_TRUE(unsampled.bit_rate_whole_file);
 }
 
-// A container with no audio holds the container's own bytes at least, so its
-// rate is an estimate; a raw stream is the video and nothing else.
-TEST(Ffprobe, OnlyARawStreamsFileRateIsTheVideos) {
-    const auto alone_in = [](const std::string& format_name) {
-        return video_info_from_probe(
-            "a", R"({"streams":[{"index":0,"codec_type":"video","codec_name":"h264","width":64,"height":64,)"
-                 R"("r_frame_rate":"24/1"}],"format":{"duration":"10.0","size":"125000","bit_rate":"100000",)"
-                 R"("format_name":")" + format_name + R"("}})");
-    };
-    const VideoInfo contained = alone_in("matroska,webm");
-    EXPECT_EQ(contained.bit_rate, 100000);
+TEST(Ffprobe, OnlyRawFilesHaveNoContainerOverhead) {
+    Matroska file;
+    file.video["codec_name"] = "h264";
+    const auto contained = file.probe();
+    EXPECT_EQ(contained.bit_rate, 800000);
     EXPECT_TRUE(contained.bit_rate_estimated);
-    const VideoInfo raw = alone_in("h264");
-    EXPECT_EQ(raw.bit_rate, 100000);
+    file.format["format_name"] = "h264";
+    const auto raw = file.probe();
+    EXPECT_EQ(raw.bit_rate, 800000);
     EXPECT_FALSE(raw.bit_rate_estimated || raw.bit_rate_whole_file);
 }
 
-// ffprobe lists a packet's index, size and place in the file, whatever order
-// it is asked for, then perhaps more; the container's share is what the
-// placed packets' span holds beyond all the packets' bytes, a packet without
-// a place (N/A) counting in the bytes.
 TEST(Ffprobe, APacketSampleCountsEachStreamsBytesAndTheContainersShare) {
     const PacketSample sample =
         packet_sample_from_csv("0,1000,0\r\n1,200,1010\n1,40,N/A\n0,500,1300,\nnot,a,packet\n", 30);
@@ -392,12 +324,12 @@ TEST(Ffprobe, APacketSampleReadsAbout16MB) {
 // As measured on streams made at known rates: what ffprobe reports of a raw
 // stream told to read it at a rate no stream has.
 TEST(Ffprobe, ARawStreamsFrameRateIsOnlyWhatItsHeadersStore) {
-    EXPECT_DOUBLE_EQ(*stored_frame_rate("hevc", 24000.0 / 1001), 24000.0 / 1001);
-    EXPECT_DOUBLE_EQ(*stored_frame_rate("vvc", 60), 60);
-    EXPECT_DOUBLE_EQ(*stored_frame_rate("mpeg2video", 25), 25);  // a real 25 is not taken for FFmpeg's guess
+    EXPECT_EQ(stored_frame_rate("hevc", 24000.0 / 1001), 24000.0 / 1001);
+    EXPECT_EQ(stored_frame_rate("vvc", 60), 60);
+    EXPECT_EQ(stored_frame_rate("mpeg2video", 25), 25);  // a real 25 is not taken for FFmpeg's guess
     // Reported doubled.
-    EXPECT_DOUBLE_EQ(*stored_frame_rate("h264", 60), 30);
-    EXPECT_DOUBLE_EQ(*stored_frame_rate("mpeg1video", 48000.0 / 1001), 24000.0 / 1001);
+    EXPECT_EQ(stored_frame_rate("h264", 60), 30);
+    EXPECT_EQ(stored_frame_rate("mpeg1video", 48000.0 / 1001), 24000.0 / 1001);
     // Stored by none: the rate it was told to read at, or the demuxer's ticks.
     EXPECT_FALSE(stored_frame_rate("av1", 1200000));
     EXPECT_FALSE(stored_frame_rate("hevc", 1200000));
@@ -429,9 +361,6 @@ TEST(Ffprobe, ASavedRawStreamKeepsItsRateButNotFfmpegsGuess) {
     EXPECT_EQ(known.duration, 2);
 }
 
-// A film with soft 3:2 pulldown (23.976 pictures in a stream that states
-// 29.97) is looked for only where it can be, found by its pictures' repeated
-// fields, and then not a variable frame rate; the finding survives a run file.
 TEST(Ffprobe, SoftPulldownIsFoundByItsRepeatedFields) {
     VideoInfo dvd;
     dvd.path = "film.mpg";
@@ -466,10 +395,6 @@ TEST(Ffprobe, SoftPulldownIsFoundByItsRepeatedFields) {
     EXPECT_EQ(video_from(video_json(dvd)), dvd);
 }
 
-// The frame counts a container states that a decoder delivers: an MP4's
-// samples and mkvmerge's NUMBER_OF_FRAMES. Not AVI's nb_frames, which
-// counts the empty frames standing for a variable rate's gaps, nor a tag
-// FFmpeg copied into what it wrote.
 TEST(Ffprobe, OnlyAFrameCountThatCanBeTrustedIsTaken) {
     EXPECT_EQ(
         trusted_frame_count_in(R"({"streams":[{"nb_frames":"48","tags":{}}],)"
@@ -487,14 +412,6 @@ TEST(Ffprobe, OnlyAFrameCountThatCanBeTrustedIsTaken) {
     EXPECT_EQ(trusted_frame_count_in("not json"), std::nullopt);
 }
 
-// A file's frames counted from its packets (--frame-counts on), listed as
-// "pts,dts,flags": AVI and bare streams give some or all packets no time,
-// and each is still a frame; so is a Matroska VFW-mode packet with a
-// decoding time alone (an AVI remuxed by mkvmerge). Matroska's packets with
-// neither time are a cut's leading pictures, and a packet flagged to be
-// discarded is never shown. An H.264 AVI once counted 0 (and was refused as
-// "far above its length"), an Xvid AVI with B-frames only its B-frames (and
-// was called out of sync), and the same remuxed to Matroska too.
 TEST(Ffprobe, PacketsWithoutATimeAreFramesOutsideMatroska) {
     EXPECT_EQ(shown_video_packets_in("packet,N/A,0,K__\r\npacket,N/A,1,___\r\npacket,N/A,2,___\r\nformat,avi\r\n"), 3);
     EXPECT_EQ(shown_video_packets_in("packet,N/A,N/A,K__\npacket,N/A,N/A,___\nformat,h264\n"), 2);
@@ -513,10 +430,6 @@ TEST(Ffprobe, PacketsWithoutATimeAreFramesOutsideMatroska) {
     EXPECT_EQ(shown_video_packets_in("format,avi\n"), 0);
 }
 
-// A stated count less the unshown among the first packets; none where all of
-// them are unshown: an MP4 cut by copying 120 frames from its only keyframe
-// lists 120 packets flagged to be discarded, and 240 - 64 (176) refused two
-// copies of it as damaged ("Only 120 of the 176 frames ...").
 TEST(Ffprobe, AStatedCountIsNotTrustedWhenItsFirstPacketsAreAllUnshown) {
     const std::string mp4 = "format,\"mov,mp4,m4a,3gp,3g2,mj2\"\n";
     EXPECT_EQ(stated_count_shown(240, "packet,-2,-3,_D_\npacket,-1,-2,_D_\npacket,0,-1,K__\n" + mp4), 238);

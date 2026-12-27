@@ -1,6 +1,3 @@
-// Film grain read from a video's stream (film_grain_detect.h): the SEI
-// messages of VVenC's --fga encodes, AV1 sequence headers, and messages made
-// to reach each of the scan's rules.
 #include "vml/film_grain_detect.h"
 
 #include <gtest/gtest.h>
@@ -18,7 +15,8 @@
 namespace vml {
 namespace {
 
-std::string bytes(const std::string& hex) {
+std::string bytes(std::string hex) {
+    std::erase(hex, ' ');
     std::string out;
     for (std::size_t at = 0; at + 1 < hex.size(); at += 2) {
         out.push_back(static_cast<char>(std::stoi(hex.substr(at, 2), nullptr, 16)));
@@ -47,115 +45,88 @@ const std::string vvenc_model_1_grain =                               // --fga 3
 const std::string vvenc_mastering_display = "00b9891833c286c41d4c0bb884d03e803d13404200989680000003000180";
 const std::string vvc_sps = "00790000";  // another NAL unit: skipped
 
-TEST(FilmGrainDetect, VvencsGrainMessagesAreFound) {
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({vvc_sps, vvenc_8_bit_grain}), "vvc"), film_grain_h274);
-    // A message without components still says the stream has grain messages.
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({vvenc_mastering_display, vvenc_grain_without_components}), "vvc"),
-              film_grain_h274);
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({vvenc_model_1_grain}), "vvc"), film_grain_h274_model_1);
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({vvc_sps, vvenc_mastering_display}), "vvc"), 0u);
-}
-
-// The mastering display message holds an emulation prevention byte (its
-// 00 00 03): taken as part of its 24 bytes, the message after it would be
-// misread.
-TEST(FilmGrainDetect, MessagesAfterOneWithAnEmulationPreventionByteAreFound) {
-    const std::string mastering_then_grain = "00b9891833c286c41d4c0bb884d03e803d1340420098968000000300011302008680";
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({mastering_then_grain}), "vvc"), film_grain_h274);
-}
-
-TEST(FilmGrainDetect, OnlyGrainThatIsNotCancelledInPrefixMessagesOfTheFirstLayerCounts) {
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b913018080"}), "vvc"), 0u);      // cancelled
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00c11302008680"}), "vvc"), 0u);    // a suffix SEI
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"01b91302008680"}), "vvc"), 0u);    // layer 1
-    // Inside a scalable nesting message (payload 133): for the layers or sub-pictures it names, not the picture.
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b98505801302008680"}), "vvc"), 0u);
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"4e011302008680"}), "hevc"), film_grain_h274);
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"4e091302008680"}), "hevc"), 0u);   // layer 1
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"50011302008680"}), "hevc"), 0u);   // a suffix SEI
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"061302200080"}), "h264"), film_grain_h274_model_1);
-    // H.264's SEI type in an HEVC stream is another NAL unit.
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"061302008680"}), "hevc"), 0u);
-}
-
-TEST(FilmGrainDetect, Afgs1IsAomsT35Message) {
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b90405b55890010080"}), "vvc"), film_grain_afgs1);
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b90405b55890020080"}), "vvc"), 0u);  // another AOM message
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b90406b5003c00010480"}), "vvc"), 0u);  // HDR10+
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b90405b558900100" "1302008680"}), "vvc"),
-              film_grain_afgs1 | film_grain_h274);
-}
-
-TEST(FilmGrainDetect, LongTypesAndSizesAndTruncatedMessages) {
-    // Type 300 (FF 2D), 256 bytes (FF 01), then a grain message.
-    std::string long_message = "00b9ff2dff01";
-    for (int i = 0; i < 256; ++i) {
-        long_message += "11";
+TEST(FilmGrainDetect, OnlyActiveBaseLayerPrefixMessagesCount) {
+    struct Message {
+        const char* codec;
+        const char* name;
+        std::string hex;
+        unsigned grain;
+    };
+    const Message cases[]{
+        {"vvc", "VVenC fga 1", vvenc_8_bit_grain, film_grain_h274},
+        {"vvc", "no components", vvenc_grain_without_components, film_grain_h274},
+        {"vvc", "VVenC fga 3", vvenc_model_1_grain, film_grain_h274_model_1},
+        {"vvc", "cancelled", "00b913018080", 0},
+        {"vvc", "suffix", "00c11302008680", 0},
+        {"vvc", "layer 1", "01b91302008680", 0},
+        {"vvc", "scalable nesting", "00b98505801302008680", 0},
+        {"hevc", "prefix", "4e011302008680", film_grain_h274},
+        {"hevc", "layer 1", "4e091302008680", 0},
+        {"hevc", "suffix", "50011302008680", 0},
+        {"h264", "model 1", "061302200080", film_grain_h274_model_1},
+        {"hevc", "H.264 SEI type", "061302008680", 0},
+        {"vvc", "AFGS1", "00b90405b55890010080", film_grain_afgs1},
+        {"vvc", "other AOM", "00b90405b55890020080", 0},
+        {"vvc", "HDR10+", "00b90406b5003c00010480", 0},
+        {"vvc", "both", "00b90405b5589001001302008680", film_grain_afgs1 | film_grain_h274},
+        {"vvc", "truncated size", "00b913100086", 0},
+        {"vvc", "truncated type", "00b9ff", 0},
+    };
+    for (const auto& row : cases) {
+        EXPECT_EQ(film_grain_in_annex_b(annex_b({row.hex}), row.codec), row.grain) << row.codec << " " << row.name;
     }
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({long_message + "1302008680"}), "vvc"), film_grain_h274);
-    // A size past the end ends the scan of that NAL unit, finding nothing in it.
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b913100086"}), "vvc"), 0u);
-    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b9ff"}), "vvc"), 0u);
-    EXPECT_EQ(film_grain_in_annex_b(std::string(), "vvc"), 0u);
 }
 
-// An AV1 sequence header's bits, written field by field.
-class Bits {
-public:
-    Bits& put(std::uint32_t value, unsigned count) {
-        for (unsigned i = count; i-- > 0;) {
-            bits_.push_back(((value >> i) & 1) != 0);
-        }
-        return *this;
-    }
-    // trailing_bits(): a one, then zeros to the byte's end.
-    std::string bytes_with_trailing_bits() const {
-        std::vector<bool> bits = bits_;
-        bits.push_back(true);
-        while (bits.size() % 8 != 0) {
-            bits.push_back(false);
-        }
-        std::string out;
-        for (std::size_t at = 0; at < bits.size(); at += 8) {
-            unsigned byte = 0;
-            for (std::size_t i = 0; i < 8; ++i) {
-                byte = (byte << 1) | (bits[at + i] ? 1u : 0u);
-            }
-            out.push_back(static_cast<char>(byte));
-        }
-        return out;
-    }
-
-private:
-    std::vector<bool> bits_;
-};
+TEST(FilmGrainDetect, ScansPastOtherNalsAndEscapedOrExtendedMessages) {
+    const auto scan = [](std::initializer_list<std::string> units) {
+        return film_grain_in_annex_b(annex_b(units), "vvc");
+    };
+    EXPECT_EQ(scan({}), 0u);
+    EXPECT_EQ(scan({vvc_sps, vvenc_mastering_display}), 0u);
+    EXPECT_EQ(scan({vvc_sps, vvenc_8_bit_grain}), film_grain_h274);
+    EXPECT_EQ(scan({vvenc_mastering_display, vvenc_grain_without_components}), film_grain_h274);
+    EXPECT_EQ(scan({"00b913100086", vvenc_8_bit_grain}), film_grain_h274);
+    // Within one SEI, skip the emulation-prevention byte or the 256 bytes of type 300.
+    const auto escaped = vvenc_mastering_display.substr(0, vvenc_mastering_display.size() - 2);
+    EXPECT_EQ(scan({escaped + "1302008680"}), film_grain_h274);
+    EXPECT_EQ(scan({"00b9ff2dff01" + std::string(512, '1') + "1302008680"}), film_grain_h274);
+}
 
 // A sequence header OBU with a size field.
 std::string sequence_header_obu(const std::string& payload) {
     return bytes("0a") + static_cast<char>(payload.size()) + payload;
 }
 
-// The two AV1 clips' sequence headers: 1080p 10-bit and 8-bit, film grain
-// present. Their last byte's 0x10 is film_grain_params_present (0x08 the
-// trailing one), so a reading that strays by a bit finds the grain of a
-// header with that bit cleared, or none in the clip's. Before them a
-// temporal delimiter, after them the start of a frame.
-TEST(FilmGrainDetect, Av1ClipsSequenceHeadersHaveGrain) {
-    for (const char* header : {"02000042955dfe1b895f2818", "02000042955dfe1b895f2058"}) {
-        const std::string with_grain = bytes(header);
-        std::string without = with_grain;
-        without.back() = static_cast<char>(static_cast<unsigned char>(without.back()) & ~0x10u);
-        const std::string frame = bytes("32f9af011000");
-        EXPECT_EQ(film_grain_in_av1(bytes("1200") + sequence_header_obu(with_grain) + frame), film_grain_av1);
-        EXPECT_EQ(film_grain_in_av1(bytes("1200") + sequence_header_obu(without) + frame), 0u);
+// Two 1080p encodes and four synthetic AV1 sequence headers. Only flip
+// film_grain_params_present, the bit immediately before the trailing one.
+TEST(FilmGrainDetect, Av1ReadsTheGrainBitAcrossSequenceHeaderLayouts) {
+    struct Header {
+        const char* name;
+        const char* payload;
+        unsigned mask;
+    };
+    const Header headers[]{
+        {"10 bit", "02000042955dfe1b895f2818", 0x10},
+        {"8 bit", "02000042955dfe1b895f2058", 0x10},
+        {"reduced still", "1a2abbfc376c06", 0x04},
+        {"12 bit PQ, timing, model, delay, two operating points",
+         "4400000fa400017702e90000000121211014e0280d988010bbeff86faabbd76d09100977", 0x02},
+        {"monochrome", "00000042abbfc3730617", 0x02},
+        {"sRGB", "20000025577f86e0002021a00c", 0x08},
+    };
+    for (const auto& header : headers) {
+        SCOPED_TRACE(header.name);
+        std::string payload = bytes(header.payload);
+        const auto scan = [&] {
+            return film_grain_in_av1(bytes("1200") + sequence_header_obu(payload) + bytes("32f9af011000"));
+        };
+        EXPECT_EQ(scan(), film_grain_av1);
+        EXPECT_EQ(film_grain_in_av1(bytes("0c00") + payload), film_grain_av1);  // extension, no size
+        payload.back() = static_cast<char>(static_cast<unsigned char>(payload.back()) & ~header.mask);
+        EXPECT_EQ(scan(), 0u);
     }
 }
 
-// A seek in an AV1 file may land on a temporal unit only where it has a
-// sequence header, then a shown key frame as its first frame (the clip's 0x10:
-// show_existing_frame 0, KEY_FRAME, show_frame 1), as a frame OBU or a frame
-// header OBU. An inter frame, a key frame kept hidden, a frame shown again or
-// a unit without a sequence header does not open it.
 TEST(FilmGrainDetect, Av1OpensOnlyAtAShownKeyFrameAfterASequenceHeader) {
     const std::string sequence = bytes("1200") + sequence_header_obu(bytes("02000042955dfe1b895f2818"));
     EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence + bytes("32021000")));
@@ -167,76 +138,6 @@ TEST(FilmGrainDetect, Av1OpensOnlyAtAShownKeyFrameAfterASequenceHeader) {
     EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("3205100000")));  // size past the end
     // A reduced still picture header (still_picture and reduced_still_picture_header set): its frame is shown.
     EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence_header_obu(bytes("1800")) + bytes("32020000")));
-}
-
-// Headers made to take the branches the clips do not: a reduced still
-// picture header; timing, decoder model and display delay info with two
-// operating points (12-bit 4:2:0 with a chroma position); monochrome; sRGB.
-TEST(FilmGrainDetect, Av1SequenceHeaderBranches) {
-    const auto reduced = [](unsigned grain) {
-        return Bits()
-            .put(0, 3).put(1, 1).put(1, 1).put(8, 5)            // profile, still, reduced, seq_level_idx
-            .put(10, 4).put(10, 4).put(1919, 11).put(1079, 11)  // frame size bits and maximum
-            .put(0b011, 3)                                      // superblock, filter intra, intra edge
-            .put(0b011, 3)                                      // superres, cdef, restoration
-            .put(0, 1).put(0, 1).put(0, 1).put(0, 1)            // high bitdepth, mono, no description, range
-            .put(0, 2).put(0, 1)                                // chroma position, separate uv delta q
-            .put(grain, 1).bytes_with_trailing_bits();
-    };
-    const auto timed = [](unsigned grain) {
-        Bits bits;
-        bits.put(2, 3).put(0, 1).put(0, 1)                // profile 2, not still, not reduced
-            .put(1, 1).put(1001, 32).put(24000, 32)       // timing info
-            .put(1, 1).put(0b011, 3)                      // equal picture interval, uvlc(2)
-            .put(1, 1).put(9, 5).put(1, 32).put(4, 5).put(4, 5)  // decoder model info: delays of 10 bits
-            .put(1, 1).put(1, 5)                          // initial display delay, 2 operating points
-            .put(0x101, 12).put(9, 5).put(1, 1)           // point 0: idc, level 9, tier
-            .put(1, 1).put(5, 10).put(6, 10).put(1, 1)    //   decoder model: buffer delays, low delay
-            .put(1, 1).put(3, 4)                          //   initial display delay
-            .put(0x100, 12).put(4, 5).put(0, 1).put(0, 1)  // point 1: no tier, no model, no delay
-            .put(11, 4).put(11, 4).put(3839, 12).put(2159, 12)
-            .put(1, 1).put(5, 4).put(2, 3)                // frame id numbers
-            .put(0b101, 3)
-            .put(0b1101, 4).put(1, 1).put(0b11, 2)        // compound and filter tools, order hint, jnt, mvs
-            .put(0, 1).put(1, 1).put(0, 1).put(1, 1)      // screen content tools forced on, integer mv forced
-            .put(6, 3)                                    // order hint bits
-            .put(0b110, 3)
-            .put(1, 1).put(1, 1).put(0, 1)                // high bitdepth, twelve bit, not mono
-            .put(1, 1).put(9, 8).put(16, 8).put(9, 8)     // BT.2020 PQ
-            .put(0, 1).put(1, 1).put(1, 1).put(2, 2)      // range, 4:2:0 subsampling, chroma position
-            .put(1, 1)                                    // separate uv delta q
-            .put(grain, 1);
-        return bits.bytes_with_trailing_bits();
-    };
-    const auto mono = [](unsigned grain) {
-        return Bits()
-            .put(0, 3).put(0, 1).put(0, 1).put(0, 1).put(0, 1).put(0, 5)  // no timing, no delay, 1 point
-            .put(0, 12).put(8, 5).put(0, 1)                                // level 8: a tier
-            .put(10, 4).put(10, 4).put(1919, 11).put(1079, 11)
-            .put(0, 1).put(0b011, 3).put(0, 4).put(0, 1)  // no frame ids; tools; no order hint
-            .put(1, 1).put(1, 1)                          // screen content tools chosen, integer mv chosen
-            .put(0, 3)
-            .put(0, 1).put(1, 1).put(0, 1).put(1, 1)      // 8 bits, mono, no description, range
-            .put(grain, 1).bytes_with_trailing_bits();
-    };
-    const auto srgb = [](unsigned grain) {
-        return Bits()
-            .put(1, 3).put(0, 1).put(0, 1).put(0, 1).put(0, 1).put(0, 5)  // profile 1 (4:4:4)
-            .put(0, 12).put(4, 5)
-            .put(10, 4).put(10, 4).put(1919, 11).put(1079, 11)
-            .put(0, 1).put(0, 3).put(0, 4).put(0, 1)
-            .put(0, 1).put(0, 1)                          // screen content tools off: no integer mv
-            .put(0, 3)
-            .put(0, 1).put(1, 1).put(1, 8).put(13, 8).put(0, 8)  // no mono bit; sRGB: nothing more
-            .put(0, 1)                                    // separate uv delta q
-            .put(grain, 1).bytes_with_trailing_bits();
-    };
-    for (const auto& header : {+reduced, +timed, +mono, +srgb}) {
-        EXPECT_EQ(film_grain_in_av1(sequence_header_obu(header(1))), film_grain_av1);
-        EXPECT_EQ(film_grain_in_av1(sequence_header_obu(header(0))), 0u);
-    }
-    // An OBU with an extension byte and no size field: the rest is its payload.
-    EXPECT_EQ(film_grain_in_av1(bytes("0c00") + mono(1)), film_grain_av1);
 }
 
 TEST(FilmGrainDetect, Av1WithoutAWholeSequenceHeaderIsUnknown) {
@@ -287,6 +188,7 @@ TEST(FilmGrainDetect, VvcsPaletteModeIsFoundInItsHeadersFields) {
     EXPECT_FALSE(palette_in_header_trace(""));
     EXPECT_FALSE(palette_in_header_trace(off + next));
     EXPECT_TRUE(palette_in_header_trace(off + on + next));
+    EXPECT_FALSE(palette_in_header_trace(on + off + next));
 }
 
 TEST(FilmGrainDetect, OtherCodecsHaveNoneAndAMissingFfmpegLeavesItUnknown) {
@@ -294,7 +196,11 @@ TEST(FilmGrainDetect, OtherCodecsHaveNoneAndAMissingFfmpegLeavesItUnknown) {
     info.path = "clip.webm";
     info.codec_name = "vp9";
     EXPECT_EQ(scan_stream_start(info, "", CancelToken()).film_grain, 0u);  // not run at all
-    info.codec_name = "h264";
+    info.codec_name = "av2";
+    EXPECT_EQ(scan_stream_start(info, "", CancelToken()).film_grain, std::nullopt);
+    info.film_grain = film_grain_av2;
+    EXPECT_EQ(scan_stream_start(info, "", CancelToken()).film_grain, film_grain_av2);
+    info.codec_name = "h264";  // a failed scan cannot inherit stale metadata
     const StreamStart unread = scan_stream_start(info, "no-such-ffmpeg-for-the-test", CancelToken());
     EXPECT_EQ(unread.film_grain, std::nullopt);
     EXPECT_FALSE(unread.monochrome_h264);
@@ -306,14 +212,10 @@ TEST(FilmGrainDetect, MonochromeH264IsFoundInItsSequenceParameterSet) {
     // x264's High profile, 4:0:0 and 4:2:0 (two encodes of one clip).
     const std::string monochrome = "6764 0028 f365 01e0 19fe 2701 6e12 2004 8000 0003 0080 0000 1807 8c18 cb";
     const std::string colour = "6764 0028 acd9 4078 067f 9701 6e12 2012 8000 0003 0080 0000 1807 8c18 cb";
-    const auto hex = [](std::string text) {
-        std::erase(text, ' ');
-        return text;
-    };
     const std::string sei = "06 0501 ff80";  // another NAL unit before it: skipped
-    EXPECT_TRUE(h264_monochrome_in_annex_b(annex_b({hex(sei), hex(monochrome)})));
-    EXPECT_FALSE(h264_monochrome_in_annex_b(annex_b({hex(colour)})));
-    EXPECT_FALSE(h264_monochrome_in_annex_b(annex_b({hex(colour), hex(monochrome)})));  // the first SPS
+    EXPECT_TRUE(h264_monochrome_in_annex_b(annex_b({sei, monochrome})));
+    EXPECT_FALSE(h264_monochrome_in_annex_b(annex_b({colour})));
+    EXPECT_FALSE(h264_monochrome_in_annex_b(annex_b({colour, monochrome})));  // the first SPS
     // Main profile codes no chroma_format_idc: the bits after the id are not one.
     EXPECT_FALSE(h264_monochrome_in_annex_b(annex_b({"674d4028f365"})));
     // An SPS that ends before it says nothing.

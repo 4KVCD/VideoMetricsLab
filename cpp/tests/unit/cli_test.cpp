@@ -12,7 +12,6 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,6 +29,7 @@
 #include "reference.h"
 #include "report.h"
 #include "saved.h"
+#include "saved_scores.h"
 #include "settings_command.h"
 #include "test_data.h"
 #include "test_scopes.h"
@@ -54,7 +54,16 @@ using Words = std::vector<std::string>;
 using Path = std::filesystem::path;
 using platform::path_text;
 
-Json json_file(const Path& path) { return Json::parse(read_whole_file(path)); }
+template <class Error>
+std::string rejection(const auto& action) {
+    try {
+        action();
+    } catch (const Error& error) {
+        return error.what();
+    }
+    ADD_FAILURE() << "accepted an invalid request";
+    return {};
+}
 
 Words compare_command(const Words& options) {
     Words args{"compare", "ref.mkv", "a.mkv"};
@@ -139,8 +148,7 @@ TEST(CommandLine, ReadsItsArguments) {
             EXPECT_EQ(error_of(argv), expected["error"].get<std::string>());
             continue;
         }
-        Arguments parsed;
-        ASSERT_NO_THROW(parsed = parse_arguments(argv));
+        const auto parsed = parse_arguments(argv);
         if (expected.contains("prints")) {
             EXPECT_EQ(parsed.print_and_exit.value_or("nothing"), text_printed(expected["prints"].get<std::string>()));
             continue;
@@ -207,19 +215,11 @@ TEST(CommandLine, CompareOptionsAndLegacySpellings) {
     EXPECT_TRUE(twice.notes.front().starts_with("note: --test-crop 5:0:0:0")) << twice.notes.front();
     compare_error({"--source-crop", "16385:0:0:0"});
 
+    // Inherit the final --scaler before removing duplicates. cli.json covers default and invalid scalers.
+    const auto scaled = compare_args({"--resolution-test", "1280", "--resolution-test", "1280:spline",
+                                      "--resolution-test", "960:bilinear", "--scaler", "spline"});
     using Resolutions = std::vector<std::pair<int, std::string>>;
-    for (const Words& options : std::vector<Words>{
-             {"--resolution-test", "1280", "--scaler", "lanczos"},
-             {"--resolution-test", "1280", "--resolution-test", "1280:lanczos", "--scaler", "lanczos"}}) {
-        SCOPED_TRACE(Json(options).dump());
-        EXPECT_EQ(compare_args(options).resolution_tests, (Resolutions{{1280, "lanczos"}}));
-    }
-    EXPECT_EQ(compare_args({"--resolution-test", "1280"}).resolution_tests, (Resolutions{{1280, "bicubic"}}));
-    for (const std::string_view scaler : scalers) {
-        EXPECT_EQ(compare_args({"--resolution-test", "640:" + std::string(scaler)}).resolution_tests,
-                  (Resolutions{{640, std::string(scaler)}}));
-    }
-    compare_error({"--resolution-test", "640:nearest"});
+    EXPECT_EQ(scaled.resolution_tests, (Resolutions{{1280, "spline"}, {960, "bilinear"}}));
 }
 
 // ComparisonPlanner borrows its inputs. Keep them alive and stable for the whole command,
@@ -255,7 +255,7 @@ struct ComparisonCase {
         args.json_path = path_text(files / "results.json");
         StillsFfmpeg stills(settings);
         EXPECT_TRUE(write_results(args, settings, groups, false, std::nullopt, RunRecord{}, {}, fields, stills, quiet));
-        return json_file(files / "results.json");
+        return test::read_json(files / "results.json");
     }
 };
 
@@ -375,22 +375,21 @@ TEST(CommandLine, ResolutionTestsCollapseClampedWidthsAndKeepApplicableMetrics) 
 
 TEST(CommandLine, ExplicitAndSavedWeakSegmentsInTablesAndReports) {
     const auto read = compare_args({"--worst", "5", "--segments", " VMAF<90, butteraugli>2.5", "--segments-all",
-                                    "--segment-min-frames", "3", "--segment-merge-frames", "0", "--segments-dir", "out"});
+                                    "--segment-min-frames", "2", "--segment-merge-frames", "0", "--segments-dir",
+                                    "out"});
     EXPECT_EQ(read.worst, 5);
     EXPECT_EQ(condition_texts(read.segments), (Words{"vmaf<90", "butteraugli>2.5"}));
     EXPECT_TRUE(read.segments_all);
-    EXPECT_EQ(read.segment_min_frames, 3);
+    EXPECT_EQ(read.segment_min_frames, 2);
     EXPECT_EQ(read.segment_merge_frames, 0);
     EXPECT_EQ(read.segments_dir, "out");
     // Butteraugli's worst score is the maximum, VMAF's the minimum.
     std::vector<TestVideo> videos(1);
     videos[0].path = "a.mkv";
     videos[0].result = test::comparison("ref.mkv", videos[0].path,
-                                        {test::scores("butteraugli", {1, 2.5F, 3, 1}),
+                                        {test::scores("butteraugli", {1, 2.75F, 3, 1}),
                                          test::scores("vmaf", {96, 70, 60, 96})});
-    const auto table_rules = segment_rules(compare_args({"--segments", "butteraugli>2,vmaf<90", "--segments-all",
-                                                         "--segment-min-frames", "1", "--segment-merge-frames", "0"}));
-    const auto text = segments_text(videos, table_rules, 10);
+    const auto text = segments_text(videos, segment_rules(read), 10);
     for (const auto* label : {"Butteraugli max", "VMAF v0.6.1 min", "3.0000"}) {
         EXPECT_NE(text.find(label), std::string::npos) << label << text;
     }
@@ -427,7 +426,6 @@ TEST(CommandLine, ExplicitAndSavedWeakSegmentsInTablesAndReports) {
 
     // An unscored video is omitted from both reports.
     const test::Folder temporary;
-    videos[0].result->metric_results.add(test::scores("vmaf", {96, 70, 70, 96}));
     videos.emplace_back().path = "b.mkv";
     const std::vector<std::pair<const TestVideo*, Path>> report{{&videos[0], "ref.mkv"}, {&videos[1], "ref.mkv"}};
     const SegmentRules rules = segment_rules(arguments);
@@ -439,7 +437,7 @@ TEST(CommandLine, ExplicitAndSavedWeakSegmentsInTablesAndReports) {
     ASSERT_TRUE(written(temporary / "r.json"));
     ASSERT_FALSE(said.empty());
     EXPECT_EQ(said.back(), "Weak segments of every video in " + path_text(temporary / "r.json"));
-    const auto json = json_file(temporary / "r.json");
+    const auto json = test::read_json(temporary / "r.json");
     ASSERT_EQ(json["videos"].size(), 1U);
     EXPECT_EQ(json["videos"][0]["name"], "a.mkv");
     EXPECT_EQ(json["videos"][0]["segment_count"], 1);
@@ -476,12 +474,8 @@ TEST(CommandLine, NamedProfilesPresetsAndExplicitSegmentOverrides) {
     for (const auto& [name, reason] : refused) {
         SCOPED_TRACE(name);
         auto args = compare_args({"--segments", name});
-        try {
-            take_saved_segments(args, settings, {"vmaf"});
-            ADD_FAILURE() << "accepted";
-        } catch (const std::invalid_argument& error) {
-            EXPECT_EQ(error.what(), std::string("--segments ") + name + ": " + reason);
-        }
+        EXPECT_EQ(rejection<std::invalid_argument>([&] { take_saved_segments(args, settings, {"vmaf"}); }),
+                  std::string("--segments ") + name + ": " + reason);
     }
 
     // Replace in place, keeping both overrides on one metric (#135).
@@ -615,12 +609,12 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
 }
 
 TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
-    const Arguments parsed = parse_arguments({"compare", "--batch", "list.csv", "--scores-csv", "scores.csv"});
+    const auto parsed = parse_arguments({"compare", "--batch", "list.csv", "--scores-csv", "scores.csv",
+                                         "--name", "{sequence}-{test}"});
     EXPECT_EQ(parsed.compare.batch, "list.csv");
     EXPECT_EQ(parsed.compare.scores_csv, "scores.csv");
     EXPECT_FALSE(parsed.compare.reference);
     error_of({"compare", "--batch", "list.csv", "ref.mkv", "a.mkv"});
-    EXPECT_NO_THROW(parse_arguments({"compare", "--batch", "list.csv", "--name", "{sequence}-{test}"}));
 
     const Path folder = Path("C:") / "clips";
     const std::vector<BatchGroup> groups = read_batch_file("\xEF\xBB\xBFReference,Test,Sequence,Class\r\n"
@@ -639,12 +633,8 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     ASSERT_EQ(groups[1].rows.size(), 1u);
     EXPECT_EQ(groups[1].rows[0].test, path_text(folder / "b" / "*.mkv"));
     EXPECT_EQ(groups[1].rows[0].sequence, "");
-    try {
-        read_batch_file("reference,video\nref.mkv,a.mkv\n", folder, "list.csv");
-        FAIL();
-    } catch (const std::runtime_error& error) {
-        EXPECT_EQ(std::string(error.what()), "list.csv: no test column");
-    }
+    const auto missing_test = [&] { read_batch_file("reference,video\nref.mkv,a.mkv\n", folder, "list.csv"); };
+    EXPECT_EQ(rejection<std::runtime_error>(missing_test), "list.csv: no test column");
     EXPECT_THROW(read_batch_file("reference,test\nref.mkv,\n", folder, "list.csv"), std::runtime_error);
     EXPECT_THROW(read_batch_file("reference,test\n", folder, "list.csv"), std::runtime_error);
 
@@ -652,7 +642,6 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     // metadata must not replace measured rates and scores, or expose hidden scores.
     const test::Folder files;
     ComparisonCase run(parsed.compare);
-    run.args.name = "{sequence}-{test}";
     run.args.scores_csv = path_text(files / "scores.csv");
     auto first = groups[0].rows.front();
     first.text["kbps"] = first.text["vmaf"] = "999";
@@ -665,7 +654,21 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     videos[1].variant = " [without film grain]";
     videos[2].path = "b.mkv";
     videos[2].batch_row = &groups[1].rows.front();  // no sequence, no bitrate
-    videos.emplace_back().path = "ref [downscale-160w-upscale].mkv";  // no batch row
+    auto& resized = videos.emplace_back(scored_video(false));
+    resized.path = "ref [downscale-160w-upscale].mkv";  // no batch row
+    resized.result->resample_target = ResampleTarget{160, "160w"};
+    auto& partial = videos.emplace_back();
+    partial.metrics = {"vmaf"};
+    partial.path = "part.mkv";
+    auto ranged = test::scores("vmaf", {80, 70});
+    ranged.provenance.parameters["range_frames"] = "[1,3]";
+    partial.result = test::comparison(run.group.reference, partial.path, {ranged});
+    partial.result->distorted_info.bit_rate = 2000000;
+    auto& failed = videos.emplace_back();
+    failed.path = "unreadable.mkv";
+    failed.error = "failed to open the file";
+    failed.error_code = codes::unreadable;
+
     auto& missing = *run.groups.emplace_back(std::make_unique<Comparison>());
     missing.reference = "gone.mkv";
     missing.error = "not found";
@@ -680,9 +683,16 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     EXPECT_EQ(videos[1].file_stem(), "A-a [without film grain]");
     EXPECT_EQ(videos[2].file_name, "ref-b");
     EXPECT_EQ(videos[3].file_name, "ref-ref [downscale-160w-upscale]");
-    EXPECT_FALSE(another_take_left_out(videos[0]));
+    EXPECT_FALSE(not_in_scores_file(videos[0].name(), *videos[0].result));
     EXPECT_EQ(another_take_left_out(videos[1]),
               "a [without film grain].mkv: not in the scores file: another take of a.mkv, one point per file");
+    const auto omitted = [](const TestVideo& video, RateRefusal reason) {
+        EXPECT_EQ(not_in_scores_file(video.name(), *video.result),
+                  video.name() + ": not in the scores file: " + rate_refusal_reason(reason));
+    };
+    omitted(videos[2], RateRefusal::no_bitrate);
+    omitted(videos[3], RateRefusal::resolution_test);
+    omitted(videos[4], RateRefusal::range);
     EXPECT_EQ(read_whole_file(files / "scores.csv"),
               "sequence,kbps,vmaf,test,reference,class\r\nA,2000.0,80.0,a.mkv,ref.mkv,\"film, dark\"\r\n");
 }
@@ -830,14 +840,11 @@ TEST(CommandLine, NamedReportsPreservePriorRunsAndRejectInputCollisions) {
     EXPECT_TRUE(std::filesystem::exists(temporary / "scores" / (stem + ".csv")));
     const Path run_file = temporary / "runs" / (stem + "_2.metrics.json");
     const auto bytes = read_whole_file(run_file);
-    const auto [loaded, label] = run_from_text(bytes);
-    EXPECT_EQ(label, stem);
+    EXPECT_EQ(run_from_text(bytes).second, stem);
     const auto reopened = read_comparison(path_text(run_file), temporary / "empty", run.settings);
-    for (const auto* result : {&loaded, &reopened}) {
-        const auto* vmaf = result->metric_results.frame("vmaf");
-        ASSERT_NE(vmaf, nullptr);
-        EXPECT_EQ(vmaf->values, (std::vector<float>{96.0F, 80.0F}));
-    }
+    const auto* vmaf = reopened.metric_results.frame("vmaf");
+    ASSERT_NE(vmaf, nullptr);
+    EXPECT_EQ(vmaf->values, (std::vector<float>{96.0F, 80.0F}));
     EXPECT_THROW(read_comparison("abcdef123456", temporary / "empty", run.settings), std::runtime_error);
 
     // A malformed run must not hide the other run's scores or let --json replace its input.
@@ -846,7 +853,7 @@ TEST(CommandLine, NamedReportsPreservePriorRunsAndRejectInputCollisions) {
                                     "--json", path_text(output)}).saved;
     EXPECT_TRUE(request.profile.no_settings);
     EXPECT_EQ(report(request, Settings{}), exit_input);
-    const Json reported = json_file(output);
+    const Json reported = test::read_json(output);
     EXPECT_EQ(reported.at("read_from"), "run files");
     ASSERT_EQ(reported.at("videos").size(), 1U);
     EXPECT_EQ(reported.at("videos").at(0).at("metrics").at("vmaf").at("score"), 88.0);
@@ -857,12 +864,12 @@ TEST(CommandLine, NamedReportsPreservePriorRunsAndRejectInputCollisions) {
     EXPECT_EQ(entry["run_file"], path_text(run_file));
     const auto frames = temporary / "scores" / (stem + ".frames.json");
     EXPECT_EQ(entry["frames_json"], path_text(frames));
-    EXPECT_EQ(json_file(frames).at("rows").at(1).at(2), 80.0);
+    EXPECT_EQ(test::read_json(frames).at("rows").at(1).at(2), 80.0);
     const auto segments = temporary / "segments" / (stem + ".vmaf.segments.json");
     EXPECT_EQ(entry["segment_files"][0], path_text(segments));
     EXPECT_EQ(entry["segment_files"][1], path_text(temporary / "segments" / (stem + ".vmaf.segments.csv")));
-    EXPECT_EQ(json_file(segments).at("segment_count"), 1);
-    const auto summary = json_file(temporary / "scores" / "ref.score-summary.json");
+    EXPECT_EQ(test::read_json(segments).at("segment_count"), 1);
+    const auto summary = test::read_json(temporary / "scores" / "ref.score-summary.json");
     EXPECT_EQ(summary["comparisons"][0]["scores"][0]["score"], 88.0);
 }
 
@@ -1013,15 +1020,14 @@ TEST(CommandLine, GpuNamesAndMakersAreCheckedAgainstTheAvailableAdapters) {
     EXPECT_EQ(chosen_gpu_problem(std::nullopt, true, adapters), std::nullopt);
 }
 
-TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfileAndProtectItsInputs) {
+TEST(CommandLine, SettingsCommandsLeaveTheProfileIntactOnCollisionOrConflict) {
     const test::Folder temporary;
     const auto original = app_data_folder();
     {
-        const auto home = temporary / "home";
+        const auto home = temporary.path();
         const test::ScopedVariable profile_folder("VML_HOME", path_text(home));
         EXPECT_EQ(Settings::file(), home / "settings.json");
         EXPECT_EQ(default_cache_dir(), home / "results_cache");
-        std::filesystem::create_directory(home);
         ProfileArguments profile;
         std::vector<InputFile> inputs;
         add_settings_input(inputs, profile);
@@ -1035,15 +1041,25 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfileAndProtectItsInputs
         add_settings_input(inputs, profile);
         EXPECT_TRUE(inputs.empty());
 
-        SettingsArguments exported;
-        exported.action = "export";
-        exported.items = {named};
-        const std::string before = read_whole_file(home / "settings.json");
+        const auto exported = parse_arguments({"settings", "export", named}).settings;
+        const auto before = read_whole_file(home / "settings.json");
         EXPECT_EQ(settings_command(exported, choose_settings(exported.profile)), exit_usage);
+        EXPECT_EQ(read_whole_file(home / "settings.json"), before);
+
+        // An unresolved conflict must leave even unrelated new profiles out.
+        const auto incoming = temporary.write("profiles.json", R"({"format":"segment-profiles-1","profiles":[
+            {"name":"Film","min_frames":3},{"name":"Default","min_frames":7}]})");
+        const auto request = parse_arguments({"settings", "import", path_text(incoming)}).settings;
+        const auto why = rejection<UsageError>([&] { settings_command(request, choose_settings(request.profile)); });
+        EXPECT_NE(why.find("Default"), std::string::npos) << why;
+        EXPECT_NE(why.find("--on-conflict"), std::string::npos) << why;
         EXPECT_EQ(read_whole_file(home / "settings.json"), before);
     }
     EXPECT_EQ(app_data_folder(), original);
+}
 
+TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
+    const test::Folder temporary;
     Settings mine = Settings::defaults();
     mine.weak_segment_min_frames = 7;
     mine.default_compute_cvvdp = false;
@@ -1100,23 +1116,28 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfileAndProtectItsInputs
     EXPECT_TRUE(parse_arguments({"diff", "abc123", "def456", "--no-settings"}).saved.profile.no_settings);
 }
 
-TEST(CommandLine, SaysWhyAVideoIsNotInTheScoresFile) {
-    ComparisonResult result;
-    result.distorted_info.bit_rate = 2000000;
-    FrameMetricResult part{"psnr", {0}, {0.0}, {40.0F}, {}};
-    result.metric_results.add(part);
-    EXPECT_FALSE(not_in_scores_file("crf20.mkv", result));
-    part.key = "ssim";
-    part.provenance.parameters["range_frames"] = "[0,2]";
-    result.metric_results.add(part);
-    EXPECT_EQ(not_in_scores_file("crf20.mkv", result),
-              "crf20.mkv: not in the scores file: it was scored over part of its length, and that part's bitrate "
-              "has not been read");
-    result.resample_target = ResampleTarget{};
-    EXPECT_EQ(not_in_scores_file("crf20.mkv", result), "crf20.mkv: not in the scores file: " +
-                                                           rate_refusal_reason(RateRefusal::resolution_test));
-    ComparisonResult unknown;
-    EXPECT_EQ(not_in_scores_file("crf22.mkv", unknown), "crf22.mkv: not in the scores file: its bitrate is not known");
+TEST(CommandLine, SavedDeleteChecksAllPrefixesBeforeDeleting) {
+    const test::SavedScores scores;
+    const test::ScopedVariable profile_folder("VML_HOME", path_text(scores.folder.path()));
+    const Path first = scores.save("clip.mkv");
+    const auto unique = path_text(first.filename()).substr(0, 12);
+    // Two other saves share a 12-digit prefix, distinct from the first.
+    const std::string ambiguous(12, unique.starts_with('a') ? 'b' : 'a');
+    std::vector<Path> directories{first};
+    for (char suffix : {'1', '2'}) {
+        directories.push_back(first.parent_path() / (ambiguous + std::string(52, suffix)));
+        std::filesystem::copy(first, directories.back());
+    }
+    test::remove_index(scores.cache);
+    ASSERT_EQ(list_saved_comparisons(scores.cache).size(), 3U);
+    const auto request = parse_arguments({"saved", "delete", unique, ambiguous,
+                                          "--cache-dir", path_text(scores.cache), "--no-settings"}).saved;
+    EXPECT_EQ(rejection<UsageError>([&] { saved(request, Settings{}); }),
+              ambiguous + ": more than one saved comparison's ID begins with it; give more of it");
+    for (const auto& directory : directories) {
+        EXPECT_TRUE(std::filesystem::is_regular_file(directory / "context.json")) << directory;
+    }
+    EXPECT_EQ(list_saved_comparisons(scores.cache).size(), 3U);
 }
 
 TEST(CommandLine, GivesTheDifferenceOfTwoVideos) {
@@ -1176,12 +1197,6 @@ TEST(CommandLine, GivesTheDifferenceOfTwoVideos) {
 TEST(CommandLine, QualityGatesCheckEachVideo) {
     const auto parsed = compare_args({"--require", "vmaf>=85, vmaf.min>65", "--require", "cvvdp.min>=8",
                                       "--segments", "vmaf<75", "--fail-on-segments"});
-    const std::vector<GateRule>& rules = parsed.require;
-    ASSERT_EQ(rules.size(), 3u);
-    EXPECT_EQ(rules[0].text(), "vmaf>=85");
-    EXPECT_EQ(rules[1].text(), "vmaf.min>65");
-    EXPECT_EQ(rules[2].statistic, "min");
-    EXPECT_TRUE(parsed.fail_on_segments);
     for (const char* wrong : {"vmaf=90", "vmaf.mean>=90", "foo>1", "vmaf>=x", ""}) {
         compare_error({"--require", wrong});
     }
@@ -1210,7 +1225,7 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
         {"rule":"no weak segments","value":1,"passed":false}
     ])"));
     EXPECT_EQ(entries[1]["gate"]["checks"][0]["why"], "Vulkan ran out of memory.");
-    EXPECT_EQ(json_file(files / "segments.json").at("videos").size(), 1U);
+    EXPECT_EQ(test::read_json(files / "segments.json").at("videos").size(), 1U);
 
     // A failure counts against the gate. An inapplicable metric does not.
     const auto unscored = gate_checks(gate_video(failed), {}, read_gate_rules("vmaf_hdr>=50,vmaf>=85"), nullptr);
@@ -1235,14 +1250,10 @@ TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {
     error_of({"bitrate"});
     error_of({"bitrate", "a.mkv", "--metrics", "vmaf"});
 
-    const auto clip = [](const std::string& name) {
-        auto data = bitrate_data(name, {0.0, 0.5, 1.0, 1.5}, {0.5, 0.5, 0.5, 0.5},
-                                 {1000, 500, 2000, 500}, {true, false, true, false});
-        BitrateVideo video{name, VideoInfo{}, std::move(data), {}};
-        video.info->codec_name = "hevc";
-        return video;
-    };
-    const auto read = clip("clip.mkv");
+    auto data = bitrate_data("clip.mkv", {0.0, 0.5, 1.0, 1.5}, {0.5, 0.5, 0.5, 0.5},
+                             {1000, 500, 2000, 500}, {true, false, true, false});
+    BitrateVideo read{"clip.mkv", VideoInfo{}, std::move(data), {}};
+    read.info->codec_name = "hevc";
     const BitrateVideo missing{"gone.mkv", std::nullopt, std::nullopt, "not found"};
     EXPECT_EQ(bitrate_table({read, missing}),
               "  File      Codec    Duration  Frames  Average Mb/s  Minimum Mb/s  Maximum Mb/s\n"
@@ -1266,38 +1277,31 @@ TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {
     EXPECT_EQ(read_whole_file(out / "clip_bitrate_seconds.csv"),
               "start_s,end_s,kbps\r\n0.000000,1.000000,12.0\r\n1.000000,2.000000,20.0\r\n");
 
-    EXPECT_TRUE(parse_arguments({"bitrate", "a.mkv", "b.mkv", "--difference"}).bitrate.difference);
-    // a: 12 then 20 kb/s, 16 on average; b: 8 kb/s for one second, 10 s into its file
-    const auto a = clip("a.mkv");
+    EXPECT_TRUE(parse_arguments({"bitrate", "clip.mkv", "b.mkv", "--difference"}).bitrate.difference);
+    // Clip averages 16 kb/s, b starts 10 s into its file and averages 8 kb/s.
     BitrateVideo b{"b.mkv", VideoInfo{}, bitrate_data("b.mkv", {10.0, 10.5}, {0.5, 0.5}, {500, 500}, {true, false}),
                    {}};
     b.info->codec_name = "hevc";
-    const std::optional<BitrateDifference> difference = bitrate_difference({a, b});
+    const auto difference = bitrate_difference({read, b});
     ASSERT_TRUE(difference && difference->seconds);
-    EXPECT_DOUBLE_EQ(difference->average_kbps, 8);
-    ASSERT_TRUE(difference->average_percent);
-    EXPECT_DOUBLE_EQ(*difference->average_percent, 100);
-    EXPECT_DOUBLE_EQ(difference->seconds->mean, 4);  // second 0 only: 12 - 8
-    EXPECT_EQ(difference->seconds->paired, 1);
-
-    const std::string table = bitrate_table({a, b}, difference);
-    EXPECT_NE(table.find("Difference: a.mkv minus b.mkv, per second from each stream's start"), std::string::npos);
+    const std::string table = bitrate_table({read, b}, difference);
+    EXPECT_NE(table.find("Difference: clip.mkv minus b.mkv, per second from each stream's start"), std::string::npos);
     EXPECT_NE(table.find("Average Mb/s  Average %  Mean Mb/s  Min Mb/s  Max Mb/s  Seconds"), std::string::npos);
     EXPECT_NE(table.find("\n  +0.008          +100.00     +0.004    +0.004    +0.004        1\n"), std::string::npos)
         << table;
-    const auto delta = bitrate_json({a, b}, difference)["difference"];
+    const auto delta = bitrate_json({read, b}, difference)["difference"];
     EXPECT_EQ(delta["second"], "b.mkv");
     EXPECT_EQ(delta["average_kbps"], 8.0);
     EXPECT_EQ(delta["average_percent"], 100.0);
     EXPECT_EQ(delta["seconds"]["maximum_kbps"], 4.0);
     EXPECT_EQ(delta["seconds"]["paired"], 1);
-    EXPECT_FALSE(bitrate_difference({a, missing}));
-    EXPECT_FALSE(bitrate_difference({a}));
+    EXPECT_FALSE(bitrate_difference({read, missing}));
+    EXPECT_FALSE(bitrate_difference({read}));
 
     std::set<Path> reserved;
-    const std::vector<Path> written = write_difference_csvs(a, b, out, true, reserved);
+    const auto written = write_difference_csvs(read, b, out, true, reserved);
     ASSERT_EQ(written.size(), 3U);
-    EXPECT_EQ(written[0], out / "a_minus_b_bitrate_frames.csv");
+    EXPECT_EQ(written[0], out / "clip_minus_b_bitrate_frames.csv");
     EXPECT_EQ(read_whole_file(written[0]),
               "frame,time_s,size_bytes\r\n0,0.000000,500\r\n1,0.500000,0\r\n2,1.000000,\r\n3,1.500000,\r\n");
     EXPECT_EQ(read_whole_file(written[1]), "start_s,end_s,kbps\r\n0.000000,1.000000,4.0\r\n1.000000,2.000000,\r\n");
@@ -1352,12 +1356,8 @@ TEST(CommandLine, CalculatesBdRatesFromTwoCsvFiles) {
 
     arguments.group_by = "vmaf";  // a score column, not a group
     EXPECT_THROW(bd_rate_report(anchor, test, bd_rate_options(arguments)), std::runtime_error);
-    try {
-        read_rate_table("sequence,kbps\r\ns1,fast\r\n", "a.csv");
-        ADD_FAILURE() << "a rate that is not a number was taken";
-    } catch (const std::runtime_error& error) {
-        EXPECT_STREQ(error.what(), "a.csv: line 2: kbps is not a number: 'fast'");
-    }
+    EXPECT_EQ(rejection<std::runtime_error>([] { read_rate_table("sequence,kbps\r\ns1,fast\r\n", "a.csv"); }),
+              "a.csv: line 2: kbps is not a number: 'fast'");
     EXPECT_THROW(read_rate_table("sequence,vmaf\ns1,30\n", "a.csv"), std::runtime_error);
 
     // As a spreadsheet saves it: two unnamed empty columns, a row of empty
@@ -1492,7 +1492,7 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     rates.json_path = path_text(temporary / "bdrate.json");
     rates.quiet = true;
     EXPECT_EQ(bdrate(rates), exit_input);
-    const Json written = json_file(temporary / "bdrate.json");
+    const Json written = test::read_json(temporary / "bdrate.json");
     EXPECT_EQ(written["format"], "bdrate-1");
     EXPECT_EQ(written["error_code"], "rates_unreadable");
 }
@@ -1563,7 +1563,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     }
     direct.json_path = path_text(folder / "error.json");
     write_error_json(direct, "--settings: s.json: it could not be read", "settings_unreadable");
-    EXPECT_EQ(json_file(folder / "error.json")["error_code"], "settings_unreadable");
+    EXPECT_EQ(test::read_json(folder / "error.json")["error_code"], "settings_unreadable");
 
     // Unreadable lists hide their inputs. Replace only a prior JSON document.
     Words said;
@@ -1592,7 +1592,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         for (const auto* name : {"old.json", "new.json"}) {
             unreadable->json_path = path_text(folder / name);
             write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
-            EXPECT_EQ(json_file(folder / name)["error_code"], "batch_unreadable") << name;
+            EXPECT_EQ(test::read_json(folder / name)["error_code"], "batch_unreadable") << name;
         }
     }
 }

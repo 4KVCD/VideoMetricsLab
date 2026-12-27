@@ -1,11 +1,6 @@
-// The AV2 reader (av2_stream.h) on streams made here: the OBUs of four
-// temporal units, in AOM's IVF and in WebM (two of them in one frame or
-// block, as avmenc writes them) and as a Section 5 stream; the display
-// times of the decoder's pictures (av2/display_order.h); where splot's
-// pictures start (av2/splot_api.h); and the probe's frame rate and its
-// refusal where splot is not bundled (av2_probe.h).
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -67,38 +62,28 @@ Bytes ivf(const std::vector<Bytes>& frames) {
 }
 
 void write(const std::filesystem::path& path, const Bytes& bytes) {
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    file.close();
 }
 
-// How a Matroska element's size is written: in one byte, two or eight (as
-// libwebm writes them), or unknown (all ones, as a live stream writes it).
-enum class Size { one, two, eight, unknown };
+// EBML stores both ID and size big-endian. The high marker bit selects
+// the size field's width. A live segment sets all remaining bits to one.
+enum class Size { one = 1, two = 2, eight = 8, unknown = 0 };
 
-// A Matroska element: its ID's bytes, its size, its contents.
 Bytes element(std::uint32_t id, const Bytes& contents, Size size = Size::one) {
     Bytes bytes;
     for (int shift = 24; shift >= 0; shift -= 8) {
-        if ((id >> shift) != 0) {
+        if (id >> shift) {
             bytes.push_back(static_cast<std::uint8_t>(id >> shift));
         }
     }
-    const std::uint64_t length = contents.size();
-    switch (size) {
-        case Size::one:
-            bytes.push_back(static_cast<std::uint8_t>(0x80 | length));
-            break;
-        case Size::two:
-            bytes.insert(bytes.end(), {static_cast<std::uint8_t>(0x40 | (length >> 8)), static_cast<std::uint8_t>(length)});
-            break;
-        case Size::eight:
-            bytes.push_back(0x01);
-            for (int shift = 48; shift >= 0; shift -= 8) {
-                bytes.push_back(static_cast<std::uint8_t>(length >> shift));
-            }
-            break;
-        case Size::unknown:
-            bytes.insert(bytes.end(), {0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
-            break;
+    const int width = size == Size::unknown ? 8 : static_cast<int>(size);
+    const auto marker = std::uint64_t{1} << (7 * width);
+    const auto length = size == Size::unknown ? marker - 1 : contents.size();
+    for (int i = width - 1; i >= 0; --i) {
+        bytes.push_back(static_cast<std::uint8_t>((marker | length) >> (8 * i)));
     }
     bytes.insert(bytes.end(), contents.begin(), contents.end());
     return bytes;
@@ -115,25 +100,20 @@ Bytes block(std::uint32_t id, int track, int relative, const Bytes& frame, std::
     return element(id, contents, Size::two);
 }
 
-const Bytes key_unit = joined({obu(av2::ObuType::temporal_delimiter), obu(av2::ObuType::sequence_header, {1, 2}),
-                               obu(av2::ObuType::closed_loop_key, {0xaa, 0xbb})});
-const Bytes inter_unit = joined({obu(av2::ObuType::temporal_delimiter), obu(static_cast<av2::ObuType>(7), {0x00})});
-const Bytes other_inter = joined({obu(av2::ObuType::temporal_delimiter), obu(static_cast<av2::ObuType>(7), {0x05})});
-const Bytes open_unit = joined({obu(av2::ObuType::temporal_delimiter), obu(av2::ObuType::open_loop_key, {0x01}),
-                                obu(av2::ObuType::leading_tile_group, {0x02})});
+using av2::ObuType;
+const Bytes delimiter = obu(ObuType::temporal_delimiter);
+const Bytes sequence = obu(ObuType::sequence_header, {1, 2});
+const Bytes closed = obu(ObuType::closed_loop_key, {0xaa, 0xbb});
+const Bytes regular = obu(static_cast<ObuType>(7), {0});
+const Bytes key_unit = joined({delimiter, sequence, closed});
+const Bytes inter_unit = joined({delimiter, regular});
+const Bytes other_inter = joined({delimiter, obu(static_cast<ObuType>(7), {5})});
+const Bytes open_unit = joined({delimiter, obu(ObuType::open_loop_key, {1}), obu(ObuType::leading_tile_group, {2})});
 
-// What a test WebM file holds beyond the four units.
 enum class Variant { plain, encoded, laced, bad_colour };
 
-// A WebM file with the four units at 1 ms ticks, as libwebm lays it out: a
-// SeekHead, a Void, its Info, its Tracks and its Tags before the first
-// cluster. A soundtrack (track 2) comes before the AV2 track (1, of `codec`;
-// with ContentEncodings in Variant::encoded), which states 24000/1001 fps and
-// an HDR colour (malformed in Variant::bad_colour). The AV2 track's blocks are a
-// simple block in a first cluster (8-byte size, with a CRC-32, the
-// soundtrack's block and a Void element) and, in a second cluster of unknown
-// size, as a live stream writes, a block group with two units and a simple
-// block 40 ticks after it (laced in Variant::laced).
+// Opus precedes the AV2 track. A fixed-size cluster holds the first unit and
+// a live cluster holds a two-unit block group and the final simple block.
 Bytes webm(const std::string& codec, Variant variant = Variant::plain) {
     const Bytes colour = variant == Variant::bad_colour
                              ? Bytes{0x55, 0xB1, 0xFF}
@@ -165,224 +145,168 @@ Bytes webm(const std::string& codec, Variant variant = Variant::plain) {
 
 }  // namespace
 
-// A WebM file's AV2 units come from its AV2 track's blocks alone, numbered,
-// with their block's time in its ticks; one sought again comes again, after
-// the end of the file too, and those after it are timed by their cluster
-// still. A laced block, or one cut short, ends the file before it. A
-// Matroska file whose frames are encoded, or with no AV2 track, is no AV2
-// stream.
-TEST(Av2Stream, ReadsAndSeeksTheUnitsOfAWebmFile) {
+TEST(Av2Stream, FullAndHeaderReadsLocateTheSameFourUnitsEvenAfterEof) {
     const test::Folder folder;
-    write(folder / "a.webm", webm("V_AV2"));
-    av2::Reader reader(folder / "a.webm");
-    EXPECT_EQ(reader.container(), av2::Container::matroska);
-    EXPECT_EQ(reader.width(), 64);
-    EXPECT_EQ(reader.height(), 48);
-    EXPECT_EQ(reader.time_base(), (Rational{1, 1000}));
-    EXPECT_EQ(reader.frame_duration_ns(), 41708125);
-    EXPECT_EQ(reader.colour(), (av2::Colour{9, 16, 9, true}));
-    const std::vector<Bytes> units{key_unit, inter_unit, other_inter, open_unit};
-    const std::vector<long long> pts{0, 40, 40, 80};
-    std::optional<av2::TemporalUnit> third;
-    for (long long number = 0; number < 4; number++) {
-        const std::optional<av2::TemporalUnit> unit = reader.next();
-        ASSERT_TRUE(unit);
-        EXPECT_EQ(unit->data, units[number]);
-        EXPECT_EQ(unit->number, number);
-        EXPECT_EQ(unit->container_pts, pts[number]);
-        EXPECT_EQ(unit->kind.closed_key, number == 0);
-        if (number == 2) {
-            third = unit;
+    const std::array units{key_unit, inter_unit, other_inter, open_unit};
+    const Bytes pair = joined({inter_unit, other_inter});
+    struct Stream {
+        const char* name;
+        Bytes bytes;
+        av2::Container container;
+        Rational time_base;
+        std::array<int, 4> pts;
+    };
+    using Container = av2::Container;
+    const Stream streams[]{
+        {"a.ivf", ivf({key_unit, pair, open_unit}), Container::ivf, {1, 50}, {0, 3, 3, 6}},
+        {"a.obu", joined({key_unit, pair, open_unit}), Container::section5, {1, 1}, {0, 1, 2, 3}},
+        {"a.webm", webm("V_AV2"), Container::matroska, {1, 1000}, {0, 40, 40, 80}},
+    };
+    for (const auto& stream : streams) {
+        SCOPED_TRACE(stream.name);
+        const auto path = folder / stream.name;
+        write(path, stream.bytes);
+        av2::Reader full(path), scan(path, av2::Payloads::skipped);
+        const bool raw = stream.container == Container::section5;
+        EXPECT_EQ(full.container(), stream.container);
+        EXPECT_EQ(full.width(), raw ? 0 : 64);
+        EXPECT_EQ(full.height(), raw ? 0 : 48);
+        EXPECT_EQ(full.time_base(), stream.time_base);
+        if (stream.container == Container::matroska) {
+            EXPECT_EQ(full.frame_duration_ns(), 41708125);
+            EXPECT_EQ(full.colour(), (av2::Colour{9, 16, 9, true}));
+        }
+
+        std::array<av2::TemporalUnit, 4> headers;
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            SCOPED_TRACE(i);
+            const auto unit = full.next();
+            const auto header = scan.next();
+            ASSERT_TRUE(unit);
+            ASSERT_TRUE(header);
+            EXPECT_EQ(unit->data, units[i]);
+            EXPECT_LT(header->data.size(), units[i].size());
+            EXPECT_EQ(header->offset, unit->offset);
+            for (const auto* read : {&*unit, &*header}) {
+                EXPECT_EQ(read->number, static_cast<long long>(i));
+                EXPECT_EQ(read->container_pts, stream.pts[i]);
+                EXPECT_EQ(read->index, !raw && i == 2 ? 1 : 0);
+                EXPECT_EQ(read->kind.closed_key, i == 0);
+                EXPECT_EQ(read->kind.open_key, i == 3);
+                EXPECT_EQ(read->kind.leading, i == 3);
+            }
+            headers[i] = *header;
+        }
+        EXPECT_FALSE(full.next());
+        EXPECT_FALSE(scan.next());
+
+        // Start inside the two-unit block. A fresh reader and one at EOF
+        // must recover both the requested unit and the next block's clock.
+        av2::Reader fresh(path);
+        for (auto* reader : {&fresh, &full}) {
+            SCOPED_TRACE(reader == &fresh ? "fresh" : "after EOF");
+            reader->seek(headers[2]);
+            for (std::size_t i = 2; i < units.size(); ++i) {
+                const auto again = reader->next();
+                ASSERT_TRUE(again) << i;
+                EXPECT_EQ(again->number, headers[i].number);
+                EXPECT_EQ(again->data, units[i]);
+                EXPECT_EQ(again->container_pts, stream.pts[i]);
+            }
+            EXPECT_FALSE(reader->next());
         }
     }
-    EXPECT_FALSE(reader.next());
-    reader.seek(*third);
-    const std::optional<av2::TemporalUnit> again = reader.next();
-    ASSERT_TRUE(again);
-    EXPECT_EQ(again->number, 2);
-    EXPECT_EQ(again->data, other_inter);
-    const std::optional<av2::TemporalUnit> last = reader.next();
-    ASSERT_TRUE(last);
-    EXPECT_EQ(last->container_pts, 80);
+}
 
+TEST(Av2Stream, ReadersStopAtTheLastCompleteBlock) {
+    const test::Folder folder;
     Bytes cut = webm("V_AV2");
-    cut.resize(cut.size() - 1);
+    cut.pop_back();
     write(folder / "cut.webm", cut);
     write(folder / "laced.webm", webm("V_AV2", Variant::laced));
-    for (const char* name : {"cut.webm", "laced.webm"}) {
-        av2::Reader ended(folder / name);
-        for (int count = 0; count < 3; count++) {
-            EXPECT_TRUE(ended.next()) << name;
+    Bytes partial = ivf({key_unit, inter_unit});
+    partial.pop_back();
+    write(folder / "cut.ivf", partial);
+    for (const std::string name : {"cut.webm", "laced.webm", "cut.ivf"}) {
+        SCOPED_TRACE(name);
+        av2::Reader reader(folder / name);
+        const auto first = reader.next();
+        ASSERT_TRUE(first);
+        EXPECT_EQ(first->data, key_unit);
+        if (name != "cut.ivf") {
+            for (const auto* expected : {&inter_unit, &other_inter}) {
+                const auto unit = reader.next();
+                ASSERT_TRUE(unit);
+                EXPECT_EQ(unit->data, *expected);
+            }
         }
-        EXPECT_FALSE(ended.next()) << name;
-        EXPECT_FALSE(ended.next()) << name;  // and stays ended
+        EXPECT_FALSE(reader.next());
+        EXPECT_FALSE(reader.next());
     }
     write(folder / "bad_colour.webm", webm("V_AV2", Variant::bad_colour));
     EXPECT_EQ(av2::Reader(folder / "bad_colour.webm").colour(), av2::Colour{});
-    write(folder / "encoded.webm", webm("V_AV2", Variant::encoded));
-    write(folder / "av1.webm", webm("V_AV1"));
-    for (const char* name : {"encoded.webm", "av1.webm"}) {
-        EXPECT_EQ(av2::container_of(folder / name), std::nullopt) << name;
-    }
 }
 
-// A scan of the OBUs' headers alone gives each unit as a full read does,
-// but for its payloads: its number, time, kind, and where a seek goes; and a
-// file's keyframes are scanned for once.
-TEST(Av2Stream, AScanOfTheHeadersGivesTheUnitsOfAFullRead) {
-    const test::Folder folder;
-    write(folder / "a.ivf", ivf({key_unit, joined({inter_unit, other_inter}), open_unit}));
-    write(folder / "a.obu", joined({key_unit, inter_unit, other_inter, open_unit}));
-    write(folder / "a.webm", webm("V_AV2"));
-    for (const char* name : {"a.ivf", "a.obu", "a.webm"}) {
-        av2::Reader full(folder / name);
-        av2::Reader scan(folder / name, av2::Payloads::skipped);
-        while (const std::optional<av2::TemporalUnit> unit = full.next()) {
-            const std::optional<av2::TemporalUnit> scanned = scan.next();
-            ASSERT_TRUE(scanned) << name;
-            EXPECT_EQ(scanned->number, unit->number) << name;
-            EXPECT_EQ(scanned->container_pts, unit->container_pts) << name;
-            EXPECT_EQ(scanned->offset, unit->offset) << name;
-            EXPECT_EQ(scanned->index, unit->index) << name;
-            EXPECT_EQ(scanned->kind.closed_key, unit->kind.closed_key) << name;
-            EXPECT_EQ(scanned->kind.open_key, unit->kind.open_key) << name;
-            EXPECT_EQ(scanned->kind.leading, unit->kind.leading) << name;
-            EXPECT_LT(scanned->data.size(), unit->data.size()) << name;
-        }
-        EXPECT_FALSE(scan.next()) << name;
-    }
-
-    // Its closed-loop keyframes, kept: the same list again, until the file is
-    // written again.
-    const std::shared_ptr<const std::vector<av2::TemporalUnit>> keyframes = av2::closed_keyframes(folder / "a.ivf");
-    ASSERT_EQ(keyframes->size(), 1u);
-    EXPECT_EQ(keyframes->front().number, 0);
-    EXPECT_EQ(av2::closed_keyframes(folder / "a.ivf"), keyframes);
-    write(folder / "a.ivf", ivf({key_unit, inter_unit, key_unit}));
-    EXPECT_EQ(av2::closed_keyframes(folder / "a.ivf")->size(), 2u);
-}
-
-// Each unit comes whole, in order, numbered, with its frame's time and what
-// its OBUs say: a closed-loop keyframe, two pictures that need the ones
-// before (one IVF frame), an open-loop keyframe with its leading picture.
-TEST(Av2Stream, ReadsTheUnitsOfAnIvfFileAndASection5Stream) {
-    const test::Folder folder;
-    write(folder / "a.ivf", ivf({key_unit, joined({inter_unit, other_inter}), open_unit}));
-    write(folder / "a.obu", joined({key_unit, inter_unit, other_inter, open_unit}));
-    for (const char* name : {"a.ivf", "a.obu"}) {
-        av2::Reader reader(folder / name);
-        const bool is_ivf = reader.container() == av2::Container::ivf;
-        EXPECT_EQ(is_ivf, std::string(name) == "a.ivf");
-        EXPECT_EQ(reader.width(), is_ivf ? 64 : 0);
-        EXPECT_EQ(reader.time_base(), (is_ivf ? Rational{1, 50} : Rational{1, 1}));
-        const std::vector<Bytes> units{key_unit, inter_unit, other_inter, open_unit};
-        const std::vector<long long> ivf_pts{0, 3, 3, 6};
-        const std::vector<int> ivf_index{0, 0, 1, 0};
-        for (long long number = 0; number < 4; number++) {
-            const std::optional<av2::TemporalUnit> unit = reader.next();
-            ASSERT_TRUE(unit) << name;
-            EXPECT_EQ(unit->data, units[number]) << name;
-            EXPECT_EQ(unit->number, number) << name;
-            EXPECT_EQ(unit->container_pts, is_ivf ? ivf_pts[number] : number) << name;
-            EXPECT_EQ(unit->index, is_ivf ? ivf_index[number] : 0) << name;
-            EXPECT_EQ(unit->kind.closed_key, number == 0) << name;
-            EXPECT_EQ(unit->kind.open_key, number == 3) << name;
-            EXPECT_EQ(unit->kind.leading, number == 3) << name;
-        }
-        EXPECT_FALSE(reader.next()) << name;
-    }
-}
-
-// A unit sought again comes again, numbered as before, from any reader of
-// the file: the second unit of an IVF frame, a Section 5 unit.
-TEST(Av2Stream, ASeekGivesTheUnitAgain) {
-    const test::Folder folder;
-    write(folder / "a.ivf", ivf({key_unit, joined({inter_unit, other_inter}), open_unit}));
-    write(folder / "a.obu", joined({key_unit, inter_unit, other_inter, open_unit}));
-    for (const char* name : {"a.ivf", "a.obu"}) {
-        av2::Reader first(folder / name);
-        std::optional<av2::TemporalUnit> third;
-        while (std::optional<av2::TemporalUnit> unit = first.next()) {
-            if (unit->number == 2) {
-                third = unit;
-            }
-        }
-        ASSERT_TRUE(third) << name;
-        av2::Reader second(folder / name);
-        second.seek(*third);
-        const std::optional<av2::TemporalUnit> again = second.next();
-        ASSERT_TRUE(again) << name;
-        EXPECT_EQ(again->number, 2) << name;
-        EXPECT_EQ(again->data, other_inter) << name;
-        first.seek(*third);  // after the end of the file too
-        EXPECT_EQ(first.next()->number, 2) << name;
-        EXPECT_EQ(first.next()->number, 3) << name;
-    }
-}
-
-// A closed-loop keyframe carries the settings a decoder keeps that were sent
-// before it (film grain models, quantization matrices, multi-frame headers),
-// each the last to set all of its slots, and a seek to it puts them in after
-// its sequence header: not one set partly again since, one a leading picture
-// sent, or one the keyframe sends again itself.
+// Carried settings must still own all their slots and must not come from
+// a leading picture or repeat what the keyframe sends itself.
 TEST(Av2Stream, AKeyframeCarriesTheSettingsSentBeforeIt) {
-    using av2::ObuType;
     const Bytes grain_01 = obu(ObuType::film_grain, {0x03, 0xa1});  // slots 0 and 1
     const Bytes grain_0 = obu(ObuType::film_grain, {0x01, 0xb2});   // slot 0
     const Bytes grain_leading = obu(ObuType::film_grain, {0x04, 0xc3});
     const Bytes header_1 = obu(ObuType::multi_frame_header, {0xc0});  // uvlc() 0 and 0: id 1
-    const Bytes regular = obu(static_cast<ObuType>(7), {0x00});
-    const Bytes td = obu(ObuType::temporal_delimiter);
-    const Bytes sh = obu(ObuType::sequence_header, {1, 2});
-    const Bytes clk = obu(ObuType::closed_loop_key, {0xaa, 0xbb});
     const std::vector<Bytes> units{
-        joined({td, sh, clk, grain_01, header_1}),
+        joined({key_unit, grain_01, header_1}),
         inter_unit,
         key_unit,  // carries grain_01 and header_1
-        joined({td, grain_0, regular}),
-        joined({td, obu(ObuType::open_loop_key, {0x01}), obu(ObuType::leading_tile_group, {0x02}), grain_leading}),
+        joined({delimiter, grain_0, regular}),
+        joined({open_unit, grain_leading}),
         key_unit,  // carries header_1 and grain_0 (grain_01 is partly set again)
-        joined({td, sh, clk, grain_0}),  // carries header_1 alone: it sends grain_0 again
+        joined({key_unit, grain_0}),  // carries header_1 alone: it sends grain_0 again
     };
     const test::Folder folder;
     write(folder / "a.ivf", ivf(units));
-    const std::shared_ptr<const std::vector<av2::TemporalUnit>> keyframes = av2::closed_keyframes(folder / "a.ivf");
+    const auto keyframes = av2::closed_keyframes(folder / "a.ivf");
+    ASSERT_TRUE(keyframes);
     ASSERT_EQ(keyframes->size(), 4u);
     const std::vector<Bytes> carried{{}, joined({grain_01, header_1}), joined({header_1, grain_0}), header_1};
+    const std::array numbers{0, 2, 5, 6};
     for (std::size_t i = 0; i < keyframes->size(); i++) {
         const av2::TemporalUnit& key = (*keyframes)[i];
+        EXPECT_EQ(key.number, numbers[i]);
         EXPECT_EQ(key.carried ? *key.carried : Bytes{}, carried[i]) << "key " << key.number;
     }
 
-    av2::Reader reader(folder / "a.ivf");
-    reader.seek((*keyframes)[2]);
-    EXPECT_EQ(reader.next()->data, joined({td, sh, header_1, grain_0, clk}));
-    EXPECT_EQ(reader.next()->data, units[6]);  // once only
-    reader.seek((*keyframes)[0]);
-    EXPECT_EQ(reader.next()->data, units[0]);
+    EXPECT_EQ(av2::closed_keyframes(folder / "a.ivf"), keyframes);
+    {
+        av2::Reader reader(folder / "a.ivf");
+        reader.seek((*keyframes)[2]);
+        const auto sought = reader.next();
+        const auto next = reader.next();
+        ASSERT_TRUE(sought && next);
+        EXPECT_EQ(sought->data, joined({delimiter, sequence, header_1, grain_0, closed}));
+        EXPECT_EQ(next->data, units[6]);  // once only
+        reader.seek(keyframes->front());
+        const auto first = reader.next();
+        ASSERT_TRUE(first);
+        EXPECT_EQ(first->data, units[0]);
+    }
+    // Change the size so invalidation does not depend on the filesystem clock.
+    write(folder / "a.ivf", ivf({key_unit, inter_unit, key_unit}));
+    EXPECT_EQ(av2::closed_keyframes(folder / "a.ivf")->size(), 2u);
 }
 
-// A file cut inside a frame ends at the frame before; a file of another form,
-// IVF of another codec or AV1's raw streams, is no AV2 stream.
-TEST(Av2Stream, ACutFileEndsAtItsLastWholeFrameAndOtherFilesAreRefused) {
+TEST(Av2Stream, RejectsUnsupportedCodecsAndEncodedTracks) {
     const test::Folder folder;
-    Bytes cut = ivf({key_unit, inter_unit});
-    cut.resize(cut.size() - 1);
-    write(folder / "cut.ivf", cut);
-    av2::Reader reader(folder / "cut.ivf");
-    EXPECT_TRUE(reader.next());
-    EXPECT_FALSE(reader.next());
-
     Bytes av1 = ivf({key_unit});
     av1[11] = '1';  // "AV01"
     write(folder / "av1.ivf", av1);
     write(folder / "hevc.bin", {0, 0, 0, 1, 0x40, 0x01, 0x0c});
-    // AV1's raw streams: Section 5 (its temporal delimiter's header 0x12,
-    // then its size, then the sequence header's 0x0A) and Annex B (the sizes
-    // of a temporal unit, a frame and an OBU, then the delimiter).
+    // AV1 Section 5 and Annex B.
     write(folder / "av1.obu", {0x12, 0x00, 0x0a, 0x0b, 0x00, 0x00, 0x00, 0x24, 0xc4, 0xff, 0xdf, 0x00});
     write(folder / "av1_annexb.obu", {0x10, 0x0e, 0x01, 0x10, 0x0a, 0x0a, 0x0b, 0x00, 0x00, 0x00, 0x24, 0xc4});
-    for (const char* name : {"av1.ivf", "hevc.bin", "av1.obu", "av1_annexb.obu"}) {
+    write(folder / "encoded.webm", webm("V_AV2", Variant::encoded));
+    write(folder / "av1.webm", webm("V_AV1"));
+    for (const char* name : {"av1.ivf", "hevc.bin", "av1.obu", "av1_annexb.obu", "encoded.webm", "av1.webm"}) {
         EXPECT_EQ(av2::container_of(folder / name), std::nullopt) << name;
         EXPECT_THROW(av2::Reader(folder / name), av2::Av2StreamError) << name;
     }
@@ -403,46 +327,42 @@ TEST(Av2Stream, EmptyIvfRecordsAndLeadingReservedObusAddNoUnits) {
     EXPECT_EQ(units[1].data, led);
     EXPECT_EQ(units[1].container_pts, 9);
     reader.seek(units[1]);
-    EXPECT_EQ(reader.next()->data, led);
-    EXPECT_EQ(reader.next()->data, other_inter);
+    const auto again = reader.next();
+    const auto next = reader.next();
+    ASSERT_TRUE(again && next);
+    EXPECT_EQ(again->data, led);
+    EXPECT_EQ(next->data, other_inter);
 }
 
-// A raw stream cut inside a unit ends before it, read whole or by its headers;
-// zeros after its last unit take nothing from it. It may have layer and
-// operating point OBUs before its sequence header, and is no AV2 without one.
-TEST(Av2Stream, ARawStreamEndsAtItsLastWholeUnit) {
+TEST(Av2Stream, RawTruncationDropsTheLastUnitButZeroPaddingDoesNot) {
     const test::Folder folder;
-    const auto units_in = [&](const Bytes& bytes, av2::Payloads payloads) {
+    const auto check = [&](const Bytes& bytes, int expected) {
         write(folder / "raw.obu", bytes);
-        av2::Reader reader(folder / "raw.obu", payloads);
-        int units = 0;
-        while (reader.next()) {
-            units++;
+        for (const auto mode : {av2::Payloads::read, av2::Payloads::skipped}) {
+            SCOPED_TRACE(mode == av2::Payloads::read ? "full" : "headers");
+            av2::Reader reader(folder / "raw.obu", mode);
+            for (int i = 0; i < expected; ++i) {
+                ASSERT_TRUE(reader.next()) << i;
+            }
+            EXPECT_FALSE(reader.next());
         }
-        return units;
     };
-    const Bytes three = joined({key_unit, inter_unit, other_inter});
-    for (const av2::Payloads payloads : {av2::Payloads::read, av2::Payloads::skipped}) {
-        EXPECT_EQ(units_in(three, payloads), 3);
-        EXPECT_EQ(units_in(joined({three, Bytes(40)}), payloads), 3);
-        // Inside the last unit's picture, then right after its delimiter
-        for (std::size_t cut = 1; cut <= other_inter.size() - 2; cut++) {
-            EXPECT_EQ(units_in(Bytes(three.begin(), three.end() - static_cast<std::ptrdiff_t>(cut)), payloads), 2) << cut;
-        }
+    Bytes stream = joined({key_unit, inter_unit, other_inter});
+    check(stream, 3);
+    check(joined({stream, Bytes(40)}), 3);
+    for (std::size_t cut = 1; cut <= other_inter.size() - delimiter.size(); ++cut) {
+        SCOPED_TRACE(cut);
+        stream.pop_back();
+        check(stream, 2);
     }
-    const Bytes layers = joined({obu(av2::ObuType::temporal_delimiter), obu(av2::ObuType::layer_configuration, Bytes(30)),
-                                 obu(av2::ObuType::operating_points, {1})});
-    write(folder / "layers.obu", joined({layers, obu(av2::ObuType::sequence_header, {1, 2})}));
+    const Bytes layers = joined({delimiter, obu(ObuType::layer_configuration, Bytes(30)), obu(ObuType::operating_points, {1})});
+    write(folder / "layers.obu", joined({layers, sequence}));
     EXPECT_EQ(av2::container_of(folder / "layers.obu"), av2::Container::section5);
     write(folder / "none.obu", joined({layers, obu(av2::ObuType::closed_loop_key, {1, 2})}));
     EXPECT_FALSE(av2::container_of(folder / "none.obu"));
 }
 
-// The decoder's pictures come in display order, each with the stamp of the
-// unit that decoded it, as dav2d gave them for avmenc's 20-picture test stream: the
-// first unit's picture at once, nothing for the next four (decoded ahead),
-// then two pictures after the sixth, stamped 5 and 4. Each is due at the
-// smallest stamp not yet given; after a seek, at the new units' stamps.
+// avmenc decodes four pictures ahead. The next two shown are stamped 5 and 4.
 TEST(Av2Stream, PicturesAreTimedInDisplayOrder) {
     Av2DisplayOrder order;
     order.fed(0);
@@ -458,17 +378,10 @@ TEST(Av2Stream, PicturesAreTimedInDisplayOrder) {
     EXPECT_EQ(order.shown(), 8);
 }
 
-// A splot picture says its colour where its codes are not all 2
-// (unspecified) or its range is full.
-TEST(Av2Stream, SplotsPicturesSayTheirColour) {
+TEST(Av2Stream, OnlyUnspecifiedColoursFallBackToTheContainer) {
     EXPECT_FALSE(splot_says_colour(SplotColor{2, 2, 2, 0}));
     EXPECT_TRUE(splot_says_colour(SplotColor{2, 2, 2, 1}));
     EXPECT_TRUE(splot_says_colour(SplotColor{9, 16, 9, 0}));
-}
-
-// The container's colour is used for what the stream leaves unspecified, its
-// range only where the stream states nothing.
-TEST(Av2Stream, TheContainersColourFillsWhatTheStreamLeavesOut) {
     const av2::Colour none, hdr{9, 16, 9, true}, sdr{1, 1, 1, false};
     EXPECT_EQ(av2_colour(none, hdr), hdr);
     EXPECT_EQ(av2_colour(sdr, hdr), sdr);
@@ -476,9 +389,6 @@ TEST(Av2Stream, TheContainersColourFillsWhatTheStreamLeavesOut) {
     EXPECT_EQ(av2_colour(none, none), none);
 }
 
-// Matroska's times are whole milliseconds, so the rate comes from the frame
-// duration it states where the times agree with that, and is exact: a second
-// starts on the picture it should.
 TEST(Av2Stream, AStatedFrameDurationThatFitsTheTimesGivesTheRate) {
     const Rational ms{1, 1000};
     EXPECT_EQ(av2_frame_rate(23, 383, ms, 16'666'667), 60.0);
@@ -512,8 +422,6 @@ TEST(Av2Stream, ThePicturesBeforeTheLastPacketAreCountedAsShown) {
     EXPECT_EQ(pictures_before_last_packet(std::vector<long long>{0}, 0), 0);
 }
 
-// Where splot is not bundled, an AV2 video is refused by that name,
-// as the software decoder refuses it, not by the loader's error and paths.
 TEST(Av2Stream, AnAppWithoutSplotSaysSo) {
     const test::Folder folder;
     std::filesystem::create_directories(folder / "resources");

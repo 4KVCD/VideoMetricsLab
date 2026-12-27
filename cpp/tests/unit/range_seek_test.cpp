@@ -1,16 +1,15 @@
-// A picture's number from its timestamp (range_seek.h): what a seek's correctness
-// rests on, in the timestamps real containers give.
 #include "vml/range_seek.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
 #include "test_scopes.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_range.h"
-#include "vml/gpu_frames.h"
+#include "vml/range_seek_proof.h"
 
 namespace vml {
 
@@ -24,20 +23,12 @@ long long matroska_pts(long long number, long long first) {
     return first + (number * 1001 + 12) / 24;
 }
 
-}  // namespace
-
-TEST(RangeSeek, NumbersRoundedTimestampsAcrossAFilm) {
+TEST(RangeSeek, AFilmFitsItsRoundedMatroskaGrid) {
     for (const long long number : {0LL, 1LL, 24LL, 14400LL, 151918LL}) {
         EXPECT_EQ(picture_number_at(matroska_pts(number, 42), 42, milliseconds, film), number);
     }
-}
-
-TEST(RangeSeek, RefusesATimestampBetweenPictures) {
     EXPECT_EQ(picture_number_at(42 + 20, 42, milliseconds, film), -1);  // half a picture on
     EXPECT_EQ(picture_number_at(0, 42, milliseconds, film), -1);        // before the first
-}
-
-TEST(RangeSeek, GridNeedsEveryPicture) {
     const long long last = matroska_pts(151918, 0);
     EXPECT_TRUE(pictures_fill_grid(0, last, 151919, milliseconds, film));
     EXPECT_FALSE(pictures_fill_grid(0, last, 151918, milliseconds, film));  // one dropped
@@ -50,7 +41,7 @@ TEST(RangeSeek, GridNeedsEveryPicture) {
 // keyframe there is reached and the next picture is not; then two seconds early.
 TEST(RangeSeek, SeeksOnlyLateEnoughAimingAtTheRange) {
     EXPECT_FALSE(seek_is_worthwhile(719, film));
-    EXPECT_TRUE(seek_is_worthwhile(14400, film));
+    EXPECT_TRUE(seek_is_worthwhile(720, film));
     const std::array<double, 2> aims = seek_aims(0.032, 14400, film);
     const double picture = (aims[0] - 0.032) * 24000 / 1001;
     EXPECT_GT(picture, 14400.0);
@@ -69,17 +60,12 @@ TEST(RangeSeek, FfmpegCutsHalfAPictureBeforeTheRange) {
     EXPECT_EQ(range_trim_filter(range, seek), "trim=start=600.022000:end=605.022000");
     range.decode_end.reset();
     EXPECT_EQ(range_trim_filter(range, seek), "trim=start=600.022000");
-}
-
-TEST(RangeSeek, FfmpegInputOptionsFollowTheVideosOwn) {
     const std::vector<std::string> own{"-export_side_data", "film_grain"};
     EXPECT_EQ(with_seek(own, std::nullopt), own);
     const std::vector<std::string> seeking{"-export_side_data", "film_grain", "-copyts", "-noaccurate_seek",
                                            "-ss",               "598.000000000"};
-    EXPECT_EQ(with_seek(own, RangeSeek{598.0, 0, milliseconds, Rational{25, 1}}), seeking);
+    EXPECT_EQ(with_seek(own, seek), seeking);
 }
-
-namespace {
 
 // Picture numbers 0 to `count` - 1 in decode order, as a B-pyramid of four feeds them: 0 4 2 1 3 8 6 5 7 ...
 std::vector<long long> pyramid_order(long long count) {
@@ -94,125 +80,93 @@ std::vector<long long> pyramid_order(long long count) {
     return order;
 }
 
-// The verdict once `numbers` are added as shown pictures of a film from timestamp 42; `ends` adds the file's end.
-PicturesBeforeRange::Verdict read_pictures(PicturesBeforeRange& proof, const std::vector<long long>& numbers,
-                                           bool ends) {
-    PicturesBeforeRange::Verdict verdict = PicturesBeforeRange::Verdict::reading;
+using Verdict = PicturesBeforeRange::Verdict;
+
+Verdict read(PicturesBeforeRange& proof, const std::vector<long long>& numbers) {
+    auto verdict = Verdict::reading;
     for (const long long number : numbers) {
         verdict = proof.add(matroska_pts(number, 42), true);
     }
-    return ends ? proof.end() : verdict;
+    return verdict;
 }
 
-}  // namespace
+TEST(PicturesBeforeRange, OnlyOneOfEachPictureThroughTheStartMayBeShown) {
+    const auto verdict = [](const std::vector<long long>& pictures) {
+        PicturesBeforeRange proof(1000, milliseconds, film, 64);
+        return read(proof, pictures);
+    };
+    auto numbers = pyramid_order(1200);
+    EXPECT_EQ(verdict(numbers), Verdict::proved);
+    numbers.insert(numbers.begin() + 600, 500);
+    EXPECT_EQ(verdict(numbers), Verdict::refuted) << "duplicate";
+    std::erase(numbers, 500);
+    EXPECT_EQ(verdict(numbers), Verdict::refuted) << "missing";
 
-// The pictures up to the range's first, reordered as decoded, are read; nothing near the file's end is needed.
-TEST(PicturesBeforeRange, ProvesThroughReordering) {
     PicturesBeforeRange proof(1000, milliseconds, film, 64);
-    EXPECT_EQ(read_pictures(proof, pyramid_order(1200), false), PicturesBeforeRange::Verdict::proved);
-    EXPECT_EQ(proof.origin(), 42);
+    EXPECT_EQ(read(proof, pyramid_order(300)), Verdict::reading);
+    EXPECT_EQ(proof.add(matroska_pts(300, 42) + 20, true), Verdict::refuted) << "off grid";
 }
 
-TEST(PicturesBeforeRange, RefusesAMissingSecondOrOffGridPictureBeforeTheRange) {
-    std::vector<long long> missing = pyramid_order(1200);
-    std::erase(missing, 500);
-    PicturesBeforeRange without(1000, milliseconds, film, 64);
-    EXPECT_EQ(read_pictures(without, missing, true), PicturesBeforeRange::Verdict::refuted);
-
-    std::vector<long long> twice = pyramid_order(1200);
-    twice.insert(twice.begin() + 600, 500);
-    PicturesBeforeRange doubled(1000, milliseconds, film, 64);
-    EXPECT_EQ(read_pictures(doubled, twice, true), PicturesBeforeRange::Verdict::refuted);
-
-    PicturesBeforeRange off_grid(1000, milliseconds, film, 64);
-    read_pictures(off_grid, pyramid_order(300), false);
-    EXPECT_EQ(off_grid.add(matroska_pts(300, 42) + 20, true), PicturesBeforeRange::Verdict::refuted);
-}
-
-// A jump in the timestamps right after the range's first picture is the range's own (paired by order, as from
-// the start), but the pictures read next could still be shown before it: a second picture of a number is refused.
-TEST(PicturesBeforeRange, ReadsOnPastAJumpAfterTheRangesFirstPicture) {
-    std::vector<long long> numbers = pyramid_order(1001);
-    for (long long number = 5000; number < 5070; ++number) {
+TEST(PicturesBeforeRange, AJumpAfterTheStartCanStillHideALateDuplicate) {
+    auto numbers = pyramid_order(1001);
+    for (int number = 5000; number < 5070; ++number) {
         numbers.push_back(number);
     }
     PicturesBeforeRange jumping(1000, milliseconds, film, 64);
-    EXPECT_EQ(read_pictures(jumping, numbers, false), PicturesBeforeRange::Verdict::proved);
-
+    EXPECT_EQ(read(jumping, numbers), Verdict::proved);
     numbers.insert(numbers.end() - 60, 998);
     PicturesBeforeRange doubled(1000, milliseconds, film, 64);
-    EXPECT_EQ(read_pictures(doubled, numbers, false), PicturesBeforeRange::Verdict::refuted);
+    EXPECT_EQ(read(doubled, numbers), Verdict::refuted);
 }
 
-// A range near the file's end is proved by the end; a hidden packet (decoded, never shown) is not numbered.
-TEST(PicturesBeforeRange, TheFilesEndProvesAndHiddenPacketsAreNotNumbered) {
-    PicturesBeforeRange proof(1000, milliseconds, film, 64);
-    read_pictures(proof, pyramid_order(497), false);
-    EXPECT_EQ(proof.add(7, false), PicturesBeforeRange::Verdict::reading);
-    std::vector<long long> rest = pyramid_order(1003);
-    rest.erase(rest.begin(), rest.begin() + static_cast<std::ptrdiff_t>(pyramid_order(497).size()));
-    EXPECT_EQ(read_pictures(proof, rest, true), PicturesBeforeRange::Verdict::proved);
+TEST(PicturesBeforeRange, EofProvesOnlyACompletePrefixAndIgnoresHiddenPackets) {
+    for (const int count : {1000, 1001, 1003}) {
+        SCOPED_TRACE(count);
+        PicturesBeforeRange proof(1000, milliseconds, film, 64);
+        EXPECT_EQ(proof.add(7, false), Verdict::reading);
+        EXPECT_EQ(read(proof, pyramid_order(count)), Verdict::reading);
+        EXPECT_EQ(proof.origin(), 42);
+        EXPECT_EQ(proof.end(), count > 1000 ? Verdict::proved : Verdict::refuted);
+    }
 }
 
-// A seek proved by another of the run's processes (note_range_proofs) is used without reading the file again (here
-// the FFmpeg named does not exist), up to the picture it was proved to; a range further in is proved anew.
-TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
+TEST(RangeSeek, InheritedGridEndsAtItsLastProvedFrameEvenWithALaterLanding) {
+    const test::DecodingTrusted trusted;
     const test::Folder folder;
-    const std::filesystem::path file = folder.write("video.mkv", "a stand-in for a video");
-    VideoInfo info;
-    info.path = file;
-    info.codec_name = "HEVC";
-    info.fps = 24000.0 / 1001;
-    const RangeProofFile as_read{file, platform::file_stamp(file).value(), "hevc", film};
-    RangeProofs made;
-    made.grids.push_back({as_read, false, 20000, std::pair(42LL, milliseconds)});
-    made.landings.push_back({as_read, 14400, std::nullopt, 0, 600.5, 14395});
-    note_range_proofs(made);
+    for (const std::string codec : {"hevc", "vvc"}) {
+        SCOPED_TRACE(codec);
+        VideoInfo info;
+        info.path = folder.write(codec + ".mkv", "video");
+        info.codec_name = codec == "hevc" ? "HEVC" : "VVC";
+        info.fps = 24000.0 / 1001;
+        const RangeProofFile file{info.path, platform::file_stamp(info.path).value(), codec, film};
+        RangeProofs proofs;
+        proofs.grids.push_back({file, false, 19200, std::pair(42LL, milliseconds)});
+        proofs.landings = {{file, 14400, std::nullopt, film_grain_h274, 600.5, 14395},
+                           {file, 19200, std::nullopt, 0, 800.5, 19195},
+                           {file, 19201, std::nullopt, 0, 800.5, 19195}};
+        note_range_proofs(proofs);
 
-    const CancelToken cancel;
-    DecodePlan plan;
-    plan.codec = "hevc";
-    plan_range_seek(plan, info, 14400, "no-such-ffmpeg", "no-such-ffprobe", cancel);
-    ASSERT_TRUE(plan.seek.has_value());
-    EXPECT_EQ(plan.seek->first_pts, 42);
-    EXPECT_EQ(plan.seek->start, 600.5);  // where the proof's seek landed
-    EXPECT_EQ(plan.seek->landed, 14395);
-
-    plan.seek.reset();
-    plan_range_seek(plan, info, 21600, "no-such-ffmpeg", "no-such-ffprobe", cancel);  // past the proof
-    EXPECT_FALSE(plan.seek.has_value());
-}
-
-// One landing proof answers every grain setting: H.274 grain added when scored needs the keyframe the seek lands on
-// to bring a grain message of its own (its grain would carry over from earlier pictures otherwise); without grain
-// added, or with AV1's own, any landing does.
-TEST(RangeSeek, GrainScoredNeedsAGrainMessageWhereTheSeekLands) {
-    const test::Folder folder;
-    const std::filesystem::path file = folder.write("video.mkv", "a stand-in for a video");
-    VideoInfo info;
-    info.path = file;
-    info.codec_name = "VVC";
-    info.fps = 24000.0 / 1001;
-    const RangeProofFile as_read{file, platform::file_stamp(file).value(), "vvc", film};
-    RangeProofs made;
-    made.grids.push_back({as_read, false, 20000, std::pair(0LL, milliseconds)});
-    made.landings.push_back({as_read, 14400, std::nullopt, film_grain_h274});  // a keyframe with its own message
-    made.landings.push_back({as_read, 19200, std::nullopt, 0});                // one without
-    note_range_proofs(made);
-
-    const CancelToken cancel;
-    const auto seeks = [&](long long decode_start, int film_grain, unsigned kinds) {
         DecodePlan plan;
-        plan.codec = "vvc";
-        plan.film_grain = film_grain;
-        plan.film_grain_kinds = kinds;
-        plan_range_seek(plan, info, decode_start, "no-such-ffmpeg", "no-such-ffprobe", cancel);
-        return plan.seek.has_value();
-    };
-    EXPECT_TRUE(seeks(14400, 1, film_grain_h274));
-    EXPECT_FALSE(seeks(19200, 1, film_grain_h274));
-    EXPECT_TRUE(seeks(19200, 0, film_grain_h274));  // scored without the grain
-    EXPECT_TRUE(seeks(19200, 1, film_grain_av1));
+        plan.codec = codec;
+        const auto seek = [&](long long start, unsigned grain = 0, bool apply = false) {
+            plan.film_grain = apply ? 1 : 0;
+            plan.film_grain_kinds = grain;
+            plan_range_seek(plan, info, start, "no-such-ffmpeg", "no-such-ffprobe", CancelToken());
+            return plan.seek;
+        };
+        EXPECT_EQ(seek(14400), (RangeSeek{600.5, 42, milliseconds, film, 14395}));
+        EXPECT_EQ(seek(19200), (RangeSeek{800.5, 42, milliseconds, film, 19195}));
+        EXPECT_FALSE(seek(19201));  // replaces the previous successful plan
+        if (codec == "vvc") {
+            EXPECT_TRUE(seek(14400, film_grain_h274, true));
+            EXPECT_FALSE(seek(14400, film_grain_h274 | film_grain_afgs1, true));
+            EXPECT_FALSE(seek(19200, film_grain_h274, true));
+            EXPECT_TRUE(seek(19200, film_grain_h274));
+            EXPECT_TRUE(seek(19200, film_grain_av1, true));
+        }
+    }
 }
 
+}  // namespace
 }  // namespace vml
