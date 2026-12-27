@@ -280,25 +280,19 @@ void check_commands(const Json& item) {
 // 10-bit XPSNR before reaching it (TenBitFallbackKeepsPsnrAndReportsEveryRefusal).
 TEST(FfmpegRun, BuildsTheReferencePairCommands) {
     const test::ScopedVariable gpu{"VML_GPU", ""};
-    const auto& cases = runs().at("commands");
-    ASSERT_EQ(cases.size(), 540u);
-    for (const auto& item : cases) check_commands(item);
+    for (const auto& item : test::rows(runs(), "commands", 540)) check_commands(item);
 }
 
 TEST(FfmpegRun, BuildsTheReferenceGpuAndResampleCommands) {
     const test::ScopedVariable gpu{"VML_GPU", ""};
-    for (const auto* section : {"resample_commands", "gpu_commands"}) {
-        const auto& cases = runs().at(section);
-        ASSERT_FALSE(cases.empty());
-        for (const auto& item : cases) check_commands(item);
-    }
+    for (const auto& item : test::rows(runs(), "resample_commands", 324)) check_commands(item);
+    for (const auto& item : test::rows(runs(), "gpu_commands", 45)) check_commands(item);
 }
 
 TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
     const test::Folder files;
     const double fps = test::reference_number(runs().at("log_fps"));
-    ASSERT_FALSE(runs().at("logs").empty());
-    for (const auto& item : runs().at("logs")) {
+    for (const auto& item : test::rows(runs(), "logs", 10)) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         std::optional<std::filesystem::path> extra;
         if (const auto& text = item.at("xpsnr_log"); !text.is_null())

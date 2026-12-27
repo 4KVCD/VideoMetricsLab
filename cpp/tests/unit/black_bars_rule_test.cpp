@@ -6,11 +6,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
-#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "reference.h"
 
 namespace vml {
 namespace {
@@ -116,6 +119,15 @@ TEST(BlackBarsRule, TakesTheMedianOfThePicturesBars) {
     EXPECT_EQ(handbrake_box({{40, 41, 0, 0}}, 1, 853, 481), (CropBox{852, 398, 0, 40}));
 }
 
+// Read in short chunks, splitting even a two-byte luma sample across calls.
+Y4mLumaReader luma_reader(std::string stream) {
+    return Y4mLumaReader([data = std::move(stream), at = std::size_t{}](void* into, std::size_t bytes) mutable {
+        const auto read = data.copy(static_cast<char*>(into), std::min<std::size_t>(bytes, 3), at);
+        at += read;
+        return read;
+    });
+}
+
 // A Y4M stream of two 4x2 pictures of 16-bit luma, as FFmpeg's yuv4mpegpipe
 // writes it: each picture's samples are their high bytes.
 TEST(BlackBarsRule, ReadsFfmpegsLumaStream) {
@@ -128,46 +140,29 @@ TEST(BlackBarsRule, ReadsFfmpegsLumaStream) {
             stream.push_back(static_cast<char>((value << 6) >> 8));
         }
     }
-    std::size_t at = 0;
-    Y4mLumaReader reader([&](void* into, std::size_t bytes) {
-        const std::size_t n = std::min(bytes, stream.size() - at);
-        std::memcpy(into, stream.data() + at, n);
-        at += n;
-        return n;
-    });
-    const std::optional<LumaPicture> first = reader.next();
+    auto reader = luma_reader(stream);
+    const auto first = reader.next();
     ASSERT_TRUE(first);
     EXPECT_EQ(first->width, 4);
     EXPECT_EQ(first->height, 2);
     EXPECT_EQ(first->luma, (std::vector<std::uint8_t>{16, 17, 18, 19, 20, 21, 22, 23}));
-    EXPECT_EQ(reader.next()->luma[0], 116);
+    EXPECT_EQ(reader.next().value().luma, (std::vector<std::uint8_t>{116, 117, 118, 119, 120, 121, 122, 123}));
     EXPECT_FALSE(reader.next());
-    // A stream that is not 16-bit luma, or ends inside a picture, is refused
-    stream = "YUV4MPEG2 W4 H2 F24:1 C420p10\n";
-    at = 0;
-    Y4mLumaReader colour([&](void* into, std::size_t bytes) {
-        const std::size_t n = std::min(bytes, stream.size() - at);
-        std::memcpy(into, stream.data() + at, n);
-        at += n;
-        return n;
-    });
-    EXPECT_THROW(colour.next(), std::runtime_error);
+
+    auto colour = luma_reader("YUV4MPEG2 W4 H2 F24:1 C420p10\n");
+    EXPECT_EQ(test::rejection<std::runtime_error>([&] { colour.next(); }),
+              "not a Y4M stream of luma alone: YUV4MPEG2 W4 H2 F24:1 C420p10");
+    stream.pop_back();
+    auto truncated = luma_reader(stream);
+    ASSERT_TRUE(truncated.next());
+    EXPECT_EQ(test::rejection<std::runtime_error>([&] { truncated.next(); }), "the Y4M stream ended inside a picture");
 }
 
 // extractplanes=y alone gives the luma in its own depth: 8 bits as it is,
 // deeper in 16-bit words, each read as its value shifted down to 8 bits.
 TEST(BlackBarsRule, ReadsLumaInItsOwnDepth) {
-    const auto first_picture = [](const std::string& stream) {
-        std::size_t at = 0;
-        Y4mLumaReader reader([&](void* into, std::size_t bytes) {
-            const std::size_t n = std::min(bytes, stream.size() - at);
-            std::memcpy(into, stream.data() + at, n);
-            at += n;
-            return n;
-        });
-        return reader.next()->luma;
-    };
-    EXPECT_EQ(first_picture("YUV4MPEG2 W2 H1 F24:1 Cmono\nFRAME\n\x10\xeb"), (std::vector<std::uint8_t>{16, 235}));
+    EXPECT_EQ(luma_reader("YUV4MPEG2 W2 H1 F24:1 Cmono\nFRAME\n\x10\xeb").next().value().luma,
+              (std::vector<std::uint8_t>{16, 235}));
     for (const int depth : {9, 10, 12}) {
         const int low = (17 << (depth - 8)) | 1;      // 17 at 8 bits, with a low bit set
         const int high = (236 << (depth - 8)) - 1;    // just under 236 at 8 bits
@@ -176,7 +171,7 @@ TEST(BlackBarsRule, ReadsLumaInItsOwnDepth) {
             stream.push_back(static_cast<char>(value & 0xff));
             stream.push_back(static_cast<char>(value >> 8));
         }
-        EXPECT_EQ(first_picture(stream), (std::vector<std::uint8_t>{17, 235})) << depth << " bits";
+        EXPECT_EQ(luma_reader(stream).next().value().luma, (std::vector<std::uint8_t>{17, 235})) << depth << " bits";
     }
 }
 

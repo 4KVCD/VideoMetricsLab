@@ -7,6 +7,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "reference.h"
 #include "vml/python_json.h"
@@ -32,9 +33,7 @@ void expect_preset(const CvvdpPreset& preset, const Json& expected) {
 }
 
 TEST(Cvvdp, DescribesDisplaysAsThePythonApp) {
-    const Json& lists = cvvdp_reference()["preset_lists"];
-    ASSERT_FALSE(lists.empty());
-    for (const Json& list : lists) {
+    for (const Json& list : test::rows(cvvdp_reference(), "preset_lists", 3)) {
         const std::string saved = list["saved"].get<std::string>();
         const std::vector<CvvdpPreset> presets = cvvdp_presets(saved);
         ASSERT_EQ(presets.size(), list["presets"].size()) << saved;
@@ -50,7 +49,7 @@ TEST(Cvvdp, DescribesDisplaysAsThePythonApp) {
         }
     }
     // What a request says is scored: the identity's rounded values.
-    for (const Json& item : cvvdp_reference()["read_back"]) {
+    for (const Json& item : test::rows(cvvdp_reference(), "read_back", 18)) {
         const CvvdpSettings settings = CvvdpSettings::from_parameters(item["parameters"]);
         EXPECT_EQ(Json(settings.display.identity()), item["identity"]);
         EXPECT_EQ(settings.resize_to_display, item["resize_to_display"].get<bool>());
@@ -81,12 +80,10 @@ TEST(Cvvdp, ScoringUsesTheSavedDisplayPrecision) {
 // The user's presets saved and deleted: the list kept in Settings (key for key, a whole resolution as a whole number),
 // or why one is refused.
 TEST(Cvvdp, SavesAndDeletesTheUsersPresetsAsThePythonApp) {
-    const Json& cases = cvvdp_reference()["user_presets"];
-    ASSERT_FALSE(cases.empty());
     const auto written = [](const std::string& presets) {
         return python_json_dumps(nlohmann::ordered_json::parse(presets), 2);
     };
-    for (const Json& item : cases) {
+    for (const Json& item : test::rows(cvvdp_reference(), "user_presets", 36)) {
         const std::string saved = item["saved"].get<std::string>();
         if (item.contains("deleted")) {
             EXPECT_EQ(written(without_user_preset(saved, item["deleted"].get<std::string>())),
@@ -119,19 +116,16 @@ TEST(Cvvdp, SavesAndDeletesTheUsersPresetsAsThePythonApp) {
 }
 
 TEST(Cvvdp, SizesAndPoolsAsThePythonApp) {
-    for (const Json& item : cvvdp_reference()["sizes"]) {
+    for (const Json& item : test::rows(cvvdp_reference(), "sizes", 64)) {
         CvvdpSettings settings;
         settings.display.width = item["display"][0].get<double>();
         settings.display.height = item["display"][1].get<double>();
         settings.resize_to_display = item["resize_to_display"].get<bool>();
-        const std::pair<int, int> size{item["size"][0].get<int>(), item["size"][1].get<int>()};
-        const std::pair<int, int> computed = cvvdp_computed_size(size, settings);
-        EXPECT_EQ(computed.first, item["computed"][0].get<int>()) << item;
-        EXPECT_EQ(computed.second, item["computed"][1].get<int>()) << item;
+        const auto computed = cvvdp_computed_size(item.at("size").get<std::pair<int, int>>(), settings);
+        EXPECT_EQ(computed.first, item.at("computed").at(0).get<int>()) << item;
+        EXPECT_EQ(computed.second, item.at("computed").at(1).get<int>()) << item;
     }
-    const Json& pools = cvvdp_reference()["pools"];
-    ASSERT_FALSE(pools.empty());
-    for (const Json& item : pools) {
+    for (const Json& item : test::rows(cvvdp_reference(), "pools", 61)) {
         std::vector<CvvdpWindow> windows;
         for (const Json& window : item["windows"]) {
             windows.push_back({window[0].get<long long>(), window[1].get<long long>(),

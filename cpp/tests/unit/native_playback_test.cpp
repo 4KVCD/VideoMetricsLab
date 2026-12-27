@@ -24,29 +24,22 @@ std::string shading_name(NativeShading shading) {
 TEST(NativePlayback, DecidesAndShadesAsThePythonAppDoes) {
     const Json reference = test::load_reference("native.json");
 
-    const Json& shadings = reference.at("shadings");
-    ASSERT_FALSE(shadings.empty());
-    for (const Json& item : shadings) {
-        const std::string wanted = item.at("shading").is_null() ? "none" : item.at("shading").get<std::string>();
+    for (const Json& item : test::rows(reference, "shadings", 60)) {
+        const auto wanted = test::optional_text(item.at("shading")).value_or("none");
         const auto video = test::preview_video(item.at("video"), test::Preview::native);
         EXPECT_EQ(shading_name(native_shading_mode(video, test::preview_colours(item.at("colours")))), wanted)
             << item.dump();
     }
 
-    const Json& problems = reference.at("problems");
-    ASSERT_FALSE(problems.empty());
-    for (const Json& item : problems) {
+    for (const Json& item : test::rows(reference, "problems", 120)) {
         const auto comparison = test::preview_comparison(item, test::Preview::native);
         const auto problem = native_playback_problem(comparison, test::preview_colours(item.at("colours")));
-        EXPECT_EQ(problem.value_or("none"), item.at("problem").is_null() ? "none" : item.at("problem").get<std::string>())
-            << item.dump();
+        EXPECT_EQ(problem, test::optional_text(item.at("problem"))) << item.dump();
     }
 
     // The shader's parameters, as C floats; numpy's matrix inverse leaves
     // residues near 1e-17 where an exact inverse gives 0.
-    const Json& parameters = reference.at("parameters");
-    ASSERT_FALSE(parameters.empty());
-    for (const Json& item : parameters) {
+    for (const Json& item : test::rows(reference, "parameters", 28)) {
         const std::array<float, 16> made =
             shading_parameters(item.at("kind").get<std::string>(), item.at("primaries").get<std::string>(),
                                item.at("hdr").get<bool>());
@@ -60,9 +53,7 @@ TEST(NativePlayback, DecidesAndShadesAsThePythonAppDoes) {
     }
 
     // The rows exactly: worked out in the same order, they round alike.
-    const Json& rows = reference.at("rows");
-    ASSERT_FALSE(rows.empty());
-    for (const Json& item : rows) {
+    for (const Json& item : test::rows(reference, "rows", 24)) {
         const std::array<float, 12> made = yuv_to_rgb(item.at("matrix").get<std::string>(),
                                                       item.at("full_range").get<bool>(), item.at("ten_bit").get<bool>());
         const Json& wanted = item.at("rows");

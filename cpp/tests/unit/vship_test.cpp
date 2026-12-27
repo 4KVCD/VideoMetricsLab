@@ -8,6 +8,8 @@
 #include <string>
 
 #include "reference.h"
+#include "test_data.h"
+#include "vml/geometry.h"
 
 namespace vml {
 namespace {
@@ -19,15 +21,8 @@ const Json& vship_reference() {
     return reference;
 }
 
-std::optional<std::string> text_or_none(const Json& value) {
-    return value.is_null() ? std::nullopt : std::optional(value.get<std::string>());
-}
-
 VideoInfo video_from(const Json& info) {
-    VideoInfo video;
-    video.path = "video.mkv";
-    video.width = info["width"].get<int>();
-    video.height = info["height"].get<int>();
+    auto video = test::video(info.at("width"), info.at("height"), "video.mkv");
     video.fps = 24.0;
     video.duration = 10.0;
     video.nb_frames = 240;
@@ -41,11 +36,8 @@ VideoInfo video_from(const Json& info) {
     return video;
 }
 
-VideoInfo plain_video(const std::string& pix_fmt, const std::string& color_range = "") {
-    VideoInfo video;
-    video.path = "video.mkv";
-    video.width = 1920;
-    video.height = 1080;
+VideoInfo plain_video(const std::string& pix_fmt, const std::string& color_range = "", Size size = {1920, 1080}) {
+    auto video = test::video(size.first, size.second, "video.mkv");
     video.pix_fmt = pix_fmt;
     video.color_range = color_range;
     return video;
@@ -58,13 +50,12 @@ void expect_image(const Json& expected, const VshipImageFormat& image) {
     EXPECT_EQ(image.subw, expected["subw"].get<int>());
     EXPECT_EQ(image.subh, expected["subh"].get<int>());
     EXPECT_EQ(image.full_range, expected["full_range"].get<bool>());
-    EXPECT_EQ((std::vector<int>(image.plane_order.begin(), image.plane_order.end())),
-              expected["plane_order"].get<std::vector<int>>());
+    EXPECT_EQ(Json(image.plane_order), expected.at("plane_order"));
 }
 
 // Each decoded pixel format becomes vship.json's layout, with its frames' sizes, or its refusal.
 TEST(Vship, LaysFramesOutAsThePythonApp) {
-    for (const Json& expected : vship_reference()["formats"]) {
+    for (const Json& expected : test::rows(vship_reference(), "formats", 37)) {
         const auto format = expected.at("pix_fmt").get<std::string>();
         SCOPED_TRACE(format);
         const auto info = plain_video(format);
@@ -75,28 +66,28 @@ TEST(Vship, LaysFramesOutAsThePythonApp) {
         }
         const auto image = vship_image_format(info);
         expect_image(expected["image"], image);
-        for (const Json& layout : expected["layouts"]) {
+        for (const Json& layout : test::rows(expected, "layouts", 3)) {
             const VshipImageFormat::Layout got = image.frame_layout(layout["width"].get<int>(), layout["height"].get<int>());
             EXPECT_EQ(got.frame_bytes, layout["frame_bytes"].get<std::size_t>());
-            EXPECT_EQ((std::vector<std::size_t>(got.plane_bytes.begin(), got.plane_bytes.end())),
-                      layout["plane_bytes"].get<std::vector<std::size_t>>());
-            EXPECT_EQ((std::vector<std::int64_t>(got.strides.begin(), got.strides.end())),
-                      layout["strides"].get<std::vector<std::int64_t>>());
+            EXPECT_EQ(Json(got.plane_bytes), layout.at("plane_bytes"));
+            EXPECT_EQ(Json(got.strides), layout.at("strides"));
         }
     }
-    for (const Json& expected : vship_reference()["passthrough"]) {
+    for (const Json& expected : test::rows(vship_reference(), "passthrough", 13)) {
         SCOPED_TRACE(expected.dump());
         const VideoInfo info = plain_video(expected["pix_fmt"].get<std::string>(),
                                            expected["color_range"].get<std::string>());
+        const auto passthrough = [&] { return passthrough_format(info, test::optional_text(expected.at("hwaccel"))); };
         if (expected.contains("error")) {
-            EXPECT_THROW(passthrough_format(info, text_or_none(expected["hwaccel"])), VshipUnavailableError);
+            EXPECT_EQ(test::rejection<VshipUnavailableError>(passthrough), expected.at("error").get<std::string>());
             continue;
         }
-        const auto found = passthrough_format(info, text_or_none(expected["hwaccel"]));
-        ASSERT_EQ(found.has_value(), !expected["passthrough"].is_null());
-        if (found) {
-            expect_image(expected["passthrough"]["image"], found->first);
-            EXPECT_EQ(found->second, expected["passthrough"]["piped"].get<std::string>());
+        const auto found = passthrough();
+        const auto& wanted = expected.at("passthrough");
+        EXPECT_EQ(found.has_value(), !wanted.is_null());
+        if (found && !wanted.is_null()) {
+            expect_image(wanted.at("image"), found->first);
+            EXPECT_EQ(found->second, wanted.at("piped").get<std::string>());
         }
     }
 }
@@ -104,7 +95,7 @@ TEST(Vship, LaysFramesOutAsThePythonApp) {
 // The colour space Vship is given, from the video's tags and the layout, or
 // the same refusal.
 TEST(Vship, DescribesColoursAsThePythonApp) {
-    for (const Json& expected : vship_reference()["colours"]) {
+    for (const Json& expected : test::rows(vship_reference(), "colours", 29)) {
         SCOPED_TRACE(expected["name"].get<std::string>());
         const VideoInfo info = video_from(expected["info"]);
         try {
@@ -151,9 +142,7 @@ TEST(Vship, AVideoWithoutChromaSitingIsReadWithTheOthers) {
 // decoding: downloaded as P010 (or NV12) first, then cut and scaled by the
 // filters a software decode takes.
 TEST(Vship, AMacsGpuDecodedFramesAreDownloadedBeforeTheFilters) {
-    VideoInfo info = plain_video("yuv420p10le");
-    info.width = 3840;
-    info.height = 2160;
+    const auto info = plain_video("yuv420p10le", "", {3840, 2160});
     EXPECT_EQ(vship_filter_chain(info, CropBox{3840, 1608, 0, 276}, std::pair(1920, 804), "p010le", 3, "lanczos",
                                  std::string("videotoolbox"), Rational{120, 1}, false),
               "settb=AVTB,setpts=N*1000000/120,select=not(mod(n\\,3)),hwdownload,format=p010le,"
@@ -164,9 +153,7 @@ TEST(Vship, AMacsGpuDecodedFramesAreDownloadedBeforeTheFilters) {
 // a GPU's NV12, then scaled down and back to the size it is compared at, though
 // that is its own size.
 TEST(Vship, AResolutionTestsPictureIsScaledDownAndBack) {
-    VideoInfo info = plain_video("yuv420p");
-    info.width = 1920;
-    info.height = 1080;
+    auto info = plain_video("yuv420p");
     info.resample_via = std::pair(640, 480);
     EXPECT_EQ(vship_filter_chain(info, CropBox{1440, 1080, 240, 0}, std::pair(1440, 1080), "yuv420p", 1, "lanczos",
                                  std::string("d3d11va"), Rational{24, 1}, false),
@@ -177,36 +164,33 @@ TEST(Vship, AResolutionTestsPictureIsScaledDownAndBack) {
 // The filters and outputs FFmpeg is given, the sizes compared at, and the
 // sizes a metric is refused at on a GPU.
 TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
-    for (const Json& expected : vship_reference()["chains"]) {
+    for (const Json& expected : test::rows(vship_reference(), "chains", 4)) {
         SCOPED_TRACE(expected["name"].get<std::string>());
         const Rational numbered_at{expected["numbered_at"][0].get<long long>(),
                                    expected["numbered_at"][1].get<long long>()};
         EXPECT_EQ(vship_filter_chain(video_from(expected["info"]), test::crop_from(expected["crop"]),
-                                     std::pair(expected["target"][0].get<int>(), expected["target"][1].get<int>()),
+                                     expected.at("target").get<Size>(),
                                      expected["pixel_format"].get<std::string>(), expected["step"].get<int>(),
-                                     expected["algorithm"].get<std::string>(), text_or_none(expected["hwaccel"]),
+                                     expected["algorithm"].get<std::string>(), test::optional_text(expected.at("hwaccel")),
                                      numbered_at, expected.value("full_range", false)),
                   expected["chain"].get<std::string>());
     }
-    for (const auto& [pixel_format, arguments] : vship_reference()["piped"].items()) {
+    const auto& piped = vship_reference().at("piped").get_ref<const Json::object_t&>();
+    ASSERT_EQ(piped.size(), 13u);
+    for (const auto& [pixel_format, arguments] : piped) {
         EXPECT_EQ(vship_piped_as(pixel_format), arguments.get<std::vector<std::string>>()) << pixel_format;
     }
-    for (const Json& expected : vship_reference()["sizes"]) {
+    for (const Json& expected : test::rows(vship_reference(), "sizes", 8)) {
         SCOPED_TRACE(expected.dump());
-        VideoInfo source = plain_video("yuv420p");
-        source.width = expected["source"][0].get<int>();
-        source.height = expected["source"][1].get<int>();
-        VideoInfo test = plain_video("yuv420p");
-        test.width = expected["test"][0].get<int>();
-        test.height = expected["test"][1].get<int>();
+        const auto video = [&](const char* side) { return plain_video("yuv420p", "", expected.at(side).get<Size>()); };
         const auto [source_size, test_size] = vship_scaled_sizes(
-            source, test,
+            video("source"), video("test"),
             expected["to_source"].get<bool>() ? ScaleDirection::distorted_to_source : ScaleDirection::source_to_distorted,
             test::crop_from(expected["source_crop"]), test::crop_from(expected["test_crop"]));
-        EXPECT_EQ((std::vector<int>{source_size.first, source_size.second}), expected["sizes"][0].get<std::vector<int>>());
-        EXPECT_EQ((std::vector<int>{test_size.first, test_size.second}), expected["sizes"][1].get<std::vector<int>>());
+        EXPECT_EQ(Json(source_size), expected.at("sizes").at(0));
+        EXPECT_EQ(Json(test_size), expected.at("sizes").at(1));
     }
-    for (const Json& expected : vship_reference()["refusals"]) {
+    for (const Json& expected : test::rows(vship_reference(), "refusals", 40)) {
         SCOPED_TRACE(expected.dump());
         VshipDevice device{"vulkan", "a GPU", 0, "5.1.2", std::nullopt};
         const std::string vendor = expected["vendor"].get<std::string>();
@@ -215,13 +199,11 @@ TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
                         : vendor == "amd"    ? std::optional(GpuVendor::amd)
                         : vendor == "none"   ? std::optional(GpuVendor::none)
                                              : std::nullopt;
-        std::optional<std::pair<int, int>> computed;
-        if (!expected["computed"].is_null()) {
-            computed = std::pair(expected["computed"][0].get<int>(), expected["computed"][1].get<int>());
-        }
-        EXPECT_EQ(size_refusal(device, expected["key"].get<std::string>(),
-                               std::pair(expected["size"][0].get<int>(), expected["size"][1].get<int>()), computed),
-                  text_or_none(expected["refusal"]));
+        std::optional<Size> computed;
+        if (!expected.at("computed").is_null()) computed = expected.at("computed").get<Size>();
+        const auto size = expected.at("size").get<Size>();
+        EXPECT_EQ(size_refusal(device, expected.at("key").get<std::string>(), size, computed),
+                  test::optional_text(expected.at("refusal")));
     }
 }
 

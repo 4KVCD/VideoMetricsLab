@@ -21,9 +21,7 @@ TEST(UpdateCheck, ReadsVersionsAndGitHubsAnswers) {
     EXPECT_EQ(releases_url, reference.at("url").get<std::string>());
     EXPECT_EQ(update_check_timeout_seconds, reference.at("timeout").get<double>());
 
-    const nlohmann::json& versions = reference.at("versions");
-    ASSERT_FALSE(versions.empty());
-    for (const nlohmann::json& item : versions) {
+    for (const nlohmann::json& item : test::rows(reference, "versions", 19)) {
         const std::string candidate = item.at("candidate");
         const std::string current = item.at("current");
         SCOPED_TRACE("'" + candidate + "' against '" + current + "'");
@@ -35,9 +33,7 @@ TEST(UpdateCheck, ReadsVersionsAndGitHubsAnswers) {
         }
     }
 
-    const nlohmann::json& answers = reference.at("answers");
-    ASSERT_FALSE(answers.empty());
-    for (const nlohmann::json& item : answers) {
+    for (const nlohmann::json& item : test::rows(reference, "answers", 17)) {
         const std::string body = item.at("body");
         SCOPED_TRACE(body);
         const nlohmann::json& expected = item.at("releases");

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +29,10 @@ std::string rejection(const auto& action) {
 
 // The JSON file of that name in tests/reference.
 nlohmann::json load_reference(std::string_view file_name);
+
+// A missing tail of historical examples must fail even when every remaining row agrees.
+const nlohmann::json& rows(const nlohmann::json& reference, const char* section, std::size_t count);
+std::optional<std::string> optional_text(const nlohmann::json& value);
 
 // A number written by float.hex() ("0x1.7ap+6", "inf", "nan"). Only optional fields can be null.
 double reference_number(const nlohmann::json& text);

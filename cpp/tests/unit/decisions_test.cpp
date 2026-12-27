@@ -61,10 +61,6 @@ GpuVendor vendor_named(const Json& name) {
     return name == "none" ? GpuVendor::none : GpuVendor::automatic;
 }
 
-std::optional<std::string> optional_text(const Json& value) {
-    return value.is_null() ? std::nullopt : std::optional(value.get<std::string>());
-}
-
 VideoInfo profiled_video(const std::string& codec, const std::string& format, const std::string& profile,
                          Size size = {1920, 1080}, const std::string& fields = "") {
     VideoInfo info = video(size.first, size.second);
@@ -83,7 +79,7 @@ VideoInfo plain_video(const std::string& codec, const std::string& format, int w
 }
 
 TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
-    for (const Json& item : decisions().at("pixel_formats")) {
+    for (const Json& item : test::rows(decisions(), "pixel_formats", 20)) {
         const auto format = item.at("format").get<std::string>();
         SCOPED_TRACE(format);
         EXPECT_EQ(bit_depth(format), item.at("bit_depth").get<int>());
@@ -91,7 +87,7 @@ TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
         EXPECT_EQ((Json{downloads_from_gpu(format, 1920, 1080), downloads_from_gpu(format, 853, 480),
                         downloads_from_gpu(format, 0, 0)}), item.at("downloads"));
     }
-    for (const Json& item : decisions().at("analysis")) {
+    for (const Json& item : test::rows(decisions(), "analysis", 6)) {
         EXPECT_EQ(analysis_pix_fmt(item["formats"].get<std::vector<std::string>>()), item["format"].get<std::string>());
     }
 
@@ -108,8 +104,7 @@ TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
     EXPECT_TRUE(video.full_range());
 
     // The NVIDIA adapter in decisions.json supports 10-bit H.264.
-    ASSERT_FALSE(decisions().at("decode").empty());
-    for (const Json& item : decisions().at("decode")) {
+    for (const Json& item : test::rows(decisions(), "decode", 641)) {
         DecodingCapabilities machine;
         machine.nvidia_decodes_10bit_h264 = true;
         machine.hwaccels = item.at("hwaccels").get<std::set<std::string>>();
@@ -117,11 +112,11 @@ TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
         const auto [width, height] = item.at("size").get<Size>();
         const auto input = plain_video(item.at("codec").get<std::string>(), item.at("pix_fmt").get<std::string>(),
                                        width, height);
-        EXPECT_EQ(pick_decode(machine, vendor_named(item.at("vendor")), input), optional_text(item.at("hwaccel")))
+        EXPECT_EQ(pick_decode(machine, vendor_named(item.at("vendor")), input), test::optional_text(item.at("hwaccel")))
             << item.dump();
     }
-    for (const Json& item : decisions().at("hwaccel_args")) {
-        EXPECT_EQ(hwaccel_args(optional_text(item["hwaccel"])), item["args"].get<std::vector<std::string>>())
+    for (const Json& item : test::rows(decisions(), "hwaccel_args", 5)) {
+        EXPECT_EQ(hwaccel_args(test::optional_text(item.at("hwaccel"))), item["args"].get<std::vector<std::string>>())
             << item.dump();
     }
 }
@@ -402,14 +397,14 @@ TEST(Decisions, RoundingFrameRatesAndPairingMatchThePythonApp) {
     EXPECT_EQ(python_round(3.5, 0), 4.0);
     EXPECT_EQ(python_round(2.675, 2), 2.67);
 
-    for (const Json& item : decisions().at("fractions")) {
+    for (const Json& item : test::rows(decisions(), "fractions", 57)) {
         const double rate = test::reference_number(item["value"]);
         const Rational fraction = limit_denominator(rate);
         EXPECT_EQ(fraction.numerator, item["fraction"][0].get<long long>()) << item["value"];
         EXPECT_EQ(fraction.denominator, item["fraction"][1].get<long long>()) << item["value"];
     }
-    for (const Json& item : decisions().at("within")) {
-        const auto limit = optional_text(item["limit"]);
+    for (const Json& item : test::rows(decisions(), "within", 33)) {
+        const auto limit = test::optional_text(item.at("limit"));
         const Rational rate{item["rate"][0].get<long long>(), item["rate"][1].get<long long>()};
         const auto frames = item["frames"].is_null() ? std::nullopt : std::optional(item["frames"].get<long long>());
         EXPECT_EQ(frames_within(limit, rate), frames) << item.dump();
@@ -435,11 +430,11 @@ std::string refusal(const std::optional<PairProblem>& problem) {
 }
 
 TEST(Decisions, ComparisonRejectsIncompatibleVideoPairs) {
-    for (const Json& item : decisions().at("pairs")) {
+    for (const Json& item : test::rows(decisions(), "pairs", 11)) {
         SCOPED_TRACE(item["name"].get<std::string>());
         EXPECT_EQ(refusal(pair_problem(video_from(item["source"]), video_from(item["test"]), 0,
                                        item["range_end"].get<long long>())),
-                  optional_text(item["problem"]).value_or(""));
+                  test::optional_text(item.at("problem")).value_or(""));
     }
 
     // Video Compare allows shorter raw streams when their frame rates match.
@@ -541,11 +536,11 @@ VideoInfo with_sar(int width, int height, const std::string& sar = "1:1") {
 }
 
 TEST(Decisions, PictureShapeDeterminesComparedAndResampledSizes) {
-    for (const Json& item : decisions().at("shapes")) {
+    for (const Json& item : test::rows(decisions(), "shapes", 8)) {
         const auto info = with_sar(item["width"].get<int>(), item["height"].get<int>(), item["sar"].get<std::string>());
         EXPECT_EQ(display_aspect_ratio(info), test::reference_number(item["aspect"])) << item.dump();
     }
-    for (const Json& item : decisions().at("compared")) {
+    for (const Json& item : test::rows(decisions(), "compared", 6)) {
         const ScaleDirection direction = item["direction"].get<std::string>() == "distorted_to_source"
                                              ? ScaleDirection::distorted_to_source
                                              : ScaleDirection::source_to_distorted;
@@ -655,8 +650,7 @@ TEST(Decisions, PictureShapesDistinguishBlackBarsFromScaling) {
 
 // Map cropped encodes to the rows and columns visible in the source (#18, #20).
 TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
-    ASSERT_FALSE(decisions().at("common_picture").empty());
-    for (const Json& item : decisions().at("common_picture")) {
+    for (const Json& item : test::rows(decisions(), "common_picture", 8)) {
         const auto [source, test_box] =
             common_picture(frame_from(item["source"]), frame_from(item["test"]), test::crop_from(item["source_box"]),
                            test::crop_from(item["test_box"]));
@@ -813,8 +807,7 @@ Json portable_model(const std::string& value) {
 }
 
 TEST(Decisions, VmafModelSelectionAndDisplay) {
-    ASSERT_FALSE(decisions().at("models").empty());
-    for (const Json& item : decisions().at("models")) {
+    for (const Json& item : test::rows(decisions(), "models", 60)) {
         VmafOptions options;
         options.model_choice = item["choice"].get<std::string>();
         options.model_choice_v1 = item["choice_v1"].get<std::string>();
@@ -831,7 +824,7 @@ TEST(Decisions, VmafModelSelectionAndDisplay) {
         EXPECT_EQ(resolved(resolve_model), item["model"]);
         EXPECT_EQ(resolved(resolve_v1_model), item["model_v1"]);
     }
-    for (const Json& item : decisions().at("resolutions")) {
+    for (const Json& item : test::rows(decisions(), "resolutions", 4)) {
         const auto [width, height] = item.at("size").get<Size>();
         EXPECT_EQ(model_for_resolution(width, height), item.at("model").get<std::string>());
     }

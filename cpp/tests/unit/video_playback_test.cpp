@@ -25,49 +25,40 @@ TEST(VideoPlayback, SeekAndPresentationAgreeAtHalfFrameTies) {
     EXPECT_EQ(playback_frame_at_ns(2'260'000'000, 25), 56);
 }
 
-std::optional<std::string> accel_from(const Json& data) {
-    return data.is_null() ? std::nullopt : std::optional(data.get<std::string>());
-}
-
 TEST(VideoPlayback, DecodesEachVideoAsThePythonAppDoes) {
     const Json reference = test::load_reference("playback.json");
     std::map<std::string, PreviewColorSettings> colours;
-    for (const Json& item : reference.at("colours")) {
+    for (const Json& item : test::rows(reference, "colours", 3)) {
         colours[item.at("name")] = test::preview_colours(item);
     }
     const std::map<std::string, PlaybackProcessing> modes{{"interop", PlaybackProcessing::interop},
                                                           {"transfer", PlaybackProcessing::transfer},
                                                           {"software", PlaybackProcessing::software},
                                                           {"cpu", PlaybackProcessing::cpu}};
-    const Json& commands = reference.at("commands");
-    ASSERT_FALSE(commands.empty());
-    for (const Json& item : commands) {
+    for (const Json& item : test::rows(reference, "commands", 300)) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         // The source as the view plays it: native or scaled down.
         const Json& played = item.at("played");
         auto comparison = test::preview_comparison(item.at("comparison"), test::Preview::playback);
         if (!played.is_null()) comparison = source_playback_comparison(comparison, played == "native");
-        const HardwareDecoding plan{accel_from(item.at("plan")[0]), accel_from(item.at("plan")[1])};
-        const std::optional<Size> maximum =
-            item.at("maximum").is_null() ? std::nullopt : std::optional(Size{item.at("maximum")[0], item.at("maximum")[1]});
+        const auto& inputs = test::rows(item, "plan", 2);
+        const HardwareDecoding plan{test::optional_text(inputs.at(0)), test::optional_text(inputs.at(1))};
+        std::optional<Size> maximum;
+        if (!item.at("maximum").is_null()) maximum = item.at("maximum").get<Size>();
         const FrameSide side = item.at("side") == "source" ? FrameSide::source : FrameSide::distorted;
         EXPECT_EQ(build_playback_command("<ffmpeg>", comparison, side, item.at("start_frame"),
                                          colours.at(item.at("colour")), plan, maximum, modes.at(item.at("processing"))),
                   test::preview_command(item.at("command"), frame_input_path(comparison, side)));
-        EXPECT_EQ(playback_dimensions(comparison, maximum), (Size{item.at("size")[0], item.at("size")[1]}));
+        EXPECT_EQ(playback_dimensions(comparison, maximum), item.at("size").get<Size>());
     }
 
-    const Json& audio = reference.at("audio");
-    ASSERT_FALSE(audio.empty());
-    for (const Json& item : audio) {
+    for (const Json& item : test::rows(reference, "audio", 10)) {
         const auto comparison = test::preview_comparison(item.at("comparison"), test::Preview::playback);
         EXPECT_EQ(build_audio_command("C:\\tools\\ffplay.exe", comparison, item.at("frame")),
                   test::preview_command(item.at("command"), frame_input_path(comparison, FrameSide::source)));
     }
 
-    const Json& neighbours = reference.at("neighbours");
-    ASSERT_FALSE(neighbours.empty());
-    for (const Json& item : neighbours) {
+    for (const Json& item : test::rows(reference, "neighbours", 64)) {
         EXPECT_EQ(neighbour_indices(item.at("count"), item.at("selected"), item.at("width")),
                   item.at("indices").get<std::vector<int>>())
             << item.dump();

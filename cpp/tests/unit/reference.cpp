@@ -88,14 +88,20 @@ VideoInfo video_from(const nlohmann::json& data) {
     return info;
 }
 
-std::optional<std::string> text_or_none(const nlohmann::json& data) {
-    if (data.is_null()) {
-        return std::nullopt;
+}  // namespace
+
+const Json& rows(const Json& reference, const char* section, std::size_t count) {
+    const auto& items = reference.at(section);
+    if (!items.is_array() || items.size() != count) {
+        throw std::runtime_error(std::string(section) + ": expected an array of " + std::to_string(count) +
+                                 " rows, got " + items.type_name() + " of size " + std::to_string(items.size()));
     }
-    return data.get<std::string>();
+    return items;
 }
 
-}  // namespace
+std::optional<std::string> optional_text(const Json& value) {
+    return value.is_null() ? std::nullopt : std::optional(value.get<std::string>());
+}
 
 nlohmann::json load_reference(std::string_view file_name) {
     const std::string path = std::string(VML_REFERENCE_DIR) + "/" + std::string(file_name);
@@ -188,9 +194,9 @@ ComparisonResult result_from(const nlohmann::json& data) {
                                                                                  : ScaleDirection::source_to_distorted;
     result.scale_algorithm = data.at("scale_algorithm");
     result.compared_frame_count = data.at("compared_frame_count");
-    result.model_choice = text_or_none(data.at("model_choice"));
+    result.model_choice = optional_text(data.at("model_choice"));
     result.model_v1 = data.at("model_v1");
-    result.model_choice_v1 = text_or_none(data.at("model_choice_v1"));
+    result.model_choice_v1 = optional_text(data.at("model_choice_v1"));
     if (const nlohmann::json& target = data.at("resample_target"); !target.is_null()) {
         result.resample_target = ResampleTarget{target.at("width"), target.at("label")};
     }
