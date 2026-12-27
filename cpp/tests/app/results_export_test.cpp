@@ -530,8 +530,9 @@ TEST(ResultsExport, DocumentsAndSummariesKeepTheirOwnBitrateReadings) {
 
     std::vector<ExportItem> items;
     for (const ExportedRun& run : runs) {
-        items.push_back({{run.result, run.label, run.variant_of.value_or(run.result->distorted)},
-                         run.result->source, run.saved_folder});
+        items.push_back({{run.result, run.label, run.variant_of.value_or(run.result->distorted), {}, {},
+                          run.saved_folder},
+                         run.result->source});
     }
     const auto summary = summary_maker(std::move(items), Settings{}, live);
     EXPECT_EQ(calls, 7);

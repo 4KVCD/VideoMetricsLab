@@ -119,26 +119,23 @@ std::vector<BundlePicture> metric_graphs(const std::vector<BundleVideo>& videos,
     return pictures;
 }
 
-SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector<std::filesystem::path>& folders,
+SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos,
                              const std::filesystem::path& reference, const OwnFile& own,
                              const LoadSavedBitrate& load) {
     SavedBitrates saved;
-    if (videos.empty() || folders.size() != videos.size()) {
-        return saved;
+    if (videos.empty()) return saved;
+    const auto& source_folder = videos.front().saved_folder;
+    if (source_folder && !own(*source_folder, true, reference)) {
+        saved[reference] = load(*source_folder, true, reference);
     }
-    if (!own(folders.front(), true, reference)) {
-        saved[reference] = load(folders.front(), true, reference);
-    }
-    for (std::size_t i = 0; i < videos.size(); ++i) {
-        BundleVideo& video = videos[i];
-        if (video.result->resample_target || own(folders[i], false, video.path)) {
-            continue;  // Resolution tests have no file of their own; matching files are read from disk.
-        }
+    for (BundleVideo& video : videos) {
+        const auto& folder = video.saved_folder;
+        if (!folder || video.result->resample_target || own(*folder, false, video.path)) continue;
         // Synthetic key using '|' (invalid in filenames) so it never collides with a real path.
         video.bitrate_key = video.path;
         video.bitrate_key += "|";
-        video.bitrate_key += folders[i].filename();
-        saved[video.bitrate_key] = load(folders[i], false, video.path);
+        video.bitrate_key += folder->filename();
+        saved[video.bitrate_key] = load(*folder, false, video.path);
     }
     return saved;
 }

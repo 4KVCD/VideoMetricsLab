@@ -273,28 +273,20 @@ void WindowExports::export_saved_contents(const std::vector<LoadedSavedResult>& 
     }
     const std::filesystem::path& reference = results.front().result->source;
     const bool several = results.size() > 1;
-    if (several && !one_reference(results) && needs_one_reference(window_.settings)) {
+    const bool shared_reference = !several || one_reference(results);
+    if (!shared_reference && needs_one_reference(window_.settings)) {
         window_.exports.report(refused_export(one_reference_text()));
         return;
     }
     std::vector<BundleVideo> videos;
-    std::vector<std::filesystem::path> folders;
-    std::vector<std::optional<std::filesystem::path>> saved_folders;
-    for (const LoadedSavedResult& saved : results) {
-        videos.push_back(saved_video(saved));
-        folders.push_back(saved.folder);
-        saved_folders.emplace_back(saved.folder);
-    }
-    // Name multi-video exports after their shared reference, or "Saved Results" if mixed.
-    const QString name = !several                 ? results.front().label
-                         : one_reference(results) ? text_of(reference.stem())
-                                                  : QStringLiteral("Saved Results");
+    videos.reserve(results.size());
+    for (const auto& saved : results) videos.push_back(saved_video(saved));
+    const QString name = !several           ? results.front().label
+                         : shared_reference ? text_of(reference.stem())
+                                            : QStringLiteral("Saved Results");
     Exports::Plan plan = window_.exports.plan(std::move(videos), reference, saved_document(results),
-                                        window_.saved_results.segment_rules(), several, name,
-                                        std::move(saved_folders));
-    if (plan.graphs) {
-        plan.saved_bitrate = window_.exports.saved_bitrates(plan.videos, folders, reference);
-    }
+                                              window_.saved_results.segment_rules(), several, name);
+    if (plan.graphs) plan.saved_bitrate = window_.exports.saved_bitrates(plan.videos, reference);
     window_.exports.save(std::move(plan), folder);
 }
 

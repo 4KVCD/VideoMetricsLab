@@ -37,8 +37,6 @@ struct ExportItem {
     BundleVideo video;
     // Reference video path (from the Videos tab or the saved comparison record).
     std::filesystem::path reference;
-    // Saved Results uses the comparison folder for cached bitrate lookups.
-    std::optional<std::filesystem::path> saved_folder{};
 };
 
 // Collection of items and metadata exported from the Videos table or Saved Results.
@@ -96,11 +94,11 @@ public:
     };
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
               const PrepareDocument& document, const SegmentRules& rules, bool several,
-              const QString& name, std::vector<std::optional<std::filesystem::path>> saved_folders = {});
+              const QString& name);
     // Writes `plan` as a zip or loose files (prompting if `folder` is empty; numbering if given).
     void save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic = false);
     // Resolves saved bitrates for saved-comparison videos whose files on disk moved or changed.
-    SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector<std::filesystem::path>& folders,
+    SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos,
                                  const std::filesystem::path& reference) const;
 
     // Handles a specific Export menu action (all kinds except Export::contents).

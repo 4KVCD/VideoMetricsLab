@@ -37,6 +37,7 @@ struct BundleVideo {
     std::filesystem::path path;
     std::filesystem::path bitrate_key{};
     std::map<std::string, std::chrono::system_clock::time_point> saved{};
+    std::optional<std::filesystem::path> saved_folder{};  // Absent for a live row.
 
     const std::filesystem::path& bitrate_path() const { return bitrate_key.empty() ? path : bitrate_key; }
 };
@@ -66,7 +67,7 @@ using OwnFile = std::function<bool(const std::filesystem::path& folder, bool ref
                                    const std::filesystem::path& file)>;
 using LoadSavedBitrate = std::function<std::optional<SavedBitrate>(
     const std::filesystem::path& folder, bool reference, const std::filesystem::path& file)>;
-SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos, const std::vector<std::filesystem::path>& folders,
+SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos,
                              const std::filesystem::path& reference, const OwnFile& own,
                              const LoadSavedBitrate& load);
 

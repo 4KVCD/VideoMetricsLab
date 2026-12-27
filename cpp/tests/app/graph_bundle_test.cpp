@@ -103,11 +103,10 @@ TEST(GraphBundle, ComparisonsOfOneFileNameEachDrawTheirOwnBitrate) {
     };
     for (const bool newer_first : {true, false}) {
         std::vector<BundleVideo> videos{{scored, "enc", "enc.mkv"}, {scored, "enc", "enc.mkv"}};
-        std::vector<std::filesystem::path> folders{"cache/newer", "cache/older"};
-        if (!newer_first) {
-            std::swap(folders[0], folders[1]);
-        }
-        const SavedBitrates saved = saved_bitrates(videos, folders, "ref.mkv", own, load);
+        videos[0].saved_folder = "cache/newer";
+        videos[1].saved_folder = "cache/older";
+        if (!newer_first) std::swap(videos[0], videos[1]);
+        const SavedBitrates saved = saved_bitrates(videos, "ref.mkv", own, load);
         const BundleVideo& newer = videos[newer_first ? 0 : 1];
         const BundleVideo& older = videos[newer_first ? 1 : 0];
         EXPECT_EQ(newer.bitrate_path(), std::filesystem::path("enc.mkv"));
@@ -123,6 +122,12 @@ TEST(GraphBundle, ComparisonsOfOneFileNameEachDrawTheirOwnBitrate) {
         EXPECT_EQ(files.front().path, std::filesystem::path(newer_first ? "ref.mkv" : "enc.mkv"));
         EXPECT_EQ(files.back().path, std::filesystem::path("enc.mkv"));  // the newer's: read from the file
     }
+    std::vector<BundleVideo> mixed{{scored, "live", "enc.mkv"}, {scored, "old", "enc.mkv"}};
+    mixed[1].saved_folder = "cache/older";
+    const auto saved = saved_bitrates(mixed, "ref.mkv", own, load);
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_FALSE(saved.contains(mixed.front().bitrate_path()));
+    EXPECT_EQ(saved.at(mixed.back().bitrate_path())->info.codec_name, "older");
 }
 
 // A video's frames scored by each of `metrics`.

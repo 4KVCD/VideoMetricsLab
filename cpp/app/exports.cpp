@@ -54,15 +54,14 @@ private:
     std::optional<T> value_;
 };
 
-SummaryBitrates summary_rates(const BundleVideo& video, const std::optional<std::filesystem::path>& folder,
-                              const BitrateLookup& lookup) {
+SummaryBitrates summary_rates(const BundleVideo& video, const BitrateLookup& lookup) {
     SummaryBitrates rates;
     if (lookup) {
         const auto& result = *video.result;
         if (const auto test = bitrate_file(result, video.path)) {
-            rates.test = lookup(*test, false, result, folder);
+            rates.test = lookup(*test, false, result, video.saved_folder);
         }
-        rates.reference = lookup(result.source, true, result, folder);
+        rates.reference = lookup(result.source, true, result, video.saved_folder);
     }
     return rates;
 }
@@ -88,14 +87,14 @@ bool one_reference(const std::vector<LoadedSavedResult>& results) {
 }
 
 BundleVideo saved_video(const LoadedSavedResult& saved) {
-    return {saved.result, saved.label, saved.result->distorted, {}, saved.saved};
+    return {saved.result, saved.label, saved.result->distorted, {}, saved.saved, saved.folder};
 }
 
 std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>& results) {
     std::vector<ExportItem> items;
     items.reserve(results.size());
     for (const LoadedSavedResult& saved : results) {
-        items.push_back({saved_video(saved), saved.result->source, saved.folder});
+        items.push_back({saved_video(saved), saved.result->source});
     }
     return items;
 }
@@ -125,7 +124,7 @@ std::function<std::vector<ScoreSummaryEntry>()> summary_maker(std::vector<Export
     std::vector<SummaryBitrates> rates;
     rates.reserve(items.size());
     for (const auto& item : items) {
-        rates.push_back(summary_rates(item.video, item.saved_folder, bitrate));
+        rates.push_back(summary_rates(item.video, bitrate));
     }
     return [items = std::move(items), rates = std::move(rates), presets = settings.cvvdp_presets_json] {
         std::vector<ScoreSummaryEntry> entries;
@@ -293,9 +292,9 @@ void Exports::save_run_files(const std::vector<ExportItem>& items) {
         for (const auto& [item, path] : files) {
             ComparisonResult result = *item.video.result;
             if (bitrate_) {
-                result.source_bitrate = bitrate_(result.source, true, result, item.saved_folder);
+                result.source_bitrate = bitrate_(result.source, true, result, item.video.saved_folder);
                 const std::optional<std::filesystem::path> test = bitrate_file(result, item.video.path);
-                result.distorted_bitrate = test ? bitrate_(*test, false, result, item.saved_folder) : std::nullopt;
+                result.distorted_bitrate = test ? bitrate_(*test, false, result, item.video.saved_folder) : std::nullopt;
             }
             runs.emplace_back(std::move(result), path, item.video.label.toStdString());
         }
@@ -364,7 +363,7 @@ void Exports::save_per_frame_files(
 
 Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
                             const PrepareDocument& document, const SegmentRules& rules, bool several,
-                            const QString& name, std::vector<std::optional<std::filesystem::path>> saved_folders) {
+                            const QString& name) {
     const auto items = exported_items(settings_);
     Plan plan{std::move(videos), reference, {}, {}, ticked(items, "graphs"), several, name};
     // Only a per-video folder layout needs reserved names. Reuse those groups if summaries are written.
@@ -384,15 +383,12 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
         }
         plan.bitrate_files = bitrate_files_of(results);
         plan.prepare = [this, videos = plan.videos, reference, document, rules, several, name,
-                        summaries = std::move(summaries), saved_folders = std::move(saved_folders)]() mutable {
+                        summaries = std::move(summaries)]() mutable {
             const auto selected = exported_items(settings_);
             std::vector<SummaryBitrates> rates;
             if (bitrate_ && ticked(selected, "score_summary")) {
                 rates.reserve(videos.size());
-                for (std::size_t i = 0; i < videos.size(); ++i) {
-                    const auto folder = i < saved_folders.size() ? saved_folders[i] : std::nullopt;
-                    rates.push_back(summary_rates(videos[i], folder, bitrate_));
-                }
+                for (const auto& video : videos) rates.push_back(summary_rates(video, bitrate_));
             }
             return MakeFiles([settings = settings_, videos = std::move(videos), reference, rules, several, name,
                               report = ticked(selected, "results") ? document() : MakeDocument{},
@@ -471,12 +467,12 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
 }
 
 SavedBitrates Exports::saved_bitrates(std::vector<BundleVideo>& videos,
-                                      const std::vector<std::filesystem::path>& folders,
                                       const std::filesystem::path& reference) const {
+    if (std::ranges::none_of(videos, [](const auto& video) { return video.saved_folder.has_value(); })) return {};
     // Use saved bitrates whenever the file on disk no longer matches the scored comparison's hash
     // (prevents plotting a newer overwrite's bitrate against older saved scores).
     return vml::app::saved_bitrates(
-        videos, folders, reference, saved_file_at,
+        videos, reference, saved_file_at,
         [base = cache_folder_of(settings_)](const std::filesystem::path& folder, bool is_reference,
                                             const std::filesystem::path& file) {
             // The reading of the file the comparison was scored with (#134:
@@ -548,13 +544,8 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
             return;
         }
         std::vector<BundleVideo> videos;
-        std::vector<std::filesystem::path> folders;
-        for (const ExportItem& item : set.items) {
-            videos.push_back(item.video);
-            if (item.saved_folder) {
-                folders.push_back(*item.saved_folder);
-            }
-        }
+        videos.reserve(set.items.size());
+        for (const ExportItem& item : set.items) videos.push_back(item.video);
         const QString path =
             dialogs_.save_file(app::tr("Export graphs"), file_safe(name + QStringLiteral(" - graphs")) + ".zip",
                                app::tr("Zip archive (*.zip)"));
@@ -563,7 +554,7 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
         }
         // Saved comparisons' files drawn as their bitrate was saved; the
         // Videos table's as the Bitrate tab reads them.
-        SavedBitrates saved = folders.empty() ? SavedBitrates{} : saved_bitrates(videos, folders, first.reference);
+        SavedBitrates saved = saved_bitrates(videos, first.reference);
         queue_bundle_({std::move(videos), first.reference, {path_of(path)}, std::move(saved)});
         return;
     }
