@@ -5,12 +5,49 @@
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
+#include <utility>
 
 #include "vml/platform/system.h"
 
 namespace vml::test {
 
 namespace {
+
+using Json = nlohmann::json;
+
+// Tables name the fields once. A column in lookup stores an index into a
+// list of repeated inputs or answers. All other cells are literal values.
+Json expand_rows(Json& table) {
+    const auto columns = table.at("$columns").get<std::vector<std::string>>();
+    const Json& lookup = table.at("lookup");
+    const bool command = lookup.contains("inputs");
+    Json rows = Json::array();
+    for (Json& row : table.at("rows")) {
+        if (!row.is_array() || row.size() != columns.size()) throw std::runtime_error("wrong reference row width");
+        Json item = Json::object();
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            const auto& key = columns[i];
+            if (item.contains(key)) throw std::runtime_error("repeated reference column: " + key);
+            if (const auto values = lookup.find(key); values != lookup.end()) {
+                if (!row[i].is_number_unsigned()) throw std::runtime_error("bad reference index for " + key);
+                item[key] = values->at(row[i].get<std::size_t>());
+            } else {
+                item[key] = std::move(row[i]);
+            }
+        }
+        // Many FFmpeg commands share the same arguments either side of the graph.
+        if (command) {
+            auto& args = item.at("inputs");
+            args.push_back(std::move(item.at("graph")));
+            const auto& outputs = item.at("outputs");
+            args.insert(args.end(), outputs.begin(), outputs.end());
+            item["command"] = std::move(args);
+            for (const char* part : {"inputs", "graph", "outputs"}) item.erase(part);
+        }
+        rows.push_back(std::move(item));
+    }
+    return rows;
+}
 
 VideoInfo video_from(const nlohmann::json& data) {
     VideoInfo info;
@@ -50,7 +87,11 @@ nlohmann::json load_reference(std::string_view file_name) {
     if (!file) {
         throw std::runtime_error("cannot open " + path);
     }
-    return nlohmann::json::parse(file);
+    Json reference = Json::parse(file);
+    for (auto& section : reference) {
+        if (section.contains("$columns")) section = expand_rows(section);
+    }
+    return reference;
 }
 
 std::optional<double> reference_number(const nlohmann::json& text) {

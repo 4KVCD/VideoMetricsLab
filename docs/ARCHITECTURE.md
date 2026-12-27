@@ -29,8 +29,8 @@ The C++ codebase is divided into five CMake targets:
 | `vml_app` | `cpp/app` | Qt 6 desktop GUI (`VideoMetricsLab`) and Video Compare's native playback. |
 
 **Enforced boundaries:**
-- Shared rules belong in `vml_application` or `vml_core`, never duplicated in front ends. `engine_includes` (`cpp/tests/check_engine_includes.cmake`) fails if a front end directly includes low-level engine headers (`ffprobe.h`, `crop_detect.h`, `metric_cache.h`, `saved_index.h`, `job_runner.h`, `film_grain_detect.h`).
-- OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`. `OsBranches` (`cpp/tests/unit/os_branches_test.cpp`) fails if new `#if _WIN32` / `__APPLE__` or vendor checks appear in shared code.
+- Shared rules belong in `vml_application` or `vml_core`, never duplicated in front ends. `SourceRules.ProjectSources` (`cpp/tests/unit/source_rules_test.cpp`) checks the exact list of direct includes of six engine headers in top-level `app` and `cli` sources (`ffprobe.h`, `crop_detect.h`, `metric_cache.h`, `saved_index.h`, `job_runner.h`, `film_grain_detect.h`).
+- OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`. `SourceRules` checks the OS directive and GPU vendor counts in each shared source. Remove allowances as uses disappear.
 - Native helper DLLs (`native/` → `resources/native/`, sharing `native/decoder_abi.h`) and bundled libraries (`resources/tools/`) are loaded lazily at runtime.
 
 ### Dependencies at the engine boundary
@@ -173,7 +173,7 @@ Modal dialogs are a last resort. Follow these rules:
 - **Queue early clicks (`WaitingNote`):** Clicking **Calculate metrics** while videos or GPU checks are still loading queues the run automatically instead of rejecting the click.
 - **Two-click confirmation (`ClickTwice`, `app/click_twice.h`):** Reversible destructive actions (**Start over**, **Delete profile**, **Delete preset**) arm in the danger color on the first click and execute on the second.
 - **Modals only when required:** Mid-action decisions, closing during a run, required input forms (raw stream FPS), irreversible disk deletion (`saved_deletion_message` with `Cancel` as default), and OS file dialogs.
-- **Unified dialog layer (`Dialogs`, `AppDialog`):** Every modal goes through `app/dialogs.h` / `app/app_dialog.h` (enforced by `DialogRules.EveryDialogIsTheAppsOwn`). Never instantiate `QMessageBox`, `QInputDialog`, `QProgressDialog`, `QColorDialog`, or raw `QDialog` directly.
+- **Unified dialog layer (`Dialogs`, `AppDialog`):** Every modal goes through `app/dialogs.h` / `app/app_dialog.h` (enforced by `SourceRules.ProjectSources`). Never instantiate `QMessageBox`, `QInputDialog`, `QProgressDialog`, `QColorDialog`, `QErrorMessage`, `QFileDialog`, or raw `QDialog` directly.
 
 ---
 

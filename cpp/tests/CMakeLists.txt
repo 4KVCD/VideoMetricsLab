@@ -26,7 +26,6 @@ add_executable(vml_tests
     unit/decisions_test.cpp
     unit/decode_fallback_test.cpp
     unit/describe_test.cpp
-    unit/dialog_rules_test.cpp
     unit/difference_test.cpp
     unit/ffmpeg_download_test.cpp
     unit/ffmpeg_run_test.cpp
@@ -94,8 +93,7 @@ add_executable(vml_tests
     unit/native_playback_test.cpp
     unit/notices_test.cpp
     unit/soundtrack_clock_test.cpp
-    unit/os_branches_test.cpp
-    unit/source_limits_test.cpp
+    unit/source_rules_test.cpp
     unit/video_playback_test.cpp
     unit/video_reader_test.cpp
     unit/vmaf_hdr_test.cpp
@@ -123,7 +121,7 @@ if(WIN32 AND MSVC)
 endif()
 vml_precompile_headers(vml_tests ${VML_STD_PCH_HEADERS} <gtest/gtest.h> <nlohmann/json.hpp>)
 target_compile_definitions(vml_tests PRIVATE
-    VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for source_limits_test.cpp, os_branches_test.cpp and dialog_rules_test.cpp
+    VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # source_rules_test.cpp
     VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference"
     VML_SCHEMA_DIR="${PROJECT_SOURCE_DIR}/../docs/schemas"  # the JSON Schemas (schemas_test.cpp)
     VML_TEST_CHILD="$<TARGET_FILE:vml_test_child>"
@@ -178,11 +176,6 @@ endfunction()
 set(gpu_suites "GpuFrames.*:VmafVulkan.*:Vship.*")
 vml_add_test_shards(vml_tests vml_tests 8 "-${gpu_suites}")
 vml_add_test_shards(vml_tests_gpu vml_tests 1 "${gpu_suites}" RESOURCE_LOCK gpu)
-
-# The front ends include no engine header beyond today's list.
-add_test(NAME engine_includes COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/.. -P
-                                      ${CMAKE_CURRENT_SOURCE_DIR}/check_engine_includes.cmake)
-set_tests_properties(engine_includes PROPERTIES LABELS unit)
 
 # The bundled libraries are those docs/THIRD_PARTY.md names.
 add_test(NAME bundled_dlls COMMAND ${CMAKE_COMMAND} -DREPOSITORY=${CMAKE_CURRENT_SOURCE_DIR}/../.. -P

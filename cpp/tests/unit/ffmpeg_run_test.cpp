@@ -33,6 +33,11 @@ namespace {
 
 using Json = nlohmann::json;
 
+const Json& runs() {
+    static const auto reference = test::load_reference("runs.json");
+    return reference;
+}
+
 // A video at the root of the drive: a command names its videos by their full
 // paths (input_path), which for a name that does not exist checks every
 // folder above it, so a relative name would make the tests as slow as the
@@ -147,7 +152,7 @@ VmafOptions options_named(const std::string& choice, const std::string& setting)
 // A resolution test: its one input, the source, split into an untouched
 // reference and a test video scaled down to the target and back up.
 TEST(FfmpegRun, BuildsThePythonAppsResolutionTestCommands) {
-    const Json reference = test::load_reference("runs.json");
+    const auto& reference = runs();
     ASSERT_FALSE(reference["resample_commands"].empty());
     const std::map<std::string, ResampleTarget> targets{
         {"1080p", {1920, "1080p"}}, {"720p", {1280, "720p"}}, {"480p", {854, "480p"}}};
@@ -179,7 +184,7 @@ TEST(FfmpegRun, BuildsThePythonAppsResolutionTestCommands) {
 // VMAF on the GPU: each video's own FFmpeg, decoding it, giving its frames
 // as the app pairs them, and writing them into the app's pipe.
 TEST(FfmpegRun, BuildsThePythonAppsCommandsForVmafOnTheGpu) {
-    const Json reference = test::load_reference("runs.json");
+    const auto& reference = runs();
     ASSERT_FALSE(reference["gpu_commands"].empty());
     for (const Json& item : reference["gpu_commands"]) {
         SCOPED_TRACE(item["name"].get<std::string>());
@@ -295,7 +300,7 @@ TEST(FfmpegRun, AMacsGpuDecoderDownloadsItselfForSeveralGraphs) {
 }
 
 TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
-    const Json reference = test::load_reference("runs.json");
+    const auto& reference = runs();
     const test::Folder folder;
     const double fps = *test::reference_number(reference["log_fps"]);
     ASSERT_FALSE(reference["logs"].empty());

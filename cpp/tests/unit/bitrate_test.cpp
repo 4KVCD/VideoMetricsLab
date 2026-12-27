@@ -37,6 +37,8 @@ void expect_plot(const Json& expected, const BitratePlot& plot, const std::strin
 }
 
 TEST(Bitrate, ReadsThePacketsAndDrawsTheGraphsAsThePythonAppDoes) {
+    // An absent input is reported before a reader or the supplied probe can be started.
+    EXPECT_THROW(analyze_video_bitrate("", VideoInfo{}, CancelToken{}), BitrateError);
     const Json reference = test::load_reference("bitrate.json");
     const Json& reads = reference.at("reads");
     ASSERT_FALSE(reads.empty());

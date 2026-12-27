@@ -6,10 +6,14 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <initializer_list>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "reference.h"
 #include "test_data.h"
@@ -67,16 +71,25 @@ GpuVendor vendor_named(const std::string& name) {
     return name == "none" ? GpuVendor::none : GpuVendor::automatic;
 }
 
-// A progressive video no rule but those of its codec, pixel format and size is about.
-VideoInfo plain_video(const std::string& codec, const std::string& pix_fmt, int width = 1920, int height = 1080) {
-    VideoInfo video;
-    video.codec_name = codec;
-    video.pix_fmt = pix_fmt;
-    video.width = width;
-    video.height = height;
-    video.profile = codec == "h264" ? "High" : "";
-    video.film_grain = 0;
-    return video;
+std::optional<std::string> optional_text(const Json& value) {
+    return value.is_null() ? std::nullopt : std::optional(value.get<std::string>());
+}
+
+VideoInfo profiled_video(const std::string& codec, const std::string& format, const std::string& profile,
+                         Size size = {1920, 1080}, const std::string& fields = "") {
+    VideoInfo info = video(size.first, size.second);
+    info.codec_name = codec;
+    info.pix_fmt = format;
+    info.profile = profile;
+    info.field_order = fields;
+    return info;
+}
+
+// Only the plain format checks know that the stream has no film grain.
+VideoInfo plain_video(const std::string& codec, const std::string& format, int width = 1920, int height = 1080) {
+    VideoInfo info = profiled_video(codec, format, codec == "h264" ? "High" : "", {width, height});
+    info.film_grain = 0;
+    return info;
 }
 
 TEST(Decisions, PixelFormatsAreReadAsThePythonAppReadsThem) {
@@ -91,10 +104,21 @@ TEST(Decisions, PixelFormatsAreReadAsThePythonAppReadsThem) {
     for (const Json& item : decisions()["analysis"]) {
         EXPECT_EQ(analysis_pix_fmt(item["formats"].get<std::vector<std::string>>()), item["format"].get<std::string>());
     }
+
+    // An unknown range falls back to the pixel format.
+    EXPECT_TRUE(is_full_range_name("jpeg"));
+    EXPECT_FALSE(is_full_range_name("unknown"));
+    VideoInfo video;
+    video.pix_fmt = "yuvj420p";
+    video.color_range = "unknown";
+    EXPECT_TRUE(video.full_range());
+    video.pix_fmt = "yuv420p";
+    EXPECT_FALSE(video.full_range());
+    video.color_range = "pc";
+    EXPECT_TRUE(video.full_range());
 }
 
-// MPEG-2 is decoded in software (gpu_decodes_exactly). The cases' NVIDIA GPUs take 10-bit H.264, as the RTX 50 series'
-// decoder does (H264In444ProfilesIsGpuDecodedOnlyWhereItIsExact has the earlier ones).
+// The reference NVIDIA GPUs take 10-bit H.264, as the RTX 50 series does.
 TEST(Decisions, GpuDecodingIsChosenAsThePythonAppChoosesIt) {
     ASSERT_FALSE(decisions()["decode"].empty());
     for (const Json& item : decisions()["decode"]) {
@@ -110,338 +134,254 @@ TEST(Decisions, GpuDecodingIsChosenAsThePythonAppChoosesIt) {
             pick_decode(capabilities, vendor_named(item["vendor"].get<std::string>()),
                         plain_video(item["codec"].get<std::string>(), item["pix_fmt"].get<std::string>(),
                                     item["size"][0].get<int>(), item["size"][1].get<int>()));
-        const std::optional<std::string> expected =
-            item["hwaccel"].is_null() ? std::nullopt : std::optional<std::string>(item["hwaccel"].get<std::string>());
-        EXPECT_EQ(chosen, expected) << item.dump();
+        EXPECT_EQ(chosen, optional_text(item["hwaccel"])) << item.dump();
     }
     for (const Json& item : decisions()["hwaccel_args"]) {
-        const std::optional<std::string> hwaccel =
-            item["hwaccel"].is_null() ? std::nullopt : std::optional<std::string>(item["hwaccel"].get<std::string>());
-        EXPECT_EQ(hwaccel_args(hwaccel), item["args"].get<std::vector<std::string>>()) << item.dump();
+        EXPECT_EQ(hwaccel_args(optional_text(item["hwaccel"])), item["args"].get<std::vector<std::string>>())
+            << item.dump();
     }
 }
 
-// A Mac's GPU decodes a video for a caller that allows it (all but
-// playback's FFmpeg fallback) where FFmpeg has VideoToolbox and
-// the GPU decodes the codec, in the 4:2:0 8- or 10-bit pictures at an even
-// size the download takes; not otherwise.
-// A resolution test's size from a width or a height typed: even, the picture's
-// shape, within the widths the reference has, and none on a reference too small
-// or too flat. A listed width keeps its name, and so its saved scores.
-TEST(Decisions, AResolutionTestsSizeFollowsAWidthOrHeightTyped) {
-    const Size film(3840, 2160);
-    EXPECT_EQ(resample_size_for_height(720, film), Size(1280, 720));
-    EXPECT_EQ(resample_size_for_width(1921, film), Size(1920, 1080));
-    EXPECT_EQ(resample_size_for_width(99999, film), Size(3838, 2158));
-
-    const Size portrait(1080, 1920);
-    EXPECT_EQ(resample_size_for_height(1280, portrait), Size(720, 1280));
-    EXPECT_EQ(resample_size_for_width(1, portrait), Size(16, 28));
-
-    const Size scope(4096, 1712);
-    EXPECT_EQ(resample_smallest_width(scope), 38);
-    EXPECT_EQ(resample_size_for_width(1, scope), Size(38, 16));
-    EXPECT_EQ(resample_size_for_height(418, scope), Size(1000, 418));
-
-    EXPECT_GT(resample_smallest_width({17, 10}), resample_largest_width({17, 10}));
-    EXPECT_GT(resample_smallest_width({300, 10}), resample_largest_width({300, 10}));
-
-    EXPECT_EQ(resample_target_of_width(1920).label, "1080p");
-    EXPECT_EQ(resample_target_of_width(1002).label, "1002w");
-}
-
-// Python's round() from the number's exact binary value: 2.5 is a true half, to
-// even; 2.675 is just under its half.
-TEST(Decisions, ABundledModelIsShownByItsVersion) {
-    // VMAF v1's model is a file of the install's: shown as the version it
-    // is, as libvmaf's own models are, whatever the path or its separators.
-    EXPECT_EQ(model_shown("path=C:/Apps/VideoMetricsLab/resources/models/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json"),
-              "version=vmaf_v1.0.16_3d0h");
-    EXPECT_EQ(model_shown("path=C:\\Apps\\models\\vmaf_v1.0.16_hfr\\vmaf_v1.0.16_hfr_3d0h_2160.json"),
-              "version=vmaf_v1.0.16_hfr_3d0h_2160");
-    EXPECT_EQ(model_shown("version=vmaf_v0.6.1neg"), "version=vmaf_v0.6.1neg");
-    // A model file of one's own keeps its path: it is what names it.
-    EXPECT_EQ(model_shown("path=Y:/models/mine.json"), "path=Y:/models/mine.json");
-    EXPECT_EQ(model_shown(""), "");
-}
-
-TEST(Decisions, RoundingIsPythons) {
-    EXPECT_EQ(python_round(2.5, 0), 2.0);
-    EXPECT_EQ(python_round(3.5, 0), 4.0);
-    EXPECT_EQ(python_round(2.675, 2), 2.67);
-}
-
-// The names of full range are one test; an untagged video's rule differs by where
-// it is read: for a video's own picture "unknown" counts as untagged.
-TEST(Decisions, FullRangeByNameAndUntagged) {
-    EXPECT_TRUE(is_full_range_name("jpeg"));
-    EXPECT_FALSE(is_full_range_name("unknown"));
-    VideoInfo video;
-    video.pix_fmt = "yuvj420p";
-    video.color_range = "unknown";
-    EXPECT_TRUE(video.full_range());
-    video.pix_fmt = "yuv420p";
-    EXPECT_FALSE(video.full_range());
-    video.color_range = "pc";
-    EXPECT_TRUE(video.full_range());
-}
-
-TEST(Decisions, AMacsGpuDecodesWhereTheCallerAllowsIt) {
+DecodingCapabilities apple_decoders(std::set<std::string> codecs) {
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = {"h264", "hevc", "mpeg2video"};
-    const auto pick = [&mac](const std::string& codec, const std::string& pix_fmt, int width, MacGpuDecoding allowed,
-                             GpuVendor vendor = GpuVendor::automatic) {
-        return pick_decode(mac, vendor, plain_video(codec, pix_fmt, width), allowed);
-    };
-    EXPECT_EQ(pick("hevc", "yuv420p10le", 1920, MacGpuDecoding::on), "videotoolbox");
-    EXPECT_EQ(pick("h264", "yuv420p", 1920, MacGpuDecoding::on), "videotoolbox");
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, plain_video("hevc", "yuv420p10le")), "videotoolbox");
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, plain_video("hevc", "yuv420p", 640, 360)), "videotoolbox");
-    EXPECT_EQ(pick("hevc", "yuv420p", 1920, MacGpuDecoding::off), std::nullopt);
-    EXPECT_EQ(pick("hevc", "yuv420p", 1920, MacGpuDecoding::on, GpuVendor::none), std::nullopt);
-    EXPECT_EQ(pick("vp9", "yuv420p", 1920, MacGpuDecoding::on), std::nullopt);   // not this GPU's
-    EXPECT_EQ(pick("ffv1", "yuv420p", 1920, MacGpuDecoding::on), std::nullopt);
-    EXPECT_EQ(pick("mpeg2video", "yuv420p", 1920, MacGpuDecoding::on), std::nullopt);  // gpu_decodes_exactly
-    EXPECT_EQ(pick("h264", "yuv420p10le", 1920, MacGpuDecoding::on), std::nullopt);  // 10-bit H.264
-    EXPECT_EQ(pick("hevc", "yuv444p", 1920, MacGpuDecoding::on), std::nullopt);
-    EXPECT_EQ(pick("hevc", "yuv420p", 1919, MacGpuDecoding::on), std::nullopt);
-    mac.hwaccels.clear();  // an FFmpeg without VideoToolbox
-    EXPECT_EQ(pick("hevc", "yuv420p", 1920, MacGpuDecoding::on), std::nullopt);
+    mac.videotoolbox_codecs = std::move(codecs);
+    return mac;
+}
+
+struct DecoderCase {
+    const char* name;
+    GpuVendor vendor;
+    VideoInfo input;
+    std::optional<std::string> expected;
+    std::optional<MacGpuDecoding> policy = std::nullopt;
+};
+
+void check_decoders(const DecodingCapabilities& machine, std::initializer_list<DecoderCase> cases) {
+    for (const auto& row : cases) {
+        SCOPED_TRACE(row.name);
+        const auto picked = row.policy ? pick_decode(machine, row.vendor, row.input, *row.policy)
+                                       : pick_decode(machine, row.vendor, row.input);
+        EXPECT_EQ(picked, row.expected);
+    }
+}
+
+TEST(Decisions, GpuDecodingRequiresBothAnAvailableCodecAndCallerSupport) {
+    using enum GpuVendor;
+    using enum MacGpuDecoding;
+    auto mac = apple_decoders({"h264", "hevc", "mpeg2video"});
+    const auto hevc = plain_video("hevc", "yuv420p");
+    const auto ten_bit = plain_video("hevc", "yuv420p10le");
+    const auto h264 = plain_video("h264", "yuv420p");
+    check_decoders(mac, {
+        {"10-bit HEVC", automatic, ten_bit, "videotoolbox", on},
+        {"H.264", automatic, h264, "videotoolbox", on},
+        {"default policy", automatic, ten_bit, "videotoolbox"},
+        {"small frame", automatic, plain_video("hevc", "yuv420p", 640, 360), "videotoolbox"},
+        {"caller disabled", automatic, hevc, std::nullopt, off},
+        {"no GPU", none, hevc, std::nullopt, on},
+        {"unsupported codec", automatic, plain_video("vp9", "yuv420p"), std::nullopt, on},
+        {"FFV1", automatic, plain_video("ffv1", "yuv420p"), std::nullopt, on},
+        {"inexact MPEG-2", automatic, plain_video("mpeg2video", "yuv420p"), std::nullopt, on},
+        {"10-bit H.264", automatic, plain_video("h264", "yuv420p10le"), std::nullopt, on},
+        {"4:4:4", automatic, plain_video("hevc", "yuv444p"), std::nullopt, on},
+        {"odd width", automatic, plain_video("hevc", "yuv420p", 1919), std::nullopt, on},
+    });
+    mac.hwaccels.clear();
+    EXPECT_EQ(pick_decode(mac, automatic, hevc, on), std::nullopt);
     EXPECT_EQ(hwaccel_args("videotoolbox"),
               (std::vector<std::string>{"-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"}));
-}
 
-// ProRes 422 uses the in-app decoder. Support for 422 alone does not imply 4444 support.
-TEST(Decisions, AMacsGpuDecodesProRes422) {
-    DecodingCapabilities mac;
-    mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = {"h264", "hevc", "prores"};
-    VideoInfo video;
-    video.codec_name = "prores";
-    video.pix_fmt = "yuv422p10le";
-    video.width = 1920;
-    video.height = 1080;
-    for (const char* profile : {"Proxy", "LT", "Standard", "HQ"}) {
-        video.profile = profile;
-        EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video), "videotoolbox") << profile;
-    }
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::on), "videotoolbox");
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::off), std::nullopt);
-    EXPECT_EQ(pick_decode(mac, GpuVendor::none, video), std::nullopt);
-    EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", video), std::nullopt);
-    EXPECT_EQ(seek_safe_decoder("videotoolbox", video), std::nullopt);
-    VideoInfo other = video;
-    other.profile.clear();
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, other), std::nullopt);
-    other = video;
-    other.profile = "4444";
-    other.pix_fmt = "yuv444p12le";
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, other), std::nullopt);
-    other = video;
-    other.codec_name = "hevc";
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, other), std::nullopt);
-    other.pix_fmt = "yuv420p10le";
-    EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", other), "videotoolbox");
-    mac.videotoolbox_codecs.erase("prores");  // a plain M1
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video), std::nullopt);
-    DecodingCapabilities pc;
-    pc.hwaccels = {"cuda"};
-    pc.vendors = {GpuVendor::nvidia};
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video), std::nullopt);
-    pc.vulkan_prores = true;  // a graphics card FFmpeg's Vulkan decoder runs on
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video), "vulkan");
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, video, MacGpuDecoding::off), std::nullopt);
-    EXPECT_EQ(pick_decode(pc, GpuVendor::none, video), std::nullopt);
-    EXPECT_EQ(ffmpeg_hwaccel("vulkan", video), std::nullopt);
-    other.pix_fmt = "yuv422p10le";  // HEVC
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, other), std::nullopt);
-}
-
-TEST(Decisions, ProRes4444UsesOnlyTheMatchingVideoToolboxProfileAndKeepsTwelveBits) {
-    DecodingCapabilities mac;
-    mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_prores_4444 = true;
-    VideoInfo video;
-    video.width = 1920;
-    video.height = 1080;
-    video.codec_name = "prores";
-    video.profile = "4444";
-    video.pix_fmt = "yuv444p12le";
-    const auto decoder = pick_decode(mac, GpuVendor::automatic, video);
-    EXPECT_EQ(decoder, "videotoolbox");
-    EXPECT_EQ(ffmpeg_hwaccel(decoder, video), decoder);
-    // Beside VideoToolbox the software decoder takes the other 12-bit video.
-    const std::string apple(apple_decoder), software(software_decoder);
-    EXPECT_EQ(app_decoders(video, video, {decoder, std::nullopt}), (std::pair{apple, software}));
-    EXPECT_EQ(app_decoders(video, video, {std::nullopt, decoder}), (std::pair{software, apple}));
-    EXPECT_EQ(hw_native_format(video.pix_fmt), "p416le");
-    EXPECT_EQ(hw_native_format("yuva444p12le"), "ayuv64le");
-    EXPECT_EQ(analysis_pix_fmt({video.pix_fmt, "yuv420p"}), "yuv420p12le");
-    EXPECT_FALSE(ffmpeg_hwaccel("vulkan", video));
-    EXPECT_FALSE(pick_decode(mac, GpuVendor::none, video));
-    EXPECT_FALSE(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::off));
-    video.profile = "XQ";
-    EXPECT_FALSE(pick_decode(mac, GpuVendor::automatic, video));
-    mac.videotoolbox_prores_xq = true;
-    video.pix_fmt = "yuva444p12le";
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video), decoder);
-    video.width = 1919;
-    EXPECT_FALSE(pick_decode(mac, GpuVendor::automatic, video));
-}
-
-// D3D11VA, AMD's route, decodes a video only where the GPU offers a decoder
-// profile for its codec, as a Radeon 8060S offers none for VC-1: FFmpeg's
-// D3D11VA decoding would fail to start, and the run would retry it in
-// software. Where the profiles are not known, every codec D3D11VA decodes.
-TEST(Decisions, D3d11vaDecodesOnlyTheCodecsTheGpuHasADecoderFor) {
+    // D3D11VA tries VC-1 only if the adapter's profile list is unknown or includes it.
     DecodingCapabilities pc;
     pc.hwaccels = {"d3d11va"};
-    pc.vendors = {GpuVendor::amd};
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, plain_video("vc1", "yuv420p")), "d3d11va");  // not known
+    pc.vendors = {amd};
+    const auto vc1 = plain_video("vc1", "yuv420p");
+    EXPECT_EQ(pick_decode(pc, amd, vc1), "d3d11va");
     pc.d3d11va_codecs = std::set<std::string>{"h264", "hevc", "vp9", "av1"};
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, plain_video("vc1", "yuv420p")), std::nullopt);
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, plain_video("vc1", "yuv420p")), std::nullopt);
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, plain_video("h264", "yuv420p")), "d3d11va");
-    EXPECT_EQ(pick_decode(pc, GpuVendor::automatic, plain_video("hevc", "yuv420p10le")), "d3d11va");
+    check_decoders(pc, {
+        {"VC-1 absent", amd, vc1, std::nullopt},
+        {"automatic VC-1", automatic, vc1, std::nullopt},
+        {"H.264 present", amd, h264, "d3d11va"},
+        {"automatic HEVC", automatic, ten_bit, "d3d11va"},
+    });
 }
 
-// H.264 in a 4:4:4 profile (x264's lossless -qp 0 writes "High 4:4:4
-// Predictive", in 4:2:0 too) is decoded on the GPU only by Apple's decoder and
-// NVIDIA's of the RTX 50 series (the one that decodes 10-bit H.264), both
-// checked bit-exact; Intel's and an RTX 3070's gave other pictures, and
-// FFmpeg's D3D11VA refuses the profile. Other H.264 as before, and 10-bit
-// lossless on the RTX 50 series' alone.
-TEST(Decisions, H264In444ProfilesIsGpuDecodedOnlyWhereItIsExact) {
+TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
+    using enum GpuVendor;
+    auto mac = apple_decoders({"h264", "hevc", "prores"});
+    const auto prores = [](const char* profile) { return profiled_video("prores", "yuv422p10le", profile); };
+    const auto hq = prores("HQ");
+    const auto hevc = profiled_video("hevc", "yuv422p10le", "HQ");
+    const auto full = profiled_video("prores", "yuv444p12le", "4444");
+    for (const char* profile : {"Proxy", "LT", "Standard", "HQ"}) {
+        EXPECT_EQ(pick_decode(mac, automatic, prores(profile)), "videotoolbox") << profile;
+    }
+    check_decoders(mac, {
+        {"enabled", automatic, hq, "videotoolbox", MacGpuDecoding::on},
+        {"disabled", automatic, hq, std::nullopt, MacGpuDecoding::off},
+        {"no GPU", none, hq, std::nullopt},
+        {"unknown profile", automatic, prores(""), std::nullopt},
+        {"only 422 supported", automatic, full, std::nullopt},
+        {"wrong codec", automatic, hevc, std::nullopt},
+    });
+    EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", hq), std::nullopt);
+    EXPECT_EQ(seek_safe_decoder("videotoolbox", hq), std::nullopt);
+    EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", profiled_video("hevc", "yuv420p10le", "HQ")), "videotoolbox");
+    mac.videotoolbox_codecs.erase("prores");
+    EXPECT_EQ(pick_decode(mac, automatic, hq), std::nullopt);
+
+    DecodingCapabilities pc;
+    pc.hwaccels = {"cuda"};
+    pc.vendors = {nvidia};
+    EXPECT_EQ(pick_decode(pc, automatic, hq), std::nullopt);
+    pc.vulkan_prores = true;
+    EXPECT_EQ(pick_decode(pc, automatic, hq), "vulkan");
+    EXPECT_EQ(pick_decode(pc, automatic, hq, MacGpuDecoding::off), std::nullopt);
+    EXPECT_EQ(pick_decode(pc, none, hq), std::nullopt);
+    EXPECT_EQ(ffmpeg_hwaccel("vulkan", hq), std::nullopt);
+    EXPECT_EQ(pick_decode(pc, automatic, hevc), std::nullopt);
+
+    auto mac4444 = apple_decoders({});
+    mac4444.videotoolbox_prores_4444 = true;
+    const auto decoder = pick_decode(mac4444, automatic, full);
+    EXPECT_EQ(decoder, "videotoolbox");
+    EXPECT_EQ(ffmpeg_hwaccel(decoder, full), decoder);
+    // Beside VideoToolbox the software decoder takes the other 12-bit video.
+    const std::string apple(apple_decoder), software(software_decoder);
+    EXPECT_EQ(app_decoders(full, full, {decoder, std::nullopt}), (std::pair{apple, software}));
+    EXPECT_EQ(app_decoders(full, full, {std::nullopt, decoder}), (std::pair{software, apple}));
+    EXPECT_EQ(hw_native_format(full.pix_fmt), "p416le");
+    EXPECT_EQ(hw_native_format("yuva444p12le"), "ayuv64le");
+    EXPECT_EQ(analysis_pix_fmt({full.pix_fmt, "yuv420p"}), "yuv420p12le");
+    EXPECT_FALSE(ffmpeg_hwaccel("vulkan", full));
+    EXPECT_FALSE(pick_decode(mac4444, none, full));
+    EXPECT_FALSE(pick_decode(mac4444, automatic, full, MacGpuDecoding::off));
+    EXPECT_FALSE(pick_decode(mac4444, automatic, profiled_video("prores", "yuv444p12le", "XQ")));
+    mac4444.videotoolbox_prores_xq = true;
+    VideoInfo alpha = profiled_video("prores", "yuva444p12le", "XQ");
+    EXPECT_EQ(pick_decode(mac4444, automatic, alpha), decoder);
+    alpha.width = 1919;
+    EXPECT_FALSE(pick_decode(mac4444, automatic, alpha));
+}
+
+// Lossless x264 can tag a 4:2:0 stream as High 4:4:4 Predictive. Only Apple and the RTX 50 series decode it exactly.
+TEST(Decisions, H264ProfilesAndMonochromeHaveExplicitSoftwareFallbacks) {
+    using enum GpuVendor;
     DecodingCapabilities pc;
     pc.hwaccels = {"cuda", "qsv", "d3d11va"};
     pc.nvidia_decodes_10bit_h264 = true;
-    VideoInfo video;
-    video.codec_name = "h264";
-    video.pix_fmt = "yuv420p";
-    video.width = 1920;
-    video.height = 1080;
-    video.profile = "High 4:4:4 Predictive";
-    EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), "cuda");
+    const auto h264 = [](const char* profile) { return profiled_video("h264", "yuv420p", profile); };
+    const auto lossless = h264("High 4:4:4 Predictive");
+    const auto ten_bit = profiled_video("h264", "yuv420p10le", lossless.profile);
+    const auto high = h264("High");
+    const auto unknown = h264("");
+    VideoInfo mono = high;
+    mono.monochrome_h264 = true;
+    check_decoders(pc, {
+        {"lossless", nvidia, lossless, "cuda"},
+        {"10-bit", nvidia, ten_bit, "cuda"},
+        {"High on Intel", intel, high, "qsv"},
+        {"High on AMD", amd, high, "d3d11va"},
+        {"unprobed on Intel", intel, unknown, std::nullopt},
+        {"unprobed on NVIDIA", nvidia, unknown, "cuda"},
+    });
     for (const char* profile : {"High 4:4:4 Predictive", "High 4:4:4", "High 4:4:4 Intra", "CAVLC 4:4:4"}) {
-        video.profile = profile;
-        EXPECT_EQ(pick_decode(pc, GpuVendor::intel, video), std::nullopt) << profile;
-        EXPECT_EQ(pick_decode(pc, GpuVendor::amd, video), std::nullopt) << profile;
+        SCOPED_TRACE(profile);
+        EXPECT_EQ(pick_decode(pc, intel, h264(profile)), std::nullopt);
+        EXPECT_EQ(pick_decode(pc, amd, h264(profile)), std::nullopt);
     }
-    EXPECT_EQ(software_decoding_reason(video, true),
+    for (const auto vendor : {nvidia, intel, amd}) {
+        SCOPED_TRACE(vendor_label(vendor));
+        EXPECT_EQ(pick_decode(pc, vendor, mono), std::nullopt);
+    }
+    EXPECT_EQ(software_decoding_reason(h264("CAVLC 4:4:4"), true),
               "only Apple's GPUs and NVIDIA's of the RTX 50 series decode H.264's CAVLC 4:4:4 profile exactly");
-    video.profile = "High";
-    EXPECT_EQ(pick_decode(pc, GpuVendor::intel, video), "qsv");
-    EXPECT_EQ(pick_decode(pc, GpuVendor::amd, video), "d3d11va");
-    video.profile.clear();  // not probed: taken as 4:4:4
-    EXPECT_EQ(pick_decode(pc, GpuVendor::intel, video), std::nullopt);
-    EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), "cuda");
-    EXPECT_EQ(software_decoding_reason(video, true),
+    EXPECT_EQ(software_decoding_reason(unknown, true),
               "its H.264 profile is not known (a run saved before 2.3) and may be a lossless 4:4:4 one, which only "
               "Apple's GPUs and NVIDIA's of the RTX 50 series decode exactly");
-    video.profile = "High 4:4:4 Predictive";
-    video.pix_fmt = "yuv420p10le";
-    EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), "cuda");
 #ifdef __APPLE__
-    EXPECT_EQ(software_decoding_reason(video, true),
+    EXPECT_EQ(software_decoding_reason(ten_bit, true),
               "the Mac's GPU decoder (VideoToolbox) does not decode H.264 deeper than 8 bits");
 #else
-    EXPECT_EQ(software_decoding_reason(video, true),
+    EXPECT_EQ(software_decoding_reason(ten_bit, true),
               "only NVIDIA's GPUs (the RTX 50 series) decode H.264 deeper than 8 bits");
 #endif
-    // An NVIDIA decoder before the RTX 50 series (8-bit H.264 only), or one not
-    // asked: lossless and 10-bit H.264 in software, other H.264 on it still.
-    for (const std::optional<bool> known : {std::optional<bool>(false), std::optional<bool>()}) {
-        pc.nvidia_decodes_10bit_h264 = known;
-        video.pix_fmt = "yuv420p10le";
-        EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), std::nullopt);
-        video.pix_fmt = "yuv420p";
-        EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), std::nullopt);
-        video.profile.clear();
-        EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), std::nullopt);
-        video.profile = "High";
-        EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), "cuda");
-        video.profile = "High 4:4:4 Predictive";
-    }
-    DecodingCapabilities mac;
-    mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = {"h264"};
-    video.pix_fmt = "yuv420p";
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::on), "videotoolbox");
-}
-
-// Monochrome H.264, reported as 4:2:0, is decoded in software on every
-// maker's GPU: an RTX 5090 leaves its chroma unset.
-TEST(Decisions, MonochromeH264IsDecodedInSoftware) {
-    DecodingCapabilities pc;
-    pc.hwaccels = {"cuda", "qsv", "d3d11va"};
-    pc.nvidia_decodes_10bit_h264 = true;
-    DecodingCapabilities mac;
-    mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = {"h264"};
-    VideoInfo video;
-    video.codec_name = "h264";
-    video.pix_fmt = "yuv420p";
-    video.width = 1920;
-    video.height = 1080;
-    video.profile = "High";
-    video.monochrome_h264 = true;
-    for (const GpuVendor vendor : {GpuVendor::nvidia, GpuVendor::intel, GpuVendor::amd}) {
-        EXPECT_EQ(pick_decode(pc, vendor, video), std::nullopt);
-    }
-    EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::on), std::nullopt);
-    EXPECT_EQ(software_decoding_reason(video, true),
+    EXPECT_EQ(software_decoding_reason(mono, true),
               "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
               "unset)");
+
+    // Check both an older NVIDIA decoder and one never probed.
+    for (const std::optional<bool> known : {std::optional<bool>(false), std::optional<bool>()}) {
+        pc.nvidia_decodes_10bit_h264 = known;
+        SCOPED_TRACE(known.has_value() ? "8-bit decoder" : "unprobed decoder");
+        EXPECT_EQ(pick_decode(pc, nvidia, ten_bit), std::nullopt);
+        EXPECT_EQ(pick_decode(pc, nvidia, lossless), std::nullopt);
+        EXPECT_EQ(pick_decode(pc, nvidia, unknown), std::nullopt);
+        EXPECT_EQ(pick_decode(pc, nvidia, high), "cuda");
+    }
+    const auto mac = apple_decoders({"h264"});
+    EXPECT_EQ(pick_decode(mac, automatic, lossless, MacGpuDecoding::on), "videotoolbox");
+    EXPECT_EQ(pick_decode(mac, automatic, mono, MacGpuDecoding::on), std::nullopt);
+
+    // A software rule takes priority over a failure. Omit explanations for GPU decoding and missing plans.
+    const auto vvc = profiled_video("vvc", "yuv420p", "High");
+    const HardwareDecoding software{};
+    EXPECT_EQ(software_decoding_why(std::nullopt, high, mono, true, std::nullopt), SoftwareDecodingWhy{});
+    EXPECT_EQ(software_decoding_why(HardwareDecoding{"cuda", std::nullopt}, high, mono, true, "it hung"),
+              (SoftwareDecodingWhy{"", software_decoding_reason(mono, true)}));
+    EXPECT_EQ(software_decoding_why(software, vvc, high, true, "it hung"),
+              (SoftwareDecodingWhy{"VVdeC decodes it on the CPU",
+                                   "the GPU's video decoding failed in this run (it hung)"}));
+    EXPECT_EQ(software_decoding_why(software, high, high, true, std::nullopt).distorted,
+              "no GPU decoder here for h264");
+    EXPECT_EQ(software_decoding_why(software, high, high, false, "it hung"),
+              (SoftwareDecodingWhy{"GPU decoding is off", "GPU decoding is off"}));
 }
 
-// 4:2:2 and 4:4:4 go to the chosen maker's decoder where it says it takes them, never to another maker's nor where
-// FFmpeg is to decode, and not from H.264's 4:4:4 profiles. Where that decoder then refuses or fails, the pass is
-// made again with those videos on the CPU, and the other where it was unless the GPU was found wrong.
+// The chosen maker must support the chroma layout. No switching adapters to find another decoder.
 TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
+    using enum GpuVendor;
+    using enum MacGpuDecoding;
     DecodingCapabilities pc;
     pc.hwaccels = {"cuda", "qsv"};
-    pc.vendors = {GpuVendor::nvidia, GpuVendor::intel};
+    pc.vendors = {nvidia, intel};
     pc.other_chroma = {{"cuda", {"h264 yuv422p", "hevc yuv422p10le"}}, {"qsv", {"hevc yuv444p"}}};
-    const auto picked = [&](const char* codec, const char* pix_fmt, GpuVendor vendor = GpuVendor::automatic,
-                            const char* profile = "High 4:2:2", MacGpuDecoding mac = MacGpuDecoding::on,
-                            const char* field_order = "progressive", int width = 1920, int height = 1080) {
-        VideoInfo video;
-        video.codec_name = codec;
-        video.pix_fmt = pix_fmt;
-        video.profile = profile;
-        video.field_order = field_order;
-        video.width = width;
-        video.height = height;
-        return pick_decode(pc, vendor, video, mac);
+    const auto stream = [](const char* codec, const char* format, const char* profile = "High 4:2:2",
+                           Size size = {1920, 1080}, const char* fields = "progressive") {
+        return profiled_video(codec, format, profile, size, fields);
     };
-    EXPECT_EQ(picked("h264", "yuvj422p"), "cuda");
-    EXPECT_EQ(picked("hevc", "yuv422p10le"), "cuda");
-    EXPECT_EQ(picked("hevc", "yuv422p10le", GpuVendor::intel), std::nullopt);
-    EXPECT_EQ(picked("hevc", "yuv444p"), std::nullopt);  // Intel's takes it, but NVIDIA's is chosen
-    EXPECT_EQ(picked("hevc", "yuv444p", GpuVendor::intel), "qsv");
-    EXPECT_EQ(picked("hevc", "yuv422p10le", GpuVendor::nvidia, "Rext", MacGpuDecoding::off), std::nullopt);
-    pc.nvidia_decodes_10bit_h264 = true;  // an RTX 50 series, which takes the 4:4:4 profile in 4:2:0
-    EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:4:4 Predictive"), std::nullopt);
-    EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, ""), std::nullopt);
-    EXPECT_EQ(picked("h264", "yuv422p", GpuVendor::nvidia, "High 4:2:2", MacGpuDecoding::on, "tt"), std::nullopt);
+    const auto hevc422 = stream("hevc", "yuv422p10le");
+    const auto hevc444 = stream("hevc", "yuv444p");
+    check_decoders(pc, {
+        {"full range", automatic, stream("h264", "yuvj422p"), "cuda", on},
+        {"422 automatic", automatic, hevc422, "cuda", on},
+        {"422 Intel", intel, hevc422, std::nullopt, on},
+        {"444 automatic", automatic, hevc444, std::nullopt, on},
+        {"444 Intel", intel, hevc444, "qsv", on},
+        {"FFmpeg", nvidia, stream("hevc", "yuv422p10le", "Rext"), std::nullopt, off},
+    });
+    pc.nvidia_decodes_10bit_h264 = true;
+    check_decoders(pc, {
+        {"444 profile", nvidia, stream("h264", "yuv422p", "High 4:4:4 Predictive"), std::nullopt, on},
+        {"unprobed", nvidia, stream("h264", "yuv422p", ""), std::nullopt, on},
+        {"interlaced NVIDIA", nvidia, stream("h264", "yuv422p", "High 4:2:2", {1920, 1080}, "tt"), std::nullopt, on},
+    });
 
-    // A Mac's decodes H.265's, at any size
-    pc.hwaccels = {"videotoolbox"};
-    pc.vendors = {};
-    pc.videotoolbox_codecs = {"hevc", "h264"};
-    pc.other_chroma = {{"videotoolbox", {"hevc yuv444p10le"}}};
-    const auto mac_picks = [&](const char* codec, const char* pix_fmt, MacGpuDecoding mac, int width, int height) {
-        return picked(codec, pix_fmt, GpuVendor::automatic, "Rext", mac, "progressive", width, height);
-    };
-    EXPECT_EQ(mac_picks("hevc", "yuv444p10le", MacGpuDecoding::on, 3840, 1600), "videotoolbox");
-    EXPECT_EQ(mac_picks("hevc", "yuv444p10le", MacGpuDecoding::on, 1920, 1080), "videotoolbox");
-    EXPECT_EQ(mac_picks("hevc", "yuv444p10le", MacGpuDecoding::off, 3840, 1600), std::nullopt);
-    EXPECT_EQ(mac_picks("h264", "yuv422p", MacGpuDecoding::on, 3840, 1600), std::nullopt);
-    // Nor interlaced H.264
-    EXPECT_EQ(picked("h264", "yuv420p", GpuVendor::automatic, "High"), "videotoolbox");
-    EXPECT_EQ(picked("h264", "yuv420p", GpuVendor::automatic, "High", MacGpuDecoding::on, "tt"), std::nullopt);
+    auto mac = apple_decoders({"hevc", "h264"});
+    mac.nvidia_decodes_10bit_h264 = true;
+    mac.other_chroma = {{"videotoolbox", {"hevc yuv444p10le"}}};
+    const auto wide = stream("hevc", "yuv444p10le", "Rext", {3840, 1600});
+    check_decoders(mac, {
+        {"wide", automatic, wide, "videotoolbox", on},
+        {"HD", automatic, stream("hevc", "yuv444p10le", "Rext"), "videotoolbox", on},
+        {"disabled", automatic, wide, std::nullopt, off},
+        {"H.264 422", automatic, stream("h264", "yuv422p", "Rext", {3840, 1600}), std::nullopt, on},
+        {"progressive", automatic, stream("h264", "yuv420p", "High"), "videotoolbox", on},
+        {"interlaced Apple", automatic, stream("h264", "yuv420p", "High", {1920, 1080}, "tt"), std::nullopt, on},
+    });
 
+    // A failed decoder changes only its side unless the GPU itself was wrong.
     VideoInfo reference, test;
     reference.pix_fmt = "yuv422p10le";
     test.pix_fmt = "yuv420p10le";
@@ -453,42 +393,10 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     EXPECT_EQ(seek_safe_decoder("qsv", reference), std::nullopt);  // FFmpeg's decoding takes 4:2:0 alone
 }
 
-// A pass says why each video it decoded in software was: VVdeC's for VVC, a
-// rule, the GPU's video decoding having failed in the run, or no decoder
-// here; nothing for a video on the GPU, or for a pass without a plan.
-TEST(Decisions, APassSaysWhyEachVideoItDecodedInSoftwareWas) {
-    VideoInfo h264;
-    h264.codec_name = "h264";
-    h264.pix_fmt = "yuv420p";
-    h264.width = 1920;
-    h264.height = 1080;
-    h264.profile = "High";
-    VideoInfo vvc = h264;
-    vvc.codec_name = "vvc";
-    VideoInfo monochrome = h264;
-    monochrome.monochrome_h264 = true;
-    const HardwareDecoding software{};
-    EXPECT_EQ(software_decoding_why(std::nullopt, h264, monochrome, true, std::nullopt), SoftwareDecodingWhy{});
-    // A rule comes before the run's failure.
-    EXPECT_EQ(software_decoding_why(HardwareDecoding{"cuda", std::nullopt}, h264, monochrome, true, "it hung"),
-              (SoftwareDecodingWhy{"", software_decoding_reason(monochrome, true)}));
-    EXPECT_EQ(software_decoding_why(software, vvc, h264, true, "it hung"),
-              (SoftwareDecodingWhy{"VVdeC decodes it on the CPU",
-                                   "the GPU's video decoding failed in this run (it hung)"}));
-    EXPECT_EQ(software_decoding_why(software, h264, h264, true, std::nullopt).distorted,
-              "no GPU decoder here for h264");
-    EXPECT_EQ(software_decoding_why(software, h264, h264, false, "it hung"),
-              (SoftwareDecodingWhy{"GPU decoding is off", "GPU decoding is off"}));
-}
-
-// A saved run's video without a profile takes the one its file is read with
-// again, and nothing else; one with a profile, or another file or codec,
-// keeps what it had.
-TEST(Decisions, ASavedVideoTakesOnlyTheProfileReadFromItsFile) {
-    VideoInfo saved;
-    saved.path = "E:/videos/source.mkv";
+// Backfill only missing details for the same file and codec. Keep the saved dimensions.
+TEST(Decisions, SavedVideosPreserveRunDetailsAndRefreshFileMetadata) {
+    VideoInfo saved = video(1920, 0, "E:/videos/source.mkv");
     saved.codec_name = "h264";
-    saved.width = 1920;
     VideoInfo read = saved;
     read.profile = "High";
     read.width = 3840;  // the file's details now: not taken
@@ -517,8 +425,7 @@ TEST(Decisions, ASavedVideoTakesOnlyTheProfileReadFromItsFile) {
     EXPECT_FALSE(take_read_details(saved, other));
     EXPECT_EQ(saved.profile, "");
 
-    // Monochrome, which a run saved before 2.5 does not say, is taken; a
-    // reading that did not look (false) never clears it.
+    // A probe that did not look for monochrome must never clear an earlier detection.
     read.profile.clear();
     read.monochrome_h264 = true;
     EXPECT_TRUE(take_read_details(saved, read));
@@ -529,56 +436,44 @@ TEST(Decisions, ASavedVideoTakesOnlyTheProfileReadFromItsFile) {
     read.vvc_palette = true;  // likewise
     EXPECT_TRUE(take_read_details(saved, read));
     EXPECT_TRUE(saved.vvc_palette);
+
+    // A saved result takes the current file's metadata but keeps the run's scaling.
+    VideoInfo moved = video(0, 0, "E:/videos/moved from here/test.mkv");
+    moved.duration = 10.302;
+    moved.scaled_to = std::pair(1920, 1080);
+    VideoInfo current = video(0, 0, "E:/videos/test.mkv");
+    current.duration = 10.302;
+    current.lead_in = 0.167;
+    current.format_name = "matroska,webm";
+    current.bit_rate = 1'500'000;
+    current.film_grain = 1u;
+    moved.take_current_reading(current);
+    EXPECT_EQ(moved.path, current.path);
+    EXPECT_EQ(moved.lead_in, 0.167);
+    EXPECT_EQ(moved.format_name, "matroska,webm");
+    EXPECT_EQ(moved.bit_rate, 1'500'000);
+    EXPECT_EQ(moved.film_grain, 1u);
+    EXPECT_EQ(moved.scaled_to, std::pair(1920, 1080));
 }
 
-// A saved result's video, its file just read again (its scores were saved for
-// this very file), is the file as read now: the reading knows what saved
-// scores do not keep (the lead-in, the container) and the bitrate and film
-// grain as read now. Only the size the run scaled its frames to stays.
-TEST(Decisions, ASavedResultsVideoIsItsFileAsReadNow) {
-    VideoInfo saved;
-    saved.path = "E:/videos/moved from here/test.mkv";
-    saved.duration = 10.302;
-    saved.scaled_to = std::pair(1920, 1080);
-    VideoInfo read;
-    read.path = "E:/videos/test.mkv";
-    read.duration = 10.302;
-    read.lead_in = 0.167;
-    read.format_name = "matroska,webm";
-    read.bit_rate = 1'500'000;
-    read.film_grain = 1u;
-    saved.take_current_reading(read);
-    EXPECT_EQ(saved.path, read.path);
-    EXPECT_EQ(saved.lead_in, 0.167);
-    EXPECT_EQ(saved.format_name, "matroska,webm");
-    EXPECT_EQ(saved.bit_rate, 1'500'000);
-    EXPECT_EQ(saved.film_grain, 1u);
-    EXPECT_EQ(saved.scaled_to, std::pair(1920, 1080));
-}
+TEST(Decisions, RoundingFrameRatesAndPairingMatchThePythonApp) {
+    // Round true halves to even. The binary value of 2.675 lies just below halfway.
+    EXPECT_EQ(python_round(2.5, 0), 2.0);
+    EXPECT_EQ(python_round(3.5, 0), 4.0);
+    EXPECT_EQ(python_round(2.675, 2), 2.67);
 
-TEST(Decisions, FrameRatesBecomeThePythonAppsFractions) {
     for (const Json& item : decisions()["fractions"]) {
         const double rate = *test::reference_number(item["value"]);
         const Rational fraction = limit_denominator(rate);
         EXPECT_EQ(fraction.numerator, item["fraction"][0].get<long long>()) << item["value"];
         EXPECT_EQ(fraction.denominator, item["fraction"][1].get<long long>()) << item["value"];
     }
-}
-
-TEST(Decisions, AFrameLimitKeepsThePythonAppsFrames) {
     for (const Json& item : decisions()["within"]) {
-        const std::optional<std::string> limit =
-            item["limit"].is_null() ? std::nullopt : std::optional<std::string>(item["limit"].get<std::string>());
+        const auto limit = optional_text(item["limit"]);
         const Rational rate{item["rate"][0].get<long long>(), item["rate"][1].get<long long>()};
-        const std::optional<long long> frames = frames_within(limit, rate);
-        EXPECT_EQ(frames.has_value(), !item["frames"].is_null()) << item.dump();
-        if (frames) {
-            EXPECT_EQ(*frames, item["frames"].get<long long>()) << item.dump();
-        }
+        const auto frames = item["frames"].is_null() ? std::nullopt : std::optional(item["frames"].get<long long>());
+        EXPECT_EQ(frames_within(limit, rate), frames) << item.dump();
     }
-}
-
-TEST(Decisions, FramesArePairedAsThePythonAppPairsThem) {
     const Json& expected = decisions()["frame_filters"];
     const Rational rate{24000, 1001};
     EXPECT_EQ(framesync_opts(), expected["framesync"].get<std::vector<std::string>>());
@@ -586,10 +481,7 @@ TEST(Decisions, FramesArePairedAsThePythonAppPairsThem) {
 }
 
 VideoInfo video_from(const Json& item) {
-    VideoInfo info;
-    info.path = platform::path_from_text(item["path"].get<std::string>());
-    info.width = 1920;
-    info.height = 1080;
+    VideoInfo info = video(1920, 1080, platform::path_from_text(item["path"].get<std::string>()));
     info.fps = *test::reference_number(item["fps"]);
     info.duration = *test::reference_number(item["duration"]);
     info.nominal_fps = *test::reference_number(item["nominal_fps"]);
@@ -598,83 +490,19 @@ VideoInfo video_from(const Json& item) {
     return info;
 }
 
-// Why pair_problem refuses a pair, as the user reads it; empty where it does not.
-template <typename... Range>
-std::string refusal(const VideoInfo& source, const VideoInfo& test, const Range&... range) {
-    const std::optional<PairProblem> problem = pair_problem(source, test, range...);
+std::string refusal(const std::optional<PairProblem>& problem) {
     return problem ? problem->text : "";
 }
 
-TEST(Decisions, TwoVideosAreRefusedAsThePythonAppRefusesThem) {
+TEST(Decisions, ComparisonRejectsIncompatibleVideoPairs) {
     for (const Json& item : decisions()["pairs"]) {
         SCOPED_TRACE(item["name"].get<std::string>());
-        EXPECT_EQ(refusal(video_from(item["source"]), video_from(item["test"]), 0, item["range_end"].get<long long>()),
-                  item["problem"].is_null() ? "" : item["problem"].get<std::string>());
+        EXPECT_EQ(refusal(pair_problem(video_from(item["source"]), video_from(item["test"]), 0,
+                                       item["range_end"].get<long long>())),
+                  optional_text(item["problem"]).value_or(""));
     }
-}
 
-// A range must end after it starts and start within both videos, and needs
-// their frame rates to count its frames; with no end, the videos must last
-// as long.
-TEST(Decisions, ARangeIsRefusedWhereItCannotBeCompared) {
-    VideoInfo source;
-    source.fps = 24.0;
-    source.duration = 60.0;
-    VideoInfo shorter = source;
-    shorter.duration = 30.0;
-    EXPECT_EQ(refusal(source, source, 20, 10), "The range ends before it starts.");
-    EXPECT_EQ(refusal(source, shorter, 40, 50), "The range starts after the end of one of the videos.");
-    EXPECT_EQ(refusal(source, shorter, 10, 20), "");
-    EXPECT_TRUE(refusal(source, shorter, 10, 0).starts_with("Durations do not match"));
-    EXPECT_TRUE(pair_problem(source, shorter, 10, 0)->lengths_alone);
-    EXPECT_FALSE(pair_problem(source, shorter, 40, 0)->lengths_alone);  // starts past the shorter's end
-    VideoInfo no_rate = source;
-    no_rate.fps = 0.0;
-    EXPECT_EQ(refusal(no_rate, no_rate, 10, 20), "A range needs the videos' frame rates, which are not known.");
-}
-
-// Lengths count from each video's first frame, as its frames are paired: a
-// Matroska cut whose first frame comes at 0.167 s, 712 frames at 24 fps
-// (29.833 s from the file's zero), lasts as long as its re-encode starting
-// at 0 (29.667 s). Without that lead-in, the same 0.167 s is a difference.
-TEST(Decisions, LengthsCountFromEachVideosFirstFrame) {
-    VideoInfo cut;
-    cut.fps = 24.0;
-    cut.duration = 29.833;
-    cut.lead_in = 0.167;
-    VideoInfo encode = cut;
-    encode.duration = 29.667;
-    encode.lead_in = 0.0;
-    EXPECT_EQ(refusal(cut, encode, 0, 0), "");
-    VideoInfo longer = encode;
-    longer.duration = 29.833;
-    EXPECT_TRUE(refusal(longer, encode, 0, 0).starts_with("Durations do not match (29.833 vs 29.667"));
-}
-
-// A range of frames: it must end after it starts, start within both videos
-// and end no later than the shorter one's last frame.
-TEST(Decisions, ARangeOfFramesIsRefusedWhereItCannotBeCompared) {
-    VideoInfo source;
-    source.fps = 50.0;
-    source.duration = 10.0;  // 500 frames
-    VideoInfo shorter = source;
-    shorter.duration = 4.0;  // 200 frames
-    EXPECT_EQ(refusal(source, shorter, ComparedRange{100, 50, RangeUnit::frames}),
-              "The range ends before it starts.");
-    EXPECT_EQ(refusal(source, shorter, ComparedRange{200, 0, RangeUnit::frames}),
-              "The range starts after the end of one of the videos.");
-    EXPECT_EQ(refusal(source, shorter, ComparedRange{100, 201, RangeUnit::frames}),
-              "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(refusal(source, shorter, ComparedRange{100, 200, RangeUnit::frames}), "");
-    EXPECT_EQ(refusal(source, shorter, ComparedRange{0, 1, RangeUnit::frames}), "");
-    EXPECT_TRUE(
-        refusal(source, shorter, ComparedRange{100, 0, RangeUnit::frames}).starts_with("Durations do not match"));
-}
-
-// Video Compare places a raw stream's frames by its rate: it refuses one
-// whose rate is not known or differs from the reference's, but a raw stream
-// shorter than the reference is shown, as any shorter pair is.
-TEST(Decisions, VideoCompareRefusesARawStreamOnlyForItsFrameRate) {
+    // Video Compare allows shorter raw streams when their frame rates match.
     VideoInfo reference;
     reference.fps = reference.nominal_fps = 60.0;
     reference.duration = 10.0;
@@ -685,96 +513,140 @@ TEST(Decisions, VideoCompareRefusesARawStreamOnlyForItsFrameRate) {
     raw.set_frame_rate(60.0);
     EXPECT_EQ(untimed_pair_problem(reference, raw), std::nullopt);
     raw.set_frame_rate(50.0);
-    EXPECT_TRUE(untimed_pair_problem(reference, raw)->starts_with("Frame rates do not match"));
+    const auto mismatch = untimed_pair_problem(reference, raw);
+    ASSERT_TRUE(mismatch);
+    EXPECT_TRUE(mismatch->starts_with("Frame rates do not match"));
 }
 
-// A range is counted in frames: one ending within the shorter video's last,
-// partial second compares to its end (a 300-frame encode, 12.5 s at
-// 24000/1001, to 13 s), whichever of the two is shorter, and one whose
-// last second has none of its frames (288 frames last 12.012 s, none in
-// second 12) is refused. Below 1 fps a second may have no frame at all.
-TEST(Decisions, ARangeEndingInAVideosLastPartialSecondComparesToItsEnd) {
-    VideoInfo source;
-    source.fps = 24000.0 / 1001.0;
-    source.duration = 60.0;
-    VideoInfo encode = source;
-    encode.duration = 300 * 1001.0 / 24000.0;
-    EXPECT_EQ(refusal(source, encode, 0, 13), "");
-    EXPECT_EQ(refusal(source, encode, 12, 13), "");
-    EXPECT_EQ(refusal(encode, source, 0, 13), "");
-    EXPECT_EQ(refusal(source, encode, 0, 14), "The range extends beyond the end of one of the videos.");
-    VideoInfo whole_seconds = source;
-    whole_seconds.duration = 288 * 1001.0 / 24000.0;
-    EXPECT_EQ(refusal(source, whole_seconds, 0, 12), "");
-    EXPECT_EQ(refusal(source, whole_seconds, 0, 13), "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(refusal(source, whole_seconds, 12, 13), "The range starts after the end of one of the videos.");
-    EXPECT_EQ(refusal(source, whole_seconds, 12, 0), "The range starts after the end of one of the videos.");
-    VideoInfo slides;
-    slides.fps = 0.5;
-    slides.duration = 6.0;  // frames at 0, 2 and 4 s
-    EXPECT_EQ(refusal(slides, slides, 1, 2), "The range contains no frame of the videos.");
-    EXPECT_EQ(refusal(slides, slides, 1, 3), "");
-    // Milliseconds, as the frames in them: between two frames, none; past
-    // the shorter video's frames, beyond its end (288 frames end at 12.012 s).
-    EXPECT_EQ(refusal(slides, slides, ComparedRange{500, 1500, RangeUnit::milliseconds}),
-              "The range contains no frame of the videos.");
-    EXPECT_EQ(refusal(slides, slides, ComparedRange{500, 2500, RangeUnit::milliseconds}), "");
-    EXPECT_EQ(refusal(source, whole_seconds, ComparedRange{11500, 12011, RangeUnit::milliseconds}), "");
-    EXPECT_EQ(refusal(source, whole_seconds, ComparedRange{11500, 12013, RangeUnit::milliseconds}),
-              "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(refusal(source, whole_seconds, ComparedRange{2500, 1500, RangeUnit::milliseconds}),
-              "The range ends before it starts.");
+VideoInfo timed_video(double fps, double duration, double lead_in = 0) {
+    VideoInfo info;
+    info.fps = fps;
+    info.duration = duration;
+    info.lead_in = lead_in;
+    return info;
 }
 
-TEST(Decisions, ShapesAndComparedSizesAreThePythonAppsOwn) {
+TEST(Decisions, RangesAreCheckedAgainstTheFramesInBothVideos) {
+    const auto minute = timed_video(24, 60);
+    const auto shorter = timed_video(24, 30.0);
+    const auto no_rate = timed_video(0.0, 60);
+    const auto film = timed_video(50, 10);
+    const auto sample = timed_video(50, 4);
+    const auto slides = timed_video(0.5, 6.0);  // frames at 0, 2 and 4 seconds
+    const auto source = timed_video(24000.0 / 1001.0, 60);
+    const auto partial = timed_video(source.fps, 300 * 1001.0 / 24000.0);
+    const auto whole = timed_video(source.fps, 288 * 1001.0 / 24000.0);  // lasts 12.012 s, no frame in second 12
+    const auto cut = timed_video(24, 29.833, 0.167);
+    const auto encode = timed_video(24, 29.667);
+    constexpr auto reversed = "The range ends before it starts.";
+    constexpr auto late = "The range starts after the end of one of the videos.";
+    constexpr auto beyond = "The range extends beyond the end of one of the videos.";
+    constexpr auto empty = "The range contains no frame of the videos.";
+    constexpr auto unknown = "A range needs the videos' frame rates, which are not known.";
+    struct RangeCase {
+        const char* name;
+        const VideoInfo& source;
+        const VideoInfo& test;
+        ComparedRange range;
+        const char* expected;
+    };
+    using enum RangeUnit;
+    const RangeCase cases[] = {
+        {"reversed", minute, minute, {20, 10}, reversed},
+        {"past shorter", minute, shorter, {40, 50}, late},
+        {"within both", minute, shorter, {10, 20}, ""},
+        {"unknown fps", no_rate, no_rate, {10, 20}, unknown},
+        {"lead-in", cut, encode, {0, 0}, ""},
+        {"reversed frames", film, sample, {100, 50, frames}, reversed},
+        {"starts at EOF", film, sample, {200, 0, frames}, late},
+        {"ends past EOF", film, sample, {100, 201, frames}, beyond},
+        {"ends at EOF", film, sample, {100, 200, frames}, ""},
+        {"first frame", film, sample, {0, 1, frames}, ""},
+        {"partial last second", source, partial, {0, 13}, ""},
+        {"only last second", source, partial, {12, 13}, ""},
+        {"shorter source", partial, source, {0, 13}, ""},
+        {"past partial", source, partial, {0, 14}, beyond},
+        {"all frames", source, whole, {0, 12}, ""},
+        {"empty last second", source, whole, {0, 13}, beyond},
+        {"starts after last frame", source, whole, {12, 13}, late},
+        {"open end after last frame", source, whole, {12, 0}, late},
+        {"between slides", slides, slides, {1, 2}, empty},
+        {"one slide", slides, slides, {1, 3}, ""},
+        {"between slides in ms", slides, slides, {500, 1500, milliseconds}, empty},
+        {"one slide in ms", slides, slides, {500, 2500, milliseconds}, ""},
+        {"just before EOF", source, whole, {11500, 12011, milliseconds}, ""},
+        {"just after EOF", source, whole, {11500, 12013, milliseconds}, beyond},
+        {"reversed ms", source, whole, {2500, 1500, milliseconds}, reversed},
+    };
+    for (const auto& row : cases) {
+        SCOPED_TRACE(row.name);
+        const auto problem = row.range.unit == seconds
+                                 ? pair_problem(row.source, row.test, row.range.start, row.range.end)
+                                 : pair_problem(row.source, row.test, row.range);
+        EXPECT_EQ(refusal(problem), row.expected);
+    }
+
+    const auto check_length_flag = [](const std::optional<PairProblem>& problem, bool lengths_only) {
+        SCOPED_TRACE(lengths_only);
+        ASSERT_TRUE(problem);
+        EXPECT_EQ(problem->lengths_alone, lengths_only);
+    };
+    const auto open_end = pair_problem(minute, shorter, 10, 0);
+    EXPECT_TRUE(refusal(open_end).starts_with("Durations do not match"));
+    check_length_flag(open_end, true);
+    check_length_flag(pair_problem(minute, shorter, 40, 0), false);
+    EXPECT_TRUE(refusal(pair_problem(film, sample, {100, 0, frames})).starts_with("Durations do not match"));
+    EXPECT_TRUE(refusal(pair_problem(timed_video(24, 29.833), encode, 0, 0))
+                    .starts_with("Durations do not match (29.833 vs 29.667"));
+}
+
+VideoInfo frame_from(const Json& size) {
+    return video(size[0].get<int>(), size[1].get<int>());
+}
+
+VideoInfo with_sar(int width, int height, const std::string& sar = "1:1") {
+    auto info = video(width, height);
+    info.sar = sar;
+    return info;
+}
+
+TEST(Decisions, PictureShapeDeterminesComparedAndResampledSizes) {
     for (const Json& item : decisions()["shapes"]) {
-        VideoInfo info;
-        info.width = item["width"].get<int>();
-        info.height = item["height"].get<int>();
-        info.sar = item["sar"].get<std::string>();
+        const auto info = with_sar(item["width"].get<int>(), item["height"].get<int>(), item["sar"].get<std::string>());
         EXPECT_EQ(display_aspect_ratio(info), *test::reference_number(item["aspect"])) << item.dump();
     }
     for (const Json& item : decisions()["compared"]) {
-        VideoInfo source;
-        source.width = item["source"][0].get<int>();
-        source.height = item["source"][1].get<int>();
-        VideoInfo test;
-        test.width = item["test"][0].get<int>();
-        test.height = item["test"][1].get<int>();
         const ScaleDirection direction = item["direction"].get<std::string>() == "distorted_to_source"
                                              ? ScaleDirection::distorted_to_source
                                              : ScaleDirection::source_to_distorted;
-        const Size size = compared_dimensions(source, test, direction);
+        const Size size = compared_dimensions(frame_from(item["source"]), frame_from(item["test"]), direction);
         EXPECT_EQ(size.first, item["size"][0].get<int>()) << item.dump();
         EXPECT_EQ(size.second, item["size"][1].get<int>()) << item.dump();
     }
+
+    // Typed dimensions keep the aspect ratio. A listed width keeps its saved score label.
+    const Size film(3840, 2160);
+    EXPECT_EQ(resample_size_for_height(720, film), Size(1280, 720));
+    EXPECT_EQ(resample_size_for_width(1921, film), Size(1920, 1080));
+    EXPECT_EQ(resample_size_for_width(99999, film), Size(3838, 2158));
+
+    const Size portrait(1080, 1920);
+    EXPECT_EQ(resample_size_for_height(1280, portrait), Size(720, 1280));
+    EXPECT_EQ(resample_size_for_width(1, portrait), Size(16, 28));
+
+    const Size scope(4096, 1712);
+    EXPECT_EQ(resample_smallest_width(scope), 38);
+    EXPECT_EQ(resample_size_for_width(1, scope), Size(38, 16));
+    EXPECT_EQ(resample_size_for_height(418, scope), Size(1000, 418));
+
+    EXPECT_GT(resample_smallest_width({17, 10}), resample_largest_width({17, 10}));
+    EXPECT_GT(resample_smallest_width({300, 10}), resample_largest_width({300, 10}));
+
+    EXPECT_EQ(resample_target_of_width(1920).label, "1080p");
+    EXPECT_EQ(resample_target_of_width(1002).label, "1002w");
 }
 
-// The 853x480 source's 1706x960 test video has the source's box scaled exactly
-// (AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow).
-TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
-    ASSERT_FALSE(decisions()["common_picture"].empty());
-    const auto box = [](const Json& values) {
-        return values.is_null() ? std::nullopt
-                                : std::optional<CropBox>(CropBox{values[0].get<int>(), values[1].get<int>(),
-                                                                 values[2].get<int>(), values[3].get<int>()});
-    };
-    for (const Json& item : decisions()["common_picture"]) {
-        VideoInfo source;
-        source.width = item["source"][0].get<int>();
-        source.height = item["source"][1].get<int>();
-        VideoInfo test;
-        test.width = item["test"][0].get<int>();
-        test.height = item["test"][1].get<int>();
-        const auto [shared_source, shared_test] =
-            common_picture(source, test, box(item["source_box"]), box(item["test_box"]));
-        EXPECT_EQ(shared_source, box(item["shared"][0])) << item.dump();
-        EXPECT_EQ(shared_test, box(item["shared"][1])) << item.dump();
-    }
-}
-
-// A crop entered by hand (Manual, --source-crop): read as top:bottom:left:right, cut as entered with nothing
-// detected, refused where it cannot be cut, and given back from a detected box to start from.
+// Manual crops are top:bottom:left:right. They bypass detection.
 TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
     EXPECT_EQ(parse_crop_edges("22:22:0:0"), (CropEdges{22, 22, 0, 0}));
     EXPECT_EQ(parse_crop_edges("16384:0:0:0"), (CropEdges{16384, 0, 0, 0}));      // crop_edge_range's most
@@ -783,126 +655,136 @@ TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
     for (const char* wrong : {"22:22:0", "22:22:0:0:0", "a:b:c:d", "-2:0:0:0", "", "16385:0:0:0"}) {
         EXPECT_EQ(parse_crop_edges(wrong), std::nullopt) << wrong;
     }
-    VideoInfo hd;
-    hd.width = 1920;
-    hd.height = 1080;
+    const auto hd = video(1920, 1080);
     EXPECT_EQ(box_from_edges({22, 22, 0, 0}, hd, "the source"), (CropBox{1920, 1036, 0, 22}));
     EXPECT_EQ(box_from_edges({}, hd, "the source"), std::nullopt);
     EXPECT_THROW(box_from_edges({21, 21, 0, 0}, hd, "the source"), CropEntryError);   // odd lines
     EXPECT_THROW(box_from_edges({540, 530, 0, 0}, hd, "the source"), CropEntryError);  // under 16 rows left
-    // An odd-sized frame's box is even-sized, and its edges give it back
-    VideoInfo odd;
-    odd.width = 853;
-    odd.height = 481;
-    const std::optional<CropBox> box = box_from_edges({2, 2, 0, 0}, odd, "the source");
-    EXPECT_EQ(box, (CropBox{852, 476, 0, 2}));
-    EXPECT_EQ(box_from_edges(edges_of_box(*box, odd), odd, "the source"), box);
-    // Nothing entered still leaves out its odd lines, as every other crop entered does
+    // Even an empty crop drops the odd rows and columns.
+    const auto odd = video(853, 481);
     EXPECT_EQ(box_from_edges({}, odd, "the source"), (CropBox{852, 480, 0, 0}));
     // Nothing is detected (no FFmpeg is run): the test video, given no crop, is compared whole
     const auto [source_crop, test_crop] = crops_for(CropChoice(CropMode::manual, {22, 22, 0, 0}), "no ffmpeg", hd, hd,
                                                     CancelToken(), std::nullopt, std::nullopt, "bicubic");
     EXPECT_EQ(source_crop, (CropBox{1920, 1036, 0, 22}));
     EXPECT_EQ(test_crop, std::nullopt);
+
+    const auto box = box_from_edges({2, 2, 0, 0}, odd, "the source");
+    ASSERT_TRUE(box);
+    EXPECT_EQ(box, (CropBox{852, 476, 0, 2}));
+    EXPECT_EQ(box_from_edges(edges_of_box(*box, odd), odd, "the source"), box);
 }
 
-// A crop a few lines off from the encode's (issue #12: 1920x1040 against a 1920x1036 encode) is said; a real
-// difference in size, or two pictures that were not cropped, is not.
-TEST(Decisions, ACropAFewLinesOffIsSaid) {
-    VideoInfo source;
-    source.width = 1920;
-    source.height = 1080;
-    VideoInfo encode;
-    encode.width = 1920;
-    encode.height = 1036;
-    const std::optional<NearMissCrop> near = near_miss_crop(source, encode, CropBox{1920, 1040, 0, 20}, std::nullopt,
-                                                            ScaleDirection::source_to_distorted);
+// A few rows can be residual bars (#12). A genuine resize or two uncropped pictures need no warning.
+TEST(Decisions, PictureShapesDistinguishBlackBarsFromScaling) {
+    const auto source = video(1920, 1080);
+    const auto encode = video(1920, 1036);
+    const auto mismatch = [&](const VideoInfo& test, const std::optional<CropBox>& crop) {
+        return near_miss_crop(source, test, crop, std::nullopt, ScaleDirection::source_to_distorted);
+    };
+    const CropBox exact{1920, 1036, 0, 22};
+    EXPECT_FALSE(mismatch(encode, exact));
+    EXPECT_FALSE(mismatch(video(1280, 690), exact));
+    EXPECT_FALSE(mismatch(video(1920, 1072), std::nullopt));
+
+    // Before detection, an anamorphic frame can match the shape even when only the width changes.
+    const auto letterboxed = with_sar(1920, 1080);
+    const auto cut = with_sar(1918, 958);
+    const auto automatic_size = [&](const VideoInfo& test) {
+        return unrun_sizes(letterboxed, test, std::nullopt, std::nullopt, true);
+    };
+    EXPECT_EQ(automatic_size(cut), UnrunSizes::bars_decide);
+    EXPECT_EQ(automatic_size(with_sar(1920, 1036)), UnrunSizes::bars_decide);
+    EXPECT_EQ(automatic_size(with_sar(1440, 1080, "4:3")), UnrunSizes::scaled);
+    EXPECT_EQ(automatic_size(with_sar(1280, 720)), UnrunSizes::scaled);
+    EXPECT_EQ(automatic_size(with_sar(1920, 1076)), UnrunSizes::bars_decide);
+    EXPECT_EQ(unrun_sizes(letterboxed, cut, std::nullopt, std::nullopt, false), UnrunSizes::refused);
+    EXPECT_EQ(unrun_sizes(letterboxed, cut, CropBox{1920, 958, 0, 62}, std::nullopt, false), UnrunSizes::scaled);
+
+    const auto near = mismatch(encode, CropBox{1920, 1040, 0, 20});
     ASSERT_TRUE(near);
     EXPECT_TRUE(near->source_scaled);
-    EXPECT_EQ(near->scaled, (Size{1920, 1040}));
-    EXPECT_EQ(near->target, (Size{1920, 1036}));
-    EXPECT_FALSE(near_miss_crop(source, encode, CropBox{1920, 1036, 0, 22}, std::nullopt,
-                                ScaleDirection::source_to_distorted));  // the same picture
-    VideoInfo smaller = encode;
-    smaller.width = 1280;
-    smaller.height = 690;
-    EXPECT_FALSE(near_miss_crop(source, smaller, CropBox{1920, 1036, 0, 22}, std::nullopt,
-                                ScaleDirection::source_to_distorted));  // a real downscale
-    VideoInfo uncropped = encode;
-    uncropped.height = 1072;
-    EXPECT_FALSE(near_miss_crop(source, uncropped, std::nullopt, std::nullopt, ScaleDirection::source_to_distorted));
+    EXPECT_EQ(near->scaled, Size(1920, 1040));
+    EXPECT_EQ(near->target, Size(1920, 1036));
 }
 
-// Before a run, the Videos list said a letterboxed 1920x1080 reference was scaled to a 1918x958 encode cut of its
-// bars (the run cuts them instead), as only a difference in one dimension was taken for bars. Pictures of different
-// shapes, or a few lines apart, may be bars; an anamorphic picture the same shape as the other is scaled; with no
-// bars to find, the run refuses different shapes.
-TEST(Decisions, BeforeARunBarsAreToldByThePicturesShapes) {
-    const auto video = [](int width, int height, const char* sar) {
-        VideoInfo info;
-        info.width = width;
-        info.height = height;
-        info.sar = sar;
-        return info;
+void check_reference_boxes() {
+    ASSERT_FALSE(decisions()["common_picture"].empty());
+    for (const Json& item : decisions()["common_picture"]) {
+        const auto [source, test_box] =
+            common_picture(frame_from(item["source"]), frame_from(item["test"]), test::crop_from(item["source_box"]),
+                           test::crop_from(item["test_box"]));
+        EXPECT_EQ(source, test::crop_from(item["shared"][0])) << item.dump();
+        EXPECT_EQ(test_box, test::crop_from(item["shared"][1])) << item.dump();
+    }
+}
+
+// Map a cropped encode to the rows and columns the source actually shows (#18, #20).
+TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
+    check_reference_boxes();
+    const Size hd{1920, 1080}, uhd{3840, 2160};
+    const CropBox bars{1920, 800, 0, 140};
+    const CropBox thin{1920, 1078, 0, 0};
+    const CropBox sd_box{854, 356, 0, 62};
+    const CropBox pillar{1638, 816, 140, 132};
+    const CropBox whole{1920, 816, 0, 0};
+    struct PictureCase {
+        const char* name;
+        Size source, test;
+        CropBox source_box, test_box;
+        CropBox expected_source = source_box;
+        CropBox expected_test = test_box;
+        bool check_shape = false;
     };
-    const VideoInfo letterboxed = video(1920, 1080, "1:1");
-    const VideoInfo cut_of_its_bars = video(1918, 958, "1:1");
-    EXPECT_EQ(unrun_sizes(letterboxed, cut_of_its_bars, std::nullopt, std::nullopt, true), UnrunSizes::bars_decide);
-    EXPECT_EQ(unrun_sizes(letterboxed, video(1920, 1036, "1:1"), std::nullopt, std::nullopt, true),
-              UnrunSizes::bars_decide);
-    EXPECT_EQ(unrun_sizes(letterboxed, video(1440, 1080, "4:3"), std::nullopt, std::nullopt, true),
-              UnrunSizes::scaled);  // anamorphic: the same shape, though the heights match
-    EXPECT_EQ(unrun_sizes(letterboxed, video(1280, 720, "1:1"), std::nullopt, std::nullopt, true), UnrunSizes::scaled);
-    EXPECT_EQ(unrun_sizes(letterboxed, video(1920, 1076, "1:1"), std::nullopt, std::nullopt, true),
-              UnrunSizes::bars_decide);  // the same shape, two lines off each edge: a thin bar or a scaling
-    EXPECT_EQ(unrun_sizes(letterboxed, cut_of_its_bars, std::nullopt, std::nullopt, false), UnrunSizes::refused);
-    // Crops entered by hand that cut the bars: the same shape, scaled by two columns.
-    EXPECT_EQ(unrun_sizes(letterboxed, cut_of_its_bars, CropBox{1920, 958, 0, 62}, std::nullopt, false),
-              UnrunSizes::scaled);
-}
+    const PictureCase cases[] = {
+        {"two thirds", uhd, {2560, 1440}, {3840, 2024, 0, 68}, {2560, 1352, 0, 44},
+         {3840, 2016, 0, 72}, {2560, 1344, 0, 48}},
+        {"nearly proportional", hd, {1366, 768}, bars, {1366, 570, 0, 99}, bars, {1366, 568, 0, 100}},
+        {"two rows cut", hd, {1920, 1078}, thin, thin},
+        {"cut below bars", hd, {1920, 1078}, bars, bars},
+        {"cut above bars", hd, {1920, 1078}, bars, {1920, 800, 0, 138}},
+        {"cut then scaled", hd, {1280, 718}, thin, {1280, 718, 0, 0}},
+        {"cut then halved", uhd, {1920, 1078}, {3840, 2156, 0, 2}, thin},
+        {"scaled pillars", hd, {1276, 720}, {1912, 1080, 4, 0}, {1276, 720, 0, 0}},
+        {"extra dark row", hd, {1920, 800}, bars, {1920, 798, 0, 2}, {1920, 798, 0, 142}, {1920, 798, 0, 2}},
+        {"thin right edge", hd, {1920, 816}, {1918, 816, 0, 132}, whole, {1918, 816, 0, 132}, {1918, 816, 0, 0}},
+        {"ambiguous edge", hd, {1640, 816}, pillar, {1640, 816, 0, 0}},
+        // Independently rounded boxes would show different rows and fail the shape check.
+        {"HD rows", hd, {854, 480}, bars, sd_box, {1920, 792, 0, 144}, {854, 352, 0, 64}, true},
+        {"UHD rows", uhd, {854, 480}, {3840, 1600, 0, 280}, sd_box, {3840, 1584, 0, 288}, {854, 352, 0, 64}, true},
+    };
+    for (const auto& row : cases) {
+        SCOPED_TRACE(row.name);
+        const auto source = video(row.source.first, row.source.second);
+        const auto test = video(row.test.first, row.test.second);
+        const auto [left, right] = common_picture(source, test, row.source_box, row.test_box);
+        EXPECT_EQ(left, row.expected_source);
+        EXPECT_EQ(right, row.expected_test);
+        if (row.check_shape) {
+            EXPECT_FALSE(shape_problem(source, test, left, right));
+        }
+    }
 
-TEST(Decisions, AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow) {
-    // 2/3 of the size: each box rounded on its own put the test picture's top at row 46, the source's row 69, not
-    // 68; on one grid both are cut to rows the scaling maps onto each other.
-    const auto [source, test] = common_picture(video(3840, 2160), video(2560, 1440), CropBox{3840, 2024, 0, 68},
-                                               CropBox{2560, 1352, 0, 44});
-    const CropBox source_rows{3840, 2016, 0, 72};
-    const CropBox test_rows{2560, 1344, 0, 48};
-    EXPECT_EQ(source, source_rows);
-    EXPECT_EQ(test, test_rows);
-    // Sizes only nearly one ratio apart: each box rounded on its own, as before.
-    const CropBox bars{1920, 800, 0, 140};
-    const auto [near_source, near_test] =
-        common_picture(video(1920, 1080), video(1366, 768), bars, CropBox{1366, 570, 0, 99});
-    const CropBox near_rows{1366, 568, 0, 100};
-    EXPECT_EQ(near_source, bars);
-    EXPECT_EQ(near_test, near_rows);
-}
-
-// Issue #18: an encode cropped when it was made (HandBrake's crop, FFmpeg's crop filter) is the source's picture at
-// the same size, though its frame is a fraction of a percent from the source's in shape: compared as it is, never
-// read as the source scaled.
-TEST(Decisions, AnEncodeCroppedWhenItWasMadeIsComparedAtItsOwnSize) {
-    const VideoInfo hd = video(1920, 1080);
-    // A 1-row line at the bottom, cut to HandBrake's 0/2/0/0: the test's whole frame, not 1920x1076.
-    const CropBox picture{1920, 1078, 0, 0};
-    const VideoInfo cut = video(1920, 1078);
-    EXPECT_EQ(common_picture(hd, cut, picture, picture), std::pair(std::optional(picture), std::optional(picture)));
-    // As black bars Source only cuts it, so the two share their saved scores (auto_folder_for_source_only).
-    EXPECT_EQ(test_crop_beside_source_box(picture, cut), std::nullopt);
-    // Bars of its own left after 2 rows were cut at the bottom, or at the top: each box as detected.
-    const CropBox bars{1920, 800, 0, 140};
-    EXPECT_EQ(common_picture(hd, cut, bars, bars), std::pair(std::optional(bars), std::optional(bars)));
-    const CropBox raised{1920, 800, 0, 138};
-    EXPECT_EQ(common_picture(hd, cut, bars, raised), std::pair(std::optional(bars), std::optional(raised)));
-    // A box further off than the rows cut cannot be this encode's: the picture both show, as before.
+    const auto source = video(1920, 1080);
+    const auto cut = video(1920, 1078);
+    EXPECT_EQ(test_crop_beside_source_box(thin, cut), std::nullopt);
     const CropBox too_high{1920, 800, 0, 137};
-    EXPECT_NE(common_picture(hd, cut, bars, too_high).second, std::optional(too_high));
+    EXPECT_NE(common_picture(source, cut, bars, too_high).second, too_high);
+    for (const CropBox frame : {CropBox{1280, 720, 0, 0}, CropBox{720, 404, 0, 0}}) {
+        SCOPED_TRACE(frame.w);
+        EXPECT_NE(common_picture(source, video(frame.w, frame.h), CropBox{1920, 1076, 0, 2}, frame).second, frame);
+    }
+
+    // Thin edges can come from rounding one dark line. A four-column edge cannot.
+    const auto cropped = [&](CropBox box) { return common_picture(source, video(1920, 816), box, whole).second; };
+    EXPECT_EQ(cropped({1918, 816, 2, 132}), (CropBox{1918, 816, 2, 0}));
+    EXPECT_EQ(cropped({1916, 816, 2, 132}), (CropBox{1916, 816, 2, 0}));
+    EXPECT_EQ(cropped({1916, 816, 0, 132}), whole);
 }
 
 // Frame Compare's crops for a pair not scored yet (crops_of_files): a file's
 // box may be unknown, its detection failed; nothing here needs pictures.
-TEST(Decisions, CropsOfFilesWithABoxUnknown) {
+TEST(Decisions, AutomaticAndSourceOnlyCropsHandleUnknownBoxesAndOddSizes) {
     const VideoInfo source = video(1920, 1080, "source.mkv");
     const VideoInfo test = video(1280, 720, "test.mkv");
     const CropBox bars{1920, 800, 0, 140};
@@ -911,102 +793,32 @@ TEST(Decisions, CropsOfFilesWithABoxUnknown) {
     // One file with itself keeps each box; Source only without the source's box cuts nothing.
     EXPECT_EQ(crops_of_files(CropMode::automatic, source, source, bars, std::nullopt), Crops(bars, std::nullopt));
     EXPECT_EQ(crops_of_files(CropMode::source_only, source, test, std::nullopt, test_bars), Crops());
-    // Auto with either box unknown, and both known: the picture both show.
-    EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, bars, std::nullopt),
-              common_picture(source, test, bars, std::nullopt));
-    EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, std::nullopt, test_bars),
-              common_picture(source, test, std::nullopt, test_bars));
-    EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, bars, test_bars),
-              common_picture(source, test, bars, test_bars));
+    const Crops detected[] = {{bars, std::nullopt}, {std::nullopt, test_bars}, {bars, test_bars}};
+    for (const auto& [left, right] : detected) {
+        SCOPED_TRACE(!left ? "test only" : !right ? "source only" : "both boxes");
+        EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, left, right),
+                  common_picture(source, test, left, right));
+    }
     // Source only: the source's box beside the test's full frame.
     EXPECT_EQ(crops_of_files(CropMode::source_only, source, test, bars, test_bars),
               Crops(bars, test_crop_beside_source_box(bars, test)));
     EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, test, bars, std::nullopt));
     EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, source, bars, bars));
+
+    // Source only trims a lone odd sample, leaving other bars intact.
+    const CropBox whole_on_even_samples{852, 480, 0, 0};
+    const CropBox letterboxed{852, 400, 0, 40};
+    EXPECT_EQ(test_crop_beside_source_box(whole_on_even_samples, video(853, 481)), whole_on_even_samples);
+    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(853, 401)), (CropBox{852, 400, 0, 0}));
+    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(852, 400)), std::nullopt);
+    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(853, 481)), std::nullopt);
 }
 
-// An encode cut to the source's bars when it was made and then scaled shows the source's box: both compared as
-// detected, never the source's bars cut from it again. A whole-frame scale still has them cut, and one that cannot
-// be told from a cut (its frame within a sample of the source's) is read so.
-TEST(Decisions, AnEncodeCutToTheSourcesBarsAndScaledShowsTheSourcesBox) {
-    const auto kept = [](const CropBox& source, const CropBox& test) {
-        return std::pair(std::optional(source), std::optional(test));
-    };
-    const CropBox thin{1920, 1078, 0, 0};
-    const CropBox scaled{1280, 718, 0, 0};
-    EXPECT_EQ(common_picture(video(1920, 1080), video(1280, 718), thin, scaled), kept(thin, scaled));
-    const CropBox uhd{3840, 2156, 0, 2};
-    const CropBox hd{1920, 1078, 0, 0};
-    EXPECT_EQ(common_picture(video(3840, 2160), video(1920, 1078), uhd, hd), kept(uhd, hd));
-    const CropBox pillars{1912, 1080, 4, 0};
-    const CropBox narrow{1276, 720, 0, 0};
-    EXPECT_EQ(common_picture(video(1920, 1080), video(1276, 720), pillars, narrow), kept(pillars, narrow));
-    // Cut to the bars at the same size, its own dark row found too: that row cut from the source as well.
-    const auto [source_rows, test_rows] = common_picture(video(1920, 1080), video(1920, 800), CropBox{1920, 800, 0, 140},
-                                                         CropBox{1920, 798, 0, 2});
-    EXPECT_EQ(source_rows, (CropBox{1920, 798, 0, 142}));
-    EXPECT_EQ(test_rows, (CropBox{1920, 798, 0, 2}));
-    // The whole frame scaled: the source's thin bars cut from the test video too.
-    const CropBox thin_bars{1920, 1076, 0, 2};
-    EXPECT_NE(common_picture(video(1920, 1080), video(1280, 720), thin_bars, CropBox{1280, 720, 0, 0}).second,
-              std::optional(CropBox{1280, 720, 0, 0}));
-    EXPECT_NE(common_picture(video(1920, 1080), video(720, 404), thin_bars, CropBox{720, 404, 0, 0}).second,
-              std::optional(CropBox{720, 404, 0, 0}));
-}
-
-// Issue #20: a thin dark edge of the source, cut 2 columns wide, that an encode cut to the bars kept (1920x816
-// beside a 1918x816 box): both compared at the source's box column for column, never 1918 columns scaled to 1920.
-TEST(Decisions, AnEncodeThatKeptTheSourcesThinEdgeIsComparedColumnForColumn) {
-    const CropBox whole_test{1920, 816, 0, 0};
-    const auto [source_box, test_box] =
-        common_picture(video(1920, 1080), video(1920, 816), CropBox{1918, 816, 0, 132}, whole_test);
-    EXPECT_EQ(source_box, (CropBox{1918, 816, 0, 132}));
-    EXPECT_EQ(test_box, (CropBox{1918, 816, 0, 0}));
-    // The edge at the left, and a thin edge on both sides of a frame as wide as the test.
-    EXPECT_EQ(common_picture(video(1920, 1080), video(1920, 816), CropBox{1918, 816, 2, 132}, whole_test).second,
-              std::optional(CropBox{1918, 816, 2, 0}));
-    EXPECT_EQ(common_picture(video(1920, 1080), video(1920, 816), CropBox{1916, 816, 2, 132}, whole_test).second,
-              std::optional(CropBox{1916, 816, 2, 0}));
-    // Pillars at the left and a thin edge at the right: the box at no edge of the frame on that axis is not
-    // grown, as it could grow either way.
-    const CropBox pillar_box{1638, 816, 140, 132};
-    const auto [pillar_source, pillar_test] =
-        common_picture(video(1920, 1080), video(1640, 816), pillar_box, CropBox{1640, 816, 0, 0});
-    EXPECT_EQ(pillar_source, std::optional(pillar_box));
-    EXPECT_EQ(pillar_test, std::optional(CropBox{1640, 816, 0, 0}));
-    // A thick edge (4 columns) is not one dark line rounded up: not grown.
-    EXPECT_EQ(common_picture(video(1920, 1080), video(1920, 816), CropBox{1916, 816, 0, 132}, whole_test).second,
-              std::optional(whole_test));
-}
-
-// Sizes not one fraction apart (854x480 against 1920x1080): the test video's picture rounded to even rows, and
-// the source's box those rows scaled to its size, so the two show the same rows. Each rounded on its own, the
-// source's box was 8 rows taller than the test's showed, and the pair was refused for its shapes.
-TEST(Decisions, SizesNotOneFractionApartStillShowTheSameRows) {
-    const auto [source, test] =
-        common_picture(video(1920, 1080), video(854, 480), CropBox{1920, 800, 0, 140}, CropBox{854, 356, 0, 62});
-    EXPECT_EQ(source, (CropBox{1920, 792, 0, 144}));  // the test's rows 64 to 416 at the source's size
-    EXPECT_EQ(test, (CropBox{854, 352, 0, 64}));
-    EXPECT_FALSE(shape_problem(video(1920, 1080), video(854, 480), source, test));
-    const auto [uhd_source, uhd_test] =
-        common_picture(video(3840, 2160), video(854, 480), CropBox{3840, 1600, 0, 280}, CropBox{854, 356, 0, 62});
-    EXPECT_EQ(uhd_source, (CropBox{3840, 1584, 0, 288}));
-    EXPECT_EQ(uhd_test, (CropBox{854, 352, 0, 64}));
-    EXPECT_FALSE(shape_problem(video(3840, 2160), video(854, 480), uhd_source, uhd_test));
-}
-
-// Black bars Source only takes Auto's saved scores where Auto kept the test
-// video's whole frame (metric_cache.cpp, auto_folder_for_source_only): so a
-// box of the whole frame must be no box to every route that crops, and Auto
-// must give one only with the source's box as detected (an encode cropped
-// when it was made, or a picture with no bars at all).
+// Source only may reuse Auto's scores when every route treats a whole-frame box as no crop.
 TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
-    VideoInfo source;
-    source.path = "source.mkv";
+    VideoInfo source = video(3840, 2160, "source.mkv");
     source.codec_name = "hevc";
     source.pix_fmt = "yuv420p10le";
-    source.width = 3840;
-    source.height = 2160;
     source.fps = 24.0;
     source.duration = 10.0;
     VideoInfo test = source;
@@ -1023,7 +835,8 @@ TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
     EXPECT_EQ(image_filtergraph(source, test, options, bars, whole, 1),
               image_filtergraph(source, test, options, bars, std::nullopt, 1));
     const auto chain = [&](const std::optional<CropBox>& box) {
-        return vship_filter_chain(test, box, {3840, 1608}, "p010le", 1, "bicubic", std::nullopt, Rational{24, 1}, false);
+        return vship_filter_chain(test, box, {3840, 1608}, "p010le", 1, "bicubic", std::nullopt, Rational{24, 1},
+                                  false);
     };
     EXPECT_EQ(chain(whole), chain(std::nullopt));
     const auto planned = [&](const std::optional<CropBox>& box) {
@@ -1039,26 +852,15 @@ TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
     half.width = 1920;
     half.height = 1080;
     const CropBox half_whole{1920, 1080, 0, 0};
-    const std::optional<CropBox> test_cut = common_picture(source, half, bars, half_whole).second;
-    ASSERT_TRUE(test_cut);
-    EXPECT_FALSE(test_cut->is_noop(1920, 1080));
     const CropBox source_whole{3840, 2160, 0, 0};
     EXPECT_EQ(common_picture(source, half, source_whole, half_whole),
               std::pair(std::optional(source_whole), std::optional(half_whole)));
+    const std::optional<CropBox> test_cut = common_picture(source, half, bars, half_whole).second;
+    ASSERT_TRUE(test_cut);
+    EXPECT_FALSE(test_cut->is_noop(1920, 1080));
 }
 
-TEST(Decisions, SourceOnlyCutsOnlyTheTestVideosOddLine) {
-    const CropBox whole_on_even_samples{852, 480, 0, 0};
-    const CropBox letterboxed{852, 400, 0, 40};
-    EXPECT_EQ(test_crop_beside_source_box(whole_on_even_samples, video(853, 481)), whole_on_even_samples);
-    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(853, 401)), (CropBox{852, 400, 0, 0}));
-    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(852, 400)), std::nullopt);
-    EXPECT_EQ(test_crop_beside_source_box(letterboxed, video(853, 481)), std::nullopt);
-}
-
-// The black bars of a video whose codec the app's own decoder decodes
-// (app_decoders.h: VVC) are sampled from that decoder's pictures, grain or
-// not; every other video's as before, by FFmpeg, and so a raw stream's.
+// Use the in-app VVC pictures for detection, including film grain. A raw stream is sampled by byte offset.
 TEST(Decisions, VideosTheAppDecodesAreSampledFromTheAppsDecoder) {
     VideoInfo vvc;
     vvc.codec_name = "vvc";
@@ -1088,7 +890,7 @@ Json portable_model(const std::string& value) {
     return value;
 }
 
-TEST(Decisions, TheVmafModelIsChosenAsThePythonAppChoosesIt) {
+void check_model_choices() {
     ASSERT_FALSE(decisions()["models"].empty());
     for (const Json& item : decisions()["models"]) {
         VmafOptions options;
@@ -1098,21 +900,33 @@ TEST(Decisions, TheVmafModelIsChosenAsThePythonAppChoosesIt) {
         const int width = item["size"][0].get<int>();
         const int height = item["size"][1].get<int>();
         SCOPED_TRACE(item.dump());
-        try {
-            EXPECT_EQ(portable_model(resolve_model(options, width, height)), item["model"]);
-        } catch (const std::exception& error) {
-            EXPECT_EQ(Json({{"error", error.what()}}), item["model"]);
-        }
-        try {
-            EXPECT_EQ(portable_model(resolve_v1_model(options, width, height)), item["model_v1"]);
-        } catch (const std::exception& error) {
-            EXPECT_EQ(Json({{"error", error.what()}}), item["model_v1"]);
-        }
+        const auto resolved = [&](auto resolve) -> Json {
+            try {
+                return portable_model(resolve(options, width, height));
+            } catch (const std::exception& error) {
+                return Json{{"error", error.what()}};
+            }
+        };
+        EXPECT_EQ(resolved(resolve_model), item["model"]);
+        EXPECT_EQ(resolved(resolve_v1_model), item["model_v1"]);
     }
     for (const Json& item : decisions()["resolutions"]) {
         EXPECT_EQ(model_for_resolution(item["size"][0].get<int>(), item["size"][1].get<int>()),
                   item["model"].get<std::string>());
     }
+}
+
+TEST(Decisions, VmafModelSelectionAndDisplay) {
+    check_model_choices();
+    // A bundled model is displayed by version regardless of installation path or separator.
+    EXPECT_EQ(model_shown("path=C:/Apps/VideoMetricsLab/resources/models/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json"),
+              "version=vmaf_v1.0.16_3d0h");
+    EXPECT_EQ(model_shown("path=C:\\Apps\\models\\vmaf_v1.0.16_hfr\\vmaf_v1.0.16_hfr_3d0h_2160.json"),
+              "version=vmaf_v1.0.16_hfr_3d0h_2160");
+    EXPECT_EQ(model_shown("version=vmaf_v0.6.1neg"), "version=vmaf_v0.6.1neg");
+    // A model file of one's own keeps its path: it is what names it.
+    EXPECT_EQ(model_shown("path=Y:/models/mine.json"), "path=Y:/models/mine.json");
+    EXPECT_EQ(model_shown(""), "");
 }
 
 // An empty VML_RESOURCES names no folder: the models are found where they are
@@ -1175,65 +989,64 @@ TEST(Decisions, D3d11vaDecodesOnTheAdapterNamed) {
               (std::vector<std::string>{"-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"}));
 }
 
-// The warning before SSIMULACRA2 or Butteraugli on the CPU: only over 10 minutes of the range compared, the
-// estimate of a 4K pair (0.17 s for SSIMULACRA2, 0.34 s with Butteraugli), given roughly.
+// The CPU warning counts only selected CPU metrics and ranges over ten minutes.
 TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
-    VideoInfo video;
-    video.width = 3840;
-    video.height = 2160;
-    video.fps = 24;
-    video.duration = 3600;
+    VideoInfo film = video(3840, 2160);
+    film.fps = 24;
+    film.duration = 3600;
     VmafOptions options;
     const auto no_gpu = [](VshipBuild) { return false; };
-    EXPECT_FALSE(long_cpu_run({"vmaf", "psnr"}, video, video, options, no_gpu));
-    const std::optional<LongCpuRun> both = long_cpu_run({"butteraugli", "vmaf", "ssimulacra2"}, video, video, options, no_gpu);
+    EXPECT_FALSE(long_cpu_run({"vmaf", "psnr"}, film, film, options, no_gpu));
+    const auto both = long_cpu_run({"butteraugli", "vmaf", "ssimulacra2"}, film, film, options, no_gpu);
     ASSERT_TRUE(both);
     EXPECT_EQ(both->keys, (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
     EXPECT_DOUBLE_EQ(both->video_seconds, 3600);
     EXPECT_NEAR(both->scoring_seconds, 3600 * 24 * 0.34, 30);  // a 4K pair: 0.34 s, within 0.1 %
-    const std::optional<LongCpuRun> one = long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu);
+    const auto one = long_cpu_run({"ssimulacra2"}, film, film, options, no_gpu);
     ASSERT_TRUE(one);
     EXPECT_NEAR(one->scoring_seconds, 3600 * 24 * 0.17, 15);
     // With a GPU, only what was put on the CPU counts.
     EXPECT_TRUE(one->no_gpu);
     const auto a_gpu = [](VshipBuild) { return true; };
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2", "butteraugli"}, video, video, options, a_gpu));
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2", "butteraugli"}, film, film, options, a_gpu));
     VmafOptions chosen = options;
     test::put(chosen.devices, "ssimulacra2", MetricDevice::cpu);
-    const std::optional<LongCpuRun> put = long_cpu_run({"ssimulacra2", "butteraugli"}, video, video, chosen, a_gpu);
+    const auto put = long_cpu_run({"ssimulacra2", "butteraugli"}, film, film, chosen, a_gpu);
     ASSERT_TRUE(put);
     EXPECT_EQ(put->keys, std::vector<std::string>{"ssimulacra2"});
     EXPECT_FALSE(put->no_gpu);
     options.set_time_range(0, 600'000);  // 10 minutes: not long
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu));
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, film, film, options, no_gpu));
     options.set_time_range(1'800'000, 0);  // the last 30 minutes
-    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu));
-    EXPECT_NEAR(long_cpu_run({"ssimulacra2"}, video, video, options, no_gpu)->video_seconds, 1800, 1e-9);
+    const auto last = long_cpu_run({"ssimulacra2"}, film, film, options, no_gpu);
+    ASSERT_TRUE(last);
+    EXPECT_NEAR(last->video_seconds, 1800, 1e-9);
 
-    // A sample of 30 minutes from a film's minute 20 on: its own length, whole and over a range of the film's
-    // frames past the sample's length. A resolution test of the film has no lead.
-    VideoInfo sample = video;
+    // The sample starts at minute 20. Resolution tests ignore the lead.
+    VideoInfo sample = film;
     sample.duration = 1800;
     VmafOptions led;
     led.leads.source = 1200 * 24;
-    const std::optional<LongCpuRun> whole = long_cpu_run({"ssimulacra2"}, video, sample, led, no_gpu);
-    ASSERT_TRUE(whole);
-    EXPECT_DOUBLE_EQ(whole->video_seconds, 1800);
+    const auto check_duration = [&](const VideoInfo& test, double seconds) {
+        SCOPED_TRACE(seconds);
+        const auto run = long_cpu_run({"ssimulacra2"}, film, test, led, no_gpu);
+        ASSERT_TRUE(run);
+        EXPECT_DOUBLE_EQ(run->video_seconds, seconds);
+    };
+    check_duration(sample, 1800);
     led.set_compared_range({2000 * 24, 2700 * 24, RangeUnit::frames});
-    const std::optional<LongCpuRun> part = long_cpu_run({"ssimulacra2"}, video, sample, led, no_gpu);
-    ASSERT_TRUE(part);
-    EXPECT_DOUBLE_EQ(part->video_seconds, 700);
+    check_duration(sample, 700);
     led.set_compared_range({2000 * 24, 2600 * 24, RangeUnit::frames});
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, video, sample, led, no_gpu));  // 10 minutes
+    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, film, sample, led, no_gpu));  // 10 minutes
     led.set_compared_range({});
     led.resample_test = ResampleTarget{1280, "720p"};
-    ASSERT_TRUE(long_cpu_run({"ssimulacra2"}, video, video, led, no_gpu));
-    EXPECT_DOUBLE_EQ(long_cpu_run({"ssimulacra2"}, video, video, led, no_gpu)->video_seconds, 3600);
+    check_duration(film, 3600);
 
-    EXPECT_EQ(rough_time(3 * 86400.0), (std::pair<long long, std::string_view>{3, "day"}));
-    EXPECT_EQ(rough_time(5.5 * 3600), (std::pair<long long, std::string_view>{6, "hour"}));  // halves to even
-    EXPECT_EQ(rough_time(4.5 * 3600), (std::pair<long long, std::string_view>{4, "hour"}));
-    EXPECT_EQ(rough_time(10), (std::pair<long long, std::string_view>{1, "minute"}));
+    using Estimate = std::pair<long long, std::string_view>;
+    EXPECT_EQ(rough_time(3 * 86400.0), (Estimate{3, "day"}));
+    EXPECT_EQ(rough_time(5.5 * 3600), (Estimate{6, "hour"}));  // halves to even
+    EXPECT_EQ(rough_time(4.5 * 3600), (Estimate{4, "hour"}));
+    EXPECT_EQ(rough_time(10), (Estimate{1, "minute"}));
 }
 
 }  // namespace

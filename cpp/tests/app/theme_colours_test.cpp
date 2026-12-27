@@ -17,13 +17,13 @@ namespace {
 TEST(ThemeColours, EveryNameTheWindowAsksForIsOneTheThemeHas) {
     constexpr std::string_view asked = "theme::color(\"";
     std::set<std::string> names;
-    for (const auto& [file, code] : test::source_files("app")) {
+    test::visit_sources("app", [&](const std::string&, const std::string& code) {
         for (std::size_t at = code.find(asked); at != std::string::npos; at = code.find(asked, at)) {
             at += asked.size();
             names.insert(code.substr(at, code.find('"', at) - at));
         }
-    }
-    EXPECT_GT(names.size(), 3u);  // the sources were found
+    });
+    EXPECT_GT(names.size(), 3u);
     for (const std::string& name : names) {
         for (const bool dark : {false, true}) {
             // With `dark` given, only the theme's own table answers: no look's

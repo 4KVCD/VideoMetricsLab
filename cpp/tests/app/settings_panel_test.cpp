@@ -1,7 +1,5 @@
-// The Settings tab while metrics are calculated: it stays open, with only
-// what a running calculation uses locked, and a note saying so.
+// Settings controls, immediate saves and interactions with a running comparison.
 #include <QAbstractItemView>
-#include <QAbstractSpinBox>
 #include <QAccessible>
 #include <QApplication>
 #include <QEvent>
@@ -99,22 +97,55 @@ struct Bench {
     SettingsPanel panel;
 };
 
-// A name typed in the profile field and Enter pressed (in_place_name.h).
-void type_name(InPlaceName* field, const QString& name) {
-    ASSERT_TRUE(field->asking());
-    field->line_edit()->setText(name);
-    field->commit();
+// Check order and membership in one pass, then make sure shorter pages can shrink.
+void check_sections(SettingsPanel& panel) {
+    auto* tabs = panel.sections;
+    ASSERT_NE(tabs, nullptr);
+    struct Section {
+        const char* name;
+        std::vector<const QWidget*> controls;
+    };
+    const std::vector<Section> expected{
+        {"General", {panel.ffmpeg_edit, panel.decoded_videos}},
+        {"Shortcuts", {panel.keyboard_shortcuts}},
+        {"Appearance", {panel.theme_buttons->buttons().front(), panel.accent_hex}},
+        {"Metrics", {panel.default_gpu, panel.more_gpu_at_once}},
+        {"Weak segments", {panel.weak_profile}},
+        {"Saved Results", {panel.cache_edit, panel.use_cache, panel.saved_versions_used}},
+        {"Storage", {panel.export_edit, panel.log_label}},
+        {"Notifications", {}},
+    };
+    ASSERT_EQ(tabs->count(), static_cast<int>(expected.size()));
+    EXPECT_TRUE(panel.isAncestorOf(panel.run_lock_note));
+    constexpr int width = 900;
+    int tallest_minimum = 0;
+    int tallest_height = 0;
+    for (int i = 0; i < tabs->count(); ++i) {
+        const auto& section = expected[static_cast<std::size_t>(i)];
+        SCOPED_TRACE(section.name);
+        EXPECT_EQ(tabs->tabText(i), section.name);
+        tabs->setCurrentIndex(i);
+        const auto* page = tabs->currentWidget();
+        for (auto* control : section.controls) {
+            EXPECT_TRUE(page->isAncestorOf(control));
+        }
+        EXPECT_FALSE(page->isAncestorOf(panel.run_lock_note));
+        tallest_minimum = std::max(tallest_minimum, page->minimumSizeHint().height());
+        tallest_height = std::max(tallest_height, panel.heightForWidth(width));
+    }
+    for (int i : {0, 4}) {  // General and Weak segments fit without a scrollbar
+        SCOPED_TRACE(tabs->tabText(i).toStdString());
+        tabs->setCurrentIndex(i);
+        const int minimum = tabs->currentWidget()->minimumSizeHint().height();
+        EXPECT_LT(minimum, tallest_minimum);
+        EXPECT_GE(tabs->minimumSizeHint().height(), minimum);
+        EXPECT_LT(tabs->minimumSizeHint().height(), tallest_minimum);
+        EXPECT_LT(panel.heightForWidth(width), tallest_height);
+    }
+    tabs->setCurrentIndex(0);
 }
 
-// Why the name typed was refused, said beside the field; empty: it was not.
-QString refused(const InPlaceName* field) { return field->problem_line()->text(); }
-
-// While a run is active the ffmpeg folder, the saved results' folder and
-// deleting saved results are locked, each telling why; the export folder (and
-// the rest) can still be changed; the note shows. When the run ends all of
-// it is as before, the tooltips too. A folder typed as the run starts is
-// not the run's.
-TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
+TEST(SettingsPanel, RunLocksOnlyItsControlsAcrossSections) {
     Settings settings;
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
@@ -124,48 +155,45 @@ TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     auto* delete_old = panel.findChild<QComboBox*>("deleteSavedScope");
     auto* note = panel.findChild<QLabel*>("runLockNote");
     ASSERT_TRUE(ffmpeg && saved_results && clear && delete_old && note);
-    QLineEdit* export_folder = nullptr;
-    for (QLineEdit* edit : panel.findChildren<QLineEdit*>()) {
-        if (edit != ffmpeg && edit != saved_results && edit != panel.accent_hex &&
-            qobject_cast<QAbstractSpinBox*>(edit->parentWidget()) == nullptr) {  // not a spin box's own
-            export_folder = edit;
+    ASSERT_NE(panel.export_edit, nullptr);
+    ASSERT_NO_FATAL_FAILURE(check_sections(panel));
+    clear->setToolTip("its own tip");
+    const QList<QWidget*> locked{ffmpeg, saved_results, clear, delete_old};
+    for (bool running : {true, false}) {
+        panel.set_run_active(running);
+        for (auto* control : locked) {
+            EXPECT_EQ(control->isEnabled(), !running) << control->objectName().toStdString();
+        }
+        EXPECT_TRUE(panel.export_edit->isEnabled());
+        EXPECT_EQ(note->isVisibleTo(&panel), running);
+        if (running) {
+            EXPECT_TRUE(clear->toolTip().contains("Locked while metrics are calculated"));
+            EXPECT_TRUE(note->text().startsWith("Metrics are being calculated"));
+            EXPECT_EQ(note->property("vmlRole").toString(), "notice");
+        } else {
+            EXPECT_EQ(clear->toolTip(), "its own tip");
         }
     }
-    ASSERT_NE(export_folder, nullptr);
-    clear->setToolTip("its own tip");
 
-    panel.set_run_active(true);
-    EXPECT_FALSE(ffmpeg->isEnabled());
-    EXPECT_FALSE(saved_results->isEnabled());
-    EXPECT_FALSE(clear->isEnabled());
-    EXPECT_TRUE(clear->toolTip().contains("Locked while metrics are calculated"));
-    EXPECT_FALSE(delete_old->isEnabled());
-    EXPECT_TRUE(export_folder->isEnabled());
-    EXPECT_TRUE(note->isVisibleTo(&panel));
-    EXPECT_TRUE(note->text().startsWith(QStringLiteral("Metrics are being calculated")));
-    EXPECT_EQ(note->property("vmlRole").toString(), "notice");
+    // Ordinary settings stay editable. Changing language requests a restart until reverted.
+    const QStringList& said = bench.host.said;
+    QSignalSpy restart(&panel, &SettingsPanel::restart_needed);
+    panel.use_cache->toggle();
+    EXPECT_EQ(said, QStringList{"Settings saved."});
+    EXPECT_EQ(restart.count(), 0);
+    const int started = panel.language->currentIndex();
+    panel.language->setCurrentIndex(started == 1 ? 2 : 1);
+    ASSERT_EQ(restart.count(), 1);
+    EXPECT_TRUE(restart.at(0).at(0).toString().contains("next started"));
+    panel.language->setCurrentIndex(started);
+    ASSERT_EQ(restart.count(), 2);
+    EXPECT_TRUE(restart.at(1).at(0).toString().isEmpty());
 
-    panel.set_run_active(false);
-    EXPECT_TRUE(ffmpeg->isEnabled());
-    EXPECT_TRUE(saved_results->isEnabled());
-    EXPECT_TRUE(clear->isEnabled());
-    EXPECT_EQ(clear->toolTip(), "its own tip");
-    EXPECT_TRUE(delete_old->isEnabled());
-    EXPECT_FALSE(note->isVisibleTo(&panel));
-
-    // A saved results' folder still being typed as a run is asked for (F5
-    // leaves the focus in the box): applied before the run is planned. One
-    // typed as a run starts by itself (locking the box takes its focus:
-    // editingFinished) leaves the run's folder alone, and is applied once
-    // the run ends.
+    // F5 commits an edit before planning. An automatic run defers it until unlock.
     panel.show();
     panel.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&panel));
-    for (QWidget* page = saved_results; page != nullptr && page != &panel; page = page->parentWidget()) {
-        if (auto* stack = qobject_cast<QStackedWidget*>(page->parentWidget())) {
-            stack->setCurrentWidget(page);  // the sub-tab showing the box
-        }
-    }
+    panel.show_saved_results_section();
     saved_results->setFocus(Qt::TabFocusReason);
     ASSERT_EQ(QApplication::focusWidget(), saved_results);
 
@@ -181,25 +209,23 @@ TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     EXPECT_EQ(settings.cache_dir, kept("Y:/saved-ab"));
 }
 
-// Settings > Saved Results' Delete...: the count says how many there are and
-// when they were saved; the row says what its scope would delete before it
-// is clicked; the question says it too, and how many can't be scored again;
-// and it deletes them all, those whose reference is gone too.
-TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
-    const test::Folder folder;
+void delete_selection(Bench& bench) {
+    QSignalSpy idle(&bench.writes, &FileWrites::became_idle);
+    bench.panel.delete_button->click();
+    bench.panel.wait_for_deletion_count();
+    ASSERT_TRUE(!idle.isEmpty() || idle.wait(30000));
+    QCoreApplication::processEvents();
+}
+
+TEST(SettingsPanel, DeletePreviewConfirmationAndOutcomeMatchTheChosenScope) {
+    const test::SavedScores saved;
     Settings settings;
-    settings.cache_dir = (folder / "cache").string();
-    std::map<std::string, std::filesystem::path> saved;
-    for (const char* name : {"old", "new"}) {
-        saved[name] = test::save(folder / "cache",
-                                 test::comparison(folder / (std::string(name) + ".mkv"), folder / "t.mkv",
-                                                  {test::scores("vmaf", {90.0F, 80.0F})}),
-                                 name);
-    }
-    std::filesystem::remove(folder / "old.mkv");  // its reference gone: not to be scored again
-    for (const auto& entry : std::filesystem::directory_iterator(saved["old"])) {
-        std::filesystem::last_write_time(entry.path(),
-                                         std::filesystem::last_write_time(entry.path()) - std::chrono::days(40));
+    settings.cache_dir = saved.cache.string();
+    const auto old = saved.save("t.mkv", "old.mkv");
+    const auto recent = saved.save("t.mkv", "new.mkv");
+    std::filesystem::remove(saved.folder / "old.mkv");  // its reference gone: not to be scored again
+    for (const auto& entry : std::filesystem::directory_iterator(old)) {
+        std::filesystem::last_write_time(entry.path(), entry.last_write_time() - std::chrono::days(40));
     }
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
@@ -215,10 +241,13 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_TRUE(summary->text().startsWith("2 saved results, ")) << summary->text().toStdString();
     EXPECT_TRUE(summary->text().contains(" to ")) << summary->text().toStdString();  // two dates
 
-    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::all)));
+    const auto scope = [&](SettingsPanel::DeleteScope value) {
+        panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(value)));
+    };
+    scope(SettingsPanel::DeleteScope::all);
     EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 2 saved results,"))
         << panel.delete_preview->text().toStdString();
-    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::older)));
+    scope(SettingsPanel::DeleteScope::older);
     panel.delete_days->setValue(30);
     EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 1 saved result,"))
         << panel.delete_preview->text().toStdString();
@@ -226,38 +255,40 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_TRUE(panel.delete_from->isHidden());
     EXPECT_EQ(panel.delete_button->property("vmlRole").toString(), "danger");
 
-    QSignalSpy idle(&bench.writes, &FileWrites::became_idle);
-    panel.delete_button->click();
-    panel.wait_for_deletion_count();
+    ASSERT_NO_FATAL_FAILURE(delete_selection(bench));
     EXPECT_EQ(asked.kind, MessageKind::danger);
     EXPECT_TRUE(asked.headline.contains("1 saved result is deleted")) << asked.headline.toStdString();
     EXPECT_TRUE(asked.text.contains("1 of them cannot be recalculated")) << asked.text.toStdString();
     EXPECT_EQ(asked.default_button, 1);  // Cancel
-    EXPECT_TRUE(idle.count() > 0 || idle.wait(30000));
-    QCoreApplication::processEvents();
-    EXPECT_FALSE(std::filesystem::exists(saved["old"]));
-    EXPECT_TRUE(std::filesystem::exists(saved["new"] / "context.json"));
-    // Said under Delete..., where it was asked for, past the count after it.
+    EXPECT_FALSE(std::filesystem::exists(old));
+    EXPECT_TRUE(std::filesystem::exists(recent / "context.json"));
     panel.wait_for_count();
     EXPECT_EQ(panel.delete_preview->text(), "Deleted 1 saved result.");
     EXPECT_TRUE(panel.delete_preview->styleSheet().contains("font-weight: 700"));  // at first; then it fades to muted
+}
+
 #ifdef _WIN32
-    // One of the other's files held open, all of them to be deleted: it stays, and the line says so.
-    const std::filesystem::path context = saved["new"] / "context.json";
-    std::FILE* held = _wfsopen(context.c_str(), L"rb", _SH_DENYNO);
+TEST(SettingsPanel, DeleteAllExplainsWhyAnOpenResultRemains) {
+    const test::SavedScores saved;
+    const auto context = saved.save("t.mkv") / "context.json";
+    Settings settings;
+    settings.cache_dir = saved.cache.string();
+    Bench bench(settings);
+    auto& panel = bench.panel;
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
+    panel.refresh_status();
+    panel.wait_for_count();
+    const auto close = [](std::FILE* file) { std::fclose(file); };
+    std::unique_ptr<std::FILE, decltype(close)> held(_wfsopen(context.c_str(), L"rb", _SH_DENYNO), close);
     ASSERT_NE(held, nullptr);
     panel.delete_scope->setCurrentIndex(panel.delete_scope->findData(QVariant::fromValue(SettingsPanel::DeleteScope::all)));
-    idle.clear();
-    panel.delete_button->click();
-    panel.wait_for_deletion_count();
-    EXPECT_TRUE(idle.count() > 0 || idle.wait(30000));
-    QCoreApplication::processEvents();
-    std::fclose(held);
+    ASSERT_NO_FATAL_FAILURE(delete_selection(bench));
+    held.reset();
     panel.wait_for_count();
     EXPECT_EQ(panel.delete_preview->text(), "1 saved result could not be deleted: one of its files may be open.");
     EXPECT_TRUE(std::filesystem::exists(context));
-#endif
 }
+#endif
 
 // A Delete whose write throws says no count, which could be false with some
 // deleted: the window tells the failure, and the row what is there now.
@@ -274,202 +305,6 @@ TEST_F(SettingsPanelTest, ADeleteThatFailsSaysNoCount) {
     EXPECT_EQ(cleared.count(), 1);
     panel.wait_for_count();
     EXPECT_EQ(panel.delete_preview->text(), "No saved results in that range.");
-}
-
-// Settings is in sub-tabs: General, Shortcuts, Appearance, Metrics, Weak
-// segments, Saved Results, Storage and Notifications, each
-// with its own settings. The note on what a run locks is above them, not on
-// one of them, so it shows whichever is open.
-TEST(SettingsPanel, SubTabsHoldTheSettings) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    ASSERT_NE(panel.sections, nullptr);
-    std::vector<QString> names;
-    for (int index = 0; index < panel.sections->count(); ++index) {
-        names.push_back(panel.sections->tabText(index));
-    }
-    EXPECT_EQ(names,
-              (std::vector<QString>{"General", "Shortcuts", "Appearance", "Metrics", "Weak segments", "Saved Results",
-                                    "Storage", "Notifications"}));
-    const auto section_of = [&panel](const QWidget* control) {
-        for (int index = 0; index < panel.sections->count(); ++index) {
-            if (panel.sections->widget(index)->isAncestorOf(control)) {
-                return panel.sections->tabText(index);
-            }
-        }
-        return QString();
-    };
-    EXPECT_EQ(section_of(panel.ffmpeg_edit), "General");
-    EXPECT_EQ(section_of(panel.theme_buttons->buttons().front()), "Appearance");
-    EXPECT_EQ(section_of(panel.accent_hex), "Appearance");
-    EXPECT_EQ(section_of(panel.decoded_videos), "General");
-    EXPECT_EQ(section_of(panel.keyboard_shortcuts), "Shortcuts");
-    EXPECT_EQ(section_of(panel.default_gpu), "Metrics");
-    EXPECT_EQ(section_of(panel.more_gpu_at_once), "Metrics");
-    EXPECT_EQ(section_of(panel.weak_profile), "Weak segments");
-    EXPECT_EQ(section_of(panel.cache_edit), "Saved Results");
-    EXPECT_EQ(section_of(panel.use_cache), "Saved Results");
-    EXPECT_EQ(section_of(panel.saved_versions_used), "Saved Results");
-    EXPECT_EQ(section_of(panel.export_edit), "Storage");
-    EXPECT_EQ(section_of(panel.log_label), "Storage");
-    EXPECT_EQ(section_of(panel.run_lock_note), QString());
-    EXPECT_TRUE(panel.isAncestorOf(panel.run_lock_note));
-}
-
-// The sub-tabs are as tall as the one open, not the tallest: General and
-// Weak segments fit without the tab's scrollbar at the minimum size. Both of what
-// a scrolling page reads: the minimum, and the height for its width.
-TEST(SettingsPanel, ASubTabIsAsTallAsItsOwnPage) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    const int width = 900;
-    const auto open = [&panel](const QString& name) {
-        for (int index = 0; index < panel.sections->count(); ++index) {
-            if (panel.sections->tabText(index) == name) {
-                panel.sections->setCurrentIndex(index);
-            }
-        }
-    };
-    int tallest_minimum = 0;
-    int tallest_height = 0;
-    for (int index = 0; index < panel.sections->count(); ++index) {
-        panel.sections->setCurrentIndex(index);
-        tallest_minimum = std::max(tallest_minimum, panel.sections->currentWidget()->minimumSizeHint().height());
-        tallest_height = std::max(tallest_height, panel.heightForWidth(width));
-    }
-    for (const QString& name : {QString("General"), QString("Weak segments")}) {
-        open(name);
-        const QWidget* page = panel.sections->currentWidget();
-        ASSERT_LT(page->minimumSizeHint().height(), tallest_minimum) << name.toStdString();
-        EXPECT_GE(panel.sections->minimumSizeHint().height(), page->minimumSizeHint().height()) << name.toStdString();
-        EXPECT_LT(panel.sections->minimumSizeHint().height(), tallest_minimum) << name.toStdString();
-        EXPECT_LT(panel.heightForWidth(width), tallest_height) << name.toStdString();
-    }
-}
-
-// Settings > Notifications: a key typed is saved as the storage chosen says,
-// encrypted where the system can, and stored again when the choice changes;
-// a preset sets the three templates, and the preview follows them.
-TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    // Every key field stores its setting of secret_settings, the one list
-    // of them (#221's review: the panel kept a list of its own).
-    const QList<QLineEdit*> keys = panel.findChildren<QLineEdit*>();
-    int key_fields = 0;
-    for (QLineEdit* edit : keys) {
-        if (edit->echoMode() == QLineEdit::Password) {
-            edit->setText(QStringLiteral("key-%1").arg(++key_fields));
-            emit edit->editingFinished();
-        }
-    }
-    EXPECT_EQ(static_cast<std::size_t>(key_fields), secret_settings().size());
-    for (const auto& [name, member] : secret_settings()) {
-        EXPECT_TRUE(secret_of(settings.*member).value_or("").starts_with("key-")) << name;
-    }
-    panel.pushover_user->setText("user-key");
-    emit panel.pushover_user->editingFinished();
-    EXPECT_EQ(secret_of(settings.pushover_user), "user-key");
-    EXPECT_EQ(secret_is_encrypted(settings.pushover_user), secrets_can_be_encrypted());
-    panel.secret_storage->setCurrentIndex(1);  // as plain text
-    EXPECT_FALSE(settings.notify_secrets_encrypted);
-    EXPECT_EQ(settings.pushover_user, "user-key");
-    EXPECT_TRUE(panel.notify_preview->text().contains("encode-crf18.mkv"));  // Standard names the videos
-
-    QMenu* presets = panel.notify_presets->menu();
-    ASSERT_NE(presets, nullptr);
-    presets->actions().front()->trigger();  // Status only
-    EXPECT_EQ(settings.notify_title, "{app}: {outcome}");
-    EXPECT_EQ(settings.notify_message, "{duration}");
-    EXPECT_EQ(settings.notify_video_line, "");
-    EXPECT_FALSE(panel.notify_preview->text().contains("encode-crf18.mkv"));
-    EXPECT_TRUE(panel.notify_preview->text().contains("2:14:09"));
-}
-
-// A settings.json from another PC, its keys encrypted there: a key that can't be read back is asked for again and
-// kept through an edit of anything else. One typed here is stored as the setting says, which, on a system that
-// cannot encrypt (Linux, macOS), no longer says encrypted.
-TEST(SettingsPanel, AnotherPcsKeysAreKeptAndNoneIsCalledEncryptedThatIsNot) {
-    Settings settings;
-    settings.notify_secrets_encrypted = true;
-    const std::string elsewhere = "dpapi:bm90IGhlcmU=";
-    ASSERT_FALSE(secret_of(elsewhere).has_value());
-    settings.slack_webhook = elsewhere;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    EXPECT_TRUE(panel.slack_webhook->text().isEmpty());
-    EXPECT_TRUE(panel.slack_webhook->placeholderText().contains("enter it again"));
-    panel.discord_silent->toggle();
-    EXPECT_EQ(settings.slack_webhook, elsewhere);
-    EXPECT_EQ(settings.notify_secrets_encrypted, secrets_can_be_encrypted());
-    panel.pushover_user->setText("user-key");
-    emit panel.pushover_user->editingFinished();
-    EXPECT_EQ(secret_of(settings.pushover_user), "user-key");
-    EXPECT_EQ(secret_is_encrypted(settings.pushover_user), settings.notify_secrets_encrypted);
-    EXPECT_EQ(settings.slack_webhook, elsewhere);
-}
-
-// The services: a list of all of them, its tick and the page's "Send to"
-// box one setting either way; a page's keys stored as the others; a page
-// for each, shown as its row is chosen.
-TEST(SettingsPanel, NotificationServicesAreListedAndTickedEitherWay) {
-    Settings settings;
-    settings.gotify_url = "http://gotify.lan";
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    ASSERT_EQ(panel.notify_services->count(), static_cast<int>(notification_services().size()));
-    QListWidgetItem* gotify = panel.notify_services->item(2);
-    EXPECT_EQ(gotify->text(), "Gotify");
-    gotify->setCheckState(Qt::Checked);
-    EXPECT_TRUE(panel.gotify_enabled->isChecked());
-    EXPECT_TRUE(settings.gotify_enabled);
-    panel.gotify_enabled->setChecked(false);
-    EXPECT_EQ(gotify->checkState(), Qt::Unchecked);
-    EXPECT_FALSE(settings.gotify_enabled);
-
-    panel.notify_services->setCurrentRow(2);
-    EXPECT_TRUE(panel.gotify_url->isVisibleTo(panel.service_pages));
-    EXPECT_EQ(panel.gotify_url->text(), "http://gotify.lan");
-    panel.gotify_token->setText("app-token");
-    emit panel.gotify_token->editingFinished();
-    EXPECT_EQ(secret_of(settings.gotify_token), "app-token");
-    EXPECT_EQ(secret_is_encrypted(settings.gotify_token), secrets_can_be_encrypted());
-    panel.discord_mention_when->setCurrentIndex(1);
-    EXPECT_EQ(settings.discord_mention_when, "always");
-}
-
-// Settings > Storage > Exports include: a box for each kind of export, in
-// export_item_keys' order, showing the saved choice; a box for each format
-// (JSON, CSV); and a .zip or loose files; After each run: on or off, and
-// where (only to choose while on).
-// Each edit is saved.
-// Settings > Appearance shows the accent and light or dark chosen, and saves
-// each as it is picked: the accent by a disc, a code typed, or the system's
-// (its code then shown), light or dark by its segment. (The appearance is
-// not applied here: it would be every later test's style.)
-// What an edit did goes to the window's indicator (notify), not a line at
-// the tab's foot; a setting that shows only after a restart asks for one.
-TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    const QStringList& said = bench.host.said;
-    QSignalSpy restart(&panel, &SettingsPanel::restart_needed);
-    panel.use_cache->toggle();
-    EXPECT_EQ(said, QStringList{"Settings saved."});
-    EXPECT_EQ(restart.count(), 0);
-    const int started = panel.language->currentIndex();
-    panel.language->setCurrentIndex(started == 1 ? 2 : 1);
-    ASSERT_EQ(restart.count(), 1);
-    EXPECT_TRUE(restart.at(0).at(0).toString().contains("next started"));
-    // Back to the language the app started in: no restart needed, said with
-    // nothing, which takes the window's note away.
-    panel.language->setCurrentIndex(started);
-    ASSERT_EQ(restart.count(), 2);
-    EXPECT_TRUE(restart.at(1).at(0).toString().isEmpty());
 }
 
 // Each control shows what is saved, also a value it has no choice for (a newer version's, or one typed into
@@ -552,11 +387,50 @@ TEST(SettingsPanel, EachControlShowsItsSettingAndSavesItAlone) {
     EXPECT_EQ(settings.export_items.back(), "x-export_items");  // what has no box here stays
 }
 
-// Text typed and not yet entered is saved as it is entered, whatever was changed elsewhere and shown meanwhile.
-TEST(SettingsPanel, TypedTextOutlastsASettingShownMeanwhile) {
+TEST(SettingsPanel, NotificationServicesSaveKeysAndPreviewTheChosenTemplate) {
     Settings settings;
+    settings.notify_secrets_encrypted = true;
+    const std::string elsewhere = "dpapi:bm90IGhlcmU=";
+    ASSERT_FALSE(secret_of(elsewhere).has_value());
+    settings.slack_webhook = elsewhere;
+    settings.gotify_url = "http://gotify.lan";
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
+
+    // An unreadable key from another PC must survive unrelated edits.
+    EXPECT_TRUE(panel.slack_webhook->text().isEmpty());
+    EXPECT_TRUE(panel.slack_webhook->placeholderText().contains("enter it again"));
+    panel.discord_silent->toggle();
+    EXPECT_EQ(settings.slack_webhook, elsewhere);
+    EXPECT_EQ(settings.notify_secrets_encrypted, secrets_can_be_encrypted());
+    panel.pushover_user->setText("user-key");
+    emit panel.pushover_user->editingFinished();
+    EXPECT_EQ(secret_of(settings.pushover_user), "user-key");
+    EXPECT_EQ(secret_is_encrypted(settings.pushover_user), settings.notify_secrets_encrypted);
+    EXPECT_EQ(settings.slack_webhook, elsewhere);
+
+    // The service list and each page's Send to checkbox work both ways.
+    ASSERT_EQ(panel.notify_services->count(), static_cast<int>(notification_services().size()));
+    QListWidgetItem* gotify = panel.notify_services->item(2);
+    EXPECT_EQ(gotify->text(), "Gotify");
+    gotify->setCheckState(Qt::Checked);
+    EXPECT_TRUE(panel.gotify_enabled->isChecked());
+    EXPECT_TRUE(settings.gotify_enabled);
+    panel.gotify_enabled->setChecked(false);
+    EXPECT_EQ(gotify->checkState(), Qt::Unchecked);
+    EXPECT_FALSE(settings.gotify_enabled);
+
+    panel.notify_services->setCurrentRow(2);
+    EXPECT_TRUE(panel.gotify_url->isVisibleTo(panel.service_pages));
+    EXPECT_EQ(panel.gotify_url->text(), "http://gotify.lan");
+    panel.gotify_token->setText("app-token");
+    emit panel.gotify_token->editingFinished();
+    EXPECT_EQ(secret_of(settings.gotify_token), "app-token");
+    EXPECT_EQ(secret_is_encrypted(settings.gotify_token), secrets_can_be_encrypted());
+    panel.discord_mention_when->setCurrentIndex(1);
+    EXPECT_EQ(settings.discord_mention_when, "always");
+
+    // A settings refresh between typing and pressing Enter cannot discard the edit.
     panel.gotify_url->setText("https://gotify.example");
     settings.film_grain_default = "with";
     panel.show_settings({"film_grain_default"});
@@ -564,9 +438,40 @@ TEST(SettingsPanel, TypedTextOutlastsASettingShownMeanwhile) {
     emit panel.gotify_url->editingFinished();
     EXPECT_EQ(settings.gotify_url, "https://gotify.example");
     EXPECT_EQ(settings.film_grain_default, "with");
+
+    // Every password field maps to a stored secret. Replace the unreadable one too.
+    const QList<QLineEdit*> keys = panel.findChildren<QLineEdit*>();
+    int key_fields = 0;
+    for (QLineEdit* edit : keys) {
+        if (edit->echoMode() == QLineEdit::Password) {
+            edit->setText(QStringLiteral("key-%1").arg(++key_fields));
+            emit edit->editingFinished();
+        }
+    }
+    EXPECT_EQ(static_cast<std::size_t>(key_fields), secret_settings().size());
+    for (const auto& [name, member] : secret_settings()) {
+        EXPECT_TRUE(secret_of(settings.*member).value_or("").starts_with("key-")) << name;
+    }
+    panel.pushover_user->setText("user-key");
+    emit panel.pushover_user->editingFinished();
+    EXPECT_EQ(secret_of(settings.pushover_user), "user-key");
+    EXPECT_EQ(secret_is_encrypted(settings.pushover_user), secrets_can_be_encrypted());
+    panel.secret_storage->setCurrentIndex(1);  // as plain text
+    EXPECT_FALSE(settings.notify_secrets_encrypted);
+    EXPECT_EQ(settings.pushover_user, "user-key");
+    EXPECT_TRUE(panel.notify_preview->text().contains("encode-crf18.mkv"));  // Standard names the videos
+
+    QMenu* presets = panel.notify_presets->menu();
+    ASSERT_NE(presets, nullptr);
+    presets->actions().front()->trigger();  // Status only
+    EXPECT_EQ(settings.notify_title, "{app}: {outcome}");
+    EXPECT_EQ(settings.notify_message, "{duration}");
+    EXPECT_EQ(settings.notify_video_line, "");
+    EXPECT_FALSE(panel.notify_preview->text().contains("encode-crf18.mkv"));
+    EXPECT_TRUE(panel.notify_preview->text().contains("2:14:09"));
 }
 
-TEST(SettingsPanel, AppearanceSavesEachChoice) {
+TEST(SettingsPanel, AppearanceChoicesSaveByClickMenuAndAccessibleToggle) {
     Settings settings;
     settings.accent_colour = "#4f8fe8";
     Bench bench(settings);
@@ -580,7 +485,6 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
         EXPECT_FALSE(choice->styleSheet().contains(QRegularExpression(R"(\{[a-z_]+\})")))
             << choice->styleSheet().toStdString();
     }
-
 
     const auto type_accent = [&panel](const QString& text) {  // as typed: the box marked modified
         panel.accent_hex->setText(text);
@@ -623,20 +527,12 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     const QString system_name = "Same as Windows";
 #endif
     EXPECT_EQ(system->text(), system_name);
-    // The accent's first choice is the look's own while the theme shows a
-    // look with one: Mocha in Dark, Desert in Light.
-    dark_looks[1]->click();
-    EXPECT_EQ(settings.dark_look, "mocha");
-    EXPECT_EQ(system->text(), "Theme default");  // Mocha's amber, not the system's
-    dark_looks[2]->click();
-    EXPECT_EQ(settings.dark_look, "joker");
-    EXPECT_EQ(system->text(), "Theme default");  // Joker's green
-    dark_looks[3]->click();
-    EXPECT_EQ(settings.dark_look, "nitrate");
-    EXPECT_EQ(system->text(), "Theme default");  // Nitrate's gold
-    dark_looks[4]->click();
-    EXPECT_EQ(settings.dark_look, "phosphor");
-    EXPECT_EQ(system->text(), "Theme default");  // Phosphor's gold
+    int index = 1;
+    for (const char* look : {"mocha", "joker", "nitrate", "phosphor"}) {
+        dark_looks[index++]->click();
+        EXPECT_EQ(settings.dark_look, look);
+        EXPECT_EQ(system->text(), "Theme default");
+    }
     EXPECT_FALSE(system->toolTip().isEmpty());
     modes[1]->click();
     EXPECT_EQ(settings.theme, "light");
@@ -649,8 +545,7 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     EXPECT_EQ(system->text(), system_name);
     modes[0]->click();
     EXPECT_EQ(settings.theme, "");
-    // The title bar's menu: a theme chosen there as by its button here, the
-    // accent's first choice named for the look it shows (Mocha's amber).
+    // The title bar's menu must keep these same buttons and accent labels in sync.
     panel.choose_look(true, "mocha");
     modes[1]->click();
     EXPECT_EQ(system->text(), system_name);
@@ -663,17 +558,10 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     EXPECT_TRUE(dark_looks[2]->isChecked());
     panel.choose_look(false, "dim");
     EXPECT_EQ(settings.light_look, "dim");
-}
 
-// Settings > Appearance's choices pressed as a screen reader presses them,
-// through a button's accessible toggle action (VoiceOver's AXPress on a check
-// box or radio button, Narrator's UI Automation Toggle), which emits no
-// clicked: each is saved, once; and ticks the panel makes itself (the
-// settings read in again) save nothing.
-TEST(SettingsPanel, AppearanceChoicesPressedByAScreenReaderAreSavedOnce) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
+    panel.choose_theme("");  // return to System before toggling Dark
+    ASSERT_TRUE(modes[0]->isChecked());
+    // Screen readers toggle without emitting clicked. Each press saves once.
     const auto press = [](QAbstractButton* button) {
         QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(button);
         ASSERT_NE(accessible, nullptr);
@@ -697,10 +585,7 @@ TEST(SettingsPanel, AppearanceChoicesPressedByAScreenReaderAreSavedOnce) {
     EXPECT_EQ(bench.host.saves, saves + 3);
 }
 
-// Settings > Appearance > Readout: Metric Graphs' readout, each choice saved
-// as clicked, its rows named for a screen reader and reached with Tab, and
-// shown again when the settings change elsewhere (a settings file read in).
-TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
+TEST(SettingsPanel, GraphControlsFollowTabOrderAndReflectEditsAndReloads) {
     Settings settings;
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
@@ -716,20 +601,33 @@ TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
         ASSERT_NE(found, nullptr) << row;
         EXPECT_FALSE(found->accessibleName().isEmpty()) << row;
     }
-    // Tab goes from Dark look's last button through the readout's, in order,
-    // then the check box; each button says what its choice is of.
-    const QList<QAbstractButton*> dark_looks = panel.dark_look_buttons->buttons();
-    QWidget* at = dark_looks.back();
-    for (QAbstractButton* button : modes + corners + QList<QAbstractButton*>{panel.readout_flip}) {
+    const QList<QAbstractButton*> choices = panel.readout_text_buttons->buttons();
+    ASSERT_EQ(choices.size(), 3);  // Default, Accent, Custom
+    EXPECT_TRUE(choices[0]->isChecked());
+    const QList<QAbstractButton*> palettes = panel.palette_buttons->buttons();
+    const QList<QAbstractButton*> widths = panel.line_width_buttons->buttons();
+    ASSERT_EQ(palettes.size(), 2);  // Standard, Color-blind safe
+    ASSERT_EQ(widths.size(), 3);    // Thin, Medium, Thick
+    EXPECT_TRUE(palettes[0]->isChecked());
+    EXPECT_TRUE(widths[0]->isChecked());  // as before
+
+    // Walk once, stopping on wrap even if no eligible control remains.
+    const auto dark = panel.dark_look_buttons->buttons();
+    ASSERT_FALSE(dark.empty());
+    QWidget* at = dark.back();
+    const auto colours = choices + QList<QAbstractButton*>{panel.readout_custom_button};
+    const auto order = modes + corners + QList<QAbstractButton*>{panel.readout_flip} + colours + palettes + widths;
+    for (auto* button : order) {
+        SCOPED_TRACE(button->text().toStdString());
+        const auto* previous = at;
         do {
             at = at->nextInFocusChain();
+            ASSERT_NE(at, previous) << "no enabled Tab stop";
         } while (!(at->focusPolicy() & Qt::TabFocus) || !at->isEnabled());
-        EXPECT_EQ(at, button) << button->text().toStdString() << " after "
-                              << (qobject_cast<QAbstractButton*>(at) != nullptr
-                                      ? qobject_cast<QAbstractButton*>(at)->text().toStdString()
-                                      : at->metaObject()->className());
+        EXPECT_EQ(at, button) << at->metaObject()->className();
         if (button != panel.readout_flip) {
-            EXPECT_FALSE(button->accessibleDescription().isEmpty()) << button->text().toStdString();
+            EXPECT_TRUE(!button->accessibleDescription().isEmpty() ||
+                        (colours.contains(button) && !button->accessibleName().isEmpty()));
         }
     }
 
@@ -748,28 +646,7 @@ TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
     EXPECT_TRUE(corners[1]->isChecked());
     EXPECT_FALSE(panel.readout_flip->isChecked());
     EXPECT_EQ(settings.graph_readout_corner, "upper_right");  // shown, not saved over
-}
 
-// Settings > Appearance > Readout's text colour: Default, Accent or Custom,
-// reached with Tab after the readout's check box, then the button the custom
-// colour is picked on; each saved as clicked, the custom colour kept while
-// another is chosen, and a "custom" without a colour shown as the default.
-TEST(SettingsPanel, AppearanceReadoutTextColor) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    const QList<QAbstractButton*> choices = panel.readout_text_buttons->buttons();
-    ASSERT_EQ(choices.size(), 3);  // Default, Accent, Custom
-    EXPECT_TRUE(choices[0]->isChecked());
-    QWidget* at = panel.readout_flip;
-    for (QAbstractButton* button : choices + QList<QAbstractButton*>{panel.readout_custom_button}) {
-        do {
-            at = at->nextInFocusChain();
-        } while (!(at->focusPolicy() & Qt::TabFocus) || !at->isEnabled());
-        EXPECT_EQ(at, button) << button->text().toStdString();
-        EXPECT_FALSE(button->accessibleDescription().isEmpty() && button->accessibleName().isEmpty())
-            << button->text().toStdString();
-    }
     choices[1]->click();
     EXPECT_EQ(settings.readout_text, "accent");
 
@@ -787,28 +664,7 @@ TEST(SettingsPanel, AppearanceReadoutTextColor) {
     settings.readout_text_custom.clear();
     panel.show_settings({"readout_text_custom"});
     EXPECT_TRUE(choices[0]->isChecked());  // custom, with no colour: the default
-}
 
-// Settings > Appearance > Graphs' lines: the palette and the width, each
-// saved as clicked and reached with Tab after the readout's text colour.
-TEST(SettingsPanel, AppearanceGraphsSavesThePaletteAndTheLineWidth) {
-    Settings settings;
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    const QList<QAbstractButton*> palettes = panel.palette_buttons->buttons();
-    const QList<QAbstractButton*> widths = panel.line_width_buttons->buttons();
-    ASSERT_EQ(palettes.size(), 2);  // Standard, Color-blind safe
-    ASSERT_EQ(widths.size(), 3);    // Thin, Medium, Thick
-    EXPECT_TRUE(palettes[0]->isChecked());
-    EXPECT_TRUE(widths[0]->isChecked());  // as before
-    QWidget* at = panel.readout_custom_button;
-    for (QAbstractButton* button : palettes + widths) {
-        do {
-            at = at->nextInFocusChain();
-        } while (!(at->focusPolicy() & Qt::TabFocus) || !at->isEnabled());
-        EXPECT_EQ(at, button) << button->text().toStdString();
-        EXPECT_FALSE(button->accessibleDescription().isEmpty()) << button->text().toStdString();
-    }
     palettes[1]->click();
     EXPECT_EQ(settings.graph_palette, "colorblind");
     widths[2]->click();
@@ -818,49 +674,18 @@ TEST(SettingsPanel, AppearanceGraphsSavesThePaletteAndTheLineWidth) {
     EXPECT_TRUE(palettes[0]->isChecked());
 }
 
-TEST(SettingsPanel, ExportsAreChosenOneByOne) {
-    Settings settings;
-    settings.export_items = {"graphs"};
-    settings.export_formats = {"json"};
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    ASSERT_EQ(panel.export_item_boxes.size(), export_item_keys().size());
-    EXPECT_TRUE(panel.export_item_boxes.at("graphs")->isChecked());
-    EXPECT_FALSE(panel.export_item_boxes.at("results")->isChecked());
-    panel.export_item_boxes.at("results")->setChecked(true);
-    panel.export_item_boxes.at("weak_segments")->setChecked(true);
-    EXPECT_EQ(settings.export_items, (std::vector<std::string>{"results", "graphs", "weak_segments"}));
-    ASSERT_EQ(panel.export_format_boxes.size(), export_format_keys().size());
-    EXPECT_TRUE(panel.export_format_boxes.at("json")->isChecked());
-    EXPECT_FALSE(panel.export_format_boxes.at("csv")->isChecked());
-    panel.export_format_boxes.at("csv")->setChecked(true);
-    panel.export_format_boxes.at("json")->setChecked(false);
-    EXPECT_EQ(settings.export_formats, std::vector<std::string>{"csv"});
-    panel.export_form->setCurrentIndex(panel.export_form->findData(false));
-    EXPECT_FALSE(settings.export_zip);
-    EXPECT_FALSE(panel.after_run_place->isEnabled());
-    panel.after_run_box->setChecked(true);
-    EXPECT_TRUE(settings.after_run_export);
-    EXPECT_TRUE(panel.after_run_place->isEnabled());
-    panel.after_run_place->setCurrentIndex(panel.after_run_place->findData(QStringLiteral("folder")));
-    EXPECT_EQ(settings.after_run_place, "folder");
-    panel.export_item_boxes.at("graphs")->setChecked(false);
-    EXPECT_EQ(settings.export_items, (std::vector<std::string>{"results", "weak_segments"}));
-}
-
-// Settings > Weak segments shows the profile in use and edits it; an edit is
-// saved and told to the window (for the Worst Frames tab). New...
-// starts a profile from the one shown and puts it in use; From preset loads
-// a preset into the one in use; Rename... and
-// Delete work on the one in use (Default has neither); a name taken is
-// refused. Profiles the window saved are shown without counting as an edit.
 TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     Settings settings;
     settings.weak_segment_conditions = {"vmaf<90", "butteraugli>2.5"};
     settings.weak_segment_merge_frames = 4;
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
-    QStringList answers{"Film", "default", "Film, 35mm", "Grain", "Film"};
+    auto* name = panel.weak_profile_name;
+    const auto type_name = [name](const QString& value) {
+        ASSERT_TRUE(name->asking());
+        name->line_edit()->setText(value);
+        name->commit();
+    };
     const int& saves = bench.host.saves;  // edits handed to the window to save
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
     EXPECT_FALSE(panel.weak_profile_rename->isEnabled());
@@ -873,8 +698,8 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(settings.weak_segment_conditions, (std::vector<std::string>{"vmaf<90", "butteraugli>2.5", "psnr<30"}));
     EXPECT_EQ(saves, 1);
 
-    panel.new_weak_profile();  // "Film": Default's rules, in use, told to the window
-    type_name(panel.weak_profile_name, answers.takeFirst());
+    panel.new_weak_profile();
+    type_name("Film");
     EXPECT_EQ(settings.weak_segment_profile, "Film");
     EXPECT_EQ(saves, 2);
     EXPECT_EQ(panel.weak_profile->currentText(), "Film");
@@ -885,20 +710,20 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
               (std::vector<std::string>{"ssimulacra2<60", "vmaf<85"}));
     EXPECT_EQ(settings.weak_segment_conditions.size(), 3U);  // Default's as they were
 
-    panel.rename_weak_profile();  // "default": refused, beside the field, the name still being typed
-    type_name(panel.weak_profile_name, answers.takeFirst());
-    EXPECT_FALSE(refused(panel.weak_profile_name).isEmpty());
-    EXPECT_TRUE(panel.weak_profile_name->asking());
-    panel.weak_profile_name->cancel();  // Esc: the list back, nothing kept
-    EXPECT_FALSE(panel.weak_profile_name->asking());
-    EXPECT_TRUE(refused(panel.weak_profile_name).isEmpty());
-    panel.rename_weak_profile();  // "Film, 35mm": a comma, refused
-    type_name(panel.weak_profile_name, answers.takeFirst());
-    EXPECT_FALSE(refused(panel.weak_profile_name).isEmpty());
+    panel.rename_weak_profile();
+    type_name("default");
+    EXPECT_FALSE(name->problem_line()->text().isEmpty());
+    EXPECT_TRUE(name->asking());
+    name->cancel();  // Esc: the list back, nothing kept
+    EXPECT_FALSE(name->asking());
+    EXPECT_TRUE(name->problem_line()->text().isEmpty());
+    panel.rename_weak_profile();
+    type_name("Film, 35mm");
+    EXPECT_FALSE(name->problem_line()->text().isEmpty());
     EXPECT_EQ(settings.weak_segment_profile, "Film");
-    panel.rename_weak_profile();  // "Grain", typed over the refused name
-    type_name(panel.weak_profile_name, answers.takeFirst());
-    EXPECT_FALSE(panel.weak_profile_name->asking());
+    panel.rename_weak_profile();
+    type_name("Grain");
+    EXPECT_FALSE(name->asking());
     EXPECT_EQ(settings.weak_segment_profile, "Grain");
     EXPECT_FALSE(segment_profile_named(settings, "Film"));
 
@@ -907,24 +732,23 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(settings.weak_segment_profile, "");
     EXPECT_EQ(saves, told + 1);
     EXPECT_EQ(panel.weak_segments->rules().conditions.size(), 3U);
-    panel.weak_profile->setCurrentIndex(1);
-    // Delete is clicked twice: the first arms it, its line naming the
-    // profile; another profile picked lets go; the second click deletes.
-    panel.weak_profile_delete->click();
-    EXPECT_EQ(segment_profiles(settings).size(), 2U);
-    EXPECT_TRUE(panel.weak_profile_delete_line->text().contains("Grain"));
-    panel.weak_profile->setCurrentIndex(0);
-    EXPECT_TRUE(panel.weak_profile_delete_line->text().isEmpty());
-    panel.weak_profile->setCurrentIndex(1);
-    panel.weak_profile_delete->click();
-    EXPECT_EQ(segment_profiles(settings).size(), 2U);
-    panel.weak_profile_delete->click();
-    EXPECT_TRUE(panel.weak_profile_delete_line->text().isEmpty());
+    // Changing profiles disarms the first click. Two consecutive clicks delete.
+    for (bool cancel : {true, false}) {
+        panel.weak_profile->setCurrentIndex(1);
+        panel.weak_profile_delete->click();
+        EXPECT_EQ(segment_profiles(settings).size(), 2U);
+        EXPECT_TRUE(panel.weak_profile_delete_line->text().contains("Grain"));
+        if (cancel) {
+            panel.weak_profile->setCurrentIndex(0);
+        } else {
+            panel.weak_profile_delete->click();
+        }
+        EXPECT_TRUE(panel.weak_profile_delete_line->text().isEmpty());
+    }
     EXPECT_EQ(segment_profiles(settings).size(), 1U);
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
 
-    // From preset...: the preset's rules into the profile in use, Default
-    // here, saved and told as an edit. No profile is added, however often.
+    // Reapplying a preset updates the active profile without creating another.
     const int before_preset = saves;
     panel.load_weak_preset("animation");
     panel.load_weak_preset("animation");
@@ -940,8 +764,8 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(settings.weak_segment_merge_frames, animation.merge_frames);
     EXPECT_GT(saves, before_preset);
     // Into a named profile: its rules only, Default's left as they are.
-    panel.new_weak_profile();  // "Film", from the rules shown
-    type_name(panel.weak_profile_name, answers.takeFirst());
+    panel.new_weak_profile();
+    type_name("Film");
     panel.load_weak_preset("grainy-film");
     EXPECT_EQ(settings.weak_segment_profile, "Film");
     EXPECT_EQ(segment_profiles(settings).size(), 2U);
@@ -968,15 +792,47 @@ constexpr const char* absolute_folder = "Y:/vml exports";
 constexpr const char* absolute_folder = "/Volumes/vml exports";
 #endif
 
-// The Export folder as typed: trimmed, the quotes of Explorer's "Copy as
-// path" taken off, and a relative one taken in the default export folder
-// (Documents), as it is used and shown; a relative one went under whatever
-// folder the app was started in (C:\Windows\system32 for one started
-// from a shortcut), and a trailing space or the quotes failed every save.
-TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
+TEST(SettingsPanel, ExportChoicesAndDestinationMatchWhatTheDialogsUse) {
+    const QString documents_exports = text_of(default_export_folder() / "exports");
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("exports"); }).export_folder(), documents_exports);
+#ifdef _WIN32  // quotes are a name's own elsewhere (folder_setting_text)
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return "\"" + std::string(absolute_folder) + "\" "; }).export_folder(),
+              text_of(path_of(absolute_folder)));
+#endif
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string(); }).export_folder(),
+              text_of(default_export_folder()));
+
     Settings settings;
+    settings.export_items = {"graphs"};
+    settings.export_formats = {"json"};
+    settings.export_dir = "exports";
     Bench bench(settings);
     SettingsPanel& panel = bench.panel;
+    EXPECT_EQ(panel.export_edit->text(), documents_exports);
+    ASSERT_EQ(panel.export_item_boxes.size(), export_item_keys().size());
+    EXPECT_TRUE(panel.export_item_boxes.at("graphs")->isChecked());
+    EXPECT_FALSE(panel.export_item_boxes.at("results")->isChecked());
+    panel.export_item_boxes.at("results")->setChecked(true);
+    panel.export_item_boxes.at("weak_segments")->setChecked(true);
+    EXPECT_EQ(settings.export_items, (std::vector<std::string>{"results", "graphs", "weak_segments"}));
+    ASSERT_EQ(panel.export_format_boxes.size(), export_format_keys().size());
+    EXPECT_TRUE(panel.export_format_boxes.at("json")->isChecked());
+    EXPECT_FALSE(panel.export_format_boxes.at("csv")->isChecked());
+    panel.export_format_boxes.at("csv")->setChecked(true);
+    panel.export_format_boxes.at("json")->setChecked(false);
+    EXPECT_EQ(settings.export_formats, std::vector<std::string>{"csv"});
+    panel.export_form->setCurrentIndex(panel.export_form->findData(false));
+    EXPECT_FALSE(settings.export_zip);
+    EXPECT_FALSE(panel.after_run_place->isEnabled());
+    panel.after_run_box->setChecked(true);
+    EXPECT_TRUE(settings.after_run_export);
+    EXPECT_TRUE(panel.after_run_place->isEnabled());
+    panel.after_run_place->setCurrentIndex(panel.after_run_place->findData(QStringLiteral("folder")));
+    EXPECT_EQ(settings.after_run_place, "folder");
+    panel.export_item_boxes.at("graphs")->setChecked(false);
+    EXPECT_EQ(settings.export_items, (std::vector<std::string>{"results", "weak_segments"}));
+
+    // Copy as path, relative paths and blank input must display the folder actually used.
     const auto typed = [&panel, &settings](const QString& text) {
         panel.export_edit->setText(text);
         emit panel.export_edit->editingFinished();
@@ -993,289 +849,24 @@ TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
     EXPECT_EQ(typed("  "), "");  // blank: Documents
 }
 
-// One already in settings.json, relative or quoted (by hand, an older
-// version, an import): the exports go where the box would take it, and the
-// box shows it so. Used as it was, it went to the folder the app was
-// started in, or failed.
-TEST(SettingsPanel, TheExportFolderSavedIsUsedAsTheBoxTakesIt) {
-    const QString documents_exports = text_of(default_export_folder() / "exports");
-    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("exports"); }).export_folder(), documents_exports);
-#ifdef _WIN32  // quotes are a name's own elsewhere (folder_setting_text)
-    EXPECT_EQ(standard_dialogs(nullptr, [] { return "\"" + std::string(absolute_folder) + "\" "; }).export_folder(),
-              text_of(path_of(absolute_folder)));
+TEST(SettingsPanel, FolderEditsPreserveRootsAndOnlyRecheckChangedPrograms) {
+    EXPECT_EQ(typed_folder("  "), "");
+    EXPECT_EQ(typed_folder("bin/"), text_of("bin"));  // relative stays relative
+#ifdef _WIN32
+    EXPECT_EQ(typed_folder("C:/"), "C:\\");
+    EXPECT_EQ(typed_folder("C:"), "C:");
+    EXPECT_EQ(typed_folder("\\\\server\\share\\"), "\\\\server\\share");
+    EXPECT_EQ(typed_folder(" \"C:\\Program Files\\ffmpeg\\bin\\\" "), "C:\\Program Files\\ffmpeg\\bin");
+    EXPECT_EQ(typed_folder("C://a//b//"), "C:\\a\\b");
+    EXPECT_EQ(typed_folder("\\\\?\\C:\\"), "\\\\?\\C:\\");
+    EXPECT_EQ(typed_folder("//./pipe/"), "//./pipe/");
+#else
+    EXPECT_EQ(typed_folder("/"), "/");
+    EXPECT_EQ(typed_folder("/opt/homebrew/bin/"), "/opt/homebrew/bin");
+    EXPECT_EQ(typed_folder("/x/my \"bin\""), "/x/my \"bin\"");
+    EXPECT_EQ(typed_folder("/x/bin /"), "/x/bin /");  // the folder "bin ", not "bin"
 #endif
-    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string(); }).export_folder(),
-              text_of(default_export_folder()));
 
-    Settings settings;
-    settings.export_dir = "exports";
-    const Bench bench(settings);
-    EXPECT_EQ(bench.panel.export_edit->text(), documents_exports);
-}
-
-// settings.json there but not read as the app started (Settings::load):
-// Import settings is refused up front with the save's reason, as the import
-// would save the defaults merged with the file's over it. Import profiles
-// too: it said "Profiles imported." while their save was refused.
-TEST(SettingsPanel, ImportsAreRefusedWhenSettingsWereNotOpened) {
-    Settings settings;
-    settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
-                        "and it is not saved over until VideoMetricsLab is started again";
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    int files_asked = 0;
-    bench.dialogs.open_file = [&files_asked](const QString&, const QString&) {
-        ++files_asked;
-        return QString();  // cancelled
-    };
-    std::vector<Message> said;
-    bench.dialogs.message = [&said](const Message& message) {
-        said.push_back(message);
-        return MessageAnswer{};
-    };
-
-    panel.import_file(false);
-    EXPECT_EQ(files_asked, 0);
-    ASSERT_EQ(said.size(), 1u);
-    EXPECT_EQ(said[0].kind, MessageKind::failure);
-    EXPECT_EQ(said[0].text, QString::fromStdString(settings.unopened));
-
-    panel.import_file(true);
-    EXPECT_EQ(files_asked, 0);
-    ASSERT_EQ(said.size(), 2u);
-    EXPECT_EQ(said[1].kind, MessageKind::failure);
-    EXPECT_EQ(said[1].title, "Import profiles");
-    EXPECT_EQ(said[1].headline, "Profiles can't be imported now.");
-    EXPECT_EQ(said[1].text, QString::fromStdString(settings.unopened));
-}
-
-// Import settings, locked during a run, whose question was answered once one
-// had started: nothing replaced, and said. Profiles alone are still taken.
-TEST(SettingsPanel, SettingsAreNotImportedUnderARunThatStartedMeanwhile) {
-    const test::Folder folder;
-    Settings incoming;
-    incoming.theme = "dark";
-    std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::complete);
-    Settings settings;
-    settings.theme = "light";
-    Bench bench(settings);
-    SettingsPanel& panel = bench.panel;
-    bench.dialogs.open_file = [&folder](const QString&, const QString&) {
-        return QString::fromStdString((folder / "settings.json").string());
-    };
-    int asked = 0;
-    bench.dialogs.message = [&](const Message&) {
-        ++asked;
-        panel.set_run_active(true);
-        return MessageAnswer{0, false};  // Import and restart
-    };
-    QSignalSpy restarted(&panel, &SettingsPanel::import_restart_requested);
-    panel.import_file(false);
-    EXPECT_EQ(asked, 1);
-    EXPECT_EQ(settings.theme, "light");
-    EXPECT_EQ(restarted.count(), 0);
-    EXPECT_EQ(bench.host.said.back(), not_during_a_run_text());
-}
-
-// Import settings has every setting of the file written, those the same here
-// too: another window may have changed them. One that could not be saved is
-// put back, and the app does not restart.
-TEST(SettingsPanel, AnImportIsWrittenWholeOrPutBack) {
-    const test::Folder folder;
-    Settings incoming;
-    incoming.theme = "dark";
-    std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::scrubbed);
-    Settings settings;
-    settings.theme = "light";
-    Bench bench(settings);
-    bench.dialogs.open_file = [&folder](const QString&, const QString&) {
-        return QString::fromStdString((folder / "settings.json").string());
-    };
-    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };  // Import and restart
-    QSignalSpy restarted(&bench.panel, &SettingsPanel::import_restart_requested);
-    bench.host.saved = false;
-    bench.panel.import_file(false);
-    EXPECT_EQ(settings.theme, "light");
-    EXPECT_EQ(bench.host.saves, 2);
-    EXPECT_EQ(restarted.count(), 0);
-
-    bench.host.saved = true;
-    bench.panel.import_file(false);
-    EXPECT_EQ(settings.theme, "dark");
-    EXPECT_TRUE(bench.host.taken.contains("theme") && bench.host.taken.contains("language"));
-    EXPECT_FALSE(bench.host.taken.contains("gpu"));
-    EXPECT_EQ(restarted.count(), 1);
-}
-
-// Building the editor shows no window: its "No condition yet" label was
-// shown before it had a parent, so it opened as a window of its own for a
-// moment as Settings first opened.
-TEST(SegmentRulesEditor, ShowsNoWindowOfItsOwn) {
-    struct ShownWindows : QObject {
-        std::vector<QString> shown;
-        bool eventFilter(QObject* watched, QEvent* event) override {
-            if (event->type() == QEvent::Show) {
-                if (auto* widget = qobject_cast<QWidget*>(watched); widget != nullptr && widget->isWindow()) {
-                    shown.push_back(QString::fromLatin1(widget->metaObject()->className()));
-                }
-            }
-            return false;
-        }
-    } watch;
-    qApp->installEventFilter(&watch);
-    {
-        SegmentRulesEditor editor({"vmaf"}, false);  // no condition: the label is shown
-    }
-    qApp->removeEventFilter(&watch);
-    EXPECT_TRUE(watch.shown.empty()) << watch.shown.front().toStdString();
-}
-
-// With one condition at least (the Worst Frames tab), the only one's Remove
-// is greyed, saying why, rather than doing nothing on a click; with two,
-// both can go. Settings' editor, which may be empty, greys none.
-TEST(SegmentRulesEditor, TheOnlyConditionsRemoveIsGreyedWhereOneMustStay) {
-    const auto removes = [](const SegmentRulesEditor& editor) {
-        std::vector<QPushButton*> found;
-        for (QPushButton* button : editor.findChildren<QPushButton*>()) {
-            if (button->text() == "Remove") {
-                found.push_back(button);
-            }
-        }
-        return found;
-    };
-    SegmentRulesEditor editor({"vmaf", "psnr"}, true);
-    editor.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
-    ASSERT_EQ(removes(editor).size(), 1U);
-    EXPECT_FALSE(removes(editor)[0]->isEnabled());
-    EXPECT_FALSE(removes(editor)[0]->toolTip().isEmpty());
-    editor.add_condition({"psnr", '<', 35.0});
-    for (QPushButton* remove : removes(editor)) {
-        EXPECT_TRUE(remove->isEnabled());
-        EXPECT_TRUE(remove->toolTip().isEmpty());
-    }
-    QTest::mouseClick(removes(editor)[1], Qt::LeftButton);
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the row deleted later
-    EXPECT_EQ(editor.condition_count(), 1);
-    const std::vector<QPushButton*> left = removes(editor);
-    ASSERT_EQ(left.size(), 1U);
-    EXPECT_FALSE(left[0]->isEnabled());
-    SegmentRulesEditor settings_editor({"vmaf"}, false);
-    settings_editor.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
-    ASSERT_EQ(removes(settings_editor).size(), 1U);
-    EXPECT_TRUE(removes(settings_editor)[0]->isEnabled());
-}
-
-// A condition is edited as it was written: vmaf>98 (what is better than it
-// need be) stays above, not turned to the metric's usual "below".
-TEST(SegmentRulesEditor, KeepsEachConditionsDirection) {
-    SegmentRulesEditor editor({"vmaf", "butteraugli"}, false);
-    editor.set_rules(SegmentRules{{{"vmaf", '>', 98.0}, {"butteraugli", '>', 2.5}, {"vmaf", '<', 80.0}}});
-    EXPECT_EQ(condition_texts(editor.rules().conditions),
-              (std::vector<std::string>{"vmaf>98", "butteraugli>2.5", "vmaf<80"}));
-}
-
-// A value written with more decimals than the metric shows keeps them: the
-// box shows as many as it has (up to 6), and the editor gives it back
-// whole, rather than rounded to VMAF's 2 and saved so at the next edit.
-TEST(SegmentRulesEditor, KeepsAValuesOwnDecimals) {
-    EXPECT_EQ(threshold_decimals(98.0, 2), 2);
-    EXPECT_EQ(threshold_decimals(80.125, 2), 3);
-    EXPECT_EQ(threshold_decimals(0.5, 4), 4);
-    EXPECT_EQ(threshold_decimals(0.123456789, 4), 6);
-    SegmentRulesEditor editor({"vmaf", "ssim"}, false);
-    editor.set_rules(SegmentRules{{{"vmaf", '<', 80.125}, {"ssim", '<', 0.987654}, {"vmaf", '<', 90.0}}});
-    EXPECT_EQ(condition_texts(editor.rules().conditions),
-              (std::vector<std::string>{"vmaf<80.125", "ssim<0.987654", "vmaf<90"}));
-}
-
-// The wheel over a spin box or a combo box scrolls the page: its value stays
-// as it was, even with the focus on it, and it does not take the focus. A click
-// beside a box takes the focus off it, so that the keys no longer change it.
-TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
-    const ValueBoxGuard guard(nullptr);  // as main makes it: before any widget
-    auto* page = new QWidget;
-    auto* layout = new QVBoxLayout(page);
-    auto* typed = new QLineEdit;
-    auto* spin = new QSpinBox;
-    spin->setValue(5);
-    auto* combo = new QComboBox;
-    combo->addItems({"first", "second", "third"});
-    // The app's style: the Mac's own closes a list only after a delay.
-    const std::unique_ptr<QStyle> fusion(QStyleFactory::create(QStringLiteral("Fusion")));
-    combo->setStyle(fusion.get());
-    for (QWidget* widget : {static_cast<QWidget*>(typed), static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
-        layout->addWidget(widget);
-    }
-    layout->addSpacing(2000);
-    ScrollingPage scrolling(page);
-    scrolling.resize(300, 200);
-    scrolling.show();
-    scrolling.activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(&scrolling));
-    QScrollBar* bar = scrolling.verticalScrollBar();
-    ASSERT_GT(bar->maximum(), 0);
-    // As the system sends them, to the window: Qt passes a wheel event the app makes itself to no parent.
-    const auto in_window = [&](const QWidget* widget, const QPoint& at) { return widget->mapTo(&scrolling, at); };
-    for (QWidget* box : {static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
-        for (QWidget* focused : {static_cast<QWidget*>(typed), box}) {
-            bar->setValue(0);
-            focused->setFocus();
-            QTest::wheelEvent(scrolling.windowHandle(), in_window(box, box->rect().center()), QPoint(0, -120));
-            EXPECT_GT(bar->value(), 0);
-            EXPECT_TRUE(focused->hasFocus());
-        }
-    }
-    // Two fingers on a trackpad: Qt gives a whole gesture to what it began over, wherever the pointer goes.
-    const auto scroll = [&](const QPoint& at, int delta, Qt::ScrollPhase phase) {
-        QTest::wheelEvent(scrolling.windowHandle(), at, QPoint(0, delta), QPoint(0, delta), Qt::NoModifier, phase);
-    };
-    for (const QWidget* box : {static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
-        bar->setValue(0);
-        const QPoint beside = in_window(combo, QPoint(combo->width() / 2, combo->height() + 60));
-        scroll(in_window(box, box->rect().center()), 0, Qt::ScrollBegin);
-        scroll(beside, -120, Qt::ScrollUpdate);
-        scroll(beside, 0, Qt::ScrollEnd);
-        EXPECT_GT(bar->value(), 0);
-    }
-    EXPECT_EQ(spin->value(), 5);
-    EXPECT_EQ(combo->currentIndex(), 0);
-
-    bar->setValue(0);
-    const auto click_below = [&](const QWidget* box) {
-        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {},
-                          in_window(box, QPoint(box->width() / 2, box->height() + 60)));
-        QCoreApplication::processEvents();
-    };
-    for (QWidget* box : {static_cast<QWidget*>(spin), static_cast<QWidget*>(combo)}) {
-        box->setFocus();
-        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {}, in_window(box, QPoint(10, box->height() / 2)));
-        QCoreApplication::processEvents();
-        combo->hidePopup();
-        EXPECT_EQ(scrolling.focusWidget(), box);  // a click on the box itself
-        click_below(combo);
-        EXPECT_NE(scrolling.focusWidget(), box);
-    }
-    // The click that closes an open list: only the list is told of it.
-    combo->setFocus();
-    combo->showPopup();
-    QWidget* list = combo->view()->window();
-    ASSERT_TRUE(list->isVisible());
-    QTest::mouseClick(list, Qt::LeftButton, {}, QPoint(list->width() / 2, list->height() + 40));
-    combo->hidePopup();
-    QCoreApplication::processEvents();
-    EXPECT_NE(scrolling.focusWidget(), combo);
-    EXPECT_EQ(combo->currentIndex(), 0);
-    // Closed before it goes: Qt's offscreen window, destroyed right after a
-    // wheel event, never returned.
-    scrolling.hide();
-    QCoreApplication::processEvents();
-}
-
-// Settings' FFmpeg folder is kept in one form however it comes (Browse's
-// answer, typed, pasted from "Copy as path", Locate's): the same folder in
-// another form is no change, so FFmpeg is not checked again, not even for one
-// saved before in another form when something else is edited.
-TEST(SettingsPanel, FoldersAreKeptInOneForm) {
     const test::Folder folder;
     const std::filesystem::path bin = folder / "bin";
     std::filesystem::create_directories(bin);
@@ -1317,27 +908,218 @@ TEST(SettingsPanel, FoldersAreKeptInOneForm) {
     EXPECT_EQ(changed.count(), 1);
 }
 
-// typed_folder's one form: separators the system's and none at the end, but
-// a root keeps its own; a Windows device path stays as typed; the quotes of
-// "Copy as path" go on Windows only, where no name holds one; spaces go only
-// around what was typed.
-TEST(SettingsPanel, TypedFolderKeepsRootsAndNames) {
-    EXPECT_EQ(typed_folder("  "), "");
-    EXPECT_EQ(typed_folder("bin/"), text_of("bin"));  // relative stays relative
-#ifdef _WIN32
-    EXPECT_EQ(typed_folder("C:/"), "C:\\");
-    EXPECT_EQ(typed_folder("C:"), "C:");
-    EXPECT_EQ(typed_folder("\\\\server\\share\\"), "\\\\server\\share");
-    EXPECT_EQ(typed_folder(" \"C:\\Program Files\\ffmpeg\\bin\\\" "), "C:\\Program Files\\ffmpeg\\bin");
-    EXPECT_EQ(typed_folder("C://a//b//"), "C:\\a\\b");
-    EXPECT_EQ(typed_folder("\\\\?\\C:\\"), "\\\\?\\C:\\");
-    EXPECT_EQ(typed_folder("//./pipe/"), "//./pipe/");
-#else
-    EXPECT_EQ(typed_folder("/"), "/");
-    EXPECT_EQ(typed_folder("/opt/homebrew/bin/"), "/opt/homebrew/bin");
-    EXPECT_EQ(typed_folder("/x/my \"bin\""), "/x/my \"bin\"");
-    EXPECT_EQ(typed_folder("/x/bin /"), "/x/bin /");  // the folder "bin ", not "bin"
-#endif
+TEST(SettingsPanel, ImportsRequireReadableSettingsAnIdleRunAndASuccessfulSave) {
+    const test::Folder folder;
+    Settings incoming;
+    incoming.theme = "dark";
+    Settings settings;
+    settings.theme = "light";
+    settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
+                        "and it is not saved over until VideoMetricsLab is started again";
+    Bench bench(settings);
+    SettingsPanel& panel = bench.panel;
+
+    // If startup could not read settings, both imports fail before the file picker.
+    bench.dialogs.open_file = [](const QString&, const QString&) {
+        ADD_FAILURE() << "Unexpected file picker";
+        return QString();
+    };
+    for (bool profiles : {false, true}) {
+        SCOPED_TRACE(profiles);
+        int messages = 0;
+        bench.dialogs.message = [&](const Message& message) {
+            ++messages;
+            EXPECT_EQ(message.kind, MessageKind::failure);
+            EXPECT_EQ(message.text, QString::fromStdString(settings.unopened));
+            if (profiles) {
+                EXPECT_EQ(message.title, "Import profiles");
+                EXPECT_EQ(message.headline, "Profiles can't be imported now.");
+            }
+            return MessageAnswer{};
+        };
+        panel.import_file(profiles);
+        EXPECT_EQ(messages, 1);
+    }
+
+    // Even after confirmation, reject an import if a run has started.
+    settings.unopened.clear();
+    std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::complete);
+    bench.dialogs.open_file = [&folder](const QString&, const QString&) {
+        return QString::fromStdString((folder / "settings.json").string());
+    };
+    int asked = 0;
+    bench.dialogs.message = [&](const Message&) {
+        ++asked;
+        panel.set_run_active(true);
+        return MessageAnswer{0, false};  // Import and restart
+    };
+    QSignalSpy restarted(&panel, &SettingsPanel::import_restart_requested);
+    panel.import_file(false);
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(settings.theme, "light");
+    EXPECT_EQ(restarted.count(), 0);
+    ASSERT_FALSE(bench.host.said.empty());
+    EXPECT_EQ(bench.host.said.back(), not_during_a_run_text());
+    panel.set_run_active(false);
+
+    // The portable export must roll back on failure and write even unchanged fields on retry.
+    std::ofstream(folder / "settings.json", std::ios::binary) << export_settings(incoming, SettingsExport::scrubbed);
+    bench.dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };  // Import and restart
+    bench.host.saved = false;
+    panel.import_file(false);
+    EXPECT_EQ(settings.theme, "light");
+    EXPECT_EQ(bench.host.saves, 2);
+    EXPECT_EQ(restarted.count(), 0);
+
+    bench.host.saved = true;
+    panel.import_file(false);
+    EXPECT_EQ(settings.theme, "dark");
+    EXPECT_TRUE(bench.host.taken.contains("theme") && bench.host.taken.contains("language"));
+    EXPECT_FALSE(bench.host.taken.contains("gpu"));
+    EXPECT_EQ(restarted.count(), 1);
+}
+
+TEST(SegmentRulesEditor, ConditionsPreserveDirectionPrecisionAndMinimumCount) {
+    // The empty editor's placeholder must never flash as a top-level window.
+    struct ShownWindows : QObject {
+        std::vector<QString> shown;
+        bool eventFilter(QObject* watched, QEvent* event) override {
+            if (event->type() == QEvent::Show) {
+                if (auto* widget = qobject_cast<QWidget*>(watched); widget != nullptr && widget->isWindow()) {
+                    shown.push_back(QString::fromLatin1(widget->metaObject()->className()));
+                }
+            }
+            return false;
+        }
+    } watch;
+    qApp->installEventFilter(&watch);
+    SegmentRulesEditor optional({"vmaf"}, false);
+    qApp->removeEventFilter(&watch);
+    EXPECT_TRUE(watch.shown.empty()) << watch.shown.front().toStdString();
+    const auto removes = [](const SegmentRulesEditor& editor) {
+        auto buttons = editor.findChildren<QPushButton*>();
+        buttons.removeIf([](auto* button) { return button->text() != "Remove"; });
+        return buttons;
+    };
+    optional.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
+    auto buttons = removes(optional);
+    ASSERT_EQ(buttons.size(), 1);
+    EXPECT_TRUE(buttons[0]->isEnabled());
+
+    SegmentRulesEditor required({"vmaf", "psnr"}, true);
+    required.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
+    buttons = removes(required);
+    ASSERT_EQ(buttons.size(), 1);
+    EXPECT_FALSE(buttons[0]->isEnabled());
+    EXPECT_FALSE(buttons[0]->toolTip().isEmpty());
+    required.add_condition({"psnr", '<', 35.0});
+    buttons = removes(required);
+    ASSERT_EQ(buttons.size(), 2);
+    for (auto* remove : buttons) {
+        EXPECT_TRUE(remove->isEnabled());
+        EXPECT_TRUE(remove->toolTip().isEmpty());
+    }
+    QTest::mouseClick(buttons[1], Qt::LeftButton);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_EQ(required.condition_count(), 1);
+    buttons = removes(required);
+    ASSERT_EQ(buttons.size(), 1);
+    EXPECT_FALSE(buttons[0]->isEnabled());
+
+    // Preserve explicit directions and up to six decimals, even for a metric displayed to two.
+    EXPECT_EQ(threshold_decimals(98.0, 2), 2);
+    EXPECT_EQ(threshold_decimals(80.125, 2), 3);
+    EXPECT_EQ(threshold_decimals(0.5, 4), 4);
+    EXPECT_EQ(threshold_decimals(0.123456789, 4), 6);
+    SegmentRulesEditor editor({"vmaf", "butteraugli", "ssim"}, false);
+    editor.set_rules(SegmentRules{{{"vmaf", '>', 98.0}, {"butteraugli", '>', 2.5}, {"vmaf", '<', 80.0}}});
+    EXPECT_EQ(condition_texts(editor.rules().conditions),
+              (std::vector<std::string>{"vmaf>98", "butteraugli>2.5", "vmaf<80"}));
+    editor.set_rules(SegmentRules{{{"vmaf", '<', 80.125}, {"ssim", '<', 0.987654}, {"vmaf", '<', 90.0}}});
+    EXPECT_EQ(condition_texts(editor.rules().conditions),
+              (std::vector<std::string>{"vmaf<80.125", "ssim<0.987654", "vmaf<90"}));
+}
+
+TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
+    const ValueBoxGuard guard(nullptr);  // as main makes it: before any widget
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* typed = new QLineEdit;
+    auto* spin = new QSpinBox;
+    spin->setValue(5);
+    auto* combo = new QComboBox;
+    combo->addItems({"first", "second", "third"});
+    // The app's style: the Mac's own closes a list only after a delay.
+    const std::unique_ptr<QStyle> fusion(QStyleFactory::create(QStringLiteral("Fusion")));
+    combo->setStyle(fusion.get());
+    const QList<QWidget*> boxes{spin, combo};
+    layout->addWidget(typed);
+    for (auto* widget : boxes) {
+        layout->addWidget(widget);
+    }
+    layout->addSpacing(2000);
+    ScrollingPage scrolling(page);
+    scrolling.resize(300, 200);
+    scrolling.show();
+    scrolling.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&scrolling));
+    QScrollBar* bar = scrolling.verticalScrollBar();
+    ASSERT_GT(bar->maximum(), 0);
+    // As the system sends them, to the window: Qt passes a wheel event the app makes itself to no parent.
+    const auto in_window = [&](const QWidget* widget, const QPoint& at) { return widget->mapTo(&scrolling, at); };
+    for (QWidget* box : boxes) {
+        for (QWidget* focused : {static_cast<QWidget*>(typed), box}) {
+            bar->setValue(0);
+            focused->setFocus();
+            QTest::wheelEvent(scrolling.windowHandle(), in_window(box, box->rect().center()), QPoint(0, -120));
+            EXPECT_GT(bar->value(), 0);
+            EXPECT_TRUE(focused->hasFocus());
+        }
+    }
+    // Two fingers on a trackpad: Qt gives a whole gesture to what it began over, wherever the pointer goes.
+    const auto scroll = [&](const QPoint& at, int delta, Qt::ScrollPhase phase) {
+        QTest::wheelEvent(scrolling.windowHandle(), at, QPoint(0, delta), QPoint(0, delta), Qt::NoModifier, phase);
+    };
+    for (const QWidget* box : boxes) {
+        bar->setValue(0);
+        const QPoint beside = in_window(combo, QPoint(combo->width() / 2, combo->height() + 60));
+        scroll(in_window(box, box->rect().center()), 0, Qt::ScrollBegin);
+        scroll(beside, -120, Qt::ScrollUpdate);
+        scroll(beside, 0, Qt::ScrollEnd);
+        EXPECT_GT(bar->value(), 0);
+    }
+    EXPECT_EQ(spin->value(), 5);
+    EXPECT_EQ(combo->currentIndex(), 0);
+
+    bar->setValue(0);
+    const auto click_below = [&](const QWidget* box) {
+        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {},
+                          in_window(box, QPoint(box->width() / 2, box->height() + 60)));
+        QCoreApplication::processEvents();
+    };
+    for (QWidget* box : boxes) {
+        box->setFocus();
+        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {}, in_window(box, QPoint(10, box->height() / 2)));
+        QCoreApplication::processEvents();
+        combo->hidePopup();
+        EXPECT_EQ(scrolling.focusWidget(), box);  // a click on the box itself
+        click_below(combo);
+        EXPECT_NE(scrolling.focusWidget(), box);
+    }
+    // The click that closes an open list: only the list is told of it.
+    combo->setFocus();
+    combo->showPopup();
+    QWidget* list = combo->view()->window();
+    ASSERT_TRUE(list->isVisible());
+    QTest::mouseClick(list, Qt::LeftButton, {}, QPoint(list->width() / 2, list->height() + 40));
+    combo->hidePopup();
+    QCoreApplication::processEvents();
+    EXPECT_NE(scrolling.focusWidget(), combo);
+    EXPECT_EQ(combo->currentIndex(), 0);
+    // Closed before it goes: Qt's offscreen window, destroyed right after a
+    // wheel event, never returned.
+    scrolling.hide();
+    QCoreApplication::processEvents();
 }
 
 }  // namespace
