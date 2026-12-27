@@ -434,6 +434,20 @@ TEST(ReadBatches, SamePathReselectedDuringLaunchRetainsOnlyTheCurrentReader) {
     EXPECT_EQ(finished, 1);
 }
 
+TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {
+    auto row = add_row("C:/clips/test.mkv");
+    score(row);
+    auto& result = row->completed_run->result;
+    result.distorted_info.scaled_to = std::pair{640, 360};
+    VideoInfo fresh = *row->video_info;
+    fresh.start_offset = 0.375;
+    read_again(row, fresh);
+    EXPECT_EQ(row->video_info->start_offset, 0.375);
+    EXPECT_EQ(result.distorted_info.start_offset, 0.375);
+    EXPECT_EQ(result.distorted_info.frame_size(), (std::pair{640, 360}));
+    EXPECT_TRUE(result.has_metric("psnr"));
+}
+
 TEST_F(WindowAskingTest, VideoCompareFollowsTheListHoweverItChanges) {
     add_row("C:/clips/a.mkv");
     score_on_another_display(0);

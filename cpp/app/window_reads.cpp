@@ -17,12 +17,12 @@ int ReadBatches::start(const QStringList& paths, ReadAnswers answers, std::funct
     const int id = next_++;
     const bool reference = static_cast<bool>(retired_reference);
     const auto current = [this, reference, id] { return !reference || reference_ == id; };
-    answers.probed = [this, id, current, progressed, then = std::move(answers.probed)](const Probed& probed) {
+    answers.probed = [this, id, current, progressed, then = std::move(answers.probed)](Probed&& probed) {
         const auto batch = batches_.find(id);
         if (batch == batches_.end() || batch->second.lane_taken || !current()) return;
         const bool pending = batch->second.unread.erase(probed.path) != 0;
         if (!pending && reference_ == id) return;
-        if (then) then(probed);
+        if (then) then(std::move(probed));
         progressed();
     };
     answers.lane_probed = [this, id, current, progressed, then = std::move(answers.lane_probed),
@@ -116,8 +116,8 @@ std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& r
         resolved_path(files[index]);
         if (told->probed) {
             post([told, probed = Probed{paths[static_cast<qsizetype>(index)], read.info,
-                                        read.info ? QString() : QString::fromStdString(read.error())}] {
-                told->probed(probed);
+                                        read.info ? QString() : QString::fromStdString(read.error())}]() mutable {
+                told->probed(std::move(probed));
             });
         }
     };

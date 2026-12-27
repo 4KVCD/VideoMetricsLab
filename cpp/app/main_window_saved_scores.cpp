@@ -276,8 +276,9 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
                 "recompute.");
     if (row_data.options.resample_test) {
         set_resample_row_info(*row, *row_data.options.resample_test);
-    } else {
-        set_row_info(*row, row_data.video_info ? *row_data.video_info : row_data.completed_run->result.distorted_info);
+    } else if (!test_read) {
+        row_data.video_info = row_data.completed_run->result.distorted_info;
+        show_video_info(*row);
     }
     set_row_metrics(*row);
     // Feed Bitrate Viewer before Metric Graphs so the reference claims its series color first.
@@ -388,9 +389,6 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
                                   request = std::move(request)] {
                                      clear_metrics(base, source, identity, request.recipe, request.metrics);
                                  });
-        }
-        if (row_data.video_info && !row_data.options.resample_test) {
-            set_row_info(row, *row_data.video_info);
         }
     }
     notify_done(ntr("Cleared {count} result -- make sure it is checked, then click Calculate metrics to recompute.",

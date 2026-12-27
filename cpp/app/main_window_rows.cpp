@@ -116,15 +116,21 @@ void MainWindow::set_row_metrics(int row) {
         return metric_cell_look(row_data, metric, metrics_, cvvdp_elsewhere);
     });
     videos_->schedule_best_worst();
-    refresh_row_state(row);
-    set_row_black_bars(row);
-    set_row_scaling(row);
+    refresh_row_state(row, true);
 }
 
-void MainWindow::refresh_row_state(int row) {
-    // Update the row's status styling on its filename cell.
+void MainWindow::refresh_row_state(int row, bool update_details) {
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     videos_->show_name(row, name_look(row_data, metrics_.row_state(row_data)));
+    if (row_data.showing_probe_failure) {
+        if (row_data.analysis_status == RowState::failed || !row_data.video_info) return;
+        // Recalculate or a metric toggle can clear the failure without another probe.
+        mark_row_length(row, true);
+    } else if (!update_details) {
+        return;
+    }
+    set_row_black_bars(row);
+    set_row_scaling(row);
 }
 
 void MainWindow::set_row_black_bars(int row, bool probe_failed) {
@@ -135,58 +141,51 @@ void MainWindow::set_row_scaling(int row) {
     videos_->show_scaling(row, resize_mismatch(*rows_[static_cast<std::size_t>(row)], rows_.reference()));
 }
 
-void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, const QString& error) {
+void MainWindow::set_row_info(int row, std::optional<VideoInfo>&& info, const QString& error) {
+    RowData& item_row = *rows_[static_cast<std::size_t>(row)];
     if (!error.isEmpty() || !info) {
+        item_row.showing_probe_failure = true;
         set_row_status(row, RowState::failed, error);
         // Clear any previous length warning on probe failure.
         videos_->show_info(row, InfoLook{.text = app::tr("Probe failed"),
                                          .tooltip = error,
                                          .warns = false,
                                          .foreground = {CellForeground::Write::brush, theme::color("failed")}});
-        videos_->show_bitrate(row, QString());
+        videos_->show_bitrate(row, QString(), QString());
         videos_->show_scaling(row, ScalingNote{});
         set_row_black_bars(row, true);
+        return;
+    }
+    item_row.video_info = std::move(info);
+    if (item_row.completed_run && !item_row.options.resample_test) {
+        // A saved score may have arrived first. Keep the sizes discovered while scoring.
+        item_row.completed_run->result.distorted_info.take_current_reading(*item_row.video_info);
+    }
+    show_video_info(row);
+    if (item_row.analysis_status == RowState::reading) {
+        item_row.analysis_status.reset();
+        set_row_metrics(row);
     } else {
-        // Include duration alongside media info, matching the reference label.
-        const QString length = length_string(*info);
-        // Clear the grey probing placeholder colour so the probed row looks active.
-        videos_->show_info(row, InfoLook{.text = media_info_string(*info) +
-                                                 (length.isEmpty() ? QString() : "  (" + length + ")"),
-                                         .tooltip = std::nullopt,
-                                         .warns = std::nullopt,
-                                         .foreground = {CellForeground::Write::clear, QColor()}});
-        set_row_bitrate(row, *info);
-        RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        row_data.video_info = info;
-        // Pre-check repeated packet timestamps in the background so Video Compare's
-        // native player knows before first playback whether to count frames.
-        if (!info->is_raw_stream() && !timestamps_repeat_known(info->path) && !ffmpeg_->tools().ffprobe.path.empty()) {
-            (void)QtConcurrent::run([ffprobe = ffmpeg_->tools().ffprobe.path, path = info->path] {
-                timestamps_repeat_early(ffprobe, path);
-            });
-        }
-        if (row_data.completed_run && !row_data.options.resample_test) {
-            // Refresh cached metadata with the current probe reading (on_saved_found
-            // may have populated completed_run before probing finished).
-            row_data.completed_run->result.distorted_info.take_current_reading(*info);
-        }
-        mark_row_length(row);  // Update tooltip with film grain and length comparison.
         set_row_scaling(row);
-        if (row_data.analysis_status == RowState::reading) {
-            row_data.analysis_status.reset();
-            set_row_metrics(row);
-        }
         set_row_black_bars(row);
     }
-    // Refit content columns to the new probe text while keeping them user-resizable.
-    videos_->refit_content_columns();
+}
+
+void MainWindow::show_video_info(int row) {
+    const auto& info = *rows_[static_cast<std::size_t>(row)]->video_info;
+    mark_row_length(row, true);
+    // Prepare only newly read or imported files for Video Compare, never a repaint.
+    const auto& probe = ffmpeg_->tools().ffprobe.path;
+    if (!info.is_raw_stream() && !probe.empty() && !timestamps_repeat_known(info.path)) {
+        (void)QtConcurrent::run([probe, path = info.path] { timestamps_repeat_early(probe, path); });
+    }
 }
 
 void MainWindow::set_row_status(int row, RowState state, const QString& detail) {
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     row_data.analysis_status = state;
     row_data.status_detail = detail;
-    refresh_row_state(row);
+    refresh_row_state(row, false);
 }
 
 void MainWindow::on_add_distorted() {
@@ -316,7 +315,6 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
     mark_row_length(row);  // Refresh tooltip.
     videos_->show_bitrate(row, "N/A");
     set_row_black_bars(row);
-    videos_->refit_content_columns();  // Match set_row_info.
 }
 
 ReadRules MainWindow::read_rules(StreamScan scan) const {
@@ -361,13 +359,13 @@ void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& pat
         texts.append(text_of(path));
     }
     start_read(texts, StreamScan::every_codec,
-               {.probed = [this](const Probed& probed) { on_probed(probed); },
+               {.probed = [this](Probed&& probed) { on_probed(std::move(probed)); },
                 .lane_probed = [this] { on_lane_probed(); },
                 .rate_estimated = [this](const RateEstimated& estimated) { on_rate_estimated(estimated); }});
     show_reading(ntr("Reading {count} video...", "Reading {count} videos...", static_cast<long long>(paths.size())));
 }
 
-void MainWindow::on_probed(const Probed& probed) {
+void MainWindow::on_probed(Probed&& probed) {
     const std::optional<int> row = rows_.index_of(path_of(probed.path));
     if (!row) {
         return;  // Row was removed while the probe was in flight.
@@ -380,7 +378,7 @@ void MainWindow::on_probed(const Probed& probed) {
         return lookup_token(rows_.reference()->path, row_data.identity_path(), analysis_request_of(row_data));
     };
     const std::optional<std::string> asked = rows_.reference() ? std::optional(token()) : std::nullopt;
-    std::optional<VideoInfo> info = probed.info;
+    auto& info = probed.info;
     // If this video was re-added while its film-grain twin is still in the
     // table, force the opposite film-grain choice so both rows don't match.
     const auto twin = std::find_if(rows_.begin(), rows_.end(), [&row_data](const auto& other) {
@@ -394,7 +392,7 @@ void MainWindow::on_probed(const Probed& probed) {
     if (info && with && film_grain_choosable(*info)) {
         info->with_film_grain = *with;  // Initial choice until overridden.
     }
-    set_row_info(*row, info, info ? QString() : probed.error);
+    set_row_info(*row, std::move(info), probed.error);
     // Keep Video Compare up to date while it is visible (coalesced per batch).
     if (tabs_->currentIndex() == tab_frame_compare) {
         result_tabs_->sync_frame_compare_soon();
@@ -452,7 +450,7 @@ void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
         run_->rate_sampled(estimated.estimate);  // Forward to the active run for saved results.
     }
     for (const std::size_t index : taken.rows) {
-        if (!rows_[index]->options.resample_test) {  // Resolution tests keep "N/A" bitrate.
+        if (!rows_[index]->options.resample_test && !rows_[index]->showing_probe_failure) {
             set_row_bitrate(static_cast<int>(index), *rows_[index]->video_info);
         }
     }
@@ -598,11 +596,13 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
     return info.length_seconds() - rows_.reference()->length_seconds();  // Same basis as durations_match.
 }
 
-void MainWindow::mark_row_length(int row) {
+void MainWindow::mark_row_length(int row, bool accepted) {
     const std::optional<QString> shown = videos_->text(row, col_info);
-    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    if (!shown || !row_data.video_info) {
-        return;  // Unprobed or failed rows already show their state (set_row_info).
+    RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+    if (!shown || !row_data.video_info || (row_data.showing_probe_failure && !accepted)) return;
+    if (accepted) {
+        row_data.showing_probe_failure = false;
+        set_row_bitrate(row, *row_data.video_info);
     }
     QStringList tip;
     if (const QString grain = film_grain_note(*row_data.video_info); !grain.isEmpty()) {
@@ -615,12 +615,14 @@ void MainWindow::mark_row_length(int row) {
     // Prepend content alignment status and append its short mark to the cell text.
     const QString aligned = alignment_line(row_data);
     const QString mark = alignment_mark(row_data);
-    const QString text = media_info_string(*row_data.video_info) +
-                         (length.isEmpty() ? QString() : "  (" + length + ")") +
-                         (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
     InfoLook look;
-    if (!row_data.options.resample_test && *shown != text) {  // Keep target sizes for resolution tests.
-        look.text = text;
+    if (accepted) look.foreground.write = CellForeground::Write::clear;
+    if (!row_data.options.resample_test) {
+        // A resolution test keeps its scaling target in this cell.
+        const QString text = media_info_string(*row_data.video_info) +
+                             (length.isEmpty() ? QString() : "  (" + length + ")") +
+                             (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
+        if (*shown != text) look.text = text;
     }
     const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
     const bool lined_up = row_data.alignment && row_data.alignment->found && row_data.alignment->found->common;
@@ -628,7 +630,7 @@ void MainWindow::mark_row_length(int row) {
         tip.prepend(aligned);
     }
     if (apart) {
-        const std::vector<app::NamedValue> values = {{"video_length", length_string(*row_data.video_info)},
+        const std::vector<app::NamedValue> values = {{"video_length", length},
                                                      {"difference", length_difference_string(std::abs(*apart))},
                                                      {"length", length_string(*rows_.reference())}};
         tip.prepend(*apart < 0
@@ -719,13 +721,14 @@ void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps)
             !row_data.video_info->frame_rate_unknown()) {
             continue;
         }
-        VideoInfo info = *row_data.video_info;
-        info.set_frame_rate(fps);
-        set_row_info(row, info, QString());
+        row_data.video_info->set_frame_rate(fps);
+        if (row_data.completed_run) {
+            row_data.completed_run->result.distorted_info.take_current_reading(*row_data.video_info);
+        }
+        mark_row_length(row, true);
         if (row_data.analysis_status == RowState::failed) {  // Clear prior missing-rate failure.
             row_data.analysis_status.reset();
             row_data.status_detail.clear();
-            refresh_row_state(row);
         }
         set_row_metrics(row);
         timed.push_back(row_data.path);

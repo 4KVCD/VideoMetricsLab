@@ -374,8 +374,8 @@ int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     }
     if (companion.options.resample_test) {
         set_resample_row_info(new_row, *companion.options.resample_test);
-    } else {
-        set_row_info(new_row, companion.video_info);
+    } else if (companion.video_info) {
+        mark_row_length(new_row, true);
     }
     set_row_metrics(new_row);
     return new_row;
@@ -749,7 +749,9 @@ std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vect
         if (!row_data.options.resample_test && row_data.video_info && film_grain_choosable(*row_data.video_info) &&
             !film_grain_twinned(row_data)) {
             row_data.video_info->with_film_grain = with;
-            set_row_info(row, row_data.video_info);  // Refresh the Media info film-grain tag.
+            if (row_data.completed_run) {
+                row_data.completed_run->result.distorted_info.with_film_grain = with;
+            }
         }
     }
     std::vector<int> changed;

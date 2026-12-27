@@ -42,7 +42,7 @@ struct RateEstimated {
 // (`= {}` satisfies Clang -Wextra for designated initializers).
 struct ReadAnswers {
     // Called as each video finishes probing.
-    std::function<void(const Probed& probed)> probed = {};
+    std::function<void(Probed&&)> probed = {};
     // Called once all videos have been probed (or cancelled), before optional bitrate sampling runs,
     // so saved-score lookups and UI updates do not wait for rate estimation.
     std::function<void()> lane_probed = {};

@@ -270,7 +270,7 @@ protected:
     static ReadAnswers start_fake_read(int& batch) {
         ReadAnswers callbacks;
         batch = window_->read_batches_.start({},
-            {.probed = [](const Probed& probed) { window_->on_probed(probed); },
+            {.probed = [](Probed&& probed) { window_->on_probed(std::move(probed)); },
              .lane_probed = [] { window_->on_lane_probed(); }},
             window_->read_progress(), [&](ReadAnswers answers) {
                 callbacks = std::move(answers);

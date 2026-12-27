@@ -319,10 +319,11 @@ private:
     void read_added_videos(const std::vector<std::filesystem::path>& added);
     void set_row_metrics(int row);
     QString scores_detail(const ComparisonResult& result) const;
-    void refresh_row_state(int row);
+    void refresh_row_state(int row, bool update_details);
     void set_row_black_bars(int row, bool probe_failed = false);
     void set_row_scaling(int row);
-    void set_row_info(int row, const std::optional<VideoInfo>& info, const QString& error = QString());
+    void set_row_info(int row, std::optional<VideoInfo>&& info, const QString& error = QString());
+    void show_video_info(int row);
     void set_row_status(int row, RowState state, const QString& detail = QString());
     void on_add_distorted();
     void on_files_dropped_on_table(const QStringList& paths);
@@ -339,7 +340,7 @@ private:
     std::function<void()> read_progress();
     bool reading_videos() const;
     void stop_background_reads();
-    void on_probed(const Probed& probed);
+    void on_probed(Probed&& probed);
     void on_lane_probed();
     void detect_bars_ahead();
     void on_rate_estimated(const RateEstimated& estimated);
@@ -376,7 +377,7 @@ private:
     QString alignment_refusal(const RowData& row_data) const;
     bool alignment_range_set(const RowData& row_data) const;
     std::optional<double> length_mismatch(const RowData& row_data) const;
-    void mark_row_length(int row);
+    void mark_row_length(int row, bool accepted = false);
     bool ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos);
     void enter_frame_rate(const std::filesystem::path& path, double fps);
     void enter_reference_frame_rate(const std::filesystem::path& path, double fps);

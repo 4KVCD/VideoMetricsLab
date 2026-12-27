@@ -967,8 +967,14 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     }
     if (row_data.options.resample_test) {
         set_resample_row_info(*row, *row_data.options.resample_test);  // Update sizes with applied crop.
+    } else if (row_data.video_info) {
+        // A mid-stream format change can be discovered only during scoring.
+        const auto& scored = run->result.distorted_info;
+        row_data.video_info->scaled_to = scored.scaled_to;
+        row_data.video_info->keeps_its_size = scored.keeps_its_size;
     } else {
-        set_row_info(*row, run->result.distorted_info);  // Update Scaling cell with applied crops.
+        row_data.video_info = run->result.distorted_info;
+        show_video_info(*row);
     }
     if (final) {
         row_data.status_detail = status_->with_backups(index, scores_detail(run->result));

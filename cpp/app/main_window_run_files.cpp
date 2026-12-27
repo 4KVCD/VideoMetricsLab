@@ -213,11 +213,10 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     if (result.resample_target) {
         set_resample_row_info(row, *result.resample_target);
     } else {
-        set_row_info(row, result.distorted_info);
+        show_video_info(row);
     }
-    set_row_metrics(row);
     row_data.status_detail = app::tr("Loaded from saved run");
-    refresh_row_state(row);
+    set_row_metrics(row);
     on_table_selection_changed();
     read_details_of_loaded_run(result);
 }

@@ -92,6 +92,8 @@ struct RowData {
     // companion path (e.g. "Test both", resolution test, film-grain twin, CVVDP display).
     std::optional<std::filesystem::path> media_path;
     std::optional<VideoInfo> video_info;
+    // A saved result may supply metadata before a later probe fails.
+    bool showing_probe_failure = false;
     // True once the user has been prompted for a raw stream's frame rate on add;
     // after Cancel, only starting a calculation prompts again.
     bool frame_rate_asked = false;
