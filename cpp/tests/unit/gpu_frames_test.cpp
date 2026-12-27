@@ -789,7 +789,13 @@ TEST(GpuFrames, ResolutionTestsRequireValidCropsAndTwoScalingSteps) {
         }
     };
     // A valid explicit output keeps an empty crop from failing the output-size check instead.
-    for (const CropBox crop : {CropBox{0, 800, 0, 140}, CropBox{1800, 0, 100, 0}, CropBox{1920, 1080, 0, 2}}) {
+    info.resample_via = std::pair(960, 540);
+    const CropBox corner{1800, 800, 120, 280};  // touches the right and bottom edges
+    const auto touching = plan_decode(info, corner, 6, true, std::pair(1920, 1080));
+    EXPECT_EQ((CropBox{touching.crop_w, touching.crop_h, touching.crop_x, touching.crop_y}), corner);
+    for (const CropBox crop : {CropBox{0, 800, 0, 140}, CropBox{1800, 0, 100, 0}, CropBox{1920, 1080, 0, 2},
+                               CropBox{1800, 800, -2, 140}, CropBox{1800, 800, 100, -2},
+                               CropBox{1800, 800, 122, 280}, CropBox{1800, 800, 120, 282}}) {
         EXPECT_EQ(refusal(crop), "the crop is outside the picture") << crop.as_filter();
     }
     info.height = 0;

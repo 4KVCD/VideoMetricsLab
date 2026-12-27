@@ -370,8 +370,8 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         plan.crop_w = crop->w & ~1;
         plan.crop_h = crop->h & ~1;
     }
-    if (plan.crop_w <= 0 || plan.crop_h <= 0 || plan.crop_x + plan.crop_w > info.width ||
-        plan.crop_y + plan.crop_h > info.height) {
+    const CropBox snapped{plan.crop_w, plan.crop_h, plan.crop_x, plan.crop_y};
+    if (!snapped.fits(info.width, info.height)) {
         throw GpuDecodeUnavailableError("the crop is outside the picture");
     }
     std::tie(plan.out_w, plan.out_h) = size.value_or(std::pair(plan.crop_w, plan.crop_h));

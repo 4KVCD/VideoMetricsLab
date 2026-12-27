@@ -261,6 +261,63 @@ private:
     std::filesystem::path store_ = folder_ / "black_bars.json";
 };
 
+TEST(PicturePlacement, OnlyBoxesInsideTheirOwnFrameAreReused) {
+    const AnswersStore store;
+    struct Entry {
+        VideoInfo info;
+        CropBox box;
+        bool reusable;
+    };
+    const Entry entries[] = {
+        {store.video_file("left.mkv", 1920, 1080), {1800, 800, -2, 140}, false},
+        {store.video_file("whole.mkv", 1919, 1079), {1919, 1079, 0, 0}, true},
+        {store.video_file("top.mkv", 1920, 1080), {1800, 800, 100, -2}, false},
+        {store.video_file("empty.mkv", 1920, 1080), {0, 800, 0, 140}, false},
+        {store.video_file("right.mkv", 1920, 1080), {1800, 800, 122, 280}, false},
+        {store.video_file("bottom.mkv", 1920, 1080), {1800, 800, 120, 282}, false},
+        {store.video_file("corner.mkv", 1920, 1080), {1800, 800, 120, 280}, true},
+        {store.video_file("wrapped.mkv", 1920, 1080), {1800, 800, 0, 0}, false},
+    };
+    Json boxes = Json::array();
+    for (const auto& entry : entries) {
+        boxes.push_back(AnswersStore::answer(entry.info, entry.box, false, std::nullopt));
+    }
+    // A large JSON offset must not wrap to zero during conversion to a native int.
+    boxes.back().at(1).at(2) = 1ULL << 32;
+    store.keep(boxes);
+    for (auto lookup : {kept_crop_answer, crop_parts::held_crop_answer}) {
+        forget_crop_answers();
+        for (const auto& entry : entries) {
+            SCOPED_TRACE(entry.box.as_filter());
+            const auto answer = lookup(entry.info);
+            EXPECT_EQ(answer.has_value(), entry.reusable);
+            if (answer) {
+                EXPECT_EQ(answer->box, entry.box);
+            }
+        }
+    }
+    const auto& repaired = entries[0].info;
+    const CropBox picture{1800, 800, 0, 140};
+    store.written_elsewhere(Json::array({AnswersStore::answer(repaired, picture, false, std::nullopt)}));
+    const auto updated = kept_crop_answer(repaired);
+    ASSERT_TRUE(updated);
+    EXPECT_EQ(updated->box, picture);
+
+    // A hit needs no sampling. On a miss cancellation stops detection before it opens a decoder.
+    store.keep(boxes);
+    CancelToken cancelled;
+    cancelled.cancel();
+    for (const auto& entry : entries) {
+        SCOPED_TRACE(entry.box.as_filter());
+        const auto detect = [&] { return detect_crop("", entry.info, cancelled, std::nullopt, "bicubic"); };
+        if (entry.reusable) {
+            EXPECT_EQ(detect(), entry.box);
+        } else {
+            EXPECT_THROW(detect(), Cancelled);
+        }
+    }
+}
+
 // An encode cut to the source's bars (the usual one) decodes no pictures to be placed: its own black bars show no
 // dark lines at an edge where the source has picture. One cut a few rows off them has them (the 8 rows its rule
 // passed over), and is placed by the pictures; so is one whose answer doesn't say (kept by an older build).

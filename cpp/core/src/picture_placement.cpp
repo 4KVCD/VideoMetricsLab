@@ -154,8 +154,7 @@ bool has_detail(const LumaPicture& picture, const CropBox& crop) {
 }
 
 bool inside(const CropBox& box, const LumaPicture& picture) {
-    return box.w > 0 && box.h > 0 && box.x >= 0 && box.y >= 0 && box.x + box.w <= picture.width &&
-           box.y + box.h <= picture.height &&
+    return box.fits(picture.width, picture.height) &&
            picture.luma.size() >= static_cast<std::size_t>(picture.width) * picture.height;
 }
 

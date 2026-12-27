@@ -6,9 +6,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <list>
 #include <mutex>
 #include <optional>
@@ -143,12 +145,19 @@ public:
         }
     }
 
-    // Returns the cached answer for `key` after a one-time store load (no reload).
-    std::optional<CropAnswer> held(const AnswerKey& key) {
+    std::optional<CropAnswer> lookup(const VideoInfo& info, bool reload_on_miss) {
+        if (info.scaled_to) return std::nullopt;  // The key doesn't identify a mid-stream size change.
+        const auto key = answer_key(info, info.duration);
+        if (!key) return std::nullopt;
         const std::lock_guard lock(mutex_);
-        read_store();
-        const auto found = find(key);
-        return found != boxes_.end() ? std::optional(found->second) : std::nullopt;
+        if (!reload_on_miss) read_store();
+        auto found = find_valid(*key, info);
+        if (reload_on_miss && found == boxes_.end()) {
+            store_read_.reset();  // Another process may have written a new answer.
+            read_store();
+            found = find_valid(*key, info);
+        }
+        return found == boxes_.end() ? std::nullopt : std::optional(found->second);
     }
 
     // Returns the cached placement for `key`, or claims responsibility for
@@ -200,11 +209,11 @@ public:
     // Returns the cached crop box for `key`, or claims responsibility for
     // detecting it (returning nullopt; caller must call settle).
     // Waits if another thread is already detecting it.
-    std::optional<CropBox> claim(const AnswerKey& key, const CancelToken& cancel) {
+    std::optional<CropBox> claim(const AnswerKey& key, const VideoInfo& info, const CancelToken& cancel) {
         std::unique_lock lock(mutex_);
         while (true) {
             read_store();
-            if (const auto found = find(key); found != boxes_.end()) {
+            if (const auto found = find_valid(key, info); found != boxes_.end()) {
                 boxes_.splice(boxes_.end(), boxes_, found);
                 return found->second.box;
             }
@@ -218,19 +227,6 @@ public:
                 throw Cancelled();
             }
         }
-    }
-
-    // Returns the cached answer for `key`, reloading the store on a miss to pick
-    // up entries written by other processes.
-    std::optional<CropAnswer> kept(const AnswerKey& key) {
-        const std::lock_guard lock(mutex_);
-        auto found = find(key);
-        if (found == boxes_.end()) {
-            store_read_.reset();
-            read_store();
-            found = find(key);
-        }
-        return found != boxes_.end() ? std::optional(found->second) : std::nullopt;
     }
 
     // Stores a detected answer (if present), clears its in-flight marker, and
@@ -262,8 +258,19 @@ private:
         bool lasting = true;
     };
 
-    std::list<std::pair<AnswerKey, CropAnswer>>::iterator find(const AnswerKey& key) {
+    using Boxes = std::list<std::pair<AnswerKey, CropAnswer>>;
+
+    Boxes::iterator find(const AnswerKey& key) {
         return std::find_if(boxes_.begin(), boxes_.end(), [&key](const auto& item) { return item.first == key; });
+    }
+
+    Boxes::iterator find_valid(const AnswerKey& key, const VideoInfo& info) {
+        const auto found = find(key);
+        if (found == boxes_.end() || found->second.box.fits(info.width, info.height)) return found;
+        // Stored keys for compressed video have no dimensions. Discard only the bad answer
+        // so it cannot mask a corrected entry when the store is reloaded.
+        boxes_.erase(found);
+        return boxes_.end();
     }
 
     std::list<std::pair<PlacementKey, KeptPlacement>>::iterator find_placement(const PlacementKey& key) {
@@ -334,6 +341,13 @@ private:
             try {
                 const AnswerKey answer = key_from(item.at(0));
                 const nlohmann::json& box = item.at(1);
+                // Reject invalid coordinates before converting JSON numbers to native ints.
+                if (!box.is_array() || box.size() != 4 ||
+                    !std::all_of(box.begin(), box.end(), [](const nlohmann::json& part) {
+                        return part.is_number_unsigned() && part.get<std::uint64_t>() <= std::numeric_limits<int>::max();
+                    })) {
+                    continue;
+                }
                 if (find(answer) == boxes_.end()) {
                     CropAnswer kept;
                     kept.box = CropBox{box.at(0).get<int>(), box.at(1).get<int>(), box.at(2).get<int>(),
@@ -391,7 +405,7 @@ private:
 
     std::mutex mutex_;
     std::condition_variable settled_;
-    std::list<std::pair<AnswerKey, CropAnswer>> boxes_;
+    Boxes boxes_;
     std::set<AnswerKey> in_flight_;
     std::list<std::pair<PlacementKey, KeptPlacement>> placements_;  // LRU order, newest last
     std::set<PlacementKey> placing_;  // pairs currently being decoded
@@ -437,9 +451,7 @@ std::optional<AnswerKey> answer_key(const VideoInfo& info, double sampled_durati
 }
 
 std::optional<CropAnswer> held_crop_answer(const VideoInfo& info) {
-    // Videos with mid-stream size changes (scaled_to) are not cached.
-    const std::optional<AnswerKey> key = info.scaled_to ? std::nullopt : answer_key(info, info.duration);
-    return key ? answers().held(*key) : std::nullopt;
+    return answers().lookup(info, /*reload_on_miss=*/false);
 }
 
 std::optional<Placement> claim_placement(const PlacementKey& key, const CancelToken& cancel) {
@@ -459,9 +471,7 @@ void set_crop_store(std::function<std::filesystem::path()> store, bool writes) {
 void forget_crop_answers() { answers().forget(); }
 
 std::optional<CropAnswer> kept_crop_answer(const VideoInfo& info) {
-    // Videos with mid-stream size changes (scaled_to) are not cached.
-    const std::optional<AnswerKey> key = info.scaled_to ? std::nullopt : answer_key(info, info.duration);
-    return key ? answers().kept(*key) : std::nullopt;
+    return answers().lookup(info, /*reload_on_miss=*/true);
 }
 
 void forget_crop_answer(const VideoInfo& info) {
@@ -478,7 +488,7 @@ CropBox detect_crop(const std::string& ffmpeg, const VideoInfo& info, const Canc
     const std::optional<AnswerKey> key =
         info.scaled_to ? std::nullopt : answer_key(info, sampled_duration);
     if (key) {
-        if (const std::optional<CropBox> kept = answers().claim(*key, cancel)) {
+        if (const std::optional<CropBox> kept = answers().claim(*key, info, cancel)) {
             return *kept;
         }
     }

@@ -54,6 +54,11 @@ struct CropBox {
 
     // Formats as an FFmpeg filter ("crop=w:h:x:y").
     std::string as_filter() const;
+    // Test the remaining space so even a malformed offset cannot overflow an edge.
+    bool fits(int frame_width, int frame_height) const {
+        return w > 0 && h > 0 && w <= frame_width && h <= frame_height && x >= 0 && y >= 0 &&
+               x <= frame_width - w && y <= frame_height - h;
+    }
     // True if this crop keeps the entire `frame_width` x `frame_height` frame.
     bool is_noop(int frame_width, int frame_height) const;
     bool operator==(const CropBox&) const = default;
