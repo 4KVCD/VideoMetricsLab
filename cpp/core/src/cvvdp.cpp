@@ -55,6 +55,19 @@ std::optional<std::string> name_of(const nlohmann::json& value) {
     }
 }
 
+// Presets store width and height as entered. Cache identities start with an integer resolution pair.
+Json display_fields(Json dimensions, const CvvdpDisplay& display) {
+    dimensions["diagonal_inches"] = display.diagonal_inches;
+    dimensions["viewing_distance_m"] = display.viewing_distance_m;
+    dimensions["peak_luminance"] = display.peak_luminance;
+    dimensions["contrast"] = display.contrast;
+    dimensions["ambient_lux"] = display.ambient_lux;
+    dimensions["reflectivity"] = display.reflectivity;
+    dimensions["exposure"] = display.exposure;
+    dimensions["hdr"] = display.hdr;
+    return dimensions;
+}
+
 }  // namespace
 
 CvvdpSettings cvvdp_settings_from(const nlohmann::json& data) {
@@ -103,17 +116,8 @@ nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings) {
     const auto resolution = [](double value) {
         return value == std::floor(value) ? Json(static_cast<long long>(value)) : Json(value);
     };
-    return {{"display",
-             {{"width", resolution(display.width)},
-              {"height", resolution(display.height)},
-              {"diagonal_inches", display.diagonal_inches},
-              {"viewing_distance_m", display.viewing_distance_m},
-              {"peak_luminance", display.peak_luminance},
-              {"contrast", display.contrast},
-              {"ambient_lux", display.ambient_lux},
-              {"reflectivity", display.reflectivity},
-              {"exposure", display.exposure},
-              {"hdr", display.hdr}}},
+    return {{"display", display_fields({{"width", resolution(display.width)}, {"height", resolution(display.height)}},
+                                       display)},
             {"resize_to_display", settings.resize_to_display}};
 }
 
@@ -165,16 +169,27 @@ void CvvdpDisplay::validate() const {
     }
 }
 
+CvvdpDisplay CvvdpDisplay::canonical() const {
+    return {.width = std::trunc(width),
+            .height = std::trunc(height),
+            .diagonal_inches = python_round(diagonal_inches, 4),
+            .viewing_distance_m = python_round(viewing_distance_m, 4),
+            .peak_luminance = python_round(peak_luminance, 4),
+            .contrast = python_round(contrast, 4),
+            .ambient_lux = python_round(ambient_lux, 4),
+            .reflectivity = python_round(reflectivity, 6),
+            .exposure = python_round(exposure, 4),
+            .hdr = hdr};
+}
+
+CvvdpSettings CvvdpSettings::for_scoring() const {
+    CvvdpSettings scored{display.canonical(), resize_to_display};
+    scored.display.validate();
+    return scored;
+}
+
 nlohmann::ordered_json CvvdpDisplay::identity() const {
-    return Json{{"resolution", Json::array({whole(width), whole(height)})},
-                {"diagonal_inches", python_round(diagonal_inches, 4)},
-                {"viewing_distance_m", python_round(viewing_distance_m, 4)},
-                {"peak_luminance", python_round(peak_luminance, 4)},
-                {"contrast", python_round(contrast, 4)},
-                {"ambient_lux", python_round(ambient_lux, 4)},
-                {"reflectivity", python_round(reflectivity, 6)},
-                {"exposure", python_round(exposure, 4)},
-                {"hdr", hdr}};
+    return display_fields({{"resolution", Json::array({whole(width), whole(height)})}}, canonical());
 }
 
 double CvvdpDisplay::distance_in_heights() const {
@@ -339,9 +354,9 @@ std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, 
 
 std::optional<CvvdpPreset> matching_cvvdp_preset(const CvvdpSettings& settings, const std::vector<CvvdpPreset>& candidates,
                                                  const std::string& preferred) {
-    const Json identity = settings.display.identity();
+    const auto identity = settings.display.canonical();
     const auto matches = [&identity](const CvvdpPreset& preset) {
-        return preset.settings.display.identity() == identity;
+        return preset.settings.display.canonical() == identity;
     };
     if (!preferred.empty()) {
         for (const auto& preset : candidates) {

@@ -41,9 +41,7 @@ MetricFailures size_refusals(const DirectMetricRequest& request, const std::vect
         // Check CVVDP against its display-resized resolution so 1080p on a 4K display
         // still respects Intel's GPU pixel limit.
         const std::optional<std::pair<int, int>> computed =
-            key == "cvvdp" ? std::optional(cvvdp_computed_size(
-                                 size, CvvdpSettings::from_parameters(nlohmann::json(request.cvvdp.parameters()))))
-                           : std::nullopt;
+            key == "cvvdp" ? std::optional(cvvdp_computed_size(size, request.cvvdp.for_scoring())) : std::nullopt;
         if (const std::optional<std::string> reason = size_refusal(device, key, size, computed)) {
             set_failure(refused, key, *reason);
         }

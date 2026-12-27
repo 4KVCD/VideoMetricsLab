@@ -39,7 +39,8 @@ struct CvvdpDisplay {
     // Throws std::invalid_argument if any parameter is out of CVVDP's valid range.
     void validate() const;
 
-    // Canonical rounded physical parameters used for score identity matching.
+    // Same rounded values in score matching, cache records and the scorer itself.
+    CvvdpDisplay canonical() const;
     nlohmann::ordered_json identity() const;
 
     // Viewing distance expressed as a multiple of screen height.
@@ -66,8 +67,12 @@ struct CvvdpSettings {
     // malformed JSON.
     static CvvdpSettings from_parameters(const nlohmann::json& parameters);
 
-    // Returns true if both settings produce identical scores (canonical equality).
-    bool same_as(const CvvdpSettings& other) const { return parameters() == other.parameters(); }
+    // Validate after rounding. A valid editing value can round outside the scoring range.
+    CvvdpSettings for_scoring() const;
+    bool same_as(const CvvdpSettings& other) const {
+        return resize_to_display == other.resize_to_display &&
+               (display == other.display || display.canonical() == other.display.canonical());
+    }
     // Exact field-by-field equality (use same_as() for score equivalence).
     bool operator==(const CvvdpSettings&) const = default;
 };

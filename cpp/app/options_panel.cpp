@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -1018,14 +1019,19 @@ void OptionsPanel::on_cvvdp_delete_clicked() {
 void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const std::string& preferred,
                               const std::string& user_presets_json, bool automatic) {
     const CvvdpSettings& settings = selected.front();
-    std::set<std::string> displays;
-    std::set<bool> resizes;
-    for (const CvvdpSettings& item : selected) {
-        displays.insert(item.display.identity().dump());
-        resizes.insert(item.resize_to_display);
+    bool mixed_display = false;
+    bool mixed_resize = false;
+    if (selected.size() > 1) {
+        const auto first = settings.display.canonical();
+        for (std::size_t i = 1; i < selected.size() && !(mixed_display && mixed_resize); ++i) {
+            mixed_resize |= selected[i].resize_to_display != settings.resize_to_display;
+            if (mixed_display) continue;
+            const auto next = selected[i].display.canonical();
+            // The editor distinguishes signed zero in the two fields that allow zero, as saved JSON does.
+            mixed_display = next != first || std::signbit(next.ambient_lux) != std::signbit(first.ambient_lux) ||
+                            std::signbit(next.reflectivity) != std::signbit(first.reflectivity);
+        }
     }
-    const bool mixed_display = displays.size() > 1;
-    const bool mixed_resize = resizes.size() > 1;
     std::optional<CvvdpPreset> match;
     {
         const QSignalBlocker blocked(cvvdp_preset_combo);

@@ -58,6 +58,26 @@ TEST(Cvvdp, DescribesDisplaysAsThePythonApp) {
     }
 }
 
+TEST(Cvvdp, ScoringUsesTheSavedDisplayPrecision) {
+    CvvdpSettings entered;
+    entered.resize_to_display = true;
+    entered.display.width = 1920.75;
+    entered.display.height = 1080.25;
+    entered.display.peak_luminance = 200.12348;
+    entered.display.reflectivity = 0.0041234;
+    const auto scored = entered.for_scoring();
+    EXPECT_EQ(scored, CvvdpSettings::from_parameters(Json(entered.parameters())));
+    EXPECT_EQ(entered.display.identity().dump(),
+              R"({"resolution":[1920,1080],"diagonal_inches":30.0,"viewing_distance_m":0.7472,"peak_luminance":200.1235,)"
+              R"("contrast":1000.0,"ambient_lux":250.0,"reflectivity":0.004123,"exposure":1.0,"hdr":false})");
+    EXPECT_TRUE(entered.same_as(scored));
+    entered.resize_to_display = false;
+    EXPECT_FALSE(entered.same_as(scored));
+    entered.display.reflectivity = 0.9999999;
+    EXPECT_NO_THROW(entered.display.validate());
+    EXPECT_THROW(entered.for_scoring(), std::invalid_argument);
+}
+
 // The user's presets saved and deleted: the list kept in Settings (key for key, a whole resolution as a whole number),
 // or why one is refused.
 TEST(Cvvdp, SavesAndDeletesTheUsersPresetsAsThePythonApp) {

@@ -1,7 +1,5 @@
 #include "vship_scorers.h"
 
-#include <nlohmann/json.hpp>
-
 #include <cstddef>
 
 namespace vml::vship_parts {
@@ -23,8 +21,7 @@ VshipScorers::VshipScorers(const VshipLibrary& library, const DirectMetricReques
                           abort_};
     for (const std::string& key : plan.keys) {
         if (key == "cvvdp") {
-            // Round-trip through parameters() so display values match cached score identity.
-            cvvdp_ = CvvdpSettings::from_parameters(nlohmann::json(request.cvvdp.parameters()));
+            cvvdp_ = request.cvvdp.for_scoring();
             cvvdp_lane_ = std::make_unique<CvvdpLane>(setup, *cvvdp_, request.source.fps, first_frame);
             continue;
         }
