@@ -27,7 +27,7 @@ Every metric is defined once in the metric registry (`cpp/core/src/metrics.cpp`)
    - Result ordering in `column_keys` (append to the end of its group to preserve file order).
    - Vulkan engine hookup (`gpu_cpu_metrics.cpp`).
    - **Measured GPU time and VRAM cost** in `metric_costs` (`gpu_share.cpp`, noting test GPU and method) so the GPU scheduler packs passes accurately.
-   - Documentation and CLI help: metric key in `docs/USER_GUIDE.md` and all three `--help` texts (`cli/argument_texts.cpp`).
+   - Documentation and CLI help: update `docs/USER_GUIDE.md`, the shared comparison and BD-rate key list, and the target list in `cli/argument_texts.cpp`. The describe test checks all three against the registry.
 
    Next, run `vml_app_tests --gtest_filter=VideosTable.*` to add its column in `app/row_cells.h`/`.cpp`, then run the full test suite and update the ~20 exhaustive metric-list tests (verifying only the new metric changed).
 

@@ -22,6 +22,7 @@
 #include "compare_parts.h"
 #include "exit_codes.h"
 #include "rules.h"
+#include "vml/metrics.h"
 
 namespace vml::cli {
 namespace {
@@ -123,11 +124,32 @@ TEST(Describe, EachCommandsHelpListsWhatItsParserReads) {
     }
 }
 
-// The codes: docs/RESULTS_JSON.md's table, row for row and cell for cell,
-// then every other code in codes.h and core's, none twice.
+TEST(Describe, HelpListsEveryNonPlaneMetricExactlyOnce) {
+    std::multiset<std::string> keys;
+    for (const auto& metric : metrics()) if (!metric.is_plane()) keys.emplace(metric.key);
+    for (const auto* command : {"compare", "bdrate", "target"}) {
+        const auto help = read_help(command_facts(command).help);
+        const auto* flag = std::string_view(command) == "target" ? "--metric" : "-m";
+        const auto item = std::ranges::find_if(help.entries, [flag](const HelpEntry& entry) {
+            return std::ranges::find(entry.names, flag) != entry.names.end();
+        });
+        ASSERT_NE(item, help.entries.end()) << command;
+        const auto start = item->text.find(':');
+        ASSERT_NE(start, std::string::npos);
+        auto list = item->text.substr(start + 1);
+        list.erase(std::min(list.size(), list.find(';')));
+        std::ranges::replace(list, ',', ' ');
+        std::istringstream words(list);
+        std::multiset<std::string> printed;
+        for (std::string key; words >> key;) printed.insert(key);
+        EXPECT_EQ(printed, keys) << command;
+    }
+}
+
 TEST(Describe, HelpRendersParserDefaultsAndAliases) {
     const Arguments defaults;
     const auto compare = command_facts("compare").help;
+    EXPECT_EQ(parse_arguments({"compare", "--subsample", "7", "--help"}).print_and_exit, compare);
     EXPECT_NE(compare.find("resampling filter (default: " + defaults.compare.scaler + ")"), std::string::npos);
     EXPECT_NE(compare.find("--source-offset, --source-lead OFFSET"), std::string::npos);
     EXPECT_NE(compare.find("--color, --colour {"), std::string::npos);
@@ -141,6 +163,8 @@ TEST(Describe, HelpRendersParserDefaultsAndAliases) {
     }
 }
 
+// The codes: docs/RESULTS_JSON.md's table, row for row and cell for cell,
+// then every other code in codes.h and core's, none twice.
 TEST(Describe, CodesAreTheResultsFilesAndEveryOne) {
     const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
     const std::vector<std::vector<std::string>> rows =

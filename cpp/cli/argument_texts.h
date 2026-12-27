@@ -28,6 +28,8 @@ extern const char* const top_sections;
 extern const char* const compare_sections;
 extern const char* const devices_sections;
 extern const char* const bitrate_sections;
+extern const char* const segment_rules_help;
+extern const char* const saved_output_help;
 extern const char* const saved_sections;
 extern const char* const settings_sections;
 extern const char* const report_sections;

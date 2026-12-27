@@ -571,12 +571,12 @@ Action flag(std::vector<std::string> names, bool& field) {
     return action;
 }
 
-// Builds a flag (`--help`, `--version`) that throws Printed to exit immediately with 0.
-Action print_text(std::vector<std::string> names, const std::string& printed) {
+// Build the text only when the parser reaches --help or --version.
+Action print_text(std::vector<std::string> names, auto text) {
     Action action;
     action.names = std::move(names);
     action.nargs = Nargs::none;
-    action.take = [printed](const std::vector<std::string>&) { throw Printed{printed}; };
+    action.take = [text](const std::vector<std::string>&) { throw Printed{text()}; };
     return action;
 }
 
@@ -1064,6 +1064,8 @@ struct CommandRow {
                 for (const auto& alias : lookup(first).names) if (alias != first) out += ", " + alias;
             } else if (field.starts_with("choices:")) out += "{" + join(lookup(field.substr(8)).choices, ",") + "}";
             else if (field.starts_with("use:")) out += lookup(field.substr(4)).names.front();
+            else if (field == "saved-output") out += render(saved_output_help, declared, defaults);
+            else if (field == "segment-rules") out += render(segment_rules_help, declared, defaults);
             else if (field == "step") out += std::to_string(defaults.compare.subsample);
             else if (field == "keyframes") out += std::to_string(defaults.inspect.keyframes);
             else if (field == "crop") {
@@ -1155,13 +1157,11 @@ const CommandRow* row_named(const std::string& name) {
 // Builds `row`'s complete parser with `-h`/`--help` prepended.
 Parser parser_of(const CommandRow& row, Arguments& parsed) {
     Parser parser = row.parser(parsed);
-    Action help;
-    help.names = {"-h", "--help"};
-    help.nargs = Nargs::none;
-    help.take = [&row](const std::vector<std::string>&) {
+    Action help = print_text({"-h", "--help"}, [&row] {
+        // Earlier options on the same command line must not change the documented defaults.
         Arguments defaults;
-        throw Printed{row.help_text(parser_of(row, defaults), defaults)};
-    };
+        return row.help_text(parser_of(row, defaults), defaults);
+    });
     parser.actions.insert(parser.actions.begin(), std::move(help));
     return parser;
 }
@@ -1210,7 +1210,8 @@ void read_arguments(const std::vector<std::string>& arguments, Arguments& parsed
         command_extras = read_command(*row, {values.begin() + 1, values.end()}, parsed);
     };
     Parser top;
-    top.actions = {print_text({"-h", "--help"}, top_help()), print_text({"--version"}, version_text + "\n"),
+    top.actions = {print_text({"-h", "--help"}, top_help),
+                   print_text({"--version"}, [] { return version_text + "\n"; }),
                    std::move(command)};
     try {
         std::vector<std::string> extras = parse_known(top, arguments);
@@ -1220,8 +1221,8 @@ void read_arguments(const std::vector<std::string>& arguments, Arguments& parsed
         }
     } catch (const ArgumentError& error) {
         throw UsageError(top_usage, std::string(program) + ": error: " + error.message);
-    } catch (const Printed& printed) {
-        parsed.print_and_exit = printed.text;
+    } catch (Printed& printed) {
+        parsed.print_and_exit = std::move(printed.text);
     }
 }
 

@@ -356,6 +356,15 @@ options:
 
 )";
 
+// The two -m entries use different continuation columns. Preserve their printed layout.
+// These lists have the same keys and wrapping. Only the continuation indent differs.
+#define VML_METRIC_KEYS(indent)                                                 \
+    "vmaf, vmaf_neg, vmaf_v1, vmaf_hdr,\n" indent                               \
+    "psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,\n"             \
+    "                       ssimulacra2, butteraugli, cvvdp,\n" indent         \
+    "psnr_yuv, psnr_yuv_mse, ssim_yuv, ms_ssim, ms_ssim_yuv,\n" indent         \
+    "psnr_hvs, cambi, ciede2000, vmaf_yuv"
+
 const char* const compare_sections = R"(
 Calculates quality metrics for each TEST video against REFERENCE. Omitted
 options inherit the app's saved settings (override with --settings FILE or
@@ -370,11 +379,7 @@ positional arguments:
 
 options:
   @names:-h@            show this help message and exit
-  @names:-m@ LIST    comma-separated keys: vmaf, vmaf_neg, vmaf_v1, vmaf_hdr,
-                        psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,
-                       ssimulacra2, butteraugli, cvvdp,
-                        psnr_yuv, psnr_yuv_mse, ssim_yuv, ms_ssim, ms_ssim_yuv,
-                        psnr_hvs, cambi, ciede2000, vmaf_yuv; individual planes
+  @names:-m@ LIST    comma-separated keys: )" VML_METRIC_KEYS("                        ") R"(; individual planes
                         via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes
                         vmaf_hdr and individual planes) (default: app setting)
   @names:--model@ MODEL         VMAF v0.6.1 model: auto (4K model for 4K), standard, 4k,
@@ -665,6 +670,29 @@ options:
 
 )";
 
+// Rendered with the options of the command that includes them.
+const char* const segment_rules_help = R"(  @names:--segments-all@        require all --segments conditions to hold
+  @names:--segments-any@        require any --segments condition to hold
+  @names:--segment-min-frames@ N
+                        exclude segments shorter than N frames (default: @minimum@)
+  @names:--segment-merge-frames@ N
+                        merge segments separated by at most N frames (default:
+                        @merge@))";
+
+const char* const saved_output_help = R"(  @names:--worst@ N             print the top N worst dips per metric
+  @names:--segments@ CONDITIONS
+                        find weak segments (threshold rules, "saved",
+                        "profile:NAME", or "preset:KEY")
+@segment-rules@
+  @names:--segments-dir@ FOLDER
+                        write per-video weak-segment JSON/CSV files to FOLDER
+  @names:--segments-report@ FILE
+                        write a combined weak-segments report
+  @names:--stills@ FOLDER       save worst-frame PNG pairs to FOLDER (videos must exist)
+  @--stills-from@
+                        choose stills from @from@ dips (default) or weak segments
+  @names:--stills-count@ N      number of dips per metric or segments (default: @stills@))";
+
 const char* const saved_sections = R"(
 Lists, inspects, exports, relocates, audits, or deletes cached comparisons
 (Settings > Saved Results > Folder) without requiring the original videos.
@@ -694,25 +722,7 @@ options:
   @names:--score-summary@ FOLDER
                         write <reference>.score-summary.json and .csv
   @names:--run-dir@ FOLDER      write portable <video>.metrics.json run files to FOLDER
-  @names:--worst@ N             print the top N worst dips per metric
-  @names:--segments@ CONDITIONS
-                        find weak segments (threshold rules, "saved",
-                        "profile:NAME", or "preset:KEY")
-  @names:--segments-all@        require all --segments conditions to hold
-  @names:--segments-any@        require any --segments condition to hold
-  @names:--segment-min-frames@ N
-                        exclude segments shorter than N frames (default: @minimum@)
-  @names:--segment-merge-frames@ N
-                        merge segments separated by at most N frames (default:
-                        @merge@)
-  @names:--segments-dir@ FOLDER
-                        write per-video weak-segment JSON/CSV files to FOLDER
-  @names:--segments-report@ FILE
-                        write a combined weak-segments report
-  @names:--stills@ FOLDER       save worst-frame PNG pairs to FOLDER (videos must exist)
-  @--stills-from@
-                        choose stills from @from@ dips (default) or weak segments
-  @names:--stills-count@ N      number of dips per metric or segments (default: @stills@)
+@saved-output@
   @--report@
                         audit: report type to generate (default: @audit@)
   @names:-m@ METRICS
@@ -769,25 +779,7 @@ options:
   @names:--score-summary@ FOLDER
                         write <reference>.score-summary.json and .csv
   @names:--run-dir@ FOLDER      write <video>.metrics.json run files to FOLDER
-  @names:--worst@ N             print the top N worst dips per metric
-  @names:--segments@ CONDITIONS
-                        find weak segments (threshold rules, "saved",
-                        "profile:NAME", or "preset:KEY")
-  @names:--segments-all@        require all --segments conditions to hold
-  @names:--segments-any@        require any --segments condition to hold
-  @names:--segment-min-frames@ N
-                        exclude segments shorter than N frames (default: @minimum@)
-  @names:--segment-merge-frames@ N
-                        merge segments separated by at most N frames (default:
-                        @merge@)
-  @names:--segments-dir@ FOLDER
-                        write per-video weak-segment JSON/CSV files to FOLDER
-  @names:--segments-report@ FILE
-                        write a combined weak-segments report
-  @names:--stills@ FOLDER       save worst-frame PNG pairs to FOLDER (videos must exist)
-  @--stills-from@
-                        choose stills from @from@ dips (default) or weak segments
-  @names:--stills-count@ N      number of dips per metric or segments (default: @stills@)
+@saved-output@
   @names:-q@           suppress progress output
   @names:--settings@ FILE       read settings (score summary columns) from FILE instead
                         of the app profile
@@ -835,13 +827,7 @@ options:
   @names:--segments@ CONDITIONS
                         weak-segment rules (threshold rules, "saved",
                         "profile:NAME", or "preset:KEY")
-  @names:--segments-all@        require all --segments conditions to hold
-  @names:--segments-any@        require any --segments condition to hold
-  @names:--segment-min-frames@ N
-                        exclude segments shorter than N frames (default: @minimum@)
-  @names:--segment-merge-frames@ N
-                        merge segments separated by at most N frames (default:
-                        @merge@)
+@segment-rules@
   @names:--json@ FILE           also write JSON to FILE (- prints JSON to stdout)
   @names:-q@           suppress warnings
   @names:--settings@ FILE       read settings from FILE instead of the app profile
@@ -862,11 +848,7 @@ options:
                       optional group columns) or JSON (compare --json or
                       .metrics.json)
   @names:--test@ FILE         test encoder scores (CSV or JSON; paired by sequence name)
-  @names:-m@ LIST  comma-separated keys: vmaf, vmaf_neg, vmaf_v1, vmaf_hdr,
-                      psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,
-                       ssimulacra2, butteraugli, cvvdp,
-                      psnr_yuv, psnr_yuv_mse, ssim_yuv, ms_ssim, ms_ssim_yuv,
-                      psnr_hvs, cambi, ciede2000, vmaf_yuv; individual planes
+  @names:-m@ LIST  comma-separated keys: )" VML_METRIC_KEYS("                      ") R"(; individual planes
                       via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes
                       vmaf_hdr and planes) (default: all metrics present)
   @names:--group-by@ COLUMN   add per-group mean and median rows for this anchor CSV
@@ -875,6 +857,8 @@ options:
   @names:-q@         suppress warnings
 
 )";
+
+#undef VML_METRIC_KEYS
 
 const std::string version_text = std::string("VideoMetricsLab ") + VML_VERSION;
 
