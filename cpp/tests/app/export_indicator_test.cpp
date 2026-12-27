@@ -12,11 +12,12 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <vector>
 #include <stdexcept>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "file_writes.h"
-#include "test_session.h"
 #include "theme.h"
 
 namespace vml::app {
@@ -230,19 +231,30 @@ TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
 // A write queued with what to call when it is done calls it on the window's
 // thread, with the error where it failed, and not write_failed then.
 TEST(ExportIndicator, AWriteSaysHowItWent) {
-    FileWrites writes(test_session().writes());
-    int failed_signals = 0;
-    QObject::connect(&writes, &FileWrites::write_failed, [&failed_signals] { ++failed_signals; });
-    std::vector<QString> errors;
-    writes.submit("ok", [] {}, [&errors](const QString& error) { errors.push_back(error); });
-    writes.submit("fails", [] { throw std::runtime_error("disk full"); },
-                  [&errors](const QString& error) { errors.push_back(error); });
+    static thread_local bool reject;
+    reject = true;
+    WriteQueue queue([](std::function<void()> run) {
+        if (std::exchange(reject, false)) throw std::runtime_error("no worker");
+        return std::thread(std::move(run));
+    });
+    FileWrites writes(queue);
+    std::vector<QString> events;
+    const auto done = [&](const QString& error) { events.push_back(error); };
+    QObject::connect(&writes, &FileWrites::write_failed, [] { ADD_FAILURE() << "double notification"; });
+    const auto idle = QObject::connect(&writes, &FileWrites::became_idle, [&] { done("idle"); });
+    writes.submit("rejected", [] { ADD_FAILURE(); }, done);
+    EXPECT_TRUE(writes.idle());
+    EXPECT_TRUE(events.empty());
+    QCoreApplication::sendPostedEvents(&writes);
+    EXPECT_EQ(events, (std::vector<QString>{"no worker", "idle"}));
+    QObject::disconnect(idle);
+
+    events.clear();
+    writes.submit("ok", [] {}, done);
+    writes.submit("fails", [] { throw std::runtime_error("disk full"); }, done);
     ASSERT_TRUE(writes.wait_until_idle(std::chrono::seconds(10)));
-    QCoreApplication::sendPostedEvents();
-    ASSERT_EQ(errors.size(), 2U);
-    EXPECT_TRUE(errors[0].isEmpty());
-    EXPECT_EQ(errors[1].toStdString(), "disk full");
-    EXPECT_EQ(failed_signals, 0);
+    QCoreApplication::sendPostedEvents(&writes);
+    EXPECT_EQ(events, (std::vector<QString>{"", "disk full"}));
 }
 
 }  // namespace

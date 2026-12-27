@@ -1,5 +1,6 @@
 #include "file_writes.h"
 
+#include <exception>
 #include <string>
 #include <utility>
 
@@ -19,16 +20,12 @@ void FileWrites::submit(QString description, std::function<void()> write) {
 
 void FileWrites::submit(QString description, std::function<void()> write,
                         std::function<void(const QString& error)> done) {
-    {
-        const std::lock_guard lock(mutex_);
-        ++pending_;
-    }
-    queue_.submit(std::move(write), [this, description = std::move(description),
-                                     done = std::move(done)](const std::string& error) {
+    auto finish = [this, description = std::move(description), done = std::move(done)](const std::string& error) mutable {
         // Post completion to this object's thread (auto-dropped if destroyed), then became_idle if empty.
         QMetaObject::invokeMethod(
             this,
-            [this, description, done, failure = QString::fromStdString(error)] {
+            [this, description = std::move(description), done = std::move(done),
+             failure = QString::fromStdString(error)] {
                 if (done) {
                     done(failure);
                 } else if (!failure.isEmpty()) {
@@ -42,7 +39,20 @@ void FileWrites::submit(QString description, std::function<void()> write,
             QMetaObject::invokeMethod(this, [this] { emit became_idle(); }, Qt::QueuedConnection);
             idle_.notify_all();
         }
-    });
+    };
+    {
+        const std::lock_guard lock(mutex_);
+        ++pending_;
+    }
+    // A rejected worker never calls back. Report it just like an unsuccessful write
+    // so the window can finish the operation and shutdown can drain pending writes.
+    try {
+        queue_.submit(std::move(write), finish);
+    } catch (const std::exception& error) {
+        finish(*error.what() ? error.what() : "an unknown error");
+    } catch (...) {
+        finish("an unknown error");
+    }
 }
 
 bool FileWrites::wait_until_idle(std::chrono::milliseconds timeout) {
