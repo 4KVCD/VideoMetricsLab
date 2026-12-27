@@ -17,8 +17,11 @@ TEST(BitrateQueue, AFileIsReadOnceAndAgainOnlyWhenAskedForAfterItsReading) {
     EXPECT_TRUE(queue.add("a"));
     EXPECT_TRUE(queue.add("a"));  // waits already
     EXPECT_TRUE(queue.add("b"));
-    queue.drop("b");
-    EXPECT_EQ(queue.take_waiting(), Keys{"a"});
+    EXPECT_TRUE(queue.add("c"));
+    EXPECT_TRUE(queue.add("d"));
+    queue.drop({"b", "d"});
+    EXPECT_TRUE(queue.add("b"));
+    EXPECT_EQ(queue.take_waiting(), (Keys{"a", "c", "b"}));
     queue.started({"a"}, {}, {});
     EXPECT_FALSE(queue.add("a"));  // still to be read
     queue.read("a");

@@ -22,8 +22,8 @@ public:
     bool to_be_read(const QString& key) const { return scan_ && scan_->unread.contains(key); }
     // Queues `key` for the next scan. Returns false if the active scan will already read it or is stopping.
     bool add(const QString& key);
-    // Removes `key` from the waiting queue (does not cancel it if already in the active scan).
-    void drop(const QString& key);
+    // Remove waiting files together. The active scan keeps its own copy.
+    void drop(const std::set<QString>& keys);
     bool waiting() const { return !waiting_.empty(); }
     // Moves and returns all queued keys to start the next scan.
     std::vector<QString> take_waiting();
@@ -55,7 +55,8 @@ private:
         bool stopping = false;
         QString failed;
     };
-    std::vector<QString> waiting_;
+    std::vector<QString> waiting_;  // Submission order.
+    std::set<QString> queued_;
     std::vector<QString> frame_rates_wanted_;
     std::optional<Scan> scan_;
 };

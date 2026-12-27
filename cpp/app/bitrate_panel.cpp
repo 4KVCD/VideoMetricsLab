@@ -14,6 +14,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScopedValueRollback>
 #include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -574,8 +575,10 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             entry.info = info->second;
         }
         const bool read = entry.data != nullptr;
+        const int row = static_cast<int>(entries_.size());
         entries_.emplace_back(key, std::move(entry));
-        changed_rows.push_back(static_cast<int>(entries_.size()) - 1);
+        row_index_.insert(key, row);
+        changed_rows.push_back(row);
         if (read) {
             update_range_summary(entries_.back().second);  // of the range chosen now
             lines_changed = true;  // its line back
@@ -617,32 +620,32 @@ void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& liste
     for (const std::filesystem::path& path : listed) {
         kept.insert(path_key(path));
     }
-    const auto leaves = [&](const std::pair<QString, BitrateEntry>& item) {
-        return everything || (!item.second.by_hand && !kept.contains(item.first));
-    };
-    if (everything) {
-        set_aside_.clear();  // the tab as it opens: nothing of the session's files kept in memory
-    }
-    if (std::none_of(entries_.begin(), entries_.end(), leaves)) {
-        return;
-    }
-    for (auto item = entries_.begin(); item != entries_.end();) {
-        if (!leaves(*item)) {
-            ++item;
-            continue;
-        }
-        queue_.drop(item->first);
-        if (item->second.data && !everything) {
-            BitrateEntry& entry = item->second;
+    if (everything) set_aside_.clear();
+    std::set<QString> removed;
+    for (auto& [key, entry] : entries_) {
+        if (!everything && (entry.by_hand || kept.contains(key))) continue;
+        removed.insert(key);
+        if (!everything && entry.data) {
             entry.state = BitrateState::complete;
-            set_aside_.insert_or_assign(item->first, std::move(entry));
+            set_aside_.insert_or_assign(key, std::move(entry));
         }
-        item = entries_.erase(item);
     }
-    show_files_left();
+    remove_files(removed);
 }
 
-void BitratePanel::show_files_left() {
+void BitratePanel::index_files() {
+    row_index_.clear();
+    // Keep the first row for repeated export keys.
+    for (int i = static_cast<int>(entries_.size()) - 1; i >= 0; --i) {
+        row_index_.insert(entries_[static_cast<std::size_t>(i)].first, i);
+    }
+}
+
+void BitratePanel::remove_files(const std::set<QString>& keys) {
+    if (keys.empty()) return;
+    queue_.drop(keys);
+    std::erase_if(entries_, [&](const auto& item) { return keys.contains(item.first); });
+    index_files();
     if (entries_.empty()) {
         frame_controls->forget_range();  // a range of frames of no video
         refresh_range_label();
@@ -698,18 +701,12 @@ void BitratePanel::on_add_files() {
 }
 
 void BitratePanel::on_remove_selected() {
-    std::set<int> rows;
+    std::set<QString> keys;
     for (const QModelIndex& index : table->selectionModel()->selectedIndexes()) {
-        rows.insert(index.row());
+        const auto row = static_cast<std::size_t>(index.row());
+        if (row < entries_.size()) keys.insert(entries_[row].first);
     }
-    for (auto row = rows.rbegin(); row != rows.rend(); ++row) {
-        if (*row >= 0 && *row < static_cast<int>(entries_.size())) {
-            const QString key = entries_[static_cast<std::size_t>(*row)].first;
-            entries_.erase(entries_.begin() + *row);
-            queue_.drop(key);
-        }
-    }
-    show_files_left();
+    remove_files(keys);
 }
 
 void BitratePanel::on_calculate_or_stop() {
@@ -807,21 +804,25 @@ BitrateEntry* BitratePanel::listed(const QString& key) {
     return row < 0 ? nullptr : &entries_[static_cast<std::size_t>(row)].second;
 }
 
-int BitratePanel::row_for_key(const QString& key) const {
-    const auto found = std::ranges::find(entries_, key, &Files::value_type::first);
-    return found == entries_.end() ? -1 : static_cast<int>(found - entries_.begin());
+void BitratePanel::refresh_file(const QString& key) {
+    // The row may have moved or disappeared during a progress or dialog callback.
+    const int row = row_for_key(key);
+    if (row < 0) return;
+    const QScopedValueRollback<bool> guard(populating_, true);
+    set_table_row(row, entries_[static_cast<std::size_t>(row)].second);
 }
 
 void BitratePanel::on_file_started(const QString& path) {
     if (queue_.stopping()) {
         return;
     }
-    if (BitrateEntry* entry = listed(key_of_text(path))) {
+    const QString key = key_of_text(path);
+    if (BitrateEntry* entry = listed(key)) {
         entry->state = BitrateState::reading;
         status_label->setText(
             app::tr("Analyzing {name}\xE2\x80\xA6", {{"name", name_of(platform::path_from_text(path.toStdString()))}}));
         progress->setValue(0);
-        refresh_table_values();
+        refresh_file(key);
     }
 }
 
@@ -857,25 +858,26 @@ void BitratePanel::on_analyzed(const BitrateAnalyzed& analyzed) {
     update_range_summary(*entry);
     entry->state = BitrateState::complete;
     progress->setValue(100);
-    refresh_table_values();
+    refresh_file(key);
     refresh_plot();
 }
 
 void BitratePanel::on_failed(const QString& path, const QString& error) {
     const QString key = key_of_text(path);
     queue_.failed(key);
-    if (BitrateEntry* entry = listed(key)) {
-        show_failed(*entry, error);
-    }
+    show_failed(key, error);
 }
 
-void BitratePanel::show_failed(BitrateEntry& entry, const QString& error) {
-    entry.state = BitrateState::failed;
-    entry.error = error;
-    forget_what_was_read(entry);  // read again and failed: the file is no longer what it was
-    refresh_table_values();
+void BitratePanel::show_failed(const QString& key, const QString& error) {
+    BitrateEntry* entry = listed(key);
+    if (!entry) return;
+    entry->state = BitrateState::failed;
+    entry->error = error;
+    forget_what_was_read(*entry);  // A failed reread invalidates the old figures.
+    const auto message = failure_text(*entry);
+    refresh_file(key);
     refresh_plot();
-    status_label->setText(failure_text(entry));
+    status_label->setText(message);
 }
 
 void BitratePanel::on_frame_rate_wanted(const BitrateAnalyzed& wanted) {
@@ -883,7 +885,7 @@ void BitratePanel::on_frame_rate_wanted(const BitrateAnalyzed& wanted) {
     if (BitrateEntry* entry = listed(key)) {
         entry->info = wanted.info;
         entry->state = BitrateState::queued;
-        refresh_table_values();
+        refresh_file(key);
         queue_.wants_frame_rate(key);
     }
 }
@@ -912,7 +914,7 @@ void BitratePanel::ask_frame_rates(QString failed) {
             entry->info->set_frame_rate(*fps);
             answered.push_back(keys[index]);
         } else {
-            show_failed(*entry, tr_message(QString::fromStdString(frame_rate_unknown_problem(*entry->info))));
+            show_failed(keys[index], tr_message(QString::fromStdString(frame_rate_unknown_problem(*entry->info))));
             failed = keys[index];
         }
     }
@@ -1578,6 +1580,7 @@ BitratePanel::Files BitratePanel::files_at(const Files& files, const std::vector
 
 void BitratePanel::show_files(Files files) {
     entries_ = std::move(files);
+    index_files();
     for (auto& [key, entry] : entries_) {
         entry.series = next_series_++;
     }

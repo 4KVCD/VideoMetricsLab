@@ -9,15 +9,19 @@ bool BitrateQueue::add(const QString& key) {
     if (stopping() || to_be_read(key)) {
         return false;
     }
-    if (std::ranges::find(waiting_, key) == waiting_.end()) {
-        waiting_.push_back(key);
-    }
+    if (queued_.insert(key).second) waiting_.push_back(key);
     return true;
 }
 
-void BitrateQueue::drop(const QString& key) { std::erase(waiting_, key); }
+void BitrateQueue::drop(const std::set<QString>& keys) {
+    std::erase_if(waiting_, [&](const QString& key) { return keys.contains(key); });
+    for (const QString& key : keys) queued_.erase(key);
+}
 
-std::vector<QString> BitrateQueue::take_waiting() { return std::exchange(waiting_, {}); }
+std::vector<QString> BitrateQueue::take_waiting() {
+    queued_.clear();
+    return std::exchange(waiting_, {});
+}
 
 void BitrateQueue::started(const std::vector<QString>& keys, CancelToken cancel, const QString& failed) {
     scan_ = Scan{std::move(cancel), {keys.begin(), keys.end()}, false, failed};

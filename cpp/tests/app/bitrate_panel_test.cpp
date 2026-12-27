@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QItemSelectionModel>
 #include <QRadioButton>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -478,7 +479,7 @@ TEST_F(BitratePanelTest, AFailedFilesReasonStaysWithIt) {
     VideoColors colors;
     const auto panel = make_panel(colors);
     const test::Folder folder;
-    panel->add_files({folder / "broken.mkv", folder / "fine.mkv"});
+    panel->add_files({folder / "broken.mkv", folder / "fine.mkv", folder / "removed.mkv"});
     failed(*panel, folder / "broken.mkv", "Invalid data found when processing input");
     EXPECT_EQ(cell(*panel, 0, col_status).toStdString(), "Failed");
     EXPECT_EQ(panel->table->item(0, col_status)->toolTip().toStdString(), "Invalid data found when processing input");
@@ -486,10 +487,15 @@ TEST_F(BitratePanelTest, AFailedFilesReasonStaysWithIt) {
               "Could not analyze broken.mkv: Invalid data found when processing input");
 
     panel->table->selectRow(0);
+    panel->table->selectionModel()->select(panel->table->model()->index(2, 0),
+                                           QItemSelectionModel::Select | QItemSelectionModel::Rows);
     panel->remove_button->click();
     ASSERT_EQ(panel->table->rowCount(), 1);
+    failed(*panel, folder / "broken.mkv", "Late answer");
     EXPECT_EQ(cell(*panel, 0, col_file).toStdString(), "fine.mkv");
     EXPECT_EQ(panel->table->item(0, col_status)->toolTip().toStdString(), "");
+    failed(*panel, folder / "fine.mkv", "New failure");
+    EXPECT_EQ(panel->table->item(0, col_status)->toolTip().toStdString(), "New failure");
 }
 
 // A video encoded again under the same name, as a finished run hands it over:
@@ -542,7 +548,7 @@ TEST_F(BitratePanelTest, AFailureIsSaidAtTheScansEnd) {
     VideoColors colors;
     const auto panel = make_panel(colors);
     const test::Folder folder;
-    panel->add_files({folder / "broken.mkv", folder / "fine.mkv"});
+    panel->add_files({folder / "broken.mkv", folder / "fine.mkv", folder / "removed.mkv"});
     start_scan(*panel);
     failed(*panel, folder / "broken.mkv", "no video");
     started(*panel, folder / "fine.mkv");

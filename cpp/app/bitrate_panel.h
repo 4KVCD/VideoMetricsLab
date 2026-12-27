@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QColor>
+#include <QHash>
 #include <QPixmap>
 #include <QSize>
 #include <QString>
@@ -15,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -180,8 +182,9 @@ private:
 
     const BitrateEntry* listed(const QString& key) const;
     BitrateEntry* listed(const QString& key);
-    int row_for_key(const QString& key) const;
-    void show_files_left();
+    int row_for_key(const QString& key) const { return row_index_.value(key, -1); }
+    void remove_files(const std::set<QString>& keys);
+    void index_files();
     void on_add_files();
     void on_remove_selected();
     void on_calculate_or_stop();
@@ -192,7 +195,7 @@ private:
     void on_progress(const QString& path, long long done, long long total);
     void on_analyzed(const BitrateAnalyzed& analyzed);
     void on_failed(const QString& path, const QString& error);
-    void show_failed(BitrateEntry& entry, const QString& error);
+    void show_failed(const QString& key, const QString& error);
     void on_frame_rate_wanted(const BitrateAnalyzed& wanted);
     void ask_frame_rates(QString failed);
     void on_scan_finished();
@@ -201,6 +204,7 @@ private:
                      const std::filesystem::path& store, BitratePanel* panel, const BackgroundTasks::Post& post,
                      const CancelToken& cancel);
     void rebuild_table();
+    void refresh_file(const QString& key);
     void refresh_table_values();
     void refresh_table_rows(const std::vector<int>& rows);
     QTableWidgetItem* cell(int row, int column);
@@ -245,6 +249,7 @@ private:
     VideoColors* colors_;
     PanelExports& exports_;
     Host& host_;
+    QHash<QString, int> row_index_;
     Files entries_;                            // Keyed by normalized full path, in insertion order
     std::map<QString, BitrateEntry> set_aside_; // Stashed entries from follow_videos() for fast re-add
     BitrateQueue queue_;
